@@ -1291,3 +1291,50 @@ func TestScheduleCalendarMutationOwnership(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, saved.Enabled)
 }
+
+func TestScheduleUpdateProtectsPendingSkips(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('other','Other');
+ INSERT INTO users(id,username) VALUES('viewer','viewer');
+ INSERT INTO org_memberships VALUES('default','viewer','member');
+ INSERT INTO project_members VALUES('default','viewer','viewer')`)
+	require.NoError(t, err)
+	at := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
+	now := at.Add(-24 * time.Hour)
+	s := models.Schedule{TaskID: task.ID, Timezone: "America/New_York", RunAt: at, NextRun: &at, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &s))
+	skip := models.ScheduleSkip{ScheduleID: s.ID, StartAt: at.Unix(), EndAt: at.Unix() + 1}
+	_, err = repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{skip}}, now)
+	require.NoError(t, err)
+	updated := s.WithRecurringTimezone("America/Los_Angeles", now)
+	rejected := func(c context.Context) {
+		t.Helper()
+		updateErr := repo.Update(c, &updated)
+		saved, err := repo.GetByID(ctx, s.ID)
+		require.NoError(t, err)
+		require.Equal(t, s.Timezone, saved.Timezone)
+		suppressed, _, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+		require.NoError(t, err)
+		require.True(t, suppressed)
+		suppressed, _, err = repo.SuppressedOccurrence(ctx, s.ID, updated.RunAt)
+		require.NoError(t, err)
+		require.False(t, suppressed)
+		require.ErrorIs(t, updateErr, persistence.ErrNotFound)
+	}
+	rejected(t.Context())
+	rejected(persistence.WithMaintenanceOrg(t.Context(), "other"))
+	rejected(models.WithPrincipal(t.Context(), models.Principal{UserID: "viewer", OrgID: models.DefaultOrgID}))
+	// Simulate a zero-row update after the authorized skip adjustment.
+	_, err = db.Exec(`CREATE TRIGGER ignore_schedule BEFORE UPDATE ON schedules BEGIN SELECT RAISE(IGNORE); END`)
+	require.NoError(t, err)
+	rejected(ctx)
+	_, err = db.Exec(`DROP TRIGGER ignore_schedule`)
+	require.NoError(t, err)
+	require.NoError(t, repo.Update(ctx, &updated))
+	suppressed, _, err := repo.SuppressedOccurrence(ctx, s.ID, updated.RunAt)
+	require.NoError(t, err)
+	require.True(t, suppressed)
+}

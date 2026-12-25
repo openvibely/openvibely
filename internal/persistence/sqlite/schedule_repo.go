@@ -307,11 +307,21 @@ func (r *ScheduleRepo) Update(ctx context.Context, s *models.Schedule) error {
 		if err := updateScheduleSkips(ctx, exec, *s); err != nil {
 			return err
 		}
-		_, err := exec.ExecContext(ctx, `UPDATE schedules SET run_at = ?, timezone = ?, local_time = ?, repeat_type = ?, repeat_interval = ?,
+		result, err := exec.ExecContext(ctx, `UPDATE schedules SET run_at = ?, timezone = ?, local_time = ?, repeat_type = ?, repeat_interval = ?,
 			enabled = ?, clear_context_on_start = ?, next_run = ?, updated_at = datetime('now')
 		 WHERE `+scheduleAccess(ctx, true)+` AND id = ?`,
 			s.RunAt, s.Timezone, s.LocalTime, s.RepeatType, s.RepeatInterval, s.Enabled, s.ClearContextOnStart, s.NextRun, s.ID)
-		return err
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return persistence.ErrNotFound
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("updating schedule: %w", err)
