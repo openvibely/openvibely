@@ -568,6 +568,7 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 		require.Contains(t, click(), fmt.Sprintf("GitHub PR created (#%d)", 79+i))
 		require.Equal(t, 2+i, prCalls)
 		require.Equal(t, "develop", created.Base)
+		require.Equal(t, "develop", publishedReq.LocalBaseBranch)
 		require.Contains(t, mock.LastCall().Prompt, "Base: develop\nHead: task/pr-prep")
 		require.NotContains(t, mock.LastCall().Prompt, "+committed change")
 		require.Contains(t, mock.LastCall().Prompt, "model usage breakdown")
@@ -575,6 +576,14 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 		require.Equal(t, "Show model usage", created.Title)
 		require.Contains(t, created.Body, "Add a usage breakdown.")
 	}
+
+	// The upstream PR still targets develop even when only main exists locally.
+	runGit(t, repoDir, "branch", "-d", "develop")
+	require.Contains(t, click(), "GitHub PR created (#81)")
+	require.Equal(t, "develop", created.Base)
+	require.Equal(t, "main", publishedReq.LocalBaseBranch)
+	require.Contains(t, mock.LastCall().Prompt, "Base: develop\nHead: task/pr-prep")
+	require.Contains(t, mock.LastCall().Prompt, "+committed change")
 }
 
 func TestCreateTaskPullRequest_ReusesExistingTaskPR(t *testing.T) {
