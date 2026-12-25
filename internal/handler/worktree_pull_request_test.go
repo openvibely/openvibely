@@ -555,11 +555,22 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 	require.Equal(t, 2, pushes)
 	require.Equal(t, 1, prCalls)
 
+	// The recorded PR targets develop, which already includes the README commit.
+	runGit(t, repoDir, "branch", "develop", "HEAD")
+	record, err := db.TaskPullRequests.GetByTaskID(t.Context(), task.ID)
+	require.NoError(t, err)
+	record.BaseBranch = "develop"
+	require.NoError(t, db.TaskPullRequests.Upsert(t.Context(), record))
+
 	// GitHub closed the PR since the last click. The saved record still says open.
 	for i, liveState := range []string{"closed", "merged"} {
 		state = liveState
 		require.Contains(t, click(), fmt.Sprintf("GitHub PR created (#%d)", 79+i))
 		require.Equal(t, 2+i, prCalls)
+		require.Equal(t, "develop", created.Base)
+		require.Contains(t, mock.LastCall().Prompt, "Base: develop\nHead: task/pr-prep")
+		require.NotContains(t, mock.LastCall().Prompt, "+committed change")
+		require.Contains(t, mock.LastCall().Prompt, "model usage breakdown")
 		require.Equal(t, 3+i, pushes, "each successful click should push exactly once")
 		require.Equal(t, "Show model usage", created.Title)
 		require.Contains(t, created.Body, "Add a usage breakdown.")
