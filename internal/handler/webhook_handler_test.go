@@ -2080,3 +2080,35 @@ func TestWebhookSubmissionFailureAfterCommit(t *testing.T) {
 		})
 	}
 }
+
+func TestWebhookSaveReplacementSecret(t *testing.T) {
+	tc := newWebhookTestContext(t)
+	project := tc.CreateProject().WithName("Save rotation").Build()
+	w := tc.createEndpoint(t, project.ID, "Original", true)
+	replacement := strings.Repeat("ab", 32)
+	for _, test := range []struct {
+		name, secret         string
+		code                 int
+		wantName, wantSecret string
+	}{
+		{"Rejected", "bad", 400, "Original", w.Secret},
+		{"Saved", replacement, 200, "Saved", replacement},
+		{"Edited", "", 200, "Edited", replacement},
+	} {
+		form := url.Values{"name": {test.name}, "default_priority": {"2"}}
+		if test.secret != "" {
+			form.Set("replacement_secret", test.secret)
+		}
+		req := httptest.NewRequest("PUT", "/channels/webhooks/"+w.ID+"?project_id="+project.ID, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		tc.echo.ServeHTTP(rec, req)
+		if rec.Code != test.code {
+			t.Fatalf("%s: status %d", test.name, rec.Code)
+		}
+		got, err := tc.webhookRepo.GetByID(t.Context(), w.ID)
+		if err != nil || got == nil || got.Name != test.wantName || got.Secret != test.wantSecret || got.PathToken != w.PathToken {
+			t.Fatalf("%s: unexpected saved webhook: %v", test.name, err)
+		}
+	}
+}

@@ -482,7 +482,10 @@ func (h *Handler) HandleWebhookUpdate(c echo.Context) error {
 	if projectErr != nil {
 		return projectErr
 	}
-	w, err := actWebhookUpdate(h, c.Request().Context(), webhookMutationArgs{ProjectID: projectID, WebhookID: id, Form: parseWebhookEndpointForm(c)})
+	w, err := actWebhookUpdate(h, c.Request().Context(), webhookMutationArgs{
+		ProjectID: projectID, WebhookID: id, Form: parseWebhookEndpointForm(c),
+		Secret: c.Request().PostFormValue("replacement_secret"),
+	})
 	if err != nil {
 		return err
 	}
