@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"os"
 )
 
@@ -28,15 +29,14 @@ func readCheckedPath(path string) ([]byte, error) {
 		return nil, err
 	}
 
-	// Size is only a hint. Avoid large speculative allocations and keep
-	// reading to EOF even if the file changes after Stat.
-	const maxPrealloc = 64 << 20
+	// Check the size plus ReadFrom's EOF probe before converting to int.
+	// Read to EOF even if the file changes after Stat.
 	size := info.Size()
-	if size <= 0 || size > maxPrealloc {
+	if size <= 0 || size > math.MaxInt-bytes.MinRead {
 		return io.ReadAll(f)
 	}
 	var buf bytes.Buffer
-	buf.Grow(int(size) + bytes.MinRead) // Leave room for ReadFrom's EOF probe.
+	buf.Grow(int(size) + bytes.MinRead)
 	_, err = buf.ReadFrom(f)
 	return buf.Bytes(), err
 }
