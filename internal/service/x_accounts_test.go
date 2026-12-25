@@ -1058,6 +1058,50 @@ func TestXPollPagination(t *testing.T) {
 	}
 }
 
+func TestXPollPartialErrors(t *testing.T) {
+	ctx, r, api, g := setupXPoll(t)
+	origin, err := r.db.Inbound(ctx, g.C.ID, "99", g.C.Account)
+	require.NoError(t, err)
+	require.NoError(t, r.base.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	r.base.channelChatRunner = func(context.Context, ChannelChatRunRequest) {}
+	require.NoError(t, r.db.XAdvanceCheckpoint(ctx, g.C, "poll", "100"))
+	var requests []string
+	mention := func(id string) string {
+		return fmt.Sprintf(`{"id":%q,"author_id":"77","conversation_id":"99","text":"hello","created_at":%q}`, id, time.Now().UTC().Format(time.RFC3339))
+	}
+	api.Hook = func(req *http.Request) (int, string) {
+		q := req.URL.Query()
+		require.Equal(t, "100", q.Get("since_id"))
+		token := q.Get("pagination_token")
+		requests = append(requests, token)
+		switch token {
+		case "":
+			return 200, `{"data":[` + mention("106") + `],"errors":[{"type":"https://api.x.com/2/problems/resource-not-found","resource_type":"tweet","resource_id":"105"}],"meta":{"next_token":"second"}}`
+		case "second":
+			if len(requests) == 2 {
+				return 200, `{"data":[` + mention("104") + `],"errors":[{"resource_id":"103","status":503}],"meta":{"next_token":"third"}}`
+			}
+			return 200, `{"data":[` + mention("104") + `,` + mention("103") + `],"meta":{"next_token":"third"}}`
+		default:
+			return 200, `{"data":[` + mention("102") + `],"errors":[{"status":404,"resource_id":"101"}]}`
+		}
+	}
+	require.ErrorIs(t, r.pollMentions(ctx, "poll"), channel.ErrUnavailable)
+	require.Equal(t, []string{"", "second", "third"}, requests)
+	queued, err := r.base.threadInputRepo.ListPendingForChat(ctx, origin.Project)
+	require.NoError(t, err)
+	require.Len(t, queued, 2, "three valid mentions including the first chat turn")
+	require.NoError(t, r.pollMentions(ctx, "poll"))
+	require.Equal(t, []string{"second", "third"}, requests[3:])
+	queued, err = r.base.threadInputRepo.ListPendingForChat(ctx, origin.Project)
+	require.NoError(t, err)
+	require.Len(t, queued, 3, "only the recovered mention should add a command")
+	id, page, err := r.db.Checkpoint(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, "106", id)
+	require.Empty(t, page)
+}
+
 func TestXRecoveryAfterInterruptedPagination(t *testing.T) {
 	ctx, r, api, g := setupXPoll(t)
 	origin, err := r.db.Inbound(ctx, g.C.ID, "99", g.C.Account)
