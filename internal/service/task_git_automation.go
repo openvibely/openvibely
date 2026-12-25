@@ -157,7 +157,7 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 			publication := *t // workflow resolution may override the base and worktree path
 			return ws.publishTaskBranch(ctx, p, &publication, issue, &draft)
 		}
-		if err := WithRepositoryMutation(p.RepoPath, publish); err != nil || draft.refs == "" {
+		if err := WithRepositoryMutation(p.RepoPath, publish); err != nil || draft.base == "" {
 			return err
 		}
 		ws.llmSvc.generateAutomaticPR(ctx, t, e, &draft)
@@ -357,19 +357,12 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 			}
 			return nil
 		}
-		refs, err := defaultRunGit(ctx, dir, nil, "rev-parse", "refs/heads/"+opts.Base, "HEAD")
-		if err != nil {
-			return errors.New("Could not verify the PR branches.")
-		}
-		if draft.refs == "" {
+		if draft.base == "" {
 			if s.githubIssueRuntime == nil {
 				return errors.New("Connect GitHub to create a pull request.")
 			}
-			*draft = prepareAutomaticPR(ctx, t, opts.Base, string(refs), string(stat), issue != nil)
+			*draft = prepareAutomaticPR(ctx, t, opts.Base, string(stat), issue != nil)
 			return nil
-		}
-		if draft.refs != string(refs) || draft.base != opts.Base {
-			return errors.New("PR branches changed while generating the description. Retry publication.")
 		}
 		opts.Title, opts.Body = draft.Title, draft.Body
 		if issue != nil {
