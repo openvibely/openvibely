@@ -89,6 +89,7 @@ type CreateAbsoluteScheduleForTaskRequest struct {
 type ModifyAbsoluteScheduleRequest struct {
 	// The form left timing untouched, even if a drag changed it before the service read.
 	SettingsOnly               bool
+	ExplicitStart              bool
 	CadenceOnly                bool
 	TimezoneWithUnchangedStart bool
 	LocalTime                  string
@@ -194,7 +195,7 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 	if _, err := models.ScheduleLocation(req.Timezone); err != nil {
 		return result, actionError(ScheduleActionTimeError, "", fmt.Errorf("Invalid timezone %q", req.Timezone))
 	}
-	timingChanged := schedule.LocalTime != req.LocalTime || schedule.Timezone != req.Timezone || !schedule.RunAt.Equal(req.RunAt) || schedule.RepeatType != req.RepeatType
+	timingChanged := req.ExplicitStart || schedule.LocalTime != req.LocalTime || schedule.Timezone != req.Timezone || !schedule.RunAt.Equal(req.RunAt) || schedule.RepeatType != req.RepeatType
 	intervalChanged := schedule.RepeatInterval != req.RepeatInterval
 	timingChanged = timingChanged || (req.RepeatType != models.RepeatOnce && intervalChanged)
 	if req.ClearContextOnStart != nil {
@@ -219,12 +220,15 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 		} else if req.CadenceOnly && schedule.NextRun != nil && req.RepeatType != models.RepeatOnce {
 			*schedule = schedule.WithCadence(req.RepeatType, req.RepeatInterval, now)
 		} else {
+			previous := *schedule
 			schedule.Timezone = req.Timezone
 			schedule.LocalTime = req.LocalTime
 			schedule.RunAt = req.RunAt
 			schedule.RepeatType = req.RepeatType
 			schedule.RepeatInterval = req.RepeatInterval
-			if timingChanged {
+			if timingChanged && req.RepeatType.IsCalendarRepeat() {
+				*schedule = schedule.WithExplicitStart(previous, now)
+			} else if timingChanged {
 				schedule.OccurrenceMoves = nil
 				schedule.NextRun = &req.RunAt
 				if schedule.RepeatType != models.RepeatOnce && !req.RunAt.After(now) {
@@ -429,7 +433,9 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		oldLocal := schedule.WallAnchor()
 		// Convert the upcoming occurrence in its original zone. The series
 		// anchor can be historical, and the new zone may be on another date.
-		if convertingToOnce && original.NextRun != nil {
+		useUpcomingDate := req.Time != "" && !weekdayChanged && repeatType.IsCalendarRepeat() &&
+			(original.RepeatType != repeatType || len(original.OccurrenceMoves) > 0)
+		if original.NextRun != nil && (convertingToOnce || useUpcomingDate) {
 			oldLocal = original.NextRun.In(original.Location())
 		}
 		if timezoneChanged {
@@ -446,10 +452,14 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		loc := schedule.Location()
 		if weekdayChanged {
 			target, _ := scheduleActionWeekday(req.Days[0]) // validated above
-			if timezoneChanged && original.RepeatType != models.RepeatOnce {
+			if req.Time == "" && timezoneChanged && original.RepeatType != models.RepeatOnce {
 				schedule.OccurrenceMoves = original.WithRecurringTimezone(schedule.Timezone, now).OccurrenceMoves
 			}
-			schedule.RunAt = nextScheduleActionWeekday(now.In(loc), oldLocal, target, hour, minute, schedule.OccurrenceMoves).UTC()
+			pending := schedule.OccurrenceMoves
+			if req.Time != "" {
+				pending = nil // An explicit time replaces the pending move on the chosen day.
+			}
+			schedule.RunAt = nextScheduleActionWeekday(now.In(loc), oldLocal, target, hour, minute, pending).UTC()
 			changes = append(changes, "days→"+req.Days[0])
 		} else if convertingToOnce && req.Time == "" {
 			schedule.RunAt = models.ResolveScheduleWallTime(oldLocal, loc).UTC()
@@ -520,7 +530,9 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		}
 		return nil
 	}
-	if weekdayChanged {
+	if req.Time != "" && repeatType.IsCalendarRepeat() {
+		*schedule = schedule.WithExplicitStart(original, now)
+	} else if weekdayChanged {
 		*schedule = schedule.WithMatchingMoves(schedule.OccurrenceMoves, now)
 	} else if timeChanged && !cadenceOnly && !zoneEdit {
 		if !schedule.RepeatType.IsCalendarRepeat() {
