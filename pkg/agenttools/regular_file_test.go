@@ -82,3 +82,30 @@ func TestReadFileTypes(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkReadRegularFile65MiB(b *testing.B) {
+	const size = 65 << 20
+	path := filepath.Join(b.TempDir(), "large")
+	f, err := os.Create(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	_, err = f.WriteAt([]byte{'x'}, size-1)
+	if closeErr := f.Close(); closeErr != nil {
+		b.Fatal(closeErr)
+	}
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.SetBytes(size)
+	for b.Loop() {
+		data, err := ReadRegularFile(path)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(data) != size || data[size-1] != 'x' {
+			b.Fatalf("incomplete read: %d bytes", len(data))
+		}
+	}
+}
