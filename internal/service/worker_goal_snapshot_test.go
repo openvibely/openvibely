@@ -23,7 +23,7 @@ func TestRecoveredGoalExecutionKeepsCreatorAndDeniesRestartAfterReplacement(t *t
 	task := models.Task{ProjectID: "default", Title: "Goal recovery", Category: models.CategoryBacklog, Status: models.StatusCompleted, Priority: 2}
 	require.NoError(t, env.Tasks.Create(owner, &task))
 	model := models.LLMConfig{Name: "Recovery model", Provider: "test", Model: "test"}
-	require.NoError(t, env.LLMConfigs.Create(ctx, &model))
+	require.NoError(t, env.LLMConfigs.Create(testOrgContext(t), &model))
 	goal := models.TaskGoal{TaskID: task.ID, GoalID: "first-goal", Objective: "Finish"}
 	require.NoError(t, env.TaskGoals.CreateOrReplace(userCtx, &goal))
 	input := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, AgentConfigID: model.ID, Content: "Continue", Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal, GoalID: goal.GoalID}
@@ -48,14 +48,14 @@ func TestRecoveredGoalExecutionKeepsCreatorAndDeniesRestartAfterReplacement(t *t
 
 func TestLegacyExecutionRecoveryRejectsMissingAndForeignExecutions(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx := testOrgContext(t)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	task := models.Task{ProjectID: "default", Title: "Legacy webhook", Category: models.CategoryBacklog, Status: models.StatusCompleted, Priority: 2, CreatedVia: models.TaskOriginWebhook}
 	require.NoError(t, env.Tasks.Create(owner, &task))
 	other := models.Task{ProjectID: "default", Title: "Other task", Category: models.CategoryBacklog, Status: models.StatusCompleted, Priority: 2}
 	require.NoError(t, env.Tasks.Create(owner, &other))
 	execution := models.Execution{TaskID: task.ID, Status: models.ExecQueued}
-	require.NoError(t, env.Executions.Create(ctx, &execution))
+	require.NoError(t, env.Executions.Create(testOrgContext(t), &execution))
 	_, found, err := env.RunIdentities.ExecutionUser(ctx, execution.ID)
 	require.NoError(t, err)
 	require.False(t, found, "fixture must exercise legacy recovery")

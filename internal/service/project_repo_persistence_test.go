@@ -351,7 +351,7 @@ func TestValidateRepoPaths_PreservesWarningContentsForMixedPaths(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	svc := NewProjectService(projectRepo)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	existingPath := t.TempDir()
 	missingURL := &models.Project{
@@ -396,7 +396,7 @@ func TestExecuteTaskWithAgent_FailsOnMissingRepoPath(t *testing.T) {
 	projectRepo := env.Projects
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)

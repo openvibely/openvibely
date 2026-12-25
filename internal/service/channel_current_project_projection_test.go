@@ -18,7 +18,7 @@ import (
 func TestChannelCurrentProjectUsesIdentityProjection(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := db.Projects
 	project := &models.Project{
 		Name:        "Channel identity project",

@@ -21,7 +21,7 @@ func TestQueuedCancellationNotifiesOnlyChangedExecutions(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			task := &models.Task{ProjectID: "default", Title: "queued cancellation", Category: models.CategoryBacklog, Status: models.StatusPending}
 			require.NoError(t, env.Tasks.Create(ctx, task))
 			hub := events.NewExecutionStreamHub()

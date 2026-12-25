@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"github.com/stretchr/testify/require"
 	"mime/multipart"
 	"net/http"
@@ -300,7 +299,7 @@ func TestProjectDialogsUseCompactDefaultModelProjection(t *testing.T) {
 
 	h, e, llmConfigRepo, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	teststores.ClearLLMConfigs(t, stores.LLMConfigs)
 
 	largeHiddenField := strings.Repeat("hidden-project-dialog-model-field", 4096)
@@ -391,13 +390,12 @@ func TestNewProjectDialog(t *testing.T) {
 	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
 
 	env := teststores.New(t)
-	ctx := context.Background()
 
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
 	workerRepo := env.Workers
 	projectSvc := service.NewProjectService(projectRepo)
-	if err := workerRepo.SetMaxWorkers(ctx, 25); err != nil {
+	if err := workerRepo.SetMaxWorkers(testOrgContext(t), 25); err != nil {
 		t.Fatalf("set global worker limit: %v", err)
 	}
 
@@ -432,7 +430,7 @@ func TestNewProjectDialog(t *testing.T) {
 		Model:     "claude-opus-4",
 		IsDefault: true,
 	}
-	if err := llmConfigRepo.Create(ctx, config1); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), config1); err != nil {
 		t.Fatalf("failed to create config1: %v", err)
 	}
 	config2 := &models.LLMConfig{
@@ -441,7 +439,7 @@ func TestNewProjectDialog(t *testing.T) {
 		Model:     "claude-sonnet-3.5",
 		IsDefault: false,
 	}
-	if err := llmConfigRepo.Create(ctx, config2); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), config2); err != nil {
 		t.Fatalf("failed to create config2: %v", err)
 	}
 
@@ -530,7 +528,7 @@ func TestProjectDialogs_GitHubOnlyModeHidesLocalSourceOption(t *testing.T) {
 	t.Setenv("ENVIRONMENT", "production")
 
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -563,7 +561,7 @@ func TestProjectDialogs_GitHubOnlyModeHidesLocalSourceOption(t *testing.T) {
 	t.Run("new dialog github only", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/projects/new", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 
 		if err := h.NewProjectDialog(c); err != nil {
 			t.Fatalf("NewProjectDialog failed: %v", err)
@@ -593,7 +591,7 @@ func TestProjectDialogs_GitHubOnlyModeHidesLocalSourceOption(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodGet, "/projects/"+project.ID+"/edit", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 
@@ -639,7 +637,7 @@ func TestProjectDialogs_GitHubOnlyModeHidesLocalSourceOption(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodGet, "/projects/"+project.ID+"/edit", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 
@@ -664,7 +662,7 @@ func TestUpdateProject_SwitchLocalToGitHub_LocalDisabled(t *testing.T) {
 	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "false")
 
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -714,7 +712,7 @@ func TestUpdateProject_SwitchLocalToGitHub_LocalDisabled(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 
@@ -755,7 +753,7 @@ func TestUpdateProject_SwitchLocalToGitHub_LocalDisabled(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 
@@ -1122,7 +1120,7 @@ func TestDeleteProject(t *testing.T) {
 
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	projectRepo := db.Projects
 	llmConfigRepo := db.LLMConfigs
@@ -1186,7 +1184,7 @@ func TestDeleteProject(t *testing.T) {
 		req := httptest.NewRequest(http.MethodDelete, "/projects/"+project.ID, nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 
@@ -1240,7 +1238,7 @@ func TestDeleteProject(t *testing.T) {
 		req := httptest.NewRequest(http.MethodDelete, "/projects/"+project.ID, nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 		if err := h.DeleteProject(c); err != nil {
@@ -1271,7 +1269,7 @@ func TestDeleteProject(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodDelete, "/projects/"+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 		if err := h.DeleteProject(c); err != nil {
@@ -1311,7 +1309,7 @@ func TestDeleteProject(t *testing.T) {
 		req := httptest.NewRequest(http.MethodDelete, "/projects/"+project.ID, nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 
@@ -1358,7 +1356,7 @@ func TestDeleteProject(t *testing.T) {
 		lateReq := httptest.NewRequest(http.MethodPost, "/chat/attachments", lateBody)
 		lateReq.Header.Set("Content-Type", writer.FormDataContentType())
 		lateRec := httptest.NewRecorder()
-		lateCtx := e.NewContext(lateReq, lateRec)
+		lateCtx := e.NewContext(bootstrapRequest(lateReq), lateRec)
 		err = h.UploadChatAttachment(lateCtx)
 		if err == nil {
 			t.Fatal("expected late upload to fail")
@@ -1395,7 +1393,7 @@ func TestDeleteProject(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodDelete, "/projects/"+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 
@@ -1426,7 +1424,7 @@ func TestDeleteProject(t *testing.T) {
 		req := httptest.NewRequest(http.MethodDelete, "/projects/"+project.ID, nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 		err := h.DeleteProject(c)
@@ -1453,7 +1451,7 @@ func TestDeleteProject(t *testing.T) {
 		req := httptest.NewRequest(http.MethodDelete, "/projects/default", nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues("default")
 
@@ -1484,7 +1482,7 @@ func TestDeleteProject(t *testing.T) {
 	t.Run("DeleteNonExistentProject", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodDelete, "/projects/nonexistent", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues("nonexistent")
 
@@ -1515,7 +1513,7 @@ func TestDeleteProject(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodDelete, "/projects/"+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 
@@ -1546,7 +1544,7 @@ func TestDeleteProject(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodGet, "/projects/"+project.ID+"/edit", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 
@@ -1579,7 +1577,7 @@ func TestDeleteProject(t *testing.T) {
 	t.Run("EditDialogHidesDeleteForDefault", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/projects/default/edit", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues("default")
 
@@ -1598,7 +1596,7 @@ func TestEditProjectDialogShowsRepositoryPathHealth(t *testing.T) {
 	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
 
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectRepo := db.Projects
 	llmConfigRepo := db.LLMConfigs
 	projectSvc := service.NewProjectService(projectRepo)
@@ -1617,7 +1615,7 @@ func TestEditProjectDialogShowsRepositoryPathHealth(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodGet, "/projects/"+project.ID+"/edit", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(project.ID)
 		if err := h.EditProjectDialog(c); err != nil {

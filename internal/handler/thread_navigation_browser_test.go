@@ -30,7 +30,7 @@ func TestHandler_GetTaskCachedRefreshIncludesBoundedThread(t *testing.T) {
 			ex.PromptSent = fmt.Sprintf("prompt-%d", i)
 			ex.StartedAt = time.Unix(int64(i+1), 0)
 		})
-		require.NoError(t, h.execRepo.Complete(t.Context(), ex.ID, models.ExecCompleted, fmt.Sprintf("output-%d", i), "", 0, 0))
+		require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), ex.ID, models.ExecCompleted, fmt.Sprintf("output-%d", i), "", 0, 0))
 	}
 	cold := htmxGet(e, "/tasks/"+task.ID)
 	assertCode(t, cold, http.StatusOK)

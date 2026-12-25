@@ -173,7 +173,7 @@ func TestUploadAttachment_RejectsCrossProjectBeforePersistence(t *testing.T) {
 			task := tc.CreateTask(owningProject.ID).Build()
 			uploadsRoot := withTaskAttachmentUploadsDir(t)
 			if tcCase.useSelectedProject {
-				if err := tc.settingsRepo.Set(context.Background(), uiPreferenceSelectedProjectIDKey, foreignProject.ID); err != nil {
+				if err := tc.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, foreignProject.ID); err != nil {
 					t.Fatalf("set selected project: %v", err)
 				}
 			}
@@ -197,7 +197,7 @@ func TestUploadAttachment_RejectsCrossProjectBeforePersistence(t *testing.T) {
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("expected 404, got %d; body=%s", rec.Code, rec.Body.String())
 			}
-			attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+			attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 			if err != nil {
 				t.Fatalf("list attachments: %v", err)
 			}
@@ -245,7 +245,7 @@ func taskAttachmentUploadSurfaces() []taskAttachmentUploadSurface {
 				if rec.Code != http.StatusOK {
 					return "", rec
 				}
-				task, err := tc.taskRepo.GetByProjectAndTitle(context.Background(), projectID, title)
+				task, err := tc.taskRepo.GetByProjectAndTitle(targetOwnerContext(t), projectID, title)
 				if err != nil {
 					t.Fatalf("get created task: %v", err)
 				}
@@ -409,7 +409,7 @@ func TestTaskAttachmentUploadsPersistEquivalentRowsAcrossSurfaces(t *testing.T) 
 				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 			}
 
-			attachments, err := tc.attachmentRepo.ListByTask(context.Background(), taskID)
+			attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), taskID)
 			if err != nil {
 				t.Fatalf("list attachments: %v", err)
 			}
@@ -450,7 +450,7 @@ func TestTaskAttachmentUploadsAllowValidMultiFileBodyAboveSingleFileRequestCapAc
 				}, files)
 				req.Header.Set("HX-Request", "true")
 				return req, func() string {
-					task, err := tc.taskRepo.GetByProjectAndTitle(context.Background(), projectID, title)
+					task, err := tc.taskRepo.GetByProjectAndTitle(targetOwnerContext(t), projectID, title)
 					if err != nil {
 						t.Fatalf("get created task: %v", err)
 					}
@@ -517,7 +517,7 @@ func TestTaskAttachmentUploadsAllowValidMultiFileBodyAboveSingleFileRequestCapAc
 			}
 
 			taskID := taskIDAfterUpload()
-			attachments, err := tc.attachmentRepo.ListByTask(context.Background(), taskID)
+			attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), taskID)
 			if err != nil {
 				t.Fatalf("list attachments: %v", err)
 			}
@@ -562,7 +562,7 @@ func TestTaskAttachmentUploadsAllowPaddedBoundaryDelimiterWhitespaceAcrossSurfac
 				}, files)
 				req.Header.Set("HX-Request", "true")
 				return req, func() string {
-					task, err := tc.taskRepo.GetByProjectAndTitle(context.Background(), projectID, title)
+					task, err := tc.taskRepo.GetByProjectAndTitle(targetOwnerContext(t), projectID, title)
 					if err != nil {
 						t.Fatalf("get created task: %v", err)
 					}
@@ -625,7 +625,7 @@ func TestTaskAttachmentUploadsAllowPaddedBoundaryDelimiterWhitespaceAcrossSurfac
 				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 			}
 
-			attachments, err := tc.attachmentRepo.ListByTask(context.Background(), taskIDAfterUpload())
+			attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), taskIDAfterUpload())
 			if err != nil {
 				t.Fatalf("list attachments: %v", err)
 			}
@@ -714,7 +714,7 @@ func TestTaskAttachmentUploadsCleanFilesOnRepositoryFailureAcrossSurfaces(t *tes
 			tc := NewStoreTestContext(t)
 			project := tc.CreateProject().Build()
 			uploadsRoot := withTaskAttachmentUploadsDir(t)
-			if err := tc.stores.Fixtures.FailTaskAttachmentCreation(context.Background()); err != nil {
+			if err := tc.stores.Fixtures.FailTaskAttachmentCreation(targetOwnerContext(t)); err != nil {
 				t.Fatalf("create failure trigger: %v", err)
 			}
 
@@ -745,7 +745,7 @@ func TestTaskCreateAndEditAttachmentFormsRejectOversizedMultipartBeforeMutation(
 			target: func(t *testing.T, tc *TestContext, projectID string) (string, string, func()) {
 				t.Helper()
 				return http.MethodPost, "/tasks?project_id=" + projectID, func() {
-					tasks, err := tc.taskRepo.ListByProject(context.Background(), projectID, "")
+					tasks, err := tc.taskRepo.ListByProject(targetOwnerContext(t), projectID, "")
 					if err != nil {
 						t.Fatalf("list tasks: %v", err)
 					}
@@ -761,14 +761,14 @@ func TestTaskCreateAndEditAttachmentFormsRejectOversizedMultipartBeforeMutation(
 				t.Helper()
 				task := tc.CreateTask(projectID).WithTitle("original title").WithCategory(models.CategoryBacklog).Build()
 				return http.MethodPut, "/tasks/" + task.ID, func() {
-					updated, err := tc.taskRepo.GetByID(context.Background(), task.ID)
+					updated, err := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 					if err != nil {
 						t.Fatalf("get task: %v", err)
 					}
 					if updated.Title != "original title" {
 						t.Fatalf("expected task title to remain unchanged, got %q", updated.Title)
 					}
-					attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+					attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 					if err != nil {
 						t.Fatalf("list attachments: %v", err)
 					}
@@ -852,7 +852,7 @@ func TestUploadAttachment_OversizedMultipartRequestIsBoundedBeforePersistence(t 
 
 func assertNoTaskAttachmentsOrFile(t *testing.T, tc *TestContext, taskID, path string) {
 	t.Helper()
-	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), taskID)
+	attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), taskID)
 	if err != nil {
 		t.Fatalf("list attachments: %v", err)
 	}
@@ -976,7 +976,7 @@ func uploadTaskAttachmentFilesForTest(t *testing.T, tc *TestContext, method, tar
 
 func assertIndependentTaskAttachments(t *testing.T, tc *TestContext, taskID string, wantContents map[string][]byte) []models.Attachment {
 	t.Helper()
-	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), taskID)
+	attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), taskID)
 	if err != nil {
 		t.Fatalf("list attachments: %v", err)
 	}
@@ -1023,7 +1023,7 @@ func TestTaskAttachmentDuplicateNamesPersistIndependentlyAcrossSurfaces(t *testi
 			},
 			getTaskID: func(t *testing.T, tc *TestContext, projectID string) string {
 				t.Helper()
-				task, err := tc.taskRepo.GetByProjectAndTitle(context.Background(), projectID, "duplicate attachment create")
+				task, err := tc.taskRepo.GetByProjectAndTitle(targetOwnerContext(t), projectID, "duplicate attachment create")
 				if err != nil || task == nil {
 					t.Fatalf("get created task: task=%+v err=%v", task, err)
 				}
@@ -1118,7 +1118,7 @@ func TestTaskAttachmentDuplicateDeletionPreservesSurvivorForExecutionReconciliat
 				t.Fatalf("delete status=%d body=%s", rec.Code, rec.Body.String())
 			}
 
-			remaining, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+			remaining, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 			if err != nil {
 				t.Fatalf("list remaining attachments: %v", err)
 			}
@@ -1144,7 +1144,7 @@ func TestTaskAttachmentDuplicateDeletionPreservesSurvivorForExecutionReconciliat
 			mock.Response = "done"
 			mock.TextOnly = "done"
 			tc.handler.llmSvc.SetLLMCaller(mock)
-			if _, err := tc.handler.llmSvc.ExecuteTaskWithAgent(context.Background(), *task, *agent); err != nil {
+			if _, err := tc.handler.llmSvc.ExecuteTaskWithAgent(targetOwnerContext(t), *task, *agent); err != nil {
 				t.Fatalf("execute task with surviving attachment: %v", err)
 			}
 			call := mock.LastCall()
@@ -1351,7 +1351,7 @@ func TestDeleteAttachment_RejectsCrossProjectBeforeDeletingRowOrFile(t *testing.
 			foreignProject := tc.CreateProject().WithName("Attachment delete foreign").Build()
 			task := tc.CreateTask(owningProject.ID).Build()
 			if tcCase.useSelectedProject {
-				if err := tc.settingsRepo.Set(context.Background(), uiPreferenceSelectedProjectIDKey, foreignProject.ID); err != nil {
+				if err := tc.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, foreignProject.ID); err != nil {
 					t.Fatalf("set selected project: %v", err)
 				}
 			}
@@ -1373,14 +1373,14 @@ func TestDeleteAttachment_RejectsCrossProjectBeforeDeletingRowOrFile(t *testing.
 				MediaType: "text/plain",
 				FileSize:  int64(len(content)),
 			}
-			if err := tc.attachmentRepo.Create(context.Background(), attachment); err != nil {
+			if err := tc.attachmentRepo.Create(targetOwnerContext(t), attachment); err != nil {
 				t.Fatalf("create attachment: %v", err)
 			}
 
 			rec := tc.HTTP().Delete(tcCase.target(attachment.ID, foreignProject.ID)).Execute()
 			tc.Assert(rec).StatusCode(http.StatusNotFound)
 
-			attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+			attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 			if err != nil {
 				t.Fatalf("list attachments: %v", err)
 			}
@@ -1515,7 +1515,7 @@ func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
 			if rec.Code != wantCode {
 				t.Fatalf("expected %d for %d files, got %d; body=%s", wantCode, count, rec.Code, rec.Body.String())
 			}
-			task, err := tc.taskRepo.GetByProjectAndTitle(context.Background(), project.ID, title)
+			task, err := tc.taskRepo.GetByProjectAndTitle(targetOwnerContext(t), project.ID, title)
 			if err != nil {
 				t.Fatalf("get created task: %v", err)
 			}
@@ -1529,7 +1529,7 @@ func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
 			if task == nil {
 				t.Fatalf("created task %q not found", title)
 			}
-			attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+			attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 			if err != nil {
 				t.Fatalf("list attachments: %v", err)
 			}
@@ -1552,7 +1552,7 @@ func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
 			if rec.Code != wantCode {
 				t.Fatalf("expected %d for %d files, got %d; body=%s", wantCode, count, rec.Code, rec.Body.String())
 			}
-			attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+			attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 			if err != nil {
 				t.Fatalf("list attachments: %v", err)
 			}

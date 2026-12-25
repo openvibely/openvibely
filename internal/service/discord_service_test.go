@@ -31,13 +31,15 @@ func newDiscordServiceForTest(t *testing.T) (*DiscordService, *teststores.Env, p
 	taskRepo := db.Tasks
 	discordAuthRepo := db.DiscordAuth
 	discordTaskContextRepo := db.DiscordTaskContexts
-	svc := NewDiscordService(settingsRepo, projectRepo, nil, taskRepo, nil, nil, nil, nil, nil, discordAuthRepo, discordTaskContextRepo)
+	worker := NewWorkerService(nil, 0, projectRepo)
+	worker.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
+	svc := NewDiscordService(settingsRepo, projectRepo, nil, taskRepo, nil, nil, nil, nil, worker, discordAuthRepo, discordTaskContextRepo)
 	return svc, db, settingsRepo, projectRepo, taskRepo, discordAuthRepo, discordTaskContextRepo
 }
 
 func TestDiscordService_CheckAuthorizationPreservesAnyProjectBehavior(t *testing.T) {
 	svc, _, _, projectRepo, _, discordAuthRepo, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectA := &models.Project{Name: "Discord Project A"}
 	projectB := &models.Project{Name: "Discord Project B"}
 	if err := projectRepo.Create(ctx, projectA); err != nil {
@@ -64,7 +66,7 @@ func TestDiscordService_CheckAuthorizationPreservesAnyProjectBehavior(t *testing
 func TestDiscordService_CheckAuthorizationRejectedActiveProjectUsesSingleLookup(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	settingsRepo := db.Settings
 	projectRepo := db.Projects
 	discordAuthRepo := db.DiscordAuth
@@ -112,7 +114,7 @@ func BenchmarkDiscordRejectedAuthorizationSingleLookupLargeAllowlist(b *testing.
 
 func TestDiscordService_NotificationLifecycleRuntimeUsesPersistedChannelTask(t *testing.T) {
 	svc, db, _, projectRepo, taskRepo, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Discord Notification Lifecycle"}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatal(err)
@@ -249,7 +251,7 @@ func TestDiscordService_SendOutboundDirectMessage_CreatesDMBeforeSending(t *test
 
 func TestDiscordActionHandlersCoverAdvertisedRuntimeTools(t *testing.T) {
 	svc, db, _, projectRepo, taskRepo, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Discord Full Runtime", IsDefault: true}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -325,7 +327,7 @@ func TestDiscordActionHandlersCoverAdvertisedRuntimeTools(t *testing.T) {
 
 func TestDiscordActionHandlersSendMessageUsesChannelRouter(t *testing.T) {
 	svc, db, _, projectRepo, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Discord Outbound"}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -468,7 +470,7 @@ func TestDiscordHandleMessageCreateIgnoresUnmentionedGuildMessageEvenWithLegacyF
 
 func TestDiscordSendToTaskUsesConfiguredChannelTaskRunner(t *testing.T) {
 	svc, db, _, projectRepo, taskRepo, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := db.LLMConfigs
 	execRepo := db.Executions
 	svc.llmConfigRepo = llmConfigRepo
@@ -689,7 +691,7 @@ func TestDiscordSwitchProjectPersistsForSubsequentMessages(t *testing.T) {
 		t.Fatalf("saved project = %q, want %q", saved, targetProject.ID)
 	}
 
-	fresh := NewDiscordService(settingsRepo, projectRepo, agentRepo, taskRepo, execRepo, scheduleRepo, svc.taskSvc, svc.llmSvc, nil, authRepo, discordTaskContextRepo)
+	fresh := NewDiscordService(settingsRepo, projectRepo, agentRepo, taskRepo, execRepo, scheduleRepo, svc.taskSvc, svc.llmSvc, svc.workerSvc, authRepo, discordTaskContextRepo)
 	fresh.SetDiscordUserProjectRepo(userProjectRepo)
 	fresh.sendMessageFunc = svc.sendMessageFunc
 	var got ChannelChatRunRequest
@@ -1215,7 +1217,7 @@ func TestDiscordProcessIncomingMessageUsesGenericDownloadError(t *testing.T) {
 
 func TestDiscordLinkAttachmentsReturnsOnlySuccessfullyPersistedAttachments(t *testing.T) {
 	svc, db, _, projectRepo, taskRepo, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc.SetChatAttachmentRepo(db.ChatAttachments)
 	uploadRoot := t.TempDir()
 	svc.SetUploadsDir(uploadRoot)
@@ -1421,7 +1423,7 @@ func runDiscordQueueChatIngressForTest(ctx context.Context, svc *DiscordService,
 
 func TestDiscordQueueChatInputSelectsVisionAgentFromDownloadedAttachment(t *testing.T) {
 	svc, db, _, projectRepo, taskRepo, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Discord Queued Attachment Chat", IsDefault: true}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -1507,7 +1509,7 @@ func TestDiscordQueueChatInputSelectsVisionAgentFromDownloadedAttachment(t *test
 
 func TestDiscordQueueChatInputCleansPendingAttachmentsWhenQueueInsertFails(t *testing.T) {
 	svc, db, _, _, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	agentRepo := db.LLMConfigs
 	agent := &models.LLMConfig{Name: "test", Provider: models.ProviderOpenAI, Model: "gpt-4o", APIKey: "key", IsDefault: true}
 	if err := agentRepo.Create(ctx, agent); err != nil {
@@ -1535,7 +1537,7 @@ func TestDiscordQueueChatInputCleansPendingAttachmentsWhenQueueInsertFails(t *te
 		return "ack-1", nil
 	}
 
-	handled := runDiscordQueueChatIngressForTest(context.Background(), svc, "project-1", "exec-1", discordIncomingMessage{
+	handled := runDiscordQueueChatIngressForTest(testOrgContext(t), svc, "project-1", "exec-1", discordIncomingMessage{
 		ChannelID: "chan-1",
 		MessageID: "msg-1",
 		UserID:    "user-1",
@@ -1568,7 +1570,7 @@ func TestDiscordQueueChatInputCleansPendingAttachmentsWhenQueueInsertFails(t *te
 
 func TestDiscordQueueChatInputUsesGenericDownloadError(t *testing.T) {
 	svc, db, _, projectRepo, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Discord Queued Download Failure"}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -1638,7 +1640,7 @@ func TestDiscordQueueChatInputUsesGenericDownloadError(t *testing.T) {
 
 func TestDiscordQueueChatInputRecordsFailedMessageWhenAttachmentStagingFails(t *testing.T) {
 	svc, db, _, projectRepo, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Discord Queued Staging Failure"}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -1879,7 +1881,7 @@ func TestDiscordRequiresMentionForGuildThreadsEvenWithLegacyFreeResponseSetting(
 
 func TestDiscordSendTaskCompletionNotificationRoutesToContext(t *testing.T) {
 	svc, _, _, projectRepo, taskRepo, _, discordTaskContextRepo := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Discord Completion"}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)

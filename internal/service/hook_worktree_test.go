@@ -70,7 +70,7 @@ func TestHookPolicyConditions(t *testing.T) {
 }
 
 func TestHookWorktreePermissions(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := createTestGitRepo(t)
 	a := &models.Agent{Name: "custom", Enabled: true, Tools: []string{"Read", "Write", "worktree_diff"}}
@@ -97,7 +97,7 @@ func TestHookWorktreePermissions(t *testing.T) {
 }
 
 func TestPrepareLifecycleTurnTracksChangesOnFirstProjectHookSync(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := createTestGitRepo(t)
 	project := &models.Project{Name: "First sync", RepoPath: repo}

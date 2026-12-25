@@ -197,9 +197,9 @@ func TestPublicationInboxReconnectedToImplementation(t *testing.T) {
 	inbox, _ = findDraftNode(candidate, "custom_approved_inbox")
 	require.Equal(t, "", inbox.Config["prompt"])
 	inbox.Config["prompt"] = "Process approved requests"
-	saved, err := h.compiler.Save(t.Context(), AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
+	saved, err := h.compiler.Save(testOrgContext(t), AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
-	task, err := h.taskRepo.GetByID(t.Context(), automationResourceID(t, saved.Definition, "custom_approved_inbox", "task"))
+	task, err := h.taskRepo.GetByID(testOrgContext(t), automationResourceID(t, saved.Definition, "custom_approved_inbox", "task"))
 	require.NoError(t, err)
 	require.Contains(t, task.Prompt, "Process approved requests")
 }
@@ -1524,7 +1524,7 @@ func testPublicationInboxScheduleEdit(t *testing.T, matching bool) {
 func TestPublicationSchedulePauseResume(t *testing.T) {
 	for _, mode := range []string{"manual", "scheduled"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			h := newAutomationSaveStoreHarness(t, "Resume publication")
 			project := h.project.ID
 			c := scheduledPublication()

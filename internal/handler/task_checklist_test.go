@@ -696,7 +696,7 @@ func TestTaskChecklistRemoteSubscription(t *testing.T) {
 
 func TestTaskChecklistFilesOnlyPublishedOnSend(t *testing.T) {
 	withTaskAttachmentUploadsDir(t)
-	h, e, configs := setupTestHandler(t)
+	h, e, configs := setupStreamingHandler(t)
 	h.workerSvc = nil
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Checklist context")
@@ -783,7 +783,7 @@ func TestTaskChecklistFilesOnlyPublishedOnSend(t *testing.T) {
 }
 
 func TestTaskChecklistQueuedAndSteeredFilesSurviveItemRemoval(t *testing.T) {
-	h, e, configs := setupTestHandler(t)
+	h, e, configs := setupStreamingHandler(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Pending checklist")
 	task := createTask(t, h, project.ID, "Review", func(task *models.Task) {

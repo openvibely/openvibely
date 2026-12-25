@@ -19,7 +19,7 @@ import (
 func TestMainSkillWritesScopeAndOwnership(t *testing.T) {
 	for _, mode := range []string{"chat", "task", "followup"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			stores := teststores.New(t).Stores
 			project := createChatMemoryProject(t, ctx, stores.Projects)
 			global := t.TempDir()
@@ -111,7 +111,7 @@ func TestMainSkillWritesScopeAndOwnership(t *testing.T) {
 }
 
 func TestScheduledSkillWritersCannotBypassGlobalPermission(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	worker := NewWorkerService(nil, 0, stores.Projects)
@@ -189,7 +189,7 @@ func TestLifecycleLearningWritersRespectGlobalPermission(t *testing.T) {
 }
 
 func TestMaintenanceComposedReaderRefreshesAfterWrites(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	global := t.TempDir()

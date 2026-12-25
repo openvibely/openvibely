@@ -330,7 +330,7 @@ func TestChannelChatIngressUsesCompactSelectionAndSelectedDetail(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	repo := db.LLMConfigs
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	defer cancel()
 	model := seedChannelRichModel(t, ctx, repo, "Channel Text Default", models.ProviderOpenAICompatible, models.AuthMethodAPIKey, true)
 	seedResourceMember(t, db.Organizations, "sender")
@@ -400,7 +400,7 @@ func TestChannelChatIngressQueuesUsingCompactModelIDWithoutHydration(t *testing.
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	repo := db.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	model := seedChannelRichModel(t, ctx, repo, "Channel Queue Default", models.ProviderOpenAICompatible, models.AuthMethodAPIKey, true)
 	counter.SetEnabled(true)
 
@@ -446,7 +446,7 @@ func TestChannelChatIngressImageSelectionExcludesTextOnlyModels(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	repo := db.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	teststores.ClearLLMConfigs(t, db.LLMConfigs)
 	textOnly := &models.LLMConfig{
 		Name:       "Text-only model",
@@ -502,7 +502,7 @@ func TestChannelChatIngressImageSelectionExcludesTextOnlyModels(t *testing.T) {
 func TestChannelChatAgentSelectionSkipsOAuthRetiredDefault(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	teststores.ClearLLMConfigs(t, env.LLMConfigs)
 	retired := &models.LLMConfig{Name: "Retired", Provider: models.ProviderOpenAI, Model: "gpt-5.3-codex", AuthMethod: models.AuthMethodOAuth, IsDefault: true}
 	if err := repo.Create(ctx, retired); err != nil {
@@ -771,10 +771,10 @@ func seedChannelRichModels(tb testing.TB, ctx context.Context, repo persistence.
 
 func seedResourceMember(t *testing.T, store persistence.OrganizationStore, id string) {
 	t.Helper()
-	if err := store.CreateInvitation(t.Context(), models.BootstrapUserID, id, id, "member", time.Now().Add(time.Hour).Unix()); err != nil {
+	if err := store.CreateInvitation(testOrgContext(t), models.BootstrapUserID, id, id, "member", time.Now().Add(time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.AcceptInvitation(t.Context(), id, time.Now().Unix(), models.Account{UserID: id, Username: id}, "", ""); err != nil {
+	if _, err := store.AcceptInvitation(testOrgContext(t), id, time.Now().Unix(), models.Account{UserID: id, Username: id}, "", ""); err != nil {
 		t.Fatal(err)
 	}
 }

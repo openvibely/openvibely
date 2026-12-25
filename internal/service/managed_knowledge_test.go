@@ -20,7 +20,7 @@ import (
 )
 
 func TestMainModelKnowledgeChatAndTaskPermissions(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	require.NoError(t, os.WriteFile(filepath.Join(project.RepoPath, ".openvibely/memories/chat_memory.md"), []byte("durable fact"), 0644))
@@ -125,7 +125,7 @@ func TestMainModelKnowledgeChatAndTaskPermissions(t *testing.T) {
 }
 
 func TestManagedKnowledgeProjectAndAgentBoundary(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	one := createChatMemoryProject(t, ctx, stores.Projects)
 	two := createChatMemoryProject(t, ctx, stores.Projects)
@@ -148,7 +148,7 @@ func TestManagedKnowledgeProjectAndAgentBoundary(t *testing.T) {
 }
 
 func TestManagedKnowledgeIndependentControlsAndMaintenance(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	root := filepath.Join(project.RepoPath, ".openvibely")
@@ -224,7 +224,7 @@ func TestManagedKnowledgeIndependentControlsAndMaintenance(t *testing.T) {
 }
 
 func TestManagedKnowledgeAssignedAgentGrantsAndIndexRefresh(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	agent := &models.Agent{ID: "knowledge-agent", Key: "knowledge_agent", Name: "Knowledge", Enabled: true, ProjectID: project.ID, Tools: []string{"memory_view", "memory_save"}}
@@ -268,7 +268,7 @@ func TestManagedKnowledgeAssignedAgentGrantsAndIndexRefresh(t *testing.T) {
 }
 
 func TestObsoletePersistedCuratorHooksNeverInvokeModels(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	worker := NewWorkerService(nil, 0, stores.Projects)
 	worker.SetLifecycleAgentRepo(stores.Agents)
@@ -297,7 +297,7 @@ func TestObsoletePersistedCuratorHooksNeverInvokeModels(t *testing.T) {
 }
 
 func TestKnowledgeChangesWithinSameTurn(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	worker := NewWorkerService(nil, 0, stores.Projects)
@@ -320,7 +320,7 @@ func TestKnowledgeChangesWithinSameTurn(t *testing.T) {
 
 func TestManagedKnowledgePermissionsEnabledDuringTurn(t *testing.T) {
 	for _, chat := range []bool{false, true} {
-		ctx := context.Background()
+		ctx := testOrgContext(t)
 		stores := teststores.New(t).Stores
 		project := createChatMemoryProject(t, ctx, stores.Projects)
 		writeLifecycleStandaloneSkill(t, filepath.Join(project.RepoPath, ".openvibely"), "documents", "Document instructions")
@@ -362,7 +362,7 @@ func TestManagedKnowledgePermissionsEnabledDuringTurn(t *testing.T) {
 }
 
 func TestManagedAgentPermissionsChangeWithinTurn(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	agent := &models.Agent{ID: "live-agent", Key: "live_agent", Name: "Live", Enabled: true, ProjectID: project.ID, Tools: []string{"memory_view"}}
@@ -488,7 +488,7 @@ func TestManagedScopedSearchChecksEachFile(t *testing.T) {
 
 // Resolve the prompt on every request, including grants/revocations inside a turn.
 func TestManagedKnowledgeInstructionsFollowIndividualAgentGrants(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	project.SkillMemoryPermissions = &models.SkillMemoryPermissions{WriteSkills: true, WriteMemories: true}

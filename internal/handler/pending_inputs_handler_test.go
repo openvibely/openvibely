@@ -489,7 +489,7 @@ func TestQueuedSteerIdleFallback(t *testing.T) {
 	for _, chat := range []bool{false, true} {
 		t.Run(fmt.Sprintf("chat=%t", chat), func(t *testing.T) {
 			h, e, configs := setupTestHandler(t)
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, configs)
 			project := createProject(t, h, "Idle steer")
 			task := createTask(t, h, project.ID, "Thread", func(task *models.Task) {
@@ -554,7 +554,7 @@ func TestQueuedSteerEmailSession(t *testing.T) {
 	for _, state := range []string{"running", "web", "other-email", "idle", "busy", "superseded"} {
 		t.Run(state, func(t *testing.T) {
 			h, e, configs := setupTestHandler(t)
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, configs)
 			project := createProject(t, h, "Email steering")
 			start := func(title, session string) *models.Execution {
@@ -639,7 +639,7 @@ func TestQueuedSteerEmailSession(t *testing.T) {
 }
 
 func TestTaskSteeringQueuesAfterFinalInputCheck(t *testing.T) {
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h, e, configs, _ := setupTestHandlerWithStores(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Git finalization")

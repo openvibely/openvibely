@@ -97,7 +97,7 @@ func TestTaskResourcePermissionMatrix(t *testing.T) {
 
 func TestTaskHTTPViewerCannotDeleteOrEnableAutoMerge(t *testing.T) {
 	tc, e := organizationTestApp(t, true)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	org := tc.handler.organizationSvc
 	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
@@ -140,7 +140,7 @@ func TestTaskHTTPAuthOffCanEditPriority(t *testing.T) {
 	task := createTask(t, tc.handler, "default", "Local task", func(t *models.Task) { t.Category = models.CategoryBacklog })
 	result := orgRequest(e, http.MethodPatch, "/tasks/"+task.ID+"/details/property?project_id=default", url.Values{"field": {"priority"}, "value": {"4"}}, nil)
 	require.Equal(t, http.StatusOK, result.Code, result.Body.String())
-	saved, err := tc.stores.Tasks.GetByID(t.Context(), task.ID)
+	saved, err := tc.stores.Tasks.GetByID(targetOwnerContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, 4, saved.Priority)
 }

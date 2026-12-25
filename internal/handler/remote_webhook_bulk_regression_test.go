@@ -41,7 +41,7 @@ func TestRemoteWebhookBulkDeletesOnOwner(t *testing.T) {
 	require.Equal(t, 200, rec.Code)
 	require.Eventually(t, func() bool { return len(hub.Servers(models.BootstrapUserID)) == 1 }, 5*time.Second, 20*time.Millisecond)
 	sid := savedServerID(t, h)
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	for _, path := range []string{"/channels/webhooks/bulk", "/channels/bulk"} {
 		t.Run(path, func(t *testing.T) {

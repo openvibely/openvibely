@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -37,7 +36,7 @@ func TestCancelThreadInput_NonExistentID(t *testing.T) {
 
 func TestCancelThreadInput_SuccessReportsCancelled(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
 	queued := &models.ThreadInput{
@@ -123,7 +122,7 @@ func TestCancelThreadInput_AlreadyAppliedReturnsRemovedRow(t *testing.T) {
 
 func TestCancelThreadInput_PreparedSteeringReturnsRemovedRow(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
 
@@ -255,7 +254,7 @@ func TestEditThreadInput(t *testing.T) {
 			if scope == models.ThreadInputScopeTask {
 				select {
 				case event := <-sub:
-					require.Equal(t, events.TaskEvent{Type: events.TaskThreadInputEdited, Message: stored.Content, ProjectID: p.ID, TaskID: task.ID, PendingInputID: input.ID}, event)
+					require.Equal(t, events.TaskEvent{Type: events.TaskThreadInputEdited, ActorUserID: models.BootstrapUserID, Message: stored.Content, ProjectID: p.ID, TaskID: task.ID, PendingInputID: input.ID}, event)
 				case <-time.After(time.Second):
 					t.Fatal("missing edit notification")
 				}
@@ -352,7 +351,8 @@ func TestFinishingQueuedEditResumesAfterCompletedTurn(t *testing.T) {
 	for _, save := range []bool{false, true} {
 		t.Run(fmt.Sprint("save=", save), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
-			ctx := context.Background()
+			wireStreamingIdentity(tc.handler, tc.stores.Stores)
+			ctx := targetOwnerContext(t)
 			p := tc.CreateProject().Build()
 			task := tc.CreateTask(p.ID).Build()
 			agent, err := tc.llmConfigRepo.GetDefault(ctx)
@@ -439,7 +439,7 @@ func queuedSwarmWorker(t *testing.T) (*TestContext, *models.Task, *models.Task, 
 	t.Helper()
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	svc := service.NewSwarmService(h.taskSvc, h.taskRepo, h.execRepo, nil)
 	h.swarmSvc = svc
@@ -457,7 +457,7 @@ func queuedSwarmWorker(t *testing.T) (*TestContext, *models.Task, *models.Task, 
 
 func TestCancelLastQueuedSwarmInputReleasesReviewer(t *testing.T) {
 	tc, parent, worker, input := queuedSwarmWorker(t)
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, targetOwnerContext(t)
 	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
 	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
 	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
@@ -472,7 +472,7 @@ func TestCancelLastQueuedSwarmInputReleasesReviewer(t *testing.T) {
 
 func TestCancelLastQueuedSwarmInputOnFailedWorker(t *testing.T) {
 	tc, parent, worker, input := queuedSwarmWorker(t)
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, targetOwnerContext(t)
 	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusFailed))
 	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
 	before, err := h.taskRepo.GetByID(ctx, parent.ID)
@@ -490,7 +490,7 @@ func TestCancelLastQueuedSwarmInputOnFailedWorker(t *testing.T) {
 
 func TestCancelLastQueuedSwarmInputOnCancelledWorker(t *testing.T) {
 	tc, parent, worker, input := queuedSwarmWorker(t)
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, targetOwnerContext(t)
 	sibling := &models.Task{
 		ProjectID: parent.ProjectID, ParentTaskID: &parent.ID, Title: "UI", Prompt: "Build UI",
 		Category: models.CategoryActive, Status: models.StatusRunning,

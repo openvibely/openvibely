@@ -29,7 +29,7 @@ func TestIsTerminalStatus(t *testing.T) {
 
 // TestTaskLineage_PersistsInDB verifies lineage fields round-trip through DB.
 func TestTaskLineage_PersistsInDB(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	broadcaster := events.NewBroadcaster()
 	env := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 	taskRepo := env.Tasks
@@ -88,7 +88,7 @@ func TestTaskLineage_PersistsInDB(t *testing.T) {
 
 // TestTaskLineage_HasNonTerminalDescendants verifies descendant check.
 func TestTaskLineage_HasNonTerminalDescendants(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	broadcaster := events.NewBroadcaster()
 	env := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 	taskRepo := env.Tasks
@@ -250,7 +250,7 @@ func TestWorkerService_DependencyGating(t *testing.T) {
 // TestTaskLineage_NonChainedTasksUnaffected verifies that non-chained tasks
 // dispatch immediately without any lineage checks.
 func TestTaskLineage_NonChainedTasksUnaffected(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	broadcaster := events.NewBroadcaster()
 	env := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 	taskRepo := env.Tasks
@@ -294,7 +294,7 @@ func TestTaskLineage_NonChainedTasksUnaffected(t *testing.T) {
 
 // TestTaskLineage_ChainCreationSetsLineageDepth verifies multi-level chain depth.
 func TestTaskLineage_ChainCreationSetsLineageDepth(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	broadcaster := events.NewBroadcaster()
 	env := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 	taskRepo := env.Tasks

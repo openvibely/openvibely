@@ -146,7 +146,7 @@ func TestSchedulerRecoversAdmissionBeforeWorkerSubmission(t *testing.T) {
 
 func TestCalendarWorkerRestartExecutesReservedRun(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	defer cancel()
 	tasks := storeEnv.Stores.Tasks
 	schedules := storeEnv.Stores.Schedules

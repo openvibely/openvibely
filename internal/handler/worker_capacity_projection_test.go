@@ -26,6 +26,7 @@ const workerCapacityPollSQLStatementCount = 3
 // must remain available to detail reads without being loaded for this table.
 func TestHandlerWorkerCapacityRowsUseCompactProjectProjection(t *testing.T) {
 	h, e, _, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
+	initializeTestServerAdmin(t, stores)
 	counter := stores.IO
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 

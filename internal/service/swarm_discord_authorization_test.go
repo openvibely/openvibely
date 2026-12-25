@@ -212,8 +212,8 @@ func (s *swarmBeforeRerunStore) PreparePlannerFollowup(ctx context.Context, pare
 func TestActiveLaneSwarmStartIsAtomicAndRechecksSavedSender(t *testing.T) {
 	for _, revoked := range []bool{false, true} {
 		env := teststores.New(t)
-		ctx := t.Context()
-		owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+		ctx := testOrgContext(t)
+		owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 		entry := &models.DiscordAuthorizedUser{ProjectID: "default", DiscordUserID: "123456789"}
 		require.NoError(t, env.DiscordAuth.Create(owner, entry))
 		require.NoError(t, env.DiscordAuth.BindApplicationUser(owner, "default", entry.ID, models.BootstrapUserID))
@@ -334,8 +334,8 @@ func (s *swarmBeforePlanCommitStore) ApplySwarmPlan(ctx context.Context, commit 
 
 func TestPlanApplicationIsAtomicAndRunsAsSavedPlannerIdentity(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx := testOrgContext(t)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	entry := &models.DiscordAuthorizedUser{ProjectID: "default", DiscordUserID: "123456789"}
 	require.NoError(t, env.DiscordAuth.Create(owner, entry))
 	require.NoError(t, env.DiscordAuth.BindApplicationUser(owner, "default", entry.ID, models.BootstrapUserID))
@@ -422,7 +422,7 @@ func TestPlanApplicationIsAtomicAndRunsAsSavedPlannerIdentity(t *testing.T) {
 
 func TestCommittedPlanWorkersAreRecoverableBeforeSubmission(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, nil)
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Recover plan", Prompt: "Build", MaxWorkers: 2})
 	require.NoError(t, err)

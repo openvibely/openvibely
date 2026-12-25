@@ -45,7 +45,7 @@ func setupPluginPages(t *testing.T) *pluginTestEnv {
 		env.starts = append(env.starts, p)
 		return nil
 	}
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	pkg, err := mgr.InstallFromDir(ctx, "../pageplugins/testdata/sales", "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestPluginBridge_ButtonAndAgentToolShareOperation(t *testing.T) {
 		t.Fatalf("stop = %d", rec.Code)
 	}
 	taskID, _ := env.mgr.Store().GetConversationTask(context.Background(), env.inA.ID)
-	task, _ := env.h.taskRepo.GetByID(context.Background(), taskID)
+	task, _ := env.h.taskRepo.GetByID(targetOwnerContext(t), taskID)
 	if task == nil || task.ProjectID != env.projA.ID || task.Status == models.StatusRunning {
 		t.Fatalf("conversation task not persisted/stopped: %+v", task)
 	}
@@ -439,11 +439,11 @@ func TestPluginDisableCancelsOnlyOwningConversation(t *testing.T) {
 			if b.CancellationContext == nil || b.CancellationContext.Err() != nil {
 				t.Fatal("other page cancelled")
 			}
-			exec, err := env.h.execRepo.GetByID(t.Context(), a.ExecID)
+			exec, err := env.h.execRepo.GetByID(targetOwnerContext(t), a.ExecID)
 			if err != nil || exec.Status != models.ExecCancelled {
 				t.Fatalf("execution not cancelled: %+v %v", exec, err)
 			}
-			other, err := env.h.execRepo.GetByID(t.Context(), b.ExecID)
+			other, err := env.h.execRepo.GetByID(targetOwnerContext(t), b.ExecID)
 			if err != nil || other.Status != models.ExecRunning {
 				t.Fatalf("other execution affected: %+v %v", other, err)
 			}
@@ -496,7 +496,7 @@ func TestPluginNavigationRetiresSubscriptionNotConversation(t *testing.T) {
 	if started.CancellationContext.Err() != nil {
 		t.Fatal("navigation cancelled response")
 	}
-	exec, err := env.h.execRepo.GetByID(t.Context(), started.ExecID)
+	exec, err := env.h.execRepo.GetByID(targetOwnerContext(t), started.ExecID)
 	if err != nil || exec.Status != models.ExecRunning {
 		t.Fatal("navigation stopped persisted execution")
 	}
@@ -531,7 +531,7 @@ func TestPluginChatComposerStaleStop(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), turn.ExecID) {
 		t.Fatal("stale stop lost current composer state", rec.Body.String())
 	}
-	active, err := env.h.execRepo.GetByID(context.Background(), turn.ExecID)
+	active, err := env.h.execRepo.GetByID(targetOwnerContext(t), turn.ExecID)
 	if err != nil || active.Status != models.ExecRunning {
 		t.Fatal("stale stop cancelled current turn", err)
 	}

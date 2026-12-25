@@ -145,7 +145,7 @@ func (xMentionFailureAPI) Post(context.Context, string, string) (string, error) 
 
 func TestXCredentialsBlankFieldsPreserveSavedSecrets(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	saved := map[string]string{
 		service.XSettingConsumerKey:       "saved-consumer-key",
 		service.XSettingConsumerSecret:    "saved-consumer-secret",
@@ -171,7 +171,7 @@ func TestXCredentialsBlankFieldsPreserveSavedSecrets(t *testing.T) {
 
 func TestXConfigureProviderFailureDoesNotOverwriteSettingsOrStopExistingService(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	auth := db.XAuth
 	selections := db.XUserProjects
 	contexts := db.XTaskContexts
@@ -242,10 +242,11 @@ func TestXConfigureInstallsCandidateBeforeFirstPoll(t *testing.T) {
 
 func TestXConfigureInitializesCursorAndCancelsReplacedService(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	require.NoError(t, h.settingsRepo.Set(ctx, service.XSettingAccessToken, "old-token"))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), service.XSettingAccountID, "old"))
 	require.NoError(t, db.Fixtures.SeedMigratedChannelConnection(ctx, "x", "x", "old"))
-	require.NoError(t, db.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "announcements", ProjectID: "default", Platform: "x", TargetKind: "account", TargetID: "me", Name: "announcements", ConnectionID: "legacy:x"}))
+	require.NoError(t, db.Fixtures.SeedChannelTarget(testOrgContext(t), models.ChannelTarget{ID: "announcements", ProjectID: "default", Platform: "x", TargetKind: "account", TargetID: "me", Name: "announcements", ConnectionID: "legacy:x"}))
 	router := service.NewChannelMessageRouter(db.ChannelTargets, db.Settings)
 	router.ConfigureConnections(db.ChannelConnections, nil, nil)
 	h.SetChannelMessageRouter(router)
@@ -254,8 +255,7 @@ func TestXConfigureInitializesCursorAndCancelsReplacedService(t *testing.T) {
 	contextRepo := db.XTaskContexts
 	receiptRepo := db.XInboundReceipts
 	h.SetXRepositories(authRepo, selectionRepo, contextRepo, receiptRepo)
-	require.NoError(t, h.settingsRepo.Set(context.Background(), service.XSettingAccountID, "old"))
-	require.NoError(t, h.settingsRepo.Set(context.Background(), service.XSettingPaginationState, `{"next_token":"stale-token"}`))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), service.XSettingPaginationState, `{"next_token":"stale-token"}`))
 	oldAPI := &cancelAwareXAPI{started: make(chan struct{}), cancelled: make(chan struct{})}
 	old := service.NewXService(service.XCredentials{ConsumerKey: "old-key", ConsumerSecret: "old-secret", AccessToken: "old-token", AccessTokenSecret: "old-token-secret"}, h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
 	old.SetAPI(oldAPI)
@@ -284,14 +284,14 @@ func TestXConfigureInitializesCursorAndCancelsReplacedService(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("replaced X poller was not cancelled")
 	}
-	cursor, err := h.settingsRepo.Get(context.Background(), service.XSettingSinceID)
+	cursor, err := h.settingsRepo.Get(targetOwnerContext(t), service.XSettingSinceID)
 	require.NoError(t, err)
 	require.Equal(t, "99", cursor)
-	paginationState, err := h.settingsRepo.Get(context.Background(), service.XSettingPaginationState)
+	paginationState, err := h.settingsRepo.Get(targetOwnerContext(t), service.XSettingPaginationState)
 	require.NoError(t, err)
 	require.Empty(t, paginationState)
 	require.True(t, h.xService.Status().Running)
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	checkpoint, page, err := db.ChannelConnections.Checkpoint(owner, "legacy:x")
 	require.NoError(t, err)
 	require.Equal(t, "99", checkpoint)
@@ -324,7 +324,7 @@ func TestXReconfigurationFencesOldInFlightCursorWrite(t *testing.T) {
 	contexts := db.XTaskContexts
 	receipts := db.XInboundReceipts
 	h.SetXRepositories(auth, selections, contexts, receipts)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	require.NoError(t, h.settingsRepo.SetMany(ctx, map[string]string{
 		service.XSettingConsumerKey: "old-key", service.XSettingConsumerSecret: "old-secret",
 		service.XSettingAccessToken: "old-token", service.XSettingAccessTokenSecret: "old-token-secret",
@@ -366,7 +366,7 @@ func TestXReconfigurationFencesOldInFlightCursorWrite(t *testing.T) {
 
 func TestXStopServiceStopsDynamicallyInstalledPoller(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	require.NoError(t, h.settingsRepo.Set(context.Background(), service.XSettingAccountID, "dynamic"))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), service.XSettingAccountID, "dynamic"))
 	api := &cancelAwareXAPI{started: make(chan struct{}), cancelled: make(chan struct{})}
 	svc := service.NewXService(service.XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"}, h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
 	svc.SetAPI(api)
@@ -394,34 +394,34 @@ func TestXCompletionUsesOnlyOriginatingAccount(t *testing.T) {
 	h.SetXService(svc)
 	task := &models.Task{ID: "task", Category: models.CategoryActive, CreatedVia: models.TaskOriginX}
 
-	h.sendChannelResponse(context.Background(), task, service.ChannelReplyContext{Source: models.TaskOriginX, XAccountID: "old-account", XReplyToTweetID: "old-tweet"}, "done", "", 0)
+	h.sendChannelResponse(targetOwnerContext(t), task, service.ChannelReplyContext{Source: models.TaskOriginX, XAccountID: "old-account", XReplyToTweetID: "old-tweet"}, "done", "", 0)
 	require.Empty(t, api.posted)
-	h.sendChannelResponse(context.Background(), task, service.ChannelReplyContext{Source: models.TaskOriginX, XAccountID: "new-account", XReplyToTweetID: "new-tweet"}, "done", "", 0)
+	h.sendChannelResponse(targetOwnerContext(t), task, service.ChannelReplyContext{Source: models.TaskOriginX, XAccountID: "new-account", XReplyToTweetID: "new-tweet"}, "done", "", 0)
 	require.Equal(t, []string{"new-tweet|done"}, api.posted)
 }
 
 func TestXQueuedInputRuntimePreservesAuthorizedProjectSwitchPersistence(t *testing.T) {
-	h, _, _, db := setupTestHandlerWithStores(t)
+	h, _, _, db := setupStreamingHandlerWithStores(t)
 	p1 := createProject(t, h, "Queued X One")
 	p2 := createProject(t, h, "Queued X Two")
 	auth := db.XAuth
 	selections := db.XUserProjects
 	contexts := db.XTaskContexts
 	receipts := db.XInboundReceipts
-	require.NoError(t, auth.Create(context.Background(), &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123"}))
-	require.NoError(t, auth.Create(context.Background(), &models.XAuthorizedUser{ProjectID: p2.ID, XUserID: "123"}))
+	require.NoError(t, auth.Create(targetOwnerContext(t), &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123"}))
+	require.NoError(t, auth.Create(targetOwnerContext(t), &models.XAuthorizedUser{ProjectID: p2.ID, XUserID: "123"}))
 	h.SetXRepositories(auth, selections, contexts, receipts)
 	input := models.ThreadInput{Source: models.TaskOriginX, ProjectID: p1.ID, XAccountID: "bot-account", XUserID: "123", XUsername: "alice", XConversationID: "conversation", XReplyToTweetID: "tweet"}
 	require.Equal(t, "bot-account", channelReplyFromThreadInput(input).XAccountID)
 
 	runtime := h.xRuntimeToolsForThreadInput("promoted-task", input)
 	require.NotNil(t, runtime)
-	output, handled, isError, err := runtime.Executor(context.Background(), "switch_project", []byte(`{"project":"Queued X Two"}`))
+	output, handled, isError, err := runtime.Executor(targetOwnerContext(t), "switch_project", []byte(`{"project":"Queued X Two"}`))
 	require.True(t, handled)
 	require.False(t, isError)
 	require.NoError(t, err)
 	require.Contains(t, output, "Queued X Two")
-	selected, err := selections.GetUserProject(context.Background(), "123")
+	selected, err := selections.GetUserProject(targetOwnerContext(t), "123")
 	require.NoError(t, err)
 	require.Equal(t, p2.ID, selected)
 }
@@ -434,7 +434,7 @@ func TestGenericChannelStatusReportsRunningButUnhealthyXAsNotConnected(t *testin
 	contexts := db.XTaskContexts
 	receipts := db.XInboundReceipts
 	h.SetXRepositories(auth, selections, contexts, receipts)
-	require.NoError(t, h.settingsRepo.Set(context.Background(), service.XSettingAccountID, "bot"))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), service.XSettingAccountID, "bot"))
 	svc := service.NewXService(service.XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"}, h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
 	svc.SetAPI(failingXSettingsAPI{err: errors.New("mention access revoked")})
 	svc.SetRepositories(auth, selections, contexts, receipts, h.threadInputRepo)
@@ -458,8 +458,8 @@ func TestGenericChannelStatusRetainsXReadinessAndAuthorization(t *testing.T) {
 	contexts := db.XTaskContexts
 	receipts := db.XInboundReceipts
 	h.SetXRepositories(auth, selections, contexts, receipts)
-	require.NoError(t, auth.Create(context.Background(), &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
-	require.NoError(t, h.settingsRepo.Set(context.Background(), service.XSettingAccountID, "bot"))
+	require.NoError(t, auth.Create(targetOwnerContext(t), &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), service.XSettingAccountID, "bot"))
 	svc := service.NewXService(service.XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"}, h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
 	svc.SetAPI(&readyXSettingsAPI{})
 	svc.SetRepositories(auth, selections, contexts, receipts, h.threadInputRepo)

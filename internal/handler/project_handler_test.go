@@ -265,7 +265,7 @@ func TestUpdateProject_WhitespaceOnlyName_Rejected(t *testing.T) {
 		t.Fatalf("expected 400 for whitespace-only rename, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	reloaded, err := tc.handler.projectSvc.GetByID(context.Background(), project.ID)
+	reloaded, err := tc.handler.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 	if err != nil {
 		t.Fatalf("reloading project failed: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestUpdateProject_TrimsSurroundingWhitespaceInName(t *testing.T) {
 		t.Fatalf("expected 303, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	reloaded, err := tc.handler.projectSvc.GetByID(context.Background(), project.ID)
+	reloaded, err := tc.handler.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 	if err != nil {
 		t.Fatalf("reloading project failed: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestUpdateProject_InvalidMaxWorkersRejectedWithoutMutation(t *testing.T) {
 			tc := NewStoreTestContext(t)
 			limit := 2
 			project := &models.Project{Name: "Worker Limited Project", MaxWorkers: &limit}
-			if err := tc.handler.projectSvc.Create(context.Background(), project); err != nil {
+			if err := tc.handler.projectSvc.Create(testOrgContext(t), project); err != nil {
 				t.Fatalf("create project: %v", err)
 			}
 
@@ -320,7 +320,7 @@ func TestUpdateProject_InvalidMaxWorkersRejectedWithoutMutation(t *testing.T) {
 				t.Fatalf("expected max-workers validation toast, got %q", trigger)
 			}
 
-			reloaded, err := tc.handler.projectSvc.GetByID(context.Background(), project.ID)
+			reloaded, err := tc.handler.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 			if err != nil {
 				t.Fatalf("reloading project failed: %v", err)
 			}
@@ -451,7 +451,7 @@ func TestViewSchedule_UsesCompactModelProjection(t *testing.T) {
 	h, e, llmConfigRepo, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO
 	project := createProject(t, h, "Schedule Projection")
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	teststores.ClearLLMConfigs(t, stores.LLMConfigs)
 	largeBody := strings.Repeat("x", 1024*1024)
@@ -853,13 +853,13 @@ func TestUpdateProjectSkillMemoryChoicesSurviveUnrelatedUpdates(t *testing.T) {
 	form := url.Values{"name": {project.Name}, "repo_source": {"local"}, "skill_memory_settings_present": {"true"}, "allow_global_skill_writes": {"on"}, "read_skills": {"on"}, "write_memories": {"on"}}
 	response := tc.HTTP().Put("/projects/" + project.ID).WithForm(form).Execute()
 	require.Equal(t, http.StatusSeeOther, response.Code, response.Body.String())
-	saved, err := tc.handler.projectSvc.GetByID(context.Background(), project.ID)
+	saved, err := tc.handler.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.SkillMemoryPermissions{ReadSkills: true, WriteMemories: true, AllowGlobalSkillWrites: true}, saved.ManagedPermissions())
 	// A request from another project form must not reset unchecked choices.
 	response = tc.HTTP().Put("/projects/" + project.ID).WithForm(url.Values{"name": {"Renamed"}, "repo_source": {"local"}}).Execute()
 	require.Equal(t, http.StatusSeeOther, response.Code, response.Body.String())
-	saved, err = tc.handler.projectSvc.GetByID(context.Background(), project.ID)
+	saved, err = tc.handler.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.SkillMemoryPermissions{ReadSkills: true, WriteMemories: true, AllowGlobalSkillWrites: true}, saved.ManagedPermissions())
 	form.Del("allow_global_skill_writes")
@@ -867,7 +867,7 @@ func TestUpdateProjectSkillMemoryChoicesSurviveUnrelatedUpdates(t *testing.T) {
 	form.Del("write_memories")
 	response = tc.HTTP().Put("/projects/" + project.ID).WithForm(form).Execute()
 	require.Equal(t, http.StatusSeeOther, response.Code, response.Body.String())
-	saved, err = tc.handler.projectSvc.GetByID(context.Background(), project.ID)
+	saved, err = tc.handler.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.SkillMemoryPermissions{}, saved.ManagedPermissions())
 }
@@ -894,7 +894,7 @@ func TestCreateProjectKnowledgePermissions(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 			location, err := url.Parse(rec.Header().Get("Location"))
 			require.NoError(t, err)
-			saved, err := tc.projectRepo.GetByID(t.Context(), location.Query().Get("project_id"))
+			saved, err := tc.projectRepo.GetByID(targetOwnerContext(t), location.Query().Get("project_id"))
 			require.NoError(t, err)
 			require.NotNil(t, saved)
 			require.Equal(t, expected, saved.ManagedPermissions())

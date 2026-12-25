@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -21,7 +20,7 @@ func TestScheduleCalendarActionBulkSelectionAndProjectIsolation(t *testing.T) {
 	repo := storeEnv.Stores.Schedules
 	tasks := storeEnv.Stores.Tasks
 	h := &Handler{scheduleRepo: repo}
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	var ids []string
 	for i := 0; i < 2; i++ {
 		task := &models.Task{ProjectID: "default", Title: fmt.Sprintf("Calendar %d", i), Prompt: "test", Category: models.CategoryScheduled, Status: models.StatusPending}

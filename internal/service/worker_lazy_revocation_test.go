@@ -36,7 +36,7 @@ func TestWorkerAlreadyRunningFinishesAfterRevocationWithoutPolling(t *testing.T)
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
 	actor := models.WithPrincipal(ctx, user.Principal)
 	model := &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test-model", AuthMethod: models.AuthMethodAPIKey, IsDefault: true}
-	require.NoError(t, env.LLMConfigs.Create(ctx, model))
+	require.NoError(t, env.LLMConfigs.Create(testOrgContext(t), model))
 	task := &models.Task{ProjectID: "default", Title: "Already running", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "Finish work", AgentID: &model.ID, Priority: 2}
 	require.NoError(t, env.Tasks.Create(actor, task))
 	started := make(chan context.Context, 1)
@@ -119,7 +119,7 @@ func TestWorkerRevokedAfterReservedClaim(t *testing.T) {
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
 	actor := models.WithPrincipal(ctx, user.Principal)
 	model := &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test-model", AuthMethod: models.AuthMethodAPIKey, IsDefault: true}
-	require.NoError(t, env.LLMConfigs.Create(ctx, model))
+	require.NoError(t, env.LLMConfigs.Create(testOrgContext(t), model))
 	task := &models.Task{ProjectID: "default", Title: "Reserved", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "Run", AgentID: &model.ID}
 	require.NoError(t, env.Tasks.Create(actor, task))
 	admissions, err := env.Tasks.MoveTasksToActiveLane(actor, task.ProjectID, []persistence.ActiveLaneTaskMove{{ID: task.ID, ExpectedCategory: models.CategoryBacklog, ExpectedStatus: models.StatusPending}}, models.StatusRunning)

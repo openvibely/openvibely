@@ -56,7 +56,7 @@ func TestProjectQuestionToolLoadsServerCatalog(t *testing.T) {
 	sub, err := cb.SubscribeProject(project.ID)
 	require.NoError(t, err)
 	defer cb.Unsubscribe(sub)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(targetOwnerContext(t))
 	defer cancel()
 	result := make(chan string, 1)
 	go func() {

@@ -17,7 +17,7 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
-func targetOwnerContext(t *testing.T) context.Context {
+func targetOwnerContext(t testing.TB) context.Context {
 	return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 }
 
@@ -192,7 +192,7 @@ func TestOutboundTargetFragmentsShareResolvedProjectContext(t *testing.T) {
 		TargetID:   "fragment-b@example.com",
 	}
 	for _, target := range []models.ChannelTarget{targetA, targetB} {
-		if err := tc.stores.Fixtures.SeedChannelTarget(context.Background(), target); err != nil {
+		if err := tc.stores.Fixtures.SeedChannelTarget(targetOwnerContext(t), target); err != nil {
 			t.Fatalf("upsert target %+v: %v", target, err)
 		}
 	}
@@ -259,7 +259,7 @@ func TestOutboundTargetFragmentsShareResolvedProjectContext(t *testing.T) {
 		false,
 	)
 
-	if err := tc.stores.Fixtures.RemoveAllProjects(context.Background()); err != nil {
+	if err := tc.stores.Fixtures.RemoveAllProjects(targetOwnerContext(t)); err != nil {
 		t.Fatalf("clear projects for empty-context regression: %v", err)
 	}
 	modalBody := requestFragment("/channels/outbound-targets")

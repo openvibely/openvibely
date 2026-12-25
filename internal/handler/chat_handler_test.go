@@ -30,7 +30,7 @@ import (
 
 func TestHandler_Chat(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -67,7 +67,7 @@ func TestHandler_Chat(t *testing.T) {
 
 func TestHandler_Chat_HTMX(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -109,7 +109,7 @@ func TestHandler_ChatRenderRoutesUseCompactModelPickerProjection(t *testing.T) {
 	counter := db.IO
 	wired := wireTestHandler(t, db.Stores, testHandlerOptions{})
 	h, e, llmConfigRepo := wired.Handler, wired.Echo, wired.LLMConfigRepo
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projects, err := h.projectSvc.List(ctx)
 	if err != nil || len(projects) == 0 {
 		t.Fatalf("list projects: %v", err)
@@ -177,7 +177,7 @@ func TestHandler_Chat_LayoutNoFixedHeights(t *testing.T) {
 	// Regression test: chat-messages must not have fixed min-height/max-height
 	// that cause the plan-complete prompt to push the composer out of view.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -213,7 +213,7 @@ func TestHandler_Chat_LayoutNoFixedHeights(t *testing.T) {
 
 func TestHandler_Chat_ModeSelectorBorderlessStyleMatchesModelSelector(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -243,7 +243,7 @@ func TestHandler_Chat_ModeSelectorBorderlessStyleMatchesModelSelector(t *testing
 
 func TestHandler_Chat_LightModeToolCallContrastStyles(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -295,7 +295,7 @@ func TestHandler_Chat_LightModeToolCallContrastStyles(t *testing.T) {
 
 func TestHandler_Chat_TaskCreateResultRowStyling(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -343,7 +343,7 @@ func TestHandler_Chat_TaskCreateResultRowStyling(t *testing.T) {
 
 func TestHandler_ChatSend(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -400,7 +400,7 @@ func TestHandler_ChatSend_HydratesSelectedModelWithoutEagerCatalogs(t *testing.T
 	counter := db.IO
 	wired := wireTestHandler(t, db.Stores, testHandlerOptions{})
 	h, e, llmConfigRepo := wired.Handler, wired.Echo, wired.LLMConfigRepo
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	teststores.ClearLLMConfigs(t, db.LLMConfigs)
 
 	largeProviderJSON := strings.Repeat("large-browser-chat-provider-json", 4096)
@@ -480,9 +480,9 @@ func TestHandler_ChatSend_HydratesSelectedModelWithoutEagerCatalogs(t *testing.T
 
 func TestHandler_ChatSend_MixtureSupportedAggregatorCreatesTaskThroughRuntimeTool(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
-	h, e, llmConfigRepo := setupTestHandler(t)
+	h, e, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	providerRequests := make(chan map[string]any, 2)
 	var providerMu sync.Mutex
@@ -577,9 +577,9 @@ func TestHandler_ChatSend_MixtureSupportedAggregatorCreatesTaskThroughRuntimeToo
 }
 
 func TestHandler_ChatSend_MixtureOllamaAggregatorLeavesActionMarkerTextInert(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
+	h, e, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	providerRequests := make(chan map[string]any, 1)
 	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -648,9 +648,9 @@ func TestHandler_ChatSend_MixtureOllamaAggregatorLeavesActionMarkerTextInert(t *
 }
 
 func TestHandler_ChatSend_MixtureOllamaAggregatorPlanModeDoesNotExecuteMarker(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
+	h, e, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	providerRequests := make(chan map[string]any, 1)
 	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -731,7 +731,7 @@ func TestHandler_ChatSend_EmptyMessage(t *testing.T) {
 
 func TestHandler_ChatSend_NoModelsConfiguredHTMX(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agents, err := llmConfigRepo.List(ctx)
 	if err != nil {
@@ -785,7 +785,7 @@ func TestHandler_ChatSend_NoModelsConfiguredHTMX(t *testing.T) {
 
 func TestHandler_ChatMessageWithExec_GeneratesCorrectHTML(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -846,7 +846,7 @@ func TestHandler_ChatMessageWithExec_GeneratesCorrectHTML(t *testing.T) {
 
 func TestHandler_ChatSend_CreatesTaskWithChatCategory(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -914,7 +914,7 @@ func TestHandler_ChatSend_CreatesTaskWithChatCategory(t *testing.T) {
 
 func TestHandler_Chat_LoadsRunningExecutions(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -1023,7 +1023,7 @@ func TestHandler_Chat_LoadsRunningExecutions(t *testing.T) {
 
 func TestHandler_ChatSend_StoresMessageInCorrectProject(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a second project (in addition to the default one)
 	project2 := &models.Project{
@@ -1128,7 +1128,7 @@ func TestHandler_ChatSend_StoresMessageInCorrectProject(t *testing.T) {
 
 func TestHandler_ClearChat(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -1232,7 +1232,7 @@ func TestHandler_ClearChat(t *testing.T) {
 
 func TestHandler_ClearChat_CleansExecutionLinkedPendingUploads(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Clear Chat Pending Uploads")
 	chatTask := createTask(t, h, project.ID, "Chat with queued upload", func(task *models.Task) {
@@ -1271,7 +1271,7 @@ func TestHandler_ClearChat_CleansExecutionLinkedPendingUploads(t *testing.T) {
 
 func TestHandler_ClearChat_OnlyDeletesCurrentProject(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -1361,7 +1361,7 @@ func TestHandler_ClearChat_OnlyDeletesCurrentProject(t *testing.T) {
 
 func TestHandler_ChatSend_FiltersRunningExecutionsFromHistory(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -1474,7 +1474,7 @@ func TestHandler_ChatSend_FiltersRunningExecutionsFromHistory(t *testing.T) {
 
 func TestHandler_ChatSend_QueuesBehindActiveChatTurn(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Chat Queue Project")
 	activeTask := createTask(t, h, project.ID, "Active Chat", func(tk *models.Task) {
@@ -1563,7 +1563,7 @@ func TestHandler_Chat_RendersSendButtonWhenNoActiveTurn(t *testing.T) {
 
 func TestHandler_ChatStop_CancelsActiveChatTurn(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Chat Stop Project")
 	activeTask := createTask(t, h, project.ID, "Active Chat Stop", func(tk *models.Task) {
@@ -1624,7 +1624,7 @@ func TestHandler_ChatStop_CancelsActiveChatTurn(t *testing.T) {
 
 func TestHandler_ChatStopRejectsDelayedPreviousTurn(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Delayed Chat Stop Project")
 	oldTask := createTask(t, h, project.ID, "Old chat turn", func(task *models.Task) {
@@ -1790,11 +1790,11 @@ func TestHandler_BrowserPendingAttachmentMetadataFailurePreservesReferencedSessi
 				Content:             "durable owner",
 				AttachmentSessionID: sessionID,
 			}
-			require.NoError(t, h.threadInputRepo.CreateQueued(context.Background(), owner))
+			require.NoError(t, h.threadInputRepo.CreateQueued(targetOwnerContext(t), owner))
 			sessionDir := filepath.Join(uploadsDir, "chat", "pending", sessionID)
 			require.NoError(t, os.MkdirAll(sessionDir, 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(sessionDir, "shared.txt"), []byte("content"), 0o600))
-			require.NoError(t, db.Fixtures.SetQueuedInputCreationFailure(context.Background(), "", true))
+			require.NoError(t, db.Fixtures.SetQueuedInputCreationFailure(targetOwnerContext(t), "", true))
 
 			form := url.Values{}
 			form.Set("message", "queued chat with shared attachment")
@@ -1804,7 +1804,7 @@ func TestHandler_BrowserPendingAttachmentMetadataFailurePreservesReferencedSessi
 			require.Equal(t, http.StatusInternalServerError, rec.Code)
 			require.FileExists(t, filepath.Join(sessionDir, "shared.txt"))
 
-			storedExec, err := h.execRepo.GetByID(context.Background(), activeExec.ID)
+			storedExec, err := h.execRepo.GetByID(targetOwnerContext(t), activeExec.ID)
 			require.NoError(t, err)
 			require.NotNil(t, storedExec)
 		})
@@ -2038,7 +2038,7 @@ func TestHandler_DirectBrowserAttachmentFailurePreservesReferencedSession(t *tes
 
 func TestHandler_ChatSteer_CreatesPendingSteeringInput(t *testing.T) {
 	h, e, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Chat Steering Project")
 	activeTask := createTask(t, h, project.ID, "Active Chat Steering", func(tk *models.Task) {
@@ -2083,7 +2083,7 @@ func TestHandler_ChatSteer_CreatesPendingSteeringInput(t *testing.T) {
 
 func TestHandler_ChatSteer_FailurePreservesAttachmentSessionForRetry(t *testing.T) {
 	h, e, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Failed Chat steer attachment retry")
 	activeTask := createTask(t, h, project.ID, "Active Chat steer attachment retry", func(task *models.Task) {
@@ -2129,7 +2129,7 @@ func TestHandler_ChatSteer_FailurePreservesAttachmentSessionForRetry(t *testing.
 
 func TestHandler_ClearChat_CancelsPendingChatInputs(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Clear Pending Chat Inputs")
 	activeTask := createTask(t, h, project.ID, "Active Chat", func(tk *models.Task) {
@@ -2192,7 +2192,7 @@ func TestHandler_ClearChat_CancelsPendingChatInputs(t *testing.T) {
 
 func TestHandler_ClearChat_CancelsRunningGoroutines(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -2269,7 +2269,7 @@ func TestHandler_ClearChat_CancelsRunningGoroutines(t *testing.T) {
 
 func TestTaskRepo_ListRunningChatTaskIDs(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -2366,7 +2366,7 @@ func TestTaskRepo_ListRunningChatTaskIDs(t *testing.T) {
 
 func TestHandler_Chat_TaskLinksConvertedOnHTMXNavigation(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -2433,7 +2433,7 @@ func TestHandler_Chat_TaskLinksConvertedOnHTMXNavigation(t *testing.T) {
 
 func TestHandler_Chat_PlanModeRefreshPreservesToolCallHistoryRendering(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2515,7 +2515,7 @@ func TestHandler_Chat_PlanModeRefreshPreservesToolCallHistoryRendering(t *testin
 
 func TestHandler_Chat_NoLegacyDialogContainer(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a default agent
 	agent := &models.LLMConfig{
@@ -2689,7 +2689,7 @@ func TestBuildChatAttachmentModelContextMatchesPendingPreviewAndAPISavedFiles(t 
 
 func TestProcessAttachments_ImageFilesReturnedAsSeparateAttachments(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create necessary DB records (chat_attachments has FK to executions)
 	agent := &models.LLMConfig{
@@ -2750,7 +2750,7 @@ func TestProcessAttachments_ImageFilesReturnedAsSeparateAttachments(t *testing.T
 
 func TestProcessAttachments_LargeTextFileNotIncludedInline(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create necessary DB records
 	agent := &models.LLMConfig{
@@ -2821,7 +2821,7 @@ func TestProcessAttachments_NoSession(t *testing.T) {
 
 func TestProcessAttachments_MultipleImageTypes(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create necessary DB records
 	agent := &models.LLMConfig{
@@ -2880,7 +2880,7 @@ func TestProcessAttachments_MultipleImageTypes(t *testing.T) {
 
 func TestCopyChatAttachmentsToTask(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create necessary DB records
 	agent := &models.LLMConfig{
@@ -3003,7 +3003,7 @@ func TestCopyChatAttachmentsToTask_AbsolutePathsAccessible(t *testing.T) {
 	// so they can be accessed by the task execution agent even when it
 	// runs from a different working directory (e.g., the project's repo path).
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name: "Test Agent", Provider: models.ProviderTest,
@@ -3117,7 +3117,7 @@ func TestCopyFileAtomically_PublicationFailuresDoNotLeaveDestination(t *testing.
 
 func TestCopyChatAttachmentsToTask_UnicodeDuplicateAndMissingSourceAreAtomic(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := &models.LLMConfig{
 		Name: "Attachment Atomicity Agent", Provider: models.ProviderTest,
 		Model: "test-model", APIKey: "test-key", MaxTokens: 4096, Temperature: 1,
@@ -3186,7 +3186,7 @@ func TestCopyChatAttachmentsToTask_UnicodeDuplicateAndMissingSourceAreAtomic(t *
 
 func TestProcessAttachmentsWithReturn_MetadataFailurePreservesPendingSession(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := &models.LLMConfig{Name: "Pending Attachment Agent", Provider: models.ProviderTest, Model: "test", APIKey: "test", MaxTokens: 1024}
 	require.NoError(t, llmConfigRepo.Create(ctx, agent))
 	projects, err := h.projectSvc.List(ctx)
@@ -3220,7 +3220,7 @@ func TestProcessAttachmentsWithReturn_MetadataFailurePreservesPendingSession(t *
 func TestRollbackAttachmentPublications_MetadataDeleteFailureRetainsReferencedFile(t *testing.T) {
 	t.Run("chat attachment", func(t *testing.T) {
 		h, _, llmConfigRepo := setupTestHandler(t)
-		ctx := context.Background()
+		ctx := targetOwnerContext(t)
 		agent := &models.LLMConfig{Name: "Chat rollback agent", Provider: models.ProviderTest, Model: "test", APIKey: "test", MaxTokens: 1024}
 		require.NoError(t, llmConfigRepo.Create(ctx, agent))
 		projects, err := h.projectSvc.List(ctx)
@@ -3247,7 +3247,7 @@ func TestRollbackAttachmentPublications_MetadataDeleteFailureRetainsReferencedFi
 
 	t.Run("task attachment", func(t *testing.T) {
 		h, _, llmConfigRepo := setupTestHandler(t)
-		ctx := context.Background()
+		ctx := targetOwnerContext(t)
 		agent := &models.LLMConfig{Name: "Task rollback agent", Provider: models.ProviderTest, Model: "test", APIKey: "test", MaxTokens: 1024}
 		require.NoError(t, llmConfigRepo.Create(ctx, agent))
 		projects, err := h.projectSvc.List(ctx)
@@ -3273,7 +3273,7 @@ func TestRollbackAttachmentPublications_MetadataDeleteFailureRetainsReferencedFi
 
 func TestCopyChatAttachmentsToTask_NoAttachments(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create necessary DB records
 	agent := &models.LLMConfig{
@@ -3334,7 +3334,7 @@ func TestCopyChatAttachmentsToTask_NoAttachments(t *testing.T) {
 // from serving a cached HTMX partial when a full page is needed (e.g., duplicating a tab).
 func TestHandler_Chat_FullPageVsHTMXPartial(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:      "Test Agent",
@@ -3378,7 +3378,7 @@ func TestHandler_Chat_FullPageVsHTMXPartial(t *testing.T) {
 // with an image attachment renders the user message when an Anthropic API agent is available.
 func TestHandler_ChatSend_WithImageAttachment_AnthropicAgent(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create an Anthropic agent (supports vision)
 	agent := &models.LLMConfig{
@@ -3433,7 +3433,7 @@ func TestHandler_ChatSend_WithImageAttachment_AnthropicAgent(t *testing.T) {
 // instead of falling back to the available agent.
 func TestHandler_ChatSend_WithImageAttachment_TextOnlyAgent(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create ONLY a text-only test agent (no vision support)
 	agent := &models.LLMConfig{
@@ -3483,7 +3483,7 @@ func TestHandler_ChatSend_WithImageAttachment_TextOnlyAgent(t *testing.T) {
 // non-image attachment works correctly (no vision filtering needed).
 func TestHandler_ChatSend_WithTextAttachment(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Text-only test agent",
@@ -3526,7 +3526,7 @@ func TestHandler_ChatSend_WithTextAttachment(t *testing.T) {
 // hx-on::after-request handler in the chat form only clears input on success.
 func TestHandler_ChatSend_AfterRequestOnlyClearsOnSuccess(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:      "Test Agent",
@@ -3554,7 +3554,6 @@ func TestHandler_ChatSend_AfterRequestOnlyClearsOnSuccess(t *testing.T) {
 
 func TestHandler_ChatSend_BypassesProjectCapacity(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
 
 	// Create a project with max_workers=1
 	project := &models.Project{
@@ -3562,7 +3561,7 @@ func TestHandler_ChatSend_BypassesProjectCapacity(t *testing.T) {
 	}
 	maxWorkers := 1
 	project.MaxWorkers = &maxWorkers
-	err := h.projectSvc.Create(ctx, project)
+	err := h.projectSvc.Create(testOrgContext(t), project)
 	require.NoError(t, err)
 
 	// Create a default agent
@@ -3575,7 +3574,7 @@ func TestHandler_ChatSend_BypassesProjectCapacity(t *testing.T) {
 		Temperature: 1.0,
 		IsDefault:   true,
 	}
-	err = llmConfigRepo.Create(ctx, agent)
+	err = llmConfigRepo.Create(testOrgContext(t), agent)
 	require.NoError(t, err)
 
 	// Wire projectRepo into workerSvc so project limits are enforced
@@ -3603,7 +3602,7 @@ func TestHandler_ChatSend_BypassesProjectCapacity(t *testing.T) {
 
 func TestHandler_ChatSend_BypassesModelCapacity(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a project
 	project := &models.Project{
@@ -3654,12 +3653,10 @@ func TestHandler_ChatSend_BypassesModelCapacity(t *testing.T) {
 // task worker slots are fully saturated.
 func TestHandler_ChatSend_RespondsWhileTasksAtMaxCapacity(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-
 	// Create a project with max_workers=1
 	maxWorkers := 1
 	project := &models.Project{Name: "Saturated Project", MaxWorkers: &maxWorkers}
-	err := h.projectSvc.Create(ctx, project)
+	err := h.projectSvc.Create(testOrgContext(t), project)
 	require.NoError(t, err)
 
 	// Create an agent with max_workers=1
@@ -3673,7 +3670,7 @@ func TestHandler_ChatSend_RespondsWhileTasksAtMaxCapacity(t *testing.T) {
 		IsDefault:   true,
 		MaxWorkers:  1,
 	}
-	err = llmConfigRepo.Create(ctx, agent)
+	err = llmConfigRepo.Create(testOrgContext(t), agent)
 	require.NoError(t, err)
 
 	// Wire repos into workerSvc so limits are enforced
@@ -3713,12 +3710,12 @@ func TestHandler_ChatSend_RespondsWhileTasksAtMaxCapacity(t *testing.T) {
 // messages are accepted and queued when workers are at capacity (not rejected).
 // Interactive chat bypasses limits entirely; task follow-ups queue and wait for slots.
 func TestHandler_TaskThreadSend_QueuesWhenAtCapacity(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, e, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 
 	maxWorkers := 1
 	project := &models.Project{Name: "Limit Project", MaxWorkers: &maxWorkers}
-	err := h.projectSvc.Create(ctx, project)
+	err := h.projectSvc.Create(testOrgContext(t), project)
 	require.NoError(t, err)
 	h.workerSvc.SetProjectRepo(h.projectRepo)
 
@@ -3732,7 +3729,7 @@ func TestHandler_TaskThreadSend_QueuesWhenAtCapacity(t *testing.T) {
 		IsDefault:   true,
 		MaxWorkers:  1,
 	}
-	err = llmConfigRepo.Create(ctx, agent)
+	err = llmConfigRepo.Create(testOrgContext(t), agent)
 	require.NoError(t, err)
 	h.workerSvc.SetLLMConfigRepo(h.llmConfigRepo)
 
@@ -3744,7 +3741,7 @@ func TestHandler_TaskThreadSend_QueuesWhenAtCapacity(t *testing.T) {
 		Category:  models.CategoryCompleted,
 		AgentID:   &agent.ID,
 	}
-	err = h.taskRepo.Create(ctx, task)
+	err = h.taskRepo.Create(testOrgContext(t), task)
 	require.NoError(t, err)
 
 	// Saturate project slot
@@ -3782,8 +3779,9 @@ func TestHandler_TaskThreadSend_QueuesWhenAtCapacity(t *testing.T) {
 }
 
 func TestHandler_TaskThreadSend_LeavesCapacityQueueWhenGlobalAndProjectBecomeUnlimited(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, e, llmConfigRepo, adminStores := setupStreamingHandlerWithStores(t)
+	initializeTestServerAdmin(t, adminStores)
+	ctx := targetOwnerContext(t)
 
 	// Set the global ceiling through the same endpoint used by the Workers page
 	// before creating the project so the project cap is valid under that ceiling.
@@ -3792,7 +3790,7 @@ func TestHandler_TaskThreadSend_LeavesCapacityQueueWhenGlobalAndProjectBecomeUnl
 
 	projectLimit := 1
 	project := &models.Project{Name: "Follow-up Unlimited Project", MaxWorkers: &projectLimit}
-	require.NoError(t, h.projectSvc.Create(ctx, project))
+	require.NoError(t, h.projectSvc.Create(testOrgContext(t), project))
 	h.workerSvc.SetProjectRepo(h.projectRepo)
 	h.workerSvc.SetLLMConfigRepo(h.llmConfigRepo)
 
@@ -3806,7 +3804,7 @@ func TestHandler_TaskThreadSend_LeavesCapacityQueueWhenGlobalAndProjectBecomeUnl
 		Category:  models.CategoryCompleted,
 		AgentID:   &agent.ID,
 	}
-	require.NoError(t, h.taskRepo.Create(ctx, task))
+	require.NoError(t, h.taskRepo.Create(testOrgContext(t), task))
 
 	providerStarted := make(chan struct{})
 	providerRelease := make(chan struct{})
@@ -3856,12 +3854,12 @@ func TestHandler_TaskThreadSend_LeavesCapacityQueueWhenGlobalAndProjectBecomeUnl
 }
 
 func TestHandler_TaskThreadSend_QueueWaitDoesNotConsumeWorkerTimeout(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, e, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 
 	maxWorkers := 1
 	project := &models.Project{Name: "Slow Queue Project", MaxWorkers: &maxWorkers}
-	require.NoError(t, h.projectSvc.Create(ctx, project))
+	require.NoError(t, h.projectSvc.Create(testOrgContext(t), project))
 	h.workerSvc.SetProjectRepo(h.projectRepo)
 
 	agent := &models.LLMConfig{
@@ -3875,7 +3873,7 @@ func TestHandler_TaskThreadSend_QueueWaitDoesNotConsumeWorkerTimeout(t *testing.
 		MaxWorkers:    1,
 		WorkerTimeout: 1,
 	}
-	require.NoError(t, llmConfigRepo.Create(ctx, agent))
+	require.NoError(t, llmConfigRepo.Create(testOrgContext(t), agent))
 	h.workerSvc.SetLLMConfigRepo(h.llmConfigRepo)
 
 	task := &models.Task{
@@ -3885,7 +3883,7 @@ func TestHandler_TaskThreadSend_QueueWaitDoesNotConsumeWorkerTimeout(t *testing.
 		Category:  models.CategoryCompleted,
 		AgentID:   &agent.ID,
 	}
-	require.NoError(t, h.taskRepo.Create(ctx, task))
+	require.NoError(t, h.taskRepo.Create(testOrgContext(t), task))
 
 	providerCalled := make(chan struct{}, 1)
 	h.llmSvc.SetLLMCaller(llmCallerFunc(func(ctx context.Context, prompt string, attachments []models.Attachment, agent models.LLMConfig, execID string, workDir string) (string, string, int, error) {
@@ -3942,7 +3940,7 @@ func TestHandler_TaskThreadSend_QueueWaitDoesNotConsumeWorkerTimeout(t *testing.
 
 func TestHandler_TaskThreadSend_CancelQueuedCapacityWait(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	h.workerSvc.Resize(1)
 	project := &models.Project{Name: "Cancellable Global Queue Project"}
@@ -4038,7 +4036,7 @@ func TestHandler_TaskThreadSend_CancelQueuedCapacityWait(t *testing.T) {
 // which silently switched to the Default project.
 func TestHandler_Chat_ReconnectPreservesProjectID(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a second (non-default) project
 	project2 := &models.Project{
@@ -4111,7 +4109,7 @@ func TestHandler_Chat_PlanCompletionPrompt_CentralizedEvaluator(t *testing.T) {
 	// Verify the centralized evaluatePlanCompletionPrompt function exists and
 	// implements all required guards (streaming, mode, plan marker).
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4160,7 +4158,7 @@ func TestHandler_Chat_PlanCompletionPrompt_CentralizedEvaluator(t *testing.T) {
 func TestHandler_Chat_PlanCompletionPrompt_StreamingFlagOnSend(t *testing.T) {
 	// Verify that user send sets _chatStreamInProgress = true and hides prompt
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4197,7 +4195,7 @@ func TestHandler_Chat_PlanCompletionPrompt_LatestResponseOnly(t *testing.T) {
 	// Verify _getLatestCompletedAssistantText returns only the latest
 	// completed assistant text, not older messages with plan markers.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4243,7 +4241,7 @@ func TestHandler_Chat_PlanCompletionPrompt_LatestResponseOnly(t *testing.T) {
 func TestHandler_Chat_PlanCompletionPrompt_ModeSelectorPreference(t *testing.T) {
 	// Verify currentChatModeValue prefers visible select over hidden input
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4284,7 +4282,7 @@ func TestHandler_Chat_PlanCompletionPrompt_ModeRestoreReevaluatesOnHydration(t *
 	// Regression: after blur/focus reconnect HTMX swap, mode restoration from localStorage
 	// must re-evaluate plan prompt from durable assistant history so CTA does not disappear.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4338,7 +4336,7 @@ func TestHandler_Chat_PlanCompletionPrompt_ChatResponseDoneFallback(t *testing.T
 	// Verify chat_response_done SSE handler invokes plan completion evaluation
 	// as fallback when per-exec done event is missed.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4381,7 +4379,7 @@ func TestHandler_Chat_PlanCompletionPrompt_NewMessageSetsStreamingFlag(t *testin
 	// Verify chat_new_message SSE handler sets streaming flag and hides prompt,
 	// and guards against duplicate stream bubbles for the same exec_id.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4429,7 +4427,7 @@ func TestHandler_Chat_LiveStreamingUsesRenderStreamingContent(t *testing.T) {
 	// Live SSE bubble stream updates should use renderStreamingContent, matching
 	// thread behavior, rather than raw textContent assignment.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4475,7 +4473,7 @@ func TestHandler_Chat_PlanCompletionPrompt_StreamDoneEvaluatesBeforeTransforms(t
 	// done handler must invoke plan completion evaluation before transform helpers
 	// so prompt state updates even if transform code throws.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4518,7 +4516,7 @@ func TestHandler_Chat_PlanCompletionPrompt_SwapDoesNotClearStreamingFlag(t *test
 	// Verify that HTMX swap does NOT clear stream-in-progress for web sends.
 	// Stream state must only transition on stream done / chat_response_done.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4557,7 +4555,7 @@ func TestHandler_Chat_PlanCompletionPrompt_MultiTurnRegression(t *testing.T) {
 	// Regression test: plan turn shows prompt, subsequent non-plan turn hides it.
 	// The history evaluator must use ONLY the latest completed assistant message.
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4644,7 +4642,7 @@ func TestHandler_Chat_PlanCompletionPrompt_StreamErrorClearsFlag(t *testing.T) {
 	// clear _chatStreamInProgress and re-evaluate the plan prompt. Without this,
 	// the flag stays stuck true after a streaming failure and blocks prompt evaluation.
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4703,7 +4701,7 @@ func TestHandler_Chat_ReconnectRefreshSkipsWhileActiveStream(t *testing.T) {
 	// Visibility reconnect should keep active streams and unchanged completed
 	// transcript DOM mounted, while still reconciling genuinely missed state.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4754,7 +4752,7 @@ func TestHandler_Chat_PlanCompletionPrompt_ChatResponseDoneCompletedOutput(t *te
 	// Verify chat_response_done handler uses completed_output from event payload
 	// for both content reconciliation and plan-completion evaluation.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4796,7 +4794,7 @@ func TestHandler_Chat_AssistantBubbleRehydrationOnLoadAndSwap(t *testing.T) {
 	// Regression: hard refresh must rehydrate assistant bubbles from raw content
 	// so tool-call cards remain visible (same behavior as nav away/back).
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4830,7 +4828,7 @@ func TestHandler_Chat_PlanCompletionPrompt_ModeOrchestrateSuppresses(t *testing.
 	// When mode is orchestrate (not plan), prompt must stay hidden even if
 	// latest assistant response contains <proposed_plan>.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4865,7 +4863,7 @@ func TestHandler_Chat_PlanCompletionPrompt_ModeOrchestrateSuppresses(t *testing.
 
 func TestHandler_Chat_RenderChatMarkdown_EscapesRawHTMLLikeTags(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4915,7 +4913,7 @@ func TestHandler_Chat_PlanCompletionCTA_ServerRenderedPersistence(t *testing.T) 
 	// the server renders data-has-plan-completion="true" on the CTA div.
 	// This ensures the CTA state survives page refresh and navigation.
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -4978,7 +4976,7 @@ func TestHandler_Chat_PlanCompletionCTA_ServerRenderedFalseWithoutPlan(t *testin
 	// Verify that when the latest completed execution does NOT contain <proposed_plan>,
 	// the server renders data-has-plan-completion="false".
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -5031,7 +5029,7 @@ func TestHandler_Chat_PlanCompletionCTA_SubsequentNonPlanOverrides(t *testing.T)
 	// After a plan completion, if the user sends another message and gets a
 	// non-plan response, the CTA should not appear on refresh.
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -5107,7 +5105,7 @@ func TestHandler_Chat_PlanCompletionCTA_SubsequentNonPlanOverrides(t *testing.T)
 func TestHandler_Chat_PlanCompletionCTA_EmptyHistory(t *testing.T) {
 	// With no chat history, data-has-plan-completion must be "false".
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -5134,7 +5132,7 @@ func TestHandler_Chat_PlanCompletionCTA_EmptyHistory(t *testing.T) {
 func TestHandler_Chat_PlanCompletionCTA_ClearHistoryResetsFlag(t *testing.T) {
 	// Clearing chat history must reset data-has-plan-completion to false.
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -5194,7 +5192,7 @@ func TestHandler_Chat_PlanCompletionCTA_ClearHistoryResetsFlag(t *testing.T) {
 func TestHandler_Chat_PlanCompletionCTA_HTMXNavigation(t *testing.T) {
 	// Verify CTA state is correct on HTMX navigation (returns ChatContent, not full page)
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -5249,7 +5247,7 @@ func TestHandler_Chat_PlanCompletionCTA_HideClearsServerAttribute(t *testing.T) 
 	// Verify that hidePlanCompletionPrompt clears data-has-plan-completion
 	// so dismissed CTA doesn't reappear on refocus/reconnect.
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -5445,7 +5443,7 @@ func TestHandler_ClearChatDesktopRestoresDestinationAwareDraft(t *testing.T) {
 	h, e, configs := setupTestHandler(t)
 	h.desktopMode = true
 	createAgent(t, configs)
-	projects, err := h.projectSvc.List(context.Background())
+	projects, err := h.projectSvc.List(targetOwnerContext(t))
 	if err != nil || len(projects) == 0 {
 		t.Fatalf("projects: %v", err)
 	}
@@ -5471,7 +5469,7 @@ func TestHandler_ClearChatDesktopRestoresDestinationAwareDraft(t *testing.T) {
 
 func TestTaskThreadQueuedSteerAfterWorkerCapacityWait(t *testing.T) {
 	h, e, configs := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.workerSvc.Resize(1)
 	project := createProject(t, h, "Worker wait")
 	h.workerSvc.SetProjectRepo(h.projectRepo)

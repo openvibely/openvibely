@@ -360,7 +360,7 @@ func TestUsageAnalyticsActionFilterFromInput_UsesNormalizedSummary(t *testing.T)
 
 func TestExecuteViewUsageAnalyticsTool_ValidatesResultLimitsAndPreservesDefaults(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	usageRepo := env.Usage
 	svc := NewUsageAnalyticsService(usageRepo, env.LLMConfigs)
 	project := &models.Project{Name: "Usage Analytics Tool Project"}
@@ -453,7 +453,7 @@ func TestExecuteViewUsageAnalyticsTool_ValidatesResultLimitsAndPreservesDefaults
 func TestRecordUsageFromResult_PersistsOpenAICompatibleUsageAndAggregates(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Usage
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	configRepo := env.LLMConfigs
 	compatible := models.LLMConfig{Name: "OpenRouter", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, Model: "deepseek/deepseek-chat-v3.1:free", APIKey: "key"}
@@ -461,7 +461,7 @@ func TestRecordUsageFromResult_PersistsOpenAICompatibleUsageAndAggregates(t *tes
 		t.Fatalf("create compatible config: %v", err)
 	}
 
-	RecordUsageFromResult(ctx, repo, UsageCapture{Operation: "chat", Status: "completed", LatencyMs: 150, OccurredAt: time.Now().UTC()}, compatible, llmcontracts.AgentResult{Usage: llmusage.FromOpenAI(120, 45, 20, 8)})
+	RecordUsageFromResult(ctx, repo, UsageCapture{ProjectID: "default", Operation: "chat", Status: "completed", LatencyMs: 150, OccurredAt: time.Now().UTC()}, compatible, llmcontracts.AgentResult{Usage: llmusage.FromOpenAI(120, 45, 20, 8)})
 
 	stored, err := repo.GetModelUsageBreakdown(ctx, persistence.UsageFilter{})
 	if err != nil || len(stored) != 1 {
@@ -498,7 +498,7 @@ func TestRecordUsageFromResult_PersistsOpenAICompatibleUsageAndAggregates(t *tes
 
 func TestRecordUsageFromResult_PersistsOAuthUsageAcrossProviders(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	configs := []models.LLMConfig{
 		{Name: "OpenAI OAuth", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, Model: "gpt-oauth", OAuthAccessToken: "openai-token"},
 		{Name: "Anthropic OAuth", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodOAuth, Model: "claude-oauth", OAuthAccessToken: "anthropic-token"},
@@ -510,7 +510,7 @@ func TestRecordUsageFromResult_PersistsOAuthUsageAcrossProviders(t *testing.T) {
 		if err := env.LLMConfigs.Create(ctx, &configs[i]); err != nil {
 			t.Fatalf("create %s config: %v", configs[i].Name, err)
 		}
-		RecordUsageFromResult(ctx, env.Usage, UsageCapture{
+		RecordUsageFromResult(ctx, env.Usage, UsageCapture{ProjectID: "default",
 			Operation: "chat", Status: "completed", OccurredAt: time.Now().UTC(),
 		}, configs[i], llmcontracts.AgentResult{Usage: llmusage.FromOpenAI(100, 25, 10, 5)})
 	}
@@ -537,7 +537,7 @@ func TestRecordUsageFromResult_PersistsOAuthUsageAcrossProviders(t *testing.T) {
 func TestRecordUsageFromResult_PersistsAnthropicAndOpenAIDetails(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Usage
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	configRepo := env.LLMConfigs
 	anthropic := models.LLMConfig{Name: "Anthropic", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodOAuth, Model: "claude-sonnet-4-20250514", OAuthAccessToken: "token", OAuthAccountID: "anthropic-account"}
@@ -549,9 +549,9 @@ func TestRecordUsageFromResult_PersistsAnthropicAndOpenAIDetails(t *testing.T) {
 		t.Fatalf("create openai config: %v", err)
 	}
 
-	RecordUsageFromResult(ctx, repo, UsageCapture{Operation: "task", Status: "completed", LatencyMs: 100, OccurredAt: time.Now().UTC()}, anthropic, llmcontracts.AgentResult{Usage: llmusage.FromAnthropic(50, 25, 11, 7)})
-	RecordUsageFromResult(ctx, repo, UsageCapture{Operation: "streaming", Status: "completed", LatencyMs: 200, OccurredAt: time.Now().UTC()}, openai, llmcontracts.AgentResult{Usage: llmusage.FromOpenAI(80, 20, 30, 4)})
-	RecordUsageFromResult(ctx, repo, UsageCapture{ExecutionID: "exec-unsupported", Operation: "task", Status: "completed", LatencyMs: 1, OccurredAt: time.Now().UTC()}, models.LLMConfig{Provider: models.ProviderAnthropic, AuthMethod: "unsupported", Model: "claude"}, llmcontracts.AgentResult{Usage: llmusage.FromTotal(999)})
+	RecordUsageFromResult(ctx, repo, UsageCapture{ProjectID: "default", Operation: "task", Status: "completed", LatencyMs: 100, OccurredAt: time.Now().UTC()}, anthropic, llmcontracts.AgentResult{Usage: llmusage.FromAnthropic(50, 25, 11, 7)})
+	RecordUsageFromResult(ctx, repo, UsageCapture{ProjectID: "default", Operation: "streaming", Status: "completed", LatencyMs: 200, OccurredAt: time.Now().UTC()}, openai, llmcontracts.AgentResult{Usage: llmusage.FromOpenAI(80, 20, 30, 4)})
+	RecordUsageFromResult(ctx, repo, UsageCapture{ProjectID: "default", ExecutionID: "exec-unsupported", Operation: "task", Status: "completed", LatencyMs: 1, OccurredAt: time.Now().UTC()}, models.LLMConfig{Provider: models.ProviderAnthropic, AuthMethod: "unsupported", Model: "claude"}, llmcontracts.AgentResult{Usage: llmusage.FromTotal(999)})
 
 	all, err := repo.GetUsageTotals(ctx, persistence.UsageFilter{})
 	if err != nil {
@@ -580,7 +580,7 @@ func TestRecordUsageFromResult_PersistsAnthropicAndOpenAIDetails(t *testing.T) {
 
 func TestLLMService_CallAgentDirectRecordsAPIKeyUsageWithoutExecution(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	configRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -597,7 +597,7 @@ func TestLLMService_CallAgentDirectRecordsAPIKeyUsageWithoutExecution(t *testing
 	if _, _, err := svc.CallAgentDirect(ctx, "hello", nil, agent, ""); err != nil {
 		t.Fatalf("CallAgentDirect: %v", err)
 	}
-	totals, err := usageRepo.GetUsageTotals(ctx, persistence.UsageFilter{Provider: "openai"})
+	totals, err := usageRepo.GetUsageTotals(persistence.WithServerMaintenance(t.Context()), persistence.UsageFilter{Provider: "openai"})
 	if err != nil {
 		t.Fatalf("GetUsageTotals: %v", err)
 	}
@@ -608,7 +608,7 @@ func TestLLMService_CallAgentDirectRecordsAPIKeyUsageWithoutExecution(t *testing
 
 func TestLLMService_CallAgentDirectRecordsOpenAICompatibleUsage(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	configRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -626,7 +626,7 @@ func TestLLMService_CallAgentDirectRecordsOpenAICompatibleUsage(t *testing.T) {
 		t.Fatalf("CallAgentDirect: %v", err)
 	}
 
-	view, err := NewUsageAnalyticsService(usageRepo, configRepo).BuildLiveAnalyticsUsage(ctx, persistence.UsageFilter{Provider: string(models.ProviderOpenAICompatible)})
+	view, err := NewUsageAnalyticsService(usageRepo, configRepo).BuildLiveAnalyticsUsage(persistence.WithServerMaintenance(t.Context()), persistence.UsageFilter{Provider: string(models.ProviderOpenAICompatible)})
 	if err != nil {
 		t.Fatalf("BuildAnalyticsUsage: %v", err)
 	}
@@ -640,7 +640,7 @@ func TestLLMService_CallAgentDirectRecordsOpenAICompatibleUsage(t *testing.T) {
 
 func TestLLMService_CallAgentDirectUsageInfersProjectFromWorkDir(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	configRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -685,7 +685,7 @@ func TestUsageAnalyticsService_RefreshesAccountsAndProvidersInParallel(t *testin
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(testOrgContext(t), 5*time.Second)
 	defer cancel()
 	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic} {
 		for _, suffix := range []string{"-one", "-two"} {
@@ -695,7 +695,7 @@ func TestUsageAnalyticsService_RefreshesAccountsAndProvidersInParallel(t *testin
 			}
 		}
 	}
-	if err := usageRepo.RecordUsageEvent(ctx, &models.LLMUsageEvent{Provider: "openai", Model: "test", Operation: "task", InputTokens: 10, OutputTokens: 5}); err != nil {
+	if err := usageRepo.RecordUsageEvent(ctx, &models.LLMUsageEvent{ProjectID: "default", Provider: "openai", Model: "test", Operation: "task", InputTokens: 10, OutputTokens: 5}); err != nil {
 		t.Fatal(err)
 	}
 	svc := NewUsageAnalyticsService(usageRepo, configRepo)
@@ -746,13 +746,13 @@ func TestUsageAnalyticsService_APIKeyUsageDoesNotCreateAccountLimitCards(t *test
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	apiKeyConfig := &models.LLMConfig{Name: "OpenAI API", Provider: models.ProviderOpenAI, Model: "gpt-5.3-codex", AuthMethod: models.AuthMethodAPIKey, APIKey: "sk-test"}
 	if err := configRepo.Create(ctx, apiKeyConfig); err != nil {
 		t.Fatalf("create api key config: %v", err)
 	}
-	if err := usageRepo.RecordUsageEvent(ctx, &models.LLMUsageEvent{Provider: "openai", AgentConfigID: apiKeyConfig.ID, Model: "gpt-5.3-codex", Operation: "task", InputTokens: 100, OutputTokens: 25, TotalTokens: 125}); err != nil {
+	if err := usageRepo.RecordUsageEvent(ctx, &models.LLMUsageEvent{ProjectID: "default", Provider: "openai", AgentConfigID: apiKeyConfig.ID, Model: "gpt-5.3-codex", Operation: "task", InputTokens: 100, OutputTokens: 25, TotalTokens: 125}); err != nil {
 		t.Fatalf("usage event: %v", err)
 	}
 	svc := NewUsageAnalyticsService(usageRepo, configRepo)
@@ -828,7 +828,7 @@ func TestUsageAnalyticsService_DedupesAccountLimitsByOAuthAccount(t *testing.T) 
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	sonnet := &models.LLMConfig{Name: "Anthropic Sonnet", Provider: models.ProviderAnthropic, Model: "claude-sonnet", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "same-access", OAuthRefreshToken: "same-refresh", OAuthAccountID: "organization:org-same", OAuthExpiresAt: time.Now().Add(2 * time.Hour).UnixMilli()}
 	if err := configRepo.Create(ctx, sonnet); err != nil {
@@ -876,7 +876,7 @@ func TestUsageAnalyticsService_DedupesAnthropicAccountLimitsByOAuthProfile(t *te
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	sonnet := &models.LLMConfig{Name: "Anthropic Sonnet", Provider: models.ProviderAnthropic, Model: "claude-sonnet", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access-one", OAuthRefreshToken: "refresh-one", OAuthExpiresAt: time.Now().Add(2 * time.Hour).UnixMilli()}
 	if err := configRepo.Create(ctx, sonnet); err != nil {
@@ -948,7 +948,7 @@ func TestUsageAnalyticsService_KeepsAnthropicConfigsSeparateWhenProfileFails(t *
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	first := &models.LLMConfig{Name: "Anthropic One", Provider: models.ProviderAnthropic, Model: "claude-sonnet", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access-one", OAuthRefreshToken: "refresh-one", OAuthExpiresAt: time.Now().Add(2 * time.Hour).UnixMilli()}
 	if err := configRepo.Create(ctx, first); err != nil {
@@ -996,7 +996,7 @@ func TestUsageAnalyticsService_SharedConnectionFailureUsesOneRequestAndAllowsSep
 			env := teststores.New(t)
 			usageRepo := env.Usage
 			configRepo := env.LLMConfigs
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			first := &models.LLMConfig{
 				Name:              "A shared failed connection",
 				Provider:          provider,
@@ -1087,7 +1087,7 @@ func TestUsageAnalyticsService_SharedConnectionDedupesWithoutProviderIdentity(t 
 			env := teststores.New(t)
 			usageRepo := env.Usage
 			configRepo := env.LLMConfigs
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			first := &models.LLMConfig{Name: "Shared first", Provider: provider, Model: "model-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: "refresh", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 			second := &models.LLMConfig{Name: "Shared second", Provider: provider, Model: "model-two", AuthMethod: models.AuthMethodOAuth}
 			for _, cfg := range []*models.LLMConfig{first, second} {
@@ -1127,7 +1127,7 @@ func TestUsageAnalyticsService_SharedAccountFailureFallsBackToHealthyConfig(t *t
 				env := teststores.New(t)
 				usageRepo := env.Usage
 				configRepo := env.LLMConfigs
-				ctx := context.Background()
+				ctx := testOrgContext(t)
 
 				first := &models.LLMConfig{
 					Name:              "A Failed",
@@ -1224,7 +1224,7 @@ func TestUsageAnalyticsService_RefreshKeepsDuplicateAccountCredentialsIsolated(t
 			env := teststores.New(t)
 			usageRepo := env.Usage
 			configRepo := env.LLMConfigs
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 
 			first := &models.LLMConfig{Name: "First", Provider: provider, Model: "model-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access-one", OAuthRefreshToken: "refresh-one", OAuthAccountID: "shared-account"}
 			if err := configRepo.Create(ctx, first); err != nil {
@@ -1280,7 +1280,7 @@ func TestUsageAnalyticsService_DedupesAccountLimitsByOpenAIAccountID(t *testing.
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	codex := &models.LLMConfig{Name: "Codex", Provider: models.ProviderOpenAI, Model: "gpt-5.5-codex", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "token-one", OAuthAccountID: "acct-same"}
 	if err := configRepo.Create(ctx, codex); err != nil {
@@ -1325,7 +1325,7 @@ func TestUsageAnalyticsService_KeepsDistinctOAuthAccountsSeparate(t *testing.T) 
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	first := &models.LLMConfig{Name: "Anthropic One", Provider: models.ProviderAnthropic, Model: "claude-sonnet", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access-one", OAuthRefreshToken: "refresh-one", OAuthAccountID: "organization:org-one"}
 	if err := configRepo.Create(ctx, first); err != nil {
@@ -1374,7 +1374,7 @@ func TestUsageAnalyticsService_RejectsStaleResponseAfterFetchGenerationChange(t 
 				env := teststores.New(t)
 				usageRepo := env.Usage
 				configRepo := env.LLMConfigs
-				ctx := context.Background()
+				ctx := testOrgContext(t)
 
 				config := &models.LLMConfig{
 					Name:              string(provider) + " stale snapshot",
@@ -1454,7 +1454,7 @@ func TestUsageAnalyticsService_StaleAccountIdentityResolutionReturnsAuthoritativ
 				env := teststores.New(t)
 				usageRepo := env.Usage
 				configRepo := env.LLMConfigs
-				ctx := context.Background()
+				ctx := testOrgContext(t)
 
 				oldAccess := "old-access"
 				if provider == models.ProviderOpenAI {
@@ -1555,7 +1555,7 @@ func TestUsageAnalyticsService_AnthropicProfileRaceAbandonsStaleUsageRequest(t *
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	config := &models.LLMConfig{
 		Name:              "Anthropic profile race",
 		Provider:          models.ProviderAnthropic,
@@ -1964,7 +1964,7 @@ func TestNormalizeOpenAIAccountUsageDuplicateSemanticWindowsRenderOnce(t *testin
 
 func TestNormalizeOpenAIAdditionalPrimaryWindowKeepsCurrentLimit(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	configRepo := env.LLMConfigs
 	cfg := models.LLMConfig{Name: "OpenAI OAuth", Provider: models.ProviderOpenAI, Model: "gpt-5.3-codex", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "test-token", OAuthAccountID: "acct-openai"}
 	if err := configRepo.Create(ctx, &cfg); err != nil {

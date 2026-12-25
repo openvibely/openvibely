@@ -25,7 +25,7 @@ func assertNoProjectSchedules(t *testing.T, h *Handler, ctx context.Context, pro
 
 func TestHandler_GetTask_ScheduleDeleteConfirmationDialog(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -74,7 +74,7 @@ func TestHandler_GetTask_ScheduleDeleteConfirmationDialog(t *testing.T) {
 
 func TestHandler_GetTask_FromSchedulePage(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a test task
 	task := &models.Task{
@@ -113,7 +113,7 @@ func TestHandler_GetTask_FromSchedulePage(t *testing.T) {
 
 func TestHandler_GetTask_EditFormOmitsScheduleContextControls(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -151,7 +151,7 @@ func TestHandler_GetTask_EditFormOmitsScheduleContextControls(t *testing.T) {
 
 func TestHandler_UpdateTask_DoesNotModifyScheduleContextPolicy(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	task := &models.Task{ProjectID: "default", Title: "Scheduled Context Policy", Category: models.CategoryScheduled, Status: models.StatusPending, Prompt: "run"}
 	if err := h.taskSvc.Create(ctx, task); err != nil {
@@ -200,7 +200,7 @@ func TestHandler_UpdateTask_DoesNotModifyScheduleContextPolicy(t *testing.T) {
 
 func TestHandler_UpdateTask_FromSchedulePage(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a test task
 	task := &models.Task{
@@ -250,7 +250,7 @@ func TestHandler_UpdateTask_FromSchedulePage(t *testing.T) {
 
 func TestHandler_CreateTask_FromSchedulePage(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a scheduled task via the schedule page (from=schedule)
 	form := url.Values{}
@@ -319,7 +319,7 @@ func TestHandler_CreateTask_FromSchedulePage(t *testing.T) {
 
 func TestHandler_CreateTask_FromSchedulePage_WithRepeatInterval(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	form := url.Values{}
 	form.Add("title", "Every 3 Hours Scheduled Task")
@@ -534,7 +534,7 @@ func TestHandler_CreateTask_FromSchedulePage_RollsBackTaskWhenScheduleCreationFa
 
 func TestHandler_CreateTask_FromSchedulePage_DefaultsRepeatTypeToDailyWhenMissing(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	form := url.Values{}
 	form.Add("title", "Scheduled Task Without Repeat Type")
@@ -587,7 +587,7 @@ func TestHandler_CreateTask_FromSchedulePage_DefaultsRepeatTypeToDailyWhenMissin
 
 func TestHandler_CreateTask_FromSchedulePage_NotInKanbanBoard(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a scheduled task
 	form := url.Values{}
@@ -646,7 +646,7 @@ func TestHandler_CreateTask_FromSchedulePage_NotInKanbanBoard(t *testing.T) {
 
 func TestHandler_UpdateTask_FromTasksPage(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a test task
 	task := &models.Task{

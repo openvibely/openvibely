@@ -23,7 +23,7 @@ import (
 type fileRuntimeAttachmentStore struct{ persistence.AttachmentStore }
 
 func TestPublishFileDurabilityOwnershipAndExplicitContext(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t)
 	projects := stores.Projects
 	tasks := stores.Tasks
@@ -109,7 +109,7 @@ func TestPublishFileDurabilityOwnershipAndExplicitContext(t *testing.T) {
 }
 
 func TestPublishFilePersistsOfficeDocumentMediaTypes(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t)
 	project := &models.Project{Name: "Office files"}
 	require.NoError(t, stores.Projects.Create(ctx, project))

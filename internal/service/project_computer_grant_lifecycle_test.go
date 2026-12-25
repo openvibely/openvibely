@@ -28,35 +28,35 @@ func TestComputerProjectGrantSurvivesOriginTaskDeletion(t *testing.T) {
 				io.WriteString(w, `{}`)
 			})
 			root := NewProjectComputerService(db.Projects, origin.provisioner)
-			require.NoError(t, origin.repo.RequestHandoff(t.Context(), project.ID, "request_chrome_login", "https://example.test", "", ""))
+			require.NoError(t, origin.repo.RequestHandoff(testOrgContext(t), project.ID, "request_chrome_login", "https://example.test", "", ""))
 			picks := []models.ChromeCookieSelection{{Profile: "Default", Domain: "example.test", Name: "session", Path: "/"}}
-			shared, err := origin.repo.CreateChromeGrant(t.Context(), project.ID, "project", picks, 0)
+			shared, err := origin.repo.CreateChromeGrant(testOrgContext(t), project.ID, "project", picks, 0)
 			require.NoError(t, err)
-			private, err := origin.repo.CreateChromeGrant(t.Context(), project.ID, "task", picks, 0)
+			private, err := origin.repo.CreateChromeGrant(testOrgContext(t), project.ID, "task", picks, 0)
 			require.NoError(t, err)
-			require.NoError(t, origin.repo.RecordChromeInstall(t.Context(), project.ID, shared.ID))
+			require.NoError(t, origin.repo.RecordChromeInstall(testOrgContext(t), project.ID, shared.ID))
 			other := &models.Task{ProjectID: project.ID, Title: "Other", Status: models.StatusCompleted, Category: models.CategoryCompleted, Priority: 1}
-			require.NoError(t, db.Tasks.Create(t.Context(), other))
-			scoped, err := root.ForTask(t.Context(), project.ID, other.ID)
+			require.NoError(t, db.Tasks.Create(testOrgContext(t), other))
+			scoped, err := root.ForTask(testOrgContext(t), project.ID, other.ID)
 			require.NoError(t, err)
-			if err := scoped.SetEnabled(t.Context(), project.ID, true); err != nil {
+			if err := scoped.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 				t.Fatal(err)
 			}
-			require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
-			require.NoError(t, scoped.repo.RecordChromeInstall(t.Context(), project.ID, shared.ID))
-			deleted, deleteErr := NewTaskService(db.Tasks, nil, nil).DeleteWithResult(t.Context(), task.ID)
+			require.NoError(t, scoped.SetTaskEnabled(testOrgContext(t), project.ID, true))
+			require.NoError(t, scoped.repo.RecordChromeInstall(testOrgContext(t), project.ID, shared.ID))
+			deleted, deleteErr := NewTaskService(db.Tasks, nil, nil).DeleteWithResult(testOrgContext(t), task.ID)
 			require.NoError(t, deleteErr)
 			require.True(t, deleted)
 			for _, svc := range []*ProjectComputerService{root, scoped} {
-				grants, _, err := svc.ChromeGrantsPage(t.Context(), project.ID, 0)
+				grants, _, err := svc.ChromeGrantsPage(testOrgContext(t), project.ID, 0)
 				require.NoError(t, err)
 				require.Len(t, grants, 1)
 				require.Equal(t, shared.ID, grants[0].ID)
 				require.Empty(t, grants[0].TaskID)
 			}
-			_, err = origin.repo.ChromeGrant(t.Context(), project.ID, private.ID)
+			_, err = origin.repo.ChromeGrant(testOrgContext(t), project.ID, private.ID)
 			require.Error(t, err, "task-specific grant must be deleted")
-			installed, err := root.repo.ChromeInstallations(t.Context(), project.ID, shared.ID)
+			installed, err := root.repo.ChromeInstallations(testOrgContext(t), project.ID, shared.ID)
 			require.NoError(t, err)
 			require.Equal(t, []string{other.ID}, installed)
 			revoker := root
@@ -64,26 +64,26 @@ func TestComputerProjectGrantSurvivesOriginTaskDeletion(t *testing.T) {
 				revoker = scoped
 			}
 			offline = true
-			require.Error(t, revoker.RevokeChromeGrant(t.Context(), project.ID, shared.ID))
-			installed, err = root.repo.ChromeInstallations(t.Context(), project.ID, shared.ID)
+			require.Error(t, revoker.RevokeChromeGrant(testOrgContext(t), project.ID, shared.ID))
+			installed, err = root.repo.ChromeInstallations(testOrgContext(t), project.ID, shared.ID)
 			require.NoError(t, err)
 			require.Equal(t, []string{other.ID}, installed, "retain cleanup tracking while offline")
-			require.Error(t, scoped.repo.RecordChromeInstall(t.Context(), project.ID, shared.ID), "revoked grants cannot be reused")
+			require.Error(t, scoped.repo.RecordChromeInstall(testOrgContext(t), project.ID, shared.ID), "revoked grants cannot be reused")
 			offline = false
-			_, err = scoped.Connection(t.Context(), project.ID)
+			_, err = scoped.Connection(testOrgContext(t), project.ID)
 			require.NoError(t, err)
 			require.Equal(t, 1, cleared["/desktops/"+ComputerDesktopID(other.ID)+"/browser"])
-			installed, err = root.repo.ChromeInstallations(t.Context(), project.ID, shared.ID)
+			installed, err = root.repo.ChromeInstallations(testOrgContext(t), project.ID, shared.ID)
 			require.NoError(t, err)
 			require.Empty(t, installed)
-			deleted, deleteErr = NewTaskService(db.Tasks, nil, nil).DeleteWithResult(t.Context(), other.ID)
+			deleted, deleteErr = NewTaskService(db.Tasks, nil, nil).DeleteWithResult(testOrgContext(t), other.ID)
 			require.NoError(t, deleteErr)
 			require.True(t, deleted)
-			grants, _, err := root.ChromeGrantsPage(t.Context(), project.ID, 0)
+			grants, _, err := root.ChromeGrantsPage(testOrgContext(t), project.ID, 0)
 			require.NoError(t, err)
 			require.Empty(t, grants, "cleared revoked grants are hidden")
-			require.NoError(t, root.RevokeChromeGrant(t.Context(), project.ID, shared.ID), "project revocation works without tasks")
-			require.Error(t, root.RevokeChromeGrant(t.Context(), "another-project", shared.ID))
+			require.NoError(t, root.RevokeChromeGrant(testOrgContext(t), project.ID, shared.ID), "project revocation works without tasks")
+			require.Error(t, root.RevokeChromeGrant(testOrgContext(t), "another-project", shared.ID))
 		})
 	}
 }
@@ -99,26 +99,26 @@ func TestComputerGrantRevocationContinuesPastUnavailableDesktop(t *testing.T) {
 		cleared[r.URL.Path] = true
 		io.WriteString(w, `{}`)
 	})
-	require.NoError(t, origin.repo.RequestHandoff(t.Context(), project.ID, "request_chrome_login", "https://example.test", "", ""))
-	grant, err := origin.repo.CreateChromeGrant(t.Context(), project.ID, "project", []models.ChromeCookieSelection{{Profile: "Default", Domain: "example.test", Name: "session", Path: "/"}}, 0)
+	require.NoError(t, origin.repo.RequestHandoff(testOrgContext(t), project.ID, "request_chrome_login", "https://example.test", "", ""))
+	grant, err := origin.repo.CreateChromeGrant(testOrgContext(t), project.ID, "project", []models.ChromeCookieSelection{{Profile: "Default", Domain: "example.test", Name: "session", Path: "/"}}, 0)
 	require.NoError(t, err)
-	require.NoError(t, origin.repo.RecordChromeInstall(t.Context(), project.ID, grant.ID))
+	require.NoError(t, origin.repo.RecordChromeInstall(testOrgContext(t), project.ID, grant.ID))
 	other := &models.Task{ProjectID: project.ID, Title: "Other", Status: models.StatusCompleted, Category: models.CategoryCompleted, Priority: 1}
-	require.NoError(t, db.Tasks.Create(t.Context(), other))
+	require.NoError(t, db.Tasks.Create(testOrgContext(t), other))
 	scoped, err := origin.ForTask(t.Context(), project.ID, other.ID)
 	require.NoError(t, err)
 	if err := scoped.SetEnabled(t.Context(), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
-	require.NoError(t, scoped.repo.RecordChromeInstall(t.Context(), project.ID, grant.ID))
-	installs, err := origin.repo.ChromeInstallations(t.Context(), project.ID, grant.ID)
+	require.NoError(t, scoped.repo.RecordChromeInstall(testOrgContext(t), project.ID, grant.ID))
+	installs, err := origin.repo.ChromeInstallations(testOrgContext(t), project.ID, grant.ID)
 	require.NoError(t, err)
 	require.Len(t, installs, 2)
 	blockedPath = "/desktops/" + ComputerDesktopID(installs[0]) + "/browser"
 	require.Error(t, origin.RevokeChromeGrant(t.Context(), project.ID, grant.ID))
 	require.True(t, cleared["/desktops/"+ComputerDesktopID(installs[1])+"/browser"])
-	remaining, err := origin.repo.ChromeInstallations(t.Context(), project.ID, grant.ID)
+	remaining, err := origin.repo.ChromeInstallations(testOrgContext(t), project.ID, grant.ID)
 	require.NoError(t, err)
 	require.Equal(t, installs[:1], remaining)
 	blockedPath = ""

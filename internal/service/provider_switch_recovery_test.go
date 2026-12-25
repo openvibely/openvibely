@@ -14,7 +14,7 @@ import (
 )
 
 func TestProviderSwitchLoadsExistingTranscriptFromEarlierExecution(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "archive", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))
@@ -121,7 +121,7 @@ func TestProviderSwitchRepairsInterruptedParallelCalls(t *testing.T) {
 }
 
 func TestProviderSwitchTranscriptRecoveryPagesAndRespectsNewContext(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "paging", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))

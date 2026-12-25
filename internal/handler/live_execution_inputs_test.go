@@ -26,7 +26,7 @@ func TestExecutionInputSnapshotBatches(t *testing.T) {
 			h := tc.handler
 			reads := &questionReadCounter{ChatInputRequestStore: h.chatInputRequestRepo}
 			h.chatInputRequestRepo = reads
-			agent, err := tc.llmConfigRepo.GetDefault(t.Context())
+			agent, err := tc.llmConfigRepo.GetDefault(targetOwnerContext(t))
 			require.NoError(t, err)
 			var commands []liveCommand
 			for i := range n {

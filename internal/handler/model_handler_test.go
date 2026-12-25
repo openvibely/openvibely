@@ -384,7 +384,7 @@ func TestListOpenAICompatibleAvailableModelsUsesSavedCustomHeaders(t *testing.T)
 			ModelIDField:    "name",
 		}),
 	}
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 
@@ -434,7 +434,7 @@ func TestListOpenAICompatibleAvailableModelsUsesLiveEditsForSavedAPIKeyConfig(t 
 			AllowPrivateEndpoints: true,
 		}),
 	}
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 
@@ -569,7 +569,7 @@ func TestListOpenAICompatibleAvailableModelsRejectsUnsavedEndpointChanges(t *tes
 		BaseURL:    "https://saved.example.test/v1",
 		ModelsURL:  "https://saved.example.test/models",
 	}
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 
@@ -961,7 +961,7 @@ func TestCreateModel_NonMixturePreservesTemperature(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -1055,7 +1055,7 @@ func TestCreateModel_RejectsBlankRunnableModelSlugWithoutInsert(t *testing.T) {
 
 func TestDeleteModel_RejectsRetiredReplacement(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	original, err := repo.GetDefault(ctx)
 	if err != nil || original == nil {
 		t.Fatalf("default: %v", err)
@@ -1084,7 +1084,7 @@ func TestCreateModel_NormalizesAnthropicCatalogID(t *testing.T) {
 	form.Set("reasoning_effort", "xhigh")
 	rec := htmxPost(e, "/models", form)
 	assertCode(t, rec, http.StatusOK)
-	configs, err := repo.List(context.Background())
+	configs, err := repo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1116,7 +1116,7 @@ func TestCreateModel_Haiku55PersistsEffortAndClearsUnsupportedTemperature(t *tes
 				t.Fatalf("create model: status %d: %s", rec.Code, rec.Body.String())
 			}
 
-			configs, err := repo.List(context.Background())
+			configs, err := repo.List(targetOwnerContext(t))
 			if err != nil {
 				t.Fatalf("list configs: %v", err)
 			}
@@ -1153,7 +1153,7 @@ func TestUpdateModel_Haiku55ClearsPreviouslySavedTemperature(t *testing.T) {
 		APIKey:      "test-key",
 		Temperature: 0.7,
 	}
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create stale model config: %v", err)
 	}
 
@@ -1165,7 +1165,7 @@ func TestUpdateModel_Haiku55ClearsPreviouslySavedTemperature(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("update model: status %d: %s", rec.Code, rec.Body.String())
 	}
-	updated, err := repo.GetByID(context.Background(), agent.ID)
+	updated, err := repo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("get updated config: %v", err)
 	}
@@ -1611,7 +1611,7 @@ func TestCreateModel_MixtureRejectsMissingAggregator(t *testing.T) {
 
 func TestCreateModel_MixtureRejectsRecursiveAndDuplicateSlots(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agg := &models.LLMConfig{Name: "Aggregator", Provider: models.ProviderTest, Model: "agg"}
 	ref := &models.LLMConfig{Name: "Reference", Provider: models.ProviderTest, Model: "ref"}
 	recursive := &models.LLMConfig{Name: "Recursive", Provider: models.ProviderMixture, Model: "recursive", MixtureConfigJSON: `{"enabled":false,"aggregator":{"agent_config_id":"placeholder"}}`}
@@ -1651,7 +1651,7 @@ func TestCreateModel_MixtureRejectsRecursiveAndDuplicateSlots(t *testing.T) {
 
 func TestCreateModel_MixtureRejectsNestedSlots(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	defaultModel, ok := models.DefaultModel(models.ProviderOpenAI)
 	if !ok {
 		t.Fatal("OpenAI catalog has no default model")
@@ -1697,7 +1697,7 @@ func TestCreateModel_MixtureRejectsNestedSlots(t *testing.T) {
 
 func TestDeleteModel_UsedByMixtureBlockedWithNames(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agg := &models.LLMConfig{Name: "Aggregator", Provider: models.ProviderTest, Model: "agg"}
 	ref := &models.LLMConfig{Name: "Reference", Provider: models.ProviderTest, Model: "ref"}
 	for _, cfg := range []*models.LLMConfig{agg, ref} {
@@ -1740,7 +1740,7 @@ func TestCreateModel_OpenAICompatible(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -2113,7 +2113,7 @@ func TestCreateModel_OpenAICompatibleNewPresetPersistsExactFields(t *testing.T) 
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -2156,7 +2156,7 @@ func TestCreateModel_ZAICodingPlanPersistsExactFields(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -2265,7 +2265,7 @@ func TestCreateModel_OpenAICompatibleAllowsLocalHTTPBaseURL(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -2745,7 +2745,7 @@ func TestCreateModel_Ollama(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -2785,7 +2785,7 @@ func TestCreateModel_OllamaWithBaseURL(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -2831,7 +2831,7 @@ func TestCreateModel_OllamaWithCustomModel(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -4029,7 +4029,7 @@ func TestCreateModel_OpenAI_GPT54(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -4069,7 +4069,7 @@ func TestCreateModel_OpenAI_GPT6SolModelsPreserveExactModel(t *testing.T) {
 				t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 			}
 
-			configs, err := llmConfigRepo.List(context.Background())
+			configs, err := llmConfigRepo.List(targetOwnerContext(t))
 			if err != nil {
 				t.Fatalf("list error: %v", err)
 			}
@@ -4107,7 +4107,7 @@ func TestCreateModel_OpenAI_UnsupportedTemperatureIsCleared(t *testing.T) {
 			if rec.Code != http.StatusSeeOther {
 				t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 			}
-			configs, err := llmConfigRepo.List(context.Background())
+			configs, err := llmConfigRepo.List(targetOwnerContext(t))
 			if err != nil {
 				t.Fatalf("list error: %v", err)
 			}
@@ -4257,7 +4257,7 @@ func TestCreateModel_IgnoresSubmittedMaxTokens(t *testing.T) {
 	rec := postForm(e, "/models", form)
 	assertCode(t, rec, http.StatusSeeOther)
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -4443,7 +4443,7 @@ func TestUpdateModel_PreservesProjectIDInRedirect(t *testing.T) {
 		APIKey:    "sk-ant-update-key",
 		IsDefault: false,
 	}
-	if err := llmConfigRepo.Create(context.Background(), agent); err != nil {
+	if err := llmConfigRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 
@@ -4526,7 +4526,7 @@ func TestCompatibleContextLimitsPersistThroughCreateAndEdit(t *testing.T) {
 		}
 	}
 	send(http.MethodPost, "/models")
-	configs, err := repo.List(context.Background())
+	configs, err := repo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4624,7 +4624,7 @@ func TestUpdateModelStep5RequestBodyPersistence(t *testing.T) {
 func TestDisconnectModelOAuthConnectionJSON(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
 	cfg := &models.LLMConfig{Name: "Account", Provider: models.ProviderOpenAI, Model: "gpt-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: "refresh"}
-	require.NoError(t, repo.Create(t.Context(), cfg))
+	require.NoError(t, repo.Create(targetOwnerContext(t), cfg))
 	req := httptest.NewRequest(http.MethodPost, "/models/"+cfg.ID+"/oauth/disconnect", nil)
 	req.Header.Set("Accept", "application/json")
 	rec := httptest.NewRecorder()

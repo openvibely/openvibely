@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"testing"
 
@@ -15,7 +14,7 @@ import (
 func TestLiveWebSocketProjectChatSnapshots(t *testing.T) {
 	tc, server := liveTestServer(t)
 	task := tc.CreateTask("default").WithCategory(models.CategoryChat).Build()
-	agent, err := tc.llmConfigRepo.GetDefault(context.Background())
+	agent, err := tc.llmConfigRepo.GetDefault(targetOwnerContext(t))
 	require.NoError(t, err)
 	exec := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("project chat turn").WithStatus(models.ExecRunning).Build()
 	question, err := tc.handler.chatInputRequests.create(task.ProjectID, exec.ID, []chatInputRequestQuestion{{
@@ -96,7 +95,7 @@ func TestLiveWebSocketTaskQuestions(t *testing.T) {
 	tc, server := liveTestServer(t)
 	task := tc.CreateTask("default").Build()
 	other := tc.CreateTask("default").WithTitle("Other").Build()
-	agent, err := tc.llmConfigRepo.GetDefault(t.Context())
+	agent, err := tc.llmConfigRepo.GetDefault(targetOwnerContext(t))
 	require.NoError(t, err)
 	exec := tc.CreateExecution(task.ID, agent.ID).Build()
 	question, err := tc.handler.chatInputRequests.create(task.ProjectID, exec.ID, []chatInputRequestQuestion{{
@@ -120,7 +119,7 @@ func TestLiveWebSocketTaskQuestions(t *testing.T) {
 func TestLiveJSONEventUpdates(t *testing.T) {
 	tc, s := liveTestServer(t)
 	c := dialLive(t, s.URL)
-	agent, err := tc.llmConfigRepo.GetDefault(t.Context())
+	agent, err := tc.llmConfigRepo.GetDefault(targetOwnerContext(t))
 	require.NoError(t, err)
 	task := tc.CreateTask("default").WithCategory(models.CategoryCompleted).Build()
 	c.send(t, liveCommand{ID: "view", Op: "live", ProjectID: "default", PromptTaskIDs: []string{task.ID}, TaskState: true, ChatWindow: 5})

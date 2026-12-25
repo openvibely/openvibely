@@ -19,8 +19,8 @@ func TestComputerNativeStatusTicketRespectsViewerMode(t *testing.T) {
 	defer backend.Close()
 	h.computerSvc = service.NewProjectComputerService(h.projectRepo, liveComputerFixture{service.ComputerConnection{Endpoint: backend.URL}})
 	repo := h.projectRepo.Computers()
-	require.NoError(t, repo.Configure(t.Context(), project.ID, "local"))
-	if err := repo.SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, repo.Configure(targetOwnerContext(t), project.ID, "local"))
+	if err := repo.SetEnabled(targetOwnerContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	h.SetDesktopMode(true)
@@ -38,7 +38,7 @@ func TestComputerNativeStatusTicketRespectsViewerMode(t *testing.T) {
 			req := httptest.NewRequest("GET", "/projects/"+project.ID+"/computer/status?viewer_mode="+tc.requested, nil)
 			req.Header.Set("X-OpenVibely-Native-Window", "1")
 			rec := httptest.NewRecorder()
-			e.ServeHTTP(rec, req)
+			e.ServeHTTP(rec, bootstrapRequest(req))
 			require.Equal(t, 200, rec.Code, rec.Body.String())
 			var response struct {
 				Ticket string `json:"ticket"`
@@ -49,18 +49,18 @@ func TestComputerNativeStatusTicketRespectsViewerMode(t *testing.T) {
 			require.Equal(t, tc.want, ticket.Mode)
 			// The WebSocket uses the same builder and must preserve native mode
 			// and viewer identity without fetching the HTTP status endpoint.
-			pushed, err := h.computerStatus(t.Context(), h.computerSvc, project.ID, "", "native-viewer", tc.requested, true)
+			pushed, err := h.computerStatus(targetOwnerContext(t), h.computerSvc, project.ID, "", "native-viewer", tc.requested, true)
 			require.NoError(t, err)
 			pushedTicket := h.computerTickets[strings.TrimPrefix(pushed["ticket"].(string), "computer-ticket.")]
 			require.Equal(t, tc.want, pushedTicket.Mode)
 			require.Equal(t, "native-viewer", pushedTicket.ViewerID)
-			_, detach, err := h.computerSvc.RegisterViewer(t.Context(), project.ID, "owner", "native-window", ticket.Mode == "control")
+			_, detach, err := h.computerSvc.RegisterViewer(targetOwnerContext(t), project.ID, "owner", "native-window", ticket.Mode == "control")
 			require.NoError(t, err)
 			defer detach()
 		})
 	}
 	// Disabled computers must reject new control connections.
-	require.NoError(t, repo.SetEnabled(t.Context(), project.ID, false))
-	_, _, err := h.computerSvc.RegisterViewer(t.Context(), project.ID, "owner", "disabled-window", true)
+	require.NoError(t, repo.SetEnabled(targetOwnerContext(t), project.ID, false))
+	_, _, err := h.computerSvc.RegisterViewer(targetOwnerContext(t), project.ID, "owner", "disabled-window", true)
 	require.Error(t, err, "disabled computer accepted a control connection")
 }

@@ -22,11 +22,11 @@ func TestCreateTaskPullRequest_RequiresWorktreeBranch(t *testing.T) {
 	h.SetTaskPullRequestRepo(db.TaskPullRequests)
 
 	project := &models.Project{Name: "PR Project", RepoPath: "/tmp/repo", RepoURL: "https://github.com/openvibely/openvibely"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "No Branch", Category: models.CategoryActive, Status: models.StatusPending}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -48,7 +48,7 @@ func TestCreateTaskPullRequest_RequiresWorktreeBranch(t *testing.T) {
 }
 
 func TestCreateTaskPullRequest_TaskDetailRejectsForeignProjectTaskBeforeGitHubSideEffects(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h, e, _, db := setupTestHandlerWithStores(t)
 	prRepo := db.TaskPullRequests
 	h.SetTaskPullRequestRepo(prRepo)
@@ -110,7 +110,7 @@ func TestCreateTaskPullRequest_TaskDetailRejectsForeignProjectTaskBeforeGitHubSi
 }
 
 func TestCreateTaskPullRequest_TaskDetailAllowsSelectedProjectTask(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h, e, _, db := setupTestHandlerWithStores(t)
 	prRepo := db.TaskPullRequests
 	h.SetTaskPullRequestRepo(prRepo)
@@ -176,11 +176,11 @@ func TestCreateTaskPullRequest_TaskCardOwnershipFailuresAreIndistinguishable(t *
 	h.SetTaskPullRequestRepo(db.TaskPullRequests)
 
 	project := &models.Project{Name: "PR Project", RepoPath: "/tmp/repo", RepoURL: "https://github.com/openvibely/openvibely"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Scoped PR", Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreeBranch: "task/scoped-pr"}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -244,7 +244,7 @@ func TestCreateTaskPullRequest_TaskCardRevalidatesProjectContextInsideRepository
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			h, e, _, db := setupTestHandlerWithStores(t)
 			h.SetTaskPullRequestRepo(db.TaskPullRequests)
 			repositoryCalls := 0
@@ -328,7 +328,7 @@ func TestCreateTaskPullRequest_UsesGlobalEnterpriseEndpointAndIgnoresRequestOver
 
 	// Seed the global GitHub API endpoint setting.
 	settingsRepo := db.Settings
-	if err := settingsRepo.Set(context.Background(), service.GitHubSettingAPIEndpoint, enterpriseEndpoint); err != nil {
+	if err := settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingAPIEndpoint, enterpriseEndpoint); err != nil {
 		t.Fatal(err)
 	}
 
@@ -349,11 +349,11 @@ func TestCreateTaskPullRequest_UsesGlobalEnterpriseEndpointAndIgnoresRequestOver
 			return &service.GitHubPullRequest{Number: 81, URL: "https://github.example.com/acme/widgets/pull/81", State: "open", HeadRef: createReq.Head, HeadRepoFullName: "acme/widgets", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
 		}})
 	project := &models.Project{Name: "Enterprise PR", RepoPath: "/tmp/repo"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Enterprise PR", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/enterprise", MergeTargetBranch: "main"}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatal(err)
 	}
 
@@ -371,7 +371,7 @@ func TestCreateTaskPullRequest_UsesGlobalEnterpriseEndpointAndIgnoresRequestOver
 		t.Fatalf("published endpoint = %q, want global endpoint %q", publishedEndpoint, enterpriseEndpoint)
 	}
 	// Global setting must remain unchanged after PR creation.
-	storedEndpoint, err := settingsRepo.Get(context.Background(), service.GitHubSettingAPIEndpoint)
+	storedEndpoint, err := settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAPIEndpoint)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,11 +400,11 @@ func TestCreateTaskPullRequest_CreatesAndPersistsPR(t *testing.T) {
 	})
 
 	project := &models.Project{Name: "PR Project", RepoPath: "/tmp/repo", RepoURL: "https://github.com/openvibely/openvibely"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Create PR", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/abc-create-pr", MergeTargetBranch: "main"}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -426,7 +426,7 @@ func TestCreateTaskPullRequest_CreatesAndPersistsPR(t *testing.T) {
 		t.Fatalf("expected success toast trigger, got %s", trigger)
 	}
 
-	record, err := h.taskPullRequestRepo.GetByTaskID(context.Background(), task.ID)
+	record, err := h.taskPullRequestRepo.GetByTaskID(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("load task pull request: %v", err)
 	}
@@ -473,11 +473,11 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 	}
 
 	project := &models.Project{Name: "PR Project", RepoPath: repoDir, RepoURL: "https://github.com/openvibely/openvibely"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Create PR", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreePath: repoDir, WorktreeBranch: "task/pr-prep", MergeTargetBranch: "main"}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -531,14 +531,14 @@ func TestCreateTaskPullRequest_ReusesExistingTaskPR(t *testing.T) {
 	})
 
 	project := &models.Project{Name: "Existing PR Project", RepoPath: "/tmp/repo", RepoURL: "https://github.com/openvibely/openvibely"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Existing PR", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/existing"}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	if err := prRepo.Upsert(context.Background(), &models.TaskPullRequest{TaskID: task.ID, PRNumber: 22, PRURL: "https://github.com/openvibely/openvibely/pull/22", PRState: "open"}); err != nil {
+	if err := prRepo.Upsert(targetOwnerContext(t), &models.TaskPullRequest{TaskID: task.ID, PRNumber: 22, PRURL: "https://github.com/openvibely/openvibely/pull/22", PRState: "open"}); err != nil {
 		t.Fatalf("insert existing task PR: %v", err)
 	}
 
@@ -571,11 +571,11 @@ func TestCreateTaskPullRequest_NoGitHubServiceShowsToast(t *testing.T) {
 	// Do NOT set GitHub service — simulates missing GitHub integration
 
 	project := &models.Project{Name: "No GH Project", RepoPath: "/tmp/repo", RepoURL: "https://github.com/openvibely/openvibely"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "No GH", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/no-gh"}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -610,11 +610,11 @@ func TestCreateTaskPullRequest_PublishBranchFailureShowsToast(t *testing.T) {
 	})
 
 	project := &models.Project{Name: "Publish Fail Project", RepoPath: "/tmp/repo", RepoURL: "https://github.com/openvibely/openvibely"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Publish Fail", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/publish-fail"}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -660,11 +660,11 @@ func TestCreateTaskPullRequest_CreatePRAlreadyExistsRecoversByFindingPR(t *testi
 	})
 
 	project := &models.Project{Name: "Create Exists Project", RepoPath: "/tmp/repo", RepoURL: "https://github.com/openvibely/openvibely"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Create Exists", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/create-fail", MergeTargetBranch: "main"}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -684,7 +684,7 @@ func TestCreateTaskPullRequest_CreatePRAlreadyExistsRecoversByFindingPR(t *testi
 		t.Fatalf("expected recovered success toast, got %s", trigger)
 	}
 
-	record, err := h.taskPullRequestRepo.GetByTaskID(context.Background(), task.ID)
+	record, err := h.taskPullRequestRepo.GetByTaskID(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("load task pull request: %v", err)
 	}
@@ -713,11 +713,11 @@ func TestCreateTaskPullRequest_CreatePRFailureShowsToast(t *testing.T) {
 	})
 
 	project := &models.Project{Name: "Create Fail Project", RepoPath: "/tmp/repo", RepoURL: "https://github.com/openvibely/openvibely"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Create Fail", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/create-fail", MergeTargetBranch: "main"}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -740,7 +740,7 @@ func TestCreateTaskPullRequest_CreatePRFailureShowsToast(t *testing.T) {
 
 func TestHandler_GetTaskChanges_ShowsMergeOptions(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoPath := createHandlerTestGitRepo(t)
 	targetBranch := service.GetCurrentBranch(repoPath)
@@ -776,7 +776,7 @@ func TestHandler_GetTaskChanges_ShowsMergeOptions(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -802,7 +802,7 @@ func TestHandler_GetTaskChanges_ShowsMergeOptions(t *testing.T) {
 	// The composer endpoint shares eligibility but returns only the action fragment.
 	req = httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes?composer_action=1", nil)
 	rec = httptest.NewRecorder()
-	c = e.NewContext(req, rec)
+	c = e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 	if err := h.GetTaskChanges(c); err != nil {
@@ -817,7 +817,7 @@ func TestHandler_GetTaskChanges_ShowsMergeOptions(t *testing.T) {
 
 func TestHandler_GetTaskChanges_HidesMergeOptionsForFailedMergedTask(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoPath := t.TempDir()
 	project := &models.Project{Name: "Failed Merged Project", RepoPath: repoPath, IsDefault: true}
@@ -840,7 +840,7 @@ func TestHandler_GetTaskChanges_HidesMergeOptionsForFailedMergedTask(t *testing.
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -863,7 +863,7 @@ func TestHandler_GetTaskChanges_HidesMergeOptionsForFailedMergedTask(t *testing.
 }
 
 func TestCreateTaskPullRequest_ChangesRechecksRunningStatusInsideLease(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h, e, _, db := setupTestHandlerWithStores(t)
 	h.SetTaskPullRequestRepo(db.TaskPullRequests)
 	githubCalls := 0

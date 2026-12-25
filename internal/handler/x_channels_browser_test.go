@@ -254,15 +254,15 @@ window.addEventListener('DOMContentLoaded', function() {
 		stderr, _ := os.ReadFile(stderrPath)
 		t.Fatalf("production X Channels browser regression failed: %s\nChrome stderr:\n%s", outcome, stderr)
 	}
-	values, err := h.settingsRepo.GetMany(context.Background(), []string{service.XSettingConsumerKey, service.XSettingAccessToken, service.XSettingSinceID})
+	values, err := h.settingsRepo.GetMany(targetOwnerContext(t), []string{service.XSettingConsumerKey, service.XSettingAccessToken, service.XSettingSinceID})
 	require.NoError(t, err)
 	require.Empty(t, values[service.XSettingConsumerKey])
 	require.Empty(t, values[service.XSettingAccessToken])
 	require.Empty(t, values[service.XSettingSinceID])
-	users, err := auth.ListByProject(context.Background(), projectOne.ID)
+	users, err := auth.ListByProject(targetOwnerContext(t), projectOne.ID)
 	require.NoError(t, err)
 	require.Len(t, users, 1)
-	users, err = auth.ListByProject(context.Background(), projectTwo.ID)
+	users, err = auth.ListByProject(targetOwnerContext(t), projectTwo.ID)
 	require.NoError(t, err)
 	require.Empty(t, users)
 }

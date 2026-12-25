@@ -138,7 +138,7 @@ func TestTaskActivationDoesNotClearNewerStop(t *testing.T) {
 					h, _, configs, stores := setupTestHandlerWithStores(t)
 					goals := service.NewTaskGoalService(stores.TaskGoals, stores.Tasks, nil)
 					h.taskSvc.SetTaskGoalService(goals)
-					ctx := context.Background()
+					ctx := targetOwnerContext(t)
 					agent := createAgent(t, configs)
 					task := createTask(t, h, "default", "Stop after follow-up check", func(task *models.Task) {
 						task.Category = models.CategoryBacklog

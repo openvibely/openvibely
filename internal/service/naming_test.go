@@ -43,8 +43,8 @@ func TestNamingAsyncIndependentAndPreservesManualRename(t *testing.T) {
 	svc.SetLLMCaller(mock)
 	a := models.Task{ProjectID: "default", Title: "First request", Prompt: "First request", Category: models.CategoryBacklog, Status: models.StatusPending}
 	b := models.Task{ProjectID: "default", Title: "Second request", Prompt: "Second request", Category: models.CategoryBacklog, Status: models.StatusPending}
-	require.NoError(t, store.Create(t.Context(), &a))
-	require.NoError(t, store.Create(t.Context(), &b))
+	require.NoError(t, store.Create(testOrgContext(t), &a))
+	require.NoError(t, store.Create(testOrgContext(t), &b))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // Finishing the HTTP request must not cancel naming.
 	svc.NameTaskAsync(ctx, a, &agent)
@@ -58,7 +58,7 @@ func TestNamingAsyncIndependentAndPreservesManualRename(t *testing.T) {
 		}
 	}
 	a.Title = "My manual name"
-	require.NoError(t, store.Update(t.Context(), &a))
+	require.NoError(t, store.Update(testOrgContext(t), &a))
 	close(release)
 	changed := 0
 	for i := 0; i < 2; i++ {
@@ -72,9 +72,9 @@ func TestNamingAsyncIndependentAndPreservesManualRename(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, changed)
-	gotA, err := store.GetByID(t.Context(), a.ID)
+	gotA, err := store.GetByID(testOrgContext(t), a.ID)
 	require.NoError(t, err)
-	gotB, err := store.GetByID(t.Context(), b.ID)
+	gotB, err := store.GetByID(testOrgContext(t), b.ID)
 	require.NoError(t, err)
 	require.Equal(t, "My manual name", gotA.Title)
 	require.Equal(t, "Generated title", gotB.Title)
@@ -125,14 +125,14 @@ func TestNamingDoesNotUpdateDeletedTaskOrChangedPrompt(t *testing.T) {
 	env := teststores.New(t)
 	store := env.Stores.Tasks
 	task := &models.Task{ProjectID: "default", Title: "Provisional", Prompt: "Old request", Category: models.CategoryBacklog, Status: models.StatusPending}
-	require.NoError(t, store.Create(t.Context(), task))
+	require.NoError(t, store.Create(testOrgContext(t), task))
 	task.Prompt = "Revised request"
-	require.NoError(t, store.Update(t.Context(), task))
-	changed, err := store.UpdateGeneratedTitle(t.Context(), task.ID, "Provisional", "Old request", "Stale title")
+	require.NoError(t, store.Update(testOrgContext(t), task))
+	changed, err := store.UpdateGeneratedTitle(testOrgContext(t), task.ID, "Provisional", "Old request", "Stale title")
 	require.NoError(t, err)
 	require.False(t, changed)
-	require.NoError(t, store.Delete(t.Context(), task.ID))
-	changed, err = store.UpdateGeneratedTitle(t.Context(), task.ID, "Provisional", "Revised request", "Deleted task")
+	require.NoError(t, store.Delete(testOrgContext(t), task.ID))
+	changed, err = store.UpdateGeneratedTitle(testOrgContext(t), task.ID, "Provisional", "Revised request", "Deleted task")
 	require.NoError(t, err)
 	require.False(t, changed)
 }
@@ -142,21 +142,21 @@ func TestNamingSurvivesStaleNonTitleSave(t *testing.T) {
 	store := env.Stores.Tasks
 	svc := NewTaskService(store, nil, nil)
 	task := &models.Task{ProjectID: "default", Title: "Provisional", Prompt: "Request", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, store.Create(t.Context(), task))
-	stale, err := store.GetByID(t.Context(), task.ID)
+	require.NoError(t, store.Create(testOrgContext(t), task))
+	stale, err := store.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
-	updated, err := store.UpdateGeneratedTitle(t.Context(), task.ID, task.Title, task.Prompt, "Generated")
+	updated, err := store.UpdateGeneratedTitle(testOrgContext(t), task.ID, task.Title, task.Prompt, "Generated")
 	require.NoError(t, err)
 	require.True(t, updated)
 	stale.Priority = 4
-	require.NoError(t, svc.UpdatePreservingTitle(t.Context(), stale))
-	current, err := store.GetByID(t.Context(), task.ID)
+	require.NoError(t, svc.UpdatePreservingTitle(testOrgContext(t), stale))
+	current, err := store.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Generated", current.Title)
 	require.Equal(t, 4, current.Priority)
 	current.Title = "Explicit rename"
-	require.NoError(t, svc.Update(t.Context(), current))
-	current, err = store.GetByID(t.Context(), task.ID)
+	require.NoError(t, svc.Update(testOrgContext(t), current))
+	current, err = store.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Explicit rename", current.Title)
 }
@@ -167,17 +167,17 @@ func TestNamingPreservesExplicitTitleEvenWhenTextMatchesProvisional(t *testing.T
 			env := teststores.New(t)
 			store := env.Stores.Tasks
 			task := &models.Task{ProjectID: "default", Title: "Fix login", Prompt: "Fix login", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-			require.NoError(t, store.Create(t.Context(), task))
+			require.NoError(t, store.Create(testOrgContext(t), task))
 			if changeAway {
 				task.Title = "My title"
-				require.NoError(t, store.Update(t.Context(), task))
+				require.NoError(t, store.Update(testOrgContext(t), task))
 			}
 			task.Title = "Fix login"
-			require.NoError(t, store.Update(t.Context(), task))
-			changed, err := store.UpdateGeneratedTitle(t.Context(), task.ID, "Fix login", "Fix login", "Automatic replacement")
+			require.NoError(t, store.Update(testOrgContext(t), task))
+			changed, err := store.UpdateGeneratedTitle(testOrgContext(t), task.ID, "Fix login", "Fix login", "Automatic replacement")
 			require.NoError(t, err)
 			require.False(t, changed)
-			current, err := store.GetByID(t.Context(), task.ID)
+			current, err := store.GetByID(testOrgContext(t), task.ID)
 			require.NoError(t, err)
 			require.Equal(t, "Fix login", current.Title)
 		})

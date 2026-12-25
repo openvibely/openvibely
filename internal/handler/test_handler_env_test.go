@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/labstack/echo/v4"
 
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -142,8 +144,8 @@ func wireTestHandler(t testing.TB, stores persistence.Stores, o testHandlerOptio
 	env.Echo.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			req := c.Request()
-			if _, ok := models.PrincipalFromContext(req.Context()); !ok && h.projectAccessSvc == nil {
-				c.SetRequest(req.WithContext(persistence.WithMaintenanceOrg(req.Context(), models.DefaultOrgID)))
+			if _, ok := models.PrincipalFromContext(req.Context()); !ok && !h.authEnabled() && (h.projectAccessSvc == nil || h.authMode == auth.AuthModeDisabled) {
+				c.SetRequest(bootstrapRequest(req))
 			}
 			return next(c)
 		}
@@ -179,5 +181,35 @@ func runtimeStoresForTests(stores persistence.Stores) RuntimeStores {
 		SkillAnalytics:    stores.SkillAnalytics,
 		TaskCommitStats:   stores.TaskCommitStats,
 		ChatInputRequests: stores.ChatInputRequests,
+	}
+}
+
+// Streaming turns restore the actor from the saved task after the request ends.
+func setupStreamingHandler(t testing.TB) (*Handler, *echo.Echo, persistence.LLMConfigStore) {
+	h, e, configs, _ := setupStreamingHandlerWithStores(t)
+	return h, e, configs
+}
+func setupStreamingHandlerWithStores(t testing.TB, options ...teststores.Option) (*Handler, *echo.Echo, persistence.LLMConfigStore, *teststores.Env) {
+	h, e, configs, stores := setupTestHandlerWithStores(t, options...)
+	wireStreamingIdentity(h, stores.Stores)
+	return h, e, configs, stores
+}
+func wireStreamingIdentity(h *Handler, stores persistence.Stores) {
+	h.SetRunIdentityStore(stores.RunIdentities)
+	h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+	h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "stream-test"))
+	h.SetAuthMode(auth.AuthModeDisabled)
+}
+
+// Fixture setup for worker limits uses installation-controlled maintenance.
+func testOrgContext(t testing.TB) context.Context {
+	return persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+}
+
+// Worker capacity settings require an explicitly bootstrapped local server administrator.
+func initializeTestServerAdmin(t testing.TB, stores *teststores.Env) {
+	t.Helper()
+	if err := stores.Organizations.InitializeServerAdmin(t.Context(), true); err != nil {
+		t.Fatal(err)
 	}
 }

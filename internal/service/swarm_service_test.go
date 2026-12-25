@@ -86,7 +86,7 @@ func requireFullSwarmTestTask(t testing.TB, repo persistence.TaskStore, id strin
 
 func TestCancelSwarmMarksRunningChildCancellationBeforeRuntimeCancel(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(repo, nil, workerSvc)
@@ -113,7 +113,7 @@ func TestCancelSwarmMarksRunningChildCancellationBeforeRuntimeCancel(t *testing.
 
 func TestCancelSwarmObservedDoesNotCancelNewParentFollowupGeneration(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(repo, nil, workerSvc)
@@ -147,7 +147,7 @@ func TestCancelSwarmObservedDoesNotCancelNewParentFollowupGeneration(t *testing.
 
 func TestCancelSwarmObservedDoesNotCancelNewReviewerAdmissionBeforeRouting(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo := env.Tasks
 	execRepo := env.Executions
 	workerSvc := newTestWorkerService(t)
@@ -185,7 +185,7 @@ func TestCancelSwarmObservedDoesNotCancelNewReviewerAdmissionBeforeRouting(t *te
 
 func TestStartPlannerClearsCancellationRequestsForRestartedParentAndPlanner(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	taskSvc := NewTaskService(repo, nil, workerSvc)
@@ -246,14 +246,14 @@ func TestSwarmServiceCreateAndApplyPlannerOutput(t *testing.T) {
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
 
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatalf("CreateSwarmTask: %v", err)
 	}
 	if parent.SwarmRole != models.SwarmRoleParent {
 		t.Fatalf("parent role=%q", parent.SwarmRole)
 	}
-	children, err := repo.ListSwarmChildren(context.Background(), parent.ID)
+	children, err := repo.ListSwarmChildren(testOrgContext(t), parent.ID)
 	if err != nil {
 		t.Fatalf("ListSwarmChildren: %v", err)
 	}
@@ -262,10 +262,10 @@ func TestSwarmServiceCreateAndApplyPlannerOutput(t *testing.T) {
 	}
 
 	output := PlannerOutput{Workers: []PlannerWorker{{Title: "Backend worker", Prompt: "Do backend", WorkerKind: "backend", Ownership: []string{"internal/service"}, Isolation: "worktree", WriteScope: []string{"internal/service"}, Required: true}}, ReviewerPrompt: "Review workers", MergerPrompt: "Integrate workers"}
-	if err := svc.ApplyPlannerOutput(context.Background(), children[0].ID, output); err != nil {
+	if err := svc.ApplyPlannerOutput(testOrgContext(t), children[0].ID, output); err != nil {
 		t.Fatalf("ApplyPlannerOutput: %v", err)
 	}
-	children, err = repo.ListSwarmChildren(context.Background(), parent.ID)
+	children, err = repo.ListSwarmChildren(testOrgContext(t), parent.ID)
 	if err != nil {
 		t.Fatalf("ListSwarmChildren after planner: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestSwarmServiceCreateAndApplyPlannerOutput(t *testing.T) {
 }
 
 func TestSwarmServiceApplyPlannerOutputDisambiguatesExistingWorkerTitle(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
@@ -331,7 +331,7 @@ func TestSwarmServiceApplyPlannerOutputDisambiguatesExistingWorkerTitle(t *testi
 }
 
 func TestSwarmServiceApplyPlannerOutputRecoversPartialCreationAndRepeatedTitleCollisions(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
@@ -396,7 +396,7 @@ func TestSwarmServiceApplyPlannerOutputRecoversPartialCreationAndRepeatedTitleCo
 }
 
 func TestSwarmServiceStartPlannerDisambiguatesRepeatedTitleCollisions(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
@@ -431,20 +431,20 @@ func TestSwarmServiceScheduledStartMarksExistingPlannerBoundary(t *testing.T) {
 	taskSvc := NewTaskService(repo, nil, nil)
 	workerSvc := newTestWorkerService(t)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{
 		ProjectID: "default", Title: "Recurring scheduled swarm", Prompt: "Plan again", MaxWorkers: 2,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	planner, err := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, err := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if err != nil || planner == nil {
 		t.Fatalf("planner missing: %v", err)
 	}
-	if err := repo.UpdateCategory(context.Background(), planner.ID, models.CategoryBacklog); err != nil {
+	if err := repo.UpdateCategory(testOrgContext(t), planner.ID, models.CategoryBacklog); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.UpdateStatus(context.Background(), planner.ID, models.StatusFailed); err != nil {
+	if err := repo.UpdateStatus(testOrgContext(t), planner.ID, models.StatusFailed); err != nil {
 		t.Fatal(err)
 	}
 	svc.workerSvc = workerSvc
@@ -452,11 +452,11 @@ func TestSwarmServiceScheduledStartMarksExistingPlannerBoundary(t *testing.T) {
 	schedules := db.Schedules
 	now := time.Now().UTC().Truncate(time.Second)
 	schedule := &models.Schedule{TaskID: parent.ID, RunAt: now, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true, ClearContextOnStart: true}
-	require.NoError(t, schedules.Create(context.Background(), schedule))
-	claimed, err := db.Fixtures.ClaimScheduleOccurrence(context.Background(), *schedule, now, nil)
+	require.NoError(t, schedules.Create(testOrgContext(t), schedule))
+	claimed, err := db.Fixtures.ClaimScheduleOccurrence(testOrgContext(t), *schedule, now, nil)
 	require.NoError(t, err)
 	require.True(t, claimed)
-	if err := svc.StartPlannerForScheduledRun(context.Background(), parent.ID, true); err != nil {
+	if err := svc.StartPlannerForScheduledRun(testOrgContext(t), parent.ID, true); err != nil {
 		t.Fatalf("StartPlannerForScheduledRun: %v", err)
 	}
 	select {
@@ -620,7 +620,7 @@ func TestSwarmServiceFollowupPlannerApplicationErrorPreservesRetryRouting(t *tes
 }
 
 func TestSwarmServiceHandleParentFollowupPreservesPlannerChainConfig(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
@@ -651,7 +651,7 @@ func TestSwarmServiceHandleParentFollowupPreservesPlannerChainConfig(t *testing.
 }
 
 func TestSwarmServiceFollowupPlannerRerunDisambiguatesOccupiedWorkerTitle(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
@@ -729,7 +729,7 @@ func TestSwarmServiceFollowupPlannerRerunDisambiguatesOccupiedWorkerTitle(t *tes
 }
 
 func TestSwarmServiceFollowupPlannerRetryReconcilesPartiallyCreatedWorkers(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t)
 	repo := db.Tasks
 	execRepo := db.Executions
@@ -824,7 +824,7 @@ func countSwarmWorkers(children []models.Task) int {
 }
 
 func TestSwarmServiceCreateAssignsProjectDefaultModelToChildren(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
@@ -887,7 +887,7 @@ func TestSwarmServiceCreateAssignsProjectDefaultModelToChildren(t *testing.T) {
 }
 
 func TestSwarmServiceResolveAssignedAgentIDFallbacks(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	llmConfigRepo := db.LLMConfigs
@@ -922,7 +922,7 @@ func TestSwarmServiceResolveAssignedAgentIDFallbacks(t *testing.T) {
 }
 
 func TestSwarmServiceResolveAssignedAgentIDNoModelPreservesRequestedState(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	teststores.ClearLLMConfigs(t, env.LLMConfigs)
 	projectRepo := env.Projects
@@ -940,7 +940,7 @@ func TestSwarmServiceResolveAssignedAgentIDNoModelPreservesRequestedState(t *tes
 }
 
 func TestSwarmServiceAssignedAgentIDResolutionUsesCompactProjection(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	projectRepo := db.Projects
@@ -1032,11 +1032,11 @@ func TestSwarmServiceApplyPlannerOutputAllowsOverlappingWorktreeScopes(t *testin
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
 
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Fix email switching", Prompt: "Fix email switching", MaxWorkers: 4, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Fix email switching", Prompt: "Fix email switching", MaxWorkers: 4, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatalf("CreateSwarmTask: %v", err)
 	}
-	planner, err := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, err := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if err != nil || planner == nil {
 		t.Fatalf("planner missing: planner=%#v err=%v", planner, err)
 	}
@@ -1049,10 +1049,10 @@ func TestSwarmServiceApplyPlannerOutputAllowsOverlappingWorktreeScopes(t *testin
 		ReviewerPrompt: "Review overlapping service changes and conflicts",
 		MergerPrompt:   "Integrate accepted service changes",
 	}
-	if err := svc.ApplyPlannerOutput(context.Background(), planner.ID, output); err != nil {
+	if err := svc.ApplyPlannerOutput(testOrgContext(t), planner.ID, output); err != nil {
 		t.Fatalf("ApplyPlannerOutput should allow overlapping isolated worktree scopes: %v", err)
 	}
-	children, err := repo.ListSwarmChildren(context.Background(), parent.ID)
+	children, err := repo.ListSwarmChildren(testOrgContext(t), parent.ID)
 	if err != nil {
 		t.Fatalf("ListSwarmChildren: %v", err)
 	}
@@ -1074,11 +1074,11 @@ func TestSwarmServiceCreateSwarmTaskStartsPlannerForActiveCategory(t *testing.T)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
 	startImmediately := false
 
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Active swarm", Prompt: "Build export", Category: models.CategoryActive, MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Active swarm", Prompt: "Build export", Category: models.CategoryActive, MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
 	if err != nil {
 		t.Fatalf("CreateSwarmTask: %v", err)
 	}
-	planner, err := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, err := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if err != nil || planner == nil {
 		t.Fatalf("active swarm should create planner regardless of start_immediately flag: planner=%#v err=%v", planner, err)
 	}
@@ -1094,27 +1094,27 @@ func TestSwarmServiceCreateSwarmTaskDefersPlannerForBacklogCategory(t *testing.T
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
 	startImmediately := true
 
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Backlog swarm", Prompt: "Build export", Category: models.CategoryBacklog, MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Backlog swarm", Prompt: "Build export", Category: models.CategoryBacklog, MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
 	if err != nil {
 		t.Fatalf("CreateSwarmTask: %v", err)
 	}
 	if parent.Category != models.CategoryBacklog {
 		t.Fatalf("parent category=%s, want backlog", parent.Category)
 	}
-	if planner, err := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner); err != nil {
+	if planner, err := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner); err != nil {
 		t.Fatalf("FindSwarmChildByRole: %v", err)
 	} else if planner != nil {
 		t.Fatalf("backlog swarm must not start planner even when start_immediately is true, got %#v", planner)
 	}
 
-	if err := svc.StartPlanner(context.Background(), parent.ID); err != nil {
+	if err := svc.StartPlanner(testOrgContext(t), parent.ID); err != nil {
 		t.Fatalf("StartPlanner: %v", err)
 	}
-	planner, err := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, err := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if err != nil || planner == nil {
 		t.Fatalf("planner not created on explicit start: planner=%#v err=%v", planner, err)
 	}
-	storedParent, err := repo.GetByID(context.Background(), parent.ID)
+	storedParent, err := repo.GetByID(testOrgContext(t), parent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1132,29 +1132,29 @@ func TestSwarmServiceAppliesPlannerOutputOnPlannerCompletion(t *testing.T) {
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	planner, err := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, err := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if err != nil || planner == nil {
 		t.Fatalf("planner missing: %v", err)
 	}
 	exec := &models.Execution{TaskID: planner.ID, Status: models.ExecRunning, PromptSent: requireFullSwarmTestTask(t, repo, planner.ID).Prompt}
-	if err := execRepo.Create(context.Background(), exec); err != nil {
+	if err := execRepo.Create(testOrgContext(t), exec); err != nil {
 		t.Fatalf("create planner execution: %v", err)
 	}
 	plannerJSON := `{"workers":[{"title":"Backend worker","prompt":"Do backend","worker_kind":"backend","ownership":["internal/service"],"isolation":"worktree","write_scope":["internal/service"],"required":true}],"reviewer_prompt":"Review workers","merger_prompt":"Integrate workers"}`
-	if err := execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, plannerJSON, "", 0, 1); err != nil {
+	if err := execRepo.Complete(testOrgContext(t), exec.ID, models.ExecCompleted, plannerJSON, "", 0, 1); err != nil {
 		t.Fatalf("complete planner execution: %v", err)
 	}
-	if err := repo.UpdateStatus(context.Background(), planner.ID, models.StatusCompleted); err != nil {
+	if err := repo.UpdateStatus(testOrgContext(t), planner.ID, models.StatusCompleted); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.OnChildCompleted(context.Background(), planner.ID); err != nil {
+	if err := svc.OnChildCompleted(testOrgContext(t), planner.ID); err != nil {
 		t.Fatalf("OnChildCompleted planner: %v", err)
 	}
-	children, err := repo.ListSwarmChildren(context.Background(), parent.ID)
+	children, err := repo.ListSwarmChildren(testOrgContext(t), parent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1165,10 +1165,10 @@ func TestSwarmServiceAppliesPlannerOutputOnPlannerCompletion(t *testing.T) {
 	if counts[models.SwarmRoleWorker] != 1 || counts[models.SwarmRoleReviewer] != 1 || counts[models.SwarmRoleMerger] != 1 {
 		t.Fatalf("planner completion did not create swarm children: %#v", counts)
 	}
-	if err := svc.OnChildCompleted(context.Background(), planner.ID); err != nil {
+	if err := svc.OnChildCompleted(testOrgContext(t), planner.ID); err != nil {
 		t.Fatalf("duplicate OnChildCompleted planner: %v", err)
 	}
-	children, err = repo.ListSwarmChildren(context.Background(), parent.ID)
+	children, err = repo.ListSwarmChildren(testOrgContext(t), parent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1187,7 +1187,7 @@ func TestSwarmServiceTerminalizesChildSwarmStatusOnCompletion(t *testing.T) {
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
@@ -1273,7 +1273,7 @@ func TestSwarmServiceCompletesReviewerOnlySwarmWithoutMerger(t *testing.T) {
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: false})
 	if err != nil {
@@ -1338,7 +1338,7 @@ func TestSwarmServiceCompletesWorkerOnlySwarmWithoutReviewerOrMerger(t *testing.
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: false, MergerEnabled: false})
 	if err != nil {
@@ -1387,7 +1387,7 @@ func TestSwarmServiceStartsMergerAfterWorkersWhenReviewerDisabled(t *testing.T) 
 	taskSvc := NewTaskService(repo, nil, nil)
 	workerSvc := newTestWorkerService(t)
 	svc := NewSwarmService(taskSvc, repo, nil, workerSvc)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: false, MergerEnabled: true})
 	if err != nil {
@@ -1547,23 +1547,23 @@ func TestSwarmServiceStartPlannerReactivatesExistingPlannerBeforeSubmit(t *testi
 	taskSvc := NewTaskService(repo, nil, nil)
 	workerSvc := newTestWorkerService(t)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	planner, err := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, err := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if err != nil || planner == nil {
 		t.Fatalf("planner missing: %v", err)
 	}
-	if err := repo.UpdateCategory(context.Background(), planner.ID, models.CategoryBacklog); err != nil {
+	if err := repo.UpdateCategory(testOrgContext(t), planner.ID, models.CategoryBacklog); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.UpdateStatus(context.Background(), planner.ID, models.StatusFailed); err != nil {
+	if err := repo.UpdateStatus(testOrgContext(t), planner.ID, models.StatusFailed); err != nil {
 		t.Fatal(err)
 	}
 	svc.workerSvc = workerSvc
 
-	if err := svc.StartPlanner(context.Background(), parent.ID); err != nil {
+	if err := svc.StartPlanner(testOrgContext(t), parent.ID); err != nil {
 		t.Fatalf("StartPlanner: %v", err)
 	}
 
@@ -1581,7 +1581,7 @@ func TestSwarmServiceStartPlannerReactivatesExistingPlannerBeforeSubmit(t *testi
 	default:
 		t.Fatal("expected planner to be submitted")
 	}
-	planner, err = repo.GetByID(context.Background(), planner.ID)
+	planner, err = repo.GetByID(testOrgContext(t), planner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1596,32 +1596,32 @@ func TestSwarmServiceInvalidPlannerExecutionBlocksParent(t *testing.T) {
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	planner, err := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, err := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if err != nil || planner == nil {
 		t.Fatalf("planner missing: %v", err)
 	}
 	exec := &models.Execution{TaskID: planner.ID, Status: models.ExecRunning, PromptSent: requireFullSwarmTestTask(t, repo, planner.ID).Prompt}
-	if err := execRepo.Create(context.Background(), exec); err != nil {
+	if err := execRepo.Create(testOrgContext(t), exec); err != nil {
 		t.Fatal(err)
 	}
-	if err := execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "not json", "", 0, 1); err != nil {
+	if err := execRepo.Complete(testOrgContext(t), exec.ID, models.ExecCompleted, "not json", "", 0, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.UpdateStatus(context.Background(), planner.ID, models.StatusCompleted); err != nil {
+	if err := repo.UpdateStatus(testOrgContext(t), planner.ID, models.StatusCompleted); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.OnChildCompleted(context.Background(), planner.ID); err == nil {
+	if err := svc.OnChildCompleted(testOrgContext(t), planner.ID); err == nil {
 		t.Fatal("expected invalid planner JSON error")
 	}
-	planner, _ = repo.GetByID(context.Background(), planner.ID)
+	planner, _ = repo.GetByID(testOrgContext(t), planner.ID)
 	if planner.Status != models.StatusFailed || planner.SwarmStatus != "invalid_plan" {
 		t.Fatalf("planner not marked invalid: status=%s swarm_status=%s", planner.Status, planner.SwarmStatus)
 	}
-	parent, _ = repo.GetByID(context.Background(), parent.ID)
+	parent, _ = repo.GetByID(testOrgContext(t), parent.ID)
 	if parent.Status != models.StatusBlocked || parent.SwarmStatus != "blocked" {
 		t.Fatalf("parent not blocked: status=%s swarm_status=%s", parent.Status, parent.SwarmStatus)
 	}
@@ -1848,29 +1848,29 @@ func TestSwarmServiceChildCancellationSetsRoleSpecificParentState(t *testing.T) 
 			repo := env.Tasks
 			taskSvc := NewTaskService(repo, nil, nil)
 			svc := NewSwarmService(taskSvc, repo, nil, nil)
-			parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
+			parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
 			if err != nil {
 				t.Fatal(err)
 			}
-			planner, _ := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+			planner, _ := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 			if planner == nil {
 				t.Fatal("planner missing")
 			}
 			output := PlannerOutput{Workers: []PlannerWorker{{Title: "Worker", Prompt: "Do work", WorkerKind: "backend", Ownership: []string{"internal/service"}, Isolation: "worktree", Required: true}}, ReviewerPrompt: "Review", MergerPrompt: "Integrate"}
-			if err := svc.ApplyPlannerOutput(context.Background(), planner.ID, output); err != nil {
+			if err := svc.ApplyPlannerOutput(testOrgContext(t), planner.ID, output); err != nil {
 				t.Fatal(err)
 			}
-			child, _ := repo.FindSwarmChildByRole(context.Background(), parent.ID, tc.role)
+			child, _ := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, tc.role)
 			if child == nil {
 				t.Fatalf("%s child missing", tc.role)
 			}
-			if err := repo.UpdateStatus(context.Background(), child.ID, models.StatusCancelled); err != nil {
+			if err := repo.UpdateStatus(testOrgContext(t), child.ID, models.StatusCancelled); err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.OnChildCompleted(context.Background(), child.ID); err != nil {
+			if err := svc.OnChildCompleted(testOrgContext(t), child.ID); err != nil {
 				t.Fatal(err)
 			}
-			updatedParent, err := repo.GetByID(context.Background(), parent.ID)
+			updatedParent, err := repo.GetByID(testOrgContext(t), parent.ID)
 			if err != nil || updatedParent == nil {
 				t.Fatalf("get parent: %v", err)
 			}
@@ -1886,19 +1886,19 @@ func TestSwarmServiceParentFollowupCoordinatesAffectedWorkers(t *testing.T) {
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 3, ReviewerEnabled: true, MergerEnabled: true})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 3, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	planner, _ := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, _ := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if planner == nil {
 		t.Fatal("planner missing")
 	}
 	initialOutput := PlannerOutput{Workers: []PlannerWorker{{Title: "Backend worker", Prompt: "Do backend", WorkerKind: "backend", Ownership: []string{"internal/service"}, Isolation: "worktree", Required: true}, {Title: "Frontend worker", Prompt: "Do frontend", WorkerKind: "frontend", Ownership: []string{"web/templates"}, Isolation: "worktree", Required: true}}, ReviewerPrompt: "Review", MergerPrompt: "Integrate"}
-	if err := svc.ApplyPlannerOutput(context.Background(), planner.ID, initialOutput); err != nil {
+	if err := svc.ApplyPlannerOutput(testOrgContext(t), planner.ID, initialOutput); err != nil {
 		t.Fatal(err)
 	}
-	children, _ := repo.ListSwarmChildren(context.Background(), parent.ID)
+	children, _ := repo.ListSwarmChildren(testOrgContext(t), parent.ID)
 	var backend, frontend *models.Task
 	for i := range children {
 		child := children[i]
@@ -1907,10 +1907,10 @@ func TestSwarmServiceParentFollowupCoordinatesAffectedWorkers(t *testing.T) {
 		case models.SwarmRoleWorker:
 			cfg.CompletedGeneration = 1
 			child.SwarmConfig, _ = cfg.JSON()
-			if err := repo.UpdateSwarmFields(context.Background(), child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
+			if err := repo.UpdateSwarmFields(testOrgContext(t), child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.UpdateStatus(context.Background(), child.ID, models.StatusCompleted); err != nil {
+			if err := repo.UpdateStatus(testOrgContext(t), child.ID, models.StatusCompleted); err != nil {
 				t.Fatal(err)
 			}
 			if cfg.WorkerKind == "backend" {
@@ -1921,19 +1921,19 @@ func TestSwarmServiceParentFollowupCoordinatesAffectedWorkers(t *testing.T) {
 		case models.SwarmRoleReviewer:
 			cfg.ReviewedGeneration = 1
 			child.SwarmConfig, _ = cfg.JSON()
-			if err := repo.UpdateSwarmFields(context.Background(), child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
+			if err := repo.UpdateSwarmFields(testOrgContext(t), child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.UpdateStatus(context.Background(), child.ID, models.StatusCompleted); err != nil {
+			if err := repo.UpdateStatus(testOrgContext(t), child.ID, models.StatusCompleted); err != nil {
 				t.Fatal(err)
 			}
 		case models.SwarmRoleMerger:
 			cfg.MergedGeneration = 1
 			child.SwarmConfig, _ = cfg.JSON()
-			if err := repo.UpdateSwarmFields(context.Background(), child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
+			if err := repo.UpdateSwarmFields(testOrgContext(t), child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.UpdateStatus(context.Background(), child.ID, models.StatusCompleted); err != nil {
+			if err := repo.UpdateStatus(testOrgContext(t), child.ID, models.StatusCompleted); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1941,18 +1941,18 @@ func TestSwarmServiceParentFollowupCoordinatesAffectedWorkers(t *testing.T) {
 	if backend == nil || frontend == nil {
 		t.Fatalf("workers missing: backend=%#v frontend=%#v", backend, frontend)
 	}
-	parent, _ = repo.GetByID(context.Background(), parent.ID)
+	parent, _ = repo.GetByID(testOrgContext(t), parent.ID)
 	parentCfg, _ := models.ParseSwarmConfig(parent.SwarmConfig)
 	parentCfg.MergedGeneration = 1
 	parent.SwarmConfig, _ = parentCfg.JSON()
-	if err := repo.UpdateSwarmFields(context.Background(), parent.ID, parent.SwarmRole, "current", parent.SwarmConfig, parent.SwarmSequence); err != nil {
+	if err := repo.UpdateSwarmFields(testOrgContext(t), parent.ID, parent.SwarmRole, "current", parent.SwarmConfig, parent.SwarmSequence); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := svc.HandleParentFollowup(context.Background(), parent.ID, "Only update backend behavior"); err != nil {
+	if err := svc.HandleParentFollowup(testOrgContext(t), parent.ID, "Only update backend behavior"); err != nil {
 		t.Fatal(err)
 	}
-	planner, _ = repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, _ = repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if planner == nil || planner.Status != models.StatusPending {
 		t.Fatalf("planner was not prepared for coordination follow-up: %#v", planner)
 	}
@@ -1961,11 +1961,11 @@ func TestSwarmServiceParentFollowupCoordinatesAffectedWorkers(t *testing.T) {
 		t.Fatalf("planner prompt was not prepared for coordination follow-up: %q", fullPlanner.Prompt)
 	}
 	followupOutput := PlannerOutput{Workers: []PlannerWorker{{TaskID: backend.ID, Title: "Backend worker", Prompt: "Update backend only", WorkerKind: "backend", Ownership: []string{"internal/service"}, Isolation: "worktree", Required: true}}, ReviewerPrompt: "Review backend update", MergerPrompt: "Integrate backend update"}
-	if err := svc.ApplyPlannerOutput(context.Background(), planner.ID, followupOutput); err != nil {
+	if err := svc.ApplyPlannerOutput(testOrgContext(t), planner.ID, followupOutput); err != nil {
 		t.Fatal(err)
 	}
-	backendAfter, _ := repo.GetByID(context.Background(), backend.ID)
-	frontendAfter, _ := repo.GetByID(context.Background(), frontend.ID)
+	backendAfter, _ := repo.GetByID(testOrgContext(t), backend.ID)
+	frontendAfter, _ := repo.GetByID(testOrgContext(t), frontend.ID)
 	backendCfg, _ := models.ParseSwarmConfig(backendAfter.SwarmConfig)
 	frontendCfg, _ := models.ParseSwarmConfig(frontendAfter.SwarmConfig)
 	if backendAfter.Status != models.StatusPending || backendCfg.RerunGeneration != 2 || backendCfg.CompletedGeneration >= 2 {
@@ -1974,39 +1974,39 @@ func TestSwarmServiceParentFollowupCoordinatesAffectedWorkers(t *testing.T) {
 	if frontendAfter.Status != models.StatusCompleted || frontendCfg.CompletedGeneration != 2 {
 		t.Fatalf("unaffected frontend not carried forward: status=%s cfg=%#v", frontendAfter.Status, frontendCfg)
 	}
-	reviewer, _ := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRoleReviewer)
-	merger, _ := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRoleMerger)
+	reviewer, _ := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRoleReviewer)
+	merger, _ := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRoleMerger)
 	if reviewer == nil || reviewer.Status != models.StatusBlocked || merger == nil || merger.Status != models.StatusBlocked {
 		t.Fatalf("reviewer/merger should wait for affected worker: reviewer=%#v merger=%#v", reviewer, merger)
 	}
 	backendCfg.CompletedGeneration = 2
 	backendAfter.SwarmConfig, _ = backendCfg.JSON()
-	if err := repo.UpdateSwarmFields(context.Background(), backendAfter.ID, backendAfter.SwarmRole, backendAfter.SwarmStatus, backendAfter.SwarmConfig, backendAfter.SwarmSequence); err != nil {
+	if err := repo.UpdateSwarmFields(testOrgContext(t), backendAfter.ID, backendAfter.SwarmRole, backendAfter.SwarmStatus, backendAfter.SwarmConfig, backendAfter.SwarmSequence); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.UpdateStatus(context.Background(), backendAfter.ID, models.StatusCompleted); err != nil {
+	if err := repo.UpdateStatus(testOrgContext(t), backendAfter.ID, models.StatusCompleted); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.OnChildCompleted(context.Background(), backendAfter.ID); err != nil {
+	if err := svc.OnChildCompleted(testOrgContext(t), backendAfter.ID); err != nil {
 		t.Fatal(err)
 	}
-	reviewer, _ = repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRoleReviewer)
+	reviewer, _ = repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRoleReviewer)
 	if reviewer == nil || reviewer.Status != models.StatusPending {
 		t.Fatalf("reviewer not rerun after affected worker completed: %#v", reviewer)
 	}
 	revCfg, _ := models.ParseSwarmConfig(reviewer.SwarmConfig)
 	revCfg.ReviewedGeneration = 2
 	reviewer.SwarmConfig, _ = revCfg.JSON()
-	if err := repo.UpdateSwarmFields(context.Background(), reviewer.ID, reviewer.SwarmRole, reviewer.SwarmStatus, reviewer.SwarmConfig, reviewer.SwarmSequence); err != nil {
+	if err := repo.UpdateSwarmFields(testOrgContext(t), reviewer.ID, reviewer.SwarmRole, reviewer.SwarmStatus, reviewer.SwarmConfig, reviewer.SwarmSequence); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.UpdateStatus(context.Background(), reviewer.ID, models.StatusCompleted); err != nil {
+	if err := repo.UpdateStatus(testOrgContext(t), reviewer.ID, models.StatusCompleted); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.OnChildCompleted(context.Background(), reviewer.ID); err != nil {
+	if err := svc.OnChildCompleted(testOrgContext(t), reviewer.ID); err != nil {
 		t.Fatal(err)
 	}
-	merger, _ = repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRoleMerger)
+	merger, _ = repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRoleMerger)
 	if merger == nil || merger.Status != models.StatusPending {
 		t.Fatalf("merger not rerun after reviewer completed: %#v", merger)
 	}
@@ -2017,38 +2017,38 @@ func TestSwarmServiceStartsReviewerAndMergerOnce(t *testing.T) {
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	planner, _ := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, _ := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if planner == nil {
 		t.Fatal("planner missing")
 	}
 	output := PlannerOutput{Workers: []PlannerWorker{{Title: "Worker A", Prompt: "A", WorkerKind: "backend", Ownership: []string{"a"}, Isolation: "worktree", Required: true}, {Title: "Worker B", Prompt: "B", WorkerKind: "frontend", Ownership: []string{"b"}, Isolation: "worktree", Required: true}}, ReviewerPrompt: "Review", MergerPrompt: "Integrate"}
-	if err := svc.ApplyPlannerOutput(context.Background(), planner.ID, output); err != nil {
+	if err := svc.ApplyPlannerOutput(testOrgContext(t), planner.ID, output); err != nil {
 		t.Fatal(err)
 	}
-	children, _ := repo.ListSwarmChildren(context.Background(), parent.ID)
+	children, _ := repo.ListSwarmChildren(testOrgContext(t), parent.ID)
 	workerID := ""
 	reviewerID := ""
 	for _, child := range children {
 		if child.SwarmRole == models.SwarmRoleWorker {
 			workerID = child.ID
-			if err := repo.UpdateStatus(context.Background(), child.ID, models.StatusCompleted); err != nil {
+			if err := repo.UpdateStatus(testOrgContext(t), child.ID, models.StatusCompleted); err != nil {
 				t.Fatal(err)
 			}
 			cfg, _ := models.ParseSwarmConfig(child.SwarmConfig)
 			cfg.CompletedGeneration = 1
 			b, _ := cfg.JSON()
 			child.SwarmConfig = b
-			if err := repo.UpdateSwarmFields(context.Background(), child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
+			if err := repo.UpdateSwarmFields(testOrgContext(t), child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if child.SwarmRole == models.SwarmRoleReviewer {
 			reviewerID = child.ID
-			if err := repo.UpdateCategory(context.Background(), child.ID, models.CategoryCompleted); err != nil {
+			if err := repo.UpdateCategory(testOrgContext(t), child.ID, models.CategoryCompleted); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -2059,33 +2059,33 @@ func TestSwarmServiceStartsReviewerAndMergerOnce(t *testing.T) {
 	if reviewerID == "" {
 		t.Fatal("reviewer missing")
 	}
-	if err := svc.OnChildCompleted(context.Background(), workerID); err != nil {
+	if err := svc.OnChildCompleted(testOrgContext(t), workerID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.OnChildCompleted(context.Background(), workerID); err != nil {
+	if err := svc.OnChildCompleted(testOrgContext(t), workerID); err != nil {
 		t.Fatal(err)
 	}
-	reviewer, _ := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRoleReviewer)
+	reviewer, _ := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRoleReviewer)
 	if reviewer == nil || reviewer.Status != models.StatusPending || reviewer.Category != models.CategoryActive {
 		t.Fatalf("reviewer not pending and active once: %#v", reviewer)
 	}
-	if err := repo.UpdateStatus(context.Background(), reviewer.ID, models.StatusCompleted); err != nil {
+	if err := repo.UpdateStatus(testOrgContext(t), reviewer.ID, models.StatusCompleted); err != nil {
 		t.Fatal(err)
 	}
 	cfg, _ := models.ParseSwarmConfig(reviewer.SwarmConfig)
 	cfg.ReviewedGeneration = 1
 	b, _ := cfg.JSON()
 	reviewer.SwarmConfig = b
-	if err := repo.UpdateSwarmFields(context.Background(), reviewer.ID, reviewer.SwarmRole, reviewer.SwarmStatus, reviewer.SwarmConfig, reviewer.SwarmSequence); err != nil {
+	if err := repo.UpdateSwarmFields(testOrgContext(t), reviewer.ID, reviewer.SwarmRole, reviewer.SwarmStatus, reviewer.SwarmConfig, reviewer.SwarmSequence); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.OnChildCompleted(context.Background(), reviewer.ID); err != nil {
+	if err := svc.OnChildCompleted(testOrgContext(t), reviewer.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.OnChildCompleted(context.Background(), reviewer.ID); err != nil {
+	if err := svc.OnChildCompleted(testOrgContext(t), reviewer.ID); err != nil {
 		t.Fatal(err)
 	}
-	merger, _ := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRoleMerger)
+	merger, _ := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRoleMerger)
 	if merger == nil || merger.Status != models.StatusPending {
 		t.Fatalf("merger not pending once: %#v", merger)
 	}
@@ -2097,7 +2097,7 @@ func TestSwarmServiceRerunReviewerStartsMergerAfterReviewerCompletes(t *testing.
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
@@ -2249,7 +2249,7 @@ func TestSwarmServiceRerunReviewerStartsMergerAfterReviewerCompletes(t *testing.
 }
 
 func TestSwarmServiceOnChildCompletedIgnoresStaleMergerCompletion(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := env.Tasks
 	execRepo := env.Executions
@@ -2354,7 +2354,7 @@ func TestSwarmServiceOnChildCompletedIgnoresStaleMergerCompletion(t *testing.T) 
 }
 
 func TestSwarmServiceOnChildCompletedIgnoresStaleWorkerCompletion(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo, svc, parent, children := newCompletedSwarmForServiceTest(t, ctx)
 	worker := children[models.SwarmRoleWorker]
 	reviewer := children[models.SwarmRoleReviewer]
@@ -2435,7 +2435,7 @@ func TestSwarmServiceOnChildCompletedIgnoresStaleWorkerCompletion(t *testing.T) 
 }
 
 func TestSwarmServiceOnChildCompletedIgnoresStaleReviewerCompletion(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo, svc, parent, children := newCompletedSwarmForServiceTest(t, ctx)
 	worker := children[models.SwarmRoleWorker]
 	reviewer := children[models.SwarmRoleReviewer]
@@ -2518,7 +2518,7 @@ func TestSwarmServiceOnChildCompletedIgnoresStaleReviewerCompletion(t *testing.T
 }
 
 func TestSwarmServiceRecomputeParentStatusMovesBlockedParentToBacklogWhenNoChildrenRunnable(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo, svc, parent, children := newCompletedSwarmForServiceTest(t, ctx)
 
 	if err := repo.UpdateStatus(ctx, parent.ID, models.StatusBlocked); err != nil {
@@ -2567,7 +2567,7 @@ func TestSwarmServiceRecomputeParentStatusMovesBlockedParentToBacklogWhenNoChild
 }
 
 func TestSwarmServiceRecomputeParentStatusDoesNotLetStaleMergerOverrideActiveWork(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo, svc, parent, children := newCompletedSwarmForServiceTest(t, ctx)
 
 	reviewer := children[models.SwarmRoleReviewer]
@@ -2629,7 +2629,7 @@ func TestSwarmServiceHandleChildFollowupIsRoleSpecific(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			repo, svc, parent, children := newCompletedSwarmForServiceTest(t, ctx)
 			child := children[tc.role]
 			if child == nil {
@@ -2752,7 +2752,7 @@ func newCompletedSwarmForServiceTest(t *testing.T, ctx context.Context) (persist
 }
 
 func TestSwarmServiceRerunRoleRejectsActiveRoleExecutionWithoutRetargeting(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := env.Tasks
 	execRepo := env.Executions
@@ -2821,7 +2821,7 @@ type failedChildRepairFixture struct {
 
 func newFailedChildRepairFixture(t *testing.T, workers int, reviewerEnabled, mergerEnabled bool) *failedChildRepairFixture {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := env.Tasks
 	execRepo := env.Executions
@@ -3162,7 +3162,7 @@ func TestSwarmDemotionPreservesStopAfterChildCallbacks(t *testing.T) {
 
 func TestCancelSwarmInterruptsQueuedChildAndPurgesWorkerQueue(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	worker := newTestWorkerService(t)
 	worker.numWorkers = 1
 	worker.totalRunning = 1 // keep the only global slot occupied
@@ -3201,7 +3201,7 @@ func TestCancelSwarmInterruptsQueuedChildAndPurgesWorkerQueue(t *testing.T) {
 
 func TestSwarmMoveDestinationSurvivesCallbackBeforeCascade(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	worker := newTestWorkerService(t)
 	tasks := NewTaskService(env.Tasks, nil, worker)
 	swarm := NewSwarmService(tasks, env.Tasks, nil, worker)

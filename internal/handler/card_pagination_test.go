@@ -81,12 +81,12 @@ func TestBulkHandlersPreflightWithoutPartialDeletion(t *testing.T) {
 		tc := NewStoreTestContext(t)
 		defaultModel := &models.LLMConfig{Name: "Default protected", Provider: models.ProviderTest, Model: "default-protected", IsDefault: true}
 		ordinaryModel := &models.LLMConfig{Name: "Ordinary model", Provider: models.ProviderTest, Model: "ordinary-model"}
-		require.NoError(t, tc.llmConfigRepo.Create(t.Context(), defaultModel))
-		require.NoError(t, tc.llmConfigRepo.Create(t.Context(), ordinaryModel))
+		require.NoError(t, tc.llmConfigRepo.Create(targetOwnerContext(t), defaultModel))
+		require.NoError(t, tc.llmConfigRepo.Create(targetOwnerContext(t), ordinaryModel))
 
 		rec := serveBulkDeleteRequest(t, tc.echo, "/models/bulk", bulkIDsRequest{IDs: []string{ordinaryModel.ID, defaultModel.ID}})
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-		remaining, err := tc.llmConfigRepo.GetByIDs(t.Context(), []string{ordinaryModel.ID, defaultModel.ID})
+		remaining, err := tc.llmConfigRepo.GetByIDs(targetOwnerContext(t), []string{ordinaryModel.ID, defaultModel.ID})
 		require.NoError(t, err)
 		require.Len(t, remaining, 2)
 	})
@@ -99,17 +99,17 @@ func TestBulkHandlersPreflightWithoutPartialDeletion(t *testing.T) {
 		secondProject := tc.CreateProject().WithName("Bulk channels second").Build()
 		own := &models.WebhookEndpoint{ProjectID: firstProject.ID, Name: "Own mixed webhook", Enabled: true}
 		foreign := &models.WebhookEndpoint{ProjectID: secondProject.ID, Name: "Foreign mixed webhook", Enabled: true}
-		require.NoError(t, repo.Create(t.Context(), own))
-		require.NoError(t, repo.Create(t.Context(), foreign))
-		require.NoError(t, tc.settingsRepo.Set(t.Context(), service.GitHubSettingPAT, "preserve-on-preflight-failure"))
+		require.NoError(t, repo.Create(targetOwnerContext(t), own))
+		require.NoError(t, repo.Create(targetOwnerContext(t), foreign))
+		require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingPAT, "preserve-on-preflight-failure"))
 
 		rec := serveBulkDeleteRequest(t, tc.echo, "/channels/bulk?project_id="+firstProject.ID, bulkIDsRequest{IDs: []string{"channel:github", own.ID, foreign.ID}})
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-		pat, err := tc.settingsRepo.Get(t.Context(), service.GitHubSettingPAT)
+		pat, err := tc.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingPAT)
 		require.NoError(t, err)
 		require.Equal(t, "preserve-on-preflight-failure", pat)
 		for _, id := range []string{own.ID, foreign.ID} {
-			endpoint, err := repo.GetByID(t.Context(), id)
+			endpoint, err := repo.GetByID(targetOwnerContext(t), id)
 			require.NoError(t, err)
 			require.NotNil(t, endpoint)
 		}
@@ -121,26 +121,26 @@ func TestBulkHandlersPreflightWithoutPartialDeletion(t *testing.T) {
 		tc.handler.SetWebhookRepo(repo)
 		project := tc.CreateProject().WithName("Bulk channels success").Build()
 		webhook := &models.WebhookEndpoint{ProjectID: project.ID, Name: "Mixed webhook", Enabled: true}
-		require.NoError(t, repo.Create(t.Context(), webhook))
-		require.NoError(t, tc.settingsRepo.Set(t.Context(), service.GitHubSettingPAT, "remove-with-webhook"))
+		require.NoError(t, repo.Create(targetOwnerContext(t), webhook))
+		require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingPAT, "remove-with-webhook"))
 
 		rec := serveBulkDeleteRequest(t, tc.echo, "/channels/bulk?project_id="+project.ID, bulkIDsRequest{IDs: []string{"channel:github", webhook.ID}})
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		require.JSONEq(t, `{"deleted":2}`, rec.Body.String())
-		pat, err := tc.settingsRepo.Get(t.Context(), service.GitHubSettingPAT)
+		pat, err := tc.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingPAT)
 		require.NoError(t, err)
 		require.Empty(t, pat)
-		removed, err := repo.GetByID(t.Context(), webhook.ID)
+		removed, err := repo.GetByID(targetOwnerContext(t), webhook.ID)
 		require.NoError(t, err)
 		require.Nil(t, removed)
 	})
 
 	t.Run("channels reject unsupported provider", func(t *testing.T) {
 		tc := NewStoreTestContext(t)
-		require.NoError(t, tc.settingsRepo.Set(t.Context(), service.GitHubSettingPAT, "preserve-on-invalid-provider"))
+		require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingPAT, "preserve-on-invalid-provider"))
 		rec := serveBulkDeleteRequest(t, tc.echo, "/channels/bulk", bulkIDsRequest{IDs: []string{"channel:github", "channel:unknown"}})
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-		pat, err := tc.settingsRepo.Get(t.Context(), service.GitHubSettingPAT)
+		pat, err := tc.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingPAT)
 		require.NoError(t, err)
 		require.Equal(t, "preserve-on-invalid-provider", pat)
 	})
@@ -153,13 +153,13 @@ func TestBulkHandlersPreflightWithoutPartialDeletion(t *testing.T) {
 		secondProject := tc.CreateProject().WithName("Bulk webhook second").Build()
 		own := &models.WebhookEndpoint{ProjectID: firstProject.ID, Name: "Own webhook", Enabled: true}
 		foreign := &models.WebhookEndpoint{ProjectID: secondProject.ID, Name: "Foreign webhook", Enabled: true}
-		require.NoError(t, repo.Create(t.Context(), own))
-		require.NoError(t, repo.Create(t.Context(), foreign))
+		require.NoError(t, repo.Create(targetOwnerContext(t), own))
+		require.NoError(t, repo.Create(targetOwnerContext(t), foreign))
 
 		rec := serveBulkDeleteRequest(t, tc.echo, "/channels/webhooks/bulk?project_id="+firstProject.ID, bulkIDsRequest{IDs: []string{own.ID, foreign.ID}})
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 		for _, id := range []string{own.ID, foreign.ID} {
-			endpoint, err := repo.GetByID(t.Context(), id)
+			endpoint, err := repo.GetByID(targetOwnerContext(t), id)
 			require.NoError(t, err)
 			require.NotNil(t, endpoint)
 		}
@@ -170,12 +170,12 @@ func TestBulkHandlersPreflightWithoutPartialDeletion(t *testing.T) {
 		tc.handler.SetAgentRepo(repo)
 		ordinary := &models.Agent{Name: "Ordinary bulk agent", Key: "ordinary_bulk_agent", Scope: models.AgentScopeGlobal, Enabled: true, GeneratedStatus: models.AgentStatusUserEdited}
 		protected := &models.Agent{Name: "Protected bulk agent", Key: "protected_bulk_agent", Scope: models.AgentScopeGlobal, Enabled: true, GeneratedStatus: models.AgentStatusProtected}
-		require.NoError(t, repo.Create(t.Context(), ordinary))
-		require.NoError(t, repo.Create(t.Context(), protected))
+		require.NoError(t, repo.Create(targetOwnerContext(t), ordinary))
+		require.NoError(t, repo.Create(targetOwnerContext(t), protected))
 		rec := serveBulkDeleteRequest(t, tc.echo, "/agents/bulk", bulkIDsRequest{IDs: []string{ordinary.ID, protected.ID}})
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 		for _, id := range []string{ordinary.ID, protected.ID} {
-			agent, err := repo.GetByID(t.Context(), id)
+			agent, err := repo.GetByID(targetOwnerContext(t), id)
 			require.NoError(t, err)
 			require.NotNil(t, agent)
 		}
@@ -188,12 +188,12 @@ func TestBulkHandlersPreflightWithoutPartialDeletion(t *testing.T) {
 		firstProject := tc.CreateProject().WithName("Bulk automation first").Build()
 		secondProject := tc.CreateProject().WithName("Bulk automation second").Build()
 		ownID, foreignID := persistence.NewID(), persistence.NewID()
-		require.NoError(t, tc.stores.Fixtures.SeedAutomation(t.Context(), models.Automation{ID: ownID, ProjectID: firstProject.ID, StableKey: "own", Name: "Own", AutomationType: "custom", LifecycleState: "active"}))
-		require.NoError(t, tc.stores.Fixtures.SeedAutomation(t.Context(), models.Automation{ID: foreignID, ProjectID: secondProject.ID, StableKey: "foreign", Name: "Foreign", AutomationType: "custom", LifecycleState: "active"}))
+		require.NoError(t, tc.stores.Fixtures.SeedAutomation(targetOwnerContext(t), models.Automation{ID: ownID, ProjectID: firstProject.ID, StableKey: "own", Name: "Own", AutomationType: "custom", LifecycleState: "active"}))
+		require.NoError(t, tc.stores.Fixtures.SeedAutomation(targetOwnerContext(t), models.Automation{ID: foreignID, ProjectID: secondProject.ID, StableKey: "foreign", Name: "Foreign", AutomationType: "custom", LifecycleState: "active"}))
 		rec := serveBulkDeleteRequest(t, tc.echo, "/automations/bulk?project_id="+firstProject.ID, bulkIDsRequest{IDs: []string{ownID, foreignID}})
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 		for _, item := range []struct{ project, id string }{{firstProject.ID, ownID}, {secondProject.ID, foreignID}} {
-			exists, err := repo.Exists(t.Context(), item.project, item.id)
+			exists, err := repo.Exists(targetOwnerContext(t), item.project, item.id)
 			require.NoError(t, err)
 			require.True(t, exists)
 		}
@@ -425,10 +425,10 @@ func TestChannelsWebhookEnabledFilterAppliesAcrossFixedAndPaginatedCards(t *test
 	webhookRepo := tc.stores.Webhooks
 	tc.handler.SetWebhookRepo(webhookRepo)
 	project := tc.CreateProject().WithName("Channels webhook enabled filter").Build()
-	require.NoError(t, tc.settingsRepo.Set(t.Context(), service.GitHubSettingPAT, "configured-test-pat"))
+	require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingPAT, "configured-test-pat"))
 	for _, enabled := range []bool{true, false} {
 		for i := 0; i < 2; i++ {
-			require.NoError(t, webhookRepo.Create(t.Context(), &models.WebhookEndpoint{
+			require.NoError(t, webhookRepo.Create(targetOwnerContext(t), &models.WebhookEndpoint{
 				ProjectID: project.ID,
 				Name:      fmt.Sprintf("%t webhook %d", enabled, i),
 				Enabled:   enabled,
@@ -523,7 +523,7 @@ func TestAgentsListFiltersForeignProjectRowsBeforePaginationAndSelection(t *test
 	global := &models.Agent{Name: "Isolation marker B global", Key: "isolation_marker_b_global", Scope: models.AgentScopeGlobal, Enabled: true, GeneratedStatus: models.AgentStatusUserEdited}
 	local := &models.Agent{Name: "Isolation marker C local", Key: "isolation_marker_c_local", Scope: models.AgentScopeProject, ProjectID: projectA.ID, Enabled: true, GeneratedStatus: models.AgentStatusUserEdited}
 	for _, agent := range []*models.Agent{foreign, global, local} {
-		require.NoError(t, repo.Create(t.Context(), agent))
+		require.NoError(t, repo.Create(targetOwnerContext(t), agent))
 	}
 
 	rec := serveCardPageRequest(t, tc.echo, "/agents?project_id="+projectA.ID+"&search=isolation+marker&page_size=2&card_page=1")
@@ -740,7 +740,7 @@ func TestCardPaginationAgentHandlerBoundsSearchResults(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	for i := 0; i < 3; i++ {
 		agent := &models.Agent{Name: fmt.Sprintf("Paged Handler Agent %02d", i), Description: "searchable", Model: "inherit", Enabled: true, SelectableAsPrimary: true}
 		require.NoError(t, agentRepo.Create(ctx, agent))
@@ -765,7 +765,7 @@ func TestCardBrowserRenderShellSetsPaginationHeadersForFragmentsAndHTMXRefreshes
 		h, e, _, db := setupTestHandlerWithStores(t)
 		agentRepo := db.Agents
 		h.SetAgentRepo(agentRepo)
-		ctx := context.Background()
+		ctx := targetOwnerContext(t)
 		for i := 0; i < cardPageDefaultSize+1; i++ {
 			agent := &models.Agent{Name: fmt.Sprintf("Header Contract Agent %02d", i), Description: "header contract", Model: "inherit", Enabled: true, SelectableAsPrimary: true}
 			require.NoError(t, agentRepo.Create(ctx, agent))
@@ -784,7 +784,7 @@ func TestCardBrowserRenderShellSetsPaginationHeadersForFragmentsAndHTMXRefreshes
 
 	t.Run("alerts", func(t *testing.T) {
 		_, e, _, db := setupTestHandlerWithStores(t)
-		ctx := context.Background()
+		ctx := targetOwnerContext(t)
 		projectRepo := db.Projects
 		project := &models.Project{Name: "Header contract alerts"}
 		require.NoError(t, projectRepo.Create(ctx, project))
@@ -808,7 +808,7 @@ func TestCardBrowserRenderShellSetsPaginationHeadersForFragmentsAndHTMXRefreshes
 
 func TestCardPaginationAutomationHandlerReturnsProjectScopedPages(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Paged automation project"}
 	other := &models.Project{Name: "Other automation project"}

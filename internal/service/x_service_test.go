@@ -157,7 +157,10 @@ func TestXPollUsesOneConfigurationSnapshotPerBatch(t *testing.T) {
 
 			require.Equal(t, 1, statements.SettingsSnapshotReads, "X polling should load one settings snapshot per batch")
 			if mentions == 100 {
-				require.Equal(t, 1110, statements.Requests, "the 100-mention batch should use the bounded SQL operation count")
+				// Each of the two receipt transactions per mention and the cursor update
+				// reads/restores the connection busy timeout (four PRAGMA statements).
+				require.Equal(t, 4*(2*mentions+1), statements.BusyTimeoutStatements)
+				require.Equal(t, 1110, statements.Requests-statements.BusyTimeoutStatements, "the 100-mention batch should use the bounded SQL operation count")
 			}
 			require.Equal(t, wantCursor, cursor)
 		})
@@ -229,7 +232,7 @@ func newXProjectResolutionFixture(tb testing.TB, projectCount int) xProjectResol
 	tb.Helper()
 	db := teststores.New(tb, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := testOrgContext(tb)
 	projectRepo := db.Projects
 	existingProjects, err := projectRepo.List(ctx)
 	require.NoError(tb, err)

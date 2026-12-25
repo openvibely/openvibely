@@ -46,11 +46,11 @@ func TestCalendarPermissionsAndAudit(t *testing.T) {
 			want = 403
 		}
 		require.Equal(t, want, request("POST", "/schedule/calendar-action", `{"action":"pause_all"}`, user.Principal))
-		state, err := tc.stores.Schedules.CalendarState(ctx, project.ID)
+		state, err := tc.stores.Schedules.CalendarState(targetOwnerContext(t), project.ID)
 		require.NoError(t, err)
 		require.Equal(t, role != "viewer", state.Paused)
 	}
-	events, err := tc.stores.ProjectAccess.Audit(ctx, project.ID)
+	events, err := tc.stores.ProjectAccess.Audit(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, "schedule.calendar.pause_all", events[0].Action)
 	require.Equal(t, user.UserID, events[0].ActorUserID)
@@ -60,8 +60,8 @@ func TestCalendarPermissionsAndAudit(t *testing.T) {
 	// Direct persistence callers with stale claims are checked inside the transaction too.
 	_, err = tc.stores.Schedules.ApplyCalendarAction(models.WithPrincipal(ctx, user.Principal), project.ID, models.ScheduleCalendarAction{Action: "resume_all"}, time.Now())
 	require.Error(t, err)
-	state, err := tc.stores.Schedules.CalendarState(ctx, project.ID)
+	state, err := tc.stores.Schedules.CalendarState(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.True(t, state.Paused)
-	require.Equal(t, 200, request("POST", "/schedule/calendar-action", `{"action":"resume_all"}`, models.Principal{UserID: models.BootstrapUserID}))
+	require.Equal(t, 200, request("POST", "/schedule/calendar-action", `{"action":"resume_all"}`, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}))
 }

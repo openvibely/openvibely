@@ -51,7 +51,7 @@ func TestXRequestAndRestartIdentity(t *testing.T) {
 	require.NoError(t, env.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "member", false))
 	before := api.calls
 	// An owner's request cannot substitute for the saved installer's revoked role.
-	_, err = restored.startupPrincipal(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID}))
+	_, err = restored.startupPrincipal(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}))
 	require.ErrorIs(t, err, authz.ErrDenied)
 	require.ErrorIs(t, restored.Start(), authz.ErrDenied)
 	require.ErrorIs(t, svc.StartVerified(XUser{ID: "bot"}), authz.ErrDenied)

@@ -36,7 +36,7 @@ import (
 func TestProcessStreamingResponse_TaskFollowupRespectsGlobalWorkerLimit(t *testing.T) {
 	setup := func(t *testing.T, maxWorkers int) (*Handler, *models.Project, *models.Task, *models.Execution, *models.LLMConfig, <-chan struct{}) {
 		t.Helper()
-		h, _, llmConfigRepo := setupTestHandler(t)
+		h, _, llmConfigRepo := setupStreamingHandler(t)
 		h.workerSvc.Resize(maxWorkers)
 
 		providerCalled := make(chan struct{}, 1)
@@ -267,12 +267,12 @@ func assertChatMemoryViewToolAvailable(t *testing.T, ctx context.Context) {
 		t.Fatalf("expected chat provider request to expose selected memory_view runtime tool, got %#v", rt)
 	}
 	for _, toolName := range []string{"memory_view"} {
-		out, handled, isErr, err := rt.Executor(context.Background(), toolName, json.RawMessage(`{"handle":"chat_memory.md"}`))
+		out, handled, isErr, err := rt.Executor(targetOwnerContext(t), toolName, json.RawMessage(`{"handle":"chat_memory.md"}`))
 		if err != nil || !handled || isErr || !strings.Contains(out, "Selected chat memory body.") {
 			t.Fatalf("selected %s failed handled=%v isErr=%v err=%v out=%q", toolName, handled, isErr, err, out)
 		}
 		for _, input := range []string{`{"handle":".openvibely/memories/chat_memory.md"}`, `{"handle":"unselected.md"}`} {
-			out, handled, isErr, err = rt.Executor(context.Background(), toolName, json.RawMessage(input))
+			out, handled, isErr, err = rt.Executor(targetOwnerContext(t), toolName, json.RawMessage(input))
 			if err != nil || !handled || !isErr {
 				t.Fatalf("unauthorized chat %s %s should be rejected handled=%v isErr=%v err=%v out=%q", toolName, input, handled, isErr, err, out)
 			}
@@ -284,7 +284,7 @@ func seedHandlerTestMemoryIndex(t *testing.T, h *Handler, project *models.Projec
 	t.Helper()
 	repoPath := t.TempDir()
 	project.RepoPath = repoPath
-	if err := h.projectRepo.Update(context.Background(), project); err != nil {
+	if err := h.projectRepo.Update(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("update project repo path: %v", err)
 	}
 	h.workerSvc.SetProjectRepo(h.projectRepo)
@@ -372,7 +372,7 @@ func TestFinalizeStreamingTurn_BroadcastsPersistedTerminalStatus(t *testing.T) {
 			project := tc.CreateProject().Build()
 			task := tc.CreateTask(project.ID).WithCategory(models.CategoryBacklog).Build()
 			exec := &models.Execution{TaskID: task.ID, Status: status, PromptSent: "terminal status"}
-			require.NoError(t, tc.execRepo.Create(context.Background(), exec))
+			require.NoError(t, tc.execRepo.Create(targetOwnerContext(t), exec))
 
 			chatBroadcaster := events.NewChatBroadcaster()
 			tc.handler.SetChatBroadcaster(chatBroadcaster)
@@ -534,7 +534,7 @@ func TestCombineContexts_BothEmpty(t *testing.T) {
 
 func TestResolveTaskAgentDefinitionForTask_LoadsAssignedDefinition(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 
@@ -659,8 +659,8 @@ func TestFilterChatHistory_ExcludesMultipleRunning(t *testing.T) {
 }
 
 func TestProcessStreamingResponse_InteractiveChatAlreadyCancelledBeforeCallbackDoesNotCallModel(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "should not be called"
@@ -706,8 +706,8 @@ func TestProcessStreamingResponse_InteractiveChatAlreadyCancelledBeforeCallbackD
 }
 
 func TestProcessStreamingResponse_InteractiveChatRunsMemoryRecallOnly(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "chat response"
@@ -774,7 +774,7 @@ func TestProcessStreamingResponse_InteractiveChatRunsMemoryRecallOnly(t *testing
 }
 
 func TestProcessStreamingResponse_InteractiveChatPlanModeRunsMemoryRecallOnly(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "<proposed_plan>Plan with memory.</proposed_plan>"
@@ -831,7 +831,7 @@ func TestProcessStreamingResponse_InteractiveChatPlanModeRunsMemoryRecallOnly(t 
 			t.Fatalf("plan chat must not run after_complete memory extraction, saw slots %#v", store.seen)
 		}
 	}
-	updatedExec, err := h.execRepo.GetByID(context.Background(), exec.ID)
+	updatedExec, err := h.execRepo.GetByID(targetOwnerContext(t), exec.ID)
 	if err != nil {
 		t.Fatalf("get execution: %v", err)
 	}
@@ -843,7 +843,7 @@ func TestProcessStreamingResponse_InteractiveChatPlanModeRunsMemoryRecallOnly(t 
 func TestProcessStreamingResponse_InteractiveChatExplicitMemoryViewRequestAuthorizesIndexedHandle(t *testing.T) {
 	for _, mode := range []models.ChatMode{models.ChatModeOrchestrate, models.ChatModePlan} {
 		t.Run(string(mode), func(t *testing.T) {
-			h, _, llmConfigRepo := setupTestHandler(t)
+			h, _, llmConfigRepo := setupStreamingHandler(t)
 			mock := testutil.NewMockLLMCaller()
 			mock.Response = "chat response"
 			mock.TextOnly = "chat response"
@@ -912,7 +912,7 @@ func TestProcessStreamingResponse_InteractiveChatExplicitMemoryViewRequestAuthor
 }
 
 func TestProcessStreamingResponse_TaskFollowupPreservesFailedExecutionHistory(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "followup response"
@@ -927,7 +927,7 @@ func TestProcessStreamingResponse_TaskFollowupPreservesFailedExecutionHistory(t 
 		tk.AgentID = &agent.ID
 		tk.Prompt = "original failed task prompt"
 	})
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	failedExec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "original failed task prompt"
@@ -963,7 +963,7 @@ func TestProcessStreamingResponse_TaskFollowupPreservesFailedExecutionHistory(t 
 	assert.Equal(t, "original failed task prompt", request.ChatHistory[0].PromptSent)
 	assert.Equal(t, "provider timeout", request.ChatHistory[0].ErrorMessage)
 	assert.Equal(t, "what happened before?", request.Message)
-	updatedCurrent, err := h.execRepo.GetByID(context.Background(), currentExec.ID)
+	updatedCurrent, err := h.execRepo.GetByID(targetOwnerContext(t), currentExec.ID)
 	require.NoError(t, err)
 	require.NotNil(t, updatedCurrent)
 	assert.Equal(t, models.ExecCompleted, updatedCurrent.Status)
@@ -971,7 +971,7 @@ func TestProcessStreamingResponse_TaskFollowupPreservesFailedExecutionHistory(t 
 }
 
 func TestProcessStreamingResponse_TaskFollowupRoutesMemoryFromCurrentMessage(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "task followup response"
@@ -1038,7 +1038,7 @@ func TestProcessStreamingResponse_TaskFollowupRoutesMemoryFromCurrentMessage(t *
 }
 
 func TestProcessStreamingResponse_TaskFollowupExposesSelectedMemoryViewTool(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "task followup response"
@@ -1092,7 +1092,7 @@ func TestProcessStreamingResponse_TaskFollowupExposesSelectedMemoryViewTool(t *t
 }
 
 func TestProcessStreamingResponse_TaskFollowupExplicitMemoryViewRequestAuthorizesIndexedHandleWhenRouterMisses(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "task followup response"
@@ -1137,7 +1137,7 @@ func TestProcessStreamingResponse_TaskFollowupExplicitMemoryViewRequestAuthorize
 }
 
 func TestProcessStreamingResponse_ListCapabilitiesShowsSelectedMemoryHandles(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "task followup response"
@@ -1200,7 +1200,7 @@ func TestProcessStreamingResponse_TaskFollowupListCapabilitiesIncludesSelectedMe
 	invoker := &chatMemoryHookInvoker{}
 	h.workerSvc.SetLifecycleRunner(lifecycle.NewRunner(store, invoker, nil))
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	ctx = service.WithTaskThreadLifecycleTurnPrompt(ctx, "what memories did the router provide?")
 	turn := h.workerSvc.PrepareLifecycleTurn(ctx, *task)
 	ctx = turn.Ctx
@@ -1240,8 +1240,8 @@ func TestProcessStreamingResponse_TaskFollowupListCapabilitiesIncludesSelectedMe
 }
 
 func TestProcessStreamingResponse_ManualFollowupReactivatesAchievedGoalForCheckpoint(t *testing.T) {
-	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
+	ctx := targetOwnerContext(t)
 	goalRepo := db.TaskGoals
 	goalSvc := service.NewTaskGoalService(goalRepo, h.taskRepo, nil)
 	h.SetTaskGoalService(goalSvc)
@@ -1306,7 +1306,7 @@ func TestProcessStreamingResponse_ManualFollowupReactivatesAchievedGoalForCheckp
 
 func TestProcessStreamingResponse_GoalAgentQueuedFollowupDoesNotReactivateAchievedGoal(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	goalRepo := db.TaskGoals
 	goalSvc := service.NewTaskGoalService(goalRepo, h.taskRepo, nil)
 	h.SetTaskGoalService(goalSvc)
@@ -1355,8 +1355,8 @@ func TestProcessStreamingResponse_GoalAgentQueuedFollowupDoesNotReactivateAchiev
 }
 
 func TestProcessStreamingResponse_CancelledTaskFollowupSkipsAfterCompleteHooksAndContinuations(t *testing.T) {
-	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
+	ctx := targetOwnerContext(t)
 	goalRepo := db.TaskGoals
 	goalSvc := service.NewTaskGoalService(goalRepo, h.taskRepo, nil)
 	h.SetTaskGoalService(goalSvc)
@@ -1400,7 +1400,7 @@ func TestProcessStreamingResponse_CancelledTaskFollowupSkipsAfterCompleteHooksAn
 	mock.Response = "partial completion after stop"
 	mock.TextOnly = "partial completion after stop"
 	mock.OnCall = func(context.Context, testutil.MockLLMCall) {
-		require.NoError(t, h.taskSvc.CancelTask(context.Background(), task.ID))
+		require.NoError(t, h.taskSvc.CancelTask(targetOwnerContext(t), task.ID))
 	}
 	h.llmSvc.SetLLMCaller(mock)
 
@@ -1435,9 +1435,9 @@ func TestProcessStreamingResponse_CancelledTaskFollowupSkipsAfterCompleteHooksAn
 }
 
 func TestProcessStreamingResponse_DeadlineFailureRunsAfterCompleteDespiteCancelledFinalStatus(t *testing.T) {
-	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
+	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
 	h.workerSvc.SetTaskRepo(h.taskRepo)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	goalRepo := db.TaskGoals
 	goalSvc := service.NewTaskGoalService(goalRepo, h.taskRepo, nil)
 	h.SetTaskGoalService(goalSvc)
@@ -1493,7 +1493,7 @@ func TestProcessStreamingResponse_DeadlineFailureRunsAfterCompleteDespiteCancell
 		// Simulate the finalization race: by the time the detached after_complete
 		// goroutine performs its persisted task-state preflight, the task has
 		// already been marked cancelled by timeout handling.
-		require.NoError(t, h.taskRepo.UpdateStatus(context.Background(), task.ID, models.StatusCancelled))
+		require.NoError(t, h.taskRepo.UpdateStatus(targetOwnerContext(t), task.ID, models.StatusCancelled))
 	}
 	h.llmSvc.SetLLMCaller(mock)
 
@@ -1541,8 +1541,8 @@ func TestProcessStreamingResponse_DeadlineFailureRunsAfterCompleteDespiteCancell
 }
 
 func TestProcessStreamingResponse_GenericAfterCompleteRunsGoalAgentWithoutAutoEnqueue(t *testing.T) {
-	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
+	ctx := targetOwnerContext(t)
 	goalRepo := db.TaskGoals
 	goalSvc := service.NewTaskGoalService(goalRepo, h.taskRepo, nil)
 	h.SetTaskGoalService(goalSvc)
@@ -1608,8 +1608,8 @@ func TestProcessStreamingResponse_GenericAfterCompleteRunsGoalAgentWithoutAutoEn
 }
 
 func TestProcessStreamingResponse_GenericAfterCompletePublishesReloadedGoalStatus(t *testing.T) {
-	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
+	ctx := targetOwnerContext(t)
 	broadcaster := events.NewBroadcaster()
 	h.broadcaster = broadcaster
 	sub, err := broadcaster.Subscribe()
@@ -1697,7 +1697,7 @@ done:
 func waitForExecutionTerminal(t *testing.T, h *Handler, execID string) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		exec, err := h.execRepo.GetByID(context.Background(), execID)
+		exec, err := h.execRepo.GetByID(targetOwnerContext(t), execID)
 		if err != nil || exec == nil {
 			return false
 		}
@@ -1706,9 +1706,9 @@ func waitForExecutionTerminal(t *testing.T, h *Handler, execID string) {
 }
 
 func TestHandler_InitialTaskTurnQueuesRuntimeFollowupBeforeExecutionExistsAndPromotes(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Pre Execution Queued Followup Project")
 	task := createTask(t, h, project.ID, "Pre Execution Queued Followup Task", func(tk *models.Task) {
@@ -1798,9 +1798,9 @@ func TestHandler_InitialTaskTurnQueuesRuntimeFollowupBeforeExecutionExistsAndPro
 }
 
 func TestHandler_InitialTaskTurnFailurePromotesRuntimeFollowupQueuedBeforeExecutionExists(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Pre Execution Failure Queued Followup Project")
 	task := createTask(t, h, project.ID, "Pre Execution Failure Queued Followup Task", func(tk *models.Task) {
@@ -1873,9 +1873,9 @@ func TestHandler_InitialTaskTurnFailurePromotesRuntimeFollowupQueuedBeforeExecut
 }
 
 func TestHandler_InitialTaskTurnCancellationPromotesRuntimeFollowupQueuedBeforeExecutionExists(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(targetOwnerContext(t))
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Pre Execution Cancellation Queued Followup Project")
 	task := createTask(t, h, project.ID, "Pre Execution Cancellation Queued Followup Task", func(tk *models.Task) {
@@ -1885,7 +1885,7 @@ func TestHandler_InitialTaskTurnCancellationPromotesRuntimeFollowupQueuedBeforeE
 		tk.AgentID = &agent.ID
 	})
 
-	queued, err := h.enqueueTaskThreadInput(context.Background(), task.ID, "follow-up after pre-execution cancellation", models.TaskOriginWeb, "")
+	queued, err := h.enqueueTaskThreadInput(targetOwnerContext(t), task.ID, "follow-up after pre-execution cancellation", models.TaskOriginWeb, "")
 	require.NoError(t, err)
 	require.Empty(t, queued.RunExecutionID)
 
@@ -1917,7 +1917,7 @@ func TestHandler_InitialTaskTurnCancellationPromotesRuntimeFollowupQueuedBeforeE
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for cancellable initial task turn")
 	}
-	bound, err := h.threadInputRepo.GetByID(context.Background(), queued.ID)
+	bound, err := h.threadInputRepo.GetByID(targetOwnerContext(t), queued.ID)
 	require.NoError(t, err)
 	require.Equal(t, initial.ExecID, bound.RunExecutionID)
 	cancel()
@@ -1936,16 +1936,16 @@ func TestHandler_InitialTaskTurnCancellationPromotesRuntimeFollowupQueuedBeforeE
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for queued follow-up to promote after pre-execution cancellation")
 	}
-	stored, err := h.threadInputRepo.GetByID(context.Background(), queued.ID)
+	stored, err := h.threadInputRepo.GetByID(targetOwnerContext(t), queued.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
 	waitForExecutionTerminal(t, h, promoted.ExecID)
 }
 
 func TestHandler_InitialTaskTurnQueuesFollowupBeforeFirstOutputAndPromotes(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Initial Turn Queued Followup Project")
 	task := createTask(t, h, project.ID, "Initial Turn Queued Followup Task", func(tk *models.Task) {
@@ -2032,9 +2032,9 @@ func TestHandler_InitialTaskTurnQueuesFollowupBeforeFirstOutputAndPromotes(t *te
 }
 
 func TestHandler_InitialTaskTurnFailurePromotesQueuedFollowup(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Initial Failure Queued Followup Project")
 	task := createTask(t, h, project.ID, "Initial Failure Queued Followup Task", func(tk *models.Task) {
@@ -2103,9 +2103,9 @@ func TestHandler_InitialTaskTurnFailurePromotesQueuedFollowup(t *testing.T) {
 }
 
 func TestHandler_InitialTaskTurnCancellationPromotesQueuedFollowup(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(targetOwnerContext(t))
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Initial Cancellation Queued Followup Project")
 	task := createTask(t, h, project.ID, "Initial Cancellation Queued Followup Task", func(tk *models.Task) {
@@ -2143,7 +2143,7 @@ func TestHandler_InitialTaskTurnCancellationPromotesQueuedFollowup(t *testing.T)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for cancellable initial task turn")
 	}
-	queued, err := h.enqueueTaskThreadInput(context.Background(), task.ID, "follow-up after cancelled initial turn", models.TaskOriginWeb, "")
+	queued, err := h.enqueueTaskThreadInput(targetOwnerContext(t), task.ID, "follow-up after cancelled initial turn", models.TaskOriginWeb, "")
 	require.NoError(t, err)
 	require.Equal(t, initial.ExecID, queued.RunExecutionID)
 	cancel()
@@ -2162,7 +2162,7 @@ func TestHandler_InitialTaskTurnCancellationPromotesQueuedFollowup(t *testing.T)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for queued follow-up to promote after cancellation")
 	}
-	stored, err := h.threadInputRepo.GetByID(context.Background(), queued.ID)
+	stored, err := h.threadInputRepo.GetByID(targetOwnerContext(t), queued.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
 	waitForExecutionTerminal(t, h, promoted.ExecID)
@@ -2629,9 +2629,9 @@ func TestProcessStreamingResponse_PromotesQueuedTaskThreadInputsFIFO(t *testing.
 }
 
 func TestProcessStreamingResponse_SteeredQueuedInputRunsBeforeRemainingQueuedTurns(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Steered Queue Priority Project")
 	task := createTask(t, h, project.ID, "Steered Queue Priority Task", func(tk *models.Task) {
@@ -2722,7 +2722,7 @@ func TestProcessStreamingResponse_SteeredQueuedInputRunsBeforeRemainingQueuedTur
 func TestStartQueuedChatInputProcessesSavedAttachmentSession(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Queued Chat Attachment Project")
 	activeTask := createTask(t, h, project.ID, "Active Chat", func(tk *models.Task) {
@@ -2800,9 +2800,9 @@ func TestStartQueuedChatInputProcessesSavedAttachmentSession(t *testing.T) {
 }
 
 func TestStartQueuedEmailChatInputLeavesActionMarkerTextInert(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Queued Email Chat Reply Context Project")
 	activeTask := createTask(t, h, project.ID, "Active Email Chat", func(tk *models.Task) {
@@ -2859,7 +2859,7 @@ func TestStartQueuedEmailChatInputLeavesActionMarkerTextInert(t *testing.T) {
 func TestStartQueuedEmailChatInputUsesSessionScopedHistory(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Queued Email Chat History Project")
 
@@ -2935,7 +2935,7 @@ func TestStartQueuedEmailChatInputUsesSessionScopedHistory(t *testing.T) {
 func TestStartQueuedChatInputFallsBackWhenQueuedAgentDeleted(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	queuedAgent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Queued Deleted Agent"
 		a.IsDefault = false
@@ -2983,8 +2983,8 @@ func TestStartQueuedChatInputFallsBackWhenQueuedAgentDeleted(t *testing.T) {
 }
 
 func TestQueuedTaskFollowupRoutesMemoryFromFollowupMessageAfterInitialMemoryTask(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "memory task response"
 	mock.TextOnly = "memory task response"
@@ -3054,19 +3054,19 @@ func TestQueuedTaskFollowupRoutesMemoryFromFollowupMessageAfterInitialMemoryTask
 	if rt == nil || !rt.HasDefinition("memory_view") {
 		t.Fatalf("expected queued followup to expose selected memory_view runtime tool, got %#v", rt)
 	}
-	out, handled, isErr, err := rt.Executor(context.Background(), "memory_view", json.RawMessage(`{"handle":"usage_analytics.md"}`))
+	out, handled, isErr, err := rt.Executor(targetOwnerContext(t), "memory_view", json.RawMessage(`{"handle":"usage_analytics.md"}`))
 	if err != nil || !handled || isErr || !strings.Contains(out, "Selected usage analytics memory body.") {
 		t.Fatalf("expected queued followup memory_view to load usage analytics memory, handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = rt.Executor(context.Background(), "memory_view", json.RawMessage(`{"handle":"chat_memory.md"}`))
+	out, handled, isErr, err = rt.Executor(targetOwnerContext(t), "memory_view", json.RawMessage(`{"handle":"chat_memory.md"}`))
 	if err != nil || !handled || isErr {
 		t.Fatalf("expected permitted previous-turn memory to remain available for followup, handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
 }
 
 func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) {
-	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
+	ctx := targetOwnerContext(t)
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	var providerMu sync.Mutex
 	providerRequests := 0
@@ -3148,8 +3148,8 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 }
 
 func TestStartImmediateXTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T) {
-	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
+	ctx := targetOwnerContext(t)
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	var providerMu sync.Mutex
 	providerRequests := 0
@@ -3224,8 +3224,8 @@ func TestStartImmediateXTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T)
 }
 
 func TestStartQueuedTaskThreadInputPreparesSelectedMemoryForQueuedFollowup(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "queued followup response"
 	mock.TextOnly = "queued followup response"
@@ -3276,7 +3276,7 @@ func TestStartQueuedTaskThreadInputPreparesSelectedMemoryForQueuedFollowup(t *te
 	}
 	assertChatMemoryViewToolAvailable(t, request.Ctx)
 	rt := llmcontracts.RuntimeToolsFromContext(request.Ctx)
-	out, handled, isErr, err := rt.Executor(context.Background(), "memory_view", json.RawMessage(`{"handle":"chat_memory.md"}`))
+	out, handled, isErr, err := rt.Executor(targetOwnerContext(t), "memory_view", json.RawMessage(`{"handle":"chat_memory.md"}`))
 	if err != nil || !handled || isErr || !strings.Contains(out, "Selected chat memory body.") || strings.Contains(out, "available only after") {
 		t.Fatalf("expected final queued followup memory_view to load selected memory, handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
@@ -3284,7 +3284,7 @@ func TestStartQueuedTaskThreadInputPreparesSelectedMemoryForQueuedFollowup(t *te
 
 func TestResolveTaskThreadExecutionAgentUsesOpenAICodexTaskModelAfterStaleAnthropicRun(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	staleOpus := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Claude Opus 4.8"
@@ -3326,7 +3326,7 @@ func TestResolveTaskThreadExecutionAgentUsesOpenAICodexTaskModelAfterStaleAnthro
 func TestRetryLatestFailedTaskThreadFollowupUsesCurrentTaskModel(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	staleOpus := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Claude Opus 4.8"
@@ -3381,7 +3381,7 @@ func TestRetryLatestFailedTaskThreadFollowupUsesCurrentTaskModel(t *testing.T) {
 func TestStartQueuedTaskThreadInputUsesCurrentTaskModelAfterModelChange(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	staleOpus := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Claude Opus 4.8"
@@ -3445,7 +3445,7 @@ func TestStartQueuedTaskThreadInputUsesCurrentTaskModelAfterModelChange(t *testi
 func TestStartQueuedTaskThreadInputCancelsQueuedInputWhenNoModelAvailable(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Queued Missing Agent Project")
 	task := createTask(t, h, project.ID, "Queued Missing Agent Task", func(tk *models.Task) {
@@ -3490,9 +3490,9 @@ func TestStartQueuedTaskThreadInputCancelsQueuedInputWhenNoModelAvailable(t *tes
 }
 
 func TestStartQueuedTaskThreadInputUsesQueuedChannelReplyContext(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Queued Task Channel Reply Project")
 	task := createTask(t, h, project.ID, "Queued Channel Reply Task", func(tk *models.Task) {
@@ -3562,7 +3562,7 @@ func TestStartQueuedTaskThreadInputUsesQueuedChannelReplyContext(t *testing.T) {
 
 func TestEmailChannelSendToTaskQueuesReplyContext(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Email Send To Task Project")
 	task := createTask(t, h, project.ID, "Existing Task", func(tk *models.Task) {
@@ -3599,7 +3599,7 @@ func TestEmailChannelSendToTaskQueuesReplyContext(t *testing.T) {
 
 func TestEmailChannelSendToTaskDefaultsToReplyContextOrigin(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Email Send To Task Default Origin Project")
 	task := createTask(t, h, project.ID, "Existing Default Origin Task", func(tk *models.Task) {
@@ -3637,7 +3637,7 @@ func TestEmailChannelSendToTaskDefaultsToReplyContextOrigin(t *testing.T) {
 func TestStartQueuedTaskThreadInputMovesCompletedTaskBackToActive(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Queued Task Reactivation Project")
 	task := createTask(t, h, project.ID, "Queued Reactivated Task", func(tk *models.Task) {
@@ -3723,7 +3723,7 @@ func TestStartQueuedTaskThreadInputMovesCompletedTaskBackToActive(t *testing.T) 
 func TestStartQueuedTaskThreadInputFailureUsesQueuedChannelReplyContext(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	repoDir := createHandlerTestGitRepo(t)
 	project := &models.Project{Name: "Queued Task Failure Reply Project", RepoPath: repoDir}
@@ -3779,7 +3779,7 @@ func TestStartQueuedTaskThreadInputFailureUsesQueuedChannelReplyContext(t *testi
 func TestStartChannelTaskRun_AppliesSwarmChildFollowupRouting(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Channel Swarm Child Direct Followup Project")
 	parent, err := h.swarmSvc.CreateSwarmTask(ctx, service.CreateSwarmTaskRequest{
@@ -3849,7 +3849,7 @@ func TestStartChannelTaskRun_AppliesSwarmChildFollowupRouting(t *testing.T) {
 func TestStartChannelTaskRun_RoutesSwarmChildBeforeSetupFailure(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	repoDir := createHandlerTestGitRepo(t)
 	project := &models.Project{Name: "Channel Swarm Setup Failure Project", RepoPath: repoDir}
@@ -3930,7 +3930,8 @@ func TestStartChannelTaskRun_RoutesSwarmChildBeforeSetupFailure(t *testing.T) {
 
 func TestStartChannelTaskRunIncludesTaskGoalContext(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	wireStreamingIdentity(tc.handler, tc.stores.Stores)
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, tc.llmConfigRepo)
 	project := createProject(t, tc.handler, "Channel Goal Context Project")
 	task := createTask(t, tc.handler, project.ID, "Channel Goal Context Task", func(tk *models.Task) {
@@ -3985,8 +3986,8 @@ func TestStartChannelTaskRunIncludesTaskGoalContext(t *testing.T) {
 }
 
 func TestStartChannelTaskRunSetupFailureUsesReplyContext(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	repoDir := createHandlerTestGitRepo(t)
 	project := &models.Project{Name: "Immediate Channel Failure Reply Project", RepoPath: repoDir}
@@ -4054,7 +4055,7 @@ func TestStartChannelTaskRunSetupFailureUsesReplyContext(t *testing.T) {
 func TestStartQueuedTaskThreadInputProcessesSavedAttachmentSession(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Queued Task Attachment Project")
 	task := createTask(t, h, project.ID, "Queued Attachment Task", func(tk *models.Task) {
@@ -4118,7 +4119,7 @@ func TestStartQueuedTaskThreadInputProcessesSavedAttachmentSession(t *testing.T)
 
 	fragment := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/thread/executions/"+started.ExecID+"/fragment", nil)
-	c := echo.New().NewContext(req, fragment)
+	c := echo.New().NewContext(bootstrapRequest(req), fragment)
 	c.SetParamNames("taskId", "execId")
 	c.SetParamValues(task.ID, started.ExecID)
 	require.NoError(t, h.GetTaskThreadExecutionFragment(c))
@@ -4148,9 +4149,9 @@ func TestStartQueuedTaskThreadInputProcessesSavedAttachmentSession(t *testing.T)
 }
 
 func TestProcessStreamingResponse_AppliesPendingSteeringBeforeModelCall(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "handled steering"
 	mock.TextOnly = "handled steering"
@@ -4239,9 +4240,9 @@ func TestProcessStreamingResponse_AppliesPendingSteeringBeforeModelCall(t *testi
 }
 
 func TestProcessStreamingResponse_ExposesLocalSteeringToActiveAgenticTurn(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	h.llmSvc.SetLLMCaller(mock)
 
@@ -4304,9 +4305,9 @@ func TestProcessStreamingResponse_ExposesLocalSteeringToActiveAgenticTurn(t *tes
 }
 
 func TestProcessStreamingResponse_RequeuesLocalSteeringAfterFailure(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "partial output"
 	mock.TextOnly = "partial output"
@@ -4379,9 +4380,9 @@ func TestProcessStreamingResponse_RequeuesLocalSteeringAfterFailure(t *testing.T
 }
 
 func TestProcessStreamingResponse_CommitsLocalSteeringAfterContinuation(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "completed after tool continuation"
 	mock.TextOnly = mock.Response
@@ -4445,7 +4446,7 @@ func TestProcessStreamingResponse_CommitsLocalSteeringAfterContinuation(t *testi
 
 func TestPreparePendingSteeringInputsPreservesCurrentReasoningContent(t *testing.T) {
 	h, _, llmConfigRepo, env := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Reasoning Steering Project")
 	task := createTask(t, h, project.ID, "Reasoning Steering Task", func(tk *models.Task) {
@@ -4545,7 +4546,7 @@ func TestPreparePendingSteeringInputsPreservesCurrentReasoningContent(t *testing
 
 func TestClaimPendingTextSteeringInputsSkipsAttachmentSteering(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Text Boundary Steering Attachment Project")
 	task := createTask(t, h, project.ID, "Text Boundary Steering Attachment Task", func(tk *models.Task) {
@@ -4605,9 +4606,9 @@ func TestClaimPendingTextSteeringInputsSkipsAttachmentSteering(t *testing.T) {
 }
 
 func TestProcessStreamingResponse_CancelledContextUpdatesTaskStatus(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "partial before cancel"
 	mock.TextOnly = "partial before cancel"
@@ -4646,9 +4647,9 @@ func TestProcessStreamingResponse_CancelledContextUpdatesTaskStatus(t *testing.T
 }
 
 func TestProcessStreamingResponse_DoesNotApplyPreparedSteeringWhenProviderCallFails(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "partial output"
 	mock.TextOnly = "partial output"
@@ -4701,8 +4702,8 @@ func TestProcessStreamingResponse_DoesNotApplyPreparedSteeringWhenProviderCallFa
 }
 
 func TestProcessStreamingResponse_RequeuesPendingSteeringWithCancelledContext(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Cancelled Cleanup Steering Project")
 	task := createTask(t, h, project.ID, "Cancelled Cleanup Steering Task", func(tk *models.Task) {
@@ -4731,7 +4732,7 @@ func TestProcessStreamingResponse_RequeuesPendingSteeringWithCancelledContext(t 
 	require.NoError(t, err)
 	require.Len(t, prepared, 1)
 
-	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancelledCtx, cancel := context.WithCancel(targetOwnerContext(t))
 	cancel()
 	h.requeuePendingSteeringForExecution(cancelledCtx, exec.ID)
 
@@ -4745,8 +4746,8 @@ func TestProcessStreamingResponse_RequeuesPendingSteeringWithCancelledContext(t 
 }
 
 func TestProcessStreamingResponse_RequeuesUncommittedSteeringWithCancelledContext(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Cancelled Uncommitted Steering Project")
@@ -4776,7 +4777,7 @@ func TestProcessStreamingResponse_RequeuesUncommittedSteeringWithCancelledContex
 	require.NoError(t, err)
 	require.Len(t, prepared, 1)
 
-	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancelledCtx, cancel := context.WithCancel(targetOwnerContext(t))
 	cancel()
 	h.requeueUncommittedSteering(cancelledCtx, exec.ID, preparedSteeringBatch{inputs: prepared})
 
@@ -4790,10 +4791,10 @@ func TestProcessStreamingResponse_RequeuesUncommittedSteeringWithCancelledContex
 }
 
 func TestProcessStreamingResponse_InterruptsForLateAttachmentSteeringAndCommitsIt(t *testing.T) {
-	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
+	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
 	h.workerSvc = nil
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	tmpDir := t.TempDir()
 	originalUploadsDir := uploadsDir
 	uploadsDir = tmpDir
@@ -4881,9 +4882,9 @@ func TestProcessStreamingResponse_InterruptsForLateAttachmentSteeringAndCommitsI
 }
 
 func TestProcessStreamingResponse_SendsAndCommitsPreparedSteeringAttachmentsAfterSuccessfulProviderCall(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	tmpDir := t.TempDir()
 	originalUploadsDir := uploadsDir
 	uploadsDir = tmpDir
@@ -4968,9 +4969,9 @@ func TestProcessStreamingResponse_SendsAndCommitsPreparedSteeringAttachmentsAfte
 }
 
 func TestProcessStreamingResponse_DoesNotMovePreparedSteeringAttachmentsWhenProviderCallFails(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	tmpDir := t.TempDir()
 	originalUploadsDir := uploadsDir
 	uploadsDir = tmpDir
@@ -5036,9 +5037,9 @@ func TestProcessStreamingResponse_DoesNotMovePreparedSteeringAttachmentsWhenProv
 }
 
 func TestProcessStreamingResponse_RequeuesEntireSteeringBatchWhenPublicationFailsBeforeSend(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	tmpDir := t.TempDir()
 	originalUploadsDir := uploadsDir
 	uploadsDir = tmpDir
@@ -5116,9 +5117,9 @@ func TestProcessStreamingResponse_RequeuesEntireSteeringBatchWhenPublicationFail
 }
 
 func TestProcessStreamingResponse_RequeuesSteeringCreatedDuringFailedModelCall(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "partial output"
 	mock.TextOnly = "partial output"
@@ -5180,9 +5181,9 @@ func TestProcessStreamingResponse_RequeuesSteeringCreatedDuringFailedModelCall(t
 }
 
 func TestProcessStreamingResponse_AppliesSteeringCreatedDuringFinalGraceBeforeCompletion(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "initial final response"
 	mock.TextOnly = "initial final response"
@@ -5247,9 +5248,9 @@ func TestProcessStreamingResponse_AppliesSteeringCreatedDuringFinalGraceBeforeCo
 }
 
 func TestProcessStreamingResponse_MultipleSteeringBatchesDoNotDuplicateActiveContext(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "assistant step one"
 	mock.TextOnly = "assistant step one"
@@ -5341,9 +5342,9 @@ func TestProcessStreamingResponse_MultipleSteeringBatchesDoNotDuplicateActiveCon
 }
 
 func TestProcessStreamingResponse_TaskFollowupFailedMarkerMarksTaskFailed(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "I couldn't finish this.\n[STATUS: FAILED | tests failed]"
@@ -5402,9 +5403,9 @@ func TestProcessStreamingResponse_TaskFollowupFailedMarkerMarksTaskFailed(t *tes
 }
 
 func TestProcessStreamingResponse_TaskFollowupIgnoresStatusMarkerMentionInProse(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "The previous output mentioned the literal marker `[STATUS: FAILED | ...]` while explaining the parser.\n\nFollow-up completed."
@@ -5453,9 +5454,9 @@ func TestProcessStreamingResponse_TaskFollowupIgnoresStatusMarkerMentionInProse(
 }
 
 func TestProcessStreamingResponse_TaskFollowupIgnoresIncompleteStatusControl(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "Follow-up completed.\n[STATUS: NEEDS_FOLLOWUP | incomplete control"
@@ -5504,9 +5505,9 @@ func TestProcessStreamingResponse_TaskFollowupIgnoresIncompleteStatusControl(t *
 }
 
 func TestProcessStreamingResponse_TaskFollowupIgnoresExtraStatusReasonDelimiter(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "Follow-up completed.\n[STATUS: NEEDS_FOLLOWUP | reason | extra]"
@@ -5556,7 +5557,7 @@ func TestProcessStreamingResponse_TaskFollowupIgnoresExtraStatusReasonDelimiter(
 
 func TestResolveWorktreeWorkDir_ReactivatedConflictContinuesInPreservedWorktree(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := createHandlerTestGitRepo(t)
 	project := &models.Project{Name: "Terminal Conflict Followup Project", RepoPath: repoDir}
@@ -5637,9 +5638,9 @@ func TestResolveWorktreeWorkDir_ReactivatedConflictContinuesInPreservedWorktree(
 }
 
 func TestProcessStreamingResponse_ReactivatedSyncConflictIncludesWorktreeWarningContext(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "I will inspect the divergence."
@@ -5723,7 +5724,7 @@ func TestProcessStreamingResponse_ReactivatedSyncConflictIncludesWorktreeWarning
 
 func TestResolveWorktreeWorkDir_UnbornRepoFailsClosed(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := t.TempDir()
 	cmd := exec.Command("git", "init", "-b", "main")
 	cmd.Dir = repoDir
@@ -5751,7 +5752,7 @@ func TestResolveWorktreeWorkDir_UnbornRepoFailsClosed(t *testing.T) {
 
 func TestResolveWorktreeWorkDir_SyncsExistingWorktreeFromTargetBeforeFollowup(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	prRepo := db.TaskPullRequests
 	h.SetTaskPullRequestRepo(prRepo)
 
@@ -5825,7 +5826,7 @@ func TestResolveWorktreeWorkDir_SyncsExistingWorktreeFromTargetBeforeFollowup(t 
 
 func TestResolveWorktreeWorkDir_MergedStaleFollowupStartsFromCurrentTarget(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := createHandlerTestGitRepo(t)
 	project := &models.Project{Name: "Merged Stale Followup Project", RepoPath: repoDir}
@@ -5898,9 +5899,9 @@ func TestResolveWorktreeWorkDir_MergedStaleFollowupStartsFromCurrentTarget(t *te
 }
 
 func TestProcessStreamingResponse_TaskFollowupWithOnlyPreexistingDiffCompletes(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "I inspected the codebase and I'm ready for the next step."
@@ -5979,7 +5980,7 @@ func TestProcessStreamingResponse_TaskFollowupWithOnlyPreexistingDiffCompletes(t
 
 func TestCompleteWithSuccess_UpdatesTaskStatusBeforeDiffCapture(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name: "Test Agent", Provider: models.ProviderTest,
@@ -6040,7 +6041,7 @@ func TestCompleteWithSuccess_UpdatesTaskStatusBeforeDiffCapture(t *testing.T) {
 
 func TestCompleteWithSuccess_GitHubSDLCImplementationWithoutPullRequestFailsTask(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	prRepo := db.TaskPullRequests
 	automationRepo := db.Automations
 	h.SetTaskPullRequestRepo(prRepo)
@@ -6074,7 +6075,7 @@ func TestCompleteWithSuccess_GitHubSDLCImplementationWithoutPullRequestFailsTask
 
 func TestCompleteWithSuccess_GitHubSDLCImplementationWithSuccessfullyReplacedPullRequestCompletesTask(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	prRepo := db.TaskPullRequests
 	automationRepo := db.Automations
 	h.SetTaskPullRequestRepo(prRepo)
@@ -6130,9 +6131,9 @@ func TestCompleteWithSuccess_GitHubSDLCImplementationWithSuccessfullyReplacedPul
 }
 
 func TestProcessStreamingResponseAutoOffDoesNotPublishAfterStartupSync(t *testing.T) {
-	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
+	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	prRepo := db.TaskPullRequests
 	h.SetTaskPullRequestRepo(prRepo)
 
@@ -6197,7 +6198,7 @@ func TestProcessStreamingResponseAutoOffDoesNotPublishAfterStartupSync(t *testin
 
 func TestCompleteWithSuccessDefersGitForPendingSteering(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	prRepo := db.TaskPullRequests
 	h.SetTaskPullRequestRepo(prRepo)
 
@@ -6246,7 +6247,7 @@ func TestCompleteWithSuccessDefersGitForPendingSteering(t *testing.T) {
 
 func TestCompleteWithSuccess_GitHubSDLCImplementationWithOldOpenPullRequestHeadFailsTask(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	prRepo := db.TaskPullRequests
 	automationRepo := db.Automations
 	h.SetTaskPullRequestRepo(prRepo)
@@ -6289,7 +6290,7 @@ func TestCompleteWithSuccess_GitHubSDLCImplementationWithOldOpenPullRequestHeadF
 
 func TestCompleteWithSuccess_GitHubSDLCImplementationWithStaleOpenPullRequestFailsTask(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	prRepo := db.TaskPullRequests
 	automationRepo := db.Automations
 	h.SetTaskPullRequestRepo(prRepo)
@@ -6332,7 +6333,7 @@ func TestCompleteWithSuccess_GitHubSDLCImplementationWithStaleOpenPullRequestFai
 
 func TestCompleteWithSuccess_GitHubSDLCImplementationWithClosedPullRequestFailsTask(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	prRepo := db.TaskPullRequests
 	automationRepo := db.Automations
 	h.SetTaskPullRequestRepo(prRepo)
@@ -6572,7 +6573,7 @@ func TestCompleteWithFailure_WorksWithExpiredContext(t *testing.T) {
 
 func TestSelectAgent_DefaultReturnsDefaultModel(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create two agents, mark the second as default
 	agent1 := &models.LLMConfig{
@@ -6605,7 +6606,7 @@ func TestSelectAgent_DefaultReturnsDefaultModel(t *testing.T) {
 
 func TestSelectAgent_DefaultFallsBackWhenNoDefaultConfigured(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Delete any seeded default agents (migration 003 seeds "Claude Max" with is_default=1)
 	seeded, _ := llmConfigRepo.GetDefault(ctx)
@@ -6634,7 +6635,7 @@ func TestSelectAgent_DefaultFallsBackWhenNoDefaultConfigured(t *testing.T) {
 
 func TestSelectAgent_AutoStillWorks(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name: "Sonnet", Provider: models.ProviderTest, Model: "claude-3-5-sonnet",
@@ -6657,7 +6658,7 @@ func TestSelectAgent_AutoStillWorks(t *testing.T) {
 func TestSelectAgent_AutoUsesCompactCatalogAndHydratesSelectedModel(t *testing.T) {
 	h, _, llmConfigRepo, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	clearModelConfigs(t, llmConfigRepo)
 
 	haiku := richAutoSelectionConfig("Haiku", models.ProviderOpenAICompatible, models.AuthMethodAPIKey, "claude-3-haiku", false)
@@ -6687,7 +6688,7 @@ func TestSelectAgent_AutoUsesCompactCatalogAndHydratesSelectedModel(t *testing.T
 func TestSelectAgent_AutoWithImagesUsesVisionCatalogAndHydratesEligibleModel(t *testing.T) {
 	h, _, llmConfigRepo, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	clearModelConfigs(t, llmConfigRepo)
 
 	textOnly := richAutoSelectionConfig("Text-only model", models.ProviderOpenAICompatible, models.AuthMethodAPIKey, "text-only", false)
@@ -6811,7 +6812,7 @@ func assertSelectedModelFullyHydrated(tb testing.TB, selected *models.LLMConfig)
 
 func TestSelectAgent_ExplicitIDStillWorks(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent1 := &models.LLMConfig{
 		Name: "Haiku", Provider: models.ProviderTest, Model: "claude-3-haiku",
@@ -6842,8 +6843,8 @@ func TestSelectAgent_ExplicitIDStillWorks(t *testing.T) {
 // after a task has been merged, the merge_status is reset from "merged" to "pending"
 // so the merge button re-appears in the UI.
 func TestFollowupResetsMergeStatus(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name: "Test Agent", Provider: models.ProviderTest,
@@ -7044,7 +7045,7 @@ func TestFollowupResetsMergeStatus(t *testing.T) {
 
 func TestFollowupResetsConflictMergeStatus(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name: "Test Agent", Provider: models.ProviderTest,
@@ -7112,8 +7113,8 @@ func TestFollowupResetsConflictMergeStatus(t *testing.T) {
 // TestFollowupNoChangesDoesNotResetMergeStatus verifies that when a follow-up
 // does NOT create new changes, the merge_status stays as "merged".
 func TestFollowupNoChangesDoesNotResetMergeStatus(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name: "Test Agent", Provider: models.ProviderTest,
@@ -7209,7 +7210,7 @@ func TestFollowupNoChangesDoesNotResetMergeStatus(t *testing.T) {
 
 func TestStartPendingTaskThreadFollowup_ClearsCancellationRequestForPromotedRun(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Queued Followup Clears Stop Marker Project")
 	task := createTask(t, h, project.ID, "Queued Followup Clears Stop Marker Task", func(task *models.Task) {
@@ -7243,7 +7244,7 @@ func TestStartPendingTaskThreadFollowup_ClearsCancellationRequestForPromotedRun(
 
 func TestStartPendingTaskThreadFollowup_AlreadyActiveIsHandled(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Already Active Queued Followup Project")
 	task := createTask(t, h, project.ID, "Already Active Queued Followup Task", func(task *models.Task) {
@@ -7281,7 +7282,7 @@ func TestStartPendingTaskThreadFollowup_AlreadyActiveIsHandled(t *testing.T) {
 
 func TestRetryLatestFailedTaskThreadFollowup_AlreadyActiveIsHandled(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Already Active Failed Followup Project")
 	task := createTask(t, h, project.ID, "Already Active Failed Followup Task", func(task *models.Task) {
@@ -7325,7 +7326,7 @@ func TestRetryLatestFailedTaskThreadFollowup_AlreadyActiveIsHandled(t *testing.T
 func TestRetryLatestFailedTaskThreadFollowup_RoutesUnroutedSwarmChildRetry(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Retry Unrouted Swarm Followup Project")
@@ -7389,9 +7390,9 @@ func TestRetryLatestFailedTaskThreadFollowup_RoutesUnroutedSwarmChildRetry(t *te
 }
 
 func TestRetryLatestFailedTaskThreadFollowup_ReactivatesParentForAlreadyRoutedSwarmChild(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Retry Routed Swarm Followup Project")
@@ -7575,7 +7576,7 @@ func TestRetryLatestFailedTaskThreadFollowup_ReplaysFailedFollowupPrompt(t *test
 func TestRetryLatestFailedTaskThreadFollowup_IgnoresOlderFailedFollowup(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Older Failed Followup Project")
@@ -7604,9 +7605,9 @@ func TestRetryLatestFailedTaskThreadFollowup_IgnoresOlderFailedFollowup(t *testi
 }
 
 func TestProcessStreamingResponse_TaskFollowupRateLimitFailurePreservesHistory(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Rate Limit Followup Project")
@@ -7974,9 +7975,9 @@ func TestFormatThreadTranscript_LargeMessageTruncation(t *testing.T) {
 
 func TestProcessStreamingResponse_MixtureSupportedAggregatorInjectsCreateTask(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Tool-capable Mixture Project")
 	providerCalls := 0
 	var firstTools []any
@@ -8034,7 +8035,7 @@ func TestProcessStreamingResponse_MixtureSupportedAggregatorInjectsCreateTask(t 
 func TestProcessStreamingResponse_MixtureUnsupportedAggregatorLeavesMarkerTextInert(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Marker Mixture Project")
 	aggregator := &models.LLMConfig{Name: "Runtime-incapable Aggregator", Provider: models.ProviderTest, Model: "test", AuthMethod: models.AuthMethodAPIKey}
 	require.NoError(t, llmConfigRepo.Create(ctx, aggregator))
@@ -8073,9 +8074,9 @@ func TestProcessStreamingResponse_MixtureUnsupportedAggregatorLeavesMarkerTextIn
 // TestProcessStreamingResponse_ActionMarkerTextIsInert verifies that a provider
 // without runtime action tools cannot mutate state by emitting marker-looking prose.
 func TestProcessStreamingResponse_ActionMarkerTextIsInert(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// ProviderTest deliberately returns false from supportsChatActionTools,
 	// mirroring providers that return output without streaming callbacks.
@@ -8139,7 +8140,7 @@ func TestStartQueuedChatInputPreservesChannelOriginMetadata(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
 	h.workerSvc = nil
 	h.SetSlackTaskContextRepo(db.SlackTaskContexts)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Queued Channel Metadata Project")
 	activeTask := createTask(t, h, project.ID, "Active Channel Chat", func(tk *models.Task) {
@@ -8223,9 +8224,9 @@ func TestStartQueuedChatInputPreservesChannelOriginMetadata(t *testing.T) {
 }
 
 func TestProcessStreamingResponse_ReaddsRecoveredPreparedSteeringToRealtimeUI(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "partial output"
 	mock.TextOnly = "partial output"
@@ -8308,7 +8309,7 @@ func TestCancelThreadInputAllowsPendingSteeringBeforePreparation(t *testing.T) {
 	sub, err := broadcaster.Subscribe()
 	require.NoError(t, err)
 	defer broadcaster.Unsubscribe(sub)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Cancel Pending Steering Project")
 	task := createTask(t, h, project.ID, "Cancel Pending Steering Task", func(tk *models.Task) {
@@ -8396,7 +8397,7 @@ func TestProcessStreamingResponseConstructsRealHardenedGitHubRuntimeOnceFor50Too
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Real hardened runtime construction project")
 
 	providerCalls := 0
@@ -8563,7 +8564,7 @@ func BenchmarkTaskFollowupHardenedGitHubRuntime50Dispatches(b *testing.B) {
 
 func TestExecuteListAgentsUsesRuntimeSummariesAndPreservesOutput(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 	teststores.ClearAgents(t, db.Agents)
@@ -8593,11 +8594,18 @@ func TestExecuteListAgentsUsesRuntimeSummariesAndPreservesOutput(t *testing.T) {
 
 	h.SetAgentRepo(agentRepo)
 	teststores.ClearAgents(t, db.Agents)
+	// Simulate an empty catalog without bypassing system agent deletion protection.
+	remaining, err := db.Agents.ListIncludingArchived(ctx)
+	require.NoError(t, err)
+	for _, a := range remaining {
+		require.NoError(t, db.Fixtures.SetAgentArchivedAt(ctx, a.ID, time.Now()))
+	}
+
 	require.Contains(t, h.executeListAgents(ctx), "No agents configured.")
 }
 
 func TestStartQueuedTaskThreadInputHandlesMissingTaskAndNoModel(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	t.Run("missing task returns load error", func(t *testing.T) {
 		h, _, _ := setupTestHandler(t)
@@ -8624,7 +8632,7 @@ func TestStartQueuedTaskThreadInputHandlesMissingTaskAndNoModel(t *testing.T) {
 
 func TestChannelReplyAndQueuedAgentResolutionBranches(t *testing.T) {
 	h, _, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Queued Agent Resolution Project")
 	agent := createAgent(t, repo)
 	project.DefaultAgentConfigID = &agent.ID
@@ -8680,10 +8688,10 @@ func TestExecuteViewTaskThreadUsesBoundedExecutionReads(t *testing.T) {
 			exec.PromptSent = fmt.Sprintf("prompt-%02d", i)
 			exec.IsFollowup = i > 0
 		})
-		require.NoError(t, h.execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, output, "", 0, 0))
+		require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), exec.ID, models.ExecCompleted, output, "", 0, 0))
 	}
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	counter.Reset()
 	counter.SetEnabled(true)
 	transcript, err := h.executeViewTaskThreadRequest(ctx, streamingResponseParams{ProjectID: project.ID}, service.ViewThreadRequest{
@@ -8737,9 +8745,9 @@ func TestExecuteViewTaskThreadPreservesBrowserFormattingContract(t *testing.T) {
 		exec.Status = models.ExecRunning
 		exec.PromptSent = "format prompt"
 	})
-	require.NoError(t, h.execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "[Thinking]\ninternal browser thought\n[/Thinking]\nVisible browser answer.", "", 0, 0))
+	require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), exec.ID, models.ExecCompleted, "[Thinking]\ninternal browser thought\n[/Thinking]\nVisible browser answer.", "", 0, 0))
 
-	transcript, err := h.executeViewTaskThreadRequest(context.Background(), streamingResponseParams{ProjectID: project.ID}, service.ViewThreadRequest{
+	transcript, err := h.executeViewTaskThreadRequest(targetOwnerContext(t), streamingResponseParams{ProjectID: project.ID}, service.ViewThreadRequest{
 		TaskID: task.ID,
 	})
 	require.NoError(t, err)
@@ -8751,7 +8759,7 @@ func TestExecuteViewTaskThreadPreservesBrowserFormattingContract(t *testing.T) {
 func TestQueuedFailedRetryPreservesSourceAndExcludesItOnPromotion(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderTest
 		a.Model = "retry-queue-model"
@@ -8808,7 +8816,7 @@ func TestQueuedFailedRetryPreservesSourceAndExcludesItOnPromotion(t *testing.T) 
 
 func TestCompleteWithSuccessCommitCancellationCancelsTask(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(targetOwnerContext(t))
 	defer cancel()
 	agent := createAgent(t, configs)
 	repoDir := createHandlerTestGitRepo(t)
@@ -8829,12 +8837,12 @@ func TestCompleteWithSuccessCommitCancellationCancelsTask(t *testing.T) {
 	h.llmSvc.SetLLMCaller(caller)
 	h.completeWithSuccess(ctx, execution.ID, task.ID, "finished output", workDir, 1, 2)
 	require.True(t, called, "cancel during commit preparation, after readiness passed")
-	stored, err := h.execRepo.GetByID(context.Background(), execution.ID)
+	stored, err := h.execRepo.GetByID(targetOwnerContext(t), execution.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecCancelled, stored.Status)
 	require.Equal(t, "finished output", stored.Output)
 	require.Equal(t, "cancelled", stored.ErrorMessage)
-	storedTask, err := h.taskRepo.GetByID(context.Background(), task.ID)
+	storedTask, err := h.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusCancelled, storedTask.Status)
 	require.Equal(t, models.CategoryBacklog, storedTask.Category)
@@ -8844,7 +8852,7 @@ func TestCompleteExecutionSuccessAtomicBoardState(t *testing.T) {
 	for _, scenario := range []string{"success", "task write failure", "pending steering", "cancelled", "chat"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, _, configs, db := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, configs)
 			task := createTask(t, h, "default", "Atomic completion", func(task *models.Task) {
 				task.Status = models.StatusRunning
@@ -8914,8 +8922,8 @@ func TestCompleteExecutionSuccessAtomicBoardState(t *testing.T) {
 func TestFollowupStopDuringFinalizationPreservesSuccessor(t *testing.T) {
 	for _, successor := range []bool{false, true} {
 		t.Run(fmt.Sprintf("successor=%t", successor), func(t *testing.T) {
-			h, _, configs, db := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			h, _, configs, db := setupStreamingHandlerWithStores(t)
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, configs)
 			repoDir := createHandlerTestGitRepo(t)
 			project := &models.Project{Name: "Stop during finalization", RepoPath: repoDir}
@@ -8976,9 +8984,9 @@ func TestFollowupStopDuringFinalizationPreservesSuccessor(t *testing.T) {
 func TestProcessStreamingResponse_FollowupIndexLock(t *testing.T) {
 	for _, transient := range []bool{true, false} {
 		t.Run(fmt.Sprintf("transient=%v", transient), func(t *testing.T) {
-			h, _, configs := setupTestHandler(t)
+			h, _, configs := setupStreamingHandler(t)
 			h.workerSvc = nil
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			mock := testutil.NewMockLLMCaller()
 			mock.Response = "Done."
 			mock.TextOnly = mock.Response
@@ -9052,7 +9060,7 @@ func TestProcessStreamingResponse_FollowupIndexLock(t *testing.T) {
 func TestProcessStreamingResponseHistoricalImageInstructions(t *testing.T) {
 	for _, deferred := range []bool{false, true} {
 		t.Run(fmt.Sprintf("deferred=%v", deferred), func(t *testing.T) {
-			h, _, configs, stores := setupTestHandlerWithStores(t)
+			h, _, configs, stores := setupStreamingHandlerWithStores(t)
 			h.chatAttachmentRepo = stores.ChatAttachments
 			agent := createAgent(t, configs)
 			project := createProject(t, h, "Historical image")
@@ -9062,7 +9070,7 @@ func TestProcessStreamingResponseHistoricalImageInstructions(t *testing.T) {
 				ex.PromptSent = "See screenshot"
 				ex.Output = "Seen"
 			})
-			require.NoError(t, h.attachmentRepo.Create(context.Background(), &models.Attachment{TaskID: task.ID, ExecutionID: old.ID, FileName: "previous.png", FilePath: "/tmp/previous.png", MediaType: "image/png", FileSize: 100}))
+			require.NoError(t, h.attachmentRepo.Create(targetOwnerContext(t), &models.Attachment{TaskID: task.ID, ExecutionID: old.ID, FileName: "previous.png", FilePath: "/tmp/previous.png", MediaType: "image/png", FileSize: 100}))
 			current := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.IsFollowup = true })
 			mock := testutil.NewMockLLMCaller()
 			mock.Response = "Reviewed"
@@ -9090,8 +9098,8 @@ func TestProcessStreamingResponseHistoricalImageInstructions(t *testing.T) {
 
 func TestProcessStreamingResponse_TaskFollowupEditTask(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
-	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, configs := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Followup edits")
 	otherProject := createProject(t, h, "Foreign followup edits")
 	target := createTask(t, h, project.ID, "Target", func(task *models.Task) { task.Category = models.CategoryBacklog })
@@ -9166,7 +9174,8 @@ func TestProcessStreamingResponse_TaskFollowupEditTask(t *testing.T) {
 	require.Len(t, results, 3)
 	require.Contains(t, results[0], "edit_task")
 	require.Contains(t, results[1], "Edited 1 task(s)")
-	require.Contains(t, results[2], "edit_task: no tasks were updated")
+	// Project isolation rejects the foreign ID before the edit tool runs.
+	require.Equal(t, "project not found", results[2])
 	for _, name := range []string{"cancel_task", "merge_task", "mark_task_goal_achieved", "report_task_goal_blocked", "request_user_input"} {
 		require.NotContains(t, names, name)
 		require.NotContains(t, results[0], name)
@@ -9185,8 +9194,8 @@ func TestProcessStreamingResponse_TaskFollowupEditTask(t *testing.T) {
 func TestCompleteWithSuccessFollowupGitActionFailure(t *testing.T) {
 	for _, action := range []string{models.GitMerge, models.GitCreatePR} {
 		t.Run(action, func(t *testing.T) {
-			h, _, _, db := setupTestHandlerWithStores(t)
-			ctx := t.Context()
+			h, _, _, db := setupStreamingHandlerWithStores(t)
+			ctx := targetOwnerContext(t)
 			p := &models.Project{Name: "Follow-up", RepoPath: createHandlerTestGitRepo(t)}
 			require.NoError(t, h.projectRepo.Create(ctx, p))
 			task := &models.Task{ProjectID: p.ID, Title: "Post changes", Category: models.CategoryActive, Status: models.StatusRunning, GitAutoAction: action, MergeTargetBranch: gitCurrentBranch(t, p.RepoPath)}
@@ -9212,8 +9221,8 @@ func TestCompleteWithSuccessFollowupGitActionFailure(t *testing.T) {
 }
 
 func TestSendToTaskDeliveryModes(t *testing.T) {
-	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, configs := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Delivery modes")
 	task := createTask(t, h, project.ID, "Destination", func(task *models.Task) {
@@ -9288,8 +9297,8 @@ func TestSendToTaskDeliveryModes(t *testing.T) {
 }
 
 func TestSendToTaskReportsImmediateFollowupFailure(t *testing.T) {
-	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, configs := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Follow-up startup")
 	for _, status := range []models.ExecutionStatus{models.ExecFailed, models.ExecCancelled} {
@@ -9333,8 +9342,8 @@ func (s *failingInputRefreshStore) GetByID(ctx context.Context, id string) (*mod
 }
 
 func TestSendToTaskReportsUnknownWhenStartupRefreshFails(t *testing.T) {
-	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	h, _, configs := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Startup refresh")
 	task := createTask(t, h, project.ID, "Idle", func(task *models.Task) {

@@ -27,7 +27,7 @@ func TestSlackRunBindingRevocation(t *testing.T) {
 			user, err := org.Accept(ctx, token, "slack-run-user", "long-password-value", "")
 			require.NoError(t, err)
 			require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
-			owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+			owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 			caller := models.WithPrincipal(ctx, user.Principal)
 			entry := &models.SlackAuthorizedUser{ProjectID: "default", SlackUserID: "U123"}
 			require.NoError(t, tc.stores.SlackAuth.Create(owner, entry))

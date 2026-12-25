@@ -47,7 +47,7 @@ func seedThreadQuestions(t *testing.T, h *Handler, project, agent string, n int,
 			ex.IsFollowup = i > 0
 		})
 		ids = append(ids, ex.ID)
-		require.NoError(t, h.execRepo.Complete(t.Context(), ex.ID, models.ExecCompleted, "small reply", "", 0, 0))
+		require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), ex.ID, models.ExecCompleted, "small reply", "", 0, 0))
 		if !mixed || i%5 > 2 {
 			continue
 		}

@@ -104,7 +104,7 @@ func TestAccountProjectionsIgnoreRemoteProject(t *testing.T) {
 	user, err := org.Accept(t.Context(), token, "account-member", "long-password-value", "")
 	require.NoError(t, err)
 	cfg := &models.LLMConfig{Name: "Local account", Provider: models.ProviderOpenAI, Model: "gpt-5", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "local-token", OAuthAccountID: "local-account"}
-	require.NoError(t, tc.llmConfigRepo.Create(t.Context(), cfg))
+	require.NoError(t, tc.llmConfigRepo.Create(targetOwnerContext(t), cfg))
 	calls := 0
 	h.usageAnalyticsSvc.SetAccountUsageFetcher(func(ctx context.Context, got models.LLMConfig) (*models.AccountUsageResult, error) {
 		calls++

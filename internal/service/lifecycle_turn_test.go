@@ -412,7 +412,7 @@ func TestPrepareLifecycleTurn_RouteTaskNoValidSkillsKeepsAgentUnchanged(t *testi
 }
 
 func TestPrepareLifecycleTurn_AssignedAgentRoutesAgentOwnedSkills(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	root := t.TempDir()
 	writeLifecycleTestSkill(t, root, "task_agent", "task_skill", "assigned agent skill body")
 	writeLifecycleStandaloneSkill(t, root, "standalone_skill", "standalone body")
@@ -453,18 +453,18 @@ func TestPrepareLifecycleTurn_AssignedAgentRoutesAgentOwnedSkills(t *testing.T) 
 		t.Fatalf("task prompt should include only selected assigned-agent skill, got:\n%s", instructions)
 	}
 	rt := llmcontracts.RuntimeToolsFromContext(turn.Ctx)
-	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"task_skill"}`))
+	out, handled, isErr, err := rt.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"task_skill"}`))
 	if !handled || isErr || err != nil || !strings.Contains(out, "assigned agent skill body") {
 		t.Fatalf("selected assigned-agent skill_view failed handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"standalone_skill"}`))
+	out, handled, isErr, err = rt.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"standalone_skill"}`))
 	if !handled || err != nil || !isErr || !strings.Contains(out, "not in this turn's authorized index") {
 		t.Fatalf("standalone skill must not load for assigned-agent turn handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
 }
 
 func TestPrepareLifecycleTurn_SelectedTaskSkillsDoNotHideHookSkills(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	root := t.TempDir()
 	writeLifecycleStandaloneSkill(t, root, "task_skill", "task skill body")
 	writeLifecycleTestSkill(t, root, "skill_curator", "observe_task_for_learning", "observer skill body")
@@ -558,7 +558,7 @@ func TestPrepareLifecycleTurn_SeparatesTaskTurnAndAfterCompleteRuntimeTools(t *t
 }
 
 func TestPrepareLifecycleTurn_OrdinaryTaskWithActiveGoalRunsGoalAgentAfterComplete(t *testing.T) {
-	ctx, cancel := context.WithCancel(models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID}))
+	ctx, cancel := context.WithCancel(models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}))
 	defer cancel()
 	env := teststores.New(t)
 	agentRepo := env.Agents
@@ -626,7 +626,7 @@ func TestPrepareLifecycleTurn_OrdinaryTaskWithActiveGoalRunsGoalAgentAfterComple
 }
 
 func TestPrepareLifecycleTurn_RecordsLifecycleHookSkillAnalyticsForRouteHooks(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -710,7 +710,7 @@ func TestPrepareLifecycleTurn_RecordsLifecycleHookSkillAnalyticsForRouteHooks(t 
 }
 
 func TestPrepareLifecycleTurn_RecordsLifecycleHookSkillAnalyticsForAfterCompleteHooks(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -791,7 +791,7 @@ func TestPrepareLifecycleTurn_NormalTaskAssignedToSkillMaintainerDoesNotGetMutat
 	root := t.TempDir()
 	writeLifecycleTestSkill(t, root, "skill_curator", "maintain_skill_library", "maintenance skill body")
 	writeLifecycleStandaloneSkill(t, root, "other_skill", "other skill body")
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	agent, err := agentRepo.GetBySystemKind(ctx, models.AgentSystemKindSkillCurator)
@@ -819,7 +819,7 @@ func TestPrepareLifecycleTurn_ScheduledSkillMaintenanceTaskUsesScopedSkillLibrar
 	writeLifecycleTestSkill(t, root, "skill_curator", "observe_task_for_learning", "observe body")
 	writeLifecycleStandaloneSkill(t, root, "other_skill", "other skill body")
 	writeLifecycleStandaloneSkill(t, root, "maintain_skill_library", "standalone maintenance body")
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	agent, err := agentRepo.GetBySystemKind(ctx, models.AgentSystemKindSkillCurator)
@@ -863,11 +863,11 @@ func TestPrepareLifecycleTurn_ScheduledSkillMaintenanceTaskUsesScopedSkillLibrar
 	if !strings.Contains(instructions, "maintain_skill_library") || strings.Contains(instructions, "other_skill") {
 		t.Fatalf("maintenance prompt should include only router-selected maintainer skill, got:\n%s", instructions)
 	}
-	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"maintain_skill_library"}`))
+	out, handled, isErr, err := rt.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"maintain_skill_library"}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "maintenance skill body") {
 		t.Fatalf("selected maintenance skill_view failed handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"skill_curator/maintain_skill_library"}`))
+	out, handled, isErr, err = rt.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"skill_curator/maintain_skill_library"}`))
 	if !handled || err != nil || !isErr || !strings.Contains(out, "not a valid") {
 		t.Fatalf("agent-prefixed handle must be rejected handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
@@ -883,23 +883,23 @@ func TestPrepareLifecycleTurn_ScheduledSkillMaintenanceTaskUsesScopedSkillLibrar
 			t.Fatalf("scheduled maintenance runtime missing %s: %#v", want, mergedTools.Definitions)
 		}
 	}
-	out, handled, isErr, err = mergedTools.Executor(context.Background(), "skills_list", json.RawMessage(`{}`))
+	out, handled, isErr, err = mergedTools.Executor(testOrgContext(t), "skills_list", json.RawMessage(`{}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "## other_skill") || !strings.Contains(out, "standalone:other_skill") || !strings.Contains(out, "standalone:maintain_skill_library") || strings.Contains(out, "skill_curator/maintain_skill_library") {
 		t.Fatalf("maintenance skills_list should expose standalone skills only with qualified view handles handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = mergedTools.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"other_skill"}`))
+	out, handled, isErr, err = mergedTools.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"other_skill"}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "other skill body") {
 		t.Fatalf("maintenance skill_view must load unambiguous listed standalone skill handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = mergedTools.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"maintain_skill_library"}`))
+	out, handled, isErr, err = mergedTools.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"maintain_skill_library"}`))
 	if !handled || err != nil || !isErr || !strings.Contains(out, "ambiguous") {
 		t.Fatalf("maintenance skill_view must reject colliding bare handles handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = mergedTools.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"standalone:maintain_skill_library"}`))
+	out, handled, isErr, err = mergedTools.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"standalone:maintain_skill_library"}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "standalone maintenance body") {
 		t.Fatalf("maintenance skill_view must load qualified standalone skill handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = mergedTools.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"agent:skill_curator/maintain_skill_library"}`))
+	out, handled, isErr, err = mergedTools.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"agent:skill_curator/maintain_skill_library"}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "maintenance skill body") {
 		t.Fatalf("maintenance skill_view must load qualified selected agent skill read-only handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
@@ -916,22 +916,22 @@ func TestPrepareLifecycleTurn_ScheduledSkillMaintenanceTaskUsesScopedSkillLibrar
 		t.Fatalf("create archived agent: %v", err)
 	}
 
-	out, handled, isErr, err = mergedTools.Executor(context.Background(), "agent_list", json.RawMessage(`{}`))
+	out, handled, isErr, err = mergedTools.Executor(testOrgContext(t), "agent_list", json.RawMessage(`{}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "reviewer") || strings.Contains(out, "skill_curator") || strings.Contains(out, "memory_curator") || strings.Contains(out, "disabled_agent") || strings.Contains(out, "archived_agent") {
 		t.Fatalf("agent_list should expose active user-managed agents only handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = mergedTools.Executor(context.Background(), "skill_manage", json.RawMessage(`{"action":"write_file","handle":"other_skill","scope":"global","support":{"kind":"references","path":"maintenance-note.md","content":"kept"}}`))
+	out, handled, isErr, err = mergedTools.Executor(testOrgContext(t), "skill_manage", json.RawMessage(`{"action":"write_file","handle":"other_skill","scope":"global","support":{"kind":"references","path":"maintenance-note.md","content":"kept"}}`))
 	if !handled || err != nil || isErr {
 		t.Fatalf("maintenance skill_manage write_file failed handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
 	if _, err := os.Stat(filepath.Join(root, "skills", "other_skill", "references", "maintenance-note.md")); err != nil {
 		t.Fatalf("expected skill_manage to write standalone support file: %v", err)
 	}
-	out, handled, isErr, err = mergedTools.Executor(context.Background(), "skill_manage", json.RawMessage(`{"action":"write_file","handle":"skill_curator/maintain_skill_library","scope":"global","support":{"kind":"references","path":"forbidden.md","content":"blocked"}}`))
+	out, handled, isErr, err = mergedTools.Executor(testOrgContext(t), "skill_manage", json.RawMessage(`{"action":"write_file","handle":"skill_curator/maintain_skill_library","scope":"global","support":{"kind":"references","path":"forbidden.md","content":"blocked"}}`))
 	if !handled || err != nil || !isErr || !strings.Contains(out, "invalid standalone skill handle") {
 		t.Fatalf("skill_manage must not mutate agent-owned system skills handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = mergedTools.Executor(context.Background(), "agent_skill_manage", json.RawMessage(`{"action":"create","agent":"reviewer","scope":"global","declaration":"---\nkind: openvibely.agent_skill\nversion: 1\nskill:\n  key: review_migrations\n---\n# Review migrations\n"}`))
+	out, handled, isErr, err = mergedTools.Executor(testOrgContext(t), "agent_skill_manage", json.RawMessage(`{"action":"create","agent":"reviewer","scope":"global","declaration":"---\nkind: openvibely.agent_skill\nversion: 1\nskill:\n  key: review_migrations\n---\n# Review migrations\n"}`))
 	if !handled || err != nil || isErr {
 		t.Fatalf("agent_skill_manage should mutate user-managed agent skills handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
@@ -949,7 +949,7 @@ func TestPrepareLifecycleTurn_ScheduledSkillMaintenanceTaskUsesScopedSkillLibrar
 		{agent: "archived_agent", skill: "archived_skill", want: "archived"},
 	} {
 		params := fmt.Sprintf(`{"action":"write_file","agent":%q,"scope":"global","handle":%q,"support":{"kind":"references","path":"forbidden.md","content":"blocked"}}`, tc.agent, tc.skill)
-		out, handled, isErr, err = mergedTools.Executor(context.Background(), "agent_skill_manage", json.RawMessage(params))
+		out, handled, isErr, err = mergedTools.Executor(testOrgContext(t), "agent_skill_manage", json.RawMessage(params))
 		if !handled || err != nil || !isErr || !strings.Contains(out, tc.want) {
 			t.Fatalf("agent_skill_manage must block %s agent skills handled=%v isErr=%v err=%v out=%q", tc.want, handled, isErr, err, out)
 		}
@@ -960,7 +960,7 @@ func TestPrepareLifecycleTurn_ScheduledSkillMaintenanceTaskUsesScopedSkillLibrar
 }
 
 func TestBuildTaskMemoryRuntimeToolsRequiresAssignedAgentMemoryViewGrant(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repoPath := t.TempDir()
 	memoryDir := filepath.Join(repoPath, ".openvibely", "memories")
 	if err := os.MkdirAll(memoryDir, 0o755); err != nil {
@@ -1001,7 +1001,7 @@ func TestBuildTaskMemoryRuntimeToolsRequiresAssignedAgentMemoryViewGrant(t *test
 }
 
 func TestPrepareLifecycleTurn_MemoryConsolidationTaskRoutesConsolidateMemorySkill(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	root := t.TempDir()
 	writeLifecycleTestSkill(t, root, "memory_curator", "recall_memory", "recall body")
 	writeLifecycleTestSkill(t, root, "memory_curator", "update_memory", "update body")
@@ -1053,14 +1053,14 @@ func TestPrepareLifecycleTurn_MemoryConsolidationTaskRoutesConsolidateMemorySkil
 		t.Fatalf("scheduled Memory Curator task should include only router-selected consolidate_memory skill, got:\n%s", instructions)
 	}
 	rt := llmcontracts.RuntimeToolsFromContext(turn.Ctx)
-	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"consolidate_memory"}`))
+	out, handled, isErr, err := rt.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"consolidate_memory"}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "consolidate body") {
 		t.Fatalf("selected consolidate_memory skill_view failed handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
 }
 
 func TestPrepareLifecycleTurn_AssignedAgentWithNoSkillsRoutesEmptyIndex(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	agent := &models.Agent{
@@ -1159,7 +1159,7 @@ func TestPrepareLifecycleTurn_RouteHookDoesNotExposeMutationTools(t *testing.T) 
 }
 
 func TestPrepareLifecycleTurn_AssignedAgentRouteHookDoesNotExposeStandaloneSkillsList(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	root := t.TempDir()
 	writeLifecycleTestSkill(t, root, "task_agent", "task_skill", "task skill body")
 	writeLifecycleStandaloneSkill(t, root, "standalone_skill", "standalone body")
@@ -1238,7 +1238,7 @@ func appendLifecycleTestHeader(t *testing.T, path, header string) {
 }
 
 func TestPrepareLifecycleTurn_AfterCompleteDoesNotPreExposeScopedFileTools(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	hookAgent := &models.Agent{
@@ -1293,7 +1293,7 @@ func TestPrepareLifecycleTurn_AfterCompleteDoesNotPreExposeScopedFileTools(t *te
 }
 
 func TestPrepareLifecycleTurn_AfterCompleteIncludesAssignedAgentLearningContextAndTool(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	root := t.TempDir()
 	writeLifecycleTestSkill(t, root, "reviewer", "review_migrations", "migration review body")
 
@@ -1372,7 +1372,7 @@ func stringSliceContains(values []string, want string) bool {
 }
 
 func TestAfterCompleteEligibilityRunsProtectedGoalAgentOnlyForActiveGoal(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	taskRepo := env.Tasks
@@ -1559,7 +1559,7 @@ func TestPrepareLifecycleTurn_AlwaysUseNotAppliedToAssignedAgentTasks(t *testing
 		t.Fatalf("set always use: %v", err)
 	}
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	agent, err := agentRepo.GetBySystemKind(ctx, models.AgentSystemKindSkillCurator)

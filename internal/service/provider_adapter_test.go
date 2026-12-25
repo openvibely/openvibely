@@ -888,8 +888,8 @@ func TestProviderContextCompactionFallback_RetainsUserMessagesWithinUTF8Budget(t
 func TestReportedContextUsagePersistsAndTriggersNextTurn(t *testing.T) {
 	storeEnv := teststores.New(t)
 	repo := storeEnv.Stores.Executions
-	ctx := context.Background()
-	first := llmcontracts.AgentRequest{Ctx: ctx, Operation: llmcontracts.OperationStreaming, ChatMode: models.ChatModeOrchestrate, ProjectID: "usage-project", ExecID: "previous", Agent: models.LLMConfig{ID: "usage-model", Provider: models.ProviderOpenAICompatible, ContextWindow: 10000}, Message: "short"}
+	ctx := testOrgContext(t)
+	first := llmcontracts.AgentRequest{Ctx: ctx, Operation: llmcontracts.OperationStreaming, ChatMode: models.ChatModeOrchestrate, ProjectID: "default", ExecID: "previous", Agent: models.LLMConfig{ID: "usage-model", Provider: models.ProviderOpenAICompatible, ContextWindow: 10000}, Message: "short"}
 	adapter := providerAdapterFunc(func(req llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
 		return llmcontracts.AgentResult{Output: "done", Usage: llmcontracts.Usage{LastContextTokens: 9500, TotalTokens: 900000}}, nil
 	})
@@ -2266,7 +2266,7 @@ func BenchmarkProviderContextBudgetRecoveryPaths(b *testing.B) {
 func TestLocalCompactionActivityPersistsAcrossProviderRetry(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			storeEnv := teststores.New(t)
 			repo := storeEnv.Stores.Executions
 			task := &models.Task{ProjectID: "default", Title: "Compaction", Prompt: "continue", Category: models.CategoryActive, Status: models.StatusPending}

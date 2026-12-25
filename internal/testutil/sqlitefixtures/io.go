@@ -48,8 +48,14 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 	stats := storefixture.IOStats{Requests: len(statements), ReadTextBytes: c.counter.SelectedTextBytes(), ReturnedRows: c.counter.ReturnedRows()}
 	for _, statement := range statements {
 		q := strings.ToLower(strings.Join(strings.Fields(statement), " "))
+		// Count the physical projection after the organization ownership CTEs.
+		if strings.HasPrefix(q, "with agent_configs as (") {
+			if _, projection, ok := strings.Cut(q, "in (select id from agent_configs)) "); ok {
+				q = projection
+			}
+		}
 		// Inspect the outer projection after the optional access predicate.
-		if strings.HasPrefix(q, "with projects as (") || strings.HasPrefix(q, "with agents as (") {
+		if strings.HasPrefix(q, "with executions as (") || strings.HasPrefix(q, "with projects as (") || strings.HasPrefix(q, "with agents as (") {
 			if _, query, ok := strings.Cut(q, ") select "); ok {
 				q = "select " + query
 			}
@@ -110,7 +116,7 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 		if strings.Contains(q, "from automations a") && strings.Contains(q, "limit ? offset ?") {
 			stats.AutomationPageReads++
 		}
-		if strings.Contains(q, "where a.project_id = ? and a.id = ?") {
+		if strings.Contains(q, "where a.project_id = ? and a.id = ?") || (strings.Contains(q, "from automations a") && strings.Contains(q, "where (a.project_id = ?") && strings.Contains(q, ") and a.id = ? and v.state")) {
 			stats.AutomationDirectReads++
 		}
 		if strings.Contains(q, "selected_automations(automation_id) as (values") {
@@ -169,7 +175,11 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 				stats.ScheduleReads++
 			}
 			if strings.Contains(q, "from agents") {
-				stats.AgentReads++
+				if strings.HasPrefix(q, "select exists(select 1 from agents where id=? and (project_id") {
+					stats.AgentOwnershipChecks++
+				} else {
+					stats.AgentReads++
+				}
 			}
 			if strings.Contains(q, " from projects") {
 				stats.ProjectReads++
@@ -212,12 +222,6 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 		if strings.Contains(q, "from agents") && !strings.Contains(q, "system_prompt") && !strings.Contains(q, "description") && strings.Contains(q, "select id, name,") {
 			stats.AgentTaskUIReads++
 		}
-		// Count the physical projection after the organization ownership CTEs.
-		if strings.HasPrefix(q, "with agent_configs as (") {
-			if _, projection, ok := strings.Cut(q, "in (select id from agent_configs)) "); ok {
-				q = projection
-			}
-		}
 		if strings.HasPrefix(q, "select ") && strings.Contains(q, "from agent_configs") {
 			if strings.HasPrefix(q, "select id, name, model, max_workers from agent_configs") {
 				stats.ModelWorkerReads++
@@ -232,7 +236,11 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 				stats.NewTaskSelectionReads++
 			}
 
-			stats.ModelReads++
+			if strings.HasPrefix(q, "select exists(select 1 from agent_configs where id=? and org_id is not") {
+				stats.ModelOwnershipChecks++
+			} else {
+				stats.ModelReads++
+			}
 			if (strings.Contains(q, "from agent_configs order by is_default desc, name asc") || strings.Contains(q, "from agent_configs where discovery_visible = 1 or is_default = 1 order by is_default desc, name asc") || strings.Contains(q, "from agent_configs where discovery_visible=1 or is_default=1 order by is_default desc, name asc")) || strings.Contains(q, "from agent_configs a ") && strings.Contains(q, "order by a.is_default desc, a.name asc") {
 				stats.ModelCatalogReads++
 			}
@@ -262,7 +270,10 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 		if strings.HasPrefix(q, "select ") && strings.Contains(q, "from app_settings where key =") {
 			stats.SettingsSingleReads++
 		}
-		if strings.HasPrefix(q, "select ") && strings.Contains(q, "from app_settings where key in") {
+		if strings.HasPrefix(q, "pragma busy_timeout") {
+			stats.BusyTimeoutStatements++
+		}
+		if strings.HasPrefix(q, "select ") && (strings.Contains(q, "from app_settings where key in") || (strings.HasPrefix(q, "select key, value from (select key,value from app_settings where") && strings.Contains(q, ") where key in ("))) {
 			stats.SettingsSnapshotReads++
 		}
 		if strings.HasPrefix(q, "select ") && strings.Contains(projectQuery, "from projects order by") {

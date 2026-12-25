@@ -41,7 +41,7 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 	guarded := authz.NewProjectStore(tc.stores.Projects, &authz.Authorizer{Store: tc.stores.ProjectAccess})
 	tc.handler.projectRepo = guarded
 	tc.handler.projectSvc = service.NewProjectService(guarded)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	org := tc.handler.organizationSvc
 	token, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
@@ -195,7 +195,7 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 	require.NoError(t, err)
 	require.Equal(t, "private", storedPolicy.Visibility)
 	require.Equal(t, models.BootstrapUserID, storedPolicy.OwnerUserID)
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	alerts, err := tc.alertRepo.ListByProject(owner, project.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, alerts, 1)

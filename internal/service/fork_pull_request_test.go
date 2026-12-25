@@ -23,7 +23,7 @@ func (p *forkPRProvider) RepositoryBranches(context.Context, *GitHubRepoRef, int
 }
 
 func TestForkPullRequestPublishesToForkAndKeepsLinkedDestination(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Fork", RepoPath: t.TempDir(), RepoURL: "https://github.com/contributor/fork"}
 	if err := env.Stores.Projects.Create(ctx, project); err != nil {
@@ -132,7 +132,7 @@ func TestForkPullRequestRejectsUnrelatedTargetBeforePublishing(t *testing.T) {
 }
 
 func TestAutomaticForkPullRequestKeepsLinkedDestination(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Fork", RepoPath: t.TempDir(), RepoURL: "https://github.com/maintainer/original"}
 	if err := env.Stores.Projects.Create(ctx, project); err != nil {

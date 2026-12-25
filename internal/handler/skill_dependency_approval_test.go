@@ -258,7 +258,7 @@ func TestInstallationSharedQuestionsLiveAndCancelled(t *testing.T) {
 					task.AgentID = &model.ID
 				})
 				execution := createExec(t, h, task.ID, model.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning })
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				ctx, cancel := context.WithTimeout(targetOwnerContext(t), 5*time.Second)
 				defer cancel()
 				ctx = contracts.WithToolCallID(ctx, "original-call")
 				done := make(chan error, 1)
@@ -341,7 +341,7 @@ func TestInstallationSharedQuestionsLiveAndCancelled(t *testing.T) {
 					if signed {
 						req.AddCookie(&http.Cookie{Name: h.authCfg.CookieName, Value: token})
 					}
-					c := e.NewContext(req, httptest.NewRecorder())
+					c := e.NewContext(bootstrapRequest(req), httptest.NewRecorder())
 					c.SetParamNames("id")
 					c.SetParamValues(record.ID)
 					return h.ChatInputRequestAnswer(c)
@@ -374,7 +374,7 @@ func TestInstallationSharedQuestionsLiveAndCancelled(t *testing.T) {
 				if err = send(authEnabled); err != nil {
 					t.Fatal(err)
 				}
-				saved, err := h.chatInputRequestRepo.Get(context.Background(), record.ID)
+				saved, err := h.chatInputRequestRepo.Get(ctx, record.ID)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -398,7 +398,7 @@ func TestInstallationSharedAnswerClaimRace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx := context.Background()
+		ctx := targetOwnerContext(t)
 		if err = h.persistChatInputRequest(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -449,7 +449,7 @@ func TestInstallationLateResultMatchesLiveToolResult(t *testing.T) {
 			changed := change != "unchanged" && change != "installed subset" && change != "reordered"
 			t.Run(label+"/"+change, func(t *testing.T) {
 				h, _, configs, _ := setupTestHandlerWithStores(t)
-				ctx := context.Background()
+				ctx := targetOwnerContext(t)
 				model := createAgent(t, configs)
 				project := createProject(t, h, "result")
 				task := createTask(t, h, project.ID, "result", func(task *models.Task) { task.Status = models.StatusFailed; task.AgentID = &model.ID })
@@ -822,7 +822,7 @@ func TestInstallationDecisionAuthModes(t *testing.T) {
 
 func seedPendingInstallationTranscript(t *testing.T, h *Handler, execution, question string) {
 	t.Helper()
-	record, err := h.chatInputRequestRepo.Get(context.Background(), question)
+	record, err := h.chatInputRequestRepo.Get(targetOwnerContext(t), question)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -858,9 +858,9 @@ func assertInstallationToolContinuation(t *testing.T, mock *testutil.MockLLMCall
 func TestInstallationContinuationFailureRetriesOriginalUserPrompt(t *testing.T) {
 	for _, label := range []string{"Install dependencies", "Not now"} {
 		t.Run(label, func(t *testing.T) {
-			h, _, configs, _ := setupTestHandlerWithStores(t)
+			h, _, configs, _ := setupStreamingHandlerWithStores(t)
 			h.workerSvc = nil
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			model := createAgent(t, configs)
 			project := createProject(t, h, "ordinary retry")
 			task := createTask(t, h, project.ID, "original task", func(task *models.Task) {
@@ -1191,7 +1191,7 @@ func TestInstallationToastOpensThreadFragment(t *testing.T) {
 	for _, category := range []models.TaskCategory{models.CategoryActive, models.CategoryChat} {
 		t.Run(string(category), func(t *testing.T) {
 			h, e, configs, _ := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			model := createAgent(t, configs)
 			project := createProject(t, h, "toast destination")
 			task := createTask(t, h, project.ID, "approval toast task", func(task *models.Task) {
@@ -1214,7 +1214,7 @@ func TestInstallationToastOpensThreadFragment(t *testing.T) {
 					req.Header.Set("HX-Target", "main-content")
 				}
 				rec := httptest.NewRecorder()
-				c := e.NewContext(req, rec)
+				c := e.NewContext(bootstrapRequest(req), rec)
 				c.SetParamNames("id")
 				c.SetParamValues(question.ID)
 				if err = h.OpenChatInputRequest(c); err != nil {
@@ -1252,7 +1252,7 @@ func TestSkillInstallationWaitYieldsForUpdate(t *testing.T) {
 	for _, alreadyDraining := range []bool{false, true} {
 		t.Run(fmt.Sprint(alreadyDraining), func(t *testing.T) {
 			h, _, configs, _ := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			model := createAgent(t, configs)
 			project := createProject(t, h, "update installation wait")
 			task := createTask(t, h, project.ID, "install")

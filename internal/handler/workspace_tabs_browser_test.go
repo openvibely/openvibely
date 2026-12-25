@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -281,7 +280,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 		fmt.Fprint(w, body)
 	}))
 	for i, task := range tasks {
-		inputs, err := owners[i].threadInputRepo.ListPendingForTask(context.Background(), task.ID)
+		inputs, err := owners[i].threadInputRepo.ListPendingForTask(targetOwnerContext(t), task.ID)
 		require.NoError(t, err)
 		require.Len(t, inputs, 1)
 		require.Equal(t, fmt.Sprintf("> Quoted context\n> unique-live-output-%d\n\nfollow-up-%d", i, i), inputs[0].Content)

@@ -446,7 +446,7 @@ func TestChannelManagedIsolationAndReplay(t *testing.T) {
 	ctx, env, _, _, _, _, _, first, r, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, Role: "owner"})
 	second := &models.Project{Name: "Second"}
-	require.NoError(t, env.Projects.Create(context.Background(), second))
+	require.NoError(t, env.Projects.Create(testOrgContext(t), second))
 	s := env.ChannelConnections
 	m := channel.NewManager(2, s)
 	defer m.Shutdown(ctx)
@@ -592,7 +592,7 @@ func TestChannelLegacyAuthorizationCompatibility(t *testing.T) {
 
 func TestChannelBackgroundCompletion(t *testing.T) {
 	discord, env, _, projects, tasks, _, threads := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := models.Project{Name: "Background replies"}
 	require.NoError(t, projects.Create(ctx, &project))
 	task := models.Task{ProjectID: project.ID, Title: "Fixture", Category: models.CategoryActive, Status: models.StatusCompleted, CreatedVia: models.TaskOriginDiscord}
@@ -619,7 +619,7 @@ func TestChannelBackgroundCompletion(t *testing.T) {
 	worker.notifyBackgroundCompletion(ctx, task, &models.Execution{ID: "legacy-cancel", Status: models.ExecCancelled, ErrorMessage: "cancelled"})
 	require.Equal(t, 1, legacy)
 
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	c := channel.Connection{ID: "bot", Provider: "discord", Account: "42", Scope: "fixture", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
 	require.NoError(t, store.Save(owner, c, 0))
 	require.NoError(t, store.Assign(owner, project.ID, c.ID, true, false, 0))
@@ -661,7 +661,7 @@ func TestChannelBackgroundCompletion(t *testing.T) {
 
 func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
-	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	store := env.ChannelConnections
 	manager := channel.NewManager(2, store)
 	defer manager.Shutdown(ctx)

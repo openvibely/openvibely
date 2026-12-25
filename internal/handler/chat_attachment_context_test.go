@@ -26,7 +26,7 @@ import (
 func TestChatAttachmentContextPreservesTurnOwnership(t *testing.T) {
 	h, _, configs, stores := setupTestHandlerWithStores(t)
 	h.chatAttachmentRepo = stores.ChatAttachments
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Attachments")
 	task := createTask(t, h, project.ID, "Edit document", func(task *models.Task) { task.Category = models.CategoryChat })

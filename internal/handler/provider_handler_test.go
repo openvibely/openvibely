@@ -61,9 +61,9 @@ func TestProviderConnectionsDiscoverModelsWithoutManualConfiguration(t *testing.
 func TestProviderPickerRetainsRetiredSelectionWithoutOfferingIt(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
 	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "private-key", Model: "retired-model"}
-	p, err := repo.CreateProviderConnection(t.Context(), cfg, "Personal")
+	p, err := repo.CreateProviderConnection(targetOwnerContext(t), cfg, "Personal")
 	require.NoError(t, err)
-	require.NoError(t, repo.SaveProviderCatalog(t.Context(), p.ID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"))
+	require.NoError(t, repo.SaveProviderCatalog(targetOwnerContext(t), p.ID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"))
 	rec := htmxGet(e, "/conversation/model-options?server_id=local&current_id="+cfg.ID)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), `data-value="`+cfg.ID+`"`)
@@ -75,7 +75,7 @@ func TestProviderPickerRetainsRetiredSelectionWithoutOfferingIt(t *testing.T) {
 
 func TestProviderReconnectDuringDiscoveryQueuesFreshCatalog(t *testing.T) {
 	h, _, repo := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "Race", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, Model: "saved"}
 	p, err := repo.CreateProviderConnection(ctx, cfg, "Race")
 	require.NoError(t, err)
@@ -161,7 +161,7 @@ func TestLegacyModelSettingsOpensProvidersWithoutHostedPresets(t *testing.T) {
 
 func TestProviderDisappearanceRetainsRuntimeDefaultsAndChatPreferences(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "Saved work account", Provider: models.ProviderOpenAI, Model: "gpt-5.6-luna", AuthMethod: models.AuthMethodAPIKey, APIKey: "work-key"}
 	p, err := repo.CreateProviderConnection(ctx, cfg, "Work")
 	require.NoError(t, err)
@@ -216,7 +216,7 @@ func TestLocalProviderOptionsCreateDiscoverableConnections(t *testing.T) {
 				t.Fatal("discovery did not run")
 			}
 			require.Eventually(t, func() bool {
-				ps, err := repo.ListProviderConnections(t.Context())
+				ps, err := repo.ListProviderConnections(targetOwnerContext(t))
 				return err == nil && len(ps) == 1 && ps[0].CatalogSource == "live"
 			}, 3*time.Second, 10*time.Millisecond)
 		})
@@ -225,7 +225,7 @@ func TestLocalProviderOptionsCreateDiscoverableConnections(t *testing.T) {
 
 func TestProviderDefaultPreservesCredentialOwner(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	owner := &models.LLMConfig{Name: "Custom OAuth", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "original", BaseURL: "https://example.com/v1", OAuthAccessToken: "access", OAuthRefreshToken: "refresh"}
 	conn, err := repo.CreateProviderConnection(ctx, owner, owner.Name)
 	require.NoError(t, err)
@@ -257,9 +257,9 @@ func TestProviderDefaultPreservesCredentialOwner(t *testing.T) {
 func TestProviderExplicitRefreshReturnsSavedResultWithoutPolling(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	cfg := &models.LLMConfig{Name: "Work", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "saved", APIKey: "test-key"}
-	p, err := repo.CreateProviderConnection(t.Context(), cfg, "Work")
+	p, err := repo.CreateProviderConnection(targetOwnerContext(t), cfg, "Work")
 	require.NoError(t, err)
-	require.NoError(t, repo.SaveProviderCatalog(t.Context(), p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
+	require.NoError(t, repo.SaveProviderCatalog(targetOwnerContext(t), p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
 	for _, fail := range []bool{false, true} {
 		h.providerCatalogFetch = func(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
 			if fail {
@@ -269,7 +269,7 @@ func TestProviderExplicitRefreshReturnsSavedResultWithoutPolling(t *testing.T) {
 		}
 		response := postForm(e, "/providers/"+p.ID+"/refresh", url.Values{})
 		require.Equal(t, http.StatusSeeOther, response.Code)
-		cached, err := repo.GetProviderConnection(t.Context(), p.ID)
+		cached, err := repo.GetProviderConnection(targetOwnerContext(t), p.ID)
 		require.NoError(t, err)
 		require.Equal(t, "new-model", cached.Catalog[0].ID, "response must reflect completed discovery; failure keeps cache")
 	}
@@ -290,7 +290,7 @@ func TestProviderModalSaveExplicitConfirmation(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.JSONEq(t, `{"saved":true}`, rec.Body.String())
 	require.Empty(t, rec.Header().Get("Location"))
-	connections, err := repo.ListProviderConnections(t.Context())
+	connections, err := repo.ListProviderConnections(targetOwnerContext(t))
 	require.NoError(t, err)
 	require.Len(t, connections, 1)
 	require.Equal(t, "live", connections[0].CatalogSource)
@@ -304,10 +304,10 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 	}
 	rec := postForm(e, "/providers", url.Values{"name": {"Local"}, "provider": {"vllm"}, "auth_method": {"api_key"}, "base_url": {"http://localhost:8000/v1"}, "api_key": {"saved-key"}})
 	require.Equal(t, 303, rec.Code, rec.Body.String())
-	ps, err := repo.ListProviderConnections(t.Context())
+	ps, err := repo.ListProviderConnections(targetOwnerContext(t))
 	require.NoError(t, err)
 	require.Len(t, ps, 1)
-	require.NoError(t, h.workerRepo.SetMaxWorkers(t.Context(), 7))
+	require.NoError(t, h.workerRepo.SetMaxWorkers(testOrgContext(t), 7))
 	details := htmxGet(e, "/providers/"+ps[0].ID+"/settings")
 	require.Equal(t, 200, details.Code)
 	require.Equal(t, "no-store", details.Header().Get("Cache-Control"))
@@ -335,7 +335,7 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 	require.EqualValues(t, 1800, entry.Effective["worker_timeout"])
 	require.Equal(t, entry.Defaults["context_window"], entry.Effective["context_window"])
 
-	options, err := repo.ListPickerOptions(t.Context())
+	options, err := repo.ListPickerOptions(targetOwnerContext(t))
 	require.NoError(t, err)
 	var id string
 	for _, m := range options {
@@ -347,7 +347,7 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 	rec = postForm(e, "/providers/"+ps[0].ID+"/settings", url.Values{"name": {"Should not save"}, "model_settings": {`[{"id":"` + id + `","context_window":32000,"max_workers":10}]`}})
 	require.Equal(t, 400, rec.Code)
 	require.JSONEq(t, `{"code":"model_worker_limit","message":"Max workers cannot exceed the global worker limit of 7."}`, rec.Body.String())
-	unchanged, err := repo.GetByID(t.Context(), id)
+	unchanged, err := repo.GetByID(targetOwnerContext(t), id)
 	require.NoError(t, err)
 	require.Zero(t, unchanged.MaxWorkers)
 	require.Zero(t, unchanged.ContextWindow)
@@ -359,7 +359,7 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 	default:
 		t.Fatal("provider settings save did not notify catalog subscribers")
 	}
-	cfg, err := repo.GetByID(t.Context(), id)
+	cfg, err := repo.GetByID(targetOwnerContext(t), id)
 	require.NoError(t, err)
 	require.Equal(t, 32000, cfg.ContextWindow)
 	require.Equal(t, 4096, cfg.DefaultMaxTokens)
@@ -382,7 +382,7 @@ func TestProviderSettingsOutputControlVisibility(t *testing.T) {
 			}
 			rec := postForm(e, "/providers", url.Values{"name": {"Test"}, "provider": {tc.provider}, "auth_method": {"api_key"}, "api_key": {"test-key"}, "base_url": {"http://localhost:8000/v1"}})
 			require.Equal(t, 303, rec.Code, rec.Body.String())
-			ps, err := repo.ListProviderConnections(t.Context())
+			ps, err := repo.ListProviderConnections(targetOwnerContext(t))
 			require.NoError(t, err)
 			require.Len(t, ps, 1)
 			details := htmxGet(e, "/providers/"+ps[0].ID+"/settings")
@@ -416,7 +416,7 @@ func TestProviderOptionalFirstConnectionName(t *testing.T) {
 	create("vllm", "", http.StatusSeeOther)
 	create("lmstudio", "", http.StatusSeeOther)
 	create("vllm", "", http.StatusBadRequest)
-	connections, err := repo.ListProviderConnections(t.Context())
+	connections, err := repo.ListProviderConnections(targetOwnerContext(t))
 	require.NoError(t, err)
 	names := []string{}
 	for _, p := range connections {
@@ -427,7 +427,7 @@ func TestProviderOptionalFirstConnectionName(t *testing.T) {
 
 func TestProviderSettingsExcludeRemovedModelsAfterRefresh(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "OpenVibely", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodAPIKey, Model: "beam-contributor"}
 	p, err := repo.CreateProviderConnection(ctx, cfg, "OpenVibely")
 	require.NoError(t, err)
@@ -454,7 +454,7 @@ func TestProviderSettingsExcludeRemovedModelsAfterRefresh(t *testing.T) {
 
 func TestProviderCatalogStartupRefreshesFreshConnections(t *testing.T) {
 	h, _, repo := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic} {
 		cfg := &models.LLMConfig{Name: string(provider), Provider: provider, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "cached"}
 		p, err := repo.CreateProviderConnection(ctx, cfg, string(provider))
@@ -502,7 +502,7 @@ func TestProviderCatalogExpiresAfterOneHour(t *testing.T) {
 
 func TestProviderCatalogRecordsTimeoutAfterDiscoveryDeadline(t *testing.T) {
 	h, _, repo := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "cached"}
 	p, err := repo.CreateProviderConnection(ctx, cfg, "Personal")
 	require.NoError(t, err)
@@ -528,7 +528,7 @@ func TestProviderCatalogRecordsTimeoutAfterDiscoveryDeadline(t *testing.T) {
 
 func TestProviderCatalogCancellationPreservesStatus(t *testing.T) {
 	h, _, repo := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "cached"}
 	p, err := repo.CreateProviderConnection(ctx, cfg, "Personal")
 	require.NoError(t, err)

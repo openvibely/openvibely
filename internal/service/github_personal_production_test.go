@@ -23,11 +23,11 @@ func TestPersonalGitProductionAutoCommitAndMerge(t *testing.T) {
 			stores := teststores.New(t)
 			repo := createTestGitRepo(t)
 			project := &models.Project{Name: "Personal Git", RepoPath: repo}
-			require.NoError(t, stores.Projects.Create(ctx, project))
+			require.NoError(t, stores.Projects.Create(testOrgContext(t), project))
 			_, err := gitOutput(repo, "checkout", "-b", "task/personal")
 			require.NoError(t, err)
 			task := &models.Task{ProjectID: project.ID, Title: "Personal commit", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreePath: repo, WorktreeBranch: "task/personal", MergeTargetBranch: "main"}
-			require.NoError(t, stores.Tasks.Create(ctx, task))
+			require.NoError(t, stores.Tasks.Create(testOrgContext(t), task))
 			github := personalServiceForTest(t)
 			// Execution belongs to Alice even though the task's fallback owner is Bob.
 			github.SetGitRunIdentities(gitIdentityRunStore{executionUser: "alice", executionFound: true})
@@ -96,14 +96,14 @@ func TestTaskGitCredentialsRecheckProjectGrant(t *testing.T) {
 			stores := teststores.New(t)
 			seedResourceMember(t, stores.Organizations, "alice")
 			project := &models.Project{Name: "Git grant"}
-			require.NoError(t, stores.Projects.Create(t.Context(), project))
+			require.NoError(t, stores.Projects.Create(testOrgContext(t), project))
 			task := &models.Task{ProjectID: project.ID, Title: "Publish", Status: models.StatusCompleted, Category: models.CategoryActive, GitAutoAction: "create_pr"}
-			require.NoError(t, stores.Tasks.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), task))
+			require.NoError(t, stores.Tasks.Create(testOrgContext(t), task))
 			setRole := func(role string) {
-				require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, "alice", role))
+				require.NoError(t, stores.ProjectAccess.SetMember(testOrgContext(t), models.BootstrapUserID, project.ID, "alice", role))
 			}
 			setRole("maintainer")
-			require.NoError(t, stores.Settings.Set(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), GitHubSettingAuthMode, mode))
+			require.NoError(t, stores.Settings.Set(testOrgContext(t), GitHubSettingAuthMode, mode))
 			s := personalServiceForTest(t)
 			s.settingsRepo = stores.Settings
 			s.SetGitRunIdentities(stores.RunIdentities)

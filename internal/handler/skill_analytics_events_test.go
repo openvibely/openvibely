@@ -99,9 +99,9 @@ func TestCreateAgentOwnedSkillRecordsCreatedEvent(t *testing.T) {
 	projectRepo := db.Projects
 	skillAnalyticsRepo := db.SkillAnalytics
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, Enabled: true}
-	require.NoError(t, agentRepo.Create(t.Context(), agent))
+	require.NoError(t, agentRepo.Create(targetOwnerContext(t), agent))
 	project := &models.Project{Name: "Agent Skill Analytics Project", RepoPath: t.TempDir()}
-	require.NoError(t, projectRepo.Create(t.Context(), project))
+	require.NoError(t, projectRepo.Create(targetOwnerContext(t), project))
 
 	h := &Handler{
 		agentRepo:          agentRepo,
@@ -133,7 +133,7 @@ func TestEditedAgentOwnedSkillFlowsKeepEditedEvents(t *testing.T) {
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Edited Agent Skill Analytics Project", RepoPath: t.TempDir()}
-	require.NoError(t, projectRepo.Create(t.Context(), project))
+	require.NoError(t, projectRepo.Create(targetOwnerContext(t), project))
 	agentRepo := db.Agents
 	agent := &models.Agent{
 		Name:      "Reviewer",
@@ -142,7 +142,7 @@ func TestEditedAgentOwnedSkillFlowsKeepEditedEvents(t *testing.T) {
 		ProjectID: project.ID,
 		Enabled:   true,
 	}
-	require.NoError(t, agentRepo.Create(t.Context(), agent))
+	require.NoError(t, agentRepo.Create(targetOwnerContext(t), agent))
 	lifecycleRepo := db.Lifecycle
 	h := &Handler{
 		agentRepo:          agentRepo,

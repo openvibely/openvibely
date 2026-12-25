@@ -594,7 +594,7 @@ func TestScheduleAdvanceUsesMoveAfterDueRead(t *testing.T) {
 	for _, path := range []string{"dispatch", "skip", "automation", "running"} {
 		t.Run(path, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			repo := NewScheduleRepo(db)
 			tasks := NewTaskRepo(db, nil)
 			due := time.Date(2036, 1, 7, 6, 0, 0, 0, time.UTC)
@@ -651,7 +651,7 @@ func TestScheduleAdvanceUsesMoveAfterDueRead(t *testing.T) {
 }
 
 func TestScheduleTimezonePreservesIndividualSkip(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -685,7 +685,7 @@ func TestScheduleTimezonePreservesIndividualSkip(t *testing.T) {
 }
 
 func TestScheduleTimezoneKeepsAdjacentSkippedHours(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -709,7 +709,7 @@ func TestScheduleTimezoneKeepsAdjacentSkippedHours(t *testing.T) {
 }
 
 func TestScheduleCadenceDoesNotReplayRunCompletedEarly(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -744,7 +744,7 @@ func TestScheduleCadenceDoesNotReplayRunCompletedEarly(t *testing.T) {
 func TestScheduleDragPreservesIndividualSkip(t *testing.T) {
 	for _, repeat := range []models.RepeatType{models.RepeatOnce, models.RepeatDaily, models.RepeatHours} {
 		t.Run(string(repeat), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
@@ -797,7 +797,7 @@ func TestScheduleDragPreservesIndividualSkip(t *testing.T) {
 }
 
 func TestScheduleGroupDragMovesOnlyIndividualSkip(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -838,7 +838,7 @@ func TestScheduleDragIntoSkippedHourAndUndo(t *testing.T) {
 	for _, minutes := range []int{90, 20} {
 		interval := time.Duration(minutes) * time.Minute
 		t.Run(interval.String(), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
@@ -876,7 +876,7 @@ func TestScheduleDragIntoSkippedHourAndUndo(t *testing.T) {
 }
 
 func TestScheduleAllProjectsDragKeepsSkipsInOwningProjects(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
@@ -920,7 +920,7 @@ func TestScheduleSkippedDragIntoRestoredHour(t *testing.T) {
 	for _, minutes := range []int{90, 20} {
 		interval := time.Duration(minutes) * time.Minute
 		t.Run(interval.String(), func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
@@ -977,7 +977,7 @@ func TestScheduleTimezoneSkipOverridesOnlyConflictingRestore(t *testing.T) {
 	for _, minutes := range []int{60, 20} {
 		interval := time.Duration(minutes) * time.Minute
 		t.Run(interval.String(), func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1026,7 +1026,7 @@ func TestScheduleTimezoneSkipOverridesOnlyConflictingRestore(t *testing.T) {
 }
 
 func TestScheduleGroupedDragUndoKeepsRestoredRun(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1077,7 +1077,7 @@ func TestScheduleCadenceSkipsOnlyOriginalRuns(t *testing.T) {
 		{models.RepeatHours, 1, 30}, {models.RepeatMinutes, 30, 15},
 	} {
 		t.Run(string(tc.repeat), func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1137,7 +1137,7 @@ func TestScheduleOriginalSkippedRunsIncludesMovedSlots(t *testing.T) {
 }
 
 func TestScheduleCadenceKeepsGroupedRestore(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1174,7 +1174,7 @@ func TestScheduleCadenceKeepsGroupedRestore(t *testing.T) {
 }
 
 func TestScheduleTimezoneKeepsGroupedRestore(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1208,7 +1208,7 @@ func TestScheduleTimezoneKeepsGroupedRestore(t *testing.T) {
 }
 
 func TestScheduleTimezoneGroupedSkipAcrossDST(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))

@@ -15,7 +15,7 @@ import (
 
 func TestAllProjectsReorderPreservesViewerProject(t *testing.T) {
 	h, app, _, stores := setupTestHandlerWithStores(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetAuthMode(auth.AuthModeLocal)
 	org := service.NewOrganizationService(stores.Organizations, "secret")
 	h.SetOrganizationService(org)
@@ -51,7 +51,7 @@ func TestAllProjectsReorderPreservesViewerProject(t *testing.T) {
 func TestChannelsRejectsDeniedProjectMetadata(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetAuthMode(auth.AuthModeLocal)
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
 	h.SetOrganizationService(org)

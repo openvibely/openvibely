@@ -30,7 +30,7 @@ func TestProjectSharingControlsAndOwnership(t *testing.T) {
 	e.GET("/projects/:id/sharing", h.ProjectSharing)
 	e.POST("/projects/:id/sharing", h.UpdateProjectSharing)
 	path := "/projects/" + project.ID + "/sharing"
-	owner := models.Principal{UserID: models.BootstrapUserID}
+	owner := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
 	request := func(method string, p models.Principal, values url.Values) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(values.Encode())).WithContext(models.WithPrincipal(ctx, p))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -69,7 +69,7 @@ func TestProjectSharingControlsAndOwnership(t *testing.T) {
 	policy, err = tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, user.UserID, policy.OwnerUserID)
-	events, err := tc.stores.ProjectAccess.Audit(ctx, project.ID)
+	events, err := tc.stores.ProjectAccess.Audit(models.WithPrincipal(ctx, user.Principal), project.ID)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(events), 2)
 	// Origin checks happen before any mutation.

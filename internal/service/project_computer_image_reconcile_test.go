@@ -58,7 +58,7 @@ func TestComputerImageReconciliationFollowsEnabledToggle(t *testing.T) {
 			t.Setenv("OPENVIBELY_COMPUTER_IMAGE", "new-image")
 			db := teststores.New(t)
 			project := &models.Project{Name: name}
-			require.NoError(t, db.Projects.Create(t.Context(), project))
+			require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 			var unhealthy atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if unhealthy.Load() {
@@ -121,20 +121,20 @@ func TestComputerImageReconciliationFollowsEnabledToggle(t *testing.T) {
 				return nil, nil
 			}}
 			svc := NewProjectComputerService(db.Projects, p)
-			require.NoError(t, svc.repo.Configure(t.Context(), project.ID, "local"))
-			require.NoError(t, svc.repo.SetEnabled(t.Context(), project.ID, !strings.HasPrefix(name, "disabled")))
+			require.NoError(t, svc.repo.Configure(testOrgContext(t), project.ID, "local"))
+			require.NoError(t, svc.repo.SetEnabled(testOrgContext(t), project.ID, !strings.HasPrefix(name, "disabled")))
 			if name == "busy" {
-				require.NoError(t, svc.repo.Reserve(t.Context(), project.ID, "agent"))
+				require.NoError(t, svc.repo.Reserve(testOrgContext(t), project.ID, "agent"))
 			}
 			if failStop {
-				require.ErrorContains(t, svc.reconcileComputerImage(t.Context(), project.ID), "stop failed")
+				require.ErrorContains(t, svc.reconcileComputerImage(testOrgContext(t), project.ID), "stop failed")
 				require.True(t, running)
 			}
 			if failRemove || failStart {
-				require.Error(t, svc.reconcileComputerImage(t.Context(), project.ID))
+				require.Error(t, svc.reconcileComputerImage(testOrgContext(t), project.ID))
 				require.False(t, running)
 			}
-			err := svc.reconcileComputerImage(t.Context(), project.ID)
+			err := svc.reconcileComputerImage(testOrgContext(t), project.ID)
 			if name == "busy" {
 				require.Error(t, err)
 				require.Empty(t, mutations)
@@ -149,7 +149,7 @@ func TestComputerImageReconciliationFollowsEnabledToggle(t *testing.T) {
 					require.Equal(t, []string{"stop"}, mutations)
 				}
 				mutations = nil
-				require.NoError(t, svc.reconcileComputerImage(t.Context(), project.ID))
+				require.NoError(t, svc.reconcileComputerImage(testOrgContext(t), project.ID))
 				require.Empty(t, mutations)
 				return
 			}
@@ -158,12 +158,12 @@ func TestComputerImageReconciliationFollowsEnabledToggle(t *testing.T) {
 			cleanupCount := cleanups
 			require.Equal(t, "new-image", image)
 			mutations = nil
-			require.NoError(t, svc.reconcileComputerImage(t.Context(), project.ID))
+			require.NoError(t, svc.reconcileComputerImage(testOrgContext(t), project.ID))
 			require.Empty(t, mutations)
 			require.Equal(t, cleanupCount, cleanups)
 			// A current, running container must still pass readiness.
 			unhealthy.Store(true)
-			require.ErrorContains(t, svc.reconcileComputerImage(t.Context(), project.ID), "not ready")
+			require.ErrorContains(t, svc.reconcileComputerImage(testOrgContext(t), project.ID), "not ready")
 		})
 	}
 }
@@ -202,11 +202,11 @@ func TestComputerMaintenanceCleanupWaitsForAllProjects(t *testing.T) {
 	names := map[string]string{}
 	for _, name := range []string{"first", "second"} {
 		project := &models.Project{Name: name}
-		require.NoError(t, db.Projects.Create(t.Context(), project))
+		require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 		names[computerContainerName(project.ID)] = project.ID
-		require.NoError(t, db.Projects.Computers().Configure(t.Context(), project.ID, "local"))
-		require.NoError(t, db.Projects.Computers().SetEnabled(t.Context(), project.ID, true))
-		require.NoError(t, db.Projects.Computers().SetIdleMinutes(t.Context(), project.ID, 0))
+		require.NoError(t, db.Projects.Computers().Configure(testOrgContext(t), project.ID, "local"))
+		require.NoError(t, db.Projects.Computers().SetEnabled(testOrgContext(t), project.ID, true))
+		require.NoError(t, db.Projects.Computers().SetIdleMinutes(testOrgContext(t), project.ID, 0))
 	}
 	p := &LocalComputerProvisioner{run: func(_ context.Context, _ io.Reader, args ...string) ([]byte, error) {
 		switch args[0] {
@@ -229,7 +229,7 @@ func TestComputerMaintenanceCleanupWaitsForAllProjects(t *testing.T) {
 		return nil, errors.New("unexpected Docker operation")
 	}}
 	svc := NewProjectComputerService(db.Projects, p)
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	done := make(chan struct{})
 	go func() { defer close(done); svc.runIdleMaintenance(ctx, 20*time.Millisecond) }()
 	defer func() { cancel(); <-done }()

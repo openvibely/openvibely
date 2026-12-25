@@ -23,7 +23,7 @@ func createServiceGoalTestProject(t *testing.T, ctx context.Context, db *teststo
 
 func TestTaskGoalService_MarkAchievedTriggersOnlySuccessfulTransition(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := createServiceGoalTestProject(t, ctx, db)
 	taskRepo := db.Tasks
 	task := &models.Task{ProjectID: project.ID, Title: "Goal achieved callback", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "prompt", Priority: 2}
@@ -67,7 +67,7 @@ func TestTaskGoalService_MarkAchievedTriggersOnlySuccessfulTransition(t *testing
 
 func TestTaskGoalService_ValidationPauseResumeClear(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := createServiceGoalTestProject(t, ctx, db)
 	taskRepo := db.Tasks
 	task := &models.Task{ProjectID: project.ID, Title: "Goal svc", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "prompt", Priority: 2}
@@ -166,7 +166,7 @@ func TestTaskGoalService_ValidationPauseResumeClear(t *testing.T) {
 
 func TestTaskGoalService_ClearBlockedReportClearsOnlyMatchingBlocker(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := createServiceGoalTestProject(t, ctx, db)
 	taskRepo := db.Tasks
 	task := &models.Task{ProjectID: project.ID, Title: "PR Blocker Goal", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "prompt", Priority: 2}
@@ -221,7 +221,7 @@ func TestTaskGoalService_ClearBlockedReportClearsOnlyMatchingBlocker(t *testing.
 
 func TestTaskGoalService_UserStopPausePreservesGoalForResume(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := createServiceGoalTestProject(t, ctx, db)
 	taskRepo := db.Tasks
 	task := &models.Task{ProjectID: project.ID, Title: "User Stop Goal", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "prompt", Priority: 2}
@@ -259,7 +259,7 @@ func TestTaskGoalService_UserStopPausePreservesGoalForResume(t *testing.T) {
 
 func TestTaskGoalService_ResumeBlockedGoalResetsBlockerCount(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := createServiceGoalTestProject(t, ctx, db)
 	taskRepo := db.Tasks
 	task := &models.Task{ProjectID: project.ID, Title: "Blocked Resume", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "prompt", Priority: 2}
@@ -316,7 +316,7 @@ func TestTaskGoalService_ResumeBlockedGoalResetsBlockerCount(t *testing.T) {
 
 func TestTaskGoalEventIncludesProject(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	project := createServiceGoalTestProject(t, ctx, env)
 	task := &models.Task{ProjectID: project.ID, Title: "Goal event", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
 	require.NoError(t, env.Tasks.Create(ctx, task))

@@ -118,7 +118,7 @@ func runCompactionServerSummaryMatrix(t *testing.T, streamError bool) {
 					t.Run(string(provider)+"/"+phase+"/"+media+"/"+outcome, func(t *testing.T) {
 						stores := teststores.New(t).Stores
 						task := &models.Task{ProjectID: "default", Title: "compaction fixture", Category: models.CategoryBacklog, Status: models.StatusCompleted}
-						require.NoError(t, stores.Tasks.Create(context.Background(), task))
+						require.NoError(t, stores.Tasks.Create(testOrgContext(t), task))
 						exec := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "CURRENT_REQUEST_739"}
 
 						dir := t.TempDir()

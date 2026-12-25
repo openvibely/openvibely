@@ -21,7 +21,7 @@ func TestTaskGoalRoutes_HTMXEditPauseResumeClear(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Goal UI", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "prompt", Priority: 2}
-	if err := tc.taskRepo.Create(context.Background(), task); err != nil {
+	if err := tc.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -60,7 +60,7 @@ func TestTaskGoalRoutes_HTMXEditPauseResumeClear(t *testing.T) {
 		t.Fatalf("clear goal body missing refreshed empty panel: %s", rec.Body.String())
 	}
 
-	goal, err := tc.handler.taskGoalSvc.GetGoal(context.Background(), task.ID)
+	goal, err := tc.handler.taskGoalSvc.GetGoal(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("get goal: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestTaskGoalRoutesRejectForeignTaskFromExplicitAndSelectedProjects(t *testi
 			t.Run(scope.name+"/"+route.name, func(t *testing.T) {
 				tc, projectB, task, originalGoal := newForeignTaskGoalRouteFixture(t)
 				if !scope.useExplicitID {
-					if err := tc.settingsRepo.Set(context.Background(), uiPreferenceSelectedProjectIDKey, projectB.ID); err != nil {
+					if err := tc.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, projectB.ID); err != nil {
 						t.Fatalf("select project B: %v", err)
 					}
 				}
@@ -114,7 +114,7 @@ func TestTaskGoalRoutesRejectForeignTaskFromExplicitAndSelectedProjects(t *testi
 					}
 				}
 
-				currentGoal, err := tc.handler.taskGoalSvc.GetGoal(context.Background(), task.ID)
+				currentGoal, err := tc.handler.taskGoalSvc.GetGoal(targetOwnerContext(t), task.ID)
 				if err != nil {
 					t.Fatalf("get foreign goal after rejected %s: %v", route.name, err)
 				}
@@ -143,7 +143,7 @@ func TestTaskGoalRoutesRejectKnownTaskWithoutProjectContext(t *testing.T) {
 	for _, route := range routes {
 		t.Run(route.name, func(t *testing.T) {
 			tc, _, task, originalGoal := newForeignTaskGoalRouteFixture(t)
-			selectedProjectID, err := tc.settingsRepo.Get(context.Background(), uiPreferenceSelectedProjectIDKey)
+			selectedProjectID, err := tc.settingsRepo.Get(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey)
 			if err != nil {
 				t.Fatalf("get selected project: %v", err)
 			}
@@ -162,7 +162,7 @@ func TestTaskGoalRoutesRejectKnownTaskWithoutProjectContext(t *testing.T) {
 				}
 			}
 
-			currentGoal, err := tc.handler.taskGoalSvc.GetGoal(context.Background(), task.ID)
+			currentGoal, err := tc.handler.taskGoalSvc.GetGoal(targetOwnerContext(t), task.ID)
 			if err != nil {
 				t.Fatalf("get goal after rejected unscoped %s: %v", route.name, err)
 			}
@@ -199,7 +199,7 @@ func TestTaskGoalRoutesUnknownTaskReturnNotFound(t *testing.T) {
 func newForeignTaskGoalRouteFixture(t *testing.T) (*TestContext, *models.Project, *models.Task, *models.TaskGoal) {
 	t.Helper()
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectA := tc.CreateProject().WithName("Project A").Build()
 	projectB := tc.CreateProject().WithName("Project B").Build()
 	task := tc.CreateTask(projectA.ID).WithTitle("Project A goal task").WithCategory(models.CategoryBacklog).Build()
@@ -220,7 +220,7 @@ func TestUpdateTask_EditFormSavesGoalAndRefreshesReadOnlySummary(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Edit Goal", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "prompt", Priority: 2}
-	if err := tc.taskRepo.Create(context.Background(), task); err != nil {
+	if err := tc.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -239,7 +239,7 @@ func TestUpdateTask_EditFormSavesGoalAndRefreshesReadOnlySummary(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update task status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	goal, err := tc.handler.taskGoalSvc.GetGoal(context.Background(), task.ID)
+	goal, err := tc.handler.taskGoalSvc.GetGoal(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("get goal: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestUpdateTask_EditFormSavesGoalAndRefreshesReadOnlySummary(t *testing.T) {
 
 func TestSetTaskGoalOnCompletedTaskDoesNotStartWork(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Completed Goal Save", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "original prompt", Priority: 2}
@@ -295,7 +295,7 @@ func TestSetTaskGoalOnCompletedTaskDoesNotStartWork(t *testing.T) {
 
 func TestUpdateTaskGoalOnCompletedTaskDoesNotReactivateFromOriginalPrompt(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Completed Edit Goal", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "original task prompt", Priority: 2, AgentID: &agent.ID}
@@ -333,7 +333,7 @@ func TestUpdateTaskGoalOnCompletedTaskDoesNotReactivateFromOriginalPrompt(t *tes
 
 func TestUpdateTaskMetadataOnCompletedTaskDoesNotStartWork(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().WithName("Original Model").Build()
 	newAgent := tc.CreateLLMConfig().WithName("New Model").AsDefault().Build()
@@ -370,7 +370,7 @@ func TestUpdateTaskMetadataOnCompletedTaskDoesNotStartWork(t *testing.T) {
 
 func assertCompletedTaskEditDidNotStartWork(t *testing.T, tc *TestContext, taskID string, wantCategory models.TaskCategory, wantStatus models.TaskStatus, wantExecutions int) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	updated, err := tc.taskRepo.GetByID(ctx, taskID)
 	if err != nil {
 		t.Fatalf("get task: %v", err)
@@ -426,7 +426,7 @@ func assertCompletedTaskEditDidNotStartWork(t *testing.T, tc *TestContext, taskI
 
 func TestTaskGoalPanelLabelsUserStoppedPause(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Stopped Goal UI", Category: models.CategoryBacklog, Status: models.StatusCancelled, Prompt: "prompt", Priority: 2}
 	if err := tc.taskRepo.Create(ctx, task); err != nil {
@@ -456,10 +456,10 @@ func TestTaskGoalContext_StatusToolGuidanceMatchesAgentGrants(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Goal prompt", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "prompt", Priority: 2}
-	if err := tc.taskRepo.Create(context.Background(), task); err != nil {
+	if err := tc.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	if _, err := tc.handler.taskGoalSvc.SetGoal(context.Background(), task.ID, "Keep tests green", service.GoalOptions{}); err != nil {
+	if _, err := tc.handler.taskGoalSvc.SetGoal(targetOwnerContext(t), task.ID, "Keep tests green", service.GoalOptions{}); err != nil {
 		t.Fatalf("set goal: %v", err)
 	}
 
@@ -488,7 +488,7 @@ func TestTaskGoalContext_StatusToolGuidanceMatchesAgentGrants(t *testing.T) {
 
 func TestGoalAgentSendToTaskQueuesWhenGoalStillActive(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Active goal continuation", Category: models.CategoryActive, Status: models.StatusCompleted, Prompt: "prompt", Priority: 2, AgentID: &agent.ID}
@@ -501,7 +501,7 @@ func TestGoalAgentSendToTaskQueuesWhenGoalStillActive(t *testing.T) {
 
 	params := streamingResponseParams{TaskID: task.ID, ProjectID: project.ID, IsTaskFollowup: true, AgentDefinition: &models.Agent{Tools: []string{"send_to_task"}}}
 	handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
-	goalCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "goal-hook", SystemKind: models.AgentSystemKindGoal})
+	goalCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "goal-hook", SystemKind: models.AgentSystemKindGoal})
 	out, err := handlers["send_to_task"](goalCtx, []byte(`{"task_id":"current","message":"Continue because goal remains unmet"}`))
 	if err != nil {
 		t.Fatalf("active goal continuation rejected: out=%q err=%v", out, err)
@@ -526,7 +526,7 @@ func TestGoalAgentSendToTaskQueuesWhenGoalStillActive(t *testing.T) {
 
 func TestGoalAgentSendToTaskQueuesCurrentRunWhenOlderAfterCompleteRowsAreLate(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Current goal continuation", Category: models.CategoryActive, Status: models.StatusCompleted, Prompt: "prompt", Priority: 2, AgentID: &agent.ID}
@@ -555,7 +555,7 @@ func TestGoalAgentSendToTaskQueuesCurrentRunWhenOlderAfterCompleteRowsAreLate(t 
 
 	params := streamingResponseParams{TaskID: task.ID, ProjectID: project.ID, IsTaskFollowup: true, AgentDefinition: &models.Agent{Tools: []string{"send_to_task"}}}
 	handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
-	goalCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: goalAgent.ID, SystemKind: models.AgentSystemKindGoal, TaskID: task.ID, TaskRunID: "run-current"})
+	goalCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: goalAgent.ID, SystemKind: models.AgentSystemKindGoal, TaskID: task.ID, TaskRunID: "run-current"})
 	out, err := handlers["send_to_task"](goalCtx, []byte(`{"task_id":"current","message":"Continue because audit found a material issue"}`))
 	if err != nil {
 		t.Fatalf("current goal continuation rejected: out=%q err=%v", out, err)
@@ -580,7 +580,7 @@ func TestGoalAgentSendToTaskQueuesCurrentRunWhenOlderAfterCompleteRowsAreLate(t 
 
 func TestLifecycleSendToTaskRejectsCancelledSourceOrDestination(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	sourceTask := &models.Task{ProjectID: project.ID, Title: "Cancelled source lifecycle task", Category: models.CategoryBacklog, Status: models.StatusCancelled, Prompt: "source", Priority: 2, AgentID: &agent.ID}
@@ -597,7 +597,7 @@ func TestLifecycleSendToTaskRejectsCancelledSourceOrDestination(t *testing.T) {
 	}
 	params := streamingResponseParams{TaskID: sourceTask.ID, ProjectID: project.ID, IsTaskFollowup: true, AgentDefinition: &models.Agent{Tools: []string{"send_to_task"}}}
 	handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
-	cancelledSourceCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: sourceTask.ID, TaskRunID: "run-cancelled-source"})
+	cancelledSourceCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: sourceTask.ID, TaskRunID: "run-cancelled-source"})
 	out, err := handlers["send_to_task"](cancelledSourceCtx, []byte(`{"task_id":"`+activeTask.ID+`","message":"do not queue from cancelled source"}`))
 	if err == nil || !strings.Contains(err.Error(), "cancelled lifecycle task") {
 		t.Fatalf("expected cancelled source continuation rejection, out=%q err=%v", out, err)
@@ -605,7 +605,7 @@ func TestLifecycleSendToTaskRejectsCancelledSourceOrDestination(t *testing.T) {
 
 	params.TaskID = activeTask.ID
 	handlers = tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
-	activeSourceCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: activeTask.ID, TaskRunID: "run-active-source"})
+	activeSourceCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: activeTask.ID, TaskRunID: "run-active-source"})
 	out, err = handlers["send_to_task"](activeSourceCtx, []byte(`{"task_id":"`+destinationTask.ID+`","message":"do not queue to cancelled destination"}`))
 	if err == nil || !strings.Contains(err.Error(), "cancelled lifecycle task") {
 		t.Fatalf("expected cancelled destination continuation rejection, out=%q err=%v", out, err)
@@ -623,7 +623,7 @@ func TestLifecycleSendToTaskRejectsCancelledSourceOrDestination(t *testing.T) {
 
 func TestLifecycleSendToTaskRejectsCancellationRequestBeforeStatusCancelled(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	sourceTask := &models.Task{ProjectID: project.ID, Title: "Stopping source lifecycle task", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "source", Priority: 2, AgentID: &agent.ID}
@@ -638,14 +638,14 @@ func TestLifecycleSendToTaskRejectsCancellationRequestBeforeStatusCancelled(t *t
 	handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
 
 	tc.handler.workerSvc.MarkCancellationRequested(sourceTask.ID)
-	cancelledSourceCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: sourceTask.ID, TaskRunID: "run-stopping-source"})
+	cancelledSourceCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: sourceTask.ID, TaskRunID: "run-stopping-source"})
 	out, err := handlers["send_to_task"](cancelledSourceCtx, []byte(`{"task_id":"`+destinationTask.ID+`","message":"do not queue during source stop"}`))
 	if err == nil || !strings.Contains(err.Error(), "cancelled lifecycle task") {
 		t.Fatalf("expected cancellation-request source continuation rejection, out=%q err=%v", out, err)
 	}
 	tc.handler.workerSvc.ClearCancellationRequested(sourceTask.ID)
 	tc.handler.workerSvc.MarkCancellationRequested(destinationTask.ID)
-	activeSourceCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: sourceTask.ID, TaskRunID: "run-active-source"})
+	activeSourceCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: sourceTask.ID, TaskRunID: "run-active-source"})
 	out, err = handlers["send_to_task"](activeSourceCtx, []byte(`{"task_id":"`+destinationTask.ID+`","message":"do not queue during destination stop"}`))
 	if err == nil || !strings.Contains(err.Error(), "cancelled lifecycle task") {
 		t.Fatalf("expected cancellation-request destination continuation rejection, out=%q err=%v", out, err)
@@ -663,7 +663,7 @@ func TestLifecycleSendToTaskRejectsCancellationRequestBeforeStatusCancelled(t *t
 
 func TestLifecycleSendToTaskRejectsDuringCancelTaskBeforeStatusCancelled(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Cancel race lifecycle task", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "source", Priority: 2, AgentID: &agent.ID}
@@ -672,11 +672,11 @@ func TestLifecycleSendToTaskRejectsDuringCancelTaskBeforeStatusCancelled(t *test
 	}
 	params := streamingResponseParams{TaskID: task.ID, ProjectID: project.ID, IsTaskFollowup: true, AgentDefinition: &models.Agent{Tools: []string{"send_to_task"}}}
 	handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
-	hookCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: task.ID, TaskRunID: "run-cancel-race"})
+	hookCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: task.ID, TaskRunID: "run-cancel-race"})
 	callbackRan := false
 	tc.handler.workerSvc.RegisterCancel(task.ID, func() {
 		callbackRan = true
-		current, err := tc.taskRepo.GetByID(context.Background(), task.ID)
+		current, err := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 		if err != nil {
 			t.Errorf("load task during cancel callback: %v", err)
 			return
@@ -709,7 +709,7 @@ func TestLifecycleSendToTaskRejectsDuringCancelTaskBeforeStatusCancelled(t *test
 
 func TestLifecycleSendToTaskRejectsStaleTaskRunContinuation(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Stale continuation", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "prompt", Priority: 2, AgentID: &agent.ID}
@@ -733,7 +733,7 @@ func TestLifecycleSendToTaskRejectsStaleTaskRunContinuation(t *testing.T) {
 
 	params := streamingResponseParams{TaskID: task.ID, ProjectID: project.ID, IsTaskFollowup: true, AgentDefinition: &models.Agent{Tools: []string{"send_to_task"}}}
 	handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
-	staleCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: task.ID, TaskRunID: "run-old"})
+	staleCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: task.ID, TaskRunID: "run-old"})
 	out, err := handlers["send_to_task"](staleCtx, []byte(`{"task_id":"current","message":"Duplicate continuation"}`))
 	if err == nil || !strings.Contains(err.Error(), "stale lifecycle task run") {
 		t.Fatalf("expected stale lifecycle continuation to be rejected, out=%q err=%v", out, err)
@@ -752,7 +752,7 @@ func TestLifecycleSendToTaskRejectsStaleTaskRunContinuation(t *testing.T) {
 
 func TestLifecycleSendToTaskAllowsCrossTaskWhenDestinationHasNewerRuns(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	sourceTask := &models.Task{ProjectID: project.ID, Title: "Source lifecycle task", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "source", Priority: 2, AgentID: &agent.ID}
@@ -784,7 +784,7 @@ func TestLifecycleSendToTaskAllowsCrossTaskWhenDestinationHasNewerRuns(t *testin
 
 	params := streamingResponseParams{TaskID: sourceTask.ID, ProjectID: project.ID, IsTaskFollowup: true, AgentDefinition: &models.Agent{Tools: []string{"send_to_task"}}}
 	handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
-	hookCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: sourceTask.ID, TaskRunID: "source-run-current"})
+	hookCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "hook-agent", Tools: []string{"send_to_task"}, TaskID: sourceTask.ID, TaskRunID: "source-run-current"})
 	out, err := handlers["send_to_task"](hookCtx, []byte(`{"task_id":"`+destinationTask.ID+`","message":"Coordinate with destination"}`))
 	if err != nil {
 		t.Fatalf("cross-task lifecycle send_to_task rejected: out=%q err=%v", out, err)
@@ -809,7 +809,7 @@ func TestGoalAgentSendToTaskIgnoresGoalStatus(t *testing.T) {
 	for _, status := range []models.TaskGoalStatus{models.TaskGoalStatusAchieved, models.TaskGoalStatusPaused, models.TaskGoalStatusBlocked, models.TaskGoalStatusCleared, models.TaskGoalStatusFailed} {
 		t.Run(string(status), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			project := tc.CreateProject().Build()
 			agent := tc.CreateLLMConfig().Build()
 			task := &models.Task{ProjectID: project.ID, Title: "Protected goal " + string(status), Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "prompt", Priority: 2, AgentID: &agent.ID}
@@ -847,7 +847,7 @@ func TestGoalAgentSendToTaskIgnoresGoalStatus(t *testing.T) {
 
 			params := streamingResponseParams{TaskID: task.ID, ProjectID: project.ID, IsTaskFollowup: true, AgentDefinition: &models.Agent{Tools: []string{"send_to_task"}}}
 			handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
-			goalCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "goal-hook", SystemKind: models.AgentSystemKindGoal, TaskID: task.ID, TaskRunID: "run-current"})
+			goalCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "goal-hook", SystemKind: models.AgentSystemKindGoal, TaskID: task.ID, TaskRunID: "run-current"})
 			out, err := handlers["send_to_task"](goalCtx, []byte(`{"task_id":"current","message":"Finish submitting work"}`))
 			if err != nil {
 				t.Fatalf("goal status %s must not block submission, out=%q err=%v", status, out, err)
@@ -869,7 +869,7 @@ func TestGoalAgentSendToTaskIgnoresGoalStatus(t *testing.T) {
 
 func TestTaskGoalRuntimeToolsRejectForeignRawTaskID(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectA := tc.CreateProject().WithName("Runtime Project A").Build()
 	projectB := tc.CreateProject().WithName("Runtime Project B").Build()
 	sharedTitle := "Shared Runtime Goal Task"
@@ -961,24 +961,24 @@ func TestTaskGoalTools_CurrentAliasAndSendToTaskQueuesOnly(t *testing.T) {
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	task := &models.Task{ProjectID: project.ID, Title: "Goal tools", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "prompt", Priority: 2, AgentID: &agent.ID}
-	if err := tc.taskRepo.Create(context.Background(), task); err != nil {
+	if err := tc.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	params := streamingResponseParams{TaskID: task.ID, ProjectID: project.ID, IsTaskFollowup: true}
 	handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
 
-	out, err := handlers["set_task_goal"](context.Background(), []byte(`{"task_id":"current","goal":"Ship complete"}`))
+	out, err := handlers["set_task_goal"](targetOwnerContext(t), []byte(`{"task_id":"current","goal":"Ship complete"}`))
 	if err != nil {
 		t.Fatalf("set current goal: %v", err)
 	}
 	if !strings.Contains(out, "Ship complete") {
 		t.Fatalf("set output = %s", out)
 	}
-	goal, err := tc.handler.taskGoalSvc.GetGoal(context.Background(), task.ID)
+	goal, err := tc.handler.taskGoalSvc.GetGoal(targetOwnerContext(t), task.ID)
 	if err != nil || goal == nil {
 		t.Fatalf("get goal after set: %v %#v", err, goal)
 	}
-	getOut, err := handlers["get_task_goal"](context.Background(), []byte(`{"task_id":"current"}`))
+	getOut, err := handlers["get_task_goal"](targetOwnerContext(t), []byte(`{"task_id":"current"}`))
 	if err != nil {
 		t.Fatalf("get current goal: %v", err)
 	}
@@ -986,42 +986,42 @@ func TestTaskGoalTools_CurrentAliasAndSendToTaskQueuesOnly(t *testing.T) {
 		t.Fatalf("get current goal output = %s", getOut)
 	}
 	apiHandlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceAPI)
-	apiGetOut, err := apiHandlers["get_task_goal"](context.Background(), []byte(`{"task_id":"current"}`))
+	apiGetOut, err := apiHandlers["get_task_goal"](targetOwnerContext(t), []byte(`{"task_id":"current"}`))
 	if err != nil {
 		t.Fatalf("api get current goal: %v", err)
 	}
 	if !strings.Contains(apiGetOut, "Ship complete") || !strings.Contains(apiGetOut, task.ID) {
 		t.Fatalf("api get current goal output = %s", apiGetOut)
 	}
-	if _, err := handlers["mark_task_goal_achieved"](context.Background(), []byte(`{"task_id":"current","goal_id":"`+goal.GoalID+`","reason":"done"}`)); err == nil || !strings.Contains(err.Error(), "explicit agent tool grant") {
+	if _, err := handlers["mark_task_goal_achieved"](targetOwnerContext(t), []byte(`{"task_id":"current","goal_id":"`+goal.GoalID+`","reason":"done"}`)); err == nil || !strings.Contains(err.Error(), "explicit agent tool grant") {
 		t.Fatalf("ungranted assistant marked goal achieved, err=%v", err)
 	}
 	grantParams := params
 	grantParams.AgentDefinition = &models.Agent{Tools: []string{"mark_task_goal_achieved"}}
 	grantHandlers := tc.handler.chatActionHandlers(grantParams, nil, models.ChatModeOrchestrate, "web")
-	out, err = grantHandlers["mark_task_goal_achieved"](context.Background(), []byte(`{"task_id":"current","goal_id":"`+goal.GoalID+`","reason":"done by granted agent"}`))
+	out, err = grantHandlers["mark_task_goal_achieved"](targetOwnerContext(t), []byte(`{"task_id":"current","goal_id":"`+goal.GoalID+`","reason":"done by granted agent"}`))
 	if err != nil {
 		t.Fatalf("granted assistant mark achieved: %v", err)
 	}
 	if !strings.Contains(out, string(models.TaskGoalStatusAchieved)) {
 		t.Fatalf("granted assistant achieved output = %s", out)
 	}
-	goal, err = tc.handler.taskGoalSvc.ReactivateAchievedGoal(context.Background(), task.ID, "test")
+	goal, err = tc.handler.taskGoalSvc.ReactivateAchievedGoal(targetOwnerContext(t), task.ID, "test")
 	if err != nil {
 		t.Fatalf("reactivate goal after granted mark: %v", err)
 	}
 	active := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "active"}
-	if err := tc.execRepo.Create(context.Background(), active); err != nil {
+	if err := tc.execRepo.Create(targetOwnerContext(t), active); err != nil {
 		t.Fatalf("create active execution: %v", err)
 	}
-	out, err = handlers["send_to_task"](context.Background(), []byte(`{"message":"Continue","origin":"web","origin_agent":"assistant"}`))
+	out, err = handlers["send_to_task"](targetOwnerContext(t), []byte(`{"message":"Continue","origin":"web","origin_agent":"assistant"}`))
 	if err != nil {
 		t.Fatalf("send to task with implicit current task: %v", err)
 	}
 	if !strings.Contains(out, "queued_message_id") {
 		t.Fatalf("send output = %s", out)
 	}
-	out, err = handlers["send_to_task"](context.Background(), []byte(`{"message":"Spoofed goal continuation","origin":"system_agent","origin_agent":"goal"}`))
+	out, err = handlers["send_to_task"](targetOwnerContext(t), []byte(`{"message":"Spoofed goal continuation","origin":"system_agent","origin_agent":"goal"}`))
 	if err != nil {
 		t.Fatalf("send to task with spoofed lineage: %v", err)
 	}
@@ -1033,10 +1033,10 @@ func TestTaskGoalTools_CurrentAliasAndSendToTaskQueuesOnly(t *testing.T) {
 	goalParams.RuntimeOrigin = models.TaskOriginSystemAgent
 	goalParams.RuntimeOriginAgent = models.AgentSystemKindGoal
 	goalHandlers := tc.handler.chatActionHandlers(goalParams, nil, models.ChatModeOrchestrate, "web")
-	if _, err := goalHandlers["mark_task_goal_achieved"](context.Background(), []byte(`{"task_id":"current","goal_id":"`+goal.GoalID+`","reason":"forged"}`)); err == nil || !strings.Contains(err.Error(), "explicit agent tool grant") {
+	if _, err := goalHandlers["mark_task_goal_achieved"](targetOwnerContext(t), []byte(`{"task_id":"current","goal_id":"`+goal.GoalID+`","reason":"forged"}`)); err == nil || !strings.Contains(err.Error(), "explicit agent tool grant") {
 		t.Fatalf("runtime-origin goal params should not grant status authority, err=%v", err)
 	}
-	goalHookCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "goal-hook", SystemKind: models.AgentSystemKindGoal})
+	goalHookCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "goal-hook", SystemKind: models.AgentSystemKindGoal})
 	out, err = goalHandlers["mark_task_goal_achieved"](goalHookCtx, []byte(`{"task_id":"current","goal_id":"`+goal.GoalID+`","reason":"verified"}`))
 	if err != nil {
 		t.Fatalf("goal lifecycle hook mark achieved: %v", err)
@@ -1044,11 +1044,11 @@ func TestTaskGoalTools_CurrentAliasAndSendToTaskQueuesOnly(t *testing.T) {
 	if !strings.Contains(out, string(models.TaskGoalStatusAchieved)) {
 		t.Fatalf("goal lifecycle hook achieved output = %s", out)
 	}
-	goal, err = tc.handler.taskGoalSvc.ReactivateAchievedGoal(context.Background(), task.ID, "test")
+	goal, err = tc.handler.taskGoalSvc.ReactivateAchievedGoal(targetOwnerContext(t), task.ID, "test")
 	if err != nil {
 		t.Fatalf("reactivate goal before protected goal continuation: %v", err)
 	}
-	out, err = goalHandlers["send_to_task"](context.Background(), []byte(`{"message":"Goal continuation","origin":"web","origin_agent":"assistant"}`))
+	out, err = goalHandlers["send_to_task"](targetOwnerContext(t), []byte(`{"message":"Goal continuation","origin":"web","origin_agent":"assistant"}`))
 	if err != nil {
 		t.Fatalf("goal send to task: %v", err)
 	}
@@ -1059,7 +1059,7 @@ func TestTaskGoalTools_CurrentAliasAndSendToTaskQueuesOnly(t *testing.T) {
 	lifecycleParams := params
 	lifecycleParams.AgentDefinition = &models.Agent{Tools: []string{"send_to_task"}}
 	lifecycleHandlers := tc.handler.chatActionHandlers(lifecycleParams, nil, models.ChatModeOrchestrate, "web")
-	lifecycleCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "custom-hook", Tools: []string{"mark_task_goal_achieved"}})
+	lifecycleCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "custom-hook", Tools: []string{"mark_task_goal_achieved"}})
 	out, err = lifecycleHandlers["mark_task_goal_achieved"](lifecycleCtx, []byte(`{"task_id":"current","goal_id":"`+goal.GoalID+`","reason":"done by lifecycle grant"}`))
 	if err != nil {
 		t.Fatalf("granted lifecycle hook mark achieved: %v", err)
@@ -1067,16 +1067,16 @@ func TestTaskGoalTools_CurrentAliasAndSendToTaskQueuesOnly(t *testing.T) {
 	if !strings.Contains(out, string(models.TaskGoalStatusAchieved)) {
 		t.Fatalf("granted lifecycle hook achieved output = %s", out)
 	}
-	goal, err = tc.handler.taskGoalSvc.ReactivateAchievedGoal(context.Background(), task.ID, "test")
+	goal, err = tc.handler.taskGoalSvc.ReactivateAchievedGoal(targetOwnerContext(t), task.ID, "test")
 	if err != nil {
 		t.Fatalf("reactivate goal after lifecycle mark: %v", err)
 	}
-	ungrantedLifecycleCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "custom-hook", Tools: []string{"send_to_task"}})
+	ungrantedLifecycleCtx := lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "custom-hook", Tools: []string{"send_to_task"}})
 	if _, err := lifecycleHandlers["mark_task_goal_achieved"](ungrantedLifecycleCtx, []byte(`{"task_id":"current","goal_id":"`+goal.GoalID+`","reason":"denied"}`)); err == nil || !strings.Contains(err.Error(), "explicit agent tool grant") {
 		t.Fatalf("ungranted lifecycle hook marked goal achieved, err=%v", err)
 	}
 
-	out, err = lifecycleHandlers["send_to_task"](lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "goal-hook", SystemKind: models.AgentSystemKindGoal}), []byte(`{"message":"Lifecycle goal continuation","origin":"web","origin_agent":"assistant"}`))
+	out, err = lifecycleHandlers["send_to_task"](lifecycle.WithHookAgent(targetOwnerContext(t), lifecycle.HookAgent{AgentID: "goal-hook", SystemKind: models.AgentSystemKindGoal}), []byte(`{"message":"Lifecycle goal continuation","origin":"web","origin_agent":"assistant"}`))
 	if err != nil {
 		t.Fatalf("goal lifecycle send to task: %v", err)
 	}
@@ -1084,7 +1084,7 @@ func TestTaskGoalTools_CurrentAliasAndSendToTaskQueuesOnly(t *testing.T) {
 		t.Fatalf("goal lifecycle send output = %s", out)
 	}
 
-	pending, err := tc.handler.threadInputRepo.ListPendingForTask(context.Background(), task.ID)
+	pending, err := tc.handler.threadInputRepo.ListPendingForTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list pending: %v", err)
 	}
@@ -1106,7 +1106,7 @@ func TestTaskGoalTools_CurrentAliasAndSendToTaskQueuesOnly(t *testing.T) {
 	if pending[3].Source != models.TaskOriginSystemAgent || pending[3].OriginAgent != models.AgentSystemKindGoal {
 		t.Fatalf("goal lifecycle send_to_task lineage = source:%q origin_agent:%q", pending[3].Source, pending[3].OriginAgent)
 	}
-	execs, err := tc.execRepo.ListByTask(context.Background(), task.ID)
+	execs, err := tc.execRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list execs: %v", err)
 	}
@@ -1121,7 +1121,7 @@ func TestGoalSaveUnchangedPreservesState(t *testing.T) {
 			tc := NewStoreTestContext(t)
 			project := tc.CreateProject().Build()
 			task := &models.Task{ProjectID: project.ID, Title: "Goal state", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			if err := tc.taskRepo.Create(ctx, task); err != nil {
 				t.Fatal(err)
 			}
@@ -1151,7 +1151,7 @@ func TestGoalToolSchemasAllowHandlerTaskReferences(t *testing.T) {
 		for _, reference := range []string{"omitted", "null", "current", "title"} {
 			t.Run(name+"/"+reference, func(t *testing.T) {
 				tc := NewStoreTestContext(t)
-				ctx := context.Background()
+				ctx := targetOwnerContext(t)
 				project := tc.CreateProject().Build()
 				task := &models.Task{ProjectID: project.ID, Title: "Goal reference", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "prompt", Priority: 2}
 				if err := tc.taskRepo.Create(ctx, task); err != nil {

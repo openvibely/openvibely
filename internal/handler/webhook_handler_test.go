@@ -51,7 +51,7 @@ func (wtc *webhookTestContext) createEndpoint(t *testing.T, projectID, name stri
 		Enabled:         enabled,
 		DefaultPriority: 2,
 	}
-	if err := wtc.webhookRepo.Create(context.Background(), w); err != nil {
+	if err := wtc.webhookRepo.Create(targetOwnerContext(t), w); err != nil {
 		t.Fatalf("create webhook endpoint: %v", err)
 	}
 	return w
@@ -60,7 +60,7 @@ func (wtc *webhookTestContext) createEndpoint(t *testing.T, projectID, name stri
 func (wtc *webhookTestContext) createAgent(t *testing.T, name string) *models.Agent {
 	t.Helper()
 	a := &models.Agent{Name: name, SystemPrompt: "test agent", Enabled: true, SelectableAsPrimary: true}
-	if err := wtc.agentRepo.Create(context.Background(), a); err != nil {
+	if err := wtc.agentRepo.Create(targetOwnerContext(t), a); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	return a
@@ -76,7 +76,7 @@ func (wtc *webhookTestContext) createProjectAgent(t *testing.T, projectID, name 
 		Enabled:             true,
 		SelectableAsPrimary: true,
 	}
-	if err := wtc.agentRepo.Create(context.Background(), a); err != nil {
+	if err := wtc.agentRepo.Create(targetOwnerContext(t), a); err != nil {
 		t.Fatalf("create project agent: %v", err)
 	}
 	return a
@@ -221,7 +221,7 @@ func TestWebhookInbound_CreatesOneActiveTask(t *testing.T) {
 	}
 
 	// Verify exactly one task was created
-	tasks, err := wtc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, err := wtc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	if err != nil {
 		t.Fatalf("ListByProject: %v", err)
 	}
@@ -433,7 +433,7 @@ func TestWebhookInbound_LongUnicodeSummaryPreservesTaskTitleUTF8(t *testing.T) {
 		t.Fatalf("expected 202, got %d; body=%s", rec.Code, rec.Body.String())
 	}
 
-	tasks, err := wtc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, err := wtc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	if err != nil {
 		t.Fatalf("ListByProject: %v", err)
 	}
@@ -480,7 +480,7 @@ func TestWebhookInbound_DuplicatePayloadCreatesSecondTask(t *testing.T) {
 		t.Fatalf("expected two distinct worker submissions, both used task %s", submitted[0].ID)
 	}
 
-	tasks, err := wtc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, err := wtc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	if err != nil {
 		t.Fatalf("ListByProject: %v", err)
 	}
@@ -553,7 +553,7 @@ func seedWebhookTitleCollisions(t *testing.T, wtc *webhookTestContext, projectID
 		existing[fmt.Sprintf("%s (%d)", base, i)] = true
 	}
 	for title := range existing {
-		if err := wtc.taskRepo.Create(context.Background(), &models.Task{
+		if err := wtc.taskRepo.Create(targetOwnerContext(t), &models.Task{
 			ProjectID: projectID,
 			Title:     title,
 			Category:  models.CategoryActive,
@@ -579,7 +579,7 @@ func TestWebhookInbound_AcceptsEventBeyondHundredTitleCollisions(t *testing.T) {
 		DefaultPriority: 2,
 		TitleTemplate:   "{{summary}}",
 	}
-	if err := wtc.webhookRepo.Create(context.Background(), endpoint); err != nil {
+	if err := wtc.webhookRepo.Create(targetOwnerContext(t), endpoint); err != nil {
 		t.Fatalf("create webhook endpoint: %v", err)
 	}
 
@@ -645,7 +645,7 @@ func TestWebhookInbound_PayloadEmbeddedInPrompt(t *testing.T) {
 		PromptTemplate:     "Handle this {{event_type}} event.",
 		DefaultPriority:    1,
 	}
-	if err := wtc.webhookRepo.Create(context.Background(), w); err != nil {
+	if err := wtc.webhookRepo.Create(targetOwnerContext(t), w); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -656,7 +656,7 @@ func TestWebhookInbound_PayloadEmbeddedInPrompt(t *testing.T) {
 		t.Fatalf("expected 202, got %d; body=%s", rec.Code, rec.Body.String())
 	}
 
-	tasks, _ := wtc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, _ := wtc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	if len(tasks) != 1 {
 		t.Fatalf("expected 1 task, got %d", len(tasks))
 	}
@@ -1336,7 +1336,7 @@ func TestWebhookInbound_UrgentDefaultPriorityProducesCanonicalUrgentTask(t *test
 		Enabled:         true,
 		DefaultPriority: 4, // Urgent on the canonical scale.
 	}
-	if err := wtc.webhookRepo.Create(context.Background(), w); err != nil {
+	if err := wtc.webhookRepo.Create(targetOwnerContext(t), w); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -1347,7 +1347,7 @@ func TestWebhookInbound_UrgentDefaultPriorityProducesCanonicalUrgentTask(t *test
 		t.Fatalf("expected 202, got %d; body=%s", rec.Code, rec.Body.String())
 	}
 
-	tasks, err := wtc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, err := wtc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	if err != nil {
 		t.Fatalf("ListByProject: %v", err)
 	}
@@ -1375,12 +1375,12 @@ func TestWebhookInbound_LegacyZeroDefaultPriorityDoesNotProduceNoBadgeTask(t *te
 		Enabled:         true,
 		DefaultPriority: 0, // legacy stored value from before the scale fix.
 	}
-	if err := wtc.webhookRepo.Create(context.Background(), w); err != nil {
+	if err := wtc.webhookRepo.Create(targetOwnerContext(t), w); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	// Force the legacy value past repository-level validation, if any, by
 	// writing it directly so this test exercises a genuinely stored 0.
-	if err := wtc.stores.Fixtures.SetLegacyWebhookPriority(context.Background(), w.ID, 0); err != nil {
+	if err := wtc.stores.Fixtures.SetLegacyWebhookPriority(targetOwnerContext(t), w.ID, 0); err != nil {
 		t.Fatalf("force legacy default_priority=0: %v", err)
 	}
 
@@ -1391,7 +1391,7 @@ func TestWebhookInbound_LegacyZeroDefaultPriorityDoesNotProduceNoBadgeTask(t *te
 		t.Fatalf("expected 202, got %d; body=%s", rec.Code, rec.Body.String())
 	}
 
-	tasks, err := wtc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, err := wtc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	if err != nil {
 		t.Fatalf("ListByProject: %v", err)
 	}
@@ -1672,7 +1672,7 @@ func TestWebhookInbound_MultipleWebhooksPerProject(t *testing.T) {
 	}
 
 	// Both should have created tasks
-	tasks, _ := wtc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, _ := wtc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	if len(tasks) != 2 {
 		t.Fatalf("expected 2 tasks, got %d", len(tasks))
 	}
@@ -1904,7 +1904,7 @@ func TestWebhookGitAutomation(t *testing.T) {
 			if task.GitAutoAction != action || task.GitAutoTrigger != models.GitCompletion || task.MergeTargetBranch != wantTarget || task.AutoMerge != (action == models.GitMerge) {
 				t.Fatalf("submitted Git settings: %q %q %q %v", task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch, task.AutoMerge)
 			}
-			tasks, err := wtc.taskRepo.ListByProject(context.Background(), project.ID, "")
+			tasks, err := wtc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 			if err != nil || len(tasks) != 1 || tasks[0].GitAutoAction != action || tasks[0].MergeTargetBranch != wantTarget {
 				t.Fatalf("wrong persisted task settings for %s: %v", action, err)
 			}
@@ -1929,7 +1929,7 @@ func TestWebhookTaskDefaults(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			w := newWebhookTestContext(t)
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			project := w.CreateProject().WithName("Webhook defaults").Build()
 			model := w.CreateLLMConfig().Build()
 			agent := w.createProjectAgent(t, project.ID, "Developer")

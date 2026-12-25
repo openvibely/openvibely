@@ -26,9 +26,9 @@ func TestCompletionsSummaryRetainsImagesOnlyInInput(t *testing.T) {
 
 		stores := teststores.New(t).Stores
 		task := &models.Task{ProjectID: "default", Title: "image checkpoint", Category: models.CategoryBacklog, Status: models.StatusCompleted}
-		require.NoError(t, stores.Tasks.Create(context.Background(), task))
-		require.NoError(t, stores.Executions.UpsertChatCompactionCheckpoint(context.Background(), models.ChatCompactionCheckpoint{ScopeType: "task", ScopeID: task.ID, History: compacted}))
-		saved, err := stores.Executions.GetChatCompactionCheckpoint(context.Background(), "task", task.ID)
+		require.NoError(t, stores.Tasks.Create(testOrgContext(t), task))
+		require.NoError(t, stores.Executions.UpsertChatCompactionCheckpoint(testOrgContext(t), models.ChatCompactionCheckpoint{ScopeType: "task", ScopeID: task.ID, History: compacted}))
+		saved, err := stores.Executions.GetChatCompactionCheckpoint(testOrgContext(t), "task", task.ID)
 		require.NoError(t, err)
 		for _, execution := range saved.History {
 			require.Empty(t, execution.ReplayMessages)
@@ -38,7 +38,7 @@ func TestCompletionsSummaryRetainsImagesOnlyInInput(t *testing.T) {
 	}
 }
 func TestFollowupAfterInflightSummaryRetainsRetryWork(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "inflight retry", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))

@@ -45,7 +45,7 @@ func TestChannelsWebhookDesktopURL(t *testing.T) {
 
 func TestChannelsPageRendersConfiguredXWithoutOAuthSecrets(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	secrets := map[string]string{
 		service.XSettingConsumerKey:       "browser-x-consumer-key",
 		service.XSettingConsumerSecret:    "browser-x-consumer-secret",
@@ -313,7 +313,7 @@ func TestChannelsPageTelegramRichMessagesToggleDefaultsCheckedAndHonorsSavedFals
 		t.Fatal("expected rich messages toggle checked by default when setting is missing")
 	}
 
-	if err := h.settingsRepo.Set(context.Background(), service.TelegramSettingRichMessagesV2, "false"); err != nil {
+	if err := h.settingsRepo.Set(targetOwnerContext(t), service.TelegramSettingRichMessagesV2, "false"); err != nil {
 		t.Fatalf("failed to seed rich messages setting: %v", err)
 	}
 	req = httptest.NewRequest(http.MethodGet, "/channels?project_id=default", nil)
@@ -556,15 +556,15 @@ func TestChannelsPageUsesCompactAgentPickerProjection(t *testing.T) {
 	h.SetAgentRepo(agentRepo)
 
 	alpha := &models.Agent{Name: "Alpha Picker", Enabled: true, SelectableAsPrimary: true, SystemPrompt: strings.Repeat("large hidden prompt ", 1024), ToolConfig: models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: "src", Permissions: []string{"read"}}}}}
-	if err := agentRepo.Create(context.Background(), alpha); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), alpha); err != nil {
 		t.Fatalf("create alpha agent: %v", err)
 	}
 	zulu := &models.Agent{Name: "Zulu Picker", Enabled: true, SelectableAsPrimary: true, SystemPrompt: strings.Repeat("large hidden prompt ", 1024)}
-	if err := agentRepo.Create(context.Background(), zulu); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), zulu); err != nil {
 		t.Fatalf("create zulu agent: %v", err)
 	}
 	archived := &models.Agent{Name: "Archived Picker", GeneratedStatus: models.AgentStatusArchived}
-	if err := agentRepo.Create(context.Background(), archived); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), archived); err != nil {
 		t.Fatalf("create archived agent: %v", err)
 	}
 
@@ -784,7 +784,7 @@ func BenchmarkHandlerChannelsSettingsBatchedContention(b *testing.B) {
 
 func seedRepresentativeChannelsSettings(t testing.TB, settingsRepo persistence.SettingsStore, projectID, otherProjectID string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	settings := map[string]string{
 		service.TelegramSettingBotToken:                                       "telegram-batch-token",
 		service.TelegramSettingSendResponses:                                  "false",
@@ -827,7 +827,7 @@ func seedRepresentativeChannelsSettings(t testing.TB, settingsRepo persistence.S
 
 func TestChannelsPageExplicitTargetsSettingMatchesFullPageAndHTMX(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	if err := tc.settingsRepo.Set(context.Background(), service.SendMessageAllowExplicitTargetsSetting+":default", "true"); err != nil {
+	if err := tc.settingsRepo.Set(targetOwnerContext(t), service.SendMessageAllowExplicitTargetsSetting+":default", "true"); err != nil {
 		t.Fatalf("failed to seed explicit target policy: %v", err)
 	}
 
@@ -936,7 +936,7 @@ func TestChannelsPageConnectedCardsHideTokenSpecificTextAndActions(t *testing.T)
 		},
 	})
 
-	if err := h.settingsRepo.Set(context.Background(), "telegram_bot_token", "test-token"); err != nil {
+	if err := h.settingsRepo.Set(targetOwnerContext(t), "telegram_bot_token", "test-token"); err != nil {
 		t.Fatalf("failed to seed telegram token: %v", err)
 	}
 
@@ -1010,12 +1010,12 @@ func TestChannelsPageStatusBadgesRenderAtBottomOfDetailsSection(t *testing.T) {
 		},
 	})
 
-	if err := h.settingsRepo.Set(context.Background(), "telegram_bot_token", "test-token"); err != nil {
+	if err := h.settingsRepo.Set(targetOwnerContext(t), "telegram_bot_token", "test-token"); err != nil {
 		t.Fatalf("failed to seed telegram token: %v", err)
 	}
 
 	if h.slackAuthRepo != nil {
-		if err := h.slackAuthRepo.Create(context.Background(), &models.SlackAuthorizedUser{
+		if err := h.slackAuthRepo.Create(targetOwnerContext(t), &models.SlackAuthorizedUser{
 			ProjectID:   "default",
 			SlackUserID: "U123",
 			DisplayName: "Slack User",
@@ -1027,7 +1027,7 @@ func TestChannelsPageStatusBadgesRenderAtBottomOfDetailsSection(t *testing.T) {
 	if h.telegramAuthRepo == nil {
 		h.SetTelegramAuthRepo(db.TelegramAuth)
 	}
-	if err := h.telegramAuthRepo.Create(context.Background(), &models.TelegramAuthorizedUser{
+	if err := h.telegramAuthRepo.Create(targetOwnerContext(t), &models.TelegramAuthorizedUser{
 		ProjectID:        "default",
 		TelegramUserID:   1001,
 		TelegramUsername: "tguser",
@@ -1039,7 +1039,7 @@ func TestChannelsPageStatusBadgesRenderAtBottomOfDetailsSection(t *testing.T) {
 	if h.discordAuthRepo == nil {
 		h.SetDiscordAuthRepo(db.DiscordAuth)
 	}
-	if err := h.discordAuthRepo.Create(context.Background(), &models.DiscordAuthorizedUser{
+	if err := h.discordAuthRepo.Create(targetOwnerContext(t), &models.DiscordAuthorizedUser{
 		ProjectID:     "default",
 		DiscordUserID: "1002",
 		DisplayName:   "Discord User",
@@ -1146,7 +1146,7 @@ func TestChannelsPageTelegramMenuShowsDeleteAndNoChannelMenuUsesRemove(t *testin
 			return service.DiscordConnectionStatus{Configured: true, Connected: true, Running: true}, nil
 		},
 	})
-	if err := h.settingsRepo.Set(context.Background(), "telegram_bot_token", "test-token"); err != nil {
+	if err := h.settingsRepo.Set(targetOwnerContext(t), "telegram_bot_token", "test-token"); err != nil {
 		t.Fatalf("failed to seed telegram token: %v", err)
 	}
 
@@ -1196,11 +1196,11 @@ func TestChannelsPageDeleteActionsUseConfirmationDialog(t *testing.T) {
 			return service.DiscordConnectionStatus{Configured: true, Connected: true, Running: true}, nil
 		},
 	})
-	if err := h.settingsRepo.Set(context.Background(), "telegram_bot_token", "test-token"); err != nil {
+	if err := h.settingsRepo.Set(targetOwnerContext(t), "telegram_bot_token", "test-token"); err != nil {
 		t.Fatalf("failed to seed telegram token: %v", err)
 	}
 	webhook := &models.WebhookEndpoint{ProjectID: "default", Name: "Deploy Alerts", Enabled: true, DefaultPriority: 2}
-	if err := webhookRepo.Create(context.Background(), webhook); err != nil {
+	if err := webhookRepo.Create(targetOwnerContext(t), webhook); err != nil {
 		t.Fatalf("failed to seed webhook: %v", err)
 	}
 

@@ -32,7 +32,7 @@ func TestRuntimeUsageAuthorizationAndAccountScope(t *testing.T) {
 	principal.Role = "admin"
 	viewer := models.WithPrincipal(ctx, principal)
 	cfg := &models.LLMConfig{Name: "Account", Provider: models.ProviderOpenAI, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "secret", OAuthAccountID: "account"}
-	require.NoError(t, env.LLMConfigs.Create(ctx, cfg))
+	require.NoError(t, env.LLMConfigs.Create(testOrgContext(t), cfg))
 	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
 	svc.SetAccountUsageFetcher(func(ctx context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
 		return &models.AccountUsageResult{Provider: "openai", AgentConfigID: cfg.ID, AccountID: cfg.OAuthAccountID, PlanType: "private-plan"}, nil

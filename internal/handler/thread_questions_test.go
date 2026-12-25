@@ -80,7 +80,7 @@ func TestThreadQuestionsExcludeExpiredExceptInstallation(t *testing.T) {
 		expired:  questions,
 		approval: `{"kind":"skill_installation","questions":` + questions + `,"installation":{"manifest":{"platform":"test"}}}`,
 	} {
-		require.NoError(t, h.chatInputRequestRepo.Create(t.Context(), persistence.ChatInputRequestRecord{
+		require.NoError(t, h.chatInputRequestRepo.Create(targetOwnerContext(t), persistence.ChatInputRequestRecord{
 			ID: id, ProjectID: project.ID, ExecutionID: ids[0], QuestionsJSON: raw, ExpiresAt: time.Now().Add(-time.Hour),
 		}))
 	}

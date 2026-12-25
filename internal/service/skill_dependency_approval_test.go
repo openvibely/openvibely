@@ -27,7 +27,7 @@ func TestSkillInstallationLiveAnswerAllProviders(t *testing.T) {
 			for _, allow := range []bool{true, false} {
 				t.Run(fmt.Sprintf("%s/allow=%v/late=%v", provider, allow, late), func(t *testing.T) {
 					env := teststores.New(t)
-					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					ctx, cancel := context.WithTimeout(testOrgContext(t), 10*time.Second)
 					defer cancel()
 					var requestCount atomic.Int32
 					originalPromptCount := 0

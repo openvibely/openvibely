@@ -150,15 +150,18 @@ func ClearLLMConfigs(tb testing.TB, s persistence.LLMConfigStore) {
 	}
 }
 
-// ClearAgents deletes every agent definition, including archived ones, through the store.
+// ClearAgents deletes every unprotected agent definition, including archived ones, through the store.
 func ClearAgents(tb testing.TB, s persistence.AgentStore) {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(tb.Context(), models.DefaultOrgID)
 	agents, err := s.ListIncludingArchived(ctx)
 	if err != nil {
 		tb.Fatalf("list agents: %v", err)
 	}
 	for _, a := range agents {
+		if a.GeneratedStatus == models.AgentStatusProtected {
+			continue
+		}
 		if err := s.Delete(ctx, a.ID); err != nil {
 			tb.Fatalf("delete agent %s: %v", a.ID, err)
 		}

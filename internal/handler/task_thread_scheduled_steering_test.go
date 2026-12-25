@@ -63,7 +63,7 @@ func TestHandler_TaskThreadSteerRejectsTerminalTaskStates(t *testing.T) {
 
 func TestHandler_TaskThreadSteerRejectsMismatchedExpectedTurn(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Mismatched Scheduled Steering Project")
 	task := createTask(t, h, project.ID, "Mismatched Scheduled Steering Task", func(task *models.Task) {
@@ -206,7 +206,7 @@ func TestHandler_PromoteQueuedTaskThreadInputAfterScheduledCompletion(t *testing
 func TestTaskThreadScheduledSteeringFallsBackToNormalFollowupInChrome(t *testing.T) {
 	chrome := handlerTestChromePath(t)
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Scheduled Browser Steering Project")
 	task := createTask(t, h, project.ID, "Scheduled Browser Steering Task", func(task *models.Task) {

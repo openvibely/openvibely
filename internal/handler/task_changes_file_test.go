@@ -20,7 +20,7 @@ func TestHandler_GetTaskChangesFile_LoadsRequestedInlineFile(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectRepo := db.Projects
 	projects, err := projectRepo.List(ctx)
 	if err != nil || len(projects) == 0 {
@@ -98,7 +98,7 @@ diff --git a/b.txt b/b.txt
 	}
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/file?chunk=0&file_index=1&view=inline", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -126,7 +126,7 @@ diff --git a/b.txt b/b.txt
 	}{{"b.txt", http.StatusOK}, {"a.txt", http.StatusConflict}, {"removed.txt", http.StatusConflict}} {
 		req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/file?chunk=0&file_index=1&view=inline&file_path="+url.QueryEscape(identity.path), nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("taskId")
 		c.SetParamValues(task.ID)
 		if err := h.GetTaskChangesFile(c); err != nil {
@@ -151,7 +151,7 @@ diff --git a/b.txt b/b.txt
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/file?file_index=1&view=split&"+tc.query, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("taskId")
 		c.SetParamValues(task.ID)
 		if err := h.GetTaskChangesFile(c); err != nil {
@@ -176,7 +176,7 @@ diff --git a/b.txt b/b.txt
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/file?file_index=0&chunk=0&view="+tc.view+"&"+tc.anchor, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("taskId")
 		c.SetParamValues(task.ID)
 		if err := h.GetTaskChangesFile(c); err != nil {
@@ -231,7 +231,7 @@ func TestHandler_GetTaskChangesFile_RecoversLiveWorktreeLineage(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := t.TempDir()
 	runGit := func(dir string, args ...string) {
 		t.Helper()
@@ -285,7 +285,7 @@ func TestHandler_GetTaskChangesFile_RecoversLiveWorktreeLineage(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/file?chunk=0&file_index=0&view=inline", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 	if err := h.GetTaskChangesFile(c); err != nil {
@@ -309,7 +309,7 @@ func TestHandler_GetTaskChangesFile_RecoversLiveWorktreeLineage(t *testing.T) {
 
 	liveReq := httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/changes/live?diff_output="+url.QueryEscape(staleDiff), nil)
 	liveRec := httptest.NewRecorder()
-	liveContext := e.NewContext(liveReq, liveRec)
+	liveContext := e.NewContext(bootstrapRequest(liveReq), liveRec)
 	liveContext.SetParamNames("taskId")
 	liveContext.SetParamValues(task.ID)
 	if err := h.GetTaskChangesLive(liveContext); err != nil {
@@ -325,7 +325,7 @@ func TestHandler_GetTaskChangesFile_LoadsTargetedWorktreeUntrackedFile(t *testin
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := t.TempDir()
 	runGit := func(dir string, args ...string) {
 		t.Helper()
@@ -373,7 +373,7 @@ func TestHandler_GetTaskChangesFile_LoadsTargetedWorktreeUntrackedFile(t *testin
 	// file's body.
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/file?chunk=0&file_index=1&view=split", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 	if err := h.GetTaskChangesFile(c); err != nil {
@@ -392,7 +392,7 @@ func TestHandler_GetTaskChangesFile_FallsBackToPreservedDiffWhenNonActiveBranchA
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := t.TempDir()
 	runGit := func(dir string, args ...string) {
 		t.Helper()
@@ -451,13 +451,13 @@ func TestHandler_GetTaskChangesFile_FallsBackToPreservedDiffWhenNonActiveBranchA
 	if err := h.execRepo.UpdateDiffOutput(ctx, execution.ID, preservedDiff); err != nil {
 		t.Fatalf("store preserved execution diff: %v", err)
 	}
-	if diff, ok := service.GetWorktreeDiffFileWithUncommitted(context.Background(), repoDir, worktreeBranch, "main", worktreePath, 0); ok || strings.TrimSpace(diff) != "" {
+	if diff, ok := service.GetWorktreeDiffFileWithUncommitted(targetOwnerContext(t), repoDir, worktreeBranch, "main", worktreePath, 0); ok || strings.TrimSpace(diff) != "" {
 		t.Fatalf("expected already-merged live targeted diff to be empty before fallback, ok=%v diff:\n%s", ok, diff)
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/file?chunk=0&file_index=0&view=inline", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 	if err := h.GetTaskChangesFile(c); err != nil {
@@ -538,7 +538,7 @@ func TestHandler_GetTaskChangesFile_InvalidIndexReturnsBadRequest(t *testing.T) 
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectRepo := db.Projects
 	projects, err := projectRepo.List(ctx)
 	if err != nil || len(projects) == 0 {
@@ -552,7 +552,7 @@ func TestHandler_GetTaskChangesFile_InvalidIndexReturnsBadRequest(t *testing.T) 
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/file?file_index=oops&view=inline", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 

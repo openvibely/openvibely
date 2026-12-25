@@ -27,7 +27,7 @@ import (
 func TestPluginNavSkipsSignedOutServer(t *testing.T) {
 	env := setupPluginPages(t)
 	const sid = "0123456789abcdef"
-	require.NoError(t, env.h.storeSavedServers(t.Context(), []pages.SavedServer{{ID: sid, Name: "Signed out", URL: "http://localhost:3001", Enabled: true}}))
+	require.NoError(t, env.h.storeSavedServers(targetOwnerContext(t), []pages.SavedServer{{ID: sid, Name: "Signed out", URL: "http://localhost:3001", Enabled: true}}))
 	headers := map[string]string{"HX-Request": "true"}
 	nav := env.do(t, http.MethodGet, "/plugin-pages/nav?project_id="+models.AllProjectsID, "", headers)
 	require.Empty(t, nav.Header().Get("HX-Redirect"))
@@ -49,9 +49,9 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	mgr := pageplugins.NewManager(owner.remoteExecutor.Stores.PagePlugins, t.TempDir())
 	owner.SetPagePlugins(mgr)
 	t.Cleanup(mgr.StopAll)
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	p := &models.Project{Name: "Project 1"}
-	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(context.Background(), p))
+	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(targetOwnerContext(t), p))
 	source := t.TempDir()
 	entries, err := os.ReadDir("../pageplugins/testdata/sales")
 	require.NoError(t, err)
@@ -186,7 +186,7 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 		t.Fatal("owner did not start analysis")
 	}
 	require.Equal(t, p.ID, started.ProjectID)
-	localTask, err := h.taskRepo.GetByID(context.Background(), started.TaskID)
+	localTask, err := h.taskRepo.GetByID(targetOwnerContext(t), started.TaskID)
 	require.NoError(t, err)
 	require.Nil(t, localTask, "remote chat must not create a Local task")
 	rec = request("GET", "/api/plugin-pages/"+instance+"/chat/thread?project_id="+project, "")
@@ -208,17 +208,17 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 			require.Contains(t, ack.Body.String(), "queued-input-row")
 		}
 	}
-	require.NoError(t, owner.execRepo.Complete(context.Background(), started.ExecID, models.ExecCompleted, "Remote answer", "", 0, 0))
-	require.NoError(t, owner.taskRepo.UpdateStatus(context.Background(), started.TaskID, models.StatusCompleted))
+	require.NoError(t, owner.execRepo.Complete(targetOwnerContext(t), started.ExecID, models.ExecCompleted, "Remote answer", "", 0, 0))
+	require.NoError(t, owner.taskRepo.UpdateStatus(targetOwnerContext(t), started.TaskID, models.StatusCompleted))
 	for _, mode := range []string{"thread", "execution", "composer", "revision", "queue", "questions"} {
-		snap, err := h.readTaskSnapshot(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}), liveCommand{ProjectID: project, InstanceID: instance, TaskID: remoteid.Prefix(sid) + started.TaskID, ExecID: analyzed.Result.ExecID, Mode: mode})
+		snap, err := h.readTaskSnapshot(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), liveCommand{ProjectID: project, InstanceID: instance, TaskID: remoteid.Prefix(sid) + started.TaskID, ExecID: analyzed.Result.ExecID, Mode: mode})
 		require.NoError(t, err, mode)
 		if mode == "thread" {
 			require.Contains(t, snap.HTML, "Remote answer")
 		}
 	}
 	for _, mode := range []string{"index", "window", "preview"} {
-		rec = promptNavigationResponse(t, h, models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}), liveCommand{ProjectID: project, InstanceID: instance, Mode: mode, Anchor: func() string {
+		rec = promptNavigationResponse(t, h, models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), liveCommand{ProjectID: project, InstanceID: instance, Mode: mode, Anchor: func() string {
 			if mode == "index" {
 				return ""
 			}

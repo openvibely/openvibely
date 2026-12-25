@@ -24,7 +24,7 @@ import (
 func TestFollowupRevocationDeniesNextStartOnly(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetAuthMode(auth.AuthModeLocal)
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
@@ -84,7 +84,7 @@ func TestStandaloneFollowupHistoricalReviewerPolicy(t *testing.T) {
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
 	h.SetAuthMode(auth.AuthModeLocal)
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	task := createTask(t, h, "default", "Historical followup", func(task *models.Task) { task.Category = models.CategoryBacklog; task.Status = models.StatusCompleted })
 	reviewer := &models.GitHubAuthorizedActor{GitHubLogin: "reviewer"}
 	require.NoError(t, tc.stores.GitHubAuth.UpsertAuthorizedActor(owner, reviewer))
@@ -92,7 +92,7 @@ func TestStandaloneFollowupHistoricalReviewerPolicy(t *testing.T) {
 	require.NoError(t, tc.stores.TaskPullRequests.Upsert(owner, pr))
 	feedback := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "historical", AuthorLogin: "reviewer", Body: "revise", CreatedAt: time.Now()}
 	model := models.LLMConfig{Name: "Historical followup model", Provider: "test", Model: "test"}
-	require.NoError(t, tc.stores.LLMConfigs.Create(ctx, &model))
+	require.NoError(t, tc.stores.LLMConfigs.Create(owner, &model))
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: model.ID, Content: "revise"}
 	recorded, err := tc.stores.GitHubPRFeedback.RecordForwardedAndQueue(owner, feedback, input)
 	require.NoError(t, err)
@@ -129,7 +129,7 @@ func TestStandaloneFollowupValidatesLegacyExecutionScope(t *testing.T) {
 	task := createTask(t, h, "default", "Legacy followup scope")
 	other := createTask(t, h, "default", "Other legacy followup scope")
 	execution := &models.Execution{TaskID: other.ID, Status: models.ExecRunning}
-	require.NoError(t, tc.stores.Executions.Create(ctx, execution))
+	require.NoError(t, tc.stores.Executions.Create(testOrgContext(t), execution))
 	h.SetAuthMode(auth.AuthModeDisabled)
 	owner, err := h.followupUserContext(ctx, "")
 	require.NoError(t, err)
@@ -249,7 +249,7 @@ func TestAuthenticatedFollowupRestart(t *testing.T) {
 			for _, role := range []string{"editor", "viewer"} {
 				t.Run(fmt.Sprintf("%s/%s/%s", action, status, role), func(t *testing.T) {
 					tc := NewStoreTestContext(t)
-					h, ctx := tc.handler, t.Context()
+					h, ctx := tc.handler, targetOwnerContext(t)
 					h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 					h.SetRunIdentityStore(tc.stores.RunIdentities)
 					h.SetAuthMode(auth.AuthModeLocal)

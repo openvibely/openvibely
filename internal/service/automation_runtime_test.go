@@ -323,7 +323,7 @@ func TestAutomationManualRunQueuesEveryScheduleEntryAndRejectsTamperedBinding(t 
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			secondTask := models.Task{ProjectID: fixture.project.ID, Title: "Second manual entry", Category: models.CategoryScheduled, Priority: 3, Status: models.StatusPending, Prompt: "second persisted prompt"}
 			require.NoError(t, fixture.taskRepo.Create(ctx, &secondTask))
 			secondRunAt := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second)
@@ -753,7 +753,7 @@ func TestAutomationDeleteRejectsInFlightDispatchAndPreservesRestartRecovery(t *t
 
 func TestAutomationRuntimeSchedulerRoutesOwnedTriggerAtomically(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	require.NoError(t, fixture.taskRepo.UpdateCategory(context.Background(), fixture.task.ID, models.CategoryActive))
+	require.NoError(t, fixture.taskRepo.UpdateCategory(testOrgContext(t), fixture.task.ID, models.CategoryActive))
 	scheduler := NewSchedulerService(fixture.schedRepo, fixture.taskRepo, NewWorkerService(nil, 1, nil))
 	scheduler.SetAutomationRepo(fixture.repo)
 	scheduler.checkDueTasks(context.Background())
@@ -768,7 +768,7 @@ func TestAutomationRuntimeSchedulerRoutesOwnedTriggerAtomically(t *testing.T) {
 	storedTask, err := fixture.taskRepo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), fixture.task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.CategoryActive, storedTask.Category, "automation scheduling must preserve an existing runnable category")
-	claimedOrdinarily, err := fixture.taskRepo.ClaimTask(context.Background(), fixture.task.ID)
+	claimedOrdinarily, err := fixture.taskRepo.ClaimTask(testOrgContext(t), fixture.task.ID)
 	require.NoError(t, err)
 	require.False(t, claimedOrdinarily, "ordinary task claiming must not consume an Automation reservation")
 
@@ -3626,14 +3626,14 @@ func TestAutomationGitHubIssueCreationReusesCompletedClaimAfterGraphReplacement(
 	oldVersionID := fixture.definition.Version.ID
 	replacement := replaceAutomationGitHubIssueGraph(t, fixture)
 	var oldVersions int
-	oldVersion, err := fixture.repo.GetDefinitionVersion(t.Context(), fixture.project.ID, fixture.definition.Automation.ID, oldVersionID)
+	oldVersion, err := fixture.repo.GetDefinitionVersion(testOrgContext(t), fixture.project.ID, fixture.definition.Automation.ID, oldVersionID)
 	require.NoError(t, err)
 	if oldVersion != nil {
 		oldVersions++
 	}
 	require.Zero(t, oldVersions, "Save must delete the original graph before the retry")
 	replacementTaskID := automationResourceID(t, replacement, "bug_finder", "task")
-	replacementTask, err := fixture.taskRepo.GetByID(context.Background(), replacementTaskID)
+	replacementTask, err := fixture.taskRepo.GetByID(testOrgContext(t), replacementTaskID)
 	require.NoError(t, err)
 	require.NotNil(t, replacementTask)
 
@@ -3946,7 +3946,7 @@ func TestAutomationGitHubIssueCreationUsesLaunchAuthorizationAfterGraphReplaceme
 
 func TestMaintainedGitHubSDLCAppliesFinderCategoryLabels(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	tests := map[string][]string{
 		"vision_suggestions":  {"feature", "suggestion"},
 		"bug_finder":          {"bug"},
@@ -3983,7 +3983,7 @@ func TestMaintainedGitHubSDLCCategoryLabelsAreProvisionedAndVerified(t *testing.
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			projectRepo := fixture.stores.Projects
 			fixture.project.RepoURL = "https://github.com/example/runtime.git"
 			require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -4028,7 +4028,7 @@ func TestMaintainedGitHubSDLCCategoryLabelsAreProvisionedAndVerified(t *testing.
 			require.Equal(t, tt.wantCreateCalls, createCalls.Load())
 			var projectionRows int
 			{
-				value, err := fixture.stores.Fixtures.CountMatchingActivities(context.Background(), storefixture.ActivityMatch{ProjectID: fixture.project.ID, AutomationID: fixture.definition.Automation.ID, Type: "create_github_issue", Status: "completed"})
+				value, err := fixture.stores.Fixtures.CountMatchingActivities(testOrgContext(t), storefixture.ActivityMatch{ProjectID: fixture.project.ID, AutomationID: fixture.definition.Automation.ID, Type: "create_github_issue", Status: "completed"})
 				require.NoError(t, err)
 				projectionRows = value
 			}
@@ -5767,7 +5767,7 @@ func TestAutomationDispatchFixtureCountsOnlyAssociatedExecution(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			now := time.Now().UTC()
 			_, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, now, fixture.schedule.ComputeNextRun(now))
 			require.NoError(t, err)

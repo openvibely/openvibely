@@ -887,7 +887,7 @@ func TestGetPullRequestRetriesTransientGitHubFailures(t *testing.T) {
 		}
 	})}
 
-	pr, err := svc.GetPullRequest(t.Context(), &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, 4)
+	pr, err := svc.GetPullRequest(testOrgContext(t), &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, 4)
 	if err != nil {
 		t.Fatalf("GetPullRequest after transient failures: %v", err)
 	}
@@ -955,7 +955,7 @@ func TestCreatePullRequestDoesNotRetryWithoutReplayPermission(t *testing.T) {
 		}, nil
 	})}
 
-	_, err := svc.CreatePullRequest(t.Context(), &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubCreatePullRequestRequest{
+	_, err := svc.CreatePullRequest(testOrgContext(t), &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubCreatePullRequestRequest{
 		Title: "Retry safety", Head: "task/retry-safety", Base: "main", Body: "body",
 	})
 	if err == nil {
@@ -1221,7 +1221,7 @@ func TestListPullRequestFeedbackTraversesAllPagesAndSortsMergedSources(t *testin
 }
 
 func TestDevInboxAssignedIssueScanSkipsDetailFetchesForCompleteListEntries(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	var listRequests, detailRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1270,7 +1270,7 @@ func TestDevInboxAssignedIssueScanSkipsDetailFetchesForCompleteListEntries(t *te
 }
 
 func TestDevInboxAssignedIssueScanDoesNotHydrateListEntries(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	var listRequests, detailRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -4364,7 +4364,7 @@ func TestProjectRecoveryAndURLChangeSerialize(t *testing.T) {
 	for _, recoveryFirst := range []bool{true, false} {
 		t.Run(fmt.Sprintf("recoveryFirst=%t", recoveryFirst), func(t *testing.T) {
 			env := teststores.New(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(testOrgContext(t), 5*time.Second)
 			defer cancel()
 			settings := env.Stores.Settings
 			requireNoError(t, settings.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))

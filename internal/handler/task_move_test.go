@@ -150,6 +150,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	originalErrorHandler := e.HTTPErrorHandler
 	e.HTTPErrorHandler = func(err error, c echo.Context) { t.Logf("HTTP error: %v", err); originalErrorHandler(err, c) }
 	srv, _, owner := fakeRemoteOV(t, "secret")
+	wireStreamingIdentity(owner, owner.remoteExecutor.Stores)
 	owner.broadcaster = events.NewBroadcaster()
 	h.broadcaster = events.NewBroadcaster()
 	remoteEvents, err := owner.broadcaster.Subscribe()
@@ -819,9 +820,11 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 
 func testTaskMoveSend(t *testing.T, reject, auto, conversation bool) {
 	hub := &remote.Hub{}
-	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
+	localStores := teststores.New(t)
+	stores := remote.Wrap(localStores.Stores, &remote.Router{Hub: hub})
 	env := wireTestHandler(t, stores, testHandlerOptions{})
 	h, e := env.Handler, env.Echo
+	wireStreamingIdentity(h, stores)
 	h.SetRemote(hub, nil)
 	t.Cleanup(hub.Shutdown)
 	request := serversRequest
@@ -1016,7 +1019,6 @@ func testTaskMoveSend(t *testing.T, reject, auto, conversation bool) {
 	draft, err := os.ReadFile(files[0].FilePath)
 	require.NoError(t, err)
 	require.Equal(t, "remote draft", string(draft))
-	h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
 	// Another window still has the old remote URL, including its polling URLs.
 	for _, suffix := range []string{"", "/detail-status", "/thread", "/thread/pending-inputs"} {
 		for _, htmx := range []bool{false, true} {

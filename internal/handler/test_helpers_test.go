@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -227,7 +226,7 @@ func (b *LLMConfigBuilder) Build() *models.LLMConfig {
 	if b.config.Name == "" {
 		b.config.Name = "Test Agent"
 	}
-	if err := b.tc.llmConfigRepo.Create(context.Background(), b.config); err != nil {
+	if err := b.tc.llmConfigRepo.Create(persistence.WithMaintenanceOrg(b.tc.t.Context(), models.DefaultOrgID), b.config); err != nil {
 		b.tc.t.Fatalf("create llm config: %v", err)
 	}
 	return b.config

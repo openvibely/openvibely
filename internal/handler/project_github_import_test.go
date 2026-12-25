@@ -124,7 +124,7 @@ func TestUpdateProject_GitHubImportPreservesUnchangedCheckout(t *testing.T) {
 				RepoPath:    repoPath,
 				RepoURL:     "https://github.com/openvibely/openvibely",
 			}
-			if err := h.projectSvc.Create(context.Background(), project); err != nil {
+			if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 				t.Fatalf("create project: %v", err)
 			}
 			h.SetGitHubService(&fakeGitHubService{
@@ -147,7 +147,7 @@ func TestUpdateProject_GitHubImportPreservesUnchangedCheckout(t *testing.T) {
 			if rec.Code != http.StatusSeeOther {
 				t.Fatalf("expected status 303, got %d (%s)", rec.Code, rec.Body.String())
 			}
-			updated, err := h.projectSvc.GetByID(context.Background(), project.ID)
+			updated, err := h.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 			if err != nil {
 				t.Fatalf("fetch updated project: %v", err)
 			}
@@ -174,7 +174,7 @@ func TestUpdateProject_GitHubImportReclonesChangedRepository(t *testing.T) {
 		RepoPath: "/tmp/repos/existing",
 		RepoURL:  "https://github.com/openvibely/openvibely",
 	}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -204,7 +204,7 @@ func TestUpdateProject_GitHubImportReclonesChangedRepository(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("expected one re-clone, got %d", calls)
 	}
-	updated, err := h.projectSvc.GetByID(context.Background(), project.ID)
+	updated, err := h.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 	if err != nil {
 		t.Fatalf("fetch updated project: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestUpdateProject_GitHubImportReclone(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 
 	project := &models.Project{Name: "Reclone Project", Description: "desc", RepoPath: "/tmp/local/repo"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -250,7 +250,7 @@ func TestUpdateProject_GitHubImportReclone(t *testing.T) {
 		t.Fatalf("expected current path passed to reclone, got %s", gotCurrentPath)
 	}
 
-	updated, err := h.projectSvc.GetByID(context.Background(), project.ID)
+	updated, err := h.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 	if err != nil {
 		t.Fatalf("fetch updated project: %v", err)
 	}
@@ -343,7 +343,7 @@ func TestUpdateProject_GitHubImportRecloneFailureHTMXShowsToast(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 
 	project := &models.Project{Name: "Reclone Failure Project", RepoPath: "/tmp/local/repo"}
-	if err := h.projectSvc.Create(context.Background(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -383,7 +383,7 @@ func TestUpdateProject_GitHubImportRecloneFailureHTMXShowsToast(t *testing.T) {
 		t.Fatalf("expected PAT setup link text %q in HX-Trigger, got %q", githubPATSetupLinkText, hxTrigger)
 	}
 
-	unchanged, err := h.projectSvc.GetByID(context.Background(), project.ID)
+	unchanged, err := h.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 	if err != nil {
 		t.Fatalf("fetch unchanged project: %v", err)
 	}
@@ -425,7 +425,7 @@ func TestRecoverProjectRepo(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := h.projectSvc.Create(context.Background(), p); err != nil {
+			if err := h.projectSvc.Create(targetOwnerContext(t), p); err != nil {
 				t.Fatal(err)
 			}
 			called := false

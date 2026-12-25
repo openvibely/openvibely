@@ -68,7 +68,7 @@ func TestAnthropicOAuthCallbackPersistsProfileAndAdoptsVerifiedSameUser(t *testi
 			OAuthAccessToken:  "old-access-" + suffix,
 			OAuthRefreshToken: "old-refresh-" + suffix,
 		}
-		require.NoError(t, repo.Create(retrytest.Context(), cfg))
+		require.NoError(t, repo.Create(targetOwnerContext(t), cfg))
 		configs = append(configs, cfg)
 	}
 

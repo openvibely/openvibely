@@ -136,7 +136,7 @@ func (a *taskSteeringProviderAdapter) Call(req llmcontracts.AgentRequest) (llmco
 func TestLLMService_ExecuteTaskWithAgent_PublishesInitialThreadExecutionStarted(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	env := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	sub, err := broadcaster.Subscribe()
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
@@ -197,7 +197,7 @@ func TestLLMService_ExecuteTaskWithAgent_PublishesInitialThreadExecutionStarted(
 
 func TestLLMService_ExecuteTaskWithAgent_PublishesCompletedTerminalEvent(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -277,7 +277,7 @@ func TestLLMService_ExecuteTaskWithAgent_PublishesCompletedTerminalEvent(t *test
 
 func TestLLMService_ExecuteTaskWithAgent_PromotesQueuedTaskThreadInputAfterCompletion(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -339,7 +339,7 @@ func TestLLMService_ExecuteTaskWithAgent_PromotesQueuedTaskThreadInputAfterCompl
 
 func TestLLMService_ExecuteTaskWithAgent_PreservesFailedTranscriptForTaskThreadFollowup(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -416,7 +416,7 @@ func TestLLMService_ExecuteTaskWithAgent_PreservesFailedTranscriptForTaskThreadF
 
 func TestLLMService_ExecuteTaskWithAgent_FailsEmptySuccessfulResponse(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -464,7 +464,7 @@ func TestLLMService_ExecuteTaskWithAgent_FailsEmptySuccessfulResponse(t *testing
 
 func TestLLMService_ExecuteTaskWithAgent_IgnoresStatusMarkerMentionInProse(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -512,7 +512,7 @@ func TestLLMService_ExecuteTaskWithAgent_IgnoresStatusMarkerMentionInProse(t *te
 
 func TestLLMService_ExecuteTaskWithAgent_IgnoresIncompleteStatusControl(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -568,7 +568,7 @@ func TestLLMService_ExecuteTaskWithAgent_IgnoresExtraStatusReasonDelimiters(t *t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			llmConfigRepo := env.LLMConfigs
 			execRepo := env.Executions
 			taskRepo := env.Tasks
@@ -611,7 +611,7 @@ func TestLLMService_ExecuteTaskWithAgent_IgnoresExtraStatusReasonDelimiters(t *t
 
 func TestLLMService_ExecuteTaskWithAgent_PromotesQueuedTaskThreadInputAfterCompletionWithMultipleQueued(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -754,7 +754,7 @@ func TestLLMService_CallAgentDirect_ExplicitProjectBypassesRootDiscoveryOnSucces
 	counter := db.IO
 	projectRepo := db.Projects
 	usageRepo := db.Usage
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project := &models.Project{Name: "Explicit Usage Project", RepoPath: t.TempDir()}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -803,7 +803,7 @@ func TestLLMService_CallAgentDirect_RecordsUsageForProjectWorktree(t *testing.T)
 	projectRepo := env.Projects
 	usageRepo := env.Usage
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoPath := t.TempDir()
 	project := &models.Project{Name: "Usage Worktree Project", RepoPath: repoPath}
@@ -1157,7 +1157,7 @@ func TestLLMService_CallAgentDirectWithDefinition_GenericHookAgentGetsScopedTool
 }
 
 func TestLLMService_LifecycleAfterCompleteGenericAgentGetsScopedTools(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	llmRepo := env.LLMConfigs
 	if err := llmRepo.Create(ctx, &models.LLMConfig{Name: "test", Provider: models.ProviderOpenAI, Model: "gpt-test", IsDefault: true}); err != nil {
@@ -1303,7 +1303,7 @@ func TestLLMService_ExecuteTaskWithAgent_SkipsNonPendingTask(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
@@ -1334,7 +1334,7 @@ func TestLLMService_ExecuteTaskWithAgent_SkipsRunningTask(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
@@ -1489,7 +1489,7 @@ func TestLLMService_ExecuteTaskWithAgent_DoesNotReplayProviderCall(t *testing.T)
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	threadInputRepo := env.ThreadInputs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetThreadInputRepo(threadInputRepo)
@@ -1564,7 +1564,7 @@ func TestLLMService_ExecuteTaskWithAgent_DoesNotReplayProviderCall(t *testing.T)
 
 func TestSendToTaskDuringWorkerFailureCleanup(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	agent := ensureDefaultAgent(t, env.LLMConfigs)
 	task := &models.Task{ProjectID: "default", Title: "Closing turn", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "test"}
 	require.NoError(t, env.Tasks.Create(ctx, task))
@@ -1902,7 +1902,7 @@ func TestLLMService_ExecuteTaskWithAgent_CommitFailureWithCancelledContextMarksE
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	threadInputRepo := env.ThreadInputs
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	defer cancel()
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
@@ -1957,21 +1957,21 @@ func TestLLMService_ExecuteTaskWithAgent_CommitFailureWithCancelledContextMarksE
 	if exec == nil || exec.Status != models.ExecFailed {
 		t.Fatalf("expected returned execution failed, got %#v", exec)
 	}
-	storedExec, err := execRepo.GetByID(context.Background(), exec.ID)
+	storedExec, err := execRepo.GetByID(testOrgContext(t), exec.ID)
 	if err != nil {
 		t.Fatalf("get execution: %v", err)
 	}
 	if storedExec.Status != models.ExecFailed || storedExec.CompletedAt == nil {
 		t.Fatalf("expected stored execution failed and completed, got %#v", storedExec)
 	}
-	updatedTask, err := taskRepo.GetByID(context.Background(), task.ID)
+	updatedTask, err := taskRepo.GetByID(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("get task: %v", err)
 	}
 	if updatedTask.Status != models.StatusFailed {
 		t.Fatalf("expected task failed, got %#v", updatedTask)
 	}
-	updatedInput, err := threadInputRepo.GetByID(context.Background(), inputID)
+	updatedInput, err := threadInputRepo.GetByID(testOrgContext(t), inputID)
 	if err != nil {
 		t.Fatalf("get input: %v", err)
 	}
@@ -2059,7 +2059,7 @@ func TestLLMService_ExecuteTaskWithAgent_RecordsExecution(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
@@ -2095,7 +2095,7 @@ func TestLLMService_ExecuteTaskWithAgent_FinalizesAfterProviderSuccessWhenContex
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	defer cancel()
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
@@ -2122,14 +2122,14 @@ func TestLLMService_ExecuteTaskWithAgent_FinalizesAfterProviderSuccessWhenContex
 	if exec == nil || exec.Status != models.ExecCompleted {
 		t.Fatalf("expected returned execution completed, got %#v", exec)
 	}
-	storedExec, err := execRepo.GetByID(context.Background(), exec.ID)
+	storedExec, err := execRepo.GetByID(testOrgContext(t), exec.ID)
 	if err != nil {
 		t.Fatalf("get execution: %v", err)
 	}
 	if storedExec.Status != models.ExecCompleted || storedExec.CompletedAt == nil {
 		t.Fatalf("expected stored execution completed despite cancelled request context, got %#v", storedExec)
 	}
-	updatedTask, err := taskRepo.GetByID(context.Background(), task.ID)
+	updatedTask, err := taskRepo.GetByID(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("get task: %v", err)
 	}
@@ -2143,7 +2143,7 @@ func TestLLMService_ExecuteTaskWithAgent_FinalizesReportedFailureWhenContextCanc
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	defer cancel()
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
@@ -2170,14 +2170,14 @@ func TestLLMService_ExecuteTaskWithAgent_FinalizesReportedFailureWhenContextCanc
 	if exec == nil || exec.Status != models.ExecFailed {
 		t.Fatalf("expected returned execution failed, got %#v", exec)
 	}
-	storedExec, err := execRepo.GetByID(context.Background(), exec.ID)
+	storedExec, err := execRepo.GetByID(testOrgContext(t), exec.ID)
 	if err != nil {
 		t.Fatalf("get execution: %v", err)
 	}
 	if storedExec.Status != models.ExecFailed || storedExec.CompletedAt == nil || storedExec.ErrorMessage != "blocked" {
 		t.Fatalf("expected stored execution failed despite cancelled request context, got %#v", storedExec)
 	}
-	updatedTask, err := taskRepo.GetByID(context.Background(), task.ID)
+	updatedTask, err := taskRepo.GetByID(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("get task: %v", err)
 	}
@@ -2192,7 +2192,7 @@ func TestLLMService_ExecuteTaskWithAgent_AllowsExplicitNonSelectableAgentForNorm
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	agentRepo := env.Agents
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetAgentRepo(agentRepo)
@@ -2247,7 +2247,7 @@ func TestLLMService_ExecuteTaskWithAgent_IncludesSendMessageRuntimeTool(t *testi
 			execRepo := env.Executions
 			taskRepo := env.Tasks
 			projectRepo := env.Projects
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 
 			svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, env.Attachments)
 			svc.SetChannelMessageRouter(NewChannelMessageRouter(env.ChannelTargets, env.Settings))
@@ -2290,7 +2290,7 @@ func TestLLMService_ExecuteTaskWithAgent_MixtureSupportedAggregatorReceivesGrant
 	attachmentRepo := env.Attachments
 	projectRepo := env.Projects
 	agentRepo := env.Agents
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
 	svc.SetAgentRepo(agentRepo)
@@ -2400,7 +2400,7 @@ func TestLLMService_ExecuteTaskWithAgent_MixtureOllamaAggregatorSharesToolsAndLe
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	providerRequests := make(chan map[string]any, 1)
 	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2500,7 +2500,7 @@ func TestLLMService_ExecuteTaskWithAgent_RuntimeToolsSkipTaskCreationMarkers(t *
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
 	svc.SetTaskService(NewTaskService(taskRepo, attachmentRepo, nil))
@@ -2545,7 +2545,7 @@ func TestLLMService_ExecuteTaskWithAgent_RuntimeIncapableProviderLeavesTaskCreat
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
 	svc.SetTaskService(NewTaskService(taskRepo, attachmentRepo, nil))
@@ -2586,7 +2586,7 @@ func TestLLMService_ExecuteTaskWithAgent_CustomAgentSkillLibraryToolsUseRoutedSe
 	taskRepo := env.Tasks
 	agentRepo := env.Agents
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	root := t.TempDir()
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, env.Attachments)
@@ -2643,11 +2643,11 @@ func TestLLMService_ExecuteTaskWithAgent_CustomAgentSkillLibraryToolsUseRoutedSe
 	if rt == nil || !rt.HasDefinition("skill_view") || rt.HasDefinition("skill_manage") {
 		t.Fatal("custom task must get scoped reads only")
 	}
-	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"curate"}`))
+	out, handled, isErr, err := rt.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"curate"}`))
 	if !handled || isErr || err != nil || !strings.Contains(out, "custom selected skill body") {
 		t.Fatalf("assigned skill unavailable: %s %v", out, err)
 	}
-	_, handled, isErr, err = rt.Executor(context.Background(), "skill_manage", json.RawMessage(`{}`))
+	_, handled, isErr, err = rt.Executor(testOrgContext(t), "skill_manage", json.RawMessage(`{}`))
 	if !handled || !isErr || err != nil {
 		t.Fatalf("direct write not rejected: %v %v %v", handled, isErr, err)
 	}
@@ -2661,7 +2661,7 @@ func TestLLMService_ExecuteTaskWithAgent_AllowsScheduledSkillCuratorTask(t *test
 	taskRepo := env.Tasks
 	agentRepo := env.Agents
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project, err := projectRepo.GetByID(ctx, "default")
 	require.NoError(t, err)
@@ -2725,23 +2725,23 @@ func TestLLMService_ExecuteTaskWithAgent_AllowsScheduledSkillCuratorTask(t *test
 	if rt == nil || !rt.HasDefinition("skill_manage") || !rt.HasDefinition("agent_skill_manage") || !rt.HasDefinition("skills_list") || !rt.HasDefinition("agent_list") || !rt.HasDefinition("agent_view") || rt.HasDefinition("agent_manage") {
 		t.Fatalf("scheduled Skill Curator task should get tools from assigned agent declaration, got %#v", rt)
 	}
-	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"other_skill"}`))
+	out, handled, isErr, err := rt.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"other_skill"}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "other skill body") {
 		t.Fatalf("final runtime should view listed standalone skills handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = rt.Executor(context.Background(), "skills_list", json.RawMessage(`{}`))
+	out, handled, isErr, err = rt.Executor(testOrgContext(t), "skills_list", json.RawMessage(`{}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "standalone:maintain_skill_library") {
 		t.Fatalf("final runtime skills_list should return qualified view handles handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"maintain_skill_library"}`))
+	out, handled, isErr, err = rt.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"maintain_skill_library"}`))
 	if !handled || err != nil || !isErr || !strings.Contains(out, "ambiguous") {
 		t.Fatalf("final runtime should reject colliding bare maintainer skill handle handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"standalone:maintain_skill_library"}`))
+	out, handled, isErr, err = rt.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"standalone:maintain_skill_library"}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "standalone maintenance body") {
 		t.Fatalf("final runtime should view qualified standalone maintainer skill handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"agent:skill_curator/maintain_skill_library"}`))
+	out, handled, isErr, err = rt.Executor(testOrgContext(t), "skill_view", json.RawMessage(`{"handle":"agent:skill_curator/maintain_skill_library"}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "maintenance skill body") {
 		t.Fatalf("final runtime should view qualified selected maintainer skill handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
@@ -2757,15 +2757,15 @@ func TestLLMService_ExecuteTaskWithAgent_AllowsScheduledSkillCuratorTask(t *test
 	if err := agentRepo.Create(ctx, archivedAgent); err != nil {
 		t.Fatalf("create archived agent: %v", err)
 	}
-	out, handled, isErr, err = rt.Executor(context.Background(), "agent_list", json.RawMessage(`{}`))
+	out, handled, isErr, err = rt.Executor(testOrgContext(t), "agent_list", json.RawMessage(`{}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "reviewer") || strings.Contains(out, "skill_curator") || strings.Contains(out, "memory_curator") || strings.Contains(out, "disabled_agent") || strings.Contains(out, "archived_agent") {
 		t.Fatalf("final runtime agent_list should expose active non-system agents only handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = rt.Executor(context.Background(), "skill_manage", json.RawMessage(`{"action":"write_file","handle":"skill_curator/maintain_skill_library","scope":"global","support":{"kind":"references","path":"forbidden.md","content":"blocked"}}`))
+	out, handled, isErr, err = rt.Executor(testOrgContext(t), "skill_manage", json.RawMessage(`{"action":"write_file","handle":"skill_curator/maintain_skill_library","scope":"global","support":{"kind":"references","path":"forbidden.md","content":"blocked"}}`))
 	if !handled || err != nil || !isErr || !strings.Contains(out, "invalid standalone skill handle") {
 		t.Fatalf("final runtime skill_manage must not mutate system agent skills handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
-	out, handled, isErr, err = rt.Executor(context.Background(), "agent_skill_manage", json.RawMessage(`{"action":"create","agent":"reviewer","scope":"global","declaration":"---\nkind: openvibely.agent_skill\nversion: 1\nskill:\n  key: review_migrations\n---\n# Review migrations\n"}`))
+	out, handled, isErr, err = rt.Executor(testOrgContext(t), "agent_skill_manage", json.RawMessage(`{"action":"create","agent":"reviewer","scope":"global","declaration":"---\nkind: openvibely.agent_skill\nversion: 1\nskill:\n  key: review_migrations\n---\n# Review migrations\n"}`))
 	if !handled || err != nil || isErr {
 		t.Fatalf("final runtime agent_skill_manage should mutate non-system agent skills handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
@@ -2782,7 +2782,7 @@ func TestLLMService_ExecuteTaskWithAgent_AllowsScheduledSkillCuratorTask(t *test
 		{agent: "archived_agent", skill: "archived_skill", want: "archived"},
 	} {
 		params := fmt.Sprintf(`{"action":"write_file","agent":%q,"scope":"global","handle":%q,"support":{"kind":"references","path":"forbidden.md","content":"blocked"}}`, tc.agent, tc.skill)
-		out, handled, isErr, err = rt.Executor(context.Background(), "agent_skill_manage", json.RawMessage(params))
+		out, handled, isErr, err = rt.Executor(testOrgContext(t), "agent_skill_manage", json.RawMessage(params))
 		if !handled || err != nil || !isErr || !strings.Contains(out, "target agent is unavailable or outside the requested scope") {
 			t.Fatalf("final runtime agent_skill_manage must block %s agent skills handled=%v isErr=%v err=%v out=%q", tc.want, handled, isErr, err, out)
 		}
@@ -2794,7 +2794,7 @@ func TestLLMService_ExecuteTask_UsesAssignedAgent(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
@@ -2879,7 +2879,7 @@ func TestLLMService_ExecuteTask_MemoryConsolidationUsesNormalExecutionPath(t *te
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, scheduleRepo, attachmentRepo)
 	agentRepo := env.Agents
@@ -2961,7 +2961,7 @@ func TestLLMService_ExecuteTask_MemoryConsolidationUsesNormalExecutionPath(t *te
 
 func TestLLMService_ExecuteTaskKeepsTaskRunningWhileManagedFinalizationWaitsForLease(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -3086,7 +3086,7 @@ func TestLLMService_ExecuteTask_GitWorktreeIsolation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			llmConfigRepo := env.LLMConfigs
 			execRepo := env.Executions
 			taskRepo := env.Tasks
@@ -3148,7 +3148,7 @@ func TestLLMService_ExecuteTask_GitWorktreeIsolation(t *testing.T) {
 
 func TestLLMService_ExecuteTask_StartupConflictContinuesWithRecoveryContext(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -3231,7 +3231,7 @@ func TestLLMService_ExecuteTask_StartupConflictContinuesWithRecoveryContext(t *t
 
 func TestLLMService_ExecuteTask_DirectCheckoutCompletionIgnoresStaleWorktreeMetadata(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -3328,7 +3328,7 @@ func TestLLMService_ExecuteTask_MemoryConsolidationSkipsRuntimeWorktree(t *testi
 	settingsRepo := env.Settings
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoPath := createTestGitRepo(t)
 	project := &models.Project{Name: "Memory Repo", RepoPath: repoPath}
@@ -3402,7 +3402,7 @@ func TestLLMService_ExecuteTask_ScopedFilesAgentUsesRuntimeWorktreeByDefault(t *
 	settingsRepo := env.Settings
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoPath := createTestGitRepo(t)
 	project := &models.Project{Name: "Scoped Repo", RepoPath: repoPath}
@@ -3475,7 +3475,7 @@ func TestLLMService_ExecuteTask_UsesDefaultWhenNoAgentAssigned(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
@@ -3528,7 +3528,7 @@ func TestLLMService_ExecuteTaskWithAgent_LoadsAttachments(t *testing.T) {
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	scheduleRepo := env.Schedules
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, scheduleRepo, attachmentRepo)
 	svc.SetLLMCaller(testutil.NewMockLLMCaller())
@@ -3623,7 +3623,7 @@ func TestLLMService_ExecuteTaskWithAgent_NoOverrideForTextAttachments(t *testing
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	scheduleRepo := env.Schedules
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, scheduleRepo, attachmentRepo)
 
@@ -3677,7 +3677,7 @@ func TestLLMService_CallAgentDirectStreaming_NoOverrideWithoutImages(t *testing.
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	scheduleRepo := env.Schedules
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(testOrgContext(t), 5*time.Second)
 	defer cancel()
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, scheduleRepo, attachmentRepo)
@@ -3748,7 +3748,7 @@ func TestLLMService_ExecuteTaskWithAgent_MovesRepeatOnceToCompleted(t *testing.T
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -3805,7 +3805,7 @@ func TestLLMService_ExecuteTaskWithAgent_CommitsWorktreeEditsAndPersistsDiff(t *
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
 	settingsRepo := env.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	project := &models.Project{Name: "Provider Edit Project", RepoPath: repoDir}
@@ -3886,7 +3886,7 @@ func TestLLMService_ExecuteTaskWithAgent_CommitsWorktreeEditsAndPersistsDiff(t *
 func TestGoalGitCommitFailureBeforeAchievement(t *testing.T) {
 	for _, action := range []string{models.GitCreatePR, models.GitMerge} {
 		t.Run(action, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			env := teststores.New(t)
 			project := &models.Project{Name: "Pending goal", RepoPath: createTestGitRepo(t)}
 			require.NoError(t, env.Projects.Create(ctx, project))
@@ -3925,7 +3925,7 @@ func TestGoalGitCommitFailureBeforeAchievement(t *testing.T) {
 }
 
 func TestLLMService_ExecuteTaskWithAgent_AutoPREnabledDuringRun(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Mid-run Auto-PR", RepoPath: createTestGitRepo(t)}
 	require.NoError(t, env.Projects.Create(ctx, project))
@@ -3968,7 +3968,7 @@ func TestLLMService_ExecuteTaskWithAgent_AllowsCompletionWithoutCodeChanges(t *t
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
 	settingsRepo := env.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "The screenshot shows the OpenVibely chat page in an idle state."
@@ -4053,7 +4053,7 @@ func TestLLMService_ExecuteTaskWithAgent_WebhookOriginSkipsTaskCreationMarkers(t
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, scheduleRepo, attachmentRepo)
 
@@ -4095,7 +4095,7 @@ func TestLLMService_FailedTaskMovedToCompletedCategory(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -4155,7 +4155,7 @@ func TestLLMService_FailedTaskMovedToCompletedCategory(t *testing.T) {
 // AGENTS.md/CLAUDE.md files are also included when present.
 func TestLLMService_ExecuteTaskWithAgent_IncludesManagedAndOptionalRootInstructions(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	taskRepo := env.Tasks
@@ -4211,7 +4211,7 @@ func TestLLMService_ExecuteTaskWithAgent_PluginScopingWithAgentDef(t *testing.T)
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	agentRepo := env.Agents
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
@@ -4274,7 +4274,7 @@ func TestLLMService_ExecuteTaskWithAgent_NoAgentDef_NilPluginContext(t *testing.
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	agentRepo := env.Agents
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
@@ -4318,7 +4318,7 @@ func TestLLMService_ExecuteTaskWithAgent_WrongAgentDefNotUsed(t *testing.T) {
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	agentRepo := env.Agents
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
@@ -4424,7 +4424,7 @@ func TestLLMService_ExecuteTask_ScopedFilesPrepFailureCompletesExecution(t *test
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
 	agentRepo := env.Agents
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	svc.SetAgentRepo(agentRepo)
@@ -4717,7 +4717,7 @@ func (f *fakeGitHubIssueRuntimeProvider) GlobalAPIEndpoint(_ context.Context) st
 }
 
 func TestGitHubRuntimeCurrentEnterpriseRepositoryRequiresAPIEndpoint(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	project := &models.Project{
@@ -4740,7 +4740,7 @@ func TestGitHubRuntimeCurrentEnterpriseRepositoryRequiresAPIEndpoint(t *testing.
 }
 
 func TestGitHubRuntimeExplicitRepositoryUsesProjectEndpointByParsedHost(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	const enterpriseEndpoint = "https://github.example.com/api/v3"
@@ -5158,7 +5158,7 @@ func TestGitHubIssueRuntimeForwardPRFeedbackPromotesLinkedTasks(t *testing.T) {
 }
 
 func TestLLMServiceExecuteTaskWithAgentExposesBootstrapToolsToInitialRuns(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
@@ -5305,7 +5305,7 @@ func TestLLMServiceExecuteTaskWithAgentExposesBootstrapToolsToInitialRuns(t *tes
 }
 
 func TestTaskRuntimeEditTask(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Task edits"}
 	require.NoError(t, env.Projects.Create(ctx, project))

@@ -62,7 +62,7 @@ func TestSlackSwitchReusesGlobalBinding(t *testing.T) {
 	ctx := t.Context()
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	target := &models.Project{Name: "Destination"}
-	require.NoError(t, env.Projects.Create(ctx, target))
+	require.NoError(t, env.Projects.Create(testOrgContext(t), target))
 	worker := &WorkerService{}
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 	svc := &SlackService{workerSvc: worker, slackAuthRepo: env.SlackAuth, projectRepo: env.Projects, slackUserProjectRepo: env.SlackUserProjects, userProjects: map[string]string{"T123:U123": "default"}}

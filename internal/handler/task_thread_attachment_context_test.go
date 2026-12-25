@@ -119,7 +119,7 @@ func TestMessageAttachmentsRouteByConversationType(t *testing.T) {
 		t.Run(string(tc.category), func(t *testing.T) {
 			h, _, configs := setupTestHandler(t)
 			useTempUploadsDir(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, configs)
 			project := createProject(t, h, "Routing")
 			task := createTask(t, h, project.ID, "Conversation", func(tk *models.Task) { tk.Category = tc.category })
@@ -177,7 +177,7 @@ func TestCopyMessageAttachmentsToTaskFromTaskThread(t *testing.T) {
 
 func TestTaskThreadFollowupHookFilesIncludeSwarmParent(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Shared files")
 	parent := createTask(t, h, project.ID, "Parent", func(task *models.Task) {

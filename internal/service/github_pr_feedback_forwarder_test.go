@@ -81,7 +81,7 @@ func (p *synchronizedPRFeedbackProvider) ListPullRequestFeedback(ctx context.Con
 }
 
 func TestGitHubPRFeedbackForwarderResolvesPATIdentityThroughEnterpriseEndpoint(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
 	if err := settingsRepo.Set(ctx, GitHubSettingPAT, "enterprise-token"); err != nil {
@@ -156,7 +156,7 @@ func TestGitHubPRFeedbackForwarderResolvesPATIdentityThroughEnterpriseEndpoint(t
 }
 
 func TestGitHubPRFeedbackForwarderQueuesAuthorizedFeedbackOnce(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -224,7 +224,7 @@ func TestGitHubPRFeedbackForwarderQueuesAuthorizedFeedbackOnce(t *testing.T) {
 }
 
 func TestGitHubPRFeedbackForwarderDeduplicatesPreexistingMixedCaseRepository(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
@@ -273,7 +273,7 @@ func TestGitHubPRFeedbackForwarderDeduplicatesPreexistingMixedCaseRepository(t *
 }
 
 func TestGitHubPRFeedbackRepoAtomicallyDeduplicatesMixedCaseRepository(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t)
 	if err := db.GitHubAuth.UpsertAuthorizedActor(ctx, &models.GitHubAuthorizedActor{GitHubLogin: "alice", Permission: "triage", AddedBy: "test"}); err != nil {
 		t.Fatal(err)
@@ -330,7 +330,7 @@ func TestGitHubPRFeedbackRepoAtomicallyDeduplicatesMixedCaseRepository(t *testin
 }
 
 func TestGitHubPRFeedbackForwarderDoesNotFetchPersistedPRFromSelectedRepository(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -397,7 +397,7 @@ func TestParsePersistedGitHubPullRequestURLMatchesExplicitDefaultHTTPSPort(t *te
 }
 
 func TestGitHubPRFeedbackForwarderUsesEnterpriseHostAndAPIEndpoint(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -462,7 +462,7 @@ func TestGitHubPRFeedbackForwarderUsesEnterpriseHostAndAPIEndpoint(t *testing.T)
 }
 
 func TestGitHubPRFeedbackForwarderUsesPersistedRepositoryForEachPR(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
@@ -612,7 +612,7 @@ func TestGitHubPRFeedbackForwarderCachesAuthorizationDecisionsPerPass(t *testing
 			if got := len(result.Forwarded); got != tc.wantForwarded || result.SkippedUnauthorized != tc.wantSkippedUnauth {
 				t.Fatalf("forward result = %#v, want forwarded=%d skipped_unauthorized=%d", result, tc.wantForwarded, tc.wantSkippedUnauth)
 			}
-			pending, err := fixture.threadInputRepo.ListPendingForTask(context.Background(), fixture.task.ID)
+			pending, err := fixture.threadInputRepo.ListPendingForTask(testOrgContext(t), fixture.task.ID)
 			if err != nil {
 				t.Fatalf("list pending feedback: %v", err)
 			}
@@ -649,7 +649,7 @@ func TestGitHubPRFeedbackForwarderKeepsAuthorizationFilteringAndErrorsFailClosed
 
 		fixture.counter.Reset()
 		fixture.counter.SetEnabled(true)
-		result, err := fixture.forwarder.ForwardAuthorizedFeedback(context.Background(), fixture.project.ID, githubPRFeedbackTestRepo())
+		result, err := fixture.forwarder.ForwardAuthorizedFeedback(testOrgContext(t), fixture.project.ID, githubPRFeedbackTestRepo())
 		fixture.counter.SetEnabled(false)
 		if err != nil {
 			t.Fatalf("forward feedback: %v", err)
@@ -670,11 +670,11 @@ func TestGitHubPRFeedbackForwarderKeepsAuthorizationFilteringAndErrorsFailClosed
 			t.Fatalf("close authorization database: %v", err)
 		}
 
-		result, err := fixture.forwarder.ForwardAuthorizedFeedback(context.Background(), fixture.project.ID, githubPRFeedbackTestRepo())
+		result, err := fixture.forwarder.ForwardAuthorizedFeedback(testOrgContext(t), fixture.project.ID, githubPRFeedbackTestRepo())
 		if err == nil || result != nil {
 			t.Fatalf("forward result = %#v, error = %v; want authorization failure", result, err)
 		}
-		pending, listErr := fixture.threadInputRepo.ListPendingForTask(context.Background(), fixture.task.ID)
+		pending, listErr := fixture.threadInputRepo.ListPendingForTask(testOrgContext(t), fixture.task.ID)
 		if listErr != nil {
 			t.Fatalf("list pending feedback: %v", listErr)
 		}
@@ -706,7 +706,7 @@ func TestGitHubPRFeedbackForwarderConcurrentPassesKeepCachesIndependentAndQueueO
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			result, err := fixture.forwarder.ForwardAuthorizedFeedback(context.Background(), fixture.project.ID, githubPRFeedbackTestRepo())
+			result, err := fixture.forwarder.ForwardAuthorizedFeedback(testOrgContext(t), fixture.project.ID, githubPRFeedbackTestRepo())
 			outcomes <- outcome{result: result, err: err}
 		}()
 	}
@@ -740,7 +740,7 @@ func TestGitHubPRFeedbackForwarderConcurrentPassesKeepCachesIndependentAndQueueO
 	if forwarded != 1 || duplicates != 1 {
 		t.Fatalf("concurrent results forwarded=%d duplicates=%d, want one each", forwarded, duplicates)
 	}
-	pending, err := fixture.threadInputRepo.ListPendingForTask(context.Background(), fixture.task.ID)
+	pending, err := fixture.threadInputRepo.ListPendingForTask(testOrgContext(t), fixture.task.ID)
 	if err != nil {
 		t.Fatalf("list pending feedback: %v", err)
 	}
@@ -798,7 +798,7 @@ func BenchmarkGitHubPRFeedbackForwarderAuthorizationCache(b *testing.B) {
 
 func newGitHubPRFeedbackForwarderFixture(tb testing.TB, authorizedLogins []string, items []GitHubPullRequestFeedback) githubPRFeedbackForwarderFixture {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(tb)
 	env := teststores.New(tb, teststores.WithIOCounting())
 	counter := env.IO
 	projectRepo := env.Projects

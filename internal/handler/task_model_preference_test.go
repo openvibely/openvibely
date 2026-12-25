@@ -318,7 +318,7 @@ func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
 
 func TestTaskModelPreferenceNotificationsCoalesce(t *testing.T) {
 	var hub taskPreferenceHub
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	user := persistence.PreferenceUser(ctx)
 	updates, stop := hub.watch(ctx, "")
 	defer stop()
@@ -356,7 +356,7 @@ func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
 		require.NotContains(t, data["html"], a.APIKey)
 		require.Equal(t, "default", data["selected"])
 	}
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	values := conversationModelRequest{AgentID: a.ID, Effort: "high", Tier: "priority", RememberModel: true, RememberEffort: true, RememberTier: true}.taskPreferences("", a.ID, a.Model)
 	require.NoError(t, h.settingsRepo.SetMany(ctx, values))
 	h.taskPreferences.notify(persistence.PreferenceUser(ctx), "")
@@ -421,7 +421,7 @@ func TestTaskModelPreferenceLiveDraftInChrome(t *testing.T) {
 		m.Model = "gpt-6.2-sol"
 		m.Name = "Second"
 	})
-	require.NoError(t, h.settingsRepo.SetMany(t.Context(), conversationModelRequest{AgentID: a.ID, Effort: "high", Tier: "priority", RememberModel: true, RememberEffort: true, RememberTier: true}.taskPreferences("", a.ID, a.Model)))
+	require.NoError(t, h.settingsRepo.SetMany(targetOwnerContext(t), conversationModelRequest{AgentID: a.ID, Effort: "high", Tier: "priority", RememberModel: true, RememberEffort: true, RememberTier: true}.taskPreferences("", a.ID, a.Model)))
 	runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
  const picker=()=>document.getElementById('task-thread-form-agent-select');
  const p=picker();
@@ -508,7 +508,7 @@ func TestTaskModelPreferenceFailedSaveSendInChrome(t *testing.T) {
 func TestTaskModelPreferenceQueuedRecoveryKeepsLaterEdits(t *testing.T) {
 	h, e, r := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	first := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 	other := createAgent(t, r, func(m *models.LLMConfig) {
 		m.Provider = models.ProviderOpenAI
@@ -567,7 +567,7 @@ func TestTaskModelPreferenceSendWhenRecoveryFails(t *testing.T) {
 	})
 	assertCode(t, res, http.StatusOK)
 	require.Equal(t, "1", res.Header().Get("X-Task-Model-Save-Failed"))
-	inputs, err := h.threadInputRepo.ListPendingForTask(t.Context(), task.ID)
+	inputs, err := h.threadInputRepo.ListPendingForTask(targetOwnerContext(t), task.ID)
 	require.NoError(t, err)
 	require.Len(t, inputs, 1)
 }
@@ -874,7 +874,7 @@ func TestTaskModelPreferenceDelayedModelOnlyInChrome(t *testing.T) {
 			}
 			key := a.ID + ":" + a.Model
 			opt := taskOptionKey("", key)
-			require.NoError(t, h.settingsRepo.SetMany(t.Context(), map[string]string{opt + ".effort": "medium"}))
+			require.NoError(t, h.settingsRepo.SetMany(targetOwnerContext(t), map[string]string{opt + ".effort": "medium"}))
 			runTaskModelScenario(t, e, path+"?project_id=default", `
  const p=document.getElementById('task-thread-form-agent-select');
  await wait(()=>p?._ovModelState && !p.disabled);await p._ovModelState.ready;
@@ -912,7 +912,7 @@ func TestTaskModelPreferenceDelayedModelOnlyInChrome(t *testing.T) {
 				require.Equal(t, a.ID, stored.Config.ID)
 				require.Equal(t, "medium", stored.Effort)
 			}
-			prefs, err := h.settingsRepo.GetMany(t.Context(), []string{opt + ".effort", opt + ".tier"})
+			prefs, err := h.settingsRepo.GetMany(targetOwnerContext(t), []string{opt + ".effort", opt + ".tier"})
 			require.NoError(t, err)
 			require.Equal(t, "high", prefs[opt+".effort"])
 			require.Equal(t, "priority", prefs[opt+".tier"])
@@ -957,7 +957,7 @@ func TestTaskModelPreferenceAutoSendRecovery(t *testing.T) {
 			res := postForm(e, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Check Auto"}, "model_selection_managed": {"1"}, "agent_id": {tc.selection}, "reasoning_effort": {""}, "service_tier": {""}, "previous_agent_id": {tc.previous}})
 			assertCode(t, res, http.StatusOK)
 			require.Equal(t, tc.conflict, res.Header().Get("X-Task-Model-Save-Failed") == "1")
-			saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+			saved, err := h.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, saved.AgentID)
 		})
@@ -982,7 +982,7 @@ func TestTaskModelDefaultOnReopen(t *testing.T) {
 			})
 			p := createProject(t, h, "Project default")
 			p.DefaultAgentConfigID = &a.ID
-			require.NoError(t, h.projectRepo.Update(t.Context(), p))
+			require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), p))
 			form := url.Values{"message": {"Future work"}, "category": {"backlog"}, "agent_id": {"default"}, "reasoning_effort": {"high"}, "service_tier": {"priority"}}
 			if mode == "scheduled" {
 				form.Set("add_schedule", "on")
@@ -996,9 +996,9 @@ func TestTaskModelDefaultOnReopen(t *testing.T) {
 			require.Equal(t, http.StatusOK, response.Code)
 			id := response.Header().Get("X-Created-Task-ID")
 			require.NotEmpty(t, id)
-			task, err := h.taskRepo.GetByID(t.Context(), id)
+			task, err := h.taskRepo.GetByID(targetOwnerContext(t), id)
 			require.NoError(t, err)
-			saved, err := h.taskRepo.TaskModelSettings(t.Context(), id, "")
+			saved, err := h.taskRepo.TaskModelSettings(targetOwnerContext(t), id, "")
 			require.NoError(t, err)
 			require.Equal(t, &a.ID, task.AgentID)
 			require.Equal(t, models.TaskModelExplicit, task.ModelSelection)
@@ -1068,7 +1068,7 @@ func TestTaskModelDefaultRecoveryAndQueuedSend(t *testing.T) {
 		m.Name = "Replacement"
 		m.IsDefault = false
 	})
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	task := createTask(t, h, "default", "Recovery to Default", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Status = models.StatusRunning })
 	createExec(t, h, task.ID, a.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "active turn" })
 	send := func(previous string) {
@@ -1102,7 +1102,7 @@ func TestTaskModelProjectLabelInChrome(t *testing.T) {
 	})
 	project := createProject(t, h, "Another project")
 	project.DefaultAgentConfigID = &b.ID
-	require.NoError(t, h.projectRepo.Update(t.Context(), project))
+	require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), project))
 	runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
  const picker=()=>document.getElementById('task-thread-form-agent-select');
  const label=()=>picker().querySelector('.chat-custom-select-label').textContent.trim();
@@ -1130,7 +1130,7 @@ func TestTaskModelProjectLabelInChrome(t *testing.T) {
 func TestTaskModelUnsupportedFallback(t *testing.T) {
 	h, e, r := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	old := createAgent(t, r, func(m *models.LLMConfig) {
 		m.Name = "A retired model"
 		m.Model = "gpt-5.2-codex"
@@ -1367,12 +1367,12 @@ func TestInheritedTaskModelInChrome(t *testing.T) {
 					m.IsDefault = false
 				})
 				p.DefaultAgentConfigID = &a.ID
-				require.NoError(t, h.projectRepo.Update(t.Context(), p))
+				require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), p))
 			}
 			task := createTask(t, h, p.ID, "Use project default", func(tk *models.Task) { tk.Status = models.StatusCompleted })
-			require.NoError(t, h.taskRepo.UpdateAgentID(t.Context(), task.ID, models.TaskModelDefault))
+			require.NoError(t, h.taskRepo.UpdateAgentID(targetOwnerContext(t), task.ID, models.TaskModelDefault))
 			effort, tier := "high", "priority"
-			require.NoError(t, h.taskRepo.SetModelOverrides(t.Context(), task.ID, *a, &effort, &tier))
+			require.NoError(t, h.taskRepo.SetModelOverrides(targetOwnerContext(t), task.ID, *a, &effort, &tier))
 			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id="+p.ID, `
  const b=document.getElementById('task-thread-form-agent-select'), id='`+a.ID+`';
  await wait(()=>b?._ovModelState && !b.disabled && !b.closest('.htmx-settling'));
@@ -1402,14 +1402,14 @@ func TestInheritedTaskModelInChrome(t *testing.T) {
  const input=document.getElementById('task-message-input');input.value='Follow up';input.dispatchEvent(new Event('input',{bubbles:true}));
  let status;b.form.addEventListener('htmx:afterRequest',ev=>{if(ev.detail.elt===b.form)status=ev.detail.xhr.status});
  b.form.requestSubmit();await wait(()=>status!==undefined);assert(status===200,'send '+status);`)
-			saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+			saved, err := h.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 			require.NoError(t, err)
 			require.Nil(t, saved.AgentID)
 			require.Equal(t, models.TaskModelDefault, saved.ModelSelection)
 			controls, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, a.ID)
 			require.NoError(t, err)
 			require.Equal(t, "default", controls.ServiceTier)
-			runs, err := h.execRepo.ListByTaskChronological(t.Context(), task.ID)
+			runs, err := h.execRepo.ListByTaskChronological(targetOwnerContext(t), task.ID)
 			require.NoError(t, err)
 			require.NotEmpty(t, runs)
 			require.Equal(t, a.ID, runs[len(runs)-1].AgentConfigID)
@@ -1434,7 +1434,7 @@ func TestTaskModelControlsAfterFailedSelectionInChrome(t *testing.T) {
 				m.IsDefault = false
 			})
 			task := createTask(t, h, "default", "Inherited", func(tk *models.Task) { tk.Status = models.StatusCompleted })
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			require.NoError(t, h.taskRepo.UpdateAgentID(ctx, task.ID, models.TaskModelDefault))
 			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
  const p=document.getElementById('task-thread-form-agent-select'), edit='`+edit+`';
@@ -1501,7 +1501,7 @@ func TestInheritedTaskModelLiveDefaultInChrome(t *testing.T) {
 			})
 			p := createProject(t, h, "Inherited")
 			task := createTask(t, h, p.ID, "Inherited", func(tk *models.Task) { tk.Status = models.StatusCompleted })
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			require.NoError(t, h.taskRepo.UpdateAgentID(ctx, task.ID, "default"))
 			effort, tier := "high", "default"
 			require.NoError(t, h.taskRepo.SetModelOverrides(ctx, task.ID, *b, &effort, &tier))

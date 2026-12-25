@@ -125,7 +125,7 @@ func TestRequestUserInputRuntimeRejectsTaskThreadFollowupEvenWhenProviderCallsHi
 func TestRequestUserInputAnswerResumesProviderToolLoopAndAllowsAffirmativeCreateTask(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Interactive continuation")
 	cb := events.NewChatBroadcaster()
 	h.SetChatBroadcaster(cb)
@@ -262,7 +262,7 @@ func TestChatInputRequestsRendersPendingAndOmitsCompletedRequests(t *testing.T) 
 
 func TestChatInputRequestRecoveredAfterRestartRendersAndUnblocksChat(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, tc.llmConfigRepo)
 	project := tc.CreateProject().WithName("Recovered input request").Build()
 	task := createTask(t, tc.handler, project.ID, "Recovered chat task", func(task *models.Task) {
@@ -405,7 +405,7 @@ func TestChatPageServerRendersPendingInputRequestCard(t *testing.T) {
 
 func TestChatPageLoadsWhenInputRequestsFailToLoad(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, tc.llmConfigRepo)
 	project := tc.CreateProject().WithName("Broken input request").Build()
 	task := createTask(t, tc.handler, project.ID, "Broken input chat", func(task *models.Task) {

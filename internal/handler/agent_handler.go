@@ -641,7 +641,7 @@ func (h *Handler) installPluginOnOwner(ctx context.Context, projectID, pluginID,
 	if !alreadyInstalled {
 		if err := installPluginFn(ctx, pluginID, scope); err != nil {
 			applog.Infof("[handler] InstallPlugin error: %v", err)
-			h.createPluginRuntimeAlert(projectID, fmt.Sprintf("Plugin install failed: %s", pluginID), shortGenerationError(err))
+			h.createPluginRuntimeAlert(ctx, projectID, fmt.Sprintf("Plugin install failed: %s", pluginID), shortGenerationError(err))
 			return "", err, nil
 		}
 	}
@@ -657,7 +657,7 @@ func (h *Handler) installPluginOnOwner(ctx context.Context, projectID, pluginID,
 	if err := ensurePluginMCPRunningFn(startCtx, []string{pluginID}, workDir); err != nil {
 		warning = shortGenerationError(err)
 		applog.Infof("[handler] InstallPlugin MCP startup warning plugin=%q: %v", pluginID, err)
-		h.createPluginRuntimeAlert(projectID, fmt.Sprintf("Plugin MCP startup failed: %s", pluginID), warning)
+		h.createPluginRuntimeAlert(ctx, projectID, fmt.Sprintf("Plugin MCP startup failed: %s", pluginID), warning)
 	}
 
 	if agentID == "" {
@@ -665,7 +665,7 @@ func (h *Handler) installPluginOnOwner(ctx context.Context, projectID, pluginID,
 	}
 	if err := h.enablePluginForAgent(ctx, agentID, pluginID); err != nil {
 		applog.Infof("[handler] InstallPlugin enable warning plugin=%q agent=%q: %v", pluginID, agentID, err)
-		h.createPluginRuntimeAlert(projectID, fmt.Sprintf("Plugin enable failed: %s", pluginID), shortGenerationError(err))
+		h.createPluginRuntimeAlert(ctx, projectID, fmt.Sprintf("Plugin enable failed: %s", pluginID), shortGenerationError(err))
 		return warning, nil, fmt.Errorf("could not enable plugin for agent: %w", err)
 	}
 	return warning, nil, nil
@@ -1374,7 +1374,7 @@ func writePluginJSONError(c echo.Context, err error) error {
 	})
 }
 
-func (h *Handler) createPluginRuntimeAlert(projectID, title, message string) {
+func (h *Handler) createPluginRuntimeAlert(ctx context.Context, projectID, title, message string) {
 	if h.alertSvc == nil {
 		return
 	}
@@ -1388,7 +1388,7 @@ func (h *Handler) createPluginRuntimeAlert(projectID, title, message string) {
 		return
 	}
 
-	bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
 	alert := &models.Alert{
@@ -1543,7 +1543,7 @@ func (h *Handler) UninstallPlugin(c echo.Context) error {
 func (h *Handler) uninstallPluginOnOwner(ctx context.Context, projectID, pluginID string) error {
 	if err := uninstallPluginFn(ctx, pluginID); err != nil {
 		applog.Infof("[handler] UninstallPlugin error: %v", err)
-		h.createPluginRuntimeAlert(projectID, fmt.Sprintf("Plugin uninstall failed: %s", pluginID), shortGenerationError(err))
+		h.createPluginRuntimeAlert(ctx, projectID, fmt.Sprintf("Plugin uninstall failed: %s", pluginID), shortGenerationError(err))
 		return err
 	}
 
@@ -1557,7 +1557,7 @@ func (h *Handler) uninstallPluginOnOwner(ctx context.Context, projectID, pluginI
 	if err := reconcilePluginMCPRunningFn(reconcileCtx, workDir); err != nil {
 		warning := shortGenerationError(err)
 		applog.Infof("[handler] UninstallPlugin MCP reconcile warning plugin=%q: %v", pluginID, err)
-		h.createPluginRuntimeAlert(projectID, fmt.Sprintf("Plugin MCP reconcile warning: %s", pluginID), warning)
+		h.createPluginRuntimeAlert(ctx, projectID, fmt.Sprintf("Plugin MCP reconcile warning: %s", pluginID), warning)
 	}
 
 	return nil

@@ -244,7 +244,7 @@ func TestAutomationRegistrationExplicitIdentityAndIsolation(t *testing.T) {
 
 func TestRegisteredMaintainedAutomationCanBeReopenedAndSaved(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := automationTestProject(t, env.Projects, "Editable registered maintained Automation")
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -343,7 +343,7 @@ func TestRegisteredMaintainedAutomationCanBeReopenedAndSaved(t *testing.T) {
 
 func TestRegisteredSharedInboxTaskCanBeReopenedAndSaved(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := automationTestProject(t, env.Projects, "Editable shared inbox Automation")
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -552,7 +552,7 @@ func TestAutomationPortfolioListsEverySavedAutomationBeyondOneHundred(t *testing
 
 func TestGitHubSDLCRegistrationHydratesInitialSnapshotAcrossPause(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := automationTestProject(t, env.Projects, "Registered GitHub prompt parity")
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -605,7 +605,7 @@ func TestGitHubSDLCRegistrationHydratesInitialSnapshotAcrossPause(t *testing.T) 
 func seedRetainedAutomationSchedule(t *testing.T, env *teststores.Env, taskRepo persistence.TaskStore, scheduleRepo persistence.ScheduleStore,
 	projectID, automationID, versionID, label string) (models.Task, models.Schedule) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	task := models.Task{ProjectID: projectID, Title: "Retained schedule task " + label, Category: models.CategoryScheduled,
 		Priority: 2, Status: models.StatusPending, Prompt: "Preserve this domain Task."}
 	require.NoError(t, taskRepo.Create(ctx, &task))
@@ -620,7 +620,7 @@ func seedRetainedAutomationSchedule(t *testing.T, env *teststores.Env, taskRepo 
 
 func TestMaintainedAutomationRegistrationPreservesPointInTimeSnapshot(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := automationTestProject(t, env.Projects, "Point-in-time maintained template")
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -706,7 +706,7 @@ func TestMaintainedAutomationRegistrationPreservesCurrentGraphAndLifecycle(t *te
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			project := automationTestProject(t, env.Projects, "Maintained "+test.name)
 			taskRepo := env.Tasks
 			scheduleRepo := env.Schedules
@@ -789,7 +789,7 @@ func TestMaintainedAutomationRegistrationPreservesCurrentGraphAndLifecycle(t *te
 
 func TestMaintainedAutomationRegistrationEnablesBoundSchedule(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := automationTestProject(t, env.Projects, "Disabled maintained schedule")
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -827,7 +827,7 @@ func TestMaintainedAutomationRegistrationUsesGlobalPauseAndResume(t *testing.T) 
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			project := automationTestProject(t, env.Projects, "Paused maintained schedule "+test.name)
 			taskRepo := env.Tasks
 			scheduleRepo := env.Schedules
@@ -869,7 +869,7 @@ func TestAutomationRegistrationRejectsScheduleTaskMismatch(t *testing.T) {
 	scheduleRepo := env.Schedules
 	firstTask, schedule := automationTestTaskAndSchedule(t, taskRepo, scheduleRepo, project.ID, "Actual scheduled task")
 	secondTask := models.Task{ProjectID: project.ID, Title: "Incorrect visual task", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2, Prompt: "different task"}
-	require.NoError(t, taskRepo.Create(context.Background(), &secondTask))
+	require.NoError(t, taskRepo.Create(testOrgContext(t), &secondTask))
 
 	_, _, err := NewAutomationRegistrationService(env.Automations, NewAutomationAdapterRegistry()).Register(context.Background(), AutomationRegistrationRequest{
 		ProjectID: project.ID, AdapterKey: AutomationAdapterNativeSDLC, StableKey: "native-sdlc/mismatch",
@@ -1392,6 +1392,9 @@ func TestAutomationCompilerSaveBatchesAgentResolution(t *testing.T) {
 				t.Fatal("SaveValidatedCandidate returned no definition")
 			}
 
+			if checks := counter.Snapshot().AgentOwnershipChecks; checks != referenceCount {
+				t.Fatalf("agent ownership checks = %d, want %d", checks, referenceCount)
+			}
 			statements := counter.Snapshot().AgentReads
 			if statements != 1 {
 				t.Fatalf("save Agent statements = %#v, want exactly one compact query", statements)
@@ -1496,6 +1499,9 @@ func TestAutomationCompilerSavePreservesAgentReferenceSemanticsAndRollback(t *te
 	counter.SetEnabled(false)
 	if err != nil {
 		t.Fatalf("save valid reference candidate: %v", err)
+	}
+	if checks := counter.Snapshot().AgentOwnershipChecks; checks != 6 {
+		t.Fatalf("agent ownership checks = %d, want 6", checks)
 	}
 	if statements := counter.Snapshot().AgentReads; statements != 1 {
 		t.Fatalf("valid reference Agent statements = %#v, want one compact query", statements)

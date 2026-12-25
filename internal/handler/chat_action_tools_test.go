@@ -124,7 +124,7 @@ func TestSupportsChatActionTools(t *testing.T) {
 
 func TestHandlerSupportsChatActionToolsResolvesMixtureAggregator(t *testing.T) {
 	h, _, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	tests := []struct {
 		name       string
@@ -292,7 +292,7 @@ func TestCapabilitiesHideProhibitedMemoryReaderAndIndex(t *testing.T) {
 }
 
 func TestViewSwarmRuntimeToolResolvesCurrentTaskThreadParent(t *testing.T) {
-	h, _, _, _ := setupTestHandlerWithStores(t)
+	h, _, _, _ := setupStreamingHandlerWithStores(t)
 	project := createProject(t, h, "Current Swarm Project")
 	parent := createTask(t, h, project.ID, "Current parent", func(task *models.Task) {
 		task.SwarmRole = models.SwarmRoleParent
@@ -318,7 +318,7 @@ func TestViewSwarmRuntimeToolResolvesCurrentTaskThreadParent(t *testing.T) {
 		models.ChatModeOrchestrate,
 		chatcontrol.SurfaceWeb,
 	)
-	out, handled, isErr, err := rt.Executor(context.Background(), "view_swarm", json.RawMessage(`{"task_id":"current"}`))
+	out, handled, isErr, err := rt.Executor(targetOwnerContext(t), "view_swarm", json.RawMessage(`{"task_id":"current"}`))
 	require.True(t, handled)
 	require.False(t, isErr, out)
 	require.NoError(t, err)
@@ -349,7 +349,7 @@ func TestViewSwarmRuntimeToolResolvesCurrentTaskThreadParent(t *testing.T) {
 
 func TestListChannelsPlanModeReturnsPromptSafeStatus(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Channel Status Project")
 
 	webhookRepo := db.Webhooks
@@ -745,7 +745,7 @@ type testPulseTaskEntry struct {
 
 func TestViewPulseRuntimeToolReturnsUpcomingAgenda(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Pulse Runtime Project")
 	foreign := createProject(t, h, "Foreign Pulse Project")
 	agent := createAgent(t, h.llmConfigRepo, func(a *models.LLMConfig) { a.Name = "Pulse Agent" })
@@ -860,7 +860,7 @@ func TestViewPulseRuntimeToolEmptyProjectReturnsZeroAgenda(t *testing.T) {
 
 func TestViewPulseRuntimeToolQueuedOnlyAgenda(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Queued-only Pulse Project")
 	queued := &models.Task{ProjectID: project.ID, Title: "Queued work", Prompt: "wait for capacity", Category: models.CategoryActive, Status: models.StatusQueued, Priority: 2}
 	require.NoError(t, h.taskRepo.Create(ctx, queued))
@@ -890,7 +890,7 @@ func TestViewPulseRuntimeToolQueuedOnlyAgenda(t *testing.T) {
 
 func TestViewPulseRuntimeToolBlockedTasksAreCompactAndProjectScoped(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Blocked Pulse Project")
 	foreign := createProject(t, h, "Foreign Blocked Pulse Project")
 	parent := &models.Task{ProjectID: project.ID, Title: "Blocked parent", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "parent"}
@@ -939,10 +939,10 @@ func TestViewPulseRuntimeToolBlockedTasksAreCompactAndProjectScoped(t *testing.T
 // backing the follow-up, matching resolveTaskIDForTool's handling for the
 // goal and send_to_task runtime tools.
 func TestViewTaskThreadResolvesCurrentTaskID(t *testing.T) {
-	h, _, _, _ := setupTestHandlerWithStores(t)
+	h, _, _, _ := setupStreamingHandlerWithStores(t)
 	project := createProject(t, h, "View Task Thread Current")
 	task := &models.Task{ProjectID: project.ID, Title: "Audit target task", Category: models.CategoryActive, Status: models.StatusCompleted, Prompt: "do the work", Priority: 2}
-	if err := h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -950,14 +950,14 @@ func TestViewTaskThreadResolvesCurrentTaskID(t *testing.T) {
 	handlers := h.chatActionHandlers(params, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
 
 	t.Run("explicit current task_id", func(t *testing.T) {
-		out, err := handlers["view_task_thread"](context.Background(), []byte(`{"task_id":"current"}`))
+		out, err := handlers["view_task_thread"](targetOwnerContext(t), []byte(`{"task_id":"current"}`))
 		if err != nil {
 			t.Fatalf("view_task_thread with explicit current task_id failed: out=%q err=%v", out, err)
 		}
 	})
 
 	t.Run("omitted task_id and title", func(t *testing.T) {
-		out, err := handlers["view_task_thread"](context.Background(), []byte(`{}`))
+		out, err := handlers["view_task_thread"](targetOwnerContext(t), []byte(`{}`))
 		if err != nil {
 			t.Fatalf("view_task_thread with omitted task_id/title failed: out=%q err=%v", out, err)
 		}
@@ -965,7 +965,7 @@ func TestViewTaskThreadResolvesCurrentTaskID(t *testing.T) {
 
 	t.Run("current outside a task-thread follow-up is rejected", func(t *testing.T) {
 		nonFollowupHandlers := h.chatActionHandlers(streamingResponseParams{ProjectID: project.ID}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
-		out, err := nonFollowupHandlers["view_task_thread"](context.Background(), []byte(`{"task_id":"current"}`))
+		out, err := nonFollowupHandlers["view_task_thread"](targetOwnerContext(t), []byte(`{"task_id":"current"}`))
 		if err == nil || !strings.Contains(err.Error(), "only valid in a persisted task thread") {
 			t.Fatalf("expected current task_id outside a follow-up to be rejected, out=%q err=%v", out, err)
 		}
@@ -993,7 +993,7 @@ func decodeCancelTaskRuntimeToolResponse(t *testing.T, out string) cancelTaskRun
 
 func TestCancelTaskRuntimeToolCancelsRunningTaskByID(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	task := tc.CreateTask(project.ID).WithTitle("Runtime cancel by id").WithStatus(models.StatusRunning).WithCategory(models.CategoryActive).Build()
@@ -1035,7 +1035,7 @@ func TestCancelTaskRuntimeToolCancelsRunningTaskByID(t *testing.T) {
 
 func TestCancelTaskRuntimeToolCancelsQueuedTaskByExactTitleAndPendingInputs(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	task := tc.CreateTask(project.ID).WithTitle("Runtime cancel exact title").WithStatus(models.StatusQueued).WithCategory(models.CategoryActive).Build()
@@ -1066,7 +1066,7 @@ func TestCancelTaskRuntimeToolCancelsQueuedTaskByExactTitleAndPendingInputs(t *t
 
 func TestCancelTaskRuntimeToolResolvesCurrentTaskID(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).WithTitle("Current cancellable task").WithStatus(models.StatusPending).WithCategory(models.CategoryActive).Build()
 	handler := tc.handler.chatActionHandlers(streamingResponseParams{ProjectID: project.ID, TaskID: task.ID, IsTaskFollowup: true}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)["cancel_task"]
@@ -1088,7 +1088,7 @@ func TestCancelTaskRuntimeToolResolvesCurrentTaskID(t *testing.T) {
 
 func TestCancelTaskRuntimeToolRejectsForeignProjectTargets(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	foreignProject := tc.CreateProject().Build()
 	foreignTask := tc.CreateTask(foreignProject.ID).WithTitle("Foreign runtime cancel").WithStatus(models.StatusRunning).WithCategory(models.CategoryActive).Build()
@@ -1109,7 +1109,7 @@ func TestCancelTaskRuntimeToolRejectsForeignProjectTargets(t *testing.T) {
 func TestCancelTaskRuntimeToolDelegatesSwarmParentCancellation(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Runtime Swarm Cancel")
 	parent, err := h.swarmSvc.CreateSwarmTask(ctx, service.CreateSwarmTaskRequest{ProjectID: project.ID, Title: "Runtime swarm parent", Prompt: "Build it", Category: models.CategoryActive, Priority: 2, AgentID: &agent.ID, MaxWorkers: 1, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
@@ -1149,7 +1149,7 @@ func TestCancelTaskRuntimeToolReturnsNotCancellableWithoutMutation(t *testing.T)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := NewStoreTestContext(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			project := tc.CreateProject().Build()
 			task := tc.CreateTask(project.ID).WithTitle("Not cancellable " + tt.name).WithStatus(tt.status).WithCategory(tt.category).Build()
 			handler := tc.handler.chatActionHandlers(streamingResponseParams{ProjectID: project.ID}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)["cancel_task"]
@@ -1228,7 +1228,7 @@ func TestCreateTaskRuntimeToolNormalizesAndDecodesInput(t *testing.T) {
 				chatcontrol.SurfaceWeb,
 			)["create_task"]
 
-			out, err := handler(context.Background(), tt.input)
+			out, err := handler(targetOwnerContext(t), tt.input)
 			if tt.wantError != "" {
 				require.ErrorContains(t, err, tt.wantError)
 				if tt.name == "malformed" {
@@ -1239,7 +1239,7 @@ func TestCreateTaskRuntimeToolNormalizesAndDecodesInput(t *testing.T) {
 			require.NoError(t, err)
 			require.Contains(t, out, "Decoded task")
 			if tt.wantStoredTitle != "" {
-				tasks, listErr := h.taskRepo.ListByProject(context.Background(), project.ID, "")
+				tasks, listErr := h.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 				require.NoError(t, listErr)
 				require.Len(t, tasks, 1)
 				require.Equal(t, tt.wantStoredTitle, tasks[0].Title)
@@ -1252,7 +1252,7 @@ func TestCreateTaskRuntimeToolNormalizesAndDecodesInput(t *testing.T) {
 func TestCreateTaskRuntimeToolUsesCompactModelSelection(t *testing.T) {
 	h, _, llmConfigRepo, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	teststores.ClearLLMConfigs(t, stores.LLMConfigs)
 	project := createProject(t, h, "Runtime Compact Create Task")
 	largeProviderJSON := strings.Repeat("large-provider-json", 4096)
@@ -1284,13 +1284,14 @@ func TestCreateTaskRuntimeToolUsesCompactModelSelection(t *testing.T) {
 	require.NotNil(t, created)
 	require.NotNil(t, created.AgentID)
 	require.Equal(t, agent.ID, *created.AgentID)
+	require.Equal(t, 1, counter.Snapshot().ModelOwnershipChecks)
 	require.Equal(t, 1, counter.Snapshot().ModelReads)
 	require.Equal(t, 1, counter.Snapshot().ModelCreationSelectionReads)
 }
 
 func TestCreateTaskRuntimeToolDefersAutoStartUntilChatAttachmentsActivate(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	teststores.ClearLLMConfigs(t, db.LLMConfigs)
 	project := createProject(t, h, "Runtime Attachment Deferral")
 	agent := &models.LLMConfig{Name: "Attachment Auto Start", Provider: models.ProviderTest, Model: "claude-sonnet-attachments", IsDefault: true, AutoStartTasks: true}
@@ -1354,7 +1355,7 @@ func TestDeferActiveTasksWithAttachmentsUsesCompactAutoStartRows(t *testing.T) {
 
 func TestCreateTaskRuntimeToolDecodesTypedChainConfigDirectly(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Typed Create Task Project")
 	handler := h.chatActionHandlers(
 		streamingResponseParams{ExecID: "typed-create-exec", ProjectID: project.ID},
@@ -1395,7 +1396,7 @@ func TestScheduleTaskRuntimeToolExecutesTypedRequest(t *testing.T) {
 	for _, surface := range []chatcontrol.Surface{chatcontrol.SurfaceWeb, chatcontrol.SurfaceAPI} {
 		t.Run(string(surface), func(t *testing.T) {
 			h, _, _, _ := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			project := createProject(t, h, "Typed Schedule Project "+string(surface))
 			foreignProject := createProject(t, h, "Foreign Schedule Project "+string(surface))
 			task := createTask(t, h, project.ID, "Schedule directly")
@@ -1469,7 +1470,7 @@ func TestScheduleTaskRuntimeToolExecutesTypedRequest(t *testing.T) {
 
 func TestChatModifyScheduleOneTimeTimezone(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Timezone edits")
 	task := createTask(t, h, project.ID, "One-time task")
 	runAt := time.Now().UTC().Add(time.Hour).Truncate(time.Minute)
@@ -1507,7 +1508,7 @@ func TestExecuteChatScheduleRequestsWeeklyLabels(t *testing.T) {
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			h, _, _, _ := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			project := createProject(t, h, "Weekly label project")
 			task := createTask(t, h, project.ID, "Weekly label task")
 			out := h.executeChatScheduleRequests(ctx, project.ID, []service.ScheduleTaskRequest{{
@@ -1520,7 +1521,7 @@ func TestExecuteChatScheduleRequestsWeeklyLabels(t *testing.T) {
 
 func TestScheduleTaskRuntimeToolDefaultsScheduleFields(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Runtime Schedule Defaults Project")
 	task := createTask(t, h, project.ID, "Schedule defaults")
 	handlers := h.chatActionHandlers(
@@ -1561,7 +1562,7 @@ func TestScheduleTaskRuntimeToolDefaultsScheduleFields(t *testing.T) {
 
 func TestScheduleRuntimeToolValidationErrorsAndNoChange(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Runtime Schedule Validation Project")
 	task := createTask(t, h, project.ID, "Schedule validation target")
 	baseline := createSchedule(t, h, task.ID, time.Now().UTC().Add(time.Hour))
@@ -1663,7 +1664,7 @@ func TestExecuteChatScheduleRequestsReturnEmptyForEmptyBatches(t *testing.T) {
 }
 
 func TestScheduleRuntimeToolsResolveCurrentTaskInTaskThread(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	t.Run("schedule omitted task reference", func(t *testing.T) {
 		h, _, _, _ := setupTestHandlerWithStores(t)
@@ -1864,7 +1865,7 @@ func TestListTasksRuntimeTool_WebAndAPIExecutableAndPlanExposed(t *testing.T) {
 
 func TestViewUsageAnalyticsRuntimeTool_NoUsageDataReturnsZeroSummary(t *testing.T) {
 	h, _, llmConfigRepo, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Usage Empty Project")
 	calls := 0
 	h.usageAnalyticsSvc.SetAccountUsageFetcher(func(context.Context, models.LLMConfig) (*models.AccountUsageResult, error) {
@@ -1907,7 +1908,7 @@ func TestViewUsageAnalyticsRuntimeTool_NoUsageDataReturnsZeroSummary(t *testing.
 
 func TestViewUsageAnalyticsRuntimeTool_MultipleModelsProviderFilterAndCostAvailability(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Usage Breakdown Project")
 	otherProject := createProject(t, h, "Usage Other Project")
 	cost := 1.25
@@ -1962,7 +1963,7 @@ func TestViewUsageAnalyticsRuntimeTool_MultipleModelsProviderFilterAndCostAvaila
 
 func TestViewUsageAnalyticsRuntimeTool_SanitizesAccountLimitSummaries(t *testing.T) {
 	h, _, llmConfigRepo, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Usage Account Project")
 	calls := 0
 	h.usageAnalyticsSvc.SetAccountUsageFetcher(func(context.Context, models.LLMConfig) (*models.AccountUsageResult, error) {
@@ -2048,7 +2049,7 @@ func TestCreateSwarmTaskRuntimeTool_StartFlagDoesNotDeferActiveSwarm(t *testing.
 	if createHandler == nil {
 		t.Fatal("create_swarm_task handler missing")
 	}
-	out, err := createHandler(context.Background(), json.RawMessage(`{"title":"Plan export","prompt":"Plan export with workers","max_workers":3,"worker_isolation":"worktree","start_immediately":false}`))
+	out, err := createHandler(targetOwnerContext(t), json.RawMessage(`{"title":"Plan export","prompt":"Plan export with workers","max_workers":3,"worker_isolation":"worktree","start_immediately":false}`))
 	if err != nil {
 		t.Fatalf("create_swarm_task failed: %v", err)
 	}
@@ -2059,7 +2060,7 @@ func TestCreateSwarmTaskRuntimeTool_StartFlagDoesNotDeferActiveSwarm(t *testing.
 	if len(ids) != 1 {
 		t.Fatalf("expected one parent task id in output, got %q", out)
 	}
-	planner, err := h.taskRepo.FindSwarmChildByRole(context.Background(), ids[0], models.SwarmRolePlanner)
+	planner, err := h.taskRepo.FindSwarmChildByRole(targetOwnerContext(t), ids[0], models.SwarmRolePlanner)
 	if err != nil {
 		t.Fatalf("FindSwarmChildByRole: %v", err)
 	}
@@ -2080,7 +2081,7 @@ func TestCreateSwarmTaskRuntimeTool_BacklogCategoryDefersPlanner(t *testing.T) {
 		t.Fatal("create_swarm_task handler missing")
 	}
 
-	out, err := createHandler(context.Background(), json.RawMessage(`{"title":"Backlog plan","prompt":"Plan later","category":"backlog","max_workers":2}`))
+	out, err := createHandler(targetOwnerContext(t), json.RawMessage(`{"title":"Backlog plan","prompt":"Plan later","category":"backlog","max_workers":2}`))
 	if err != nil {
 		t.Fatalf("create_swarm_task failed: %v", err)
 	}
@@ -2091,14 +2092,14 @@ func TestCreateSwarmTaskRuntimeTool_BacklogCategoryDefersPlanner(t *testing.T) {
 	if len(ids) != 1 {
 		t.Fatalf("expected one parent task id in output, got %q", out)
 	}
-	parent, err := h.taskRepo.GetByID(context.Background(), ids[0])
+	parent, err := h.taskRepo.GetByID(targetOwnerContext(t), ids[0])
 	if err != nil || parent == nil {
 		t.Fatalf("parent not persisted: %v", err)
 	}
 	if parent.Category != models.CategoryBacklog {
 		t.Fatalf("parent category=%s, want backlog", parent.Category)
 	}
-	planner, err := h.taskRepo.FindSwarmChildByRole(context.Background(), ids[0], models.SwarmRolePlanner)
+	planner, err := h.taskRepo.FindSwarmChildByRole(targetOwnerContext(t), ids[0], models.SwarmRolePlanner)
 	if err != nil {
 		t.Fatalf("FindSwarmChildByRole: %v", err)
 	}
@@ -2109,7 +2110,7 @@ func TestCreateSwarmTaskRuntimeTool_BacklogCategoryDefersPlanner(t *testing.T) {
 
 func TestCreateSwarmTaskRuntimeTool_PersistsGoalTriageReviewAndAssignments(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Swarm Tool Metadata Project")
 	modelConfig := createAgent(t, llmConfigRepo, func(c *models.LLMConfig) {
 		c.Name = "Explicit Swarm Model"
@@ -2180,7 +2181,7 @@ func TestCreateSwarmTaskRuntimeTool_ChannelSurfaceUsesActiveProject(t *testing.T
 	}
 
 	payload := `{"title":"Email swarm","prompt":"Split this email work","project_id":"` + foreignProject.ID + `","start_immediately":false}`
-	out, err := createHandler(context.Background(), json.RawMessage(payload))
+	out, err := createHandler(targetOwnerContext(t), json.RawMessage(payload))
 	if err != nil {
 		t.Fatalf("create_swarm_task failed: %v", err)
 	}
@@ -2188,14 +2189,14 @@ func TestCreateSwarmTaskRuntimeTool_ChannelSurfaceUsesActiveProject(t *testing.T
 	if len(ids) != 1 {
 		t.Fatalf("expected one parent task id in output, got %q", out)
 	}
-	parent, err := h.taskRepo.GetByID(context.Background(), ids[0])
+	parent, err := h.taskRepo.GetByID(targetOwnerContext(t), ids[0])
 	if err != nil || parent == nil {
 		t.Fatalf("parent not persisted: %v", err)
 	}
 	if parent.ProjectID != authorizedProject.ID {
 		t.Fatalf("channel swarm should use active project %s, got %s", authorizedProject.ID, parent.ProjectID)
 	}
-	foreignTasks, err := h.taskRepo.ListByProject(context.Background(), foreignProject.ID, "")
+	foreignTasks, err := h.taskRepo.ListByProject(targetOwnerContext(t), foreignProject.ID, "")
 	if err != nil {
 		t.Fatalf("list foreign tasks: %v", err)
 	}
@@ -2212,7 +2213,7 @@ func TestCreateSwarmTaskRuntimeTool_CreatesParentAndPlanner(t *testing.T) {
 	if createHandler == nil {
 		t.Fatal("create_swarm_task handler missing")
 	}
-	out, err := createHandler(context.Background(), json.RawMessage(`{"title":"Build export","prompt":"Build export with workers","max_workers":3,"worker_isolation":"worktree","start_immediately":true}`))
+	out, err := createHandler(targetOwnerContext(t), json.RawMessage(`{"title":"Build export","prompt":"Build export with workers","max_workers":3,"worker_isolation":"worktree","start_immediately":true}`))
 	if err != nil {
 		t.Fatalf("create_swarm_task failed: %v", err)
 	}
@@ -2220,14 +2221,14 @@ func TestCreateSwarmTaskRuntimeTool_CreatesParentAndPlanner(t *testing.T) {
 	if len(ids) != 1 {
 		t.Fatalf("expected one parent task id in output, got %q", out)
 	}
-	parent, err := h.taskRepo.GetByID(context.Background(), ids[0])
+	parent, err := h.taskRepo.GetByID(targetOwnerContext(t), ids[0])
 	if err != nil || parent == nil {
 		t.Fatalf("parent not persisted: %v", err)
 	}
 	if parent.SwarmRole != models.SwarmRoleParent {
 		t.Fatalf("expected swarm parent role, got %q", parent.SwarmRole)
 	}
-	planner, err := h.taskRepo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, err := h.taskRepo.FindSwarmChildByRole(targetOwnerContext(t), parent.ID, models.SwarmRolePlanner)
 	if err != nil || planner == nil {
 		t.Fatalf("planner child not created: %v", err)
 	}
@@ -2235,7 +2236,7 @@ func TestCreateSwarmTaskRuntimeTool_CreatesParentAndPlanner(t *testing.T) {
 
 func TestCreateTaskRuntimeTool_OmittedCategoryAutoStartActivatesAfterAttachmentConversion(t *testing.T) {
 	h, _, llmConfigRepo, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Runtime Attachment Deferral Project")
 	modelConfig := createAgent(t, llmConfigRepo, func(c *models.LLMConfig) {
 		c.AutoStartTasks = true
@@ -2290,7 +2291,7 @@ func TestCreateTaskRuntimeTool_OmittedCategoryAutoStartActivatesAfterAttachmentC
 // current project's task store.
 func TestCreateTaskRuntimeTool_FailsLoudlyOnPersistenceFailure(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Create Task Failure Project")
 	input := json.RawMessage(`{"title":"Fix bug","prompt":"do it"}`)
 
@@ -2380,7 +2381,7 @@ func TestWebAPISwitchProjectUnavailable(t *testing.T) {
 
 func TestGitHubOpenPullRequestRuntimeToolCreatesAndPersistsPR(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "GitHub PR Runtime", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -2442,7 +2443,7 @@ func TestGitHubOpenPullRequestRuntimeToolCreatesAndPersistsPR(t *testing.T) {
 
 func TestGitHubReplacePullRequestBranchRuntimeToolUsesLeaseGuard(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "GitHub PR Replacement", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -2497,7 +2498,7 @@ func TestGitHubReplacePullRequestBranchRuntimeToolUsesLeaseGuard(t *testing.T) {
 
 func TestGitHubReplacePullRequestBranchRuntimeToolRejectsClosedLivePR(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "Closed GitHub PR Replacement", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -2549,7 +2550,7 @@ func TestGitHubReplacePullRequestBranchRuntimeToolRejectsClosedLivePR(t *testing
 
 func TestGitHubPRRuntimeToolsShareTargetRejections(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "GitHub PR target", RepoURL: "https://github.com/openvibely/openvibely"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
 		t.Fatalf("create current project: %v", err)
@@ -2625,7 +2626,7 @@ func TestGitHubPRRuntimeToolsShareTargetRejections(t *testing.T) {
 
 func TestInteractiveGitHubRuntimeExplicitRepositoryUsesProjectEndpointByParsedHost(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	const enterpriseEndpoint = "https://github.example.com/api/v3"
 	project := &models.Project{
 		Name:    "Enterprise Chat runtime",
@@ -2675,7 +2676,7 @@ func TestInteractiveGitHubRuntimeExplicitRepositoryUsesProjectEndpointByParsedHo
 
 func TestGitHubAuthAndInboxRuntimeToolsUseConfiguredRepository(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "GitHub Inbox", RepoURL: "https://github.com/openvibely/openvibely"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -2910,7 +2911,7 @@ func TestGitHubAuthAndInboxRuntimeToolsUseConfiguredRepository(t *testing.T) {
 
 func TestWebChatCreateProjectRuntimeCreatesGitHubBackedProject(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	current := createProject(t, h, "Current Runtime Project")
 	h.SetGitHubService(&fakeGitHubService{cloneFn: func(ctx context.Context, projectID, repoURL string) (string, string, error) {
 		return "/repos/" + projectID, "https://github.com/acme/runtime", nil
@@ -2969,7 +2970,7 @@ func TestWebChatCreateProjectRuntimePlanModeBlocked(t *testing.T) {
 
 func TestCreateAgentRuntimeTool_WebAPIRollsBackFailedMaterialization(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 	h.SetAgentSkillRoot(t.TempDir())
@@ -3005,7 +3006,7 @@ func TestCreateAgentRuntimeTool_WebAPIRollsBackFailedMaterialization(t *testing.
 
 func TestCreateAgentRuntimeTool_WebAPIRollsBackPostWriteMaterializationFailure(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 	h.SetAgentSkillRoot(t.TempDir())
@@ -3049,7 +3050,7 @@ func TestCreateAgentRuntimeTool_WebAPIRollsBackPostWriteMaterializationFailure(t
 
 func TestCreateAgentRuntimeTool_WebAPICreatesProjectScopedAgentAndMaterializes(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 	h.SetAgentSkillRoot(t.TempDir())
@@ -3170,7 +3171,7 @@ func TestListChannelsWithoutProjectReturnsEmptySafeSummary(t *testing.T) {
 
 func TestListChannelsDirectGitHubAppConfiguredNotConnected(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Direct GitHub App Status")
 	for key, value := range map[string]string{
 		service.GitHubSettingAuthMode:      service.GitHubAuthModeApp,

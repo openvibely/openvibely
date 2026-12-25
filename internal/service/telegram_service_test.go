@@ -29,7 +29,7 @@ import (
 
 func TestTelegramService_NotificationLifecycleRuntimeUsesPersistedChannelTask(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	project := &models.Project{Name: "Telegram Notification Lifecycle"}
@@ -207,7 +207,7 @@ func TestTelegramService_GetActiveProject(t *testing.T) {
 	projectRepo := env.Projects
 
 	// Create test projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	defaultProject := &models.Project{
 		Name:      "Default Project",
 		RepoPath:  "/tmp/default",
@@ -223,7 +223,7 @@ func TestTelegramService_GetActiveProject(t *testing.T) {
 	require.NoError(t, projectRepo.Create(ctx, otherProject))
 
 	// Create minimal telegram service (without bot connection)
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:  projectRepo,
 		userProjects: make(map[int64]string),
 	}
@@ -413,7 +413,7 @@ func TestTelegramServiceSenderChatUpdateIsTerminallyIgnored(t *testing.T) {
 func TestTelegramPollerContinuesAfterSenderChatUpdate(t *testing.T) {
 	svc, projectRepo, _ := newTestTelegramService(t)
 	project := &models.Project{Name: "Telegram sender-chat poller", IsDefault: true}
-	require.NoError(t, projectRepo.Create(context.Background(), project))
+	require.NoError(t, projectRepo.Create(testOrgContext(t), project))
 
 	client := &telegramStubClient{
 		blockUpdates:   make(chan struct{}),
@@ -454,7 +454,7 @@ func TestTelegramPollerContinuesAfterSenderChatUpdate(t *testing.T) {
 func TestTelegramChatHandoffDoesNotWaitForModelCompletion(t *testing.T) {
 	svc, projectRepo, _ := newTestTelegramService(t)
 	project := &models.Project{Name: "Telegram durable handoff", IsDefault: true}
-	require.NoError(t, projectRepo.Create(context.Background(), project))
+	require.NoError(t, projectRepo.Create(testOrgContext(t), project))
 	svc.userProjects[7] = project.ID
 	svc.sendMessageFunc = func(int64, string) {}
 	runnerStarted := make(chan struct{})
@@ -467,7 +467,7 @@ func TestTelegramChatHandoffDoesNotWaitForModelCompletion(t *testing.T) {
 	message := &tgbotapi.Message{From: &tgbotapi.User{ID: 7}, Chat: &tgbotapi.Chat{ID: 8}, Text: "persist me"}
 
 	result := make(chan bool, 1)
-	go func() { result <- svc.handleChatMessageUntilDurable(context.Background(), message) }()
+	go func() { result <- svc.handleChatMessageUntilDurable(testOrgContext(t), message) }()
 	select {
 	case success := <-result:
 		assert.True(t, success)
@@ -485,7 +485,7 @@ func TestTelegramChatHandoffReportsTaskPersistenceFailure(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Telegram task failure", IsDefault: true}
-	require.NoError(t, projectRepo.Create(context.Background(), project))
+	require.NoError(t, projectRepo.Create(testOrgContext(t), project))
 
 	svc := &TelegramService{
 		projectRepo:     projectRepo,
@@ -505,7 +505,7 @@ func TestTelegramChatHandoffReportsExecutionPersistenceFailure(t *testing.T) {
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Telegram execution failure", IsDefault: true}
-	require.NoError(t, projectRepo.Create(context.Background(), project))
+	require.NoError(t, projectRepo.Create(testOrgContext(t), project))
 	require.NoError(t, db.Fixtures.FailExecutionCreation(t.Context()))
 
 	svc := &TelegramService{
@@ -724,6 +724,7 @@ func newTestTelegramService(t *testing.T) (*TelegramService, persistence.Project
 	chatAttachmentRepo := env.ChatAttachments
 	llmConfigRepo := env.LLMConfigs
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, execRepo, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
@@ -731,7 +732,7 @@ func newTestTelegramService(t *testing.T) (*TelegramService, persistence.Project
 	settingsRepo := env.Settings
 	scheduleRepo := env.Schedules
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		taskSvc:            taskSvc,
 		projectRepo:        projectRepo,
 		llmConfigRepo:      llmConfigRepo,
@@ -776,6 +777,7 @@ func TestTelegramService_BuildChatContext(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	agentRepo := env.Agents
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	taskSvc.SetAgentRepo(agentRepo)
 
@@ -838,7 +840,7 @@ func TestChannelChatSelectAgent(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Should return a model (the default one from migration)
 	agent, err := selectChannelChatAgent(ctx, llmConfigRepo, "hello world", false)
@@ -848,7 +850,7 @@ func TestChannelChatSelectAgent(t *testing.T) {
 
 func TestTelegramService_RuntimeCreateTaskTool_SetsTelegramOrigin(t *testing.T) {
 	svc, projectRepo, taskRepo := newTestTelegramService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project := &models.Project{
 		Name:      "Tool Runtime Project",
@@ -908,7 +910,7 @@ func TestTelegramService_RuntimeCreateTaskTool_SetsTelegramOrigin(t *testing.T) 
 
 func TestTelegramService_RuntimeListAlertsTool_Handled(t *testing.T) {
 	svc, projectRepo, _ := newTestTelegramService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project := &models.Project{Name: "Telegram Alerts Runtime", RepoPath: "/tmp/test", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -928,7 +930,7 @@ func TestTelegramService_RuntimeListAlertsTool_Handled(t *testing.T) {
 
 func TestTelegramService_RuntimeExecutorHandlesAllDefinedTools(t *testing.T) {
 	svc, projectRepo, _ := newTestTelegramService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project := &models.Project{Name: "Telegram Full Runtime", RepoPath: "/tmp/test", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -959,7 +961,7 @@ func TestTelegramService_CompleteExecution_Success(t *testing.T) {
 	execRepo := env.Executions
 	llmConfigRepo := env.LLMConfigs
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{
 		Name:      "Test Project",
 		RepoPath:  "/tmp/test",
@@ -1012,7 +1014,7 @@ func TestTelegramService_CompleteExecution_Failure(t *testing.T) {
 	execRepo := env.Executions
 	llmConfigRepo := env.LLMConfigs
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{
 		Name:      "Test Project",
 		RepoPath:  "/tmp/test",
@@ -1065,7 +1067,7 @@ func TestTelegramService_ResolveWorkDir(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{
 		Name:      "Test Project",
 		RepoPath:  "/tmp/test/repo",
@@ -1085,7 +1087,7 @@ func TestTelegramService_HandleStart_SetsDefaultProject(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:  projectRepo,
 		userProjects: make(map[int64]string),
 	}
@@ -1104,7 +1106,7 @@ func TestTelegramService_HandleProject_ListProjects(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{
 		Name:      "Project A",
 		RepoPath:  "/tmp/a",
@@ -1118,7 +1120,7 @@ func TestTelegramService_HandleProject_ListProjects(t *testing.T) {
 	}
 	require.NoError(t, projectRepo.Create(ctx, project2))
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:  projectRepo,
 		userProjects: make(map[int64]string),
 	}
@@ -1139,7 +1141,7 @@ func TestTelegramService_HandleProject_SwitchToValidProject(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{
 		Name:      "Project A",
 		RepoPath:  "/tmp/a",
@@ -1153,7 +1155,7 @@ func TestTelegramService_HandleProject_SwitchToValidProject(t *testing.T) {
 	}
 	require.NoError(t, projectRepo.Create(ctx, project2))
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:  projectRepo,
 		userProjects: make(map[int64]string),
 	}
@@ -1172,7 +1174,7 @@ func TestTelegramService_HandleProject_SwitchToInvalidProject(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{
 		Name:      "Project A",
 		RepoPath:  "/tmp/a",
@@ -1180,7 +1182,7 @@ func TestTelegramService_HandleProject_SwitchToInvalidProject(t *testing.T) {
 	}
 	require.NoError(t, projectRepo.Create(ctx, project1))
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:  projectRepo,
 		userProjects: make(map[int64]string),
 	}
@@ -1201,7 +1203,7 @@ func TestTelegramService_HandleProject_CaseInsensitiveSwitch(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{
 		Name:      "MyProject",
 		RepoPath:  "/tmp/myproject",
@@ -1209,7 +1211,7 @@ func TestTelegramService_HandleProject_CaseInsensitiveSwitch(t *testing.T) {
 	}
 	require.NoError(t, projectRepo.Create(ctx, project))
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:  projectRepo,
 		userProjects: make(map[int64]string),
 	}
@@ -1227,13 +1229,13 @@ func TestTelegramService_HandleProject_SwitchByExactID(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{Name: "Project A", RepoPath: "/tmp/a", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project1))
 	project2 := &models.Project{Name: "Project B", RepoPath: "/tmp/b"}
 	require.NoError(t, projectRepo.Create(ctx, project2))
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:  projectRepo,
 		userProjects: map[int64]string{321: project1.ID},
 	}
@@ -1432,7 +1434,7 @@ func TestTelegramService_MoveOrCopyFile(t *testing.T) {
 
 func TestTelegramService_LinkAttachmentsToExecution(t *testing.T) {
 	svc, projectRepo, _ := newTestTelegramService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project := &models.Project{
 		Name:      "Test Project",
@@ -1498,7 +1500,7 @@ func TestTelegramService_LinkAttachments_UpdatesImagePaths(t *testing.T) {
 	// to the deleted temp directory, causing callAnthropicChat to silently skip
 	// the image (os.ReadFile fails on nonexistent path).
 	svc, projectRepo, _ := newTestTelegramService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project := &models.Project{
 		Name:      "Test Project",
@@ -1591,7 +1593,7 @@ func TestTelegramService_LinkAttachments_UpdatesImagePaths(t *testing.T) {
 
 func TestTelegramService_LinkAttachments_RollsBackPartialLinksOnFailure(t *testing.T) {
 	svc, projectRepo, _ := newTestTelegramService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project := &models.Project{
 		Name:      "Test Project",
@@ -1649,7 +1651,7 @@ func TestChannelChatSelectAgent_WithImages(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Should return a model even with hasImages=true (uses vision-aware selection)
 	agent, err := selectChannelChatAgent(ctx, llmConfigRepo, "analyze this image", true)
@@ -1659,7 +1661,7 @@ func TestChannelChatSelectAgent_WithImages(t *testing.T) {
 
 func TestTelegramService_ProcessSendToTask(t *testing.T) {
 	svc, projectRepo, taskRepo := newTestTelegramService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project := &models.Project{
 		Name:      "Test Project",
@@ -1728,7 +1730,7 @@ func TestTelegramService_ProcessSendToTask(t *testing.T) {
 
 func TestTelegramService_ProcessSendToTask_QueuesWhenTaskActive(t *testing.T) {
 	svc, projectRepo, taskRepo := newTestTelegramService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Test Project", RepoPath: "/tmp/test", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project))
 	agents, err := svc.llmConfigRepo.List(ctx)
@@ -1767,7 +1769,7 @@ func TestTelegramService_ProcessSendToTask_QueuesWhenTaskActive(t *testing.T) {
 
 func TestTelegramService_ProcessSendToTask_QueuesDuringStartingFirstTurnBeforeExecutionExists(t *testing.T) {
 	svc, projectRepo, taskRepo := newTestTelegramService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Starting First Turn Project", RepoPath: "/tmp/test", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project))
 	agents, err := svc.llmConfigRepo.List(ctx)
@@ -1801,7 +1803,7 @@ func TestTelegramService_ProcessSendToTask_QueuesDuringStartingFirstTurnBeforeEx
 
 func TestTelegramService_ResolveTaskReference_ByID(t *testing.T) {
 	_, projectRepo, taskRepo := newTestTelegramService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project := &models.Project{
 		Name:      "Test Project",
@@ -2020,13 +2022,13 @@ func TestTelegramService_CheckAuthorization(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	telegramAuthRepo := env.TelegramAuth
-	bgCtx := context.Background()
+	bgCtx := testOrgContext(t)
 
 	// Create a project
 	project := &models.Project{Name: "Auth Test"}
 	require.NoError(t, projectRepo.Create(bgCtx, project))
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:      projectRepo,
 		telegramAuthRepo: telegramAuthRepo,
 		userProjects:     make(map[int64]string),
@@ -2103,7 +2105,7 @@ func TestTelegramService_CheckAuthorization(t *testing.T) {
 		// This is the root cause of the bug: when TelegramService is created on-the-fly
 		// via the settings handler without calling SetTelegramAuthRepo, the auth repo
 		// is nil and checkAuthorization always returns true (allows everyone).
-		svcNoAuth := &TelegramService{
+		svcNoAuth := &TelegramService{workerSvc: channelTestWorker(env),
 			projectRepo:  projectRepo,
 			userProjects: make(map[int64]string),
 			// telegramAuthRepo is intentionally nil — simulating on-the-fly creation
@@ -2114,7 +2116,7 @@ func TestTelegramService_CheckAuthorization(t *testing.T) {
 			"nil auth repo causes full bypass — this was the bug")
 
 		// With the repo properly set, unauthorized user should be blocked
-		svcWithAuth := &TelegramService{
+		svcWithAuth := &TelegramService{workerSvc: channelTestWorker(env),
 			projectRepo:      projectRepo,
 			telegramAuthRepo: telegramAuthRepo,
 			userProjects:     make(map[int64]string),
@@ -2127,7 +2129,7 @@ func TestTelegramService_CheckAuthorization(t *testing.T) {
 func TestTelegramService_CheckAuthorizationRejectedActiveProjectUsesSingleLookup(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := db.Projects
 	telegramAuthRepo := db.TelegramAuth
 
@@ -2199,7 +2201,7 @@ func newTelegramProjectSwitchFailureFixture(t *testing.T) (*TelegramService, per
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	userProjectRepo := db.TelegramUserProjects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectA := &models.Project{Name: "Project A", RepoPath: "/tmp/a", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, projectA))
 	projectB := &models.Project{Name: "Project B", RepoPath: "/tmp/b"}
@@ -2207,7 +2209,7 @@ func newTelegramProjectSwitchFailureFixture(t *testing.T) (*TelegramService, per
 
 	const userID = int64(197)
 	require.NoError(t, userProjectRepo.SetUserProject(ctx, strconv.FormatInt(userID, 10), projectA.ID))
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(db),
 		projectRepo:             projectRepo,
 		telegramUserProjectRepo: userProjectRepo,
 		userProjects:            map[int64]string{userID: projectA.ID},
@@ -2221,14 +2223,14 @@ func TestTelegramService_HandleStart_PersistenceFailureLeavesActiveProjectUnchan
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	userProjectRepo := db.TelegramUserProjects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	previousProject := &models.Project{Name: "Previous Project", RepoPath: "/tmp/previous"}
 	require.NoError(t, projectRepo.Create(ctx, previousProject))
 
 	const userID = int64(198)
 	userKey := strconv.FormatInt(userID, 10)
 	require.NoError(t, userProjectRepo.SetUserProject(ctx, userKey, previousProject.ID))
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(db),
 		projectRepo:             projectRepo,
 		telegramUserProjectRepo: userProjectRepo,
 		userProjects:            map[int64]string{userID: previousProject.ID},
@@ -2254,7 +2256,7 @@ func TestTelegramService_HandleProject_PersistenceFailureLeavesActiveProjectUnch
 	require.Contains(t, response, "Error switching project")
 	require.NotContains(t, response, "Switched to project")
 	require.Equal(t, projectA.ID, svc.getActiveProject(userID))
-	savedProjectID, err := userProjectRepo.GetUserProject(context.Background(), strconv.FormatInt(userID, 10))
+	savedProjectID, err := userProjectRepo.GetUserProject(testOrgContext(t), strconv.FormatInt(userID, 10))
 	require.NoError(t, err)
 	require.Equal(t, projectA.ID, savedProjectID)
 }
@@ -2268,14 +2270,14 @@ func TestTelegramService_NaturalLanguageProjectSwitch_PersistenceFailureLeavesAc
 	require.Contains(t, response, "Error switching project")
 	require.NotContains(t, response, "Switched to project")
 	require.Equal(t, projectA.ID, svc.getActiveProject(userID))
-	savedProjectID, err := userProjectRepo.GetUserProject(context.Background(), strconv.FormatInt(userID, 10))
+	savedProjectID, err := userProjectRepo.GetUserProject(testOrgContext(t), strconv.FormatInt(userID, 10))
 	require.NoError(t, err)
 	require.Equal(t, projectA.ID, savedProjectID)
 }
 
 func TestTelegramService_RuntimeProjectSwitch_PersistenceFailureLeavesActiveProjectUnchanged(t *testing.T) {
 	svc, userProjectRepo, projectA, projectB, userID := newTelegramProjectSwitchFailureFixture(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	runtime := svc.buildTelegramActionToolRuntime(projectA.ID, userID, userID, nil)
 	require.NotNil(t, runtime)
 
@@ -2297,7 +2299,7 @@ func TestTelegramService_HandleProject_PersistsSelection(t *testing.T) {
 	projectRepo := env.Projects
 	userProjectRepo := env.TelegramUserProjects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{
 		Name:      "Project A",
 		RepoPath:  "/tmp/a",
@@ -2311,7 +2313,7 @@ func TestTelegramService_HandleProject_PersistsSelection(t *testing.T) {
 	}
 	require.NoError(t, projectRepo.Create(ctx, project2))
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:             projectRepo,
 		telegramUserProjectRepo: userProjectRepo,
 		userProjects:            make(map[int64]string),
@@ -2335,7 +2337,7 @@ func TestTelegramService_GetActiveProject_LoadsFromDB(t *testing.T) {
 	projectRepo := env.Projects
 	userProjectRepo := env.TelegramUserProjects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	defaultProject := &models.Project{
 		Name:      "Default Project",
 		RepoPath:  "/tmp/default",
@@ -2373,7 +2375,7 @@ func TestTelegramService_GetActiveProject_FallsBackToDefault(t *testing.T) {
 	userProjectRepo := env.TelegramUserProjects
 
 	// No saved preference — new user
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:             projectRepo,
 		telegramUserProjectRepo: userProjectRepo,
 		userProjects:            make(map[int64]string),
@@ -2390,7 +2392,7 @@ func TestTelegramService_HandleStart_PersistsDefaultProject(t *testing.T) {
 	projectRepo := env.Projects
 	userProjectRepo := env.TelegramUserProjects
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:             projectRepo,
 		telegramUserProjectRepo: userProjectRepo,
 		userProjects:            make(map[int64]string),
@@ -2403,7 +2405,7 @@ func TestTelegramService_HandleStart_PersistsDefaultProject(t *testing.T) {
 	assert.NotEmpty(t, svc.userProjects[userID])
 
 	// Verify it was persisted
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	savedProjectID, err := userProjectRepo.GetUserProject(ctx, "42")
 	require.NoError(t, err)
 	assert.Equal(t, svc.userProjects[userID], savedProjectID)
@@ -2414,7 +2416,7 @@ func TestTelegramService_ProjectPersistence_AcrossRestarts(t *testing.T) {
 	projectRepo := env.Projects
 	userProjectRepo := env.TelegramUserProjects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{
 		Name:      "Default",
 		RepoPath:  "/tmp/default",
@@ -2431,7 +2433,7 @@ func TestTelegramService_ProjectPersistence_AcrossRestarts(t *testing.T) {
 	userID := int64(555)
 
 	// Simulate first session: user switches to project2
-	svc1 := &TelegramService{
+	svc1 := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:             projectRepo,
 		telegramUserProjectRepo: userProjectRepo,
 		userProjects:            make(map[int64]string),
@@ -2441,7 +2443,7 @@ func TestTelegramService_ProjectPersistence_AcrossRestarts(t *testing.T) {
 	assert.Contains(t, response, "Switched to project: *Custom*")
 
 	// Simulate restart: new service instance with empty in-memory cache
-	svc2 := &TelegramService{
+	svc2 := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:             projectRepo,
 		telegramUserProjectRepo: userProjectRepo,
 		userProjects:            make(map[int64]string),
@@ -2720,7 +2722,7 @@ func TestTelegramService_TaskOriginInDB(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project := &models.Project{Name: "DB Test", RepoPath: "/tmp/test", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -2827,13 +2829,13 @@ func TestTelegramService_HandleNaturalLanguageProjectCommand_List(t *testing.T) 
 	env := teststores.New(t)
 	projectRepo := env.Projects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{Name: "Project Alpha", RepoPath: "/tmp/alpha", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project1))
 	project2 := &models.Project{Name: "Project Beta", RepoPath: "/tmp/beta"}
 	require.NoError(t, projectRepo.Create(ctx, project2))
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:  projectRepo,
 		userProjects: make(map[int64]string),
 	}
@@ -2850,13 +2852,13 @@ func TestTelegramService_HandleNaturalLanguageProjectCommand_Switch(t *testing.T
 	env := teststores.New(t)
 	projectRepo := env.Projects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{Name: "Project Alpha", RepoPath: "/tmp/alpha", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project1))
 	project2 := &models.Project{Name: "Project Beta", RepoPath: "/tmp/beta"}
 	require.NoError(t, projectRepo.Create(ctx, project2))
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:  projectRepo,
 		userProjects: make(map[int64]string),
 	}
@@ -2881,7 +2883,7 @@ func TestTelegramService_HandleNaturalLanguageProjectCommand_NotHandled(t *testi
 func TestBuildChannelProjectActionHandlersListProjects(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project1 := &models.Project{Name: "Alpha", RepoPath: "/tmp/alpha", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project1))
@@ -2901,7 +2903,7 @@ func TestBuildChannelProjectActionHandlersListProjects(t *testing.T) {
 func TestBuildChannelProjectActionHandlersSwitchProjectCallback(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{Name: "Alpha", RepoPath: "/tmp/alpha", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project1))
 	project2 := &models.Project{Name: "Beta", RepoPath: "/tmp/beta"}
@@ -2931,7 +2933,7 @@ func TestBuildChannelProjectActionHandlersSwitchProjectCallback(t *testing.T) {
 func TestBuildChannelProjectActionHandlersSwitchProjectInvalidProject(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{Name: "Alpha", RepoPath: "/tmp/alpha", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project1))
 
@@ -2946,13 +2948,13 @@ func TestTelegramService_SwitchProjectThenFollowupUsesNewProject(t *testing.T) {
 	projectRepo := env.Projects
 	userProjectRepo := env.TelegramUserProjects
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project1 := &models.Project{Name: "Project One", RepoPath: "/tmp/one", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project1))
 	project2 := &models.Project{Name: "Project Two", RepoPath: "/tmp/two"}
 	require.NoError(t, projectRepo.Create(ctx, project2))
 
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:             projectRepo,
 		telegramUserProjectRepo: userProjectRepo,
 		userProjects:            make(map[int64]string),
@@ -2973,7 +2975,7 @@ func TestTelegramService_SwitchProjectThenFollowupUsesNewProject(t *testing.T) {
 	assert.Equal(t, project2.ID, svc.getActiveProject(userID))
 
 	// Verify persistence across restart
-	svc2 := &TelegramService{
+	svc2 := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:             projectRepo,
 		telegramUserProjectRepo: userProjectRepo,
 		userProjects:            make(map[int64]string),
@@ -2983,7 +2985,7 @@ func TestTelegramService_SwitchProjectThenFollowupUsesNewProject(t *testing.T) {
 
 func TestTelegramService_ProcessIncomingMessage_QueuesWhenChatActive(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -3003,7 +3005,7 @@ func TestTelegramService_ProcessIncomingMessage_QueuesWhenChatActive(t *testing.
 	require.NoError(t, execRepo.Create(ctx, activeExec))
 
 	var sent []string
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:     projectRepo,
 		llmConfigRepo:   llmConfigRepo,
 		taskRepo:        taskRepo,
@@ -3066,7 +3068,7 @@ func runTelegramQueueChatIngressForTest(ctx context.Context, svc *TelegramServic
 
 func TestTelegramService_ProcessIncomingMessage_QueuesTelegramAttachmentWhenChatActive(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	oldUploadsDir := telegramUploadsDir
 	telegramUploadsDir = t.TempDir()
 	t.Cleanup(func() { telegramUploadsDir = oldUploadsDir })
@@ -3125,7 +3127,7 @@ func TestTelegramService_ProcessIncomingMessage_QueuesTelegramAttachmentWhenChat
 
 func TestTelegramService_QueueChatInputCleansPendingAttachmentsWhenQueueInsertFails(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	oldUploadsDir := telegramUploadsDir
 	telegramUploadsDir = t.TempDir()
 	t.Cleanup(func() { telegramUploadsDir = oldUploadsDir })
@@ -3199,7 +3201,7 @@ func TestTelegramService_HandleChatMessageCleansDownloadedAttachmentOnPostDownlo
 		{
 			name: "execution creation fails",
 			configure: func(t *testing.T, db *teststores.Env, projectID string, svc *TelegramService) {
-				require.NoError(t, db.Fixtures.FailExecutionCreation(t.Context()))
+				require.NoError(t, db.Fixtures.FailExecutionCreation(testOrgContext(t)))
 			},
 			wantMessage: "Error processing your message",
 		},
@@ -3208,7 +3210,7 @@ func TestTelegramService_HandleChatMessageCleansDownloadedAttachmentOnPostDownlo
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			db := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			projectRepo := db.Projects
 			taskRepo := db.Tasks
 			execRepo := db.Executions
@@ -3218,7 +3220,7 @@ func TestTelegramService_HandleChatMessageCleansDownloadedAttachmentOnPostDownlo
 			require.NoError(t, projectRepo.Create(ctx, project))
 
 			var sent []string
-			svc := &TelegramService{
+			svc := &TelegramService{workerSvc: channelTestWorker(db),
 				projectRepo:     projectRepo,
 				llmConfigRepo:   llmConfigRepo,
 				taskRepo:        taskRepo,
@@ -3293,7 +3295,7 @@ func TestTelegramService_HandleChatMessageCleansDownloadedAttachmentOnPostDownlo
 
 func TestTelegramService_HandleChatMessage_UsesSharedChannelChatRunner(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
@@ -3301,6 +3303,7 @@ func TestTelegramService_HandleChatMessage_UsesSharedChannelChatRunner(t *testin
 	attachmentRepo := env.Attachments
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, nil, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
 	project := &models.Project{Name: "Telegram Shared Runner Project"}
@@ -3310,7 +3313,7 @@ func TestTelegramService_HandleChatMessage_UsesSharedChannelChatRunner(t *testin
 	require.NotNil(t, agent)
 
 	var got *ChannelChatRunRequest
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:     projectRepo,
 		llmConfigRepo:   llmConfigRepo,
 		taskSvc:         taskSvc,
@@ -3348,7 +3351,7 @@ func TestTelegramService_HandleChatMessage_UsesSharedChannelChatRunner(t *testin
 
 func TestTelegramService_HandleChatMessageSniffsOctetStreamImageForVisionModel(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
@@ -3357,6 +3360,7 @@ func TestTelegramService_HandleChatMessageSniffsOctetStreamImageForVisionModel(t
 	chatAttachmentRepo := env.ChatAttachments
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, nil, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
 	project := &models.Project{Name: "Telegram Octet Image Project"}
@@ -3384,7 +3388,7 @@ func TestTelegramService_HandleChatMessageSniffsOctetStreamImageForVisionModel(t
 	t.Cleanup(func() { telegramUploadsDir = oldUploadsDir })
 
 	var got *ChannelChatRunRequest
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:        projectRepo,
 		llmConfigRepo:      llmConfigRepo,
 		taskSvc:            taskSvc,
@@ -3624,7 +3628,7 @@ func TestTelegramService_StreamEditTerminalOutputDoesNotAppendGenerating(t *test
 	llmConfigRepo := env.LLMConfigs
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Legacy Terminal Stream"}
 	require.NoError(t, projectRepo.Create(ctx, project))
 	agent, err := llmConfigRepo.GetDefault(ctx)
@@ -3662,7 +3666,7 @@ func TestTelegramService_StreamRichDraftFallbackUsesEditLoop(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Rich Draft Fallback"}
 	require.NoError(t, projectRepo.Create(ctx, project))
 	agent, err := llmConfigRepo.GetDefault(ctx)
@@ -3708,6 +3712,7 @@ func TestTelegramService_HandleChatMessage_StartsTelegramStreamWithBackgroundCon
 	attachmentRepo := env.Attachments
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, nil, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	settingsRepo := env.Settings
 	require.NoError(t, settingsRepo.Set(ctx, TelegramSettingRichMessagesV2, "false"))
@@ -3719,7 +3724,7 @@ func TestTelegramService_HandleChatMessage_StartsTelegramStreamWithBackgroundCon
 	require.NotNil(t, agent)
 
 	streamEdited := make(chan struct{}, 1)
-	svc := &TelegramService{
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:   projectRepo,
 		llmConfigRepo: llmConfigRepo,
 		taskSvc:       taskSvc,
@@ -3748,7 +3753,7 @@ func TestTelegramService_HandleChatMessage_StartsTelegramStreamWithBackgroundCon
 	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) {
 		go func() {
 			require.Eventually(t, func() bool {
-				return execRepo.FinalizeOutput(context.Background(), req.ExecID, "streamed output") == nil
+				return execRepo.FinalizeOutput(testOrgContext(t), req.ExecID, "streamed output") == nil
 			}, time.Second, time.Millisecond)
 		}()
 	})
@@ -3831,7 +3836,7 @@ func TestTelegramService_SendChatResponse_RichDraftStateSurvivesTerminalStreamUn
 	llmConfigRepo := env.LLMConfigs
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Rich Draft Terminal Preview"}
 	require.NoError(t, projectRepo.Create(ctx, project))
 	agent, err := llmConfigRepo.GetDefault(ctx)
@@ -4168,13 +4173,14 @@ func TestTelegramService_SendChatResponse_AmbiguousFinalRichSendErrorDoesNotEdit
 // that always returned "task goal tools are unavailable on Telegram".
 func TestTelegramService_GoalTools_SetGetClearPauseResume(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	taskGoalRepo := env.TaskGoals
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	goalSvc := NewTaskGoalService(taskGoalRepo, taskRepo, nil)
 
@@ -4234,12 +4240,13 @@ func TestTelegramService_GoalTools_SetGetClearPauseResume(t *testing.T) {
 // rather than panicking.
 func TestTelegramService_GoalTools_UnavailableWithoutService(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
 	project := &models.Project{Name: "Telegram Goal Nil Svc", RepoPath: "/tmp/test"}
@@ -4266,13 +4273,14 @@ func TestTelegramService_GoalTools_UnavailableWithoutService(t *testing.T) {
 // (previously blocked by the unavailable stub).
 func TestTelegramService_GoalTools_MarkAchievedReportBlocked(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	taskGoalRepo := env.TaskGoals
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	goalSvc := NewTaskGoalService(taskGoalRepo, taskRepo, nil)
 
@@ -4342,7 +4350,7 @@ func TestTelegramService_RuntimeSwitchProject_PersistsToRepo(t *testing.T) {
 	settingsRepo := env.Settings
 	scheduleRepo := env.Schedules
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	project1 := &models.Project{Name: "Alpha", RepoPath: "/tmp/alpha", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project1))
@@ -4350,6 +4358,7 @@ func TestTelegramService_RuntimeSwitchProject_PersistsToRepo(t *testing.T) {
 	require.NoError(t, projectRepo.Create(ctx, project2))
 
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
 	// telegramAuthRepo=nil means checkAuthorization always returns true.
@@ -4397,8 +4406,8 @@ func TestTelegramService_RuntimeSwitchProject_PersistsToRepo(t *testing.T) {
 func TestTelegramActiveProjectCacheConcurrentResolutionAndRuntimeSwitch(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	svc := &TelegramService{projectRepo: projectRepo, userProjects: make(map[int64]string)}
-	ctx := context.Background()
+	svc := &TelegramService{workerSvc: channelTestWorker(env), projectRepo: projectRepo, userProjects: make(map[int64]string)}
+	ctx := testOrgContext(t)
 	alpha := &models.Project{Name: "Concurrent Alpha"}
 	require.NoError(t, projectRepo.Create(ctx, alpha))
 	// The migrated fixture already contains a default project. Creating another
@@ -4444,7 +4453,7 @@ func TestTelegramActiveProjectCacheConcurrentResolutionAndRuntimeSwitch(t *testi
 
 func TestTelegramInboundUpdateResolvesProjectWhilePriorTurnSwitchesProject(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	execRepo := env.Executions
@@ -4455,6 +4464,7 @@ func TestTelegramInboundUpdateResolvesProjectWhilePriorTurnSwitchesProject(t *te
 	beta := &models.Project{Name: "Workflow Beta"}
 	require.NoError(t, projectRepo.Create(ctx, beta))
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	userProjectRepo := env.TelegramUserProjects
 
@@ -4783,4 +4793,10 @@ func TestTelegramService_SendChatResponse_RichDraftDisabledMidTurnFallsBackToLeg
 			}
 		})
 	}
+}
+
+func channelTestWorker(env *teststores.Env) *WorkerService {
+	worker := NewWorkerService(nil, 0, env.Projects)
+	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
+	return worker
 }

@@ -19,7 +19,7 @@ import (
 func TestAutomaticGitPublication(t *testing.T) {
 	for _, trigger := range []string{models.GitCompletion, models.GitGoal} {
 		t.Run(trigger, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			db := teststores.New(t).Stores
 			check := func(err error) {
 				t.Helper()
@@ -142,10 +142,10 @@ func TestAutomaticGitPublication(t *testing.T) {
 }
 
 func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Auto PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
-	require.NoError(t, db.Projects.Create(ctx, p))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), p))
 	org := NewOrganizationService(db.Organizations, "secret")
 	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
@@ -188,11 +188,11 @@ func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
 }
 
 func TestAutomaticGitPublicationForAuthenticatedSwarmParent(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Swarm Auto PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
-	require.NoError(t, db.Projects.Create(ctx, p))
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	require.NoError(t, db.Projects.Create(testOrgContext(t), p))
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	worker := NewWorkerService(nil, 1, db.Projects)
 	worker.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, false)
 	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
@@ -240,7 +240,7 @@ func TestAutomaticGitPublicationForAuthenticatedSwarmParent(t *testing.T) {
 func TestScheduledGitAutoMergeFinalization(t *testing.T) {
 	for _, trigger := range []string{models.GitCompletion, models.GitGoal} {
 		t.Run(trigger, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			db := teststores.New(t).Stores
 			p := &models.Project{Name: "Scheduled merge", RepoPath: createTestGitRepo(t)}
 			require.NoError(t, db.Projects.Create(ctx, p))
@@ -286,7 +286,7 @@ func TestScheduledGitAutoMergeFinalization(t *testing.T) {
 }
 
 func TestAutomaticGitPublicationInterruptedFirstPR(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Interrupted PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
 	require.NoError(t, db.Projects.Create(ctx, p))
@@ -369,7 +369,7 @@ func TestAutomaticGitPublicationInterruptedFirstPR(t *testing.T) {
 }
 
 func TestAutoMergeRestartBeforeTaskCompletion(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Restart", RepoPath: createTestGitRepo(t)}
 	require.NoError(t, db.Projects.Create(ctx, p))
@@ -407,7 +407,7 @@ func TestAutoMergeRestartBeforeTaskCompletion(t *testing.T) {
 }
 
 func TestAutoPRRestartAfterExecutionFailure(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Restart", RepoPath: createTestGitRepo(t)}
 	require.NoError(t, db.Projects.Create(ctx, p))
@@ -444,7 +444,7 @@ func TestDeferredGitReportsRevokedManagePermission(t *testing.T) {
 	ctx := t.Context()
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Deferred Git", RepoPath: createTestGitRepo(t)}
-	require.NoError(t, db.Projects.Create(ctx, p))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), p))
 	org := NewOrganizationService(db.Organizations, "secret")
 	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
@@ -507,7 +507,7 @@ func TestGitPublicationError(t *testing.T) {
 }
 
 func TestAutomaticGitPublicationStepErrors(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	require.NoError(t, db.Settings.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))
 	require.NoError(t, db.Settings.Set(ctx, GitHubSettingPAT, "ghp_private_token"))

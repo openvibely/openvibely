@@ -113,8 +113,8 @@ func TestManagedReasoningSavedAndReopened(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	_, e, repo := setupTestHandler(t)
 	config := &models.LLMConfig{Name: "Managed reasoning", Provider: models.ProviderOpenAICompatible, Model: "future-model", PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth, ExtraBodyJSON: `{"reasoning":{"enabled":false}}`, ReasoningEffort: ""}
-	require.NoError(t, repo.Create(t.Context(), config))
-	saved, err := repo.GetByID(t.Context(), config.ID)
+	require.NoError(t, repo.Create(targetOwnerContext(t), config))
+	saved, err := repo.GetByID(targetOwnerContext(t), config.ID)
 	require.NoError(t, err)
 	require.Equal(t, config.ExtraBodyJSON, saved.ExtraBodyJSON)
 	rec := httptest.NewRecorder()

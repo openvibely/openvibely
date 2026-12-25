@@ -103,7 +103,7 @@ func TestChatReplayHistorySharedAcrossProviders(t *testing.T) {
 }
 
 func TestChatModelPagingRespectsEmailSession(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	var own, all []models.Execution
 	for i := 0; i < 8; i++ {

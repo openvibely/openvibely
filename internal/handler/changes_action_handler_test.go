@@ -124,7 +124,7 @@ func TestChangesActionSettingsDefaultPersistAndScope(t *testing.T) {
 }
 
 func TestChangesActionLocalDefaultAndInvalidTarget(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h, e, _, _ := setupTestHandlerWithStores(t)
 	project := &models.Project{Name: "Local", RepoPath: createHandlerTestGitRepo(t)}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -159,7 +159,7 @@ func TestChangesActionLocalDefaultAndInvalidTarget(t *testing.T) {
 }
 
 func TestChangesActionForkRemainsAvailableWhenUpstreamFails(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h, e, _, _ := setupTestHandlerWithStores(t)
 	project := &models.Project{Name: "Partial discovery", RepoPath: createHandlerTestGitRepo(t), RepoURL: "https://github.com/contributor/fork"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -233,7 +233,7 @@ func TestChangesActionForkRemainsAvailableWhenUpstreamFails(t *testing.T) {
 }
 
 func TestChangesActionLocalRebaseEligibilityUsesSelectedTarget(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h, e, _, _ := setupTestHandlerWithStores(t)
 	path := createHandlerTestGitRepo(t)
 	git := func(args ...string) {

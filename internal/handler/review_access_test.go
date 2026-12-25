@@ -14,7 +14,7 @@ import (
 
 func TestReviewIDPermissionsAndProjectScope(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, targetOwnerContext(t)
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetReviewCommentRepo(tc.stores.ReviewComments)
 	project := createProject(t, h, "Review access")
@@ -62,7 +62,7 @@ func TestReviewIDPermissionsAndProjectScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, "changed", rows[0].CommentText)
-	require.Equal(t, 200, call("DELETE", project.ID, models.Principal{UserID: models.BootstrapUserID}))
+	require.Equal(t, 200, call("DELETE", project.ID, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}))
 	rows, err = tc.stores.ReviewComments.ListByTask(ctx, task.ID)
 	require.NoError(t, err)
 	require.Empty(t, rows)

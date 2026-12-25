@@ -16,7 +16,8 @@ func TestQueueRoutingAcrossConversations(t *testing.T) {
 		for _, action := range []string{"save", "close", "expire", "cancel", "complete", "recover"} {
 			t.Run(kind+"/"+action, func(t *testing.T) {
 				env := setupPluginPages(t)
-				ctx := t.Context()
+				wireStreamingIdentity(env.h, env.stores.Stores)
+				ctx := targetOwnerContext(t)
 				started := make(chan streamingResponseParams, 4)
 				env.h.startStreamingResponseOverride = func(p streamingResponseParams) error { started <- p; return nil }
 				var first streamingResponseParams
@@ -86,7 +87,7 @@ func TestQueueRoutingAcrossConversations(t *testing.T) {
 					require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 				case "expire":
 					require.NoError(t, env.stores.Fixtures.SetInputEditHoldUntil(ctx, input.ID, time.Now().UTC().Add(-time.Second)))
-					env.h.RecoverExpiredInputEdits(ctx)
+					env.h.RecoverExpiredInputEdits(t.Context())
 				case "cancel":
 					// A second tab cancels the held head without releasing the editor first.
 					response := env.do(t, http.MethodPost, endpoint+"/cancel", "", headers)
@@ -99,7 +100,7 @@ func TestQueueRoutingAcrossConversations(t *testing.T) {
 				case "complete":
 					env.h.startNextQueuedTurnAfter(ctx, first, "")
 				case "recover":
-					env.h.RecoverQueuedInputs(ctx)
+					env.h.RecoverQueuedInputs(t.Context())
 				}
 				require.Eventually(t, func() bool {
 					stored, err := env.h.threadInputRepo.GetByID(ctx, input.ID)

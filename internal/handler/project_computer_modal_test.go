@@ -39,7 +39,7 @@ func TestProjectModalComputerPreference(t *testing.T) {
 func TestProjectModalComputerSaveOrder(t *testing.T) {
 	tc, app := organizationTestApp(t, false)
 	tc.echo = app
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, targetOwnerContext(t)
 	h.computerSvc = service.NewProjectComputerService(h.projectRepo, liveComputerFixture{})
 	project := createProject(t, h, "Original")
 	path := "/projects/" + project.ID

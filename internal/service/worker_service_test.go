@@ -60,7 +60,7 @@ func TestWorkerService_DeregisterCancelOwnedPreservesFollowupCallback(t *testing
 
 func TestWorkerService_GlobalAdmissionUsesActualRunningAcrossProjectCaps(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 
 	projectLimit := 100
@@ -171,7 +171,7 @@ func TestWorkerService_ModelSlotAcquireRelease(t *testing.T) {
 func TestWorkerService_ModelSlotEnforcesLimit(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with max_workers=2
 	agent := &models.LLMConfig{
@@ -225,7 +225,7 @@ func TestWorkerService_ModelSlotEnforcesLimit(t *testing.T) {
 func TestWorkerService_ModelSlotWorkerIsolation(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create two models with max_workers=1 each
 	agentA := &models.LLMConfig{
@@ -287,7 +287,7 @@ func TestWorkerService_ModelSlotWorkerIsolation(t *testing.T) {
 func TestWorkerService_ModelSlotNoLimitWhenZero(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with max_workers=0 (no limit)
 	agent := &models.LLMConfig{
@@ -344,7 +344,7 @@ func TestWorkerService_ModelSlotEmptyIDAlwaysSucceeds(t *testing.T) {
 func TestWorkerService_ModelSlotConcurrentAccess(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	agent := &models.LLMConfig{
 		Name:       "Concurrent Model",
@@ -569,7 +569,7 @@ func TestWorkerService_SubmitDeduplicates(t *testing.T) {
 func TestWorkerService_AcquireModelSlotBlocking(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with max_workers=1
 	agent := &models.LLMConfig{
@@ -620,7 +620,7 @@ func TestWorkerService_AcquireModelSlotBlocking(t *testing.T) {
 func TestWorkerService_AcquireModelSlotBlocksAndUnblocks(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with max_workers=1
 	agent := &models.LLMConfig{
@@ -702,7 +702,7 @@ func TestWorkerService_AcquireModelSlotNoLimitNoBlock(t *testing.T) {
 func TestWorkerService_GetModelWorkerTimeout(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with worker_timeout=120
 	agent := &models.LLMConfig{
@@ -1008,7 +1008,7 @@ func TestWorkerService_NewProjectTasksRespectGlobalLimit(t *testing.T) {
 func TestWorkerService_TryAcquireProjectSlot(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a project with max_workers=2
 	maxWorkers := 2
@@ -1079,7 +1079,7 @@ func TestWorkerService_TryAcquireProjectSlot(t *testing.T) {
 func TestWorkerService_HasProjectCapacity(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -1159,7 +1159,7 @@ func TestWorkerService_TryAcquireProjectSlot_NoLimit(t *testing.T) {
 func TestWorkerService_AcquireProjectSlotBlocking(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	maxWorkers := 1
 	project := &models.Project{Name: "block-project-test", MaxWorkers: &maxWorkers}
@@ -1203,7 +1203,7 @@ func TestWorkerService_AcquireProjectSlotBlocking(t *testing.T) {
 func TestWorkerService_AcquireProjectSlotBlocksAndUnblocks(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	maxWorkers := 1
 	project := &models.Project{Name: "block-unblock-project", MaxWorkers: &maxWorkers}
@@ -1272,7 +1272,7 @@ func TestWorkerService_AcquireProjectSlotNoLimit(t *testing.T) {
 func TestWorkerService_HasModelCapacity(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with max_workers=1
 	agent := &models.LLMConfig{
@@ -1344,7 +1344,7 @@ func TestWorkerService_HasModelCapacity_NoLimit(t *testing.T) {
 // - Worker slots consumed by tasks don't prevent chat from bypassing
 func TestWorkerService_ChatBypassesTaskLimits_TasksStillEnforced(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	llmConfigRepo := env.LLMConfigs
 	projectRepo := env.Projects

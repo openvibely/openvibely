@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,7 +14,7 @@ import (
 
 func TestTaskRoutesRejectForeignProjectBeforeHandling(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "Foreign project"}
 	require.NoError(t, tc.projectRepo.Create(ctx, project))
 	task := &models.Task{ProjectID: project.ID, Title: "private title", Prompt: "private prompt", Category: models.CategoryBacklog, Status: models.StatusPending}
@@ -60,7 +59,7 @@ func TestTaskRoutesRejectForeignProjectBeforeHandling(t *testing.T) {
 
 func TestReviewMutationsRejectForeignProject(t *testing.T) {
 	h, e, reviews, _, _, taskID := setupReviewHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	task, err := h.taskRepo.GetByID(ctx, taskID)
 	require.NoError(t, err)
 	comment := &models.ReviewComment{TaskID: taskID, FilePath: "a.go", LineNumber: 1, LineType: "new", CommentText: "original"}
@@ -117,9 +116,9 @@ func TestAPIChatStatusRejectsForeignExecutionAndQueuedInput(t *testing.T) {
 	project := tc.CreateProject().WithName("Chat owner").Build()
 	task := tc.CreateTask(project.ID).Build()
 	execution := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, Output: "private output"}
-	require.NoError(t, tc.execRepo.Create(t.Context(), execution))
+	require.NoError(t, tc.execRepo.Create(targetOwnerContext(t), execution))
 	input := &models.ThreadInput{ProjectID: project.ID, TaskID: task.ID, Scope: models.ThreadInputScopeTask, InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: "private queued input"}
-	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(t.Context(), input))
+	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(targetOwnerContext(t), input))
 	tc.handler.SetThreadInputRepo(tc.stores.ThreadInputs)
 	for _, id := range []string{execution.ID, input.ID} {
 		rec := httptest.NewRecorder()
@@ -137,10 +136,10 @@ func TestThreadInputMutationsRejectForeignProject(t *testing.T) {
 	project := tc.CreateProject().WithName("Input owner").Build()
 	// Releasing the edit hold promotes the queued input unless a turn is still running.
 	task := &models.Task{ProjectID: project.ID, Title: "Running thread", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "test prompt"}
-	require.NoError(t, tc.taskRepo.Create(t.Context(), task))
-	require.NoError(t, tc.execRepo.Create(t.Context(), &models.Execution{TaskID: task.ID, Status: models.ExecRunning}))
+	require.NoError(t, tc.taskRepo.Create(targetOwnerContext(t), task))
+	require.NoError(t, tc.execRepo.Create(targetOwnerContext(t), &models.Execution{TaskID: task.ID, Status: models.ExecRunning}))
 	input := &models.ThreadInput{ProjectID: project.ID, TaskID: task.ID, Scope: models.ThreadInputScopeTask, Content: "original", InputMode: models.ThreadInputModeQueued}
-	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(t.Context(), input))
+	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(targetOwnerContext(t), input))
 	for _, path := range []string{
 		"/thread-inputs/" + input.ID + "/edit",
 		"/thread-inputs/" + input.ID + "/edit-hold",
@@ -154,12 +153,12 @@ func TestThreadInputMutationsRejectForeignProject(t *testing.T) {
 		tc.echo.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 	}
-	stored, err := tc.stores.ThreadInputs.GetByID(t.Context(), input.ID)
+	stored, err := tc.stores.ThreadInputs.GetByID(targetOwnerContext(t), input.ID)
 	require.NoError(t, err)
 	require.Equal(t, "original", stored.Content)
 	require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 	// Another tab's saved selection must not block an explicitly scoped edit hold.
-	require.NoError(t, tc.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, "default"))
+	require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, "default"))
 	for _, query := range []string{"?project_id=" + project.ID, "?project_id=" + models.AllProjectsID} {
 		for _, body := range []string{"edit_token=t", "hold=false&edit_token=t"} {
 			rec := httptest.NewRecorder()
@@ -175,7 +174,7 @@ func TestThreadInputMutationsRejectForeignProject(t *testing.T) {
 	rec = httptest.NewRecorder()
 	tc.echo.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/thread-inputs/"+input.ID+"/cancel?project_id="+project.ID, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	stored, err = tc.stores.ThreadInputs.GetByID(t.Context(), input.ID)
+	stored, err = tc.stores.ThreadInputs.GetByID(targetOwnerContext(t), input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputCancelled, stored.InputStatus)
 	// A task input cannot be steered through the project-chat route even in its own project.
@@ -186,7 +185,7 @@ func TestThreadInputMutationsRejectForeignProject(t *testing.T) {
 
 func TestTaskModelSettingsUseExplicitProjectAfterSwitch(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "Task owner"}
 	require.NoError(t, tc.projectRepo.Create(ctx, project))
 	task := &models.Task{ProjectID: project.ID, Title: "Open thread", Category: models.CategoryBacklog, Status: models.StatusPending}

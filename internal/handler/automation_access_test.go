@@ -21,7 +21,7 @@ import (
 func TestAutomationHTTPAndRuntimePermissions(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	registration := service.NewAutomationRegistrationService(tc.stores.Automations, service.NewAutomationAdapterRegistry())
 	h.SetAutomationServices(service.NewAutomationGraphService(tc.stores.Automations), registration)
@@ -72,7 +72,7 @@ func TestAutomationHTTPAndRuntimePermissions(t *testing.T) {
 	for _, role := range []string{"", "viewer", "editor", "maintainer", "owner"} {
 		principal := bob.Principal
 		if role == "owner" {
-			principal = models.Principal{UserID: models.BootstrapUserID}
+			principal = models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
 		} else {
 			require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, bob.UserID, role))
 		}
@@ -111,7 +111,7 @@ func TestAutomationHTTPAndRuntimePermissions(t *testing.T) {
 		}
 	}
 	// An accessible project is not evidence that a supplied automation belongs to it.
-	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest("GET", "/automations/"+id+"?project_id=default", nil).WithContext(ownerCtx))
 	require.Equal(t, 404, rec.Code)
@@ -155,7 +155,7 @@ func TestAutomationRuntimePermissionClassification(t *testing.T) {
 func TestProjectRuntimeToolsEnforceRoleBoundaries(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	guarded := authz.NewProjectStore(tc.stores.Projects, &authz.Authorizer{Store: tc.stores.ProjectAccess})
 	h.projectRepo = guarded
@@ -206,7 +206,7 @@ func TestProjectRuntimeToolsEnforceRoleBoundaries(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, isError)
 	require.NotContains(t, out, "zq-runtime-private")
-	ownerOut, _, _, err := other(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID}), "list_projects", json.RawMessage(`{}`))
+	ownerOut, _, _, err := other(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "list_projects", json.RawMessage(`{}`))
 	require.NoError(t, err)
 	require.Contains(t, ownerOut, "zq-runtime-private")
 }

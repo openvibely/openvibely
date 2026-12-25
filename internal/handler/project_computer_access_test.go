@@ -18,7 +18,7 @@ func TestProjectComputerSharingPermissions(t *testing.T) {
 	guarded := authz.NewProjectStore(tc.stores.Projects, &authz.Authorizer{Store: tc.stores.ProjectAccess})
 	tc.handler.projectRepo = guarded
 	tc.handler.computerSvc = service.NewProjectComputerService(guarded, liveComputerFixture{})
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	token, err := tc.handler.organizationSvc.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
 	user, err := tc.handler.organizationSvc.Accept(ctx, token, "computer-member", "computer-password-long", "")

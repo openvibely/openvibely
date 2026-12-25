@@ -27,7 +27,7 @@ func TestFixturesShareStoreStateWithoutApplyingTransitions(t *testing.T) {
 }
 func testFixtureSharing(t *testing.T, options ...teststores.Option) {
 	env := teststores.New(t, options...)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	task := models.Task{ProjectID: "default", Title: "Fixture state", Category: models.CategoryBacklog, Status: models.StatusPending}
 	if err := env.Tasks.Create(ctx, &task); err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func testFixtureSharing(t *testing.T, options ...teststores.Option) {
 
 func TestIOCounterMeasuresBackendRequestsWithinStoreCalls(t *testing.T) {
 	env := teststores.New(t, teststores.WithIOCounting())
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	task := models.Task{ProjectID: "default", Title: "Measured task", Category: models.CategoryBacklog, Status: models.StatusPending}
 	env.IO.Reset()
 	env.IO.SetEnabled(true)
@@ -143,7 +143,7 @@ func TestRetainedScheduleFixtureRollsBackAndSharesStoreState(t *testing.T) {
 				options = append(options, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, options...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			a := models.Automation{ID: "retained", ProjectID: "default", StableKey: "retained", Name: "Retained", AutomationType: "custom", LifecycleState: "active"}
 			require.NoError(t, env.Fixtures.SeedAutomation(ctx, a))
 			v := models.AutomationVersion{ID: "retained-version", ProjectID: a.ProjectID, AutomationID: a.ID, Version: 2, State: "draft", Source: "bootstrap", AdapterKey: "custom"}
@@ -176,7 +176,7 @@ func TestRetainedScheduleFixtureRollsBackAndSharesStoreState(t *testing.T) {
 
 func TestHistoryIOCounterMeasuresPhysicalReads(t *testing.T) {
 	env := teststores.New(t, teststores.WithIOCounting())
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env.IO.SetEnabled(true)
 	_, err := env.Executions.ListByTaskChronologicalLimit(ctx, "missing-task", 20)
 	require.NoError(t, err)
@@ -194,7 +194,7 @@ func TestHistoryIOCounterMeasuresPhysicalReads(t *testing.T) {
 
 func TestGitHubAuthorizationCounterMeasuresPhysicalReads(t *testing.T) {
 	env := teststores.New(t, teststores.WithIOCounting())
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	require.NoError(t, env.GitHubAuth.UpsertAuthorizedActor(ctx, &models.GitHubAuthorizedActor{GitHubLogin: "alice", Permission: "triage"}))
 	env.IO.Reset()
 	env.IO.SetEnabled(true)
@@ -261,7 +261,7 @@ func TestTelegramAuthorizationFixturesAndPhysicalReads(t *testing.T) {
 				options = append(options, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, options...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, env.Fixtures.SeedTelegramAuthorizedUsers(ctx, []models.TelegramAuthorizedUser{{ProjectID: "default", TelegramUserID: 71, DisplayName: "authorized", AddedBy: "test"}}))
 			env.IO.Reset()
 			env.IO.SetEnabled(true)
@@ -299,7 +299,7 @@ func TestSettingsAndProjectIOCountsPhysicalReads(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, env.Settings.SetMany(ctx, map[string]string{"first": "one", "second": "two"}))
 			env.IO.SetEnabled(true)
 			for i := 0; i < 2; i++ {
@@ -370,7 +370,7 @@ func TestSettingsPhysicalReadCounters(t *testing.T) {
 				options = append(options, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, options...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, env.Settings.Set(ctx, "counter-first", "first"))
 			require.NoError(t, env.Settings.Set(ctx, "counter-second", "second"))
 			env.IO.Reset()
@@ -405,7 +405,7 @@ func TestSlackFixtureFaultsAndPhysicalReads(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, env.Fixtures.SeedSlackAuthorizedUsers(ctx, []models.SlackAuthorizedUser{{ProjectID: "default", SlackUserID: "U1", DisplayName: "one", AddedBy: "test"}}))
 			env.IO.Reset()
 			env.IO.SetEnabled(true)
@@ -457,7 +457,7 @@ func TestCatalogAndInboundFaultFixturesShareBackend(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, env.Fixtures.SeedProjects(ctx, []models.Project{{ID: "fixture-project", Name: "fixture"}}))
 			project, err := env.Projects.GetByID(ctx, "fixture-project")
 			require.NoError(t, err)
@@ -502,7 +502,7 @@ func TestContextIOCountsPhysicalReadsAndWrites(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			task := models.Task{ProjectID: "default", Title: "measured context", Category: models.CategoryBacklog, Status: models.StatusPending}
 			require.NoError(t, env.Tasks.Create(ctx, &task))
 			env.IO.Reset()
@@ -541,7 +541,7 @@ func TestChannelSelectionSnapshotSharesStoresAndIsolation(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			before, err := env.Fixtures.ChannelProjectSelections(ctx)
 			require.NoError(t, err)
 			require.Zero(t, before)
@@ -602,7 +602,7 @@ func TestFailLatestActiveInvocationPreservesScopeAndTerminalHistory(t *testing.T
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			for _, id := range []string{"target", "other"} {
 				require.NoError(t, env.Fixtures.SeedAutomation(ctx, models.Automation{ID: id, ProjectID: "default", StableKey: id, Name: id, AutomationType: "custom", LifecycleState: "active"}))
 				require.NoError(t, env.Fixtures.SeedAutomationVersion(ctx, models.AutomationVersion{ID: id + "-version", ProjectID: "default", AutomationID: id, Version: 1, State: "published", Source: "manual", AdapterKey: "custom"}))
@@ -641,7 +641,7 @@ func TestLegacyAutomationActivityFixtureIsAtomic(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, env.Fixtures.SeedAutomation(ctx, models.Automation{ID: "history", ProjectID: "default", StableKey: "history", Name: "History", AutomationType: "custom", LifecycleState: "active"}))
 			require.NoError(t, env.Fixtures.SeedAutomationVersion(ctx, models.AutomationVersion{ID: "version", ProjectID: "default", AutomationID: "history", Version: 1, State: "published", Source: "manual", AdapterKey: "custom"}))
 			require.NoError(t, env.Fixtures.SeedAutomationNode(ctx, models.AutomationNode{ID: "node", ProjectID: "default", AutomationID: "history", VersionID: "version", NodeKey: "task", Name: "Task", NodeType: "agent_task", Role: "task", ConfigJSON: "{}"}))
@@ -672,7 +672,7 @@ func TestSuspendedBackendIOHonorsCancellationAndResumes(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, env.Settings.Set(ctx, "suspension-test", "before"))
 			release, err := env.SuspendIO(ctx)
 			require.NoError(t, err)
@@ -717,7 +717,7 @@ func TestChannelRuntimeCounterMeasuresBackendReads(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			env.IO.SetEnabled(true)
 			_, err := env.LLMConfigs.ListRuntimeSummaries(ctx)
 			require.NoError(t, err)
@@ -879,7 +879,7 @@ func TestExecutionHistoryFixturePersistsExactStateAndRollsBack(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			task := models.Task{ProjectID: "default", Title: "History fixture", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
 			require.NoError(t, env.Tasks.Create(ctx, &task))
 			agent := models.LLMConfig{Name: "History model", Provider: models.ProviderTest, Model: "test"}
@@ -926,7 +926,7 @@ func TestHistoryIOCountersDistinguishBoundedAndUnboundedReads(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			task := models.Task{ProjectID: "default", Title: "History instrumentation", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
 			require.NoError(t, env.Tasks.Create(ctx, &task))
 			before, err := env.Tasks.GetByID(ctx, task.ID)
@@ -976,7 +976,7 @@ func TestModelIOCountersDistinguishCompactAndFullCatalogs(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			for _, tc := range []struct {
 				name                    string
 				read                    func(context.Context) ([]models.LLMConfig, error)
@@ -1016,7 +1016,7 @@ func TestContentionObservationsUsePhysicalBackendCapacity(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), 10*time.Second)
 			defer cancel()
 			require.Equal(t, 1, env.Contention().Reads.Capacity)
 			require.Equal(t, 1, env.Contention().Writes.Capacity)
@@ -1065,7 +1065,7 @@ func TestBulkHistoryFixturesShareStateAndRollbackInvalidReferences(t *testing.T)
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, env.Fixtures.SeedPendingTasks(ctx, []storefixture.PendingTask{{ID: "fixture-pending", ProjectID: "default", Title: "fixture pending", Category: models.CategoryActive}}))
 			require.NoError(t, env.Fixtures.SeedExecutionHistory(ctx, []storefixture.ExecutionHistoryEntry{{ID: "fixture-no-model", TaskID: "fixture-pending", Status: models.ExecRunning, StartedAt: time.Now().UTC()}}))
 			executions, err := env.Executions.ListByTask(ctx, "fixture-pending")
@@ -1110,7 +1110,7 @@ func TestAutomationHealthAndProjectionFixturesShareBackendState(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			a := models.Automation{ID: "inventory", ProjectID: "default", StableKey: "inventory", Name: "Inventory", AutomationType: "custom", LifecycleState: "active"}
 			require.NoError(t, env.Fixtures.SeedAutomation(ctx, a))
 			require.NoError(t, env.Fixtures.SeedAutomationVersion(ctx, models.AutomationVersion{ID: "inventory-version", ProjectID: a.ProjectID, AutomationID: a.ID, Version: 1, State: "published", Source: "manual", AdapterKey: "custom"}))
@@ -1202,7 +1202,7 @@ func TestProjectionInventoryPreservesHistoryAndScope(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, env.Fixtures.SeedAutomation(ctx, models.Automation{ID: "history", ProjectID: "default", StableKey: "history", Name: "History", AutomationType: "custom", LifecycleState: "active"}))
 			require.NoError(t, env.Fixtures.SeedAutomationVersion(ctx, models.AutomationVersion{ID: "history-v", ProjectID: "default", AutomationID: "history", Version: 1, State: "published", Source: "manual", AdapterKey: "custom"}))
 			require.NoError(t, env.Fixtures.SetAutomationPublishedVersion(ctx, "history", "history-v"))
@@ -1291,7 +1291,7 @@ func TestReservedAutomationTaskFixtureRollsBackAndScopes(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			before, err := env.Fixtures.AutomationState(ctx)
 			require.NoError(t, err)
 			require.Error(t, env.Fixtures.SeedReservedAutomationTask(ctx, "default", "missing", "schedule"))
@@ -1328,7 +1328,7 @@ func TestPerformanceProjectionCountersAndProjectLimits(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, env.Fixtures.ClearProjects(ctx))
 			zero, three := 0, 3
 			require.NoError(t, env.Fixtures.SeedProjects(ctx, []models.Project{{ID: "unlimited", Name: "Unlimited"}, {ID: "zero", Name: "Zero", MaxWorkers: &zero}, {ID: "limited", Name: "Limited", MaxWorkers: &three}}))
@@ -1407,7 +1407,7 @@ func TestDetailReadObserversAndHistoricalState(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			task := models.Task{ProjectID: "default", Title: "Detail", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "instructions"}
 			require.NoError(t, env.Tasks.Create(ctx, &task))
 			agent := models.Agent{Name: "Detail agent", Key: "detail-agent", Model: "inherit", Enabled: true, SelectableAsPrimary: true, SystemPrompt: strings.Repeat("hidden", 4096)}
@@ -1488,7 +1488,7 @@ func TestDiscardedIssueDiscoveryRollsBackAndRestoresIntegrity(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			task := models.Task{ProjectID: "default", Title: "legacy discovery", Prompt: "test", Category: models.CategoryBacklog, Status: models.StatusPending}
 			require.NoError(t, env.Tasks.Create(ctx, &task))
 			seed := storefixture.DiscardedIssueDiscovery{ProjectID: "default", AutomationID: "discarded-automation", TaskID: task.ID, ResourceID: "issue-1", WorkItemID: "parent", ActivityID: "activity", ChildID: "parent", InputID: "input", BindingID: "binding", EventKey: "event", VersionID: "discarded-version", NodeID: "discarded-node"}

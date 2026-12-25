@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -26,7 +25,7 @@ func TestRemoteLiveMerge(t *testing.T) {
 }
 
 func testRemoteLiveMerge(t *testing.T, mode string) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	caller, e := setupHubHandler(t)
 	caller.broadcaster = events.NewBroadcaster()
 	caller.remoteHub().OnTask = caller.broadcaster.Publish

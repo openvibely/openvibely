@@ -460,7 +460,7 @@ func (r *AgentRepo) ListRuntimeSummaries(ctx context.Context) ([]persistence.Age
 		       COALESCE(json_array_length(skills), 0) AS skill_count,
 		       COALESCE(json_array_length(mcp_servers), 0) AS mcp_server_count
 		FROM agents
-		WHERE COALESCE(generated_status, 'user_edited') <> 'archived'
+		WHERE archived_at IS NULL AND COALESCE(generated_status, 'user_edited') <> 'archived'
 		ORDER BY name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing runtime agent summaries: %w", err)

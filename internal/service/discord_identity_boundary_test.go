@@ -107,7 +107,7 @@ func TestDiscordAuthenticatedIngressRequiresVerifiedSender(t *testing.T) {
 
 func TestDiscordUnmappedDirectIngressDoesNotPersistOrRun(t *testing.T) {
 	svc, env, settings, projects, tasks, allowlist, contexts := newDiscordServiceForTest(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Discord identity boundary", IsDefault: true}
 	require.NoError(t, projects.Create(ctx, project))
 	require.NoError(t, allowlist.Create(ctx, &models.DiscordAuthorizedUser{ProjectID: project.ID, DiscordUserID: "sender"}))

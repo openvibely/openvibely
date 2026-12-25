@@ -23,11 +23,11 @@ func TestComputerStatusUsesExistingLiveWebSocket(t *testing.T) {
 	client.next(t, cmd.ID, "subscribed")
 	initial := client.next(t, cmd.ID, "computer_status").Data.(map[string]any)
 	require.Equal(t, false, initial["enabled"])
-	require.NoError(t, svc.SetEnabled(t.Context(), "default", true))
+	require.NoError(t, svc.SetEnabled(targetOwnerContext(t), "default", true))
 	client.next(t, cmd.ID, "computer_status")
 	scoped, err := svc.ForTask(t.Context(), "default", exec.TaskID)
 	require.NoError(t, err)
-	require.NoError(t, scoped.SetTaskEnabled(t.Context(), "default", true))
+	require.NoError(t, scoped.SetTaskEnabled(targetOwnerContext(t), "default", true))
 	for {
 		state := client.next(t, cmd.ID, "computer_status").Data.(map[string]any)
 		if state["enabled"] == true {
@@ -58,7 +58,7 @@ func TestComputerStatusReloadsOnResubscription(t *testing.T) {
 	tc, server := liveTestServer(t)
 	svc := service.NewProjectComputerService(tc.handler.projectRepo, liveComputerFixture{})
 	tc.handler.computerSvc = svc
-	require.NoError(t, svc.SetEnabled(t.Context(), "default", false))
+	require.NoError(t, svc.SetEnabled(targetOwnerContext(t), "default", false))
 	client := dialLive(t, server.URL)
 	cmd := liveCommand{Op: "computer", ID: "computer", ProjectID: "default"}
 	client.send(t, cmd)
@@ -88,7 +88,7 @@ func TestComputerAvailabilitySkipsReadiness(t *testing.T) {
 	var calls atomic.Int32
 	svc := service.NewProjectComputerService(tc.handler.projectRepo, unavailableComputerFixture{calls: &calls})
 	tc.handler.computerSvc = svc
-	require.NoError(t, svc.SetEnabled(t.Context(), "default", true))
+	require.NoError(t, svc.SetEnabled(targetOwnerContext(t), "default", true))
 	client := dialLive(t, server.URL)
 	cmd := liveCommand{Op: "computer", ID: "availability", ProjectID: "default"}
 	client.send(t, cmd)

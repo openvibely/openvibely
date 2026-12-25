@@ -12,8 +12,8 @@ import (
 
 func TestScheduleRunIdentityAdmissionRecoveryAndRevocation(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx := testOrgContext(t)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	org := NewOrganizationService(env.Organizations, "secret")
 	token, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
@@ -81,9 +81,9 @@ func TestScheduleMissingIdentityFailsClosedExceptAuthOff(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			task := models.Task{ProjectID: "default", Title: "Legacy local schedule", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
-			require.NoError(t, env.Tasks.Create(ctx, &task))
+			require.NoError(t, env.Tasks.Create(testOrgContext(t), &task))
 			schedule := models.Schedule{TaskID: task.ID, RunAt: time.Now().Add(-time.Minute), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
 			require.NoError(t, env.Schedules.Create(ctx, &schedule))
 			worker := NewWorkerService(nil, 1, env.Projects)

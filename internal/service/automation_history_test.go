@@ -29,8 +29,8 @@ func createHistoryInvocation(t *testing.T, fixture automationRuntimeFixture, suf
 	if status == "failed" {
 		invocation.ErrorMessage = "dispatch failed"
 	}
-	require.NoError(t, fixture.stores.Fixtures.SeedAutomationInvocation(t.Context(), invocation))
-	stored, err := fixture.repo.GetAutomationInvocation(t.Context(), invocation.ProjectID, invocation.AutomationID, invocation.ID)
+	require.NoError(t, fixture.stores.Fixtures.SeedAutomationInvocation(testOrgContext(t), invocation))
+	stored, err := fixture.repo.GetAutomationInvocation(testOrgContext(t), invocation.ProjectID, invocation.AutomationID, invocation.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	invocation = *stored
@@ -47,7 +47,7 @@ func TestAutomationHistoryStablePaginationAndProjectIsolation(t *testing.T) {
 
 func testAutomationHistoryStablePaginationAndProjectIsolation(t *testing.T, opts ...teststores.Option) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	for i := 0; i < 4; i++ {
 		invocation := createHistoryInvocation(t, fixture, fmt.Sprint(i), "completed")
 		require.NoError(t, fixture.stores.Fixtures.SetAutomationInvocationStart(ctx, invocation.ID, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)))
@@ -79,7 +79,7 @@ func TestAutomationHistoryInvocationIsolationWorkItemLifetimeAndReplay(t *testin
 
 func testAutomationHistoryInvocationIsolationWorkItemLifetimeAndReplay(t *testing.T, opts ...teststores.Option) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	invocationA := createHistoryInvocation(t, fixture, "a", "completed")
 	invocationB := createHistoryInvocation(t, fixture, "b", "completed")
 	producer := automationNodeByKey(t, fixture.definition, "vision_suggestions")
@@ -146,7 +146,7 @@ func TestAutomationHistoryMetricsAndHealthUsePersistedEvents(t *testing.T) {
 
 func testAutomationHistoryMetricsAndHealthUsePersistedEvents(t *testing.T, opts ...teststores.Option) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	invocation := createHistoryInvocation(t, fixture, "metrics", "completed")
 	producer := automationNodeByKey(t, fixture.definition, "vision_suggestions")
 	gate := automationNodeByKey(t, fixture.definition, "approval")
@@ -231,7 +231,7 @@ func TestAutomationHistoryReplayPaginationSeedsPersistedPriorState(t *testing.T)
 
 func testAutomationHistoryReplayPaginationSeedsPersistedPriorState(t *testing.T, opts ...teststores.Option) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	invocationA := createHistoryInvocation(t, fixture, "replay-a", "completed")
 	invocationB := createHistoryInvocation(t, fixture, "replay-b", "completed")
 	producer := automationNodeByKey(t, fixture.definition, "vision_suggestions")
@@ -276,7 +276,7 @@ func TestAutomationHistoryActivityCursorIsStableAndCollectionBound(t *testing.T)
 
 func testAutomationHistoryActivityCursorIsStableAndCollectionBound(t *testing.T, opts ...teststores.Option) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	invocation := createHistoryInvocation(t, fixture, "activity-pages", "completed")
 	producer := automationNodeByKey(t, fixture.definition, "vision_suggestions")
 	binding := models.AutomationBinding{AutomationID: fixture.definition.Automation.ID, VersionID: fixture.definition.Version.ID, InvocationID: invocation.ID, NodeID: producer.ID}
@@ -319,7 +319,7 @@ func TestAutomationHistoryWorkItemPaginationIsStableAndFilterBound(t *testing.T)
 
 func testAutomationHistoryWorkItemPaginationIsStableAndFilterBound(t *testing.T, opts ...teststores.Option) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	producer := automationNodeByKey(t, fixture.definition, "vision_suggestions")
 	binding := models.AutomationBinding{AutomationID: fixture.definition.Automation.ID, VersionID: fixture.definition.Version.ID, NodeID: producer.ID}
 	for i := 0; i < 6; i++ {
@@ -544,7 +544,7 @@ type automationHealthReconciliationFixture struct {
 
 func seedAutomationHealthReconciliationFixture(tb testing.TB, db *teststores.Env, automationCount int, now time.Time) automationHealthReconciliationFixture {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(tb)
 	projectRepo := db.Projects
 	project := models.Project{Name: fmt.Sprintf("Health reconciliation %d", automationCount)}
 	require.NoError(tb, projectRepo.Create(ctx, &project))
@@ -641,7 +641,7 @@ func insertAutomationHealthActivityResources(tb testing.TB, db *teststores.Env, 
 
 func attachAutomationHealthPullRequest(t *testing.T, fixture automationRuntimeFixture, invocationID string, updatedAt time.Time) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	pull := models.TaskPullRequest{TaskID: fixture.task.ID, PRNumber: 77, PRURL: "https://github.com/openvibely/openvibely/pull/77", PRState: "open"}
 	require.NoError(t, fixture.stores.TaskPullRequests.Upsert(ctx, &pull))
 	trigger := automationNodeByKey(t, fixture.definition, "vision_suggestions")

@@ -44,7 +44,7 @@ func TestTaskTabPresenceRequiresProjectAccess(t *testing.T) {
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.JSONEq(t, `{"titles":{"`+task.ID+`":"Still present"},"missing":["`+foreign.ID+`","deleted-task"]}`, rec.Body.String())
 	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
-	require.NoError(t, tc.stores.Tasks.Delete(ctx, task.ID))
+	require.NoError(t, tc.stores.Tasks.Delete(targetOwnerContext(t), task.ID))
 	rec = read()
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), task.ID)
