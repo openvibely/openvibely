@@ -84,85 +84,95 @@ templ OrganizationContent(content templ.Component) {
                     return roles;
                 }
                 const save = root.querySelector('[form="organization-settings"]');
-                let actionPending = false;
+                let saving = false;
                 function feedback() {
                     const name = settings.elements.name.value.trim();
                     const changed = name !== settings.elements.original_name.value || Object.keys(edits()).length;
-                    save.disabled = actionPending || !name || !changed;
+                    save.disabled = saving || !name || !changed;
                     root.querySelector('#org-feedback').textContent = changed ? 'Unsaved changes' : '';
                 }
                 feedback();
                 root.addEventListener('input', feedback);
                 root.addEventListener('htmx:configRequest', event => {
+                    event.detail.parameters.inline = '1';
                     if (event.target === settings) event.detail.parameters.roles = JSON.stringify(edits());
-                    if (event.target.matches('[data-immediate]')) event.detail.parameters.inline = '1';
                 });
-                // A successful POST starts an HX-Location GET before the POST finishes.
-                // Keep the controls locked until that refresh finishes as well.
+                function revoke(row) {
+                    if (row.previousElementSibling?.id === 'organization-invite-link') row.previousElementSibling.remove();
+                    row.querySelector('.muted').textContent = 'Revoked';
+                    row.querySelector('form').remove();
+                }
+                // Removing or demoting an issuer also invalidates their outstanding links.
+                function updateInvites(id, role) {
+                    for (const form of root.querySelectorAll('[data-revoke]')) {
+                        const row = form.closest('[data-issuer]');
+                        if (row.dataset.issuer === id && (!role || role === 'member' || (role === 'admin' && row.dataset.role === 'admin'))) revoke(row);
+                    }
+                }
+                function updateOwners() {
+                    if (root.dataset.owner !== 'true') return;
+                    const owners = root.querySelectorAll('[data-member][data-original="owner"][data-active="true"]');
+                    const hint = root.querySelector('[data-owner-hint]');
+                    if (hint) hint.hidden = owners.length !== 1;
+                    for (const field of owners) {
+                        field.disabled = saving || owners.length === 1;
+                        const remove = field.form.querySelector('button');
+                        if (!remove.hasAttribute('data-disabled-by-htmx')) remove.disabled = owners.length === 1;
+                    }
+                }
                 settings.addEventListener('htmx:beforeSend', event => {
-                    const controls = root.querySelectorAll('input:enabled, select:enabled, button:enabled');
+                    const xhr = event.detail.xhr;
+                    const controls = root.querySelectorAll('#org-name, select[data-member]:enabled');
+                    saving = true;
+                    save.disabled = true;
                     controls.forEach(control => control.disabled = true);
-                    function unlock() {
+                    xhr.addEventListener('loadend', () => {
+                        // A change to our own role reloads the page with fresh permissions.
+                        if (xhr.getResponseHeader('HX-Location')) return;
+                        saving = false;
                         controls.forEach(control => control.disabled = false);
-                    }
-                    let refresh;
-                    function trackRefresh(next) {
-                        const request = next.detail.requestConfig;
-                        if (request.verb === 'get' && request.path === '/organization' && next.detail.target === event.detail.target) {
-                            refresh = next.detail.xhr;
+                        if (xhr.status === 204) {
+                            const name = settings.elements.name;
+                            name.value = settings.elements.original_name.value = name.value.trim();
+                            for (const field of root.querySelectorAll('select[data-member]:enabled')) {
+                                if (field.value === field.dataset.original) continue;
+                                field.dataset.original = field.value;
+                                updateInvites(field.dataset.member, field.value);
+                            }
                         }
-                    }
-                    document.addEventListener('htmx:beforeSend', trackRefresh);
-                    event.detail.xhr.addEventListener('loadend', () => {
-                        document.removeEventListener('htmx:beforeSend', trackRefresh);
-                        if (refresh) refresh.addEventListener('loadend', unlock);
-                        else unlock();
+                        updateOwners();
+                        feedback();
                     });
                 });
-                // Immediate actions refresh membership and invitations. Keep the original
-                // values of dirty fields so a concurrent edit still conflicts on save.
-                root.addEventListener('htmx:beforeSend', event => {
-                    if (!event.target.matches('[data-immediate]')) return;
-                    actionPending = true;
-                    save.disabled = true;
-                    const xhr = event.detail.xhr;
-                    const target = event.detail.target;
-                    function restore(swap) {
-                        if (swap.detail.xhr !== xhr) return;
-                        const next = target.querySelector('#organization-container');
-                        const form = next?.querySelector('#organization-settings');
-                        if (!form?.elements.original_name || next.dataset.org !== root.dataset.org) return;
-                        if (settings.elements.name.value !== settings.elements.original_name.value) {
-                            form.elements.name.value = settings.elements.name.value;
-                            form.elements.original_name.value = settings.elements.original_name.value;
-                        }
-                        const roles = edits();
-                        for (const field of next.querySelectorAll('select[data-member]:enabled')) {
-                            const edit = roles[field.dataset.member];
-                            if (!edit) continue;
-                            field.value = edit.After;
-                            field.dataset.original = edit.Before;
-                        }
-                        form.dispatchEvent(new Event('input', {bubbles:true}));
+                root.addEventListener('htmx:afterRequest', event => {
+                    const form = event.target;
+                    if (event.detail.xhr.status !== 204) return;
+                    if (form.matches('[data-revoke]')) revoke(form.closest('[data-issuer]'));
+                    if (form.matches('[data-remove]')) {
+                        updateInvites(form.querySelector('select').dataset.member);
+                        form.closest('.setting-row').remove();
+                        updateOwners();
+                        feedback();
                     }
-                    target.addEventListener('htmx:afterSwap', restore, {once:true});
-                    xhr.addEventListener('loadend', () => {
-                        target.removeEventListener('htmx:afterSwap', restore);
-                        actionPending = false;
-                        if (root.isConnected) feedback();
-                    });
+                });
+                root.addEventListener('htmx:afterSwap', event => {
+                    if (event.detail.target.id !== 'org-invitations') return;
+                    root.querySelector('[data-no-invites]')?.remove();
+                    const links = root.querySelectorAll('#organization-invite-link');
+                    for (const old of Array.from(links).slice(1)) old.remove();
+                    initInviteCopy().catch(console.error);
                 });
             }
 
-            function initInviteCopy() {
+            async function initInviteCopy() {
                 var link = document.getElementById('organization-invite-link');
-                if (!link || !window.addCodeCopyButtons) return;
+                if (!link) return;
+                if (!window.addCodeCopyButtons) await window.ensureCodeCopyButtons();
                 window.addCodeCopyButtons(link);
                 var button = link.querySelector('.code-copy-btn');
                 if (button) button.setAttribute('aria-label', 'Copy invite link');
             }
-            if (window.addCodeCopyButtons) initInviteCopy();
-            else if (document.getElementById('organization-invite-link')) window.ensureCodeCopyButtons().then(initInviteCopy).catch(function(error) { console.error(error); });
+            initInviteCopy().catch(console.error);
         })();
     </script>
 }
