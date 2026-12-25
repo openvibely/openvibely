@@ -177,3 +177,27 @@ func TestScheduleCalendarRestoreIntervalAfterTimezoneChange(t *testing.T) {
 	require.Equal(t, nineDenver, *s.NextRun)
 	require.Equal(t, nineDenver.Add(6*time.Hour), *s.ComputeNextRun(nineDenver))
 }
+
+func TestScheduleCardIndividualSkipInsideGroupedUnskip(t *testing.T) {
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	s := &models.Schedule{ID: "task-schedule", Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatMinutes, RepeatInterval: 15}
+	card := TaskOccurrence{Task: persistence.TaskWithSchedule{Schedule: s}, OccurrenceTime: nine}
+	window := scheduleCardInterval(card)
+	restored := window
+	restored.Restored = true
+	for _, aggregate := range []bool{false, true} {
+		blackout := window
+		if aggregate {
+			blackout.ProjectWide = true
+		} else {
+			blackout.ScheduleID = ""
+		}
+		states := []models.ScheduleCalendarState{{Skips: []models.ScheduleSkip{blackout}}}
+		require.Equal(t, "full", scheduleCardSkipStatus(card, window, states))
+		states[0].Skips = append(states[0].Skips, restored)
+		require.Equal(t, "none", scheduleCardSkipStatus(card, window, states))
+		at := nine.Add(15 * time.Minute).Unix()
+		states[0].Skips = append(states[0].Skips, models.ScheduleSkip{ScheduleID: s.ID, StartAt: at, EndAt: at + 1})
+		require.Equal(t, "partial", scheduleCardSkipStatus(card, window, states))
+	}
+}
