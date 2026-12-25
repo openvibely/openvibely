@@ -138,7 +138,8 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	require.Contains(t, fullResponse.Body.String(), `data-project-id="`+project+`"`)
 
 	// Live page events use the remote socket, preserving application data verbatim.
-	desktop := httptest.NewServer(e)
+	// The HTTP client cannot forward the local Go principal over the wire.
+	desktop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.ServeHTTP(w, bootstrapRequest(r)) }))
 	defer desktop.Close()
 	streamCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

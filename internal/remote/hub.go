@@ -45,7 +45,8 @@ type ProjectChanges struct {
 	RemovedIDs []string
 }
 
-// Hub owns one live socket per signed-in user and saved server.
+// Hub owns one live socket per SessionOwner and saved server. The userID
+// argument on socket methods and callbacks is the local SessionOwner key.
 type Hub struct {
 	Client *http.Client
 	// OnTask and OnChat receive remote events with IDs already tagged.

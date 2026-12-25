@@ -16,6 +16,7 @@ import (
 	customauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
@@ -55,23 +56,27 @@ func workspaceActor(state customauth.State) string {
 	return state.WorkspaceActor
 }
 
-func (h *Handler) syncManagedRemotes(ctx context.Context) error {
+func (h *Handler) remoteOrganizations(ctx context.Context) ([]string, error) {
 	if _, identified := models.PrincipalFromContext(ctx); identified {
-		return authz.ErrDenied
+		return nil, authz.ErrDenied
 	}
-	orgs := []string{models.DefaultOrgID}
 	if org, scoped := persistence.MaintenanceOrg(ctx); scoped {
-		orgs = []string{org}
-	} else if h.organizationSvc != nil {
+		return []string{org}, nil
+	}
+	if h.organizationSvc != nil {
 		if inventory, ok := h.organizationSvc.Store.(interface {
 			ManagedRemoteOrganizations(context.Context) ([]string, error)
 		}); ok {
-			var err error
-			orgs, err = inventory.ManagedRemoteOrganizations(persistence.WithServerMaintenance(ctx))
-			if err != nil {
-				return err
-			}
+			return inventory.ManagedRemoteOrganizations(persistence.WithServerMaintenance(ctx))
 		}
+	}
+	return []string{models.DefaultOrgID}, nil
+}
+
+func (h *Handler) syncManagedRemotes(ctx context.Context) error {
+	orgs, err := h.remoteOrganizations(ctx)
+	if err != nil {
+		return err
 	}
 	var result error
 	for _, org := range orgs {
@@ -101,7 +106,7 @@ func (h *Handler) syncManagedRemoteOrg(ctx context.Context, org string) error {
 		var revoked []remoteSessionKey
 		h.remoteSessions.Lock()
 		for key, session := range h.remoteSessions.entries {
-			if session.managedOrg == org && !actors[key.userID] {
+			if session.managedOrg == org && !actors[remote.SessionPrincipal(key.userID).UserID] {
 				revoked = append(revoked, key)
 			}
 		}
@@ -207,12 +212,12 @@ func (h *Handler) syncManagedRemotesForUser(ctx context.Context, desired map[str
 		key := s.AccountUserID + ":" + s.WorkspaceID
 		d, ok := desired[key]
 		if !ok {
-			h.remoteSessions.dropServer(s.ID)
+			h.remoteSessions.dropServer(ctx, s.ID)
 			continue
 		}
 		d.ID, d.Enabled = s.ID, s.Enabled
 		if d.URL != s.URL || d.AccountConnectionID != s.AccountConnectionID || d.AccountConfigID != s.AccountConfigID {
-			h.remoteSessions.dropServer(s.ID)
+			h.remoteSessions.dropServer(ctx, s.ID)
 		}
 		next = append(next, d)
 		delete(desired, key)
@@ -236,7 +241,7 @@ func (h *Handler) syncManagedRemotesForUser(ctx context.Context, desired map[str
 		// Token-response metadata can lag workspace startup. Let the hub's
 		// existing retry loop discover availability instead of gating on it.
 		h.remoteSessions.Lock()
-		current := h.remoteSessions.entries[remoteSessionKey{s.AccountUserID, s.ID}]
+		current := h.remoteSessions.entries[remoteSessionKey{remote.SessionOwner(ctx), s.ID}]
 		active := current != nil && !current.expired
 		h.remoteSessions.Unlock()
 		if active {
@@ -314,7 +319,7 @@ func (h *Handler) connectManagedRemote(ctx context.Context, server pages.SavedSe
 		saved, err := h.findSavedServer(ctx, server.ID)
 		return err == nil && saved != nil && saved.Enabled && saved.AuthType == accountRemoteAuth && saved.URL == server.URL && saved.AccountConnectionID == server.AccountConnectionID && saved.AccountConfigID == server.AccountConfigID
 	}
-	if !h.remoteSessions.connect(server.AccountUserID, server.ID, session, current) {
+	if !h.remoteSessions.connect(remote.SessionOwner(ctx), server.ID, session, current) {
 		return fmt.Errorf("Hosted workspace changed")
 	}
 	return nil
@@ -354,7 +359,7 @@ func (h *Handler) revokeManagedAccount(ctx context.Context, cfg *models.LLMConfi
 	}
 	for _, s := range servers {
 		if s.AuthType == accountRemoteAuth && s.AccountConnectionID == cfg.OAuthConnectionID && (s.AccountConnectionID != "" || s.AccountConfigID == cfg.ID) {
-			h.remoteSessions.dropServer(s.ID)
+			h.remoteSessions.dropServer(ctx, s.ID)
 		}
 	}
 	return nil

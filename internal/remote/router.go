@@ -10,6 +10,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/cardcursor"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
@@ -32,6 +33,37 @@ func callerUserID(ctx context.Context) string {
 		return p.UserID
 	}
 	return models.BootstrapUserID
+}
+
+// SessionOwner identifies the local user and organization for sockets, cached
+// projections and event audiences. Never send this key as a remote user ID.
+// Keep the original key for default-organization and auth-off sessions.
+func SessionOwner(ctx context.Context) string {
+	p, identified := models.PrincipalFromContext(ctx)
+	if !identified {
+		// Maintenance has no personal socket. Preserve legacy auth-off callers.
+		if _, scoped := persistence.MaintenanceOrg(ctx); scoped || persistence.ServerMaintenance(ctx) {
+			return ""
+		}
+		return models.BootstrapUserID
+	}
+	user := p.UserID
+	if user == "" || strings.ContainsRune(user, 0) || strings.ContainsRune(p.OrgID, 0) {
+		return ""
+	}
+	if p.OrgID == "" || p.OrgID == models.DefaultOrgID {
+		return user
+	}
+	return p.OrgID + "\x00" + user
+}
+
+// SessionPrincipal splits an internal session key for local persistence only.
+func SessionPrincipal(owner string) models.Principal {
+	org, user, scoped := strings.Cut(owner, "\x00")
+	if !scoped {
+		org, user = models.DefaultOrgID, owner
+	}
+	return models.Principal{UserID: user, OrgID: org}
 }
 
 type serverContextKey struct{}
@@ -85,7 +117,7 @@ func (r *Router) Remote(ctx context.Context, store, method string, args []any, l
 		if local == nil || aggregate == "" || !IsRead(store, method) || r.Hub == nil || !mergeable(results) {
 			return false
 		}
-		servers := r.Hub.Servers(callerUserID(ctx))
+		servers := r.Hub.Servers(SessionOwner(ctx))
 		var scopes map[string][]string
 		if models.IsSharedProjectID(aggregate) {
 			servers, scopes = sharedScopes(ctx, servers)
@@ -162,7 +194,7 @@ func sharedScopes(ctx context.Context, servers []string) ([]string, map[string][
 }
 
 func (r *Router) call(ctx context.Context, server, store, method string, args []any, scope []string, results []any) error {
-	conn := r.Hub.Get(callerUserID(ctx), server)
+	conn := r.Hub.Get(SessionOwner(ctx), server)
 	if conn == nil {
 		return ErrUnavailable
 	}

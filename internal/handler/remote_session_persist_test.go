@@ -10,9 +10,12 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
+	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/stretchr/testify/require"
@@ -198,4 +201,56 @@ func TestSavedRemoteCookiesKeepTheirAttributes(t *testing.T) {
 
 	restored.jar.SetCookies(base, []*http.Cookie{{Name: "session", Path: "/", MaxAge: -1}})
 	require.Len(t, restored.jar.storedCookies(), 1, "a cleared cookie is forgotten")
+}
+
+func TestRemoteLocalOrganizationIsolation(t *testing.T) {
+	env := teststores.New(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	start := func() *Handler {
+		h := restartedHandler(t, env.Stores)
+		h.SetOrganizationService(service.NewOrganizationService(env.Stores.Organizations, "secret"))
+		h.SetProjectAccessService(service.NewProjectAccessService(env.Stores.ProjectAccess))
+		return h
+	}
+	h := start()
+	id := newServerID()
+	connect := func(ctx context.Context) string {
+		srv, _, _ := fakeRemoteOV(t, "secret")
+		server := pages.SavedServer{ID: id, Name: "Box", URL: srv.URL, Username: "alice", Enabled: true}
+		require.NoError(t, h.storeSavedServers(ctx, []pages.SavedServer{server}))
+		session, err := h.remoteSessions.login(ctx, server, "secret")
+		require.NoError(t, err)
+		h.remoteSessions.put(remote.SessionOwner(ctx), id, session)
+		return srv.URL
+	}
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	other := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	firstURL := connect(ctx)
+	require.True(t, h.remoteSignedIn(ctx, id))
+	require.False(t, h.remoteSignedIn(other, id))
+	require.False(t, h.remoteSignedIn(persistence.WithMaintenanceOrg(t.Context(), "second"), id))
+	require.False(t, h.remoteSignedIn(models.WithPrincipal(t.Context(), models.Principal{OrgID: models.DefaultOrgID}), id))
+	require.ErrorIs(t, h.remoteHub().Act(other, id, "unused", "", nil), remote.ErrUnavailable)
+	var projects []models.ProjectAPIItem
+	require.ErrorIs(t, h.remoteHub().Read(other, id, "Projects", "ListAPIProjects", nil, &projects, new(error)), remote.ErrUnavailable)
+	require.Empty(t, h.remoteHub().Servers(remote.SessionOwner(other)))
+	secondURL := connect(other)
+	frame := liveFrame{Data: events.TaskEvent{ProjectID: remoteid.ID(id, "0123456789abcdef0123456789abcdef"), RemoteUserID: remote.SessionOwner(other)}}
+	require.True(t, h.liveEventVisible(other, nil, frame))
+	require.False(t, h.liveEventVisible(ctx, nil, frame))
+	restarted := start()
+	restarted.RestoreRemoteSessions(t.Context())
+	for c, want := range map[context.Context]string{ctx: firstURL, other: secondURL} {
+		session := restarted.remoteSessions.get(remote.SessionOwner(c), id)
+		require.NotNil(t, session)
+		require.Equal(t, want, session.base.String())
+		require.True(t, restarted.remoteSignedIn(c, id))
+	}
+	restarted.remoteSessions.dropServer(other, id)
+	require.False(t, restarted.remoteSignedIn(other, id))
+	require.True(t, restarted.remoteSignedIn(ctx, id))
+	again := start()
+	again.RestoreRemoteSessions(t.Context())
+	require.False(t, again.remoteSignedIn(other, id))
+	require.True(t, again.remoteSignedIn(ctx, id))
 }

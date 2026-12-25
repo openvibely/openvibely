@@ -50,7 +50,7 @@ func TestManagedRemoteDiscoveryUsesAccountReferenceAndDisconnects(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, servers, 1)
 	server := servers[0]
-	t.Cleanup(func() { h.remoteSessions.dropServer(server.ID) })
+	t.Cleanup(func() { h.remoteSessions.dropServer(t.Context(), server.ID) })
 	require.Equal(t, accountRemoteAuth, server.AuthType)
 	require.Equal(t, cfg.OAuthConnectionID, server.AccountConnectionID)
 	raw, _ := json.Marshal(server)
@@ -357,7 +357,7 @@ func TestManagedRemoteRetriesStartingWorkspaceWithoutMetadataRefresh(t *testing.
 	require.NoError(t, err)
 	require.Len(t, servers, 1)
 	id := servers[0].ID
-	defer h.remoteSessions.dropServer(id)
+	defer h.remoteSessions.dropServer(t.Context(), id)
 	conn := hub.Get(models.BootstrapUserID, id)
 	require.NotNil(t, conn, "startup metadata must not prevent starting the hub")
 	select {
@@ -425,7 +425,7 @@ func TestManagedRemoteUsesSigningInLocalUser(t *testing.T) {
 	require.Len(t, servers, 2)
 	require.Equal(t, manual, servers[0])
 	hosted := servers[1]
-	t.Cleanup(func() { h.remoteSessions.dropServer(hosted.ID) })
+	t.Cleanup(func() { h.remoteSessions.dropServer(actorCtx, hosted.ID) })
 	require.Equal(t, user.UserID, hosted.AccountUserID)
 	require.NotNil(t, h.remoteSessions.get(user.UserID, hosted.ID))
 	require.Nil(t, h.remoteSessions.get(models.BootstrapUserID, hosted.ID))
@@ -461,7 +461,7 @@ func TestManagedRemoteUsesSigningInLocalUser(t *testing.T) {
 	// A user-disabled entry must stay disabled in that user's preferences.
 	servers[1].Enabled = false
 	require.NoError(t, h.storeSavedServers(actorCtx, servers))
-	h.remoteSessions.dropServer(hosted.ID)
+	h.remoteSessions.dropServer(actorCtx, hosted.ID)
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
 	saved, err = h.findSavedServer(actorCtx, hosted.ID)
 	require.NoError(t, err)
@@ -503,13 +503,13 @@ func TestManagedRemoteReconnectUsesLocalOrganization(t *testing.T) {
 		require.Len(t, servers, 1)
 		id := servers[0].ID
 		ids[org] = id
-		t.Cleanup(func() { h.remoteSessions.dropServer(id) })
-		h.remoteSessions.dropServer(id)
+		t.Cleanup(func() { h.remoteSessions.dropServer(ctx, id) })
+		h.remoteSessions.dropServer(ctx, id)
 	}
 	require.NotEqual(t, ids[models.DefaultOrgID], ids["second"])
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
 	for org, id := range ids {
-		session := h.remoteSessions.get(models.BootstrapUserID, id)
+		session := h.remoteSessions.get(remote.SessionOwner(contexts[org]), id)
 		require.NotNil(t, session)
 		header := http.Header{}
 		require.NoError(t, session.authorize(t.Context(), header))

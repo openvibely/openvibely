@@ -70,10 +70,12 @@ func signedIn(req *http.Request) *http.Request {
 
 func setRepoURL(t *testing.T, h *Handler, id, repoURL string) {
 	t.Helper()
-	p, err := h.projectSvc.GetByID(context.Background(), id)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	p, err := h.projectSvc.GetByID(ctx, id)
 	require.NoError(t, err)
+	require.NotNil(t, p)
 	p.RepoURL = repoURL
-	require.NoError(t, h.projectSvc.Update(context.Background(), p))
+	require.NoError(t, h.projectSvc.Update(ctx, p))
 }
 
 func TestSharedProjectAcrossMachines(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -222,7 +223,7 @@ func (h *Handler) sharedProjectMissing(c echo.Context) error {
 			return err
 		}
 		// Only servers that reconnect on their own are worth waiting for.
-		userID := principalUserID(r.Context())
+		userID := remote.SessionOwner(r.Context())
 		restoring := h.restoring()
 		var names []string
 		for id, name := range waiting {

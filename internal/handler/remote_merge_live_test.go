@@ -143,10 +143,12 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	all := nextAll()
 	require.Contains(t, all.Tasks, taskID)
 	require.NotContains(t, all.Tasks, task.ID)
-	updated, err := owner.taskRepo.GetByID(ctx, task.ID)
+	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	updated, err := owner.taskRepo.GetByID(ownerCtx, task.ID)
 	require.NoError(t, err)
+	require.NotNil(t, updated)
 	updated.Title = "Renamed on owner"
-	require.NoError(t, owner.taskRepo.Update(ctx, updated))
+	require.NoError(t, owner.taskRepo.Update(ownerCtx, updated))
 	owner.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project.ID, TaskID: task.ID})
 	for _, patch := range []taskPatch{nextState(), nextAll()} {
 		require.Equal(t, updated.Title, patch.Tasks[taskID].Title)

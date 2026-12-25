@@ -96,7 +96,7 @@ func serversRequest(method, target string, form url.Values) *http.Request {
 	}
 	req.Header.Set("Origin", "http://example.com")
 	req.Header.Set("HX-Request", "true")
-	return req
+	return bootstrapRequest(req)
 }
 
 func savedServerID(t *testing.T, h *Handler) string {
@@ -162,8 +162,10 @@ func TestSaveServerConnectsAndRunsRemoteActions(t *testing.T) {
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPatch, "/tasks/"+remoteTask+"/category", url.Values{"category": {string(models.CategoryCompleted)}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	moved, err := owner.taskRepo.GetByID(context.Background(), task.ID)
+	ownerCtx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	moved, err := owner.taskRepo.GetByID(ownerCtx, task.ID)
 	require.NoError(t, err)
+	require.NotNil(t, moved)
 	require.Equal(t, models.CategoryCompleted, moved.Category)
 
 	revoked.Store(true)

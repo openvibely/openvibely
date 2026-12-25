@@ -175,7 +175,7 @@ func (h *Handler) liveEventVisible(ctx context.Context, cache liveProjectVisibil
 	if _, ok := remoteid.ServerOf(projectID); ok {
 		// The remote filtered this event for the account behind the delivering socket.
 		p, ok := models.PrincipalFromContext(ctx)
-		return ok && liveOrg(p.OrgID) == models.DefaultOrgID && remoteUser != "" && remoteUser == p.UserID
+		return ok && p.UserID != "" && remoteUser == remote.SessionOwner(ctx)
 	}
 	return cache[projectID]
 }
@@ -518,7 +518,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	}
 	repositoryChanged, unwatchRepositories := h.repositoryChanges()
 	defer unwatchRepositories()
-	serversChanged, unwatchServers := h.remoteSessions.watch(principalUserID(ctx))
+	serversChanged, unwatchServers := h.remoteSessions.watch(remote.SessionOwner(ctx))
 	defer unwatchServers()
 	var repositorySnapshot map[string]models.ProjectAPIItem
 	// Ordinary pages replace the default watch. Split panes own independent
@@ -1117,15 +1117,15 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	}
 	watchChecklist := cmd.Checklist && (cmd.TaskOnly || cmd.paneInspector()) && !cmd.LocalOnly
 	var peerLoss chan struct{}
-	if server, remote := remoteid.ServerOf(cmd.TaskID); (cmd.TaskOnly || watchChecklist) && remote {
+	if server, isRemote := remoteid.ServerOf(cmd.TaskID); (cmd.TaskOnly || watchChecklist) && isRemote {
 		if hub := h.remoteHub(); hub != nil {
 			peerLoss = make(chan struct{}, 1)
-			defer hub.WatchReconcile(principalUserID(ctx), server, peerLoss)()
+			defer hub.WatchReconcile(remote.SessionOwner(ctx), server, peerLoss)()
 		}
 	}
 	var serversChanged <-chan struct{}
 	if !cmd.TaskOnly && models.IsSharedProjectID(cmd.ProjectID) {
-		ch, unwatch := h.remoteSessions.watch(principalUserID(ctx))
+		ch, unwatch := h.remoteSessions.watch(remote.SessionOwner(ctx))
 		defer unwatch()
 		serversChanged = ch
 	}
@@ -1175,7 +1175,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	var remoteOverflow func() bool
 	server, remoteTask := remoteid.ServerOf(cmd.TaskID)
 	if remoteTask && cmd.Op != "account_usage" {
-		conn := h.remoteHub().Get(principalUserID(ctx), server)
+		conn := h.remoteHub().Get(remote.SessionOwner(ctx), server)
 		if conn == nil || !h.remoteSignedIn(ctx, server) {
 			send(liveFrame{Event: "retry", Data: "remote server unavailable"})
 			return
@@ -1288,7 +1288,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				}
 				continue
 			}
-			if cmd.LocalOnly && ev.RemoteUserID != "" {
+			if ev.RemoteUserID != "" && (cmd.LocalOnly || ev.RemoteUserID != remote.SessionOwner(ctx)) {
 				continue
 			}
 			if (ev.Type == events.AccountUsageUpdated && cmd.Op != "account_usage") || (models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID]) {
@@ -1309,11 +1309,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				if !ok || p.UserID == "" {
 					continue
 				}
-				if ev.RemoteUserID != "" {
-					if ev.RemoteUserID != p.UserID {
-						continue
-					}
-				} else {
+				if ev.RemoteUserID == "" {
 					if ev.MentionRecipient != p.UserID || h.alertSvc == nil {
 						continue
 					}
@@ -1332,7 +1328,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			}
 			if ev.Type == events.GitActionChanged {
 				// Keep the typed event for the delivery-time project visibility check.
-				if (ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) && (cmd.LocalOnly || cmd.TaskID == "" || cmd.TaskID == ev.TaskID) && !send(liveFrame{Event: string(ev.Type), Data: ev}) {
+				if (cmd.LocalOnly || cmd.TaskID == "" || cmd.TaskID == ev.TaskID) && !send(liveFrame{Event: string(ev.Type), Data: ev}) {
 					return
 				}
 				continue
@@ -1340,34 +1336,32 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if ev.Type == events.ChecklistChanged && !cmd.LocalOnly {
 				continue
 			}
-			if ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx) {
-				if ev.Type == events.AlertCreated || strings.HasPrefix(string(ev.Type), "task_") {
-					cmd.signalBadge()
-				}
-				single := ev.TaskID != "" && (!cmd.paneInspector() || cmd.TaskID == ev.TaskID)
-				bulk := ev.Type == events.TaskProjectionChanged && len(ev.TaskIDs) > 0
-				if cmd.updates != nil && (single || bulk) && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
-					select {
-					case cmd.updates <- ev:
-						if ev.Type == events.TaskMerged && cmd.TaskState {
-							continue
-						}
-					default:
-						select {
-						case cmd.taskLoss <- struct{}{}:
-						default:
-						}
+			if ev.Type == events.AlertCreated || strings.HasPrefix(string(ev.Type), "task_") {
+				cmd.signalBadge()
+			}
+			single := ev.TaskID != "" && (!cmd.paneInspector() || cmd.TaskID == ev.TaskID)
+			bulk := ev.Type == events.TaskProjectionChanged && len(ev.TaskIDs) > 0
+			if cmd.updates != nil && (single || bulk) && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
+				select {
+				case cmd.updates <- ev:
+					if ev.Type == events.TaskMerged && cmd.TaskState {
+						continue
 					}
-				} else if !cmd.paneInspector() || ev.TaskID == "" || ev.TaskID == cmd.TaskID {
-					cmd.invalidateTasks(string(ev.Type))
+				default:
+					select {
+					case cmd.taskLoss <- struct{}{}:
+					default:
+					}
 				}
+			} else if !cmd.paneInspector() || ev.TaskID == "" || ev.TaskID == cmd.TaskID {
+				cmd.invalidateTasks(string(ev.Type))
 			}
 			if ev.Type == events.TaskProjectionChanged && !cmd.LocalOnly {
 				continue
 			}
 			frame := liveFrame{Event: string(ev.Type), Data: ev}
 			if cmd.ProjectID == ev.ProjectID && ev.TaskID != "" && ev.ExecID != "" &&
-				(ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) && (ev.Type == events.TaskThreadExecutionStarted || ev.Type == events.TaskThreadInputApplied) && cmd.watchesPrompts(ev.TaskID) {
+				(ev.Type == events.TaskThreadExecutionStarted || ev.Type == events.TaskThreadInputApplied) && cmd.watchesPrompts(ev.TaskID) {
 				frame.PromptReference = h.livePromptReference(ctx, ev.ProjectID, ev.TaskID, ev.ExecID)
 			}
 			if !send(frame) {
@@ -1377,7 +1371,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if !ok {
 				return
 			}
-			if cmd.LocalOnly && ev.RemoteUserID != "" {
+			if ev.RemoteUserID != "" && (cmd.LocalOnly || ev.RemoteUserID != remote.SessionOwner(ctx)) {
 				continue
 			}
 			// All-project badge subscriptions need invalidation, not other projects' chat frames.
@@ -1401,7 +1395,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				cmd.signalBadge()
 			}
 			frame := liveFrame{Event: string(ev.Type), Data: ev}
-			if !cmd.LocalOnly && cmd.ProjectID == ev.ProjectID && !ev.IsTaskFollowup && ev.ExecID != "" && (ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) {
+			if !cmd.LocalOnly && cmd.ProjectID == ev.ProjectID && !ev.IsTaskFollowup && ev.ExecID != "" {
 				if ev.Type == events.ChatNewMessage && !ev.Queued && cmd.watchesPrompts("") {
 					frame.PromptReference = h.livePromptReference(ctx, ev.ProjectID, "", ev.ExecID)
 				}
@@ -1628,7 +1622,7 @@ func clampOffsetToUTF8Boundary(offset int, s string) int {
 // this reader falls behind, the hub drops the stream and it resumes from the
 // last delivered offset, so the remote socket never blocks.
 func (h *Handler) relayExecution(ctx context.Context, server string, cmd liveCommand, send func(liveFrame) bool) {
-	conn := h.remoteHub().Get(principalUserID(ctx), server)
+	conn := h.remoteHub().Get(remote.SessionOwner(ctx), server)
 	if conn == nil {
 		send(liveFrame{Event: "retry", Data: "remote server unavailable"})
 		return
