@@ -561,7 +561,7 @@ func TestLiveWebSocketAccountUsageInvalidation(t *testing.T) {
 	client.next(t, "projects", "subscribed")
 	client.send(t, liveCommand{Op: "account_usage", ID: "usage"})
 	client.next(t, "usage", "subscribed")
-	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
+	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: models.DefaultOrgID})
 	frame := client.next(t, "usage", "account_usage_updated")
 	encoded, err := json.Marshal(frame.Data)
 	require.NoError(t, err)
@@ -596,8 +596,11 @@ func TestAccountUsageSubscriptionRequiresCurrentAdmin(t *testing.T) {
 	require.False(t, tc.handler.liveSubscriptionAllowed(ctx, cmd))
 	require.NoError(t, tc.stores.Organizations.ChangeMember(t.Context(), models.BootstrapUserID, user.UserID, "admin", false))
 	require.True(t, tc.handler.liveSubscriptionAllowed(ctx, cmd))
+	frame := liveFrame{subscription: &liveSubscription{command: cmd}, Data: events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: user.OrgID}}
+	require.True(t, tc.handler.liveEventVisible(ctx, nil, frame))
 	require.NoError(t, tc.stores.Organizations.ChangeMember(t.Context(), models.BootstrapUserID, user.UserID, "member", false))
 	require.False(t, tc.handler.liveSubscriptionAllowed(ctx, cmd))
+	require.False(t, tc.handler.liveEventVisible(ctx, nil, frame))
 }
 
 func TestLiveWebSocketAccountUsageRevocation(t *testing.T) {
@@ -976,4 +979,17 @@ func TestTaskThreadSocketModelLookups(t *testing.T) {
 			require.Equal(t, test.reads, projects.reads)
 		})
 	}
+}
+
+func TestAccountUsageDeliveryOrganization(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	tc.handler.SetOrganizationService(org)
+	require.NoError(t, tc.stores.Fixtures.SeedOrganizationOwner(t.Context(), "other", models.BootstrapUserID))
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "other"})
+	frame := liveFrame{subscription: &liveSubscription{command: liveCommand{Op: "account_usage"}}, Data: events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: "other"}}
+	require.True(t, tc.handler.liveEventVisible(ctx, nil, frame))
+	require.False(t, tc.handler.liveEventVisible(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), nil, frame))
+	frame.Data = events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: models.DefaultOrgID}
+	require.False(t, tc.handler.liveEventVisible(ctx, nil, frame))
 }

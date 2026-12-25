@@ -77,7 +77,7 @@ func (s *UsageAnalyticsService) runtimeUsageContext(ctx context.Context, project
 		if !s.authOff {
 			return ctx, false, authz.ErrDenied
 		}
-		principal = models.Principal{UserID: models.BootstrapUserID}
+		principal = models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
 		ctx = models.WithPrincipal(ctx, principal)
 	}
 	if err := s.projectAccess.Require(ctx, projectID, authz.View); err != nil {
@@ -232,7 +232,7 @@ func (s *UsageAnalyticsService) ListUsageAccounts(ctx context.Context) ([]UsageA
 	if s.llmConfigRepo == nil {
 		return result, nil
 	}
-	configs, err := s.llmConfigRepo.List(ctx)
+	configs, err := s.accountUsageConfigs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func (s *UsageAnalyticsService) buildAnalyticsAccountLimitBase(ctx context.Conte
 	configsByID := map[string]models.LLMConfig{}
 	refreshErrors := map[string]string{}
 	if s.llmConfigRepo != nil {
-		configs, err := s.llmConfigRepo.List(ctx)
+		configs, err := s.accountUsageConfigs(ctx)
 		if err != nil {
 			view.Errors = append(view.Errors, fmt.Sprintf("listing OAuth accounts: %v", err))
 		} else {

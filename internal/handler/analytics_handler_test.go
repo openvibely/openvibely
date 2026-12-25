@@ -82,6 +82,7 @@ func TestGetAnalyticsUsage_AccountLimitsProjectionOmitsFullUsageSections(t *test
 		t.Fatalf("create oauth config: %v", err)
 	}
 	if err := tc.usageRepo.RecordUsageEvent(ctx, &models.LLMUsageEvent{
+		ProjectID:     "default",
 		Provider:      "openai",
 		AgentConfigID: cfg.ID,
 		Model:         "gpt-5.3-codex",
@@ -1088,7 +1089,7 @@ func TestGetAnalyticsUsage_DefaultUsesLiveLimitsWithoutFallback(t *testing.T) {
 	ctx := context.Background()
 	cfg := &models.LLMConfig{Name: "Live usage", Provider: models.ProviderOpenAI, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "account"}
 	require.NoError(t, tc.llmConfigRepo.Create(ctx, cfg))
-	require.NoError(t, tc.usageRepo.RecordUsageEvent(ctx, &models.LLMUsageEvent{Provider: "openai", Model: "test", Operation: "task", Status: "completed", InputTokens: 100, OutputTokens: 50, OccurredAt: time.Now()}))
+	require.NoError(t, tc.usageRepo.RecordUsageEvent(ctx, &models.LLMUsageEvent{ProjectID: "default", Provider: "openai", Model: "test", Operation: "task", Status: "completed", InputTokens: 100, OutputTokens: 50, OccurredAt: time.Now()}))
 	calls := 0
 	tc.handler.usageAnalyticsSvc.SetAccountUsageFetcher(func(context.Context, models.LLMConfig) (*models.AccountUsageResult, error) {
 		calls++

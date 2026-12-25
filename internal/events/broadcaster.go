@@ -84,13 +84,14 @@ type GitPreferences struct {
 
 // TaskEvent represents a task state change event
 type TaskEvent struct {
+	AudienceOrgID  string             `json:"-"`
 	GitPreferences *GitPreferences    `json:"preferences,omitempty"`
 	Merge          *MergeNotification `json:"merge,omitempty"`
 	GitPickerID    string             `json:"picker_id,omitempty" remote:"raw"`
 
 	ShowTaskToast       bool          `json:"show_task_toast,omitempty"` // Set per recipient by the originating server.
-	MentionRecipient    string        `json:"-"` // Local only. Peers use their authenticated socket identity.
-	RemoteUserID        string        `json:"-"` // local owner of the remote socket that delivered the event
+	MentionRecipient    string        `json:"-"`                         // Local only. Peers use their authenticated socket identity.
+	RemoteUserID        string        `json:"-"`                         // local owner of the remote socket that delivered the event
 	AlertSource         string        `json:"alert_source,omitempty"`
 	AlertTitle          string        `json:"alert_title,omitempty"`
 	AlertSeverity       string        `json:"alert_severity,omitempty"`
@@ -220,10 +221,10 @@ func (e TaskEvent) ToSSE() string {
 // Missed signals that this subscriber lost one or more events.
 func (b *Broadcaster) Missed(sub Subscriber) <-chan struct{} { return b.core.Missed(sub) }
 
-// SubscribeAccountUsage receives only global account-usage invalidations.
-func (b *Broadcaster) SubscribeAccountUsage() (Subscriber, error) {
+// SubscribeAccountUsage receives only account-usage invalidations for this organization.
+func (b *Broadcaster) SubscribeAccountUsage(org string) (Subscriber, error) {
 	return b.core.subscribeFiltered("", func(event TaskEvent) bool {
-		return event.Type == AccountUsageUpdated && event.ProjectID == ""
+		return org != "" && event.AudienceOrgID == org && event.Type == AccountUsageUpdated && event.ProjectID == ""
 	})
 }
 

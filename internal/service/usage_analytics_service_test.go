@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,7 +29,7 @@ import (
 
 func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := usageFixtureContext()
 	openAI := &models.LLMConfig{
 		Name: "A OpenAI model alias", Provider: models.ProviderOpenAI, Model: "test",
 		AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "openai-access-secret",
@@ -124,7 +125,7 @@ func TestAccountUsageGroupDisplayIdentityUsesConnectionLabelWhenUnambiguous(t *t
 
 func TestUsageAnalyticsService_AccountInventoryAndScopedLimits(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := usageFixtureContext()
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
 	svc := NewUsageAnalyticsService(usageRepo, configRepo)
@@ -786,10 +787,10 @@ func TestUsageAnalyticsService_FetchesLiveOAuthAccountUsage(t *testing.T) {
 		t.Fatalf("create api key config: %v", err)
 	}
 
-	calls := 0
+	var calls atomic.Int32
 	svc := NewUsageAnalyticsService(usageRepo, configRepo)
 	svc.SetAccountUsageFetcher(func(ctx context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
-		calls++
+		calls.Add(1)
 		pct := 42.0
 		window := 300
 		reset := "2026-06-04T05:59:00Z"
@@ -810,7 +811,7 @@ func TestUsageAnalyticsService_FetchesLiveOAuthAccountUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildAnalyticsUsage: %v", err)
 	}
-	if calls != 2 {
+	if calls := calls.Load(); calls != 2 {
 		t.Fatalf("expected two OAuth fetches, got %d", calls)
 	}
 	if len(view.AccountLimits) != 2 {

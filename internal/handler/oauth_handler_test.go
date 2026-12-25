@@ -2913,7 +2913,7 @@ func TestOpenVibelyOAuthCompletionRefreshesSharedUsage(t *testing.T) {
 		return &models.AccountUsageResult{Provider: "openvibely"}, nil
 	})
 	updated := make(chan struct{}, 10)
-	shared := svc.EnableSharedAccountUsage(context.Background(), func() { updated <- struct{}{} }, nil)
+	shared := svc.EnableSharedAccountUsage(context.Background(), func(string) { updated <- struct{}{} }, nil)
 	defer shared.Stop()
 	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(&oauthPendingFlow{
 		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID, ConfigID: model.ID, ConfigRevision: model.OAuthConfigRevision, ConnectionID: model.OAuthConnectionID,

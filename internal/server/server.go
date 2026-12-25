@@ -1212,9 +1212,8 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		}
 	}
 
-	sharedAccountUsage := usageAnalyticsSvc.EnableSharedAccountUsage(srvCtx, func() {
-		// Global invalidation only; snapshots remain behind the admin-only API.
-		broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
+	sharedAccountUsage := usageAnalyticsSvc.EnableSharedAccountUsage(srvCtx, func(org string) {
+		broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: org})
 	}, accountUsageMonitor.EvaluateSnapshot)
 	var hostedPendingStore *auth.PendingStore
 	if cfg.AuthMode == auth.AuthModeHostedSSO {
@@ -1279,7 +1278,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	if guestBootstrap {
 		guestFirstAttempt = service.StartManagedGuest(persistence.WithMaintenanceOrg(srvCtx, models.DefaultOrgID), localStores.LLMConfigs, guestClient, func() {
 			usageAnalyticsSvc.SyncSharedAccountUsage()
-			broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
+			broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: models.DefaultOrgID})
 		})
 	}
 	h.SetLiveLimits(cfg.LiveLimits)

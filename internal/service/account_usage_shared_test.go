@@ -15,6 +15,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
+	"github.com/stretchr/testify/require"
 )
 
 func usageFixtureContext() context.Context {
@@ -338,7 +339,7 @@ func TestSharedUsageLegacyReportingReplacesRead(t *testing.T) {
 		p := 31.0
 		return &models.AccountUsageResult{PrimaryUsedPercent: &p}, nil
 	})
-	c := svc.EnableSharedAccountUsage(usageFixtureContext(), func() { published.Add(1) }, func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error {
+	c := svc.EnableSharedAccountUsage(usageFixtureContext(), func(string) { published.Add(1) }, func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error {
 		evaluated.Add(1)
 		return nil
 	})
@@ -410,11 +411,11 @@ func TestSharedUsageModelChangesPreserveCoordination(t *testing.T) {
 					waitShared(t, func() bool {
 						c.mu.Lock()
 						defer c.mu.Unlock()
-						return !c.entries[c.accountKeys[accounts[0].Key]].snapshot.Refreshing
+						return !c.entryLocked(models.DefaultOrgID, accounts[0].Key).snapshot.Refreshing
 					})
 				}
 				c.mu.Lock()
-				entry := c.entries[c.accountKeys[accounts[0].Key]]
+				entry := c.entryLocked(models.DefaultOrgID, accounts[0].Key)
 				c.mu.Unlock()
 				resetStarted := make(chan struct{})
 				resetFinished := make(chan error, 1)
@@ -449,7 +450,7 @@ func TestSharedUsageModelChangesPreserveCoordination(t *testing.T) {
 					t.Fatal(err)
 				}
 				c.mu.Lock()
-				same := c.entries[c.accountKeys[current[0].Key]] == entry
+				same := c.entryLocked(models.DefaultOrgID, current[0].Key) == entry
 				c.mu.Unlock()
 				if !same {
 					t.Fatal("scheduler replaced account entry")
@@ -471,7 +472,7 @@ func TestSharedUsageModelChangesPreserveCoordination(t *testing.T) {
 				waitShared(t, func() bool {
 					c.mu.Lock()
 					defer c.mu.Unlock()
-					e := c.entries[c.accountKeys[current[0].Key]]
+					e := c.entryLocked(models.DefaultOrgID, current[0].Key)
 					return !e.snapshot.Refreshing && len(e.snapshot.AccountLimits) > 0
 				})
 			})
@@ -494,17 +495,17 @@ func TestSharedUsageSyncInventoryDetectsAddAndDelete(t *testing.T) {
 	})
 
 	var updatedCount atomic.Int32
-	c := svc.EnableSharedAccountUsage(ctx, func() { updatedCount.Add(1) }, nil)
+	c := svc.EnableSharedAccountUsage(ctx, func(string) { updatedCount.Add(1) }, nil)
 	defer c.Stop()
 
 	cachedSnapshot := func(key string) (AccountUsageSnapshot, bool) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		identity, ok := c.accountKeys[key]
+		identity, ok := c.accountKeys[models.DefaultOrgID][key]
 		if !ok {
 			return AccountUsageSnapshot{}, false
 		}
-		e, ok := c.entries[identity]
+		e, ok := c.entries[usageIdentity{models.DefaultOrgID, identity}]
 		if !ok {
 			return AccountUsageSnapshot{}, false
 		}
@@ -670,5 +671,158 @@ func TestSharedUsageInitiallyRevokedAccountReportsWithoutProviderRead(t *testing
 	}
 	if calls.Load() != 0 {
 		t.Fatal("revoked account sent provider requests")
+	}
+}
+
+func TestSharedUsageOrganizationIsolation(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(ctx, "other", models.BootstrapUserID))
+	admin := func(org string) context.Context {
+		return models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: org})
+	}
+	other := admin("other")
+	first := admin(models.DefaultOrgID)
+	project := &models.Project{Name: "Other project"}
+	require.NoError(t, env.Projects.Create(other, project))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := r.Header.Get("Authorization")
+		if token != "Bearer default" && token != "Bearer other" {
+			t.Errorf("unexpected credential %q", token)
+		}
+		fmt.Fprint(w, `{"available_count":0,"credits":[]}`)
+	}))
+	defer server.Close()
+	old := openaiclient.OpenAIChatGPTAPIBaseURL
+	openaiclient.OpenAIChatGPTAPIBaseURL = server.URL + "/backend-api/codex/"
+	defer func() { openaiclient.OpenAIChatGPTAPIBaseURL = old }()
+	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
+	svc.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), env.Organizations, false)
+	add := func(c context.Context) UsageAccountDescriptor {
+		org := usageOrganization(c)
+		cfg := models.LLMConfig{Name: org, Provider: models.ProviderOpenAI, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: org, OAuthAccountID: "same-account", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
+		require.NoError(t, env.LLMConfigs.Create(c, &cfg))
+		accounts, err := svc.ListUsageAccounts(c)
+		require.NoError(t, err)
+		require.Len(t, accounts, 1)
+		return accounts[0]
+	}
+	a, b := add(first), add(other)
+	require.Equal(t, a.StableKey, b.StableKey)
+	svc.SetAccountUsageFetcher(func(work context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
+		org, ok := persistence.MaintenanceOrg(work)
+		if !ok || org != cfg.OAuthAccessToken {
+			t.Errorf("wrong provider scope %q", org)
+		}
+		pct := 85.0
+		if org == "other" {
+			pct = 97
+		}
+		minutes := 300
+		return &models.AccountUsageResult{Provider: "openai", AccountID: cfg.OAuthAccountID, AgentConfigID: cfg.ID, PrimaryLabel: "Session", PrimaryWindowMinutes: &minutes, PrimaryUsedPercent: &pct}, nil
+	})
+	monitor := NewAccountUsageMonitor(svc, env.Settings, env.Projects, NewAlertService(env.Alerts, nil))
+	var evaluations atomic.Int32
+	c := svc.EnableSharedAccountUsage(ctx, nil, func(work context.Context, key string, limits *models.AnalyticsUsageAccountLimitsViewModel, resets map[string]any) error {
+		err := monitor.EvaluateSnapshot(work, key, limits, resets)
+		if err != nil {
+			t.Error(err)
+		}
+		evaluations.Add(1)
+		return err
+	})
+	defer c.Stop()
+	c.Start()
+	waitShared(t, func() bool { return evaluations.Load() == 2 })
+	check := func(caller context.Context, key, projectID, percent string) {
+		t.Helper()
+		snapshots, err := c.Read(caller, "", false)
+		require.NoError(t, err)
+		require.Len(t, snapshots, 1)
+		require.Contains(t, snapshots, key)
+		require.Len(t, snapshots[key].AccountLimits, 1)
+		require.Empty(t, snapshots[key].Error)
+		alerts, err := env.Alerts.ListByProject(caller, projectID, 10)
+		require.NoError(t, err)
+		require.Len(t, alerts, 1)
+		require.Contains(t, alerts[0].Title, percent)
+	}
+	check(first, a.Key, "default", "85%")
+	check(other, b.Key, project.ID, "97%")
+	_, err := c.Read(first, b.Key, true)
+	require.Error(t, err)
+	_, err = c.Read(ctx, "", true)
+	require.ErrorIs(t, err, persistence.ErrOrgDenied)
+	_, err = c.Read(other, b.Key, true)
+	require.NoError(t, err)
+	waitShared(t, func() bool { return evaluations.Load() == 3 })
+	check(first, a.Key, "default", "85%")
+	check(other, b.Key, project.ID, "97%")
+	c.mu.Lock()
+	one, two := c.entryLocked(models.DefaultOrgID, a.Key), c.entryLocked("other", b.Key)
+	c.mu.Unlock()
+	require.NotSame(t, one, two)
+	require.NoError(t, c.syncOrganizations(true))
+	waitShared(t, func() bool { return evaluations.Load() == 5 })
+	check(first, a.Key, "default", "85%")
+	check(other, b.Key, project.ID, "97%")
+
+	configs, err := env.LLMConfigs.List(other)
+	require.NoError(t, err)
+	for _, cfg := range configs {
+		if cfg.OAuthAccountID == "same-account" {
+			require.NoError(t, env.LLMConfigs.Delete(other, cfg.ID))
+		}
+	}
+	require.NoError(t, c.syncOrganizations(false))
+	c.mu.Lock()
+	removed := c.entryLocked("other", b.Key)
+	kept := c.entryLocked(models.DefaultOrgID, a.Key)
+	c.mu.Unlock()
+	require.Nil(t, removed)
+	require.Same(t, one, kept)
+	check(first, a.Key, "default", "85%")
+}
+
+func TestSharedUsageRejectsRevokedAdmin(t *testing.T) {
+	env := teststores.New(t)
+	org := NewOrganizationService(env.Organizations, "secret")
+	ctx := usageFixtureContext()
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "admin")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, invite, "usage-admin", "long-password-value", "")
+	require.NoError(t, err)
+	caller := models.WithPrincipal(t.Context(), user.Principal)
+	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
+	svc.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), env.Organizations, false)
+	shared := svc.EnableSharedAccountUsage(t.Context(), nil, nil)
+	defer shared.Stop()
+	_, err = shared.Read(caller, "", true)
+	require.NoError(t, err)
+	require.NoError(t, env.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "member", false))
+	for _, refresh := range []bool{false, true} {
+		_, err = shared.Read(caller, "", refresh)
+		require.ErrorIs(t, err, persistence.ErrOrgDenied)
+	}
+}
+
+func TestSharedUsageHostedWorkspaceIsInstallationScoped(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "true")
+	t.Setenv("OPENVIBELY_HOSTED_CONTROL_URL", "https://openvibely.ai")
+	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "fixture")
+	env := teststores.New(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "other", models.BootstrapUserID))
+	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
+	for _, org := range []string{models.DefaultOrgID, "other"} {
+		ctx := persistence.WithMaintenanceOrg(t.Context(), org)
+		cfg := models.LLMConfig{Name: org, Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodAPIKey}
+		require.NoError(t, env.LLMConfigs.Create(ctx, &cfg))
+		accounts, err := svc.ListUsageAccounts(ctx)
+		require.NoError(t, err)
+		if org == models.DefaultOrgID {
+			require.Len(t, accounts, 1)
+		} else {
+			require.Empty(t, accounts)
+		}
 	}
 }

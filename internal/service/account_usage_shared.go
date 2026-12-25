@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -24,8 +25,10 @@ type AccountUsageSnapshot struct {
 	Refreshing    bool                      `json:"refreshing"`
 	UpdatedAt     time.Time                 `json:"updated_at,omitempty"`
 }
+type usageIdentity struct{ org, account string }
+
 type accountUsageEntry struct {
-	identity    string
+	identity    usageIdentity
 	key         string
 	fingerprint string
 	snapshot    AccountUsageSnapshot
@@ -44,20 +47,20 @@ type SharedAccountUsage struct {
 	cancel      context.CancelFunc
 	readMu      sync.Mutex
 	mu          sync.Mutex
-	entries     map[string]*accountUsageEntry
-	accountKeys map[string]string
+	entries     map[usageIdentity]*accountUsageEntry
+	accountKeys map[string]map[string]string
 	slots       chan struct{}
 	wg          sync.WaitGroup
 	stopped     bool
 	syncing     bool
 	syncPending bool
-	updated     func()
+	updated     func(string)
 	evaluate    func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error
 }
 
-func (s *UsageAnalyticsService) EnableSharedAccountUsage(ctx context.Context, updated func(), evaluate func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error) *SharedAccountUsage {
-	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID))
-	c := &SharedAccountUsage{usage: s, ctx: ctx, cancel: cancel, entries: map[string]*accountUsageEntry{}, accountKeys: map[string]string{}, slots: make(chan struct{}, 4), updated: updated, evaluate: evaluate}
+func (s *UsageAnalyticsService) EnableSharedAccountUsage(ctx context.Context, updated func(string), evaluate func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error) *SharedAccountUsage {
+	ctx, cancel := context.WithCancel(ctx)
+	c := &SharedAccountUsage{usage: s, ctx: ctx, cancel: cancel, entries: map[usageIdentity]*accountUsageEntry{}, accountKeys: map[string]map[string]string{}, slots: make(chan struct{}, 4), updated: updated, evaluate: evaluate}
 	s.sharedUsage = c
 	return c
 }
@@ -85,8 +88,58 @@ func (c *SharedAccountUsage) Stop() {
 	c.mu.Unlock()
 	c.wg.Wait()
 }
+
+func usageOrganization(ctx context.Context) string {
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		return p.OrgID
+	}
+	org, _ := persistence.MaintenanceOrg(ctx)
+	return org
+}
+
+// Only the scheduler discovers organizations. Provider calls always run in a
+// single organization, including refreshes initiated by an administrator.
+func (c *SharedAccountUsage) syncOrganizations(refresh bool) error {
+	ctx := c.ctx
+	if org := usageOrganization(ctx); org != "" {
+		_, err := c.Read(ctx, "", refresh)
+		return err
+	}
+	if _, ok := models.PrincipalFromContext(ctx); ok {
+		return persistence.ErrOrgDenied
+	}
+	inventory, ok := c.usage.llmConfigRepo.(interface {
+		OAuthOrganizations(context.Context) ([]string, error)
+	})
+	if !ok {
+		return fmt.Errorf("account usage inventory unavailable")
+	}
+	ids, err := inventory.OAuthOrganizations(persistence.WithServerMaintenance(ctx))
+	if err != nil {
+		return err
+	}
+	// The installation's managed workspace can use an API key without OAuth.
+	orgs := map[string]bool{models.DefaultOrgID: true}
+	for _, org := range ids {
+		orgs[org] = true
+	}
+	// Reconcile disconnected organizations once to evict their last account.
+	c.mu.Lock()
+	for org := range c.accountKeys {
+		orgs[org] = true
+	}
+	c.mu.Unlock()
+	var failures []error
+	for org := range orgs {
+		if _, err := c.Read(persistence.WithMaintenanceOrg(ctx, org), "", refresh); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
 func (c *SharedAccountUsage) refreshAll() {
-	if _, err := c.Read(c.ctx, "", true); err != nil && c.ctx.Err() == nil {
+	if err := c.syncOrganizations(true); err != nil && c.ctx.Err() == nil {
 		applog.Infof("[account-usage] background refresh: %v", err)
 	}
 }
@@ -110,7 +163,7 @@ func (c *SharedAccountUsage) SyncInventory() {
 	go func() {
 		defer c.wg.Done()
 		for {
-			if _, err := c.Read(c.ctx, "", false); err != nil && c.ctx.Err() == nil {
+			if err := c.syncOrganizations(false); err != nil && c.ctx.Err() == nil {
 				applog.Infof("[account-usage] inventory sync: %v", err)
 			}
 			c.mu.Lock()
@@ -138,23 +191,36 @@ func (c *SharedAccountUsage) read(ctx context.Context, key, provider string, ref
 		return nil, err
 	}
 	if changed && c.updated != nil {
-		c.updated()
+		c.updated(usageOrganization(ctx))
 	}
 	return result, nil
 }
 
 func (c *SharedAccountUsage) readLocked(ctx context.Context, key, provider string, refresh bool) (map[string]AccountUsageSnapshot, bool, error) {
-	if p, ok := models.PrincipalFromContext(ctx); ok && p.OrgID != "" && p.OrgID != models.DefaultOrgID {
+	org := usageOrganization(ctx)
+	if org == "" {
+		return nil, false, persistence.ErrOrgDenied
+	}
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		if c.usage.organizations == nil || p.UserID == "" {
+			return nil, false, persistence.ErrOrgDenied
+		}
+		user, err := c.usage.organizations.UserByID(ctx, p.UserID)
+		if err != nil {
+			return nil, false, err
+		}
+		if user == nil || user.Disabled || !user.IsOrgAdmin() {
+			return nil, false, persistence.ErrOrgDenied
+		}
+	}
+	if bound := usageOrganization(c.ctx); bound != "" && org != bound {
 		return nil, false, persistence.ErrOrgDenied
 	}
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
 
-	accounts, err := c.usage.ListUsageAccounts(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	configs, err := c.usage.llmConfigRepo.List(ctx)
+	var accounts []UsageAccountDescriptor
+	configs, err := c.usage.accountUsageConfigs(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -167,16 +233,14 @@ func (c *SharedAccountUsage) readLocked(ctx context.Context, key, provider strin
 			for _, cfg := range group {
 				parts = append(parts, fmt.Sprintf("%s:%s:%s:%d", cfg.ID, cfg.OAuthConnectionID, cfg.OAuthAccountID, cfg.OAuthConfigRevision))
 			}
-			identities[usageAccountGroupKey(group)] = usageAccountStableKey(group)
+			groupKey := usageAccountGroupKey(group)
+			accounts = append(accounts, UsageAccountDescriptor{Key: groupKey, Provider: provider})
+			identities[groupKey] = usageAccountStableKey(group)
 			sort.Strings(parts)
-			fingerprints[usageAccountGroupKey(group)] = strings.Join(parts, "|")
+			fingerprints[groupKey] = strings.Join(parts, "|")
 		}
 	}
-	valid := map[string]bool{}
-	for _, a := range accounts {
-		valid[a.Key] = true
-	}
-	if key != "" && !valid[key] {
+	if key != "" && identities[key] == "" {
 		return nil, false, fmt.Errorf("account configuration changed; reload accounts")
 	}
 	c.mu.Lock()
@@ -189,9 +253,13 @@ func (c *SharedAccountUsage) readLocked(ctx context.Context, key, provider strin
 	for _, a := range accounts {
 		validIdentities[identities[a.Key]] = true
 	}
-	c.accountKeys = identities
+	if len(identities) == 0 {
+		delete(c.accountKeys, org)
+	} else {
+		c.accountKeys[org] = identities
+	}
 	for k, e := range c.entries {
-		if !validIdentities[k] {
+		if k.org == org && !validIdentities[k.account] {
 			if e.cancel != nil {
 				e.cancel()
 			}
@@ -204,7 +272,7 @@ func (c *SharedAccountUsage) readLocked(ctx context.Context, key, provider strin
 		if (key != "" && a.Key != key) || (provider != "" && a.Provider != provider) {
 			continue
 		}
-		identity := identities[a.Key]
+		identity := usageIdentity{org, identities[a.Key]}
 		e := c.entries[identity]
 		if e == nil {
 			e = &accountUsageEntry{identity: identity, key: a.Key, fingerprint: fingerprints[a.Key], snapshot: AccountUsageSnapshot{NeedsReauth: reauth[a.Key]}}
@@ -242,7 +310,7 @@ func (c *SharedAccountUsage) startLocked(key string, e *accountUsageEntry) {
 		e.snapshot.Resets = nil
 		return
 	}
-	ctx, cancel := context.WithCancel(c.ctx)
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(c.ctx, e.identity.org))
 	e.cancel = cancel
 	e.generation++
 	generation := e.generation
@@ -291,7 +359,7 @@ func (c *SharedAccountUsage) startLocked(key string, e *accountUsageEntry) {
 		reads.Wait()
 		// Refresh can discover revocation. Read persisted state rather than parsing
 		// provider error text, before publishing this generation's result.
-		currentConfigs, stateErr := c.usage.llmConfigRepo.List(ctx)
+		currentConfigs, stateErr := c.usage.accountUsageConfigs(ctx)
 		reauth := accountUsageReauthStates(currentConfigs)
 		if ctx.Err() != nil && c.ctx.Err() != nil {
 			return
@@ -338,7 +406,7 @@ func (c *SharedAccountUsage) startLocked(key string, e *accountUsageEntry) {
 		e.snapshot = next
 		c.mu.Unlock()
 		if c.updated != nil {
-			c.updated()
+			c.updated(usageOrganization(ctx))
 		}
 		if c.evaluate != nil && (limitErr == nil || resetErr == nil) && ctx.Err() == nil {
 			if limitErr != nil {
@@ -354,13 +422,17 @@ func (c *SharedAccountUsage) startLocked(key string, e *accountUsageEntry) {
 	}()
 }
 
+func (c *SharedAccountUsage) entryLocked(org, key string) *accountUsageEntry {
+	return c.entries[usageIdentity{org, c.accountKeys[org][key]}]
+}
+
 // reset serializes mutations per account, independently of refresh cancellation.
 func (c *SharedAccountUsage) reset(ctx context.Context, key string, fn func(context.Context) (map[string]any, error)) (map[string]any, error) {
 	if _, err := c.Read(ctx, key, false); err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
-	e := c.entries[c.accountKeys[key]]
+	e := c.entryLocked(usageOrganization(ctx), key)
 	c.mu.Unlock()
 	if e == nil {
 		return nil, fmt.Errorf("account disconnected")
@@ -432,7 +504,7 @@ func (c *SharedAccountUsage) freshLimits(ctx context.Context, filter persistence
 				return nil, err
 			}
 			c.mu.Lock()
-			e := c.entries[c.accountKeys[account.Key]]
+			e := c.entryLocked(usageOrganization(ctx), account.Key)
 			if e == nil || c.stopped {
 				c.mu.Unlock()
 				return nil, fmt.Errorf("account configuration changed or usage service stopped")

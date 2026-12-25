@@ -467,8 +467,8 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 		}, nil
 	})
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-	shared := usageSvc.EnableSharedAccountUsage(ctx, func() {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
+	shared := usageSvc.EnableSharedAccountUsage(ctx, func(org string) {
+		h.broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: org})
 	}, nil)
 	defer shared.Stop()
 	h.SetUsageAnalyticsService(usageSvc)

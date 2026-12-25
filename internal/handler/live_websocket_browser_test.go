@@ -136,7 +136,7 @@ func TestLiveWebSocketBrowserSharedConnection(t *testing.T) {
 			}
 			switch r.URL.Query().Get("phase") {
 			case "usage":
-				tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
+				tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: models.DefaultOrgID})
 			case "start":
 				appendOutput(first.ID, "héllo")
 				appendOutput(second.ID, "parallel")

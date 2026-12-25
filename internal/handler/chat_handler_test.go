@@ -20,6 +20,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	llmprompt "github.com/openvibely/openvibely/internal/llm/prompt"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
@@ -5407,7 +5408,7 @@ func createRunningChatStreamExecution(t *testing.T, tc *TestContext, output stri
 
 func createChatStreamExecution(t *testing.T, tc *TestContext, execStatus models.ExecutionStatus, taskStatus models.TaskStatus, output, errMsg string) *models.Execution {
 	t.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: fmt.Sprintf("Stream %d", time.Now().UnixNano()), Prompt: "stream", Category: models.CategoryChat, Status: taskStatus}
 	require.NoError(t, tc.taskRepo.Create(ctx, task))
 	agent, err := tc.llmConfigRepo.GetDefault(ctx)

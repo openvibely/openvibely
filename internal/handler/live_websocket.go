@@ -147,6 +147,10 @@ func dispatchLiveFrame(subscriptions map[string]*liveSubscription, frame liveFra
 type liveProjectVisibility map[string]bool
 
 func (h *Handler) liveEventVisible(ctx context.Context, cache liveProjectVisibility, frame liveFrame) bool {
+	if event, ok := frame.Data.(events.TaskEvent); ok && event.Type == events.AccountUsageUpdated {
+		p, ok := models.PrincipalFromContext(ctx)
+		return ok && p.OrgID == event.AudienceOrgID && frame.subscription != nil && frame.subscription.command.Op == "account_usage" && h.admitLiveSubscription(ctx, &frame.subscription.command)
+	}
 	if h.projectAccessSvc == nil {
 		return true
 	}
@@ -155,10 +159,6 @@ func (h *Handler) liveEventVisible(ctx context.Context, cache liveProjectVisibil
 	case taskPatch:
 		return event.visible(cache)
 	case events.TaskEvent:
-		if event.Type == events.AccountUsageUpdated {
-			// Global delivery is authorized by subscription admission and revocation.
-			return frame.subscription != nil && frame.subscription.command.Op == "account_usage"
-		}
 		projectID, remoteUser = event.ProjectID, event.RemoteUserID
 	case events.ChatEvent:
 		if event.ProjectID == models.AllProjectsID {
@@ -985,7 +985,7 @@ func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) b
 			return false
 		}
 		principal, ok := models.PrincipalFromContext(ctx)
-		if !ok || liveOrg(principal.OrgID) != models.DefaultOrgID {
+		if !ok || principal.UserID == "" || principal.OrgID == "" {
 			return false
 		}
 		user, err := h.organizationSvc.Store.UserByID(ctx, principal.UserID)
@@ -1128,7 +1128,8 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	}
 	if !cmd.TaskOnly && h.broadcaster != nil {
 		if cmd.Op == "account_usage" {
-			tasks, err = h.broadcaster.SubscribeAccountUsage()
+			p, _ := models.PrincipalFromContext(ctx)
+			tasks, err = h.broadcaster.SubscribeAccountUsage(p.OrgID)
 		} else if cmd.changed != nil || cmd.LocalOnly {
 			scope := cmd.ProjectID
 			if models.IsAggregateProject(scope) {
