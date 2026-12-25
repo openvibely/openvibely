@@ -25,6 +25,12 @@
 .ov-prompt-preview { pointer-events:auto; position:absolute; border:1px solid color-mix(in srgb,currentColor 14%,transparent); border-radius:12px; background:var(--ov-surface-raised,var(--shell-card,oklch(var(--b2)))); color:inherit; box-shadow:0 8px 28px #0003; }
 .ov-prompt-preview { left:36px; width:320px; max-width:calc(100vw - 64px); padding:10px; }
 .ov-prompt-navigation[data-preview-glide=true] .ov-prompt-preview { transition:top 170ms cubic-bezier(.16,1,.3,1); }
+/* Reserve the title, 6px gap and three excerpt lines while history loads. */
+.ov-prompt-preview-loading { display:grid; grid-template-rows:calc(1.5em + 6px) repeat(3, 1.5em); align-items:center; }
+.ov-prompt-preview-loading .composer-action-skeleton { width:100%; }
+.ov-prompt-preview-loading .composer-action-skeleton:first-child { width:50%; margin-bottom:6px; }
+.ov-prompt-preview-loading .composer-action-skeleton:nth-child(3) { width:80%; }
+.ov-prompt-preview-loading .composer-action-skeleton:last-child { width:60%; }
 .ov-prompt-preview-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
 .ov-prompt-preview-excerpt { margin-top:6px; opacity:.65; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; line-height:1.5; overflow-wrap:anywhere; }
 @media (prefers-reduced-motion:reduce) { .ov-prompt-marker::before, .ov-prompt-navigation[data-preview-glide=true] .ov-prompt-preview { transition:none; } }
