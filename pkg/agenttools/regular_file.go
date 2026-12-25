@@ -1,6 +1,7 @@
 package agenttools
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -22,10 +23,22 @@ func readCheckedPath(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	if err := checkRegularFile(f.Stat()); err != nil {
+	info, err := f.Stat()
+	if err := checkRegularFile(info, err); err != nil {
 		return nil, err
 	}
-	return io.ReadAll(f)
+
+	// Size is only a hint. Avoid large speculative allocations and keep
+	// reading to EOF even if the file changes after Stat.
+	const maxPrealloc = 64 << 20
+	size := info.Size()
+	if size <= 0 || size > maxPrealloc {
+		return io.ReadAll(f)
+	}
+	var buf bytes.Buffer
+	buf.Grow(int(size) + bytes.MinRead) // Leave room for ReadFrom's EOF probe.
+	_, err = buf.ReadFrom(f)
+	return buf.Bytes(), err
 }
 
 func checkRegularFile(info os.FileInfo, err error) error {
