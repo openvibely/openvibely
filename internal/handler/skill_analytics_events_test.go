@@ -71,6 +71,42 @@ func TestCreateSkillRecordsCreatedThenEditedEvents(t *testing.T) {
 	}
 }
 
+func TestSharedSkillEditRecordsOnlyAccessibleProjectContext(t *testing.T) {
+	h, app, _, stores := setupTestHandlerWithStores(t)
+	root := t.TempDir()
+	h.SetAgentSkillRoot(root)
+	ctx := targetOwnerContext(t)
+	website := createProject(t, h, "Website")
+	require.NoError(t, stores.Fixtures.SeedOrganizationOwner(ctx, "other", models.BootstrapUserID))
+	otherCtx := models.WithPrincipal(ctx, models.Principal{OrgID: "other", UserID: models.BootstrapUserID})
+	billing := &models.Project{Name: "Billing"}
+	require.NoError(t, stores.Projects.Create(otherCtx, billing))
+
+	for _, tc := range []struct{ name, query, projectID string }{
+		{"active_project", "?project_id=" + website.ID, website.ID},
+		{"foreign_project", "?project_id=" + billing.ID, ""},
+		{"no_project", "", ""},
+		{"all_projects", "?project_id=" + models.AllProjectsID + "&skill_project_id=" + website.ID, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeStandaloneSkill(t, root, tc.name, "Shared skill", "Before edit", "global")
+			payload, err := json.Marshal(skillSaveRequest{Handle: tc.name, Name: "Shared skill", Scope: "global", Body: "Updated shared skill body."})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPut, "/skills/"+tc.name+tc.query, bytes.NewReader(payload)).WithContext(ctx)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("HX-Request", "true")
+			rec := httptest.NewRecorder()
+			app.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			events := skillAnalyticsEventsForTest(t, stores, tc.name)
+			require.Len(t, events, 1)
+			require.Equal(t, models.SkillEventEdited, events[0].EventType)
+			require.Equal(t, models.SkillScopeGlobal, events[0].SkillScope)
+			require.Equal(t, tc.projectID, events[0].ProjectID)
+		})
+	}
+}
+
 func TestImportSkillPackageRecordsCreatedThenEditedEvents(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	root := t.TempDir()
