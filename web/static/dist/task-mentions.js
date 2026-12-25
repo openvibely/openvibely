@@ -361,13 +361,13 @@
 
     document.addEventListener('click', event => {
         const trigger = event.target.closest('[data-mention-trigger]');
-        const editor = trigger?.form?.querySelector(source);
+        const editor = trigger?.closest('.ov-mini')?.querySelector(source) || trigger?.form?.querySelector(source);
         if (!editor || editor.disabled || !mentionProject(editor)) return;
         openPicker(editor, editor.getSelection());
     });
 
     function supportsPeople(input) {
-        return input.dataset.mentionPeople === 'true' || !!input.form?.querySelector('[data-mention-trigger]');
+        return input.dataset.mentionPeople === 'true' || !!input.form?.querySelector('[data-mention-trigger][data-mention-people]');
     }
 
     function openPicker(input, toolbarSelection) {
