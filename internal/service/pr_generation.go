@@ -23,15 +23,15 @@ type prContent struct {
 
 type automaticPRDraft struct {
 	prContent
-	base, refs, heading string
-	changes             string
+	base, heading string
+	changes       string
 }
 
 // Only the publisher may supply issue-closing references, using verified provenance.
 var prClosingDirective = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s*:?\s*(?:[\w.-]+/[\w.-]+)?(?:#\d|https?://)`)
 
-func prepareAutomaticPR(ctx context.Context, t *models.Task, base, refs, shortStat string, linked bool) automaticPRDraft {
-	d := automaticPRDraft{base: base, refs: refs, heading: "Testing"}
+func prepareAutomaticPR(ctx context.Context, t *models.Task, base, shortStat string, linked bool) automaticPRDraft {
+	d := automaticPRDraft{base: base, heading: "Testing"}
 	if linked {
 		d.heading = "Validation"
 	}
