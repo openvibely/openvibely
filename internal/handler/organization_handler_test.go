@@ -189,6 +189,10 @@ func TestOrganizationMemberRemovalClosesWebSocket(t *testing.T) {
 	var frame liveFrame
 	require.NoError(t, wsjson.Read(ctx, conn, &frame))
 	require.Equal(t, "ready", frame.Event)
+	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "organization", ID: "joins"}))
+	require.NoError(t, wsjson.Read(ctx, conn, &frame))
+	require.Equal(t, "error", frame.Event)
+	require.Equal(t, "subscription denied", frame.Data)
 	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "live", ID: "project", ProjectID: "default"}))
 	require.NoError(t, wsjson.Read(ctx, conn, &frame))
 	require.Equal(t, "subscribed", frame.Event)
