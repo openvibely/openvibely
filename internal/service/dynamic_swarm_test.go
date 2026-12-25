@@ -49,6 +49,45 @@ func TestDynamicSwarmSingleSlotLimits(t *testing.T) {
 	require.Empty(t, children)
 }
 
+type failedWorkerBinding struct{ persistence.RunIdentityStore }
+
+func (failedWorkerBinding) BindTask(context.Context, string) error {
+	return fmt.Errorf("submission unavailable")
+}
+
+func TestDynamicSwarmPendingSubmission(t *testing.T) {
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	env := teststores.New(t)
+	require.NoError(t, env.Settings.Set(ctx, "swarm_max_workers", "1"))
+	model := ensureDefaultAgent(t, env.LLMConfigs)
+	lead := models.Task{ProjectID: "default", Title: "Lead", Prompt: "delegate", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	exec := models.Execution{TaskID: lead.ID, Status: models.ExecRunning, AgentConfigID: model.ID}
+	require.NoError(t, env.Executions.Create(ctx, &exec))
+	pool := newTestWorkerService(t)
+	pool.SetRunAuthorization(failedWorkerBinding{env.RunIdentities}, env.Organizations, env.ProjectAccess, false)
+	s := &LLMService{taskSvc: NewTaskService(env.Tasks, nil, pool), execRepo: env.Executions}
+	out, err := s.spawnWorker(ctx, lead, exec.ID, json.RawMessage(`{"title":"Worker","prompt":"assignment","swarm":true}`))
+	require.NoError(t, err)
+	children, err := env.Tasks.ListSwarmChildren(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+	require.Equal(t, models.StatusPending, children[0].Status)
+	require.Contains(t, out, `"task_id":"`+children[0].ID+`"`)
+	require.Contains(t, out, `"status":"pending"`)
+	require.Empty(t, pool.queue)
+
+	// A failed insert must still be reported to the lead.
+	_, err = s.spawnWorker(ctx, lead, exec.ID, json.RawMessage(`{"title":"Extra","prompt":"other","swarm":true}`))
+	require.Error(t, err)
+
+	scheduler := SchedulerService{taskRepo: env.Tasks, workerSvc: pool}
+	scheduler.checkActiveTasks(ctx)
+	scheduler.checkActiveTasks(ctx)
+	require.Len(t, pool.queue, 1)
+	require.Equal(t, children[0].ID, pool.queue[0].ID)
+}
+
 func TestDynamicSwarmRuntime(t *testing.T) {
 	ctx := t.Context()
 	env := teststores.New(t)

@@ -78,7 +78,7 @@ func (s *LLMService) spawnWorker(ctx context.Context, caller models.Task, execID
 	if err := s.taskSvc.Create(ctx, &child); err != nil {
 		return "", err
 	}
-	return taskToolJSON(map[string]any{"task_id": child.ID, "lead_id": caller.ID, "title": child.Title})
+	return taskToolJSON(map[string]any{"task_id": child.ID, "lead_id": caller.ID, "title": child.Title, "status": child.Status})
 }
 
 func taskToolJSON(v any) (string, error) { b, err := json.Marshal(v); return string(b), err }

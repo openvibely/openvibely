@@ -485,6 +485,11 @@ func (s *TaskService) CreateWithGoalAndCallback(ctx context.Context, t *models.T
 	if t.Category == models.CategoryActive && t.Status != models.StatusBlocked && s.workerSvc != nil {
 		applog.Infof("[task-svc] Create auto-submitting active task id=%s to worker pool", t.ID)
 		if err := s.workerSvc.SubmitAs(ctx, *t); err != nil {
+			if t.SharedWorker() && t.Status == models.StatusPending {
+				// The scheduler retries saved active workers. A creation error could prompt the lead to spawn a duplicate.
+				applog.Infof("[task-svc] Worker %s pending scheduler retry after submission failed: %v", t.ID, err)
+				return nil
+			}
 			if t.CreatedVia == models.TaskOriginWebhook && t.SwarmRole == "" {
 				s.failWebhookStartup(ctx, t, err)
 				return nil
