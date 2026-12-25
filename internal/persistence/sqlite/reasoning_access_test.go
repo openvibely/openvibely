@@ -20,7 +20,7 @@ func TestReasoningAccess(t *testing.T) {
  UPDATE project_organizations SET org_id='second' WHERE project_id='p2';
  INSERT INTO project_members VALUES ('p2','member','viewer');
  INSERT INTO tasks(id,title,project_id,category,chat_org_id,chat_owner_user_id) VALUES
- ('a','a','default','active','',''),('b','b','p2','active','',''),('c','c','__all_projects__','chat','second','member');
+ ('a','a','default','active','default',''),('b','b','p2','active','second',''),('c','c','__all_projects__','chat','second','member');
  INSERT INTO executions(id,task_id,status,reasoning_content) VALUES ('ea','a','completed','A'),('eb','b','completed','B'),('ec','c','completed','C')`)
 	require.NoError(t, err)
 	ctx := t.Context()

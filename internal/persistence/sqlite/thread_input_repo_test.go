@@ -2475,7 +2475,7 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 
 func TestThreadInputRepo_FollowupApproval(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
