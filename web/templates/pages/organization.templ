@@ -15,6 +15,22 @@ templ OrganizationContent(content templ.Component) {
     @layout.PageTitle("Organization")
     @content
     <style>
+ #organization-container{font-size:13px}
+ #organization-container .muted{font-size:12px;opacity:.65;line-height:1.5;margin-top:5px}
+ #organization-container h2{font-size:13px;font-weight:600;margin-top:24px}
+ #organization-container .setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid oklch(var(--bc)/.07);min-height:58px;padding:10px 0;overflow-wrap:anywhere}
+ #organization-container .btn,#organization-container select{font-size:12px;height:32px;min-height:32px;border-radius:7px}
+ #organization-container select{min-width:0;max-width:100%;width:112px}
+ #organization-container .input {font-size:13px;height:34px;min-height:34px;border-radius:7px;width:min(255px,100%)}
+ #organization-container .settings-footer {display:flex;justify-content:flex-end;align-items:center;gap:14px;margin-top:24px;flex-wrap:wrap}
+ #organization-container .setting-row {flex-wrap:wrap}
+ #organization-container .setting-row > div {min-width:0}
+ #organization-container .org-actions {display:flex;max-width:100%;flex-shrink:0;align-items:center;gap:8px;flex-wrap:wrap}
+ #organization-container .org-actions .muted {margin:0}
+ #organization-container .btn-square {width:24px;height:24px;min-height:24px;padding:0;border-radius:8px}
+ #organization-container .org-actions :disabled {opacity:.45}
+ #organization-container .settings-footer .muted {margin:0}
+
         #organization-invite-link .code-copy-btn { opacity: 1; pointer-events: auto; }
         #organization-invite-link pre { padding-right: 3rem; }
     </style>
@@ -52,6 +68,56 @@ templ OrganizationContent(content templ.Component) {
                     if (!organizationForm(event)) return;
                     var alert = document.getElementById('organization-error');
                     if (alert) { alert.textContent = ''; alert.classList.add('hidden'); }
+                });
+            }
+
+            const root = document.getElementById('organization-container');
+            const settings = root?.querySelector('#organization-settings');
+            if (settings?.elements.original_name) {
+                function edits() {
+                    const roles = Object.create(null);
+                    for (const field of root.querySelectorAll('select[data-member]:enabled')) {
+                        if (field.value !== field.dataset.original) {
+                            roles[field.dataset.member] = {Before:field.dataset.original, After:field.value};
+                        }
+                    }
+                    return roles;
+                }
+                function feedback() {
+                    const changed = settings.elements.name.value !== settings.elements.original_name.value || Object.keys(edits()).length;
+                    root.querySelector('#org-feedback').textContent = changed ? 'Unsaved changes' : '';
+                }
+                root.addEventListener('input', feedback);
+                root.addEventListener('htmx:configRequest', event => {
+                    if (event.target === settings) event.detail.parameters.roles = JSON.stringify(edits());
+                    if (event.target.matches('[data-immediate]')) event.detail.parameters.inline = '1';
+                });
+                // Immediate actions refresh membership and invitations. Keep the original
+                // values of dirty fields so a concurrent edit still conflicts on save.
+                root.addEventListener('htmx:beforeRequest', event => {
+                    if (!event.target.matches('[data-immediate]')) return;
+                    const xhr = event.detail.xhr;
+                    const target = event.detail.target;
+                    function restore(swap) {
+                        if (swap.detail.xhr !== xhr) return;
+                        const next = target.querySelector('#organization-container');
+                        const form = next?.querySelector('#organization-settings');
+                        if (!form?.elements.original_name || next.dataset.org !== root.dataset.org) return;
+                        if (settings.elements.name.value !== settings.elements.original_name.value) {
+                            form.elements.name.value = settings.elements.name.value;
+                            form.elements.original_name.value = settings.elements.original_name.value;
+                        }
+                        const roles = edits();
+                        for (const field of next.querySelectorAll('select[data-member]:enabled')) {
+                            const edit = roles[field.dataset.member];
+                            if (!edit) continue;
+                            field.value = edit.After;
+                            field.dataset.original = edit.Before;
+                        }
+                        form.dispatchEvent(new Event('input', {bubbles:true}));
+                    }
+                    target.addEventListener('htmx:afterSwap', restore, {once:true});
+                    xhr.addEventListener('loadend', () => target.removeEventListener('htmx:afterSwap', restore));
                 });
             }
 

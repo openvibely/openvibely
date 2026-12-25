@@ -378,7 +378,8 @@ func TestOrganizationProtectsLastOwnerControlsAndKeepsServerGuard(t *testing.T) 
 	form := formPattern.FindString(page.Body.String())
 	require.NotEmpty(t, form)
 	require.Regexp(t, `<select[^>]*disabled`, form)
-	require.Regexp(t, `<button[^>]*value="role"[^>]*disabled`, form)
+	require.NotContains(t, form, `value="role"`)
+	require.Contains(t, page.Body.String(), `form="organization-settings">Save changes`)
 	require.Regexp(t, `<button[^>]*value="remove"[^>]*disabled`, form)
 	require.Contains(t, page.Body.String(), "Promote another owner")
 	require.Contains(t, page.Body.String(), `id="organization-error" role="alert"`)
@@ -614,7 +615,7 @@ func TestOrganizationInvitationStatus(t *testing.T) {
 				Org: &models.Organization{Name: "Test"}, Admin: true, Local: true, Now: now,
 				Principal: models.Principal{Role: "owner"}, Invitations: []models.OrgInvitation{tt.invitation},
 			}))
-			require.Contains(t, body.String(), "<td> "+tt.status+"</td>")
+			require.Contains(t, body.String(), `<span class="muted">`+tt.status+`</span>`)
 			require.Equal(t, tt.canRevoke, strings.Contains(body.String(), "/organization/invitations/test-invite/revoke"))
 		})
 	}
