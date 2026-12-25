@@ -212,6 +212,9 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			}
 			if err != nil {
 				_ = r.db.XGap(ctx, r.c)
+			} else {
+				// A successful catch-up supersedes an earlier polling rejection.
+				pollStopped = false
 			}
 			recovery.schedule(err)
 		case <-pollTimer:

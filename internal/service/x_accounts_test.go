@@ -1021,6 +1021,46 @@ func setupXPoll(t *testing.T) (context.Context, *xRuntime, *xfixture.API, persis
 	return ctx, &xRuntime{XAccounts: x, c: g.C}, api, g
 }
 
+func TestXFallbackResumesAfterSuccessfulCatchUp(t *testing.T) {
+	ctx, r, api, g := setupXPoll(t)
+	o, err := r.db.Inbound(ctx, g.C.ID, "99", g.C.Account)
+	require.NoError(t, err)
+	require.NoError(t, r.db.Release(ctx, g.C.ID, "poll"))
+	require.NoError(t, r.db.XRotateApp(ctx, o.Project, g, r.seal(appLabel(g.C), xApp{Bearer: "app-bearer"})))
+	api.Streams = make(chan *io.PipeWriter, 1)
+	var polls atomic.Int32
+	api.Hook = func(req *http.Request) (int, string) {
+		switch req.URL.Path {
+		case "/2/activity/subscriptions":
+			return 200, `{"data":[{"subscription_id":"11","event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-idle"}]}`
+		case "/2/users/11/mentions":
+			if polls.Add(1) == 1 {
+				return 400, "{}"
+			}
+			return 200, `{"data":[]}`
+		}
+		return 0, ""
+	}
+	closeStream := func() {
+		t.Helper()
+		select {
+		case w := <-api.Streams:
+			require.NoError(t, w.Close())
+		case <-time.After(4 * time.Second):
+			t.Fatal("stream did not open")
+		}
+	}
+	require.NoError(t, r.router.ReloadConnections(ctx))
+	closeStream() // The first fallback poll is rejected.
+	require.Eventually(t, func() bool { return polls.Load() == 2 }, 4*time.Second, 10*time.Millisecond)
+	closeStream() // The replacement stream's catch-up succeeded. Poll again on loss.
+	require.Eventually(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.fallbacks[g.C.ID].healthy && polls.Load() == 3
+	}, 3*time.Second, 10*time.Millisecond)
+}
+
 func TestXPollPagination(t *testing.T) {
 	for _, mode := range []string{"complete", "resume", "expired", "repeated"} {
 		t.Run(mode, func(t *testing.T) {
