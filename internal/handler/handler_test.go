@@ -2327,21 +2327,21 @@ func TestHandler_WorkerSettings(t *testing.T) {
 	if c := strings.Count(body, "id=\"project-stats-tbody\""); c != 1 {
 		t.Errorf("expected 1 project-stats-tbody, found %d", c)
 	}
-	assertContains(t, rec, "Worker Capacity &amp; Utilization")
-	assertContains(t, rec, "badge badge-primary badge-sm\">Global")
+	assertContains(t, rec, "Global capacity")
+	assertContains(t, rec, "Global worker limit")
 	assertContains(t, rec, `id="limit-input-global" value="0" min="0"`)
 	assertContains(t, rec, ">∞</span>")
 	assertNotContains(t, rec, "Global Worker Pool")
-	assertContains(t, rec, "if (!window._workerSettingsHandlersBound)")
-	assertContains(t, rec, "window._workerLimitSuppressDirtyRestoreUntil")
-	assertContains(t, rec, "suppressDirtyRestore(2000)")
+	assertContains(t, rec, "Save changes")
+	assertContains(t, rec, "htmx:beforeSwap")
+	assertContains(t, rec, "htmx:afterSwap")
 	assertContains(t, rec, "#worker-settings-content .worker-limit-input:focus")
 	assertContains(t, rec, "#worker-settings-content .worker-limit-input:focus-visible")
 	assertNotContains(t, rec, "input-warning")
 	settingsRec := htmxGet(e, "/settings/workers?project_id="+p1.ID)
 	assertCode(t, settingsRec, http.StatusOK)
 	assertContains(t, settingsRec, `id="limit-input-global"`)
-	assertContains(t, settingsRec, "Worker Capacity &amp; Utilization")
+	assertContains(t, settingsRec, "Global capacity")
 }
 
 func TestHandler_WorkerSettingsReportsCapacitySourceFailures(t *testing.T) {
@@ -2369,6 +2369,31 @@ func TestHandler_WorkersPage_DoesNotContainChatRootSelector(t *testing.T) {
 
 	assert.NotContains(t, body, `id="chat-page-root"`, "workers page must not include chat page root")
 	assert.NotContains(t, body, `document.getElementById('chat-page-root')`, "workers page must not include chat page chat-root selectors")
+}
+
+func TestHandler_WorkerLimitJSONSave(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	project := createProject(t, h, "Worker limits")
+	path := "/workers/projects/" + project.ID + "/limit"
+	post := func(url, limit string, code int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, url, strings.NewReader("max_workers="+limit))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
+		req.Header.Set(echo.HeaderAccept, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		assertCode(t, rec, code)
+		if code == http.StatusOK {
+			require.JSONEq(t, `{"saved":true}`, rec.Body.String())
+		}
+	}
+	post("/workers", "4", http.StatusOK)
+	post(path, "3", http.StatusOK)
+	post(path, "5", http.StatusBadRequest)
+	stored, err := h.projectSvc.GetByID(context.Background(), project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored.MaxWorkers)
+	require.Equal(t, 3, *stored.MaxWorkers)
 }
 
 func TestHandler_UpdateWorkerSettings(t *testing.T) {
@@ -2469,7 +2494,7 @@ func TestHandler_UpdateWorkerSettings(t *testing.T) {
 		if n := h.workerSvc.NumWorkers(); n != 3 {
 			t.Errorf("expected worker pool to be resized to 3, got %d", n)
 		}
-		assertContains(t, rec, "Worker Capacity &amp; Utilization")
+		assertContains(t, rec, "Global capacity")
 		assertContains(t, rec, "id=\"global-row\"")
 		maxWorkers, _ := h.workerRepo.GetMaxWorkers(ctx)
 		if maxWorkers != 3 {
@@ -2644,7 +2669,7 @@ func TestHandler_ProjectWorkerStats(t *testing.T) {
 	assertContains(t, rec, "Test Project 2")
 	assertContains(t, rec, `hx-get="/workers/stats/projects"`)
 	assertContains(t, rec, "id=\"global-row\"")
-	assertContains(t, rec, "badge badge-primary badge-sm\">Global")
+	assertContains(t, rec, "Global worker limit")
 	assertContains(t, rec, "id=\"limit-input-global\"")
 	body := rec.Body.String()
 	for _, p := range []*models.Project{p1, p2} {
@@ -2662,7 +2687,7 @@ func TestHandler_ProjectWorkerStats(t *testing.T) {
 	assertContains(t, rec, "id=\"limit-cell-global\"")
 	assertContains(t, rec, "data-project-id")
 	assertContains(t, rec, "worker-limit-input")
-	assertContains(t, rec, "worker-limit-form")
+	assertNotContains(t, rec, "worker-limit-form")
 }
 
 func TestHandler_UpdateProjectWorkerLimit(t *testing.T) {

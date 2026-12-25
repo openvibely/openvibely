@@ -698,6 +698,9 @@ func (h *Handler) UpdateWorkerSettings(c echo.Context) error {
 	totalRunning := h.workerSvc.TotalRunning()
 	applog.Infof("[handler] UpdateWorkerSettings success, resized to %d workers (actual running: %d)", maxWorkers, runningWorkers)
 
+	if c.Request().Header.Get(echo.HeaderAccept) == echo.MIMEApplicationJSON {
+		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
+	}
 	// For HTMX requests, return the updated content instead of redirecting
 	isHTMX := isHTMX(c)
 	if isHTMX {
@@ -891,6 +894,9 @@ func (h *Handler) UpdateProjectWorkerLimit(c echo.Context) error {
 	}
 	if out.ValidationError != "" {
 		return h.workerLimitErrorResponse(c, out.ValidationError)
+	}
+	if c.Request().Header.Get(echo.HeaderAccept) == echo.MIMEApplicationJSON {
+		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
 	}
 	return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(out.Max, out.Running, out.Total, out.Queue, out.Projects, out.Models, out.ProjectsAvailable, out.ModelsAvailable))
 }
