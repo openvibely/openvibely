@@ -34,11 +34,20 @@ func TestXStreamBudgetPause(t *testing.T) {
 	ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	db := env.ChannelConnections.(persistence.XStore)
-	var deletes, polls atomic.Int32
+	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	delivered := make(chan string, 1)
+	var deletes, polls, resumed atomic.Int32
 	var fail, appLimit atomic.Bool
 	fail.Store(true)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 4), Hook: func(req *http.Request) (int, string) {
 		if strings.HasSuffix(req.URL.Path, "/mentions") {
+			if req.URL.Path == "/2/users/11/mentions" {
+				if req.URL.Query().Get("since_id") != "100" {
+					t.Error("lost the recovery checkpoint")
+				}
+				resumed.Add(1)
+				return 200, `{"data":[{"id":"101","author_id":"77","conversation_id":"99","text":"before budget pause","created_at":"2025-01-01T00:00:00Z"}]}`
+			}
 			if req.URL.Path != "/2/users/22/mentions" {
 				t.Errorf("unexpected mention poll %s", req.URL.Path)
 			}
@@ -60,7 +69,7 @@ func TestXStreamBudgetPause(t *testing.T) {
 		m := channel.NewManager(2, db)
 		router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 		router.ConfigureConnections(db, m, db.Authorize)
-		base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
+		base.SetRuntime(nil, nil, nil, func(_ context.Context, req ChannelChatRunRequest) { delivered <- req.Message }, nil, nil, nil, router)
 		x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
 		x.SetAlertService(NewAlertService(env.Alerts, nil))
 		t.Cleanup(func() { _ = m.Shutdown(ctx) })
@@ -93,6 +102,13 @@ func TestXStreamBudgetPause(t *testing.T) {
 	require.Eventually(t, func() bool { return members(2) }, 4*time.Second, 10*time.Millisecond)
 	g, err := db.XLoad(ctx, "receiver-11")
 	require.NoError(t, err)
+	// Recovery began before the pause. Unsubscribing must not lose this work.
+	x.mu.Lock()
+	receiver := x.streams["app"].members["11"]
+	x.mu.Unlock()
+	require.NoError(t, db.XAdvanceCheckpoint(ctx, g.C, receiver.lease, "100"))
+	_, err = receiver.pinRecovery(ctx, receiver.lease)
+	require.NoError(t, err)
 	require.NoError(t, db.XReserve(ctx, g, g.Cap-g.Used-1))
 	g, err = db.XLoad(ctx, g.C.ID)
 	require.NoError(t, err)
@@ -122,10 +138,22 @@ func TestXStreamBudgetPause(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 	require.True(t, members(1))
 	require.Error(t, db.XReserve(ctx, g, 1))
+	require.Zero(t, resumed.Load(), "no recovery while out of budget")
 	require.NoError(t, env.Fixtures.ExpireXCosts(ctx, g.C.ID))
 	require.Eventually(t, func() bool { return members(2) }, 20*time.Second, 50*time.Millisecond)
 	require.Len(t, api.Streams, 2, "only the restart should open a second HTTP stream")
 	require.EqualValues(t, 1, polls.Load(), "only the active account catches up after restart")
+	select {
+	case message := <-delivered:
+		require.Equal(t, "before budget pause", message)
+	case <-time.After(3 * time.Second):
+		t.Fatal("saved recovery did not resume after the budget reset")
+	}
+	require.Eventually(t, func() bool {
+		id, page, err := db.Checkpoint(ctx, g.C.ID)
+		return err == nil && id == "101" && page == ""
+	}, 3*time.Second, 10*time.Millisecond)
+	require.EqualValues(t, 1, resumed.Load())
 	v, err := db.XLoad(ctx, g.C.ID)
 	require.NoError(t, err)
 	require.Equal(t, "11", v.Subscription)
