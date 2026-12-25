@@ -70,6 +70,9 @@ type Hub struct {
 // Connect replaces any socket for the user and server. onExpired runs when the
 // remote rejects the session.
 func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar, onExpired func(), authorize ...func(context.Context, http.Header) error) {
+	if userID == "" {
+		return
+	}
 	ws := *base
 	if ws.Scheme == "https" {
 		ws.Scheme = "wss"
@@ -135,7 +138,7 @@ func (h *Hub) Close(userID, serverID string) {
 }
 
 func (h *Hub) Get(userID, serverID string) *Conn {
-	if h == nil {
+	if h == nil || userID == "" {
 		return nil
 	}
 	h.mu.Lock()
@@ -146,7 +149,7 @@ func (h *Hub) Get(userID, serverID string) *Conn {
 // Servers lists the user's connected servers. Reads skip pending connection
 // attempts as well as failed connections so local results never wait for a dial.
 func (h *Hub) Servers(userID string) []string {
-	if h == nil {
+	if h == nil || userID == "" {
 		return nil
 	}
 	h.mu.Lock()

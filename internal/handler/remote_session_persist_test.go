@@ -115,7 +115,7 @@ func TestDisconnectAndServerChangesForgetSavedSession(t *testing.T) {
 	srv, _, _ := fakeRemoteOV(t, "secret")
 	id := connectSavedServer(t, e, h, srv.URL)
 	stored := func() string {
-		raw, err := h.settingsRepo.Get(context.Background(), remoteSessionsSettingKey)
+		raw, err := h.settingsRepo.Get(preferenceOwnerContext(t), remoteSessionsSettingKey)
 		require.NoError(t, err)
 		return raw
 	}
@@ -141,10 +141,10 @@ func TestRestoreSkipsSessionForChangedServer(t *testing.T) {
 	h, e, stores := setupPersistentHubHandler(t)
 	srv, _, _ := fakeRemoteOV(t, "secret")
 	id := connectSavedServer(t, e, h, srv.URL)
-	servers, err := h.loadSavedServers(context.Background())
+	servers, err := h.loadSavedServers(preferenceOwnerContext(t))
 	require.NoError(t, err)
 	servers[0].Username = "mallory"
-	require.NoError(t, h.storeSavedServers(context.Background(), servers))
+	require.NoError(t, h.storeSavedServers(preferenceOwnerContext(t), servers))
 
 	restarted := restartedHandler(t, stores)
 	restarted.RestoreRemoteSessions(context.Background())
@@ -157,7 +157,7 @@ func TestRemoteRenewalCookieIsSaved(t *testing.T) {
 	id := connectSavedServer(t, e, h, srv.URL)
 	s := h.remoteSessions.get(models.BootstrapUserID, id)
 	s.jar.SetCookies(s.base, []*http.Cookie{{Name: auth.DefaultCookieName, Value: "renewed", Path: "/", MaxAge: 3600}})
-	raw, err := h.settingsRepo.Get(context.Background(), remoteSessionsSettingKey)
+	raw, err := h.settingsRepo.Get(preferenceOwnerContext(t), remoteSessionsSettingKey)
 	require.NoError(t, err)
 	require.Contains(t, raw, `"value":"renewed"`)
 	require.Equal(t, int64(time.Hour), s.jar.lifetime.Load())
@@ -227,13 +227,20 @@ func TestRemoteLocalOrganizationIsolation(t *testing.T) {
 	other := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
 	firstURL := connect(ctx)
 	require.True(t, h.remoteSignedIn(ctx, id))
-	require.False(t, h.remoteSignedIn(other, id))
-	require.False(t, h.remoteSignedIn(persistence.WithMaintenanceOrg(t.Context(), "second"), id))
-	require.False(t, h.remoteSignedIn(models.WithPrincipal(t.Context(), models.Principal{OrgID: models.DefaultOrgID}), id))
-	require.ErrorIs(t, h.remoteHub().Act(other, id, "unused", "", nil), remote.ErrUnavailable)
-	var projects []models.ProjectAPIItem
-	require.ErrorIs(t, h.remoteHub().Read(other, id, "Projects", "ListAPIProjects", nil, &projects, new(error)), remote.ErrUnavailable)
-	require.Empty(t, h.remoteHub().Servers(remote.SessionOwner(other)))
+	for _, denied := range []context.Context{
+		t.Context(), other, persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID),
+		persistence.WithServerMaintenance(t.Context()),
+		models.WithPrincipal(t.Context(), models.Principal{OrgID: models.DefaultOrgID}),
+		models.WithPrincipal(t.Context(), models.Principal{UserID: "another-user", OrgID: models.DefaultOrgID}),
+	} {
+		require.False(t, h.remoteSignedIn(denied, id))
+		require.ErrorIs(t, h.remoteHub().Act(denied, id, "unused", "", nil), remote.ErrUnavailable)
+		var projects []models.ProjectAPIItem
+		require.ErrorIs(t, h.remoteHub().Read(denied, id, "Projects", "ListAPIProjects", nil, &projects, new(error)), remote.ErrUnavailable)
+		require.Empty(t, h.remoteHub().Servers(remote.SessionOwner(denied)))
+		h.remoteSessions.dropServer(denied, id)
+		require.True(t, h.remoteSignedIn(ctx, id))
+	}
 	secondURL := connect(other)
 	frame := liveFrame{Data: events.TaskEvent{ProjectID: remoteid.ID(id, "0123456789abcdef0123456789abcdef"), RemoteUserID: remote.SessionOwner(other)}}
 	require.True(t, h.liveEventVisible(other, nil, frame))

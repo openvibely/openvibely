@@ -10,7 +10,6 @@ import (
 
 	"github.com/openvibely/openvibely/internal/cardcursor"
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
@@ -28,24 +27,14 @@ func userParam(name string) bool {
 	return n == "userid" || n == "principalid" || n == "actorid" || n == "audienceuserid"
 }
 
-func callerUserID(ctx context.Context) string {
-	if p, ok := models.PrincipalFromContext(ctx); ok && p.UserID != "" {
-		return p.UserID
-	}
-	return models.BootstrapUserID
-}
-
 // SessionOwner identifies the local user and organization for sockets, cached
 // projections and event audiences. Never send this key as a remote user ID.
-// Keep the original key for default-organization and auth-off sessions.
+// Auth-off requests carry the owner from authentication middleware. Background
+// callers must restore the saved principal before selecting a personal session.
 func SessionOwner(ctx context.Context) string {
 	p, identified := models.PrincipalFromContext(ctx)
 	if !identified {
-		// Maintenance has no personal socket. Preserve legacy auth-off callers.
-		if _, scoped := persistence.MaintenanceOrg(ctx); scoped || persistence.ServerMaintenance(ctx) {
-			return ""
-		}
-		return models.BootstrapUserID
+		return ""
 	}
 	user := p.UserID
 	if user == "" || strings.ContainsRune(user, 0) || strings.ContainsRune(p.OrgID, 0) {

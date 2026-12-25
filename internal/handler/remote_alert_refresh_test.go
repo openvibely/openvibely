@@ -60,9 +60,9 @@ func TestRemoteTaskSubscriptionUsesOwnerSession(t *testing.T) {
 	h.SetRemote(hub, nil)
 	server, _, owner := fakeRemoteOV(t, "secret")
 	project := &models.Project{Name: "Remote subscriptions"}
-	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(t.Context(), project))
+	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(preferenceOwnerContext(t), project))
 	task := &models.Task{ProjectID: project.ID, Title: "Subscribe remotely", Prompt: "test", Category: models.CategoryActive, Status: models.StatusPending}
-	require.NoError(t, owner.remoteExecutor.Stores.Tasks.Create(t.Context(), task))
+	require.NoError(t, owner.remoteExecutor.Stores.Tasks.Create(preferenceOwnerContext(t), task))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote"}, "url": {server.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code)

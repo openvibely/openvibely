@@ -540,7 +540,7 @@ func principalUserID(ctx context.Context) string {
 	if p, ok := models.PrincipalFromContext(ctx); ok && p.UserID != "" {
 		return p.UserID
 	}
-	return models.BootstrapUserID
+	return ""
 }
 
 func newServerID() string {

@@ -115,6 +115,15 @@ func TestExecutorAuthorize(t *testing.T) {
 	}
 }
 
+func TestExecutorRequiresIdentityForReads(t *testing.T) {
+	e := &Executor{}
+	for _, ctx := range []context.Context{t.Context(), persistence.WithServerMaintenance(t.Context()), models.WithPrincipal(t.Context(), models.Principal{OrgID: models.DefaultOrgID})} {
+		if _, err := e.run(ctx, Read{Store: "Projects", Method: "ListAPIProjects"}); !errors.Is(err, authz.ErrDenied) {
+			t.Fatalf("read without identity returned %v", err)
+		}
+	}
+}
+
 func TestExecutorRejectsWritesAndUnknownStores(t *testing.T) {
 	e := &Executor{}
 	for _, read := range []Read{{Store: "Tasks", Method: "Create"}, {Store: "Settings", Method: "Get"}, {Store: "ProjectAccess", Method: "ListMembers"}} {
