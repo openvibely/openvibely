@@ -151,7 +151,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		return rec
 	}
 	query := "?project_id=" + p.ID
-	connect := func(id, existing string) {
+	connect := func(id, existing string, scopes []string) {
 		t.Helper()
 		options := `"Intake":true`
 		if failure == "revoked" {
@@ -160,12 +160,15 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		if existing != "" {
 			options += `,"Connection":"` + existing + `","Revision":1`
 		}
-		rec := call("oauth/start"+query, `{"Client":"app",`+options+`,"AppBearer":"`+bearer+`","Secret":"private-secret","AppCap":1000,"Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["tweet.write","media"]}`, nil, 200)
+		encoded, err := json.Marshal(scopes)
+		require.NoError(t, err)
+		rec := call("oauth/start"+query, `{"Client":"app",`+options+`,"AppBearer":"`+bearer+`","Secret":"private-secret","AppCap":1000,"Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":`+string(encoded)+`}`, nil, 200)
 		var start struct{ URL string }
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &start))
 		u, err := url.Parse(start.URL)
 		require.NoError(t, err)
 		q := u.Query()
+		require.ElementsMatch(t, strings.Fields("tweet.read users.read offline.access tweet.write media"), strings.Fields(q.Get("scope")))
 		require.Equal(t, "S256", q.Get("code_challenge_method"))
 		api.Bind(id, q.Get("code_challenge"))
 		cb := "oauth/callback?code=" + id + "&state=" + q.Get("state")
@@ -176,8 +179,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		call(cb, "", cookie, 200)
 		call(cb, "", cookie, 403)
 	}
-	connect("11", "")
-	connect("22", "")
+	requested := []string{"tweet.write", "media"}
+	connect("11", "", requested)
+	connect("22", "", requested)
 	_, errList := h.xAccounts.List(ctx, p.ID)
 	require.NoError(t, errList)
 	var accounts []service.XStatus
@@ -185,9 +189,11 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	require.Len(t, accounts, 2)
 	if failure == "revoked" {
 		var id string
+		var saved []string
 		for _, a := range accounts {
 			if a.Connection.Account == "11" {
 				id = a.Connection.ID
+				saved = a.Options.Scopes
 			}
 			require.Eventually(t, func() bool { return m.Status(a.Connection.ID, time.Hour).State == "ready" }, 3*time.Second, 10*time.Millisecond)
 		}
@@ -216,7 +222,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		rec := httptest.NewRecorder()
 		require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
 		require.Equal(t, 1, strings.Count(rec.Body.String(), `badge badge-warning">Reconnect required`))
-		connect("11", id)
+		require.Contains(t, saved, "offline.access")
+		connect("11", id, saved)
+		call("oauth/start"+query, `{"Client":"app","Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["offline.access","unsupported"]}`, nil, 403)
 		rows, err = env.Alerts.ListByProject(ctx, p.ID, 10)
 		require.NoError(t, err)
 		require.Empty(t, rows)

@@ -120,13 +120,14 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 	}
 	scopes := []string{"tweet.read", "users.read", "offline.access"}
 	for _, scope := range in.Scopes {
+		if slices.Contains(scopes, scope) {
+			continue
+		}
 		switch scope {
 		case "tweet.write", "bookmark.read", "bookmark.write", "follows.read", "follows.write", "dm.read", "dm.write", "media":
+			scopes = append(scopes, scope)
 		default:
 			return "", channel.ErrInvalidPolicy
-		}
-		if !slices.Contains(scopes, scope) {
-			scopes = append(scopes, scope)
 		}
 	}
 	if !in.AutomationConsent && (len(scopes) > 3 || in.Intake) || in.Responses && (!in.WrittenApproval || !in.Intake || !slices.Contains(scopes, "tweet.write")) {
