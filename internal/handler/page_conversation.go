@@ -417,9 +417,26 @@ func (h *Handler) launchQueuedPageInput(ctx context.Context, binding pageintegra
 	if json.Unmarshal([]byte(raw), &turn) != nil || turn.Principal == "" {
 		return errors.New("invalid queued page context")
 	}
+	cleanupCtx := persistence.WithServerMaintenance(ctx)
+	// A queue drain may run without a session. Resolve the input's owning
+	// organization before looking up the saved sender's current membership.
+	if h.projectAccessSvc != nil {
+		user := queued.AuthorUserID
+		if user == "" && !h.authEnabled() {
+			user = models.BootstrapUserID
+		}
+		localOwner := turn.Principal == "local" && !h.authEnabled() && user == models.BootstrapUserID
+		if !localOwner && turn.Principal != "user:"+user {
+			return errPageTurnUnauthorized
+		}
+		ctx, err = h.projectAccessSvc.ResourceActor(ctx, "input", queued.ID, binding.Page.ProjectID, user)
+		if err != nil {
+			return err
+		}
+	}
 	if err = h.authorizePageTurn(ctx, turn.Principal, binding.Page.ProjectID); err != nil {
 		if errors.Is(err, errPageTurnUnauthorized) {
-			if cancelled, cancelErr := h.threadInputRepo.CancelPending(persistence.WithServerMaintenance(ctx), queued.ID); cancelErr == nil {
+			if cancelled, cancelErr := h.threadInputRepo.CancelPending(cleanupCtx, queued.ID); cancelErr == nil {
 				h.publishThreadInputCancelledEvent(cancelled, "")
 				h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: binding.Page.ProjectID, TaskID: taskID, PageConversation: &binding}, "")
 			}
