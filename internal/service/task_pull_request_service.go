@@ -64,7 +64,6 @@ type OpenTaskPullRequestOptions struct {
 	// It must never create or adopt a replacement when the PR was closed.
 	RequireExistingOpenPR int
 	followupPR            int // Auto PR may replace this PR only after GitHub confirms closure.
-	expectedHeadSHA       string
 	// An automatic retry can discover a published PR before its local record was saved.
 	automatic bool
 }
@@ -484,9 +483,6 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if opts.Base != "" && livePR.BaseRef != "" && opts.Base != livePR.BaseRef {
 			return nil, publicationError("The linked PR now targets a different branch.", fmt.Errorf("linked pull request target has changed"))
 		}
-		if !replacing && opts.expectedHeadSHA != "" && !strings.EqualFold(livePR.HeadSHA, opts.expectedHeadSHA) {
-			return nil, errRemotePRChanged
-		}
 		if replacing {
 			// Return before pushing so the caller can generate outside the repository lock.
 			if opts.Body == "" {
@@ -540,26 +536,29 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	}
 	// A successful push can precede a failed PR lookup or creation. Keep the
 	// retry guard separate from the last verified PR until GitHub confirms it.
-	sameRepo := strings.EqualFold(repoRef.FullName, headRepo.FullName)
-	firstAutomaticPR := opts.automatic && existingPR == nil
-	manualUpdate := !opts.automatic && sameRepo && existingPR != nil
-	if firstAutomaticPR || manualUpdate {
-		opts.expectedHeadSHA, err = s.repo.GetPendingHead(ctx, task.ID, headRepo.HTMLURL, task.WorktreeBranch)
-		if err != nil {
-			return nil, publicationError("Could not read the last saved branch push.", fmt.Errorf("checking the last branch push: %w", err))
+	pendingHead, err := s.repo.GetPendingHead(ctx, task.ID, headRepo.HTMLURL, task.WorktreeBranch)
+	if err != nil {
+		return nil, publicationError("Could not read the last saved branch push.", fmt.Errorf("checking the last branch push: %w", err))
+	}
+	expectedHead := pendingHead
+	if existingPR != nil && expectedHead == "" {
+		expectedHead = strings.TrimSpace(existingPR.PublishedHeadSHA)
+		if opts.automatic && expectedHead == "" {
+			return nil, errors.New("Cannot verify the last published PR commit. Review the remote branch before publishing.")
 		}
 	}
-	if manualUpdate && opts.expectedHeadSHA == "" {
-		opts.expectedHeadSHA = strings.TrimSpace(existingPR.PublishedHeadSHA)
+	if validatedExistingPR != nil && expectedHead != "" && !strings.EqualFold(validatedExistingPR.HeadSHA, expectedHead) {
+		return nil, errRemotePRChanged
 	}
+	sameRepo := strings.EqualFold(repoRef.FullName, headRepo.FullName)
 	publishResult, err := s.github.PublishBranch(ctx, headRepo, GitHubPublishBranchRequest{
 		RepoPath:             project.RepoPath,
 		WorktreePath:         task.WorktreePath,
 		Branch:               task.WorktreeBranch,
 		BaseBranch:           createReq.Base,
-		ExpectedHeadSHA:      opts.expectedHeadSHA,
-		AllowMissingBranch:   replacing || manualUpdate,
-		RequireNewBranch:     firstAutomaticPR && opts.expectedHeadSHA == "",
+		ExpectedHeadSHA:      expectedHead,
+		AllowMissingBranch:   replacing || (!opts.automatic && sameRepo && existingPR != nil),
+		RequireNewBranch:     opts.automatic && existingPR == nil && expectedHead == "",
 		PreserveLocalHistory: !sameRepo || task.WorktreePath != "",
 		AllowSnapshot:        sameRepo,
 		LocalBaseBranch:      task.MergeTargetBranch,
@@ -581,22 +580,10 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if replacing && !existingPR.NeedsRepublish && strings.EqualFold(publishedHeadSHA, existingPR.PublishedHeadSHA) {
 		return nil, errPublicationUnchanged
 	}
-	if firstAutomaticPR || (manualUpdate && opts.expectedHeadSHA != publishedHeadSHA) {
+	if expectedHead != publishedHeadSHA {
 		// The push is already visible on GitHub, even if this run was cancelled.
 		if err := s.repo.SavePendingHead(context.WithoutCancel(ctx), task.ID, headRepo.HTMLURL, task.WorktreeBranch, publishedHeadSHA); err != nil {
 			return nil, publicationError("Branch published, but the new commit ID could not be saved locally.", fmt.Errorf("saving the published branch head: %w", err))
-		}
-	} else if opts.automatic && (validatedExistingPR != nil || replacing) && existingPR.PublishedHeadSHA != publishedHeadSHA {
-		if replacing {
-			// A retry still needs to create the replacement even if HEAD now matches.
-			if err := s.repo.SetNeedsRepublish(context.WithoutCancel(ctx), task.ID, true); err != nil {
-				return nil, publicationError("Could not record pending PR creation.", err)
-			}
-		}
-		// Recovery must recognize our push even if the run stops before PR metadata is saved.
-		existingPR.PublishedHeadSHA = publishedHeadSHA
-		if err := s.repo.Upsert(context.WithoutCancel(ctx), existingPR); err != nil {
-			return nil, publicationError("Branch published, but the linked PR commit ID could not be saved locally.", fmt.Errorf("saving the updated pull request head: %w", err))
 		}
 	}
 	if publishResult != nil && publishResult.CreatedCommit {
@@ -628,7 +615,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			}
 			liveURL := strings.TrimSpace(livePR.URL)
 			liveState := strings.TrimSpace(livePR.State)
-			changed := existingPR.HeadRepoURL != headRepo.HTMLURL || (manualUpdate && opts.expectedHeadSHA != publishedHeadSHA)
+			changed := existingPR.HeadRepoURL != headRepo.HTMLURL || pendingHead != ""
 			existingPR.HeadRepoURL = headRepo.HTMLURL
 			if livePR.BaseRef != "" && existingPR.BaseBranch != livePR.BaseRef {
 				existingPR.BaseBranch = livePR.BaseRef
