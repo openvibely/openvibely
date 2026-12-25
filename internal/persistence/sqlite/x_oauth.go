@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -299,8 +300,10 @@ func (s *ChannelStore) XCheck(ctx context.Context, a channel.Action) error {
 	return err
 }
 func (s *ChannelStore) XListening(ctx context.Context, id string) (bool, error) {
-	var project string
-	err := s.db.QueryRowContext(ctx, `SELECT min(project_id) FROM channel_assignments WHERE connection_id=? AND active HAVING count(*)=1`, id).Scan(&project)
+	var project, account string
+	err := s.db.QueryRowContext(ctx, `SELECT min(a.project_id), c.account
+		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+		WHERE c.id=? AND c.provider='x' AND a.active GROUP BY c.account HAVING count(*)=1`, id).Scan(&project, &account)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -311,13 +314,23 @@ func (s *ChannelStore) XListening(ctx context.Context, id string) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	for _, k := range []string{"inbound.account", "inbound.sender"} {
-		v := d.Resolve(id, k, channel.Fields("x")[k])
-		if v.Mode == "off" || v.Mode == "list" && v.Count == 0 {
+	fields := channel.Fields("x")
+	receiver := d.Resolve(id, "inbound.account", fields["inbound.account"])
+	switch receiver.Mode {
+	case "all":
+	case "list":
+		member := channel.Member{ID: account}
+		if !slices.Contains(receiver.Members, member) {
 			return false, nil
 		}
+		if _, err := verifiedMember(ctx, s.db, project, id, "inbound.account", member); err != nil {
+			return false, nil
+		}
+	default:
+		return false, nil
 	}
-	return true, nil
+	sender := d.Resolve(id, "inbound.sender", fields["inbound.sender"])
+	return sender.Mode == "all" || sender.Mode == "list" && sender.Count > 0, nil
 }
 
 func (s *ChannelStore) XGap(ctx context.Context, c channel.Connection) error {

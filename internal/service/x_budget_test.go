@@ -134,3 +134,79 @@ func TestXStreamBudgetPause(t *testing.T) {
 	}, 3*time.Second, 10*time.Millisecond)
 	require.Zero(t, polls.Load())
 }
+
+func TestXIntakeAccountAllowlist(t *testing.T) {
+	for _, mode := range []string{"stream", "poll"} {
+		t.Run(mode, func(t *testing.T) {
+			env := teststores.New(t)
+			ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+			ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+			db := env.ChannelConnections.(persistence.XStore)
+			manager := channel.NewManager(2, db)
+			router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			router.ConfigureConnections(db, manager, db.Authorize)
+			base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
+			var polls, removals atomic.Int32
+			api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2), Hook: func(req *http.Request) (int, string) {
+				switch req.URL.Path {
+				case "/2/users/22/mentions":
+					t.Error("excluded account polled mentions")
+					return 200, `{"data":[]}`
+				case "/2/users/11/mentions":
+					polls.Add(1)
+					return 200, `{"data":[]}`
+				case "/2/activity/subscriptions/22":
+					if req.Method == http.MethodDelete {
+						removals.Add(1)
+					}
+				}
+				return 0, ""
+			}}
+			x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+			defer manager.Shutdown(ctx)
+			var credentials xApp
+			if mode == "stream" {
+				credentials.Bearer = "app-bearer"
+			}
+			app := x.seal(appLabel(channel.Connection{OwnerID: models.DefaultOrgID, Scope: "app"}), credentials)
+			for _, id := range []string{"11", "22"} {
+				c := channel.Connection{ID: "receiver-" + id, Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: id, Config: `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`}
+				token := xToken{Access: "access-" + id, Refresh: "refresh-" + id, Scope: "tweet.read", Until: time.Now().Unix() + 3600}
+				require.NoError(t, db.XCommit(ctx, project.ID, persistence.XGrant{C: c, App: app, Token: x.seal(grantLabel(c), token), AppCap: 50, Cap: 20, Estimate: 1}, false, false))
+				o, err := db.Resolve(ctx, project.ID, "x", c.ID)
+				require.NoError(t, err)
+				require.NoError(t, db.RecordMember(ctx, o, "inbound.account", channel.Member{ID: "11"}, false))
+				if id == "22" && mode == "stream" {
+					c.Revision = o.Revision
+					require.NoError(t, db.XSubscription(ctx, c, "22"))
+				}
+			}
+			change := channel.Changes{Provider: "x"}
+			snap, err := db.Permissions(ctx, project.ID, []channel.Changes{change}, false)
+			require.NoError(t, err)
+			change.Version = snap[0].Version
+			change.Edits = []channel.Edit{
+				{IDs: []string{""}, Field: "inbound.account", Op: "mode", Mode: "list"},
+				{IDs: []string{""}, Field: "inbound.account", Op: "add", Members: []channel.Member{{ID: "11"}}},
+				{IDs: []string{""}, Field: "inbound.sender", Op: "mode", Mode: "all"},
+			}
+			_, err = db.Permissions(ctx, project.ID, []channel.Changes{change}, true)
+			require.NoError(t, err)
+			allowed, err := db.XListening(ctx, "receiver-22")
+			require.NoError(t, err)
+			require.False(t, allowed)
+			require.NoError(t, router.ReloadConnections(ctx))
+			require.Eventually(t, func() bool {
+				if mode == "poll" {
+					return polls.Load() == 1
+				}
+				excluded, err := db.XLoad(ctx, "receiver-22")
+				return err == nil && excluded.Subscription == "" && removals.Load() == 1 && len(api.Streams) == 1
+			}, 4*time.Second, 10*time.Millisecond)
+			excluded, err := db.XLoad(ctx, "receiver-22")
+			require.NoError(t, err)
+			require.Empty(t, excluded.Subscription)
+			require.Zero(t, excluded.Used)
+		})
+	}
+}
