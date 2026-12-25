@@ -459,11 +459,15 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 	h.llmSvc.SetLLMCaller(mock)
 	var publishedReq service.GitHubPublishBranchRequest
 	var created service.GitHubCreatePullRequestRequest
+	state := "open"
+	pushes := 0
+	number := 77
 	h.SetGitHubService(&fakeGitHubService{
 		resolveRepoFn: func(_ context.Context, repoURL, repoPath string) (*service.GitHubRepoRef, error) {
 			return &service.GitHubRepoRef{Owner: "openvibely", Name: "openvibely", FullName: "openvibely/openvibely", CloneURL: "https://github.com/openvibely/openvibely.git", HTMLURL: "https://github.com/openvibely/openvibely"}, nil
 		},
 		publishBranchFn: func(_ context.Context, repo *service.GitHubRepoRef, publishReq service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
+			pushes++
 			publishedReq = publishReq
 			return &service.GitHubPublishBranchResult{HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
 		},
@@ -471,11 +475,15 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 			return nil, nil
 		},
 		getPullRequestFn: func(context.Context, *service.GitHubRepoRef, int) (*service.GitHubPullRequest, error) {
-			return &service.GitHubPullRequest{Number: 78, URL: "https://github.com/openvibely/openvibely/pull/78", State: "open", HeadRef: created.Head, HeadRepoFullName: "openvibely/openvibely", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
+			if state == "offline" {
+				return nil, fmt.Errorf("GitHub unavailable")
+			}
+			return &service.GitHubPullRequest{Number: number, URL: fmt.Sprintf("https://github.com/openvibely/openvibely/pull/%d", number), State: state, HeadRef: created.Head, HeadRepoFullName: "openvibely/openvibely", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
 		},
 		createPRFn: func(_ context.Context, repo *service.GitHubRepoRef, createReq service.GitHubCreatePullRequestRequest) (*service.GitHubPullRequest, error) {
+			number++
 			created = createReq
-			return &service.GitHubPullRequest{Number: 78, URL: "https://github.com/openvibely/openvibely/pull/78", State: "open", HeadRef: createReq.Head, HeadRepoFullName: "openvibely/openvibely", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
+			return &service.GitHubPullRequest{Number: number, URL: fmt.Sprintf("https://github.com/openvibely/openvibely/pull/%d", number), State: "open", HeadRef: createReq.Head, HeadRepoFullName: "openvibely/openvibely", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
 		},
 	})
 
@@ -532,12 +540,30 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 		t.Fatalf("expected no static task PR-prep wording, got %q", publishedReq.CommitMessage)
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/pull-request", nil)
-	req.Header.Set("HX-Request", "true")
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	require.Contains(t, rec.Header().Get("HX-Trigger"), "GitHub PR already exists (#78)")
+	click := func() string {
+		req := httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/pull-request", nil)
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Header().Get("HX-Trigger")
+	}
+	require.Contains(t, click(), "GitHub PR already exists (#78)")
 	require.Equal(t, 1, prCalls, "existing PR descriptions should not be regenerated")
+
+	state = "offline"
+	require.Contains(t, click(), "GitHub unavailable")
+	require.Equal(t, 2, pushes)
+	require.Equal(t, 1, prCalls)
+
+	// GitHub closed the PR since the last click. The saved record still says open.
+	for i, liveState := range []string{"closed", "merged"} {
+		state = liveState
+		require.Contains(t, click(), fmt.Sprintf("GitHub PR created (#%d)", 79+i))
+		require.Equal(t, 2+i, prCalls)
+		require.Equal(t, 3+i, pushes, "each successful click should push exactly once")
+		require.Equal(t, "Show model usage", created.Title)
+		require.Contains(t, created.Body, "Add a usage breakdown.")
+	}
 }
 
 func TestCreateTaskPullRequest_ReusesExistingTaskPR(t *testing.T) {
