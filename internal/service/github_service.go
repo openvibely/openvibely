@@ -180,6 +180,7 @@ type GitHubPublishBranchRequest struct {
 	RequireNewBranch     bool   // First automatic publication without a recorded remote head.
 	ExpectedHeadSHA      string // When set, never rebuild a publication on a different remote head.
 	PreserveLocalHistory bool   // Publish the actual task commits rather than rebuilding a remote tree.
+	AllowSnapshot        bool   // Same-repository dirty edits and legacy API-created branches.
 	LocalBaseBranch      string // Local diff baseline, independent of the remote PR target.
 	RepoPath             string
 	WorktreePath         string
@@ -893,6 +894,10 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	if publishReq.PreserveLocalHistory {
 		return s.publishTaskHistory(ctx, repo, publishReq)
 	}
+	return s.publishBranchSnapshot(ctx, repo, publishReq)
+}
+
+func (s *GitHubService) publishBranchSnapshot(ctx context.Context, repo *GitHubRepoRef, publishReq GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 	if repo == nil {
 		return nil, fmt.Errorf("repository reference is required")
 	}

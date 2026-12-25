@@ -39,6 +39,7 @@ type TaskPullRequestService struct {
 	taskCommitStatRepo persistence.TaskCommitStatStore
 }
 
+var errPublicationUnchanged = errors.New("no new changes since the last PR")
 var errReplacementDraftNeeded = errors.New("pull request needs a new draft")
 
 type OpenTaskPullRequestOptions struct {
@@ -540,15 +541,20 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			return nil, publicationError("Could not read the last saved branch push.", fmt.Errorf("checking the last branch push: %w", err))
 		}
 	}
+	sameRepo := strings.EqualFold(repoRef.FullName, headRepo.FullName)
+	if sameRepo && existingPR != nil && opts.expectedHeadSHA == "" {
+		opts.expectedHeadSHA = strings.TrimSpace(existingPR.PublishedHeadSHA)
+	}
 	publishResult, err := s.github.PublishBranch(ctx, headRepo, GitHubPublishBranchRequest{
 		RepoPath:             project.RepoPath,
 		WorktreePath:         task.WorktreePath,
 		Branch:               task.WorktreeBranch,
 		BaseBranch:           createReq.Base,
 		ExpectedHeadSHA:      opts.expectedHeadSHA,
-		AllowMissingBranch:   replacing,
+		AllowMissingBranch:   replacing || (sameRepo && !opts.automatic && existingPR != nil),
 		RequireNewBranch:     firstAutomaticPR && opts.expectedHeadSHA == "",
-		PreserveLocalHistory: !strings.EqualFold(repoRef.FullName, headRepo.FullName),
+		PreserveLocalHistory: !sameRepo || task.WorktreePath != "",
+		AllowSnapshot:        sameRepo,
 		LocalBaseBranch:      task.MergeTargetBranch,
 		CommitMessage:        commitMessage,
 		CommitterName:        "OpenVibely Bot",
@@ -563,6 +569,10 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	}
 	if publishedHeadSHA == "" {
 		return nil, publicationError("GitHub did not return a commit ID for the published branch.", fmt.Errorf("publishing branch did not return a remote head sha"))
+	}
+	// A legacy API publication can have the same tree under a different local SHA.
+	if replacing && !existingPR.NeedsRepublish && strings.EqualFold(publishedHeadSHA, existingPR.PublishedHeadSHA) {
+		return nil, errPublicationUnchanged
 	}
 	if firstAutomaticPR {
 		// The push is already visible on GitHub, even if this run was cancelled.
