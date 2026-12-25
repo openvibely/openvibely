@@ -1592,7 +1592,11 @@ func buildAgentModelOptions(configs []models.LLMConfig) []models.AgentModelOptio
 		if label == "" {
 			label = value
 		}
-		options = append(options, models.AgentModelOption{Value: value, Label: label})
+		badgeLabel := cfg.ModelLabel()
+		if badgeLabel == "" {
+			badgeLabel = strings.TrimSpace(cfg.Name)
+		}
+		options = append(options, models.AgentModelOption{Value: value, Label: label, BadgeLabel: badgeLabel})
 		seen[value] = struct{}{}
 	}
 	return options

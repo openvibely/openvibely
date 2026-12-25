@@ -2,10 +2,11 @@ package models
 
 import "time"
 
-// AgentModelOption represents one selectable model override in the Agent modal.
+// AgentModelOption provides the saved value and display labels for an agent model override.
 type AgentModelOption struct {
-	Value string
-	Label string
+	Value      string
+	Label      string
+	BadgeLabel string
 }
 
 // MCPServerConfig defines an MCP server connection for an agent.
