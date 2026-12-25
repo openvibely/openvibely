@@ -9316,3 +9316,49 @@ func TestSendToTaskReportsImmediateFollowupFailure(t *testing.T) {
 		})
 	}
 }
+
+type failingInputRefreshStore struct {
+	persistence.ThreadInputStore
+	started int
+}
+
+func (s *failingInputRefreshStore) GetByID(ctx context.Context, id string) (*models.ThreadInput, error) {
+	if s.started > 0 {
+		return nil, errors.New("input lookup failed")
+	}
+	return s.ThreadInputStore.GetByID(ctx, id)
+}
+
+func TestSendToTaskReportsUnknownWhenStartupRefreshFails(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Startup refresh")
+	task := createTask(t, h, project.ID, "Idle", func(task *models.Task) {
+		task.Category = models.CategoryCompleted
+		task.Status = models.StatusCompleted
+		task.AgentID = &agent.ID
+	})
+	store := &failingInputRefreshStore{ThreadInputStore: h.threadInputRepo}
+	h.threadInputRepo = store
+	h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+		store.started++
+		if params.updateWorkDone != nil {
+			params.updateWorkDone()
+		}
+		return nil
+	}
+	out, err := h.executeSendToTaskTool(ctx, streamingResponseParams{ProjectID: project.ID}, []byte(`{"task_id":"`+task.ID+`","message":"correction","mode":"steer"}`))
+	require.NoError(t, err)
+	var result map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Equal(t, true, result["ok"])
+	require.Equal(t, "unknown", result["status"])
+	require.Contains(t, result["message"], "Message accepted")
+	require.NotContains(t, result, "queued_message_id")
+	require.Equal(t, 1, store.started)
+	saved, err := store.ThreadInputStore.GetByID(ctx, result["message_id"].(string))
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	require.Equal(t, models.ThreadInputApplied, saved.InputStatus)
+}

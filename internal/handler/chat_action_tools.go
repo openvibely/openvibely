@@ -1203,7 +1203,9 @@ func (h *Handler) taskMessageReceipt(ctx context.Context, sent *models.ThreadInp
 		return peerTaskResult{SteeringID: sent.ID}
 	}
 	result := peerTaskResult{QueuedID: sent.ID}
-	if sent.InputStatus == models.ThreadInputApplied {
+	if sent.InputStatus == taskInputStartupUnknown {
+		result.StartupStatus = "unknown"
+	} else if sent.InputStatus == models.ThreadInputApplied {
 		result.StartedExecutionID = sent.RunExecutionID
 		result.StartupStatus, result.StartupError = service.FollowupStartupStatus(ctx, h.execRepo, sent.RunExecutionID)
 	}
@@ -1215,6 +1217,9 @@ func taskDeliveryResult(taskID string, receipt peerTaskResult) (string, error) {
 	switch {
 	case receipt.SteeringID != "":
 		result["mode"], result["status"], result["message_id"] = service.DeliverySteer, "steered", receipt.SteeringID
+	case receipt.StartupStatus == "unknown" && receipt.StartedExecutionID == "":
+		result["mode"], result["status"], result["message_id"] = service.DeliveryQueue, receipt.StartupStatus, receipt.QueuedID
+		result["message"] = "Message accepted, startup status unknown. Do not resend."
 	case receipt.StartedExecutionID != "":
 		result["mode"], result["status"], result["message_id"] = service.DeliveryQueue, receipt.StartupStatus, receipt.QueuedID
 		if receipt.StartupStatus != "started" && receipt.StartupStatus != "completed" {
