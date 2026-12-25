@@ -53,6 +53,11 @@ window.SpeechRecognition = class {
  const searchTop=()=>$('#task-mention-search').getBoundingClientRect().top;
  const openingTop=searchTop();
  await wait(()=>dialog.open && dialog.querySelector('[data-searchable-selector-id]'));
+ const mentionList=$('#task-mention-results');
+ check(getComputedStyle(mentionList).overscrollBehavior==='none','mention list allows rubber-banding');
+ mentionList.scrollTop=40;
+ check(mentionList.scrollTop>0,'mention list cannot scroll');
+ mentionList.scrollTop=0;
  check(searchTop()===openingTop,'mention search jumped when results loaded: '+openingTop+' to '+searchTop());
  check(!dialog.querySelector('[data-mention-username]') && $('#task-mention-search').placeholder==='Search Tasks','project Chat exposed people');
  key($('#task-mention-search'),'Escape');await wait(()=>!dialog.open);
