@@ -5,6 +5,7 @@ CREATE TABLE task_mailbox (
  recipient TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
  sender TEXT NOT NULL,
  kind TEXT NOT NULL,
+ result_execution_id TEXT REFERENCES executions(id) ON DELETE SET NULL,
  body TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX task_mailbox_recipient ON task_mailbox(recipient,id);
@@ -13,8 +14,13 @@ CREATE TRIGGER shared_worker_notification AFTER UPDATE OF status ON tasks
 WHEN NEW.swarm_role='worker' AND NEW.swarm_status='dynamic'
  AND NEW.status IN ('completed','failed','cancelled') AND OLD.status<>NEW.status
 BEGIN
- INSERT INTO task_mailbox(recipient,sender,kind)
- SELECT id,NEW.id,NEW.status FROM tasks WHERE id=NEW.parent_task_id
+ -- Pin the result before another assignment can start. Follow-ups finish
+ -- writing the transcript later in this same transaction.
+ INSERT INTO task_mailbox(recipient,sender,kind,result_execution_id)
+ SELECT id,NEW.id,NEW.status,CASE WHEN NEW.status='completed' THEN (
+   SELECT CASE WHEN status='completed' THEN id END FROM executions
+   WHERE task_id=NEW.id AND status<>'queued' ORDER BY history_order DESC LIMIT 1
+ ) END FROM tasks WHERE id=NEW.parent_task_id
  AND project_id=NEW.project_id AND swarm_status='dynamic' AND swarm_role='swarm_parent';
 END;
 -- +goose StatementEnd

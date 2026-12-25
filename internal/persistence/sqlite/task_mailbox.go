@@ -39,7 +39,15 @@ func (r taskMailbox) PostTaskMail(ctx context.Context, project, to, from, body s
 func (r taskMailbox) TaskMail(ctx context.Context, task string, after int64, bodies bool) ([]persistence.TaskMail, error) {
 	query := `SELECT id,sender,kind,'' FROM task_mailbox WHERE recipient=? AND id>? ORDER BY id`
 	if bodies {
-		query = `SELECT id,sender,kind,body FROM task_mailbox WHERE recipient=? AND id>? ORDER BY id LIMIT 64`
+		// Check the last item itself. Searching backward for any text could
+		// return a progress update when the turn ended with a tool call.
+		query = `SELECT id,sender,kind,COALESCE((
+ SELECT CASE WHEN json_extract(base.payload,'$.type')='text' THEN ` + displayItemBodySQL + ` END
+ FROM conversation_items head JOIN conversation_items base ON base.sequence=COALESCE(NULLIF(head.snapshot_sequence,0),head.sequence)
+ WHERE head.execution_id=mail.result_execution_id AND head.generation=0 AND head.lane='display'
+ AND head.is_current=1 AND head.operation!='remove'
+ ORDER BY head.position DESC,head.item_id DESC LIMIT 1
+ ),body) FROM task_mailbox mail WHERE recipient=? AND id>? ORDER BY id LIMIT 64`
 	}
 	rows, err := r.db.QueryContext(ctx, query, task, after)
 	if err != nil {

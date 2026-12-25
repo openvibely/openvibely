@@ -422,8 +422,11 @@ func SwarmInstructions(t models.Task) string {
 	if t.SwarmRole != "" && t.SwarmStatus != models.DynamicSwarm {
 		return ""
 	}
+	const shared = " All swarm members share one worktree. File changes are immediately visible to everyone. Task mailbox entries are informational updates from other tasks and do not start a turn. Use send_to_task mode=message to share information."
 	if t.SharedWorker() {
-		return fmt.Sprintf("\nYou are worker %s under lead %s. Share the lead's working directory. Stay within the assigned files, preserve other edits, and never commit, switch branches, merge, push, open pull requests or clean up the worktree. Use view_swarm to discover assignments. Use send_to_task mode=message for information with your lead or siblings, queue only to assign new work. Mail arrives automatically without starting a turn. Report outcomes and blockers in your final response. Do not delegate.", t.ID, *t.ParentTaskID)
+		return fmt.Sprintf("\nYou are worker %s under lead %s.", t.ID, *t.ParentTaskID) + shared +
+			" Use view_swarm to discover assignments. Stay within your assigned files, preserve other edits, and never commit, switch branches, merge, push, open pull requests or clean up the worktree. Do not delegate. Your final response goes automatically to the lead. Include results, checks and blockers."
 	}
-	return "\nOnly delegate when explicitly requested or authorized by project instructions. Use create_task with swarm=true for parallel work in this task's checkout. Give each worker a self-contained assignment with distinct file ownership, since it starts with fresh context. Use view_swarm and send_to_task mode=message for information, queue for new assignments. Mail and completion notifications arrive automatically. wait_for_task only signals updates. Use wait_for_task and inspect results before finalizing. Arrange any requested review. Only the lead manages Git."
+	return "\nOnly delegate when explicitly requested or authorized by project instructions. Use create_task with swarm=true to lead parallel work. Give each worker a self-contained assignment with distinct file ownership, since it starts with fresh context." + shared +
+		" Use view_swarm to check assignments and send_to_task mode=queue to assign additional work. Use wait_for_task for notifications. The mailbox delivers completed workers' final responses and failure or cancellation notices. Review results, investigate missing reports with view_task_thread, and verify the combined changes before finalizing. Arrange any requested review. Only the lead manages Git."
 }

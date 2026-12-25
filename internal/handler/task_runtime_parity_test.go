@@ -343,6 +343,9 @@ func TestDynamicSwarmTwoSlotRoundTrip(t *testing.T) {
 					status++
 				}
 				if msg.Role != "tool" && strings.Contains(msg.Content, `"event":"completed"`) {
+					if !strings.Contains(msg.Content, `"message":"done"`) {
+						t.Error("completion mail omitted the worker's final response")
+					}
 					mail++
 				}
 			}

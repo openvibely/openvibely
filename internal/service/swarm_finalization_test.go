@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -264,4 +265,59 @@ func TestTaskMailboxProviderRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, prompt, "later mail")
 	require.NotContains(t, prompt, "tool mail")
+}
+
+func TestWorkerFinalAnswersReachIdleLead(t *testing.T) {
+	ctx := t.Context()
+	env := teststores.New(t)
+	lead := models.Task{ProjectID: "default", Title: "Lead", Prompt: "lead", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	worker := models.Task{ProjectID: lead.ProjectID, Title: "Worker", Prompt: "test", Category: models.CategoryActive, Priority: 2, Status: models.StatusRunning, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &worker))
+	first := models.Execution{TaskID: worker.ID, Status: models.ExecRunning}
+	require.NoError(t, env.Executions.Create(ctx, &first))
+	transcript := "Checking now.\n[Thinking]\nprivate reasoning\n[/Thinking]\n[Tool shell done]\ntool output\n[/Tool]\nPassword reset failed."
+	require.NoError(t, env.Executions.Complete(ctx, first.ID, models.ExecCompleted, transcript, "", 0, 0))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, lead.ID, models.StatusCompleted))
+	for _, output := range []string{"Reset fixed.", "Checking now.\n[Tool shell done]\ntool output\n[/Tool]"} {
+		next := models.Execution{TaskID: worker.ID, Status: models.ExecRunning, IsFollowup: true, PromptSent: "retry"}
+		require.NoError(t, env.Executions.Create(ctx, &next))
+		require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+		_, err := env.Tasks.CompleteExecutionSuccess(ctx, next.ID, output, 0, 0)
+		require.NoError(t, err)
+	}
+	box := persistence.MailboxFor(env.Tasks)
+	for _, bodies := range []bool{false, true} {
+		mail, err := box.TaskMail(ctx, lead.ID, 0, bodies)
+		require.NoError(t, err)
+		require.Len(t, mail, 3)
+		if bodies {
+			require.Equal(t, "Password reset failed.", mail[0].Body)
+			require.Equal(t, "Reset fixed.", mail[1].Body)
+		} else {
+			require.Empty(t, mail[0].Body)
+			require.Empty(t, mail[1].Body)
+		}
+		require.Empty(t, mail[2].Body)
+	}
+	current, err := env.Tasks.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusCompleted, current.Status)
+	svc := &LLMService{taskRepo: env.Tasks}
+	_, prompt, err := svc.WithTaskMailbox(ctx, lead.ID, "inspect")
+	require.NoError(t, err)
+	require.Contains(t, prompt, `"message":"Password reset failed."`)
+	require.Contains(t, prompt, `"message":"Reset fixed."`)
+	for _, hidden := range []string{"Checking now", "private reasoning", "tool output"} {
+		require.NotContains(t, prompt, hidden)
+	}
+	// Without a provider response the same batch is available for retry.
+	retry, again, err := svc.WithTaskMailbox(ctx, lead.ID, "inspect")
+	require.NoError(t, err)
+	require.Equal(t, prompt, again)
+	require.NoError(t, AcknowledgeTaskMail(retry))
+	_, empty, err := svc.WithTaskMailbox(ctx, lead.ID, "inspect")
+	require.NoError(t, err)
+	require.Equal(t, "inspect", empty)
 }
