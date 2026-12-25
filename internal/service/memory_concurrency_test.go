@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/memory"
@@ -68,4 +70,26 @@ func TestMaintenanceRejectsConcurrentTaskMemoryChanges(t *testing.T) {
 	call("write_file", map[string]string{"file_path": "maintenance.md", "content": "fresh"}, false)
 	call("edit_file", map[string]string{"file_path": "maintenance.md", "old_string": "fresh", "new_string": "updated"}, false)
 	call("delete_file", map[string]string{"file_path": "maintenance.md"}, false)
+}
+
+func TestScopedFilesMemoryLimitedReadTracksWholeFile(t *testing.T) {
+	ctx := t.Context()
+	repo := t.TempDir()
+	_, rt, err := buildScopedFilesRuntimeTools(ctx, "project", repo, models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely/memories", Permissions: []string{"read_write"}}}})
+	require.NoError(t, err)
+	call := func(name, input string) string {
+		t.Helper()
+		out, _, _, err := rt.Executor(ctx, name, json.RawMessage(input))
+		require.NoError(t, err)
+		return out
+	}
+	call("write_file", `{"file_path":"note.md","content":"first\nsecond"}`)
+	const read = `{"file_path":"note.md","limit":1}`
+	require.NotContains(t, call("read_file", read), "second")
+	call("edit_file", `{"file_path":"note.md","old_string":"second","new_string":"updated"}`)
+	call("read_file", read)
+	path := filepath.Join(repo, ".openvibely", "memories", "note.md")
+	require.NoError(t, os.WriteFile(path, []byte("first\nchanged"), 0600))
+	_, _, _, err = rt.Executor(ctx, "edit_file", json.RawMessage(`{"file_path":"note.md","old_string":"first","new_string":"stale"}`))
+	require.ErrorContains(t, err, "memory file changed")
 }
