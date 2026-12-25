@@ -23,7 +23,7 @@ type prContent struct {
 	Body  string `json:"body"`
 }
 
-type automaticPRDraft struct {
+type prDraft struct {
 	prContent
 	base, heading string
 	changes       string
@@ -32,17 +32,59 @@ type automaticPRDraft struct {
 // Only the publisher may supply issue-closing references, using verified provenance.
 var prClosingDirective = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s*:?\s*(?:[\w.-]+/[\w.-]+)?(?:#\d|https?://)`)
 
-func prepareAutomaticPR(ctx context.Context, t *models.Task, base, shortStat string, linked bool) automaticPRDraft {
-	d := automaticPRDraft{base: base, heading: "Testing"}
+func prepareAutomaticPR(ctx context.Context, t *models.Task, base, shortStat string, linked bool) prDraft {
+	return preparePRDraft(ctx, t.WorktreePath, base, "refs/heads/"+base+"...HEAD", shortStat, nil, linked)
+}
+
+// GenerateManualPR describes the same working tree that PublishBranch snapshots,
+// including edits since HEAD and new files that Git diff cannot see.
+func (s *LLMService) GenerateManualPR(ctx context.Context, t *models.Task, base string) (string, string) {
+	dir := t.WorktreePath
+	if base == "" {
+		base = t.MergeTargetBranch
+	}
+	if base == "" {
+		base = GetDefaultBranchContext(ctx, dir)
+	}
+	localBase := manualPRLocalBase(ctx, t, base)
+	mergeBase, err := defaultRunGit(ctx, dir, nil, "merge-base", "refs/heads/"+localBase, "HEAD")
+	if err != nil {
+		return "", ""
+	}
+	span := strings.TrimSpace(string(mergeBase))
+	stat, err := defaultRunGit(ctx, dir, nil, "diff", "--shortstat", span, "--")
+	if err != nil {
+		return "", ""
+	}
+	var untracked []string
+	for _, line := range strings.Split(collectWorktreeCommitStatus(dir), "\n") {
+		if strings.HasPrefix(line, "?? ") {
+			untracked = append(untracked, line)
+		}
+	}
+	if len(stat) == 0 && len(untracked) == 0 {
+		return "", ""
+	}
+	d := preparePRDraft(ctx, dir, localBase, span, string(stat), untracked, false)
+	d.base = base
+	s.generatePRContent(ctx, t, nil, &d)
+	return d.Title, d.Body
+}
+
+func preparePRDraft(ctx context.Context, dir, base, span, shortStat string, untracked []string, linked bool) prDraft {
+	d := prDraft{base: base, heading: "Testing"}
 	if linked {
 		d.heading = "Validation"
 	}
-	dir := t.WorktreePath
 	ref := "refs/heads/" + base
-	span := ref + "...HEAD"
-	check := "`git diff --check` passed."
+	check := "`git diff --check`"
+	if len(untracked) > 0 {
+		check += " for tracked files"
+	}
 	if _, err := defaultRunGit(ctx, dir, nil, "diff", "--check", span, "--"); err != nil {
-		check = "`git diff --check` did not pass."
+		check += " did not pass."
+	} else {
+		check += " passed."
 	}
 	var commits string
 	log, err := defaultRunGit(ctx, dir, nil, "log", "--no-merges", "-50", "--format=%s", ref+"..HEAD", "--")
@@ -52,6 +94,12 @@ func prepareAutomaticPR(ctx context.Context, t *models.Task, base, shortStat str
 	stats := strings.TrimSpace(shortStat)
 	if stat, err := defaultRunGit(ctx, dir, nil, "diff", "--stat=120,90,60", span, "--"); err == nil && len(stat) > 0 {
 		stats = util.Truncate(strings.TrimSpace(string(stat)), 12000)
+	}
+	if len(untracked) > 0 {
+		stats = util.Truncate(strings.TrimSpace(stats+"\n"+strings.Join(untracked, "\n")), 12000)
+		if shortStat == "" {
+			shortStat = "Add new files"
+		}
 	}
 	// Keep a deterministic description even when the model or patch is unavailable.
 	var summary []string
@@ -75,7 +123,11 @@ func prepareAutomaticPR(ctx context.Context, t *models.Task, base, shortStat str
 	if d.Title == "" {
 		first, _, _ := strings.Cut(stats, "\n")
 		file, _, _ := strings.Cut(first, " | ")
-		d.Title = util.Truncate("Update "+strings.TrimSpace(file), 97)
+		if path, added := strings.CutPrefix(first, "?? "); added {
+			d.Title = util.Truncate("Add "+path, 97)
+		} else {
+			d.Title = util.Truncate("Update "+strings.TrimSpace(file), 97)
+		}
 		summary = []string{"- " + strings.TrimSpace(shortStat)}
 	}
 	d.Body = fmt.Sprintf("## Summary\n%s\n\n```text\n%s\n```\n\n## %s\n- %s", strings.Join(summary, "\n"), strings.ReplaceAll(stats, "```", "` ` `"), d.heading, check)
@@ -89,6 +141,10 @@ func prepareAutomaticPR(ctx context.Context, t *models.Task, base, shortStat str
 		if files, err := defaultRunGit(ctx, dir, nil, "diff", "--name-only", span, "--"); err == nil && len(files) > 0 {
 			d.changes = "Changed files only:\n" + limitPRText(strings.TrimSpace(string(files)), prContextLimit)
 		}
+	}
+	if len(untracked) > 0 {
+		files := strings.Join(untracked, "\n")
+		d.changes += "\nNew files:\n" + files + "\n" + collectUntrackedFileSnippets(dir, files)
 	}
 	return d
 }
@@ -106,7 +162,7 @@ func limitPRText(text string, limit int) string {
 	return text
 }
 
-func (d automaticPRDraft) prompt(head string) string {
+func (d prDraft) prompt(head string) string {
 	headings := "Use ## Summary and ## Testing. Translate both headings when writing in another language."
 	if d.heading == "Validation" {
 		headings = "Use the exact headings ## Summary and ## Validation in every language for the linked issue workflow."
@@ -164,7 +220,7 @@ func parsePRContent(output, heading string) (prContent, string) {
 	return content, ""
 }
 
-func (s *LLMService) generateAutomaticPR(ctx context.Context, t *models.Task, e *models.Execution, d *automaticPRDraft) {
+func (s *LLMService) generatePRContent(ctx context.Context, t *models.Task, e *models.Execution, d *prDraft) {
 	ctx, cancel := context.WithTimeout(WithDirectUsageProject(ctx, t.ProjectID), 45*time.Second)
 	defer cancel()
 	// Only log fixed reason codes. Provider errors can contain request or response data.
@@ -193,8 +249,11 @@ func (s *LLMService) generateAutomaticPR(ctx context.Context, t *models.Task, e 
 		return
 	}
 	// Goal-triggered publication may have only the checkpoint ID.
-	id := e.AgentConfigID
-	if id == "" && e.ID != "" && s.execRepo != nil {
+	var id string
+	if e != nil {
+		id = e.AgentConfigID
+	}
+	if id == "" && e != nil && e.ID != "" && s.execRepo != nil {
 		if saved, err := s.execRepo.GetByID(persistence.WithExecutionMetadata(ctx), e.ID); err == nil && saved != nil && saved.TaskID == t.ID {
 			id = saved.AgentConfigID
 		}
