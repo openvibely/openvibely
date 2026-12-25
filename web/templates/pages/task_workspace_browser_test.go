@@ -440,7 +440,7 @@ document.querySelector('[data-detail-property="merge_target_branch"]').click();'
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
 				b.waitFor("explicit Default branch selection still works", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:")
-				b.waitFor("Default branch selection persisted", `String(window.ovTaskPropertyEdits.size===0)`, "true")
+				b.waitFor("default branch selection persisted", `String(window.ovTaskPropertyEdits.size===0)`, "true")
 				b.click(`[data-detail-property="merge_target_branch"]`)
 				b.waitFor("release available", `String(!!document.querySelector('[data-options="merge_target_branch"] [data-value="release"]'))`, "true")
 				b.evaluate(`window.gitWrites=[];
@@ -516,6 +516,12 @@ window.fetch = (url, ...args) => {
 		b.waitFor("saved task can choose a tag again", `String(document.querySelector('[data-options="tag"] [data-value="bug"]').checkVisibility())`, "true")
 		b.click(`[data-options="tag"] [data-value="bug"]`)
 		b.waitFor("reassigned Bug uses red badge", `document.querySelector('[data-tag-badge].badge-error [data-property-label]')?.textContent || ''`, "Bug")
+		// Error toasts move back over the inspector when the dialog closes.
+		dismissToasts := func() {
+			b.evaluate(`document.querySelectorAll('.toast-notification').forEach(toast=>window.dismissToast(toast));'dismissed'`)
+			b.waitFor("inspector clear of notifications", `String(document.querySelectorAll('.toast-notification').length)`, "0")
+		}
+		dismissToasts()
 		b.waitFor("mounted thread preserved", `String(window.retainedThread===document.getElementById('task-thread-form'))`, "true")
 		b.click(`[data-detail-editor="prompt"]`)
 		b.evaluate(`document.querySelector('#task-detail-text-editor ov-editor').value='Updated prompt'; 'edited'`)
@@ -542,6 +548,7 @@ window.fetch = (url, ...args) => {
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("full prompt supports and retains people", `String(!!document.querySelector('#task-detail-edit [data-mention-people="true"] [data-user-mention="person1"]'))`, "true")
 		b.waitFor("prompt keeps task ID", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, savedPrompt)
+		dismissToasts()
 		b.click(`[data-detail-editor="prompt"]`)
 		b.waitFor("reopened prompt badge", `document.querySelector('#task-detail-text-editor .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "Tab expansion")
 		b.evaluate(`window.openVibelySharedProjects.__repo_1234567890abcdef=['details-project','r-1234567890abcdef-peer'];'connected'`)
@@ -555,6 +562,7 @@ window.fetch = (url, ...args) => {
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		const remotePrompt = savedPrompt + " [Remote task](ov://task/peer/r-1234567890abcdef-t2)"
 		b.waitFor("prompt save qualifies only the remote task", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, remotePrompt)
+		dismissToasts()
 		b.waitFor("full edit form uses the same remote ID", `(() => {
  const input=document.querySelector('#task-detail-edit [name="prompt"]');
  const detail={elt:input.form,parameters:{prompt:input.value},verb:'put'};
@@ -2026,18 +2034,24 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
             return 'requested';
         })()`)
 		b.waitFor("held Stop response", `typeof window.releaseStop`, "function")
-		b.evaluate(`document.getElementById('task-thread-form-session-id').value='pending-upload';'attached'`)
+		// Only the HTTP fallback defers a refresh during uploads. Restore socket
+		// snapshots before removing the attachment so the resumed request can retry.
+		b.evaluate(`window.uploadSession=document.getElementById('task-thread-form-session-id');
+window.uploadSession.value='pending-upload';
+window.savedSnapshot=window.taskThreadSnapshot;
+window.taskThreadSnapshot=(view,mode,...args)=>mode==='thread'?null:window.savedSnapshot(view,mode,...args);'attached'`)
 		before := snapshots.Load()
 		finished.Store(true)
 		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
 		events <- `{"type":"task_timing","task_id":"live-task","status":"completed","duration":42000,"duration_label":"42s","status_label":"Completed"}`
 		b.waitFor("run enabled", `String(!!document.querySelector('#task-detail-actions [hx-post]') && !document.querySelector('#task-detail-actions [hx-post]').disabled)`, "true")
 		b.waitFor("final duration", `String(document.querySelector('#task-detail-metrics').textContent.includes('42s'))`, "true")
+		b.waitFor("refresh deferred for upload", `String(!!window.uploadSession._threadResume)`, "true")
 		if snapshots.Load() != before {
 			t.Error("thread refreshed during attachment upload")
 		}
 		failNext.Store(true)
-		b.evaluate(`document.getElementById('task-thread-form-session-id').value='';'removed'`)
+		b.evaluate(`window.taskThreadSnapshot=window.savedSnapshot;window.uploadSession.value='';'removed'`)
 		b.waitFor("completed thread", `document.querySelector('#task-thread-view').dataset.taskStatus`, "completed")
 		if snapshots.Load() != before+2 || connections.Load() != 1 {
 			t.Fatal("expected one failed snapshot and one retry on the same socket")
