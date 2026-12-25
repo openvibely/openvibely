@@ -450,6 +450,30 @@ func TestScheduleTimezoneRecurrence(t *testing.T) {
 	}
 }
 
+func TestScheduleExplicitStartFiltersOnlyPendingEarlyMoves(t *testing.T) {
+	start := time.Date(2040, 1, 9, 9, 0, 0, 0, time.UTC)
+	now := start.AddDate(0, 0, -7)
+	next := start.AddDate(0, 0, 7)
+	completed := start.AddDate(0, 0, 14)
+	later := start.AddDate(0, 0, 21)
+	previous := Schedule{RunAt: now, Timezone: "UTC", RepeatType: RepeatDaily, RepeatInterval: 1, OccurrenceMoves: map[int64]int64{
+		next.Unix():      start.Add(-time.Minute).Unix(),
+		completed.Unix(): now.Add(-time.Hour).Unix(),
+		later.Unix():     later.Add(time.Hour).Unix(),
+	}}
+	rule := Schedule{RunAt: start, Timezone: "UTC", RepeatType: RepeatWeekly, RepeatInterval: 1}
+	saved := rule.WithExplicitStart(previous, now)
+	if saved.NextRun == nil || !saved.NextRun.Equal(start) {
+		t.Fatalf("first run %v, want %v", saved.NextRun, start)
+	}
+	if got := saved.ComputeNextRun(start); got == nil || !got.Equal(next) {
+		t.Fatalf("original slot not restored: %v", got)
+	}
+	if got := saved.ComputeNextRun(next); got == nil || !got.Equal(later.Add(time.Hour)) {
+		t.Fatalf("completed run repeated or later move lost: %v", got)
+	}
+}
+
 func TestScheduleWithCadenceSkipsOnlyMovedOrElapsedRuns(t *testing.T) {
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
 	ten, eleven := nine.Add(time.Hour), nine.Add(2*time.Hour)
