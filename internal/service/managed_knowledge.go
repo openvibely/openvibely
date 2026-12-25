@@ -333,8 +333,19 @@ func (w *WorkerService) cachedKnowledgeSkills(ctx context.Context, task models.T
 		}
 	}
 	return knowledgecache.Shared().Get(key, roots, func() any {
-		catalog := w.buildSkillCatalog(ctx, task)
-		return knowledgeSkills{catalog, agentskills.RenderCatalogMarkdown(catalog)}
+		catalog, err := w.loadSkillCatalog(ctx, task)
+		var index string
+		if err == nil {
+			index, err = agentskills.RenderCatalogMarkdownContext(ctx, catalog)
+		}
+		if err != nil {
+			// Do not publish a failed or cancelled refresh to subsequent turns.
+			if len(roots) > 0 {
+				knowledgecache.Invalidate(roots[0])
+			}
+			return knowledgeSkills{catalog: agentskills.NewCatalog(task.ID, nil)}
+		}
+		return knowledgeSkills{catalog, index}
 	}).(knowledgeSkills)
 }
 func (w *WorkerService) cachedKnowledgeMemories(ctx context.Context, task models.Task) string {
