@@ -415,6 +415,7 @@ document.querySelector('[data-detail-property="merge_target_branch"]').click();'
 				b.waitFor("saved branch highlighted with search focused", `document.activeElement.tagName + ':' + Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button[data-active]'), item=>item.dataset.value).join(',')`, "INPUT:release")
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
 				b.waitFor("Enter preserves saved branch", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:release")
+				b.waitFor("saved branch selection persisted", `String(window.ovTaskPropertyEdits.size===0)`, "true")
 				b.evaluate(`document.activeElement.click(); document.activeElement.value='default'; document.activeElement.dispatchEvent(new Event('input')); 'search'`)
 				b.waitFor("branch load preserves search and filters saved branch", `document.activeElement.value + ':' + document.querySelector('[data-options="merge_target_branch"] [data-value="release"]')?.hidden`, "default:true")
 				b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));'close'`)
@@ -439,6 +440,7 @@ document.querySelector('[data-detail-property="merge_target_branch"]').click();'
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
 				b.waitFor("explicit Default branch selection still works", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:")
+				b.waitFor("Default branch selection persisted", `String(window.ovTaskPropertyEdits.size===0)`, "true")
 				b.click(`[data-detail-property="merge_target_branch"]`)
 				b.waitFor("release available", `String(!!document.querySelector('[data-options="merge_target_branch"] [data-value="release"]'))`, "true")
 				b.evaluate(`window.gitWrites=[];
