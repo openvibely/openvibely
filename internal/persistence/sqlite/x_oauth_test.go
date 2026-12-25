@@ -270,7 +270,7 @@ func TestXTogglePreservesOnlyCurrentInboundVerification(t *testing.T) {
 	require.Error(t, verify("77"))
 }
 
-func TestXTogglePreservesRestrictedOutboundTargets(t *testing.T) {
+func TestXToggleAndReauthorizationPreserveRestrictedOutboundTargets(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
 	project := createThreadInputProject(t, ctx, db).ID
@@ -315,12 +315,32 @@ func TestXTogglePreservesRestrictedOutboundTargets(t *testing.T) {
 	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision, "disable"))
 	edit([]channel.Edit{{IDs: ids, Field: "outbound.user", Op: "remove", Members: []channel.Member{removed}}})
 	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision+1, "enable"))
+	checkTargets := func(stale channel.Origin) {
+		t.Helper()
+		live := origin(stale.ConnectionID)
+		require.NoError(t, check(live, "send", "account", "me"))
+		require.ErrorIs(t, check(live, "send", "user", "77"), channel.ErrReview)
+		require.ErrorIs(t, check(live, "follow", "public", "77"), channel.ErrReview)
+		require.ErrorIs(t, check(live, "send", "user", "78"), channel.ErrUnavailable)
+		require.ErrorIs(t, check(stale, "send", "user", "77"), channel.ErrUnavailable)
+	}
+	checkTargets(o)
+	before := origin(o.ConnectionID)
+	g, err := s.XLoad(ctx, o.ConnectionID)
+	require.NoError(t, err)
+	g.Token = []byte("replacement")
+	require.NoError(t, s.XCommit(ctx, project, g, false, false))
+	checkTargets(before)
+
+	// New consent still governs the verified identities.
+	g, err = s.XLoad(ctx, o.ConnectionID)
+	require.NoError(t, err)
+	g.C.Config = `{"AutomationConsent":true,"Scopes":["tweet.write"]}`
+	require.NoError(t, s.XCommit(ctx, project, g, false, false))
 	live := origin(o.ConnectionID)
 	require.NoError(t, check(live, "send", "account", "me"))
-	require.ErrorIs(t, check(live, "send", "user", "77"), channel.ErrReview)
-	require.ErrorIs(t, check(live, "follow", "public", "77"), channel.ErrReview)
-	require.ErrorIs(t, check(live, "send", "user", "78"), channel.ErrUnavailable)
-	require.ErrorIs(t, check(o, "send", "user", "77"), channel.ErrUnavailable)
-	_, err := verifiedMember(ctx, db, project, "receiver-22", "outbound.user", channel.Member{ID: "77"})
+	require.ErrorIs(t, check(live, "send", "user", "77"), channel.ErrUnavailable)
+	require.ErrorIs(t, check(live, "follow", "public", "77"), channel.ErrUnavailable)
+	_, err = verifiedMember(ctx, db, project, "receiver-22", "outbound.user", channel.Member{ID: "77"})
 	require.Error(t, err)
 }

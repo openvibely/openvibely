@@ -120,7 +120,7 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 			if _, err = q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, id); err != nil {
 				return err
 			}
-			if err = preserveXVerification(ctx, q, id, c.Revision, false); err != nil {
+			if err = preserveXVerification(ctx, q, id, c.Revision); err != nil {
 				return err
 			}
 		}
@@ -128,17 +128,17 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 	})
 }
 
-// A pause keeps the same OAuth grant, so outbound identities remain verified.
+// Pausing or reauthorizing the same app and account preserves verified identities.
 // Dispatch still checks the current allowlist, consent and approval.
-func preserveXVerification(ctx context.Context, q sqlExecutor, id string, rev int64, sameGrant bool) error {
+func preserveXVerification(ctx context.Context, q sqlExecutor, id string, rev int64) error {
 	_, err := q.ExecContext(ctx, `UPDATE channel_verified_members AS v SET revision=revision+1
  WHERE connection_id=? AND revision=?
  AND EXISTS (SELECT 1 FROM channel_assignments a WHERE a.project_id=v.project_id
    AND a.connection_id=v.connection_id AND a.active AND a.grant_revision=v.grant_revision)
- AND ((? AND field IN ('outbound.account','outbound.user','outbound.public'))
+ AND (field IN ('outbound.account','outbound.user','outbound.public')
    OR (field='inbound.account' AND native_id=(SELECT account FROM channel_connections WHERE id=v.connection_id))
    OR (field='inbound.sender' AND EXISTS (SELECT 1 FROM x_authorized_users u
-     WHERE u.project_id=v.project_id AND u.x_user_id=v.native_id AND u.application_user_id=v.run_as AND u.verified_by<>'')))`, id, rev, sameGrant)
+     WHERE u.project_id=v.project_id AND u.x_user_id=v.native_id AND u.application_user_id=v.run_as AND u.verified_by<>'')))`, id, rev)
 	return err
 }
 
@@ -154,7 +154,7 @@ func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int6
 			return err
 		}
 		if op == "enable" || op == "disable" {
-			return preserveXVerification(ctx, q, id, rev, true)
+			return preserveXVerification(ctx, q, id, rev)
 		}
 		if op == "disconnect" {
 			if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET is_default=0,grant_revision=revision+1,revision=revision+1 WHERE connection_id=?`, id); err != nil {
