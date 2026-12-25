@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -53,8 +55,8 @@ func TestAutomaticPRGeneration(t *testing.T) {
 			}
 			svc.SetLLMCaller(mock)
 			fallback := prContent{Title: "Commit subject", Body: "Diff stat and check"}
-			d := automaticPRDraft{prContent: fallback, heading: "Testing", changes: "+return false"}
-			svc.generateAutomaticPR(ctx, task, e, &d)
+			d := prDraft{prContent: fallback, heading: "Testing", changes: "+return false"}
+			svc.generatePRContent(ctx, task, e, &d)
 			require.Equal(t, 1, mock.CallCount())
 			const prefix = "PR generation fallback task="
 			require.NotContains(t, logs.String(), tc.output)
@@ -112,7 +114,7 @@ func TestPRWriterConfig(t *testing.T) {
 }
 
 func TestPRContextBudget(t *testing.T) {
-	d := automaticPRDraft{base: "main", heading: "Testing", changes: "+patch" + strings.Repeat("字", 40000)}
+	d := prDraft{base: "main", heading: "Testing", changes: "+patch" + strings.Repeat("字", 40000)}
 	prompt := d.prompt("feature")
 	_, data, ok := strings.Cut(prompt, "\n\n")
 	require.True(t, ok)
@@ -162,4 +164,36 @@ func TestPRBodyCharacterLimit(t *testing.T) {
 		_, reason := parsePRContent(string(output), "Testing")
 		require.Equal(t, tc.valid, reason == "")
 	}
+}
+
+func TestManualPRGeneration(t *testing.T) {
+	dir := createTestGitRepo(t)
+	runGitTest(t, dir, "checkout", "-b", "feature")
+	task := &models.Task{WorktreePath: dir, WorktreeBranch: "feature", MergeTargetBranch: "main"}
+	db := teststores.New(t).Stores
+	agent := models.LLMConfig{Name: "Writer", Provider: models.ProviderTest, Model: "test-model", IsDefault: true}
+	require.NoError(t, db.LLMConfigs.Create(t.Context(), &agent))
+	svc := NewLLMService(db.LLMConfigs, nil, nil, nil, nil, nil)
+	mock := &testutil.MockLLMCaller{Response: "invalid"}
+	svc.SetLLMCaller(mock)
+	file := filepath.Join(dir, "usage.txt")
+	require.NoError(t, os.WriteFile(file, []byte("initial report\n"), 0644))
+	title, body := svc.GenerateManualPR(t.Context(), task, "")
+	require.Equal(t, "Add usage.txt", title)
+	require.Contains(t, body, "usage.txt")
+	require.Contains(t, mock.LastCall().Prompt, "initial report")
+
+	runGitTest(t, dir, "add", "usage.txt")
+	runGitTest(t, dir, "commit", "-m", "Add usage report")
+	mock.Response = `{"title":"Report usage","body":"## Summary\n- Show usage.\n\n## Testing\n- Results unavailable."}`
+	title, _ = svc.GenerateManualPR(t.Context(), task, "release")
+	require.Equal(t, "Report usage", title)
+	require.Contains(t, mock.LastCall().Prompt, "Base: release\nHead: feature")
+	require.Contains(t, mock.LastCall().Prompt, "+initial report")
+
+	require.NoError(t, os.WriteFile(file, []byte("latest report\n"), 0644))
+	svc.GenerateManualPR(t.Context(), task, "")
+	require.Equal(t, 3, mock.CallCount())
+	require.Contains(t, mock.LastCall().Prompt, "+latest report")
+	require.NotContains(t, mock.LastCall().Prompt, "initial report")
 }

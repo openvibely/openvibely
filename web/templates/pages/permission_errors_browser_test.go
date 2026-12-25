@@ -109,7 +109,9 @@ func TestBrowserFunctional_ReconnectOpensServerSignIn(t *testing.T) {
  return 'ok';})()`); result != "ok" {
 			t.Fatal(result)
 		}
+		loads := browser.loads
 		browser.evaluate(`openVibelyReconnect.fetch(new Response('',{status:401,headers:{'HX-Redirect':'/servers?reconnect=0123456789abcdef'}}));'started'`)
+		browser.waitForPageLoad(loads)
 		browser.waitFor("sign-in screen", `location.pathname+location.search`, "/servers?reconnect=0123456789abcdef")
 	})
 }

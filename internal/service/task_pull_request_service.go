@@ -39,21 +39,28 @@ type TaskPullRequestService struct {
 	taskCommitStatRepo persistence.TaskCommitStatStore
 }
 
+var errPublicationUnchanged = errors.New("no new changes since the last PR")
+var errReplacementDraftNeeded = errors.New("pull request needs a new draft")
+
+// Carry the resolved target out of the repository lock for manual generation.
+type manualPRDraftNeeded struct{ base string }
+
+func (*manualPRDraftNeeded) Error() string { return "manual pull request needs a draft" }
+
 type OpenTaskPullRequestOptions struct {
 	closingIssueRef         string
 	previousClosingIssueRef string
 	TargetRepoURL           string
 	Title                   string
 	Body                    string
+	BodyForCreationOnly     bool                                                         // Generated drafts must never replace an existing PR description.
+	GenerateDraft           func(context.Context, *models.Task, string) (string, string) `json:"-"`
 	Base                    string
 	Draft                   bool
 	DiffSummary             string
 	IssueNumber             *int
 	IssueURL                string
-	// RequireExistingOpenPR limits automatic updates to this PR number.
-	// It must never create or adopt a replacement when the PR was closed.
-	RequireExistingOpenPR int
-	expectedHeadSHA       string
+	followupPR              int // Allow replacement only after GitHub confirms closure.
 	// An automatic retry can discover a published PR before its local record was saved.
 	automatic bool
 }
@@ -79,6 +86,10 @@ func IsOpenPullRequestState(state string) bool {
 	return strings.EqualFold(strings.TrimSpace(state), "open")
 }
 
+func isClosedPullRequest(pr *GitHubPullRequest) bool {
+	return pr != nil && (pr.Merged || strings.EqualFold(pr.State, "closed") || strings.EqualFold(pr.State, "merged"))
+}
+
 func ValidateTaskPullRequestLiveState(project *models.Project, task *models.Task, repoRef *GitHubRepoRef, pr *GitHubPullRequest) error {
 	if pr == nil {
 		return fmt.Errorf("pull request was not found")
@@ -90,6 +101,10 @@ func ValidateTaskPullRequestLiveState(project *models.Project, task *models.Task
 		}
 		return fmt.Errorf("pull request #%d is %s", pr.Number, state)
 	}
+	return validatePullRequestSource(project, task, repoRef, pr)
+}
+
+func validatePullRequestSource(project *models.Project, task *models.Task, repoRef *GitHubRepoRef, pr *GitHubPullRequest) error {
 	branch := strings.TrimSpace(task.WorktreeBranch)
 	if branch == "" {
 		return fmt.Errorf("task has no worktree branch")
@@ -277,9 +292,9 @@ func (s *TaskPullRequestService) openForTaskWithRepositoryMutation(ctx context.C
 		return nil, fmt.Errorf("project has no repository path configured")
 	}
 	var result *OpenTaskPullRequestResult
-	err := WithRepositoryMutation(project.RepoPath, func() error {
+	currentTask := task
+	publish := func() error {
 		currentProject := project
-		currentTask := task
 		if validate != nil {
 			var err error
 			currentProject, currentTask, err = validate()
@@ -290,7 +305,16 @@ func (s *TaskPullRequestService) openForTaskWithRepositoryMutation(ctx context.C
 		var err error
 		result, err = s.openForTask(ctx, currentProject, currentTask, opts)
 		return err
-	})
+	}
+	err := WithRepositoryMutation(project.RepoPath, publish)
+	var draft *manualPRDraftNeeded
+	if errors.As(err, &draft) && opts.GenerateDraft != nil {
+		// Generate outside the lease, then revalidate before the only push.
+		opts.Title, opts.Body = opts.GenerateDraft(ctx, currentTask, draft.base)
+		opts.BodyForCreationOnly = true
+		opts.GenerateDraft = nil
+		err = WithRepositoryMutation(project.RepoPath, publish)
+	}
 	return result, err
 }
 
@@ -305,6 +329,21 @@ func branchPublicationMessage(repo *GitHubRepoRef, branch string, err error) str
 	}
 	// Never interpolate the remote URL, provider response, or local Git output.
 	return fmt.Sprintf("Could not %s %q in %q.", operation, branch, repo.Owner+"/"+repo.Name)
+}
+
+// manualPRLocalBase keeps the draft and snapshot on the same local history.
+// An upstream PR target may not have a matching branch in this checkout.
+func manualPRLocalBase(ctx context.Context, task *models.Task, target string) string {
+	fallback := strings.TrimSpace(task.MergeTargetBranch)
+	if target == "" || task.WorktreePath == "" {
+		return fallback
+	}
+	if fallback != "" && target != fallback {
+		if _, err := defaultRunGit(ctx, task.WorktreePath, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+target); err != nil {
+			return fallback
+		}
+	}
+	return target
 }
 
 func (s *TaskPullRequestService) openForTask(ctx context.Context, project *models.Project, task *models.Task, opts OpenTaskPullRequestOptions) (*OpenTaskPullRequestResult, error) {
@@ -343,6 +382,11 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		return nil, publicationError("Could not read the saved PR record.", fmt.Errorf("checking existing pull request: %w", err))
 	}
 
+	needsDraft := opts.GenerateDraft != nil && task.WorktreePath != "" && opts.Title == "" && opts.Body == ""
+	if needsDraft && existingPR == nil {
+		return nil, &manualPRDraftNeeded{base: opts.Base}
+	}
+
 	repoPathForResolution := ""
 	if strings.TrimSpace(project.RepoURL) == "" {
 		repoPathForResolution = project.RepoPath
@@ -377,6 +421,24 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if existingPR.BaseBranch != "" {
 			opts.Base = existingPR.BaseBranch
 		}
+		// Fork follow-ups use the same live source and branch checks as Auto PR.
+		if !opts.automatic && !strings.EqualFold(repoRef.FullName, headRepo.FullName) {
+			opts.followupPR = existingPR.PRNumber
+		} else if needsDraft {
+			live, err := s.github.GetPullRequest(ctx, repoRef, existingPR.PRNumber)
+			if err != nil {
+				return nil, fmt.Errorf("checking linked pull request #%d: %w", existingPR.PRNumber, err)
+			}
+			if live == nil || live.Number != existingPR.PRNumber {
+				return nil, fmt.Errorf("could not verify linked pull request #%d", existingPR.PRNumber)
+			}
+			if isClosedPullRequest(live) {
+				return nil, &manualPRDraftNeeded{base: opts.Base}
+			}
+			if err := ValidateTaskPullRequestLiveState(project, task, headRepo, live); err != nil {
+				return nil, err
+			}
+		}
 	} else if strings.TrimSpace(opts.TargetRepoURL) != "" {
 		repoRef, err = SameHostGitHubRepo(opts.TargetRepoURL, headRepo)
 		if err != nil {
@@ -403,15 +465,21 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		}
 	}
 	var validatedExistingPR *GitHubPullRequest
-	if opts.RequireExistingOpenPR > 0 {
-		if existingPR == nil || existingPR.PRNumber != opts.RequireExistingOpenPR || !IsOpenPullRequestState(existingPR.PRState) {
-			return nil, publicationError("The linked PR record changed before publication.", fmt.Errorf("linked pull request #%d is no longer the recorded open pull request", opts.RequireExistingOpenPR))
+	replacing := false
+	if number := opts.followupPR; number > 0 {
+		if existingPR == nil || existingPR.PRNumber != number {
+			return nil, publicationError("The linked PR record changed before publication.", fmt.Errorf("linked pull request #%d is no longer the recorded pull request", number))
 		}
-		livePR, err := s.github.GetPullRequest(ctx, repoRef, opts.RequireExistingOpenPR)
+		livePR, err := s.github.GetPullRequest(ctx, repoRef, number)
 		if err != nil {
-			return nil, publicationError("Could not fetch the linked PR from GitHub.", fmt.Errorf("checking linked pull request #%d: %w", opts.RequireExistingOpenPR, err))
+			return nil, publicationError("Could not fetch the linked PR from GitHub.", fmt.Errorf("checking linked pull request #%d: %w", number, err))
 		}
-		if err := ValidateTaskPullRequestLiveState(project, task, headRepo, livePR); err != nil {
+		if isClosedPullRequest(livePR) {
+			if livePR.Number != number || validatePullRequestSource(project, task, headRepo, livePR) != nil {
+				return nil, publicationError("The previous PR source changed.", errRemotePRChanged)
+			}
+			replacing = true
+		} else if err := ValidateTaskPullRequestLiveState(project, task, headRepo, livePR); err != nil {
 			message := "The linked PR source repository does not match the task repository."
 			switch {
 			case livePR == nil:
@@ -421,15 +489,22 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			case strings.TrimSpace(livePR.HeadRef) != strings.TrimSpace(task.WorktreeBranch):
 				message = "The linked PR source branch does not match the task branch."
 			}
-			return nil, publicationError(fmt.Sprintf("PR #%d could not be verified. %s", opts.RequireExistingOpenPR, message), fmt.Errorf("linked pull request #%d is unavailable: %w", opts.RequireExistingOpenPR, err))
+			return nil, publicationError(fmt.Sprintf("PR #%d could not be verified. %s", number, message), fmt.Errorf("linked pull request #%d is unavailable: %w", number, err))
 		}
 		if opts.Base != "" && livePR.BaseRef != "" && opts.Base != livePR.BaseRef {
 			return nil, publicationError("The linked PR now targets a different branch.", fmt.Errorf("linked pull request target has changed"))
 		}
-		if opts.expectedHeadSHA != "" && !strings.EqualFold(livePR.HeadSHA, opts.expectedHeadSHA) {
-			return nil, errRemotePRChanged
+		if replacing {
+			// Return before pushing so the caller can generate outside the repository lock.
+			if needsDraft {
+				return nil, &manualPRDraftNeeded{base: opts.Base}
+			}
+			if opts.automatic && opts.Body == "" {
+				return nil, errReplacementDraftNeeded
+			}
+		} else {
+			validatedExistingPR = livePR
 		}
-		validatedExistingPR = livePR
 	}
 
 	issueRepo := projectSource
@@ -473,24 +548,38 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if commitMessage == "" {
 		commitMessage = "Publish branch " + task.WorktreeBranch
 	}
-	// A previous push may have succeeded without a PR record. Resolve the
-	// actual push destination first, since a project can publish to a fork.
-	firstAutomaticPR := opts.automatic && existingPR == nil
-	if firstAutomaticPR {
-		opts.expectedHeadSHA, err = s.repo.GetPendingHead(ctx, task.ID, headRepo.HTMLURL, task.WorktreeBranch)
-		if err != nil {
-			return nil, publicationError("Could not read the last saved branch push.", fmt.Errorf("checking the last branch push: %w", err))
+	// A successful push can precede a failed PR lookup or creation. Keep the
+	// retry guard separate from the last verified PR until GitHub confirms it.
+	pendingHead, err := s.repo.GetPendingHead(ctx, task.ID, headRepo.HTMLURL, task.WorktreeBranch)
+	if err != nil {
+		return nil, publicationError("Could not read the last saved branch push.", fmt.Errorf("checking the last branch push: %w", err))
+	}
+	expectedHead := pendingHead
+	if existingPR != nil && expectedHead == "" {
+		expectedHead = strings.TrimSpace(existingPR.PublishedHeadSHA)
+		if opts.automatic && expectedHead == "" {
+			return nil, errors.New("Cannot verify the last published PR commit. Review the remote branch before publishing.")
 		}
+	}
+	if validatedExistingPR != nil && expectedHead != "" && !strings.EqualFold(validatedExistingPR.HeadSHA, expectedHead) {
+		return nil, errRemotePRChanged
+	}
+	sameRepo := strings.EqualFold(repoRef.FullName, headRepo.FullName)
+	localBase := task.MergeTargetBranch
+	if !opts.automatic && sameRepo {
+		localBase = manualPRLocalBase(ctx, task, createReq.Base)
 	}
 	publishResult, err := s.github.PublishBranch(ctx, headRepo, GitHubPublishBranchRequest{
 		RepoPath:             project.RepoPath,
 		WorktreePath:         task.WorktreePath,
 		Branch:               task.WorktreeBranch,
 		BaseBranch:           createReq.Base,
-		ExpectedHeadSHA:      opts.expectedHeadSHA,
-		RequireNewBranch:     firstAutomaticPR && opts.expectedHeadSHA == "",
-		PreserveLocalHistory: !strings.EqualFold(repoRef.FullName, headRepo.FullName),
-		LocalBaseBranch:      task.MergeTargetBranch,
+		ExpectedHeadSHA:      expectedHead,
+		AllowMissingBranch:   replacing || (!opts.automatic && sameRepo && existingPR != nil),
+		RequireNewBranch:     opts.automatic && existingPR == nil && expectedHead == "",
+		PreserveLocalHistory: !sameRepo || task.WorktreePath != "",
+		AllowSnapshot:        sameRepo,
+		LocalBaseBranch:      localBase,
 		CommitMessage:        commitMessage,
 		CommitterName:        "OpenVibely Bot",
 		CommitterEmail:       "bot@openvibely.ai",
@@ -505,22 +594,20 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if publishedHeadSHA == "" {
 		return nil, publicationError("GitHub did not return a commit ID for the published branch.", fmt.Errorf("publishing branch did not return a remote head sha"))
 	}
-	if firstAutomaticPR {
+	// A legacy API publication can have the same tree under a different local SHA.
+	if opts.automatic && replacing && !existingPR.NeedsRepublish && strings.EqualFold(publishedHeadSHA, existingPR.PublishedHeadSHA) {
+		return nil, errPublicationUnchanged
+	}
+	if expectedHead != publishedHeadSHA {
 		// The push is already visible on GitHub, even if this run was cancelled.
 		if err := s.repo.SavePendingHead(context.WithoutCancel(ctx), task.ID, headRepo.HTMLURL, task.WorktreeBranch, publishedHeadSHA); err != nil {
 			return nil, publicationError("Branch published, but the new commit ID could not be saved locally.", fmt.Errorf("saving the published branch head: %w", err))
-		}
-	} else if opts.automatic && validatedExistingPR != nil && existingPR.PublishedHeadSHA != publishedHeadSHA {
-		// Recovery must recognize our push even if the run stops before PR metadata is saved.
-		existingPR.PublishedHeadSHA = publishedHeadSHA
-		if err := s.repo.Upsert(context.WithoutCancel(ctx), existingPR); err != nil {
-			return nil, publicationError("Branch published, but the linked PR commit ID could not be saved locally.", fmt.Errorf("saving the updated pull request head: %w", err))
 		}
 	}
 	if publishResult != nil && publishResult.CreatedCommit {
 		s.recordPublishedCommitStat(ctx, task, publishResult, createReq.Base, commitMessage)
 	}
-	if existingPR != nil && IsOpenPullRequestState(existingPR.PRState) {
+	if validatedExistingPR != nil || (!replacing && existingPR != nil && IsOpenPullRequestState(existingPR.PRState)) {
 		livePR := validatedExistingPR
 		if livePR != nil {
 			// The guarded update already verified the PR before publication.
@@ -546,7 +633,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			}
 			liveURL := strings.TrimSpace(livePR.URL)
 			liveState := strings.TrimSpace(livePR.State)
-			changed := existingPR.HeadRepoURL != headRepo.HTMLURL
+			changed := existingPR.HeadRepoURL != headRepo.HTMLURL || pendingHead != ""
 			existingPR.HeadRepoURL = headRepo.HTMLURL
 			if livePR.BaseRef != "" && existingPR.BaseBranch != livePR.BaseRef {
 				existingPR.BaseBranch = livePR.BaseRef
@@ -574,9 +661,6 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 				ReusedExistingRecord: true,
 			}, nil
 		}
-	}
-	if opts.RequireExistingOpenPR > 0 {
-		return nil, publicationError("Branch published, but the linked PR is no longer open or does not match the published commit.", fmt.Errorf("linked pull request #%d is no longer open or current; refusing to create a replacement", opts.RequireExistingOpenPR))
 	}
 
 	foundPR, err := s.findPullRequestForTarget(ctx, repoRef, headRepo, createReq)
@@ -718,7 +802,7 @@ func qualifyIssueClosingReferences(body string, opts OpenTaskPullRequestOptions)
 }
 
 func reusedPullRequestBody(existingBody, defaultBody string, previousIssueNumber *int, opts OpenTaskPullRequestOptions) (string, bool) {
-	if opts.automatic {
+	if opts.automatic || opts.BodyForCreationOnly {
 		return "", false
 	}
 	if body := strings.TrimSpace(opts.Body); body != "" {

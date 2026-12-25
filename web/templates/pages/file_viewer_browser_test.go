@@ -67,6 +67,7 @@ func fileViewerPDFWithPageHeights(pageHeights []int) string {
 }
 
 func TestBrowserFunctional_FileViewers(t *testing.T) {
+	const splitEmoji = `{"label":"A\ud83d","other":"A�"}`
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -91,7 +92,7 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/fixture/") {
 			name := strings.TrimPrefix(r.URL.Path, "/fixture/")
 			kind := components.FilePreviewKind(name)
-			text := map[string]string{"example.txt": "const sample = 42;", "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
+			text := map[string]string{"example.txt": "const sample = 42;", "labels.json": splitEmoji, "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
 			if r.URL.Query().Get("view") == "1" {
 				w.Header().Set("Content-Type", "text/html")
 				if name == "document.docx" {
@@ -126,7 +127,7 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 			return
 		}
 		child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-			_, err := io.WriteString(w, `<div id="mixed-files" data-image-gallery-group><a id="mixed-image" href="/fixture/robot.svg" data-image-gallery-item data-image-name="robot.svg">Robot</a><a id="mixed-pdf" href="/fixture/mixed.pdf" data-file-preview>mixed.pdf</a><a id="mixed-docx" href="/fixture/document.docx" data-file-preview>document.docx</a></div><a id="generated" href="/files/abcdef">Generated artifact</a> <a id="json" data-file-preview href="/fixture/data.json">JSON</a> <a id="sheet" data-file-preview href="/fixture/table.csv">Sheet</a> <a id="wide-sheet" data-file-preview href="/fixture/wide.csv">Wide sheet</a> <a id="unicode-sheet" data-file-preview href="/fixture/unicode.csv">Unicode sheet</a><a id="pdf" data-file-preview href="/fixture/sample.pdf">PDF</a> <a id="html" data-file-preview href="/fixture/demo.html">HTML</a> <a id="math" data-file-preview href="/fixture/math.md">Math</a>`)
+			_, err := io.WriteString(w, `<div id="mixed-files" data-image-gallery-group><a id="mixed-image" href="/fixture/robot.svg" data-image-gallery-item data-image-name="robot.svg">Robot</a><a id="mixed-pdf" href="/fixture/mixed.pdf" data-file-preview>mixed.pdf</a><a id="mixed-docx" href="/fixture/document.docx" data-file-preview>document.docx</a></div><a id="generated" href="/files/abcdef">Generated artifact</a> <a id="json" data-file-preview href="/fixture/data.json">JSON</a> <a id="labels" data-file-preview href="/fixture/labels.json">Labels</a> <a id="sheet" data-file-preview href="/fixture/table.csv">Sheet</a> <a id="wide-sheet" data-file-preview href="/fixture/wide.csv">Wide sheet</a> <a id="unicode-sheet" data-file-preview href="/fixture/unicode.csv">Unicode sheet</a><a id="pdf" data-file-preview href="/fixture/sample.pdf">PDF</a> <a id="html" data-file-preview href="/fixture/demo.html">HTML</a> <a id="math" data-file-preview href="/fixture/math.md">Math</a>`)
 			return err
 		})
 		_ = layout.Base("Viewers", []models.Project{{ID: "p", Name: "P"}}, "p").Render(templ.WithChildren(r.Context(), child), w)
@@ -308,6 +309,14 @@ window.renderChatMarkdownAsync=function(text){
 		b.click("#json")
 		b.waitFor("exact JSON number", `String(document.querySelector('[data-json-tree]')?.textContent.includes('12345678901234567890'))`, "true")
 		b.click("[data-file-close]")
+		b.click("#labels")
+		b.waitFor("split emoji escape preserved in JSON source", `document.querySelector('[data-file-viewer="json"] pre code')?.textContent ?? ""`, splitEmoji)
+		download := `fetch(document.querySelector('[data-gallery-download]').href)
+			.then(r => r.arrayBuffer()).then(bytes => new Uint8Array(bytes).toString())`
+		if got, want := b.evaluateAwait(download), b.evaluate(fmt.Sprintf(`new TextEncoder().encode(%q).toString()`, splitEmoji)); got != want {
+			t.Fatalf("JSON download bytes changed: got %s, want %s", got, want)
+		}
+		b.click("[data-file-close]")
 		b.click("#sheet")
 		b.waitFor("spreadsheet cells", `String(document.querySelector('[data-sheet-grid]')?.textContent.includes('Alpha'))`, "true")
 		b.click("[data-sheet-grid] [data-row='1'][data-col='1']")
@@ -424,6 +433,11 @@ for(const format of ['xlsx','xls','xlsb','ods','csv','tsv']) {
  const bytes=format==='tsv'?Buffer.from('Alice\t42\nBob\t55'):XLSX.write(book,{type:'buffer',bookType:format});
  fixtures[format]=Buffer.from(bytes).toString('base64');
 }
+const errors=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(errors,{
+ '!ref':'A1:B3', A1:{t:'s',v:'Ratio'}, A2:{t:'e',v:7,f:'1/0'}, A3:{t:'e',v:42}, B3:{t:'n',v:5}
+},'Errors');
+fixtures['errors.xlsx']=XLSX.write(errors,{type:'base64',bookType:'xlsx'});
 console.log(JSON.stringify(fixtures));`).Output()
 	if err != nil {
 		t.Fatalf("create workbook fixtures: %v", err)
@@ -487,6 +501,24 @@ console.log(JSON.stringify(fixtures));`).Output()
 			b.waitFor(format+" copy all includes first row", `window.__copiedText`, "Alice\t42\nBob\t55")
 			b.click("[data-file-close]")
 		}
+		b.evaluate(`window.OVFileViewer.open('/fixture/data.errors.xlsx'); 'ok'`)
+		b.waitFor("formula error", `document.querySelector('[data-sheet-grid] [aria-label=A2]')?.textContent || ""`, "#DIV/0!")
+		b.waitFor("standalone error", `document.querySelector('[data-sheet-grid] [aria-label=A3]').textContent`, "#N/A")
+		b.click("[data-sheet-grid] [aria-label=B2]")
+		b.waitFor("blank value", `document.querySelector('[data-sheet-value]').textContent`, "Empty cell")
+		b.click("[data-sheet-value-expand]")
+		for _, cell := range []struct{ address, label string }{{"A3", "#N/A"}, {"A2", "#DIV/0!"}} {
+			b.click("[data-sheet-grid] [aria-label=" + cell.address + "]")
+			b.waitFor("selected "+cell.address, `document.querySelector('[data-sheet-value]').textContent`, cell.label)
+			b.waitFor("expanded "+cell.address, `document.querySelector('[data-sheet-value-expanded]:not([hidden])')?.textContent || ""`, cell.label)
+			b.click("[data-sheet-copy]")
+			b.waitFor("copy "+cell.address, `window.__copiedText`, cell.label)
+		}
+		b.evaluate(`for (const key of ['ArrowDown','ArrowRight']) document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey:true,bubbles:true})); 'ok'`)
+		b.click("[data-sheet-copy]")
+		b.waitFor("copy A2:B3", `window.__copiedText`, "#DIV/0!\t\n#N/A\t5")
+		b.click("[data-file-close]")
+
 		b.evaluate(`window.OVFileViewer.open('/fixture/tags.csv'); 'ok'`)
 		b.waitFor("csv A1", `document.querySelector('[data-sheet-grid] [aria-label=A1]')?.textContent || ""`, "Name")
 		b.waitFor("csv B3", `document.querySelector('[data-sheet-grid] [aria-label=B3]')?.textContent || ""`, "orange")
@@ -504,6 +536,47 @@ console.log(JSON.stringify(fixtures));`).Output()
 		b.click("[data-sheet-grid] [aria-label=B2]")
 		b.click("[data-sheet-copy]")
 		b.waitFor("tsv copy B2", `window.__copiedText`, "a,b,c,d")
+	})
+}
+
+// A grid that grows after its first render must draw the rows it now shows.
+func TestBrowserFunctional_SpreadsheetGridGrowsWithHeight(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var csv strings.Builder
+	for i := 1; i <= 100; i++ {
+		fmt.Fprintf(&csv, "row%d\n", i)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/fixture/long.csv" {
+			if r.URL.Query().Get("view") == "1" {
+				_ = components.FilePreview("long.csv", components.FilePreviewKind("long.csv"), "", r.URL.String()).Render(r.Context(), w)
+			} else {
+				_, _ = io.WriteString(w, csv.String())
+			}
+			return
+		}
+		if r.URL.Path != "/sheets" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = layout.Base("Sheets", []models.Project{{ID: "p", Name: "P"}}, "p").Render(r.Context(), w)
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/sheets", "spreadsheet-grid-growth", func(b *composerFocusCDP) {
+		b.waitFor("viewer ready", `String(!!window.OVFileViewer)`, "true")
+		b.evaluate(`const style=document.createElement('style');style.id='sheet-height-fixture';style.textContent='[data-sheet-grid]{max-height:140px!important}#image-gallery,#image-gallery .image-gallery-shell{max-height:none!important;height:auto!important}[data-sheet-grid]{flex:none!important;box-sizing:content-box!important}';document.head.append(style);window.OVFileViewer.open('/fixture/long.csv');'ok'`)
+		b.waitFor("short grid rendered", `String(!!document.querySelector('[data-sheet-grid] [aria-label=A1]'))`, "true")
+		b.evaluate(`document.getElementById('sheet-height-fixture').textContent='[data-sheet-grid]{max-height:840px!important;box-sizing:content-box!important}#image-gallery,#image-gallery .image-gallery-shell{max-height:none!important;height:auto!important}[data-sheet-grid]{flex:none!important;box-sizing:content-box!important}';'ok'`)
+		b.waitFor("row 25 rendered after growth without scrolling", `document.querySelector('[data-sheet-grid] [aria-label=A25]')?.textContent||''`, "row25")
+		b.click("[data-sheet-grid] [aria-label=A25]")
+		b.waitFor("row 25 selected after growth", `document.querySelector('[data-sheet-address]').textContent`, "A25")
+		b.evaluate(`document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'ok'`)
+		b.evaluate(`document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key:'PageDown',bubbles:true})); 'ok'`)
+		b.waitFor("page down selects A30", `document.querySelector('[data-sheet-address]').textContent`, "A30")
+		b.waitFor("page down shows selected row30", `document.querySelector('[data-sheet-grid] [aria-label=A30][aria-selected=true]')?.textContent||''`, "row30")
 	})
 }
 
