@@ -60,10 +60,7 @@ type OpenTaskPullRequestOptions struct {
 	DiffSummary             string
 	IssueNumber             *int
 	IssueURL                string
-	// RequireExistingOpenPR limits automatic updates to this PR number.
-	// It must never create or adopt a replacement when the PR was closed.
-	RequireExistingOpenPR int
-	followupPR            int // Allow replacement only after GitHub confirms closure.
+	followupPR              int // Allow replacement only after GitHub confirms closure.
 	// An automatic retry can discover a published PR before its local record was saved.
 	automatic bool
 }
@@ -425,7 +422,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			opts.Base = existingPR.BaseBranch
 		}
 		// Fork follow-ups use the same live source and branch checks as Auto PR.
-		if !opts.automatic && opts.RequireExistingOpenPR == 0 && !strings.EqualFold(repoRef.FullName, headRepo.FullName) {
+		if !opts.automatic && !strings.EqualFold(repoRef.FullName, headRepo.FullName) {
 			opts.followupPR = existingPR.PRNumber
 		} else if needsDraft {
 			live, err := s.github.GetPullRequest(ctx, repoRef, existingPR.PRNumber)
@@ -469,19 +466,15 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	}
 	var validatedExistingPR *GitHubPullRequest
 	replacing := false
-	number := opts.RequireExistingOpenPR
-	if opts.followupPR > 0 {
-		number = opts.followupPR
-	}
-	if number > 0 {
-		if existingPR == nil || existingPR.PRNumber != number || (opts.RequireExistingOpenPR > 0 && !IsOpenPullRequestState(existingPR.PRState)) {
-			return nil, publicationError("The linked PR record changed before publication.", fmt.Errorf("linked pull request #%d is no longer the recorded open pull request", number))
+	if number := opts.followupPR; number > 0 {
+		if existingPR == nil || existingPR.PRNumber != number {
+			return nil, publicationError("The linked PR record changed before publication.", fmt.Errorf("linked pull request #%d is no longer the recorded pull request", number))
 		}
 		livePR, err := s.github.GetPullRequest(ctx, repoRef, number)
 		if err != nil {
 			return nil, publicationError("Could not fetch the linked PR from GitHub.", fmt.Errorf("checking linked pull request #%d: %w", number, err))
 		}
-		if opts.followupPR > 0 && isClosedPullRequest(livePR) {
+		if isClosedPullRequest(livePR) {
 			if livePR.Number != number || validatePullRequestSource(project, task, headRepo, livePR) != nil {
 				return nil, publicationError("The previous PR source changed.", errRemotePRChanged)
 			}
@@ -668,9 +661,6 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 				ReusedExistingRecord: true,
 			}, nil
 		}
-	}
-	if opts.RequireExistingOpenPR > 0 {
-		return nil, publicationError("Branch published, but the linked PR is no longer open or does not match the published commit.", fmt.Errorf("linked pull request #%d is no longer open or current; refusing to create a replacement", opts.RequireExistingOpenPR))
 	}
 
 	foundPR, err := s.findPullRequestForTarget(ctx, repoRef, headRepo, createReq)
