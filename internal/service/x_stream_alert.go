@@ -86,7 +86,7 @@ func (s *AlertService) xAccountAlert(ctx context.Context, project string, c chan
 		a.Message = "X rejected this account’s authorization. Reconnect the account to resume posting and scheduled sends."
 	} else if source == xStreamBudget {
 		a.Title = "X charges may continue for " + name + ". Subscription removal failed."
-		a.Message = "Mention intake is paused, but X has not confirmed removal of the mention subscription. OpenVibely retries automatically unless authorization is invalid. If reauthorization is required, restore access or remove the subscription directly in X."
+		a.Message = "Mention intake is paused, but X has not confirmed removal of the mention subscription. OpenVibely retries temporary failures automatically. If X rejects the request, check the app credentials and reconnect the account or remove the subscription directly in X."
 	}
 	return s.createOperationalAlert(ctx, a, source, "/alerts")
 }

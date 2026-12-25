@@ -59,14 +59,15 @@ func (x *XAccounts) retryDisabledCleanup(ctx context.Context, o channel.Origin) 
 	if err != nil {
 		return time.Now().Add(time.Second)
 	}
-	if g.C.Enabled || g.C.Revision != o.Revision || len(g.Token) == 0 || g.Subscription == "" {
+	if g.Problem == persistence.XCleanupRejected || g.C.Enabled || g.C.Revision != o.Revision || len(g.Token) == 0 || g.Subscription == "" {
 		return time.Time{}
 	}
-	return x.removeDisabledSubscription(ctx, o.Project, g, retry)
+	next, _ := x.removeDisabledSubscription(ctx, o.Project, g, retry)
+	return next
 }
 
 // Called with the connection lock held, including for the initial attempt.
-func (x *XAccounts) removeDisabledSubscription(ctx context.Context, project string, g persistence.XGrant, retry xRemovalRetry) time.Time {
+func (x *XAccounts) removeDisabledSubscription(ctx context.Context, project string, g persistence.XGrant, retry xRemovalRetry) (time.Time, bool) {
 	var rejected string
 	if retry.unauthorized {
 		var t xToken
@@ -76,7 +77,8 @@ func (x *XAccounts) removeDisabledSubscription(ctx context.Context, project stri
 	}
 	v, err := x.refreshCredential(ctx, g.C, rejected, time.Minute, true)
 	if err == nil {
-		err = x.unsubscribe(ctx, v.g, v.t, g.C.Revision)
+		g = v.g
+		err = x.unsubscribe(ctx, g, v.t, g.C.Revision)
 		retry.unauthorized = errors.Is(err, errXUnauthorized)
 	}
 	if x.alerts != nil && project != "" {
@@ -84,10 +86,18 @@ func (x *XAccounts) removeDisabledSubscription(ctx context.Context, project stri
 	}
 	if err == nil {
 		x.cleanupRetries.Delete(g.C.ID)
-		return time.Time{}
+		return time.Time{}, true
 	}
-	retry.next = time.Now().Add(xRetryWait(retry.attempt, err))
+	delay, ok := xRemovalWait(retry.attempt, err)
+	if !ok {
+		x.cleanupRetries.Delete(g.C.ID)
+		if ctx.Err() == nil && g.Problem != "reauthorize" {
+			_ = x.db.XProblem(ctx, g, persistence.XCleanupRejected)
+		}
+		return time.Time{}, false
+	}
+	retry.next = time.Now().Add(delay)
 	retry.attempt++
 	x.cleanupRetries.Store(g.C.ID, retry)
-	return retry.next
+	return retry.next, false
 }

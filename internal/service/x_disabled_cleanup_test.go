@@ -131,10 +131,13 @@ func TestXDisabledCleanup(t *testing.T) {
 
 func TestXRemovalBackoff(t *testing.T) {
 	for attempt, seconds := range []int{1, 2, 4, 8, 16, 32, 60, 60} {
-		wait := xRetryWait(attempt, channel.ErrUnavailable)
+		wait, ok := xRemovalWait(attempt, channel.ErrUnavailable)
+		require.True(t, ok)
 		require.InDelta(t, seconds, wait.Seconds(), float64(seconds)*0.1)
 	}
-	require.Equal(t, 6*time.Minute, xRetryWait(12, channel.RetryAfter{Delay: 6 * time.Minute}))
+	wait, ok := xRemovalWait(12, channel.RetryAfter{Delay: 6 * time.Minute})
+	require.True(t, ok)
+	require.Equal(t, 6*time.Minute, wait)
 }
 
 func TestXUnconfirmedSubscriptionCleanup(t *testing.T) {
@@ -326,4 +329,46 @@ func TestXDisconnectExpiredGrant(t *testing.T) {
 			require.False(t, retired.C.Enabled)
 		})
 	}
+}
+
+func TestXDisabledCleanupPermanentRejection(t *testing.T) {
+	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
+	o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
+	require.NoError(t, err)
+	require.NoError(t, x.db.XSubscription(ctx, g.C, "11"))
+	calls := 0
+	api.Hook = func(req *http.Request) (int, string) {
+		require.Equal(t, "DELETE", req.Method)
+		calls++
+		if calls == 1 {
+			return 400, "{}"
+		}
+		return 200, `{"data":{"deleted":true}}`
+	}
+	result, err := x.Manage(ctx, o.Project, XManage{Operation: "disable", Connection: g.C.ID, Revision: g.C.Revision})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"disabled": true, "unsubscribed": false}, result)
+	restart := NewXAccounts(x.db, x.base, xfixture.Key, xfixture.Redirect, api)
+	restart.SetAlertService(x.alerts)
+	pending, err := restart.db.XPendingRemovals(ctx)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	o.Revision++
+	require.True(t, restart.retryDisabledCleanup(ctx, o).IsZero())
+	require.Equal(t, 1, calls)
+	alerts, err := x.alerts.ListByProject(ctx, o.Project, 10)
+	require.NoError(t, err)
+	require.Len(t, alerts, 1)
+	disabled, err := x.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, "11", disabled.Subscription)
+	require.NoError(t, x.db.XRotateApp(ctx, o.Project, disabled, x.seal(appLabel(g.C), xApp{Bearer: "replacement"})))
+	pending, err = restart.db.XPendingRemovals(ctx)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.True(t, restart.retryDisabledCleanup(ctx, pending[0]).IsZero())
+	require.Equal(t, 2, calls)
+	alerts, err = x.alerts.ListByProject(ctx, o.Project, 10)
+	require.NoError(t, err)
+	require.Empty(t, alerts)
 }

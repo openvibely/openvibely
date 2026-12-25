@@ -53,7 +53,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 	defer tick.Stop()
 	var retryAt time.Time
 	var recovery xGapRecovery
-	pollHealthy, catchUp := false, false
+	pollHealthy, catchUp, pollStopped := false, false, false
 	var retry, pollTimer <-chan time.Time
 	reason := ""
 	attempt := 0
@@ -65,7 +65,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		recovery.retry = nil
 		_ = r.db.XGap(ctx, r.c)
 		reason = "X Activity stream unavailable"
-		wait := xRetryWait(attempt, err)
+		wait, retryable := xRetryWait(attempt, err)
 		attempt++
 		switch {
 		case errors.Is(err, errXNoBearer):
@@ -74,9 +74,14 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			reason = "App bearer token missing"
 			r.setFallback(reason, retryAt, pollHealthy)
 			return
-		case errors.Is(err, channel.ErrTerminal), errors.Is(err, errXUnauthorized):
+		case errors.Is(err, errXStreamDenied), errors.Is(err, errXUnauthorized):
 			reason = "X Activity access or subscription unavailable"
 			wait = 15 * time.Minute
+		case !retryable:
+			retryAt, retry = time.Time{}, nil
+			reason = "X Activity request rejected. Check configuration and reconnect"
+			r.setFallback(reason, retryAt, pollHealthy)
+			return
 		}
 		retryAt = time.Now().Add(wait)
 		retry = time.After(wait)
@@ -111,7 +116,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			}
 			listening, joined = false, false
 			retry, pollTimer = nil, nil
-			pollHealthy, catchUp = false, false
+			pollHealthy, catchUp, pollStopped = false, false, false
 			recovery = xGapRecovery{}
 			attempt = 0
 			continue
@@ -143,7 +148,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			}
 		}
 		listening = true
-		if !joined && pollTimer == nil {
+		if !joined && pollTimer == nil && !pollStopped {
 			if recovery.active {
 				err = r.pollMentionsFrom(ctx, gen.Lease, &recovery.cursor)
 			} else {
@@ -153,14 +158,22 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				recovery = xGapRecovery{}
 			}
 			pollHealthy = err == nil
-			pollTimer = time.After(time.Minute)
+			wait := time.Minute
 			if err != nil {
+				delay, ok := xRetryWait(0, err)
+				pollStopped = !ok
+				if delay > wait {
+					wait = delay
+				}
 				r.setFallback(reason+". Mention poll failed", retryAt, false)
 				if errors.Is(err, channel.ErrConflict) {
 					return err
 				}
 			} else {
 				r.setFallback(reason, retryAt, pollHealthy)
+			}
+			if !pollStopped {
+				pollTimer = time.After(wait)
 			}
 			// A poll may have spent the last reservation.
 			continue
@@ -207,6 +220,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			continue
 		case err := <-r.ended:
 			if err == errXBearerChanged {
+				pollStopped = false
 				if joined {
 					catchUp = true
 					recovery.retry = nil

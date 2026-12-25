@@ -265,3 +265,48 @@ func TestXIntakeAccountAllowlist(t *testing.T) {
 		})
 	}
 }
+
+func TestXPausedIntakeStopsRejectedRemoval(t *testing.T) {
+	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
+	o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
+	require.NoError(t, err)
+	require.NoError(t, x.db.XSubscription(ctx, g.C, "11"))
+	g, err = x.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	var calls atomic.Int32
+	api.Hook = func(req *http.Request) (int, string) {
+		if req.Method != "DELETE" {
+			t.Errorf("unexpected request %s", req.Method)
+		}
+		if calls.Add(1) == 1 {
+			return 400, "{}"
+		}
+		return 200, `{"data":{"deleted":true}}`
+	}
+	run, cancel := context.WithTimeout(ctx, 5*time.Second)
+	r := &xRuntime{XAccounts: x, c: g.C, budgetCheck: make(chan struct{})}
+	done := make(chan struct{})
+	go func() { defer close(done); _ = r.waitForIntake(run, channel.Generation{}, g, nil) }()
+	defer func() { cancel(); <-done }()
+	pulse := func() {
+		select {
+		case r.budgetCheck <- struct{}{}:
+		case <-run.Done():
+			t.Fatal("intake worker stopped")
+		}
+	}
+	pulse()
+	// Even once the initial one-second backoff would have elapsed, checks
+	// must not reissue a permanent rejection with unchanged credentials.
+	require.Never(t, func() bool { return calls.Load() > 1 }, 1200*time.Millisecond, 25*time.Millisecond)
+	pulse()
+	pulse()
+	require.EqualValues(t, 1, calls.Load())
+	require.NoError(t, x.db.XRotateApp(ctx, o.Project, g, x.seal(appLabel(g.C), xApp{Bearer: "replacement"})))
+	pulse()
+	pulse()
+	require.EqualValues(t, 2, calls.Load())
+	after, err := x.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Empty(t, after.Subscription)
+}

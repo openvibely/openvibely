@@ -72,3 +72,22 @@ func TestXRateHeadersAndExpiry(t *testing.T) {
 	require.NoError(t, x.db.XLimit(ctx, g.C.Scope, "", xStreamEndpoint, now-1))
 	require.NoError(t, x.checkRate(ctx, g, xStreamEndpoint))
 }
+
+func TestXServiceUnavailableRetryAfter(t *testing.T) {
+	ctx, x, _, g, _ := setupXRefresh(t, time.Hour)
+	for _, endpoint := range []string{xStreamEndpoint, "GET /users/:id/mentions", "POST /tweets", "DELETE /activity/subscriptions/:id"} {
+		res := &http.Response{StatusCode: 503, Header: http.Header{"Retry-After": {"180"}}}
+		res.Header.Set("x-rate-limit-remaining", "12")
+		res.Header.Set("x-rate-limit-reset", strconv.FormatInt(time.Now().Unix()+900, 10))
+		err := x.recordRate(ctx, g, endpoint, res)
+		require.ErrorIs(t, err, errXTransport)
+		require.False(t, xRejected(err), "a failed POST may already have reached X")
+		wait, ok := xRetryWait(15, err)
+		require.True(t, ok)
+		require.Equal(t, 180*time.Second, wait)
+		var retry channel.RetryAfter
+		require.ErrorAs(t, x.checkRate(ctx, g, endpoint), &retry)
+		require.InDelta(t, 180, retry.Delay.Seconds(), 1.1)
+	}
+	require.NoError(t, x.checkRate(ctx, g, "GET /users/me"))
+}

@@ -76,13 +76,13 @@ func (r *xRuntime) pinRecovery(ctx context.Context, lease string) (string, error
 }
 
 func (g *xGapRecovery) schedule(err error) {
-	delay, retry := xRetryPolicy().RetryDelay(g.attempt, err)
+	delay, retry := xRetryWait(g.attempt, err)
 	if !retry {
 		*g = xGapRecovery{}
 		return
 	}
 	g.attempt++
-	g.retry = time.After(xRateWait(delay, err))
+	g.retry = time.After(delay)
 }
 
 func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryCursor *string) error {
