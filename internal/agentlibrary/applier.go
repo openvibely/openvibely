@@ -376,6 +376,19 @@ func agentFromSkillDeclaration(decl *SkillDeclaration, existing *models.Agent) *
 	}
 }
 
+// RunPolicyJSON keeps the legacy schedule and the lifecycle options together.
+func (h HookDecl) RunPolicyJSON() string {
+	policy := map[string]string{"when": firstNonEmpty(h.RunPolicy, "always")}
+	if h.WorkingDirectory != "" {
+		policy["working_directory"] = h.WorkingDirectory
+	}
+	if h.Condition != "" {
+		policy["condition"] = h.Condition
+	}
+	raw, _ := json.Marshal(policy)
+	return string(raw)
+}
+
 func importHooks(decl *SkillDeclaration) []models.AgentLifecycleHook {
 	if decl == nil || !decl.IsAgentRootDeclaration() {
 		return nil
@@ -383,7 +396,6 @@ func importHooks(decl *SkillDeclaration) []models.AgentLifecycleHook {
 	out := make([]models.AgentLifecycleHook, 0, len(decl.LifecycleHooks))
 	for when, h := range decl.LifecycleHooks {
 		permJSON, _ := json.Marshal(h.Permissions)
-		runJSON, _ := json.Marshal(map[string]any{"when": firstNonEmpty(h.RunPolicy, "always")})
 		var scheduleJSON string
 		cron := firstNonEmpty(h.ScheduleCron, h.Schedule)
 		if cron != "" {
@@ -410,7 +422,7 @@ func importHooks(decl *SkillDeclaration) []models.AgentLifecycleHook {
 			Blocking:        h.Blocking,
 			Enabled:         enabled,
 			PermissionsJSON: string(permJSON),
-			RunPolicyJSON:   string(runJSON),
+			RunPolicyJSON:   h.RunPolicyJSON(),
 			ScheduleJSON:    scheduleJSON,
 			PayloadJSON:     payloadJSON,
 		})

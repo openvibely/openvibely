@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -131,6 +132,18 @@ func (r *AlertRepo) CreateIdempotent(ctx context.Context, a *models.Alert) (*mod
 	}
 	var created *models.Alert
 	err := r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
+		if a.IsFollowup() {
+			if a.SourceTaskID == nil || a.AutomationContext != nil || a.DecisionState != models.AlertDecisionPending || strings.TrimSpace(a.Body) == "" {
+				return errors.New("invalid follow-up notification")
+			}
+			var latest string
+			err := conn.QueryRowContext(ctx, `SELECT e.id FROM executions e JOIN tasks t ON e.task_id=t.id WHERE t.id=? AND t.project_id=? AND t.category NOT IN ('chat','scheduled') AND COALESCE(t.created_via,'') NOT LIKE 'automation:%' ORDER BY e.started_at DESC,e.rowid DESC LIMIT 1`, *a.SourceTaskID, a.ProjectID).Scan(&latest)
+			if err != nil || (a.ExecutionID != nil && *a.ExecutionID != latest) {
+				return errors.New("follow-up requires a current task execution")
+			}
+			a.ExecutionID = &latest
+			a.IdempotencyKey = fmt.Sprintf("%s%x", models.AlertFollowupPrefix, sha256.Sum256([]byte(latest+"\x00"+a.Body)))
+		}
 		if hasAutomationContext {
 			effectiveContext, err := effectiveAlertCreationAutomationContext(ctx, conn, a, automationContext)
 			if err != nil {
@@ -714,6 +727,13 @@ func (r *AlertRepo) SetDecision(ctx context.Context, projectID, id string, state
 		return fmt.Errorf("invalid alert decision state %q", state)
 	}
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
+		var review bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_reviews WHERE alert_id=?)`, id).Scan(&review); err != nil {
+			return err
+		}
+		if review {
+			return persistence.ErrAlertNotFound
+		}
 		if state == models.AlertDecisionDismissed {
 			result, err := conn.ExecContext(ctx, `UPDATE alerts SET decision_state='dismissed', is_read=1, decided_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
                 WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND id=? AND publication_json IS NULL AND processing_state='not_applicable'
@@ -730,7 +750,7 @@ func (r *AlertRepo) SetDecision(ctx context.Context, projectID, id string, state
 		}
 		result, err := conn.ExecContext(ctx, `UPDATE alerts
 			SET decision_state = ?, decided_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-			WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND publication_json IS NULL AND id = ? AND decision_state = 'pending'`, state, projectID, id)
+			WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND publication_json IS NULL AND id = ? AND decision_state = 'pending' AND (? <> 'approved' OR COALESCE(idempotency_key,'') NOT LIKE 'task-followup:%')`, state, projectID, id, state)
 		if err != nil {
 			return fmt.Errorf("setting alert decision: %w", err)
 		}

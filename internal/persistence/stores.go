@@ -41,6 +41,7 @@ type AgentStore interface {
 
 // AlertStore persists project alerts and actionable notifications.
 type AlertStore interface {
+	FirstUnavailableMention(ctx context.Context, projectID string, people []models.MentionPerson) (string, error)
 	ListMentionPeople(ctx context.Context, projectID, search string) ([]models.MentionPerson, error)
 	TaskSubscribed(ctx context.Context, taskID string) (bool, error)
 	SetTaskSubscribed(ctx context.Context, taskID string, subscribed bool) error
@@ -826,7 +827,6 @@ type ThreadInputStore interface {
 	ReleaseExpiredEditHolds(ctx context.Context) ([]models.ThreadInput, error)
 	RenewEditHold(ctx context.Context, id string, tokens ...string) error
 	RequeuePendingSteering(ctx context.Context, ids []string, runExecutionID string) ([]models.ThreadInput, error)
-	RequeuePendingSteeringForExecution(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error)
 	CloseWorkerSteering(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error)
 	RestorePreparedSteering(ctx context.Context, ids []string, runExecutionID string, expectedTurnID string) error
 	RetireAttachmentSessionIfUnowned(ctx context.Context, sessionID string) (retired bool, err error)

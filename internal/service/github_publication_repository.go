@@ -49,6 +49,10 @@ func (s *GitHubService) publicationRepository(ctx context.Context, token string,
 	return &data, nil
 }
 func (s *GitHubService) ValidatePublicationRepository(ctx context.Context, project, head *GitHubRepoRef) error {
+	if managed, err := s.managedOperation(ctx, project, "read", "ValidatePublicationRepository", head.FullName, nil); managed {
+		return err
+	}
+
 	if strings.EqualFold(project.FullName, head.FullName) {
 		return nil
 	}
@@ -74,6 +78,14 @@ func (s *GitHubService) ValidatePublicationRepository(ctx context.Context, proje
 }
 
 func (s *GitHubService) PreparePublicationRepository(ctx context.Context, project *GitHubRepoRef) (*GitHubRepoRef, error) {
+	var response *GitHubRepoRef
+	if managed, err := s.managedOperation(ctx, project, "publish_pr", "PreparePublicationRepository", nil, &response); managed {
+		if response != nil {
+			response.ProjectID = project.ProjectID
+		}
+		return response, err
+	}
+
 	token, mode, err := s.createOperationAccessTokenWithMode(ctx, githubAPIBaseURLForRepo(project, s.apiBaseURL))
 	if err != nil {
 		return nil, err

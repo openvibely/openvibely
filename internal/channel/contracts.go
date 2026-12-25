@@ -30,25 +30,40 @@ type Assignment struct {
 }
 
 type Origin struct {
+	AdmissionTarget                                     string `json:",omitempty"` // Native route can differ from the reply conversation.
 	Project, Provider, ConnectionID, Account, Scope     string
 	TargetKind, Sender, Principal, Conversation, Parent string
 	Revision, Assignment                                int64
 }
 type Action struct {
+	DiscordConversation                            string `json:",omitempty"` // Original channel ID when resolved to a DM recipient.
 	Origin                                         Origin
 	Operation, Kind, Target, Thread, Subject, Body string
+	Media                                          []string `json:",omitempty"`
 }
+
+// For Discord thread replies the conversation is the thread and Parent is
+// the message being answered. AdmissionTarget holds the parent channel.
+func (a Action) discordThreadReply() bool {
+	o := a.Origin
+	return o.Provider == "discord" && a.Kind == "channel" && (a.Operation == "reply" || a.Operation == "ack") &&
+		o.AdmissionTarget != "" && o.AdmissionTarget != o.Conversation
+}
+
 type Result struct {
 	OK, SafeToRetry bool
-	Blocked         bool // Confirmed rejection before a provider write.
+	PendingReview   bool
+	Blocked         bool   // Confirmed rejection before a provider write.
+	Data            []byte // Typed JSON response from a managed request.
 	MessageID       string
 	RetryAfter      time.Duration // Provider delay for confirmed retryable failures.
 }
 type Policy func(context.Context, Action) error
 
 type Capability struct {
-	Operation, Permission string
-	Targets               []string
+	Operation  string   `json:"operation"`
+	Permission string   `json:"permission"`
+	Targets    []string `json:"targets"`
 }
 
 func Capabilities(provider string) []Capability {
@@ -96,6 +111,18 @@ type Runtime interface {
 	Send(context.Context, Action) Result
 	Close()
 }
+
+// DiscordDestinationResolver returns the recipient of a one-to-one DM, or an
+// empty ID for a verified guild channel. Unverified destinations return an error.
+type DiscordDestinationResolver interface {
+	DiscordDMRecipient(context.Context, string) (string, error)
+}
+
+// DiscordThreadResolver looks up a thread using the sending runtime's credentials.
+type DiscordThreadResolver interface {
+	DiscordThreadParent(context.Context, string) (string, error)
+}
+
 type Factory func(context.Context, Connection) (Runtime, error)
 type RetryAfter struct{ Delay time.Duration }
 

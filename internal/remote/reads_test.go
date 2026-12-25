@@ -129,7 +129,7 @@ var writeMethods = map[string][]string{
 		"ConvertQueuedToSteering", "CreateQueued", "CreateQueuedInTx", "CreateQueuedWithAutomationContext",
 		"CreateSteeringForActiveExecution", "EditPending", "MarkApplied", "MarkProviderSteeringAmbiguous",
 		"PreparePendingSteering", "PreparePendingTextSteering", "ReleaseExpiredEditHolds", "RenewEditHold",
-		"CloseWorkerSteering", "RequeuePendingSteering", "RequeuePendingSteeringForExecution", "RestorePreparedSteering",
+		"CloseWorkerSteering", "RequeuePendingSteering", "RestorePreparedSteering",
 		"RetireAttachmentSessionIfUnowned", "SetEditHold", "SubscribeSteeringWakeups",
 	},
 	"Usage": {

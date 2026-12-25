@@ -300,9 +300,11 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     button.dispatchEvent(new CustomEvent('chat-select-change', {bubbles:true, detail:{value:button.dataset.currentValue}}));
    }
   }
+  var originalPrompt;
   async function save(name, value, action) {
    var path = name === 'goal' ? '/goal' + (action ? '/' + action : '') : '/details/property';
    var body = new URLSearchParams(name === 'goal' ? {goal:value} : {field:name,value:value});
+   if (name === 'prompt') body.set('original_prompt', originalPrompt);
    if (name === 'prompt' && window.ovTaskMentions) {
     var prompt = window.ovTaskMentions.forDestination(value, projectID);
     if (prompt === null) return false;
@@ -319,7 +321,13 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    var live = dropdown && window.openVibelyJSON;
    var response = await (live ? live('property',url,options,{task_id:taskID}) : fetch(url,options));
    if (await window.openVibelyPermissionErrors?.fetch(response)) { var denied = new Error('Permission denied'); denied.toastOnly = true; throw denied; }
-   if (!response.ok) { var error = await response.text(); try { error = JSON.parse(error).message || error; } catch (_) {} throw new Error(error); }
+   if (!response.ok) {
+    var error = await response.text();
+    try { error = JSON.parse(error).message || error; } catch (_) {}
+    if (name === 'prompt' && response.status === 409) window.showToast?.(error, 'error');
+    else if (name === 'prompt') window.ovTaskMentions?.showUnavailablePerson?.(error);
+    throw new Error(error);
+   }
    if (response.status === 204) return;
    var editInput = root.querySelector(':is(#task-detail-edit,[id^=task-detail-edit--]) [name="' + name + '"]');
    if (editInput) {
@@ -592,10 +600,15 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    dialog.querySelector('[data-editor-title]').textContent = field === 'goal' ? 'Goal' : 'Prompt';
    var input = dialog.querySelector('ov-editor');
    // The goal editor shares this dialog but only prompts support task references.
-   if (field === 'prompt') input.dataset.mentionProject = projectID;
-   else if (input.hasAttribute('data-mention-project')) {
+   if (field === 'prompt') {
+    // Live updates may replace the panel while this draft is open.
+    originalPrompt = editor.dataset.value || '';
+    input.dataset.mentionProject = destination?.value || projectID;
+    input.dataset.mentionPeople = 'true';
+   } else if (input.hasAttribute('data-mention-project')) {
     input.value = '';
     delete input.dataset.mentionProject;
+    delete input.dataset.mentionPeople;
    }
    input.value = !taskID && field==='prompt' ? root.querySelector('#task-message-input').value : editor.dataset.value || '';
    input.toggleAttribute('required', field !== 'goal');

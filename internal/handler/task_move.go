@@ -769,7 +769,7 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
 }
 
-var errMoveMentions = errors.New("Check task mentions before switching computers. Remove any task unavailable on the destination. Your draft is unchanged.")
+var errMoveMentions = errors.New("Check task mentions and people before switching computers. Remove any unavailable references on the destination. Your draft is unchanged.")
 
 // Only MessageSession is submitted. UnsentSession belongs to a separate composer draft.
 type moveDraft struct{ MessageSession, UnsentSession, Text string }
@@ -907,12 +907,10 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft m
 	if malformed {
 		return taskMoveResult{}, errMoveMentions
 	}
-	action, resolve := "project.clone_copy", h.cloneRemoteProject
-	for _, part := range parts {
-		if part.ID != "" && part.ID != localID {
-			action, resolve = "project.lookup_copy", h.lookupRemoteProjectCopy
-			break
-		}
+	action := source.copyAction(parts, localID)
+	resolve := h.cloneRemoteProject
+	if action == "project.lookup_copy" {
+		resolve = h.lookupRemoteProjectCopy
 	}
 	var copied remoteProjectCopyResult
 	// Clone before freezing the source so missing Git credentials do not leave

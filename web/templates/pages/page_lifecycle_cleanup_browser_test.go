@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -26,21 +24,6 @@ func TestBrowserFunctional_PageLifecycleCleanupInChrome(t *testing.T) {
 				t.Fatal(err)
 			}
 			page := rendered.String()
-			if name == "agents" {
-				// Exercise the real installer independently of unrelated page globals.
-				// Replaying the entire legacy script redeclares top-level let bindings.
-				start := strings.Index(page, "(function installAgentErrorHandler()")
-				if start < 0 {
-					t.Fatal("missing Agents error handler installer")
-				}
-				length := strings.Index(page[start:], "})();")
-				if length < 0 {
-					t.Fatal("unterminated Agents error handler installer")
-				}
-				end := start + length + len("})();")
-				installer := page[start:end]
-				page = regexp.MustCompile(`(?s)<script\b[^>]*>.*?</script>`).ReplaceAllString(page, "") + "<script>" + installer + "</script>"
-			}
 			markup, _ := json.Marshal(page)
 			kind, _ := json.Marshal(name)
 			fixture := `<main id="reconnect-result"></main><main id="main-content"></main><script src="` + static.URL("vendor/htmx.min.js") + `"></script><script>
@@ -60,13 +43,50 @@ window.addEventListener('load', async function() {
    htmx.swap(main,markup,{swapStyle:'innerHTML',settleDelay:0});await wait();
    if(kind==='agents') {
     const target=document.getElementById('agents-container');
+    const modal=document.getElementById('agent_modal'),form=document.getElementById('agent_form');
+    modal.showModal();
+    let signal;
+    window.fetch=(_,options)=>new Promise((resolve,reject)=>{
+     signal=options.signal;
+     signal.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')),{once:true});
+    });
+    selectedPluginIDs=['alpha','beta'];
+    const savedPlugins=()=>{
+     check(serializeAgentFormData(),'form unavailable');
+     return new FormData(form).get('plugins_json');
+    };
+    agentPluginState.installed=[{id:'alpha'},{id:'beta'}];
+    document.getElementById('plugin_search_input').value='alpha';
+    renderPluginCatalog();
+    const toggle=document.querySelector('.agent-plugin-checkbox');
+    toggle.click();
+    check(savedPlugins()==='["beta"]','toggle dropped filtered plugin');
+    toggle.click();
+    check(savedPlugins()==='["alpha","beta"]','toggle did not restore plugin');
+    agentPluginState.installed=[];
+    const first=loadPluginState(true),oldSignal=signal;
+    const second=loadPluginState(true);
+    check(oldSignal?.aborted,'superseded catalog request still running');
+    await first;
+    check(!signal.aborted && pluginCatalogLoading,'old request cleared new loading state');
+    check(savedPlugins()==='["alpha","beta"]','pending catalog cleared saved plugins');
+    const xhr=Object.assign(new EventTarget(),{status:204});
+    form.dispatchEvent(new CustomEvent('htmx:beforeRequest',{bubbles:true,detail:{elt:form,xhr}}));
+    xhr.dispatchEvent(new Event('load'));
+    check(!modal.open,'save left editor open on visit '+visit+' errors='+errors.join(';'));
+    // Chrome may defer the native close event until after the virtual time budget.
+    modal.dispatchEvent(new Event('close'));
+    check(signal.aborted,'closing editor left catalog request running');
+    await second;
+    check(!pluginCatalogLoading,'catalog still busy after close');
     error(target);check(toasts===2*visit+1,'duplicate or missing Agents error handler visit='+visit+' count='+toasts+' errors='+errors.join(';'));
     document.getElementById('agent_modal').close();
     // A card-list-only update must not remove the page's error handler.
     htmx.swap(document.getElementById('agents-card-list'),'<p>No agents</p>',{swapStyle:'innerHTML',settleDelay:0});
     error(target);check(toasts===2*(visit+1),'list refresh removed Agents handler');
-    document.getElementById('agent_modal').close();
+    loadPluginState(true);
     htmx.swap(main,'<p>Tasks</p>',{swapStyle:'innerHTML',settleDelay:0});await wait();
+    check(signal.aborted,'page cleanup left catalog request running');
     error(target);check(toasts===2*(visit+1),'Agents handler survived page cleanup');
    } else {
     check(document.querySelector('[data-analytics-preview]'),'Analytics did not initialize');

@@ -25,7 +25,11 @@ const (
 )
 
 type ThreadInput struct {
-	ConnectionID string `json:"connection_id,omitempty"`
+	// Server-derived, insert-only context for steers that may become follow-ups.
+	SteeringAutomation *AutomationContext `json:"-"`
+	// Transient. Only the human approval handler sets this in-process.
+	ApprovedAlertID string `json:"-"`
+	ConnectionID    string `json:"connection_id,omitempty"`
 	// BindActiveTurn is an insert-only option for new messages. Explicitly
 	// guarded inputs (such as steering retries) retain their original turn.
 	BindActiveTurn         bool              `json:"bind_active_turn,omitempty"`
