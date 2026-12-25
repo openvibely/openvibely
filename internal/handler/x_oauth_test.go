@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +38,25 @@ func testXHTTP(t *testing.T, origin string) {
 	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 	s.SetRepositories(env.XAuth, nil, nil, nil, nil)
 	api := new(xfixture.API)
+	bearer := ""
+	if strings.HasPrefix(origin, "https:") {
+		bearer = "app-bearer"
+	} // fixture denies streaming with 403
+	var polls sync.Map
+	api.Hook = func(req *http.Request) (int, string) {
+		if strings.HasSuffix(req.URL.Path, "/mentions") {
+			account := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer access-")
+			if req.URL.Path != "/2/users/"+account+"/mentions" || req.URL.Query().Get("start_time") == "" {
+				t.Error("incorrect poll")
+			}
+			polls.Store(account, true)
+			return 200, `{"data":[]}`
+		}
+		if bearer == "" && strings.HasPrefix(req.URL.Path, "/2/activity/") {
+			t.Error("unexpected activity request")
+		}
+		return 0, ""
+	}
 	h.SetXAccounts(service.NewXAccounts(db, s, xfixture.Key, origin+"/channels/x/oauth/callback", api))
 	call := func(path, body string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -63,7 +83,7 @@ func testXHTTP(t *testing.T, origin string) {
 	}
 	query := "?project_id=" + p.ID
 	for _, id := range []string{"11", "22"} {
-		rec := call("oauth/start"+query, `{"Client":"app","Secret":"private-secret","AppCap":1000,"Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["tweet.write"]}`, nil, 200)
+		rec := call("oauth/start"+query, `{"Client":"app","Intake":true,"AppBearer":"`+bearer+`","Secret":"private-secret","AppCap":1000,"Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["tweet.write"]}`, nil, 200)
 		var start struct{ URL string }
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &start))
 		u, err := url.Parse(start.URL)
@@ -90,12 +110,21 @@ func testXHTTP(t *testing.T, origin string) {
 	snap, err := db.Permissions(ctx, p.ID, []channel.Changes{change}, false)
 	require.NoError(t, err)
 	change.Version = snap[0].Version
-	for field, mode := range map[string]string{"actions.send": "allow", "actions.thread": "allow", "outbound.account": "all"} {
+	for field, mode := range map[string]string{"inbound.sender": "all", "inbound.account": "all", "actions.send": "allow", "actions.thread": "allow", "outbound.account": "all"} {
 		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: field, Op: "mode", Mode: mode})
 	}
 	_, err = db.Permissions(ctx, p.ID, []channel.Changes{change}, true)
 	require.NoError(t, err)
 	for _, v := range accounts {
+		polls.Delete(v.Connection.Account)
+		require.NoError(t, m.Reconnect(v.Connection.ID))
+	}
+	require.Eventually(t, func() bool { _, first := polls.Load("11"); _, second := polls.Load("22"); return first && second }, 3*time.Second, 10*time.Millisecond)
+	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
+	for _, v := range accounts {
+		require.True(t, v.Polling)
+		require.False(t, v.Streaming)
+		require.Equal(t, bearer != "", v.StreamRetryAt > 0)
 		c := v.Connection
 		require.Eventually(t, func() bool { return m.Status(c.ID, time.Hour).State == "ready" }, 3*time.Second, 10*time.Millisecond)
 		call("action"+query, `{"operation":"thread","parts":["first `+c.Account+`","last `+c.Account+`"],"connection_id":"`+c.ID+`"}`, nil, 200)

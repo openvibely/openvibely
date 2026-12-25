@@ -55,18 +55,19 @@ type xConsent struct {
 	def, migrate                           bool
 }
 type XAccounts struct {
-	db       persistence.XStore
-	router   *ChannelMessageRouter
-	base     *XService
-	vault    cipher.AEAD
-	redirect string
-	client   *http.Client
-	slots    chan struct{}
-	locks    sync.Map
-	refresh  oauthrefresh.Manager[xCredential]
-	mu       sync.Mutex
-	pending  map[string]xConsent
-	streams  map[string]*xStream
+	db        persistence.XStore
+	router    *ChannelMessageRouter
+	base      *XService
+	vault     cipher.AEAD
+	redirect  string
+	client    *http.Client
+	slots     chan struct{}
+	locks     sync.Map
+	refresh   oauthrefresh.Manager[xCredential]
+	mu        sync.Mutex
+	pending   map[string]xConsent
+	streams   map[string]*xStream
+	fallbacks map[string]xFallback
 }
 
 func NewXAccounts(db persistence.XStore, s *XService, key, redirect string, transport http.RoundTripper) *XAccounts {
@@ -154,7 +155,7 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 	} else if x.unseal(appLabel(c), app, &creds) != nil || in.Secret != "" && in.Secret != creds.Secret || in.AppBearer != "" && in.AppBearer != creds.Bearer {
 		return "", channel.ErrConflict
 	}
-	if cap < in.Estimate || cap > 1e12 || in.Intake && creds.Bearer == "" {
+	if cap < in.Estimate || cap > 1e12 {
 		return "", channel.ErrInvalidPolicy
 	}
 	g := persistence.XGrant{C: c, App: app, AppCap: cap, Cap: in.Cap, Estimate: in.Estimate}

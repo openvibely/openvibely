@@ -1,0 +1,101 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"slices"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+)
+
+var errXNoBearer = errors.New("app bearer token missing")
+
+type xFallback struct {
+	runtime *xRuntime
+	reason  string
+	retry   time.Time
+}
+
+func (r *xRuntime) setFallback(reason string, retry time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if reason == "" {
+		if r.fallbacks[r.c.ID].runtime == r {
+			delete(r.fallbacks, r.c.ID)
+		}
+		return
+	}
+	if r.fallbacks == nil {
+		r.fallbacks = make(map[string]xFallback)
+	}
+	r.fallbacks[r.c.ID] = xFallback{r, reason, retry}
+}
+
+// X returns newest first. Fetch the bounded window before advancing any
+// receipts so a failed page cannot skip older mentions on the next pass.
+func (r *xRuntime) pollMentions(ctx context.Context, lease string) error {
+	cursor, _, err := r.db.Checkpoint(ctx, r.c.ID)
+	if err != nil {
+		return err
+	}
+	q := url.Values{"max_results": {"100"}, "tweet.fields": {"author_id,conversation_id,referenced_tweets,created_at"}}
+	if xNumeric.MatchString(cursor) {
+		q.Set("since_id", cursor)
+	} else {
+		q.Set("start_time", time.Now().UTC().Add(-5*time.Minute).Format(time.RFC3339))
+	}
+	type mention struct {
+		XTweet
+		Created time.Time `json:"created_at"`
+	}
+	var batch []mention
+	check := func() error {
+		enabled, err := r.db.XListening(ctx, r.c.ID)
+		if err != nil {
+			return err
+		}
+		if !enabled {
+			return channel.ErrUnavailable
+		}
+		return nil
+	}
+	for page := 0; ; page++ {
+		if page >= 8 {
+			return channel.ErrUnavailable
+		}
+		g, t, err := r.token(ctx, r.c)
+		if err != nil {
+			return err
+		}
+		var result struct {
+			Data []mention
+			Meta struct {
+				Next string `json:"next_token"`
+			}
+			Errors []any
+		}
+		if err = r.request(ctx, g, t, "GET", "/users/"+r.c.Account+"/mentions?"+q.Encode(), nil, &result, check); err != nil {
+			return err
+		}
+		if len(result.Errors) > 0 {
+			return channel.ErrUnavailable
+		}
+		batch = append(batch, result.Data...)
+		if result.Meta.Next == "" || len(result.Data) == 0 || time.Since(result.Data[len(result.Data)-1].Created) > 5*time.Minute {
+			break
+		}
+		q.Set("pagination_token", result.Meta.Next)
+	}
+	slices.Reverse(batch)
+	for _, m := range batch {
+		if age := time.Since(m.Created); age > 5*time.Minute || age < -time.Minute {
+			continue
+		}
+		if err := r.acceptStream(ctx, lease, m.XTweet); err != nil {
+			return err
+		}
+	}
+	return nil
+}

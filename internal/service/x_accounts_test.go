@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -82,9 +83,29 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	_, err = router.Permissions(ctx, p.ID, []channel.Changes{change}, true)
 	require.NoError(t, err)
 	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
+	var allowPoll atomic.Bool
+	polls := make(chan string, 8)
 	api.Hook = func(req *http.Request) (int, string) {
 		if strings.HasSuffix(req.URL.Path, "/mentions") {
-			t.Error("Developer API must never read mention timelines")
+			if !allowPoll.Load() {
+				t.Error("unexpected poll during healthy stream")
+			}
+			id := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer access-")
+			if req.URL.Path != "/2/users/"+id+"/mentions" {
+				t.Error("wrong account")
+			}
+			polls <- id
+			if id == "11" {
+				if req.URL.Query().Get("since_id") != "101" {
+					t.Error("missing checkpoint")
+				}
+				now := time.Now().UTC().Format(time.RFC3339)
+				if req.URL.Query().Get("pagination_token") == "next" {
+					return 200, fmt.Sprintf(`{"data":[{"id":"101","author_id":"77","conversation_id":"99","text":"dup","created_at":%q}]}`, now)
+				}
+				return 200, fmt.Sprintf(`{"data":[{"id":"105","author_id":"88","text":"unauthorized","created_at":%q},{"id":"104","author_id":"77","conversation_id":"99","text":"fallback","created_at":%q}],"meta":{"next_token":"next"}}`, now, now)
+			}
+			return 200, `{"data":[]}`
 		}
 		return 0, ""
 	}
@@ -173,8 +194,15 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	event("22", second, "101")
 	event("22", second, "103")
 	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "103" }, time.Second*3, 10*time.Millisecond)
+	allowPoll.Store(true)
 	require.NoError(t, w.Close())
-	require.Eventually(t, func() bool { return manager.Status(first, time.Hour).State == "backoff" }, time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool {
+		status, e := x.List(ctx, p.ID)
+		return e == nil && len(status) == 2 && status[0].Polling && status[1].Polling && len(polls) == 3
+	}, time.Second, 5*time.Millisecond)
+	require.Equal(t, "ready", manager.Status(first, time.Hour).State)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "search", Text: "during fallback"}).OK)
+	require.ElementsMatch(t, []string{"11", "11", "22"}, []string{<-polls, <-polls, <-polls})
 	w = waitStream()
 	g, err = db.XLoad(ctx, first)
 	require.NoError(t, err)
@@ -182,7 +210,10 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Empty(t, api.Streams)
 	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
 	require.NoError(t, err)
-	require.Len(t, queued, 2)
+	require.Len(t, queued, 3)
+	cursor, _, err := db.Checkpoint(ctx, first)
+	require.NoError(t, err)
+	require.Equal(t, "104", cursor)
 	require.False(t, router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", Message: "ambiguous"}).OK)
 	require.False(t, router.Send(ctx, other.ID, SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "wrong"}).OK)
 	for _, o := range []channel.Origin{a, b} {

@@ -16,7 +16,8 @@ type XStatus struct {
 	Options                                               XOptions
 	AppCap, Cap, Estimate, AppUsed, Used, LastGap, Paused int64
 	Problem                                               string
-	Streaming                                             bool
+	Streaming, Polling                                    bool
+	StreamRetryAt                                         int64
 }
 
 func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error) {
@@ -45,9 +46,17 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 		if json.Unmarshal([]byte(g.C.Config), &v.Options) != nil {
 			return nil, channel.ErrUnavailable
 		}
+		var fallbackReason string
 		x.mu.Lock()
 		if s := x.streams[c.Scope]; s != nil && s.connected && s.members[c.Account] != nil && s.members[c.Account].c.ID == c.ID && s.members[c.Account].c.Revision == g.C.Revision && g.C.Enabled {
 			v.Streaming = true
+		}
+		if f, ok := x.fallbacks[c.ID]; ok && f.runtime.c.Revision == c.Revision && c.Enabled && !v.Streaming {
+			v.Polling = true
+			fallbackReason = f.reason
+			if !f.retry.IsZero() {
+				v.StreamRetryAt = f.retry.Unix()
+			}
 		}
 		x.mu.Unlock()
 		if v.Problem == "" || v.Problem == errXBudget.Error() {
@@ -56,6 +65,9 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 				v.Problem = errXBudget.Error()
 				v.Paused, _ = x.db.XResumeAt(ctx, g)
 			}
+		}
+		if v.Polling && v.Problem == "" {
+			v.Problem = fallbackReason
 		}
 		if v.Options.Intake && v.Connection.Enabled && !v.Streaming && v.Problem == "" {
 			v.Problem = "X Activity HTTP stream unavailable"
