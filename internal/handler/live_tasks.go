@@ -383,13 +383,24 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 		}
 		dirty = map[string]string{}
 		clear(actors)
-		record := func(ev events.TaskEvent) {
+		recordActor := func(id, actor string) {
 			// A batch of changes by different people has no single actor.
-			if prev, seen := actors[ev.TaskID]; !seen {
-				actors[ev.TaskID] = ev.ActorUserID
-			} else if prev != ev.ActorUserID {
-				actors[ev.TaskID] = ""
+			if prev, seen := actors[id]; !seen {
+				actors[id] = actor
+			} else if prev != actor {
+				actors[id] = ""
 			}
+		}
+		record := func(ev events.TaskEvent) {
+			if len(ev.TaskIDs) > 0 {
+				// Keep the bulk board read instead of issuing one query per moved task.
+				dirty = nil
+				for _, id := range ev.TaskIDs {
+					recordActor(id, ev.ActorUserID)
+				}
+				return
+			}
+			recordActor(ev.TaskID, ev.ActorUserID)
 			if ev.Type == events.TaskMerged {
 				pending[ev.TaskID] = ev
 			}
