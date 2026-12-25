@@ -189,7 +189,7 @@ templ changesSplitActionScript() {
    function isOpen(){return nativePopover?panel.matches(':popover-open'):!panel.hidden;}
    function position(){
     if(!isOpen())return;
-    const r=toggle.getBoundingClientRect();
+    const r=(composer?toggle.parentElement:toggle).getBoundingClientRect();
     panel.style.maxHeight=Math.max(0,innerHeight-16)+'px';
     const width=panel.offsetWidth,maxLeft=innerWidth-width-8;
     const left=composer&&r.left<=maxLeft?r.left:r.right-width;
