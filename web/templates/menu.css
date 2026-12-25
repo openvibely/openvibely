@@ -116,6 +116,9 @@
 .ov-menu-rule, .ov-menu-section { border-top: 1px solid var(--ov-border-subtle, #414753); }
 .ov-menu-rule { margin: 6px 4px; padding: 0; height: 0; background: transparent; opacity: 1; }
 .ov-menu-section { margin-top: 6px; padding-top: 6px; }
+/* Fill the height capped by the picker positioner before async results arrive. */
+#task-mention-dialog,
+#task-mention-dialog [data-searchable-selector-panel] { height: 100%; }
 .ov-menu [data-searchable-selector-divider] { border-color: var(--ov-border-subtle, #414753); }
 .ov-menu-search {
   display: flex;
