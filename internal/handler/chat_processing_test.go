@@ -9207,3 +9207,158 @@ func TestCompleteWithSuccessFollowupGitActionFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestSendToTaskDeliveryModes(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Delivery modes")
+	task := createTask(t, h, project.ID, "Destination", func(task *models.Task) {
+		task.Category = models.CategoryActive
+		task.Status = models.StatusRunning
+		task.AgentID = &agent.ID
+	})
+	params := streamingResponseParams{ProjectID: project.ID}
+	send := func(mode string) (string, error) {
+		return h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+task.ID+`","message":"correction"`+mode+`}`))
+	}
+	active := createExec(t, h, task.ID, agent.ID, func(e *models.Execution) { e.Status = models.ExecRunning })
+	for _, invalid := range []string{"auto", "", "STEER"} {
+		_, err := send(`,"mode":"` + invalid + `"`)
+		require.ErrorContains(t, err, "queue or steer")
+	}
+	pending, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	out, err := send(`,"mode":"steer"`)
+	require.NoError(t, err)
+	steers, err := h.threadInputRepo.PreparePendingSteering(ctx, active.ID, active.ID)
+	require.NoError(t, err)
+	require.Len(t, steers, 1)
+	require.Contains(t, out, `"status":"steered"`)
+	require.Contains(t, out, `"message_id":"`+steers[0].ID+`"`)
+	require.Contains(t, out, `"mode":"steer"`)
+	require.NotContains(t, out, "queued_message_id")
+	for _, mode := range []string{"", `,"mode":"queue"`} {
+		out, err = send(mode)
+		require.NoError(t, err)
+		require.Contains(t, out, `"mode":"queue"`)
+		require.Contains(t, out, `"queued_message_id"`)
+	}
+	h.requeuePendingSteeringForExecution(ctx, active.ID)
+	out, err = send(`,"mode":"steer"`)
+	require.NoError(t, err)
+	require.Contains(t, out, `"status":"queued"`)
+	pending, err = h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 4)
+	for _, input := range pending {
+		require.Equal(t, models.ThreadInputModeQueued, input.InputMode)
+	}
+	for _, status := range []models.TaskStatus{models.StatusPending, models.StatusCompleted, models.StatusFailed, models.StatusCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			idle := createTask(t, h, project.ID, "Idle "+string(status), func(task *models.Task) {
+				task.Category = models.CategoryBacklog
+				if status == models.StatusCompleted {
+					task.Category = models.CategoryCompleted
+				}
+				task.Status = status
+				task.AgentID = &agent.ID
+			})
+			var started []string
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				started = append(started, params.ExecID)
+				require.Equal(t, idle.ID, params.TaskID)
+				require.Equal(t, "correction", params.Message)
+				if params.updateWorkDone != nil {
+					params.updateWorkDone()
+				}
+				return nil
+			}
+			out, err := h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+idle.ID+`","message":"correction","mode":"steer"}`))
+			require.NoError(t, err)
+			require.Len(t, started, 1)
+			require.Contains(t, out, `"status":"started"`)
+			require.Contains(t, out, `"execution_id":"`+started[0]+`"`)
+		})
+	}
+}
+
+func TestSendToTaskReportsImmediateFollowupFailure(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Follow-up startup")
+	for _, status := range []models.ExecutionStatus{models.ExecFailed, models.ExecCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			task := createTask(t, h, project.ID, string(status), func(task *models.Task) {
+				task.Category = models.CategoryCompleted
+				task.Status = models.StatusCompleted
+				task.AgentID = &agent.ID
+			})
+			var execID string
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				if params.updateWorkDone != nil {
+					defer params.updateWorkDone()
+				}
+				execID = params.ExecID
+				require.NoError(t, h.execRepo.Complete(ctx, execID, status, "", "stopped during setup", 0, 0))
+				return nil
+			}
+			out, err := h.executeSendToTaskTool(ctx, streamingResponseParams{ProjectID: project.ID}, []byte(`{"task_id":"`+task.ID+`","message":"correction","mode":"steer"}`))
+			require.NoError(t, err)
+			var result map[string]any
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			require.Equal(t, false, result["ok"])
+			require.Equal(t, string(status), result["status"])
+			require.Equal(t, "stopped during setup", result["error"])
+			require.Equal(t, execID, result["execution_id"])
+		})
+	}
+}
+
+type failingInputRefreshStore struct {
+	persistence.ThreadInputStore
+	started int
+}
+
+func (s *failingInputRefreshStore) GetByID(ctx context.Context, id string) (*models.ThreadInput, error) {
+	if s.started > 0 {
+		return nil, errors.New("input lookup failed")
+	}
+	return s.ThreadInputStore.GetByID(ctx, id)
+}
+
+func TestSendToTaskReportsUnknownWhenStartupRefreshFails(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Startup refresh")
+	task := createTask(t, h, project.ID, "Idle", func(task *models.Task) {
+		task.Category = models.CategoryCompleted
+		task.Status = models.StatusCompleted
+		task.AgentID = &agent.ID
+	})
+	store := &failingInputRefreshStore{ThreadInputStore: h.threadInputRepo}
+	h.threadInputRepo = store
+	h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+		store.started++
+		if params.updateWorkDone != nil {
+			params.updateWorkDone()
+		}
+		return nil
+	}
+	out, err := h.executeSendToTaskTool(ctx, streamingResponseParams{ProjectID: project.ID}, []byte(`{"task_id":"`+task.ID+`","message":"correction","mode":"steer"}`))
+	require.NoError(t, err)
+	var result map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Equal(t, true, result["ok"])
+	require.Equal(t, "unknown", result["status"])
+	require.Contains(t, result["message"], "Message accepted")
+	require.NotContains(t, result, "queued_message_id")
+	require.Equal(t, 1, store.started)
+	saved, err := store.ThreadInputStore.GetByID(ctx, result["message_id"].(string))
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	require.Equal(t, models.ThreadInputApplied, saved.InputStatus)
+}

@@ -164,6 +164,10 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 				scoped.ProjectID = task.ProjectID
 				return h.executeViewSwarmTool(ctx, scoped, input)
 			case "send_to_task":
+				var send service.SendToTaskRequest
+				if err := chatcontrol.DecodeRuntimeToolInput(input, &send); err != nil {
+					return "", err
+				}
 				if err := h.rejectStaleLifecycleSendToTask(ctx); err != nil {
 					return "", err
 				}
@@ -208,8 +212,7 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 				return "", err
 			}
 			if name == "send_to_task" {
-				data, err := json.Marshal(map[string]any{"ok": true, "task_id": id, "queued_message_id": result.QueuedID})
-				return string(data), err
+				return taskDeliveryResult(id, result)
 			}
 			summary := strings.ReplaceAll(result.Summary, "[TASK_EDITED:"+raw+"]", "[TASK_EDITED:"+id+"]")
 			summary = strings.ReplaceAll(summary, "[TASK_ID:"+raw+"]", "[TASK_ID:"+id+"]")
@@ -230,8 +233,12 @@ type peerTaskWrite struct {
 	Input json.RawMessage `remote:"raw"`
 }
 type peerTaskResult struct {
-	Summary  string `remote:"raw"`
-	QueuedID string
+	Summary            string `remote:"raw"`
+	QueuedID           string
+	SteeringID         string
+	StartedExecutionID string
+	StartupStatus      string
+	StartupError       string `remote:"raw"`
 }
 
 func init() {
@@ -289,7 +296,7 @@ func runPeerTaskWrite(h *Handler, ctx context.Context, a peerTaskWrite) (peerTas
 		}
 		result.Summary = strings.TrimSpace(h.executeChatTaskExecutionRequests(ctx, "", a.ProjectID, []service.TaskExecutionRequest{req}))
 	case "send_to_task":
-		var req sendToTaskToolInput
+		var req service.SendToTaskRequest
 		if err := chatcontrol.DecodeRuntimeToolInput(a.Input, &req); err != nil {
 			return result, err
 		}
@@ -301,11 +308,12 @@ func runPeerTaskWrite(h *Handler, ctx context.Context, a peerTaskWrite) (peerTas
 			return result, err
 		}
 		origin, agent := sanitizeSendToTaskLineage(ctx, req.Origin, req.OriginAgent, streamingResponseParams{ProjectID: a.ProjectID})
-		queued, err := h.enqueueTaskThreadInput(ctx, a.TaskID, message, origin, agent)
+		req.Message = message
+		sent, err := h.deliverTaskMessage(ctx, a.TaskID, req, origin, agent, service.ChannelReplyContext{})
 		if err != nil {
 			return result, err
 		}
-		result.QueuedID = queued.ID
+		result = h.taskMessageReceipt(ctx, sent)
 	default:
 		return result, authz.ErrDenied
 	}
