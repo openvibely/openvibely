@@ -366,7 +366,11 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 				node.Config["repeat_type"] = string(stored.RepeatType)
 				node.Config["repeat_interval"] = stored.RepeatInterval
 			}
-			if frequencyUnchanged && zoneUnchanged && runAtText == base.RunAt {
+			if base.StartEdited && scheduleWrite.RepeatType.IsCalendarRepeat() && schedule.RunAt.After(c.now()) {
+				schedule.RepeatType, schedule.RepeatInterval = scheduleWrite.RepeatType, scheduleWrite.RepeatInterval
+				updated := schedule.WithExplicitStart(*stored, c.now())
+				scheduleWrite.NextRun, scheduleWrite.OccurrenceMoves = updated.NextRun, updated.OccurrenceMoves
+			} else if frequencyUnchanged && zoneUnchanged && runAtText == base.RunAt {
 				scheduleWrite.PreserveTiming = true
 				scheduleWrite.RunAt = stored.RunAt
 				node.Config["run_at"] = stored.WallAnchor().Format("2006-01-02T15:04")

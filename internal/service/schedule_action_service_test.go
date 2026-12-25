@@ -1121,6 +1121,9 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 		edit            ModifyScheduleRequest
 		next, following time.Time
 	}{
+		{"same rule explicit", models.RepeatDaily, 1, ModifyScheduleRequest{Time: "09:00"}, nine, nine.AddDate(0, 0, 1)},
+		{"weekly explicit", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly", Time: "09:00"}, nine, nine.AddDate(0, 0, 7)},
+		{"weekday explicit", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly", Days: []string{"mon"}, Time: "09:00"}, nine, nine.AddDate(0, 0, 7)},
 		{"weekly and timezone", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly", Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.AddDate(0, 0, 7).Add(8 * time.Hour)},
 		{"six hours timezone", models.RepeatHours, 6, ModifyScheduleRequest{Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.Add(14 * time.Hour)},
 		{"timezone", models.RepeatDaily, 1, ModifyScheduleRequest{Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.AddDate(0, 0, 1).Add(8 * time.Hour)},
@@ -1144,11 +1147,31 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 				anchor = nine.Add(8 * time.Hour)
 			}
 			require.Equal(t, anchor, saved.RunAt)
-			require.Equal(t, anchor.Add(2*time.Hour).Unix(), saved.OccurrenceMoves[anchor.Unix()])
+			if tc.edit.Time != "" {
+				require.Empty(t, saved.OccurrenceMoves)
+			} else {
+				require.Equal(t, anchor.Add(2*time.Hour).Unix(), saved.OccurrenceMoves[anchor.Unix()])
+			}
 			require.Equal(t, &tc.next, saved.NextRun)
 			require.Equal(t, &tc.following, saved.ComputeNextRun(tc.next))
 		})
 	}
+	t.Run("weekly at an explicit time uses the upcoming day of an ongoing series", func(t *testing.T) {
+		now := time.Now().UTC()
+		upcoming := now.Add(12 * time.Hour).Truncate(time.Hour)
+		row := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: upcoming.AddDate(0, 0, -10), NextRun: &upcoming, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+		require.NoError(t, env.Schedules.Create(ctx, row))
+		require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, project.ID, []string{row.ID}, func(stored *models.Schedule) error {
+			return stored.MoveOccurrences([]int64{upcoming.Unix(), upcoming.AddDate(0, 0, 7).Unix()}, func(slot time.Time) time.Time { return slot.Add(2 * time.Hour) }, now)
+		}))
+		_, err := svc.Modify(ctx, project.ID, ModifyScheduleRequest{ScheduleID: row.ID, Repeat: "weekly", Time: upcoming.Format("15:04")})
+		require.NoError(t, err)
+		saved, err := env.Schedules.GetByID(ctx, row.ID)
+		require.NoError(t, err)
+		require.Equal(t, &upcoming, saved.NextRun)
+		later := upcoming.AddDate(0, 0, 7).Add(2 * time.Hour)
+		require.Equal(t, &later, saved.ComputeNextRun(upcoming))
+	})
 }
 
 type dragAfterScheduleRead struct {
