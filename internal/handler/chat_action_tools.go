@@ -198,15 +198,6 @@ func containsSummaryLine(items []string, target string) bool {
 	return false
 }
 
-func isChannelActionSurface(surface chatcontrol.Surface) bool {
-	switch surface {
-	case chatcontrol.SurfaceSlack, chatcontrol.SurfaceTelegram, chatcontrol.SurfaceDiscord, chatcontrol.SurfaceEmail, chatcontrol.SurfaceX:
-		return true
-	default:
-		return false
-	}
-}
-
 // chatActionExecutor returns a RuntimeToolExecutor that uses the canonical
 // chatcontrol execution engine with a surface-aware action handler map.
 func (h *Handler) chatActionExecutor(params streamingResponseParams, collector *chatActionSummaryCollector, mode models.ChatMode, surface chatcontrol.Surface) llmcontracts.RuntimeToolExecutor {
