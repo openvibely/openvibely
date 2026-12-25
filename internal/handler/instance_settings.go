@@ -25,7 +25,7 @@ func instanceSettingsPath(path string) bool {
 	if path == "/api/system/health" || path == "/api/system/update" || path == "/api/system/update/apply" || path == "/api/system/update/cancel" {
 		return true
 	}
-	if path == "/workers" || path == "/settings/workers" || path == "/settings/worktree" || strings.HasPrefix(path, "/workers/stats/") {
+	if path == "/workers" || path == "/settings/workers" || path == "/settings/worktree" {
 		return true
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")

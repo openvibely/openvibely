@@ -161,20 +161,17 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 				const next = template.content;
 				const projects = next.getElementById('project-stats-tbody');
 				refreshRow(form.querySelector('#global-row'), next.getElementById('global-row'));
-				if (projects.dataset.capacityAvailable === 'true') {
-					const body = form.querySelector('#project-stats-tbody tbody');
-					const existing = new Map([...body.rows].map(row => [row.id, row]));
-					for (const row of projects.querySelectorAll('tbody tr')) {
-						const current = existing.get(row.id);
-						if (current) refreshRow(current, row);
-						else body.append(row);
-						existing.delete(row.id);
-					}
-					for (const row of existing.values()) row.remove();
-					form.querySelector('#project-stats-tbody').dataset.capacityAvailable = 'true';
+				const body = form.querySelector('#project-stats-tbody tbody');
+				const existing = new Map([...body.rows].map(row => [row.id, row]));
+				for (const row of projects.querySelectorAll('tbody tr')) {
+					const current = existing.get(row.id);
+					if (current) refreshRow(current, row);
+					else body.append(row);
+					existing.delete(row.id);
 				}
+				for (const row of existing.values()) row.remove();
 				form.querySelector('#model-stats-tbody').replaceWith(next.getElementById('model-stats-tbody'));
-				warning.textContent = projects.dataset.capacityAvailable === 'true' ? '' : 'Project worker capacity is currently unavailable.';
+				warning.textContent = '';
 				update();
 			}
 			let live;
@@ -233,45 +230,12 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 	</form>
 }
 
-templ GlobalWorkerStats(maxWorkers int, totalRunning int, queueSize int) {
-	@globalWorkerStats(maxWorkers, totalRunning, queueSize)
-}
-
-templ globalWorkerStats(maxWorkers int, totalRunning int, queueSize int) {
-	<div
-		id="global-worker-stats"
-		class="mb-4 flex gap-6 flex-wrap"
-	>
-		<div>
-			<span class="text-sm opacity-60">Worker Pool Size:</span>
-			<span class="ml-2 badge badge-primary">{ workerLimitLabel(maxWorkers) }</span>
-		</div>
-		<div>
-			<span class="text-sm opacity-60">Tasks Running:</span>
-			<span class={ "ml-2 badge", templ.KV("badge-success", totalRunning > 0), templ.KV("badge-ghost", totalRunning == 0) }>
-				{ fmt.Sprintf("%d / %s", totalRunning, workerLimitLabel(maxWorkers)) }
-			</span>
-		</div>
-		<div>
-			<span class="text-sm opacity-60">Queue:</span>
-			<span class={ "ml-2 badge", templ.KV("badge-warning", queueSize > 0), templ.KV("badge-ghost", queueSize == 0) }>
-				{ fmt.Sprintf("%d", queueSize) }
-			</span>
-		</div>
-	</div>
-}
-
-// Fragment template for project stats table body
 templ ProjectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats) {
 	@projectStatsTableBody(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, true)
 }
 
-templ ProjectStatsTableBodyWithAvailability(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, projectStatsAvailable bool) {
-	@projectStatsTableBody(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, projectStatsAvailable)
-}
-
 templ projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, projectStatsAvailable bool) {
-	<div id="project-stats-tbody" data-capacity-available={ fmt.Sprint(projectStatsAvailable) }>
+	<div id="project-stats-tbody">
 		<h2>Global capacity</h2>
 		<div id="global-row">
 			<div>
@@ -345,12 +309,8 @@ templ ModelStatsTableBody(modelStats []ModelWorkerStats) {
 	@modelStatsTableBody(modelStats, true)
 }
 
-templ ModelStatsTableBodyWithAvailability(modelStats []ModelWorkerStats, modelStatsAvailable bool) {
-	@modelStatsTableBody(modelStats, modelStatsAvailable)
-}
-
 templ modelStatsTableBody(modelStats []ModelWorkerStats, modelStatsAvailable bool) {
-	<div id="model-stats-tbody" data-capacity-available={ fmt.Sprint(modelStatsAvailable) }>
+	<div id="model-stats-tbody">
 		if len(modelStats) > 0 || !modelStatsAvailable {
 			<h2>Model worker limits</h2>
 			if !modelStatsAvailable {
