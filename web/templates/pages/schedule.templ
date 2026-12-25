@@ -822,7 +822,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				 let message = xhr.responseText;
 				 try { message = JSON.parse(message).message || message; } catch (_) {}
 				 createError.textContent = message;
-				 createError.scrollIntoView({block:'nearest'});
+				 window.openVibelyScrollIntoPanel(createError, {container: createForm.closest('.modal-box')});
 				});
 			}
 
