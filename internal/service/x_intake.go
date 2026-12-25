@@ -147,10 +147,31 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 					continue // Recheck the balance before reconnecting.
 				}
 			}
+			// Stream frames can be queued without a pending poll. Pin the gap
+			// before their handoff advances the live checkpoint.
+			m, err := r.db.XNextMention(ctx, r.c.ID, gen.Lease)
+			if err != nil {
+				return err
+			}
+			if m.Seq != 0 {
+				if !interrupted {
+					if _, err := r.pinRecovery(ctx, gen.Lease); err != nil {
+						return err
+					}
+				}
+				if err := r.consumeMention(ctx, gen.Lease, m); err != nil {
+					if current, e := r.db.XLoad(ctx, r.c.ID); e == nil && xBudgetExhausted(current) {
+						continue
+					}
+					return err
+				}
+				if !gen.Pulse() {
+					return channel.ErrConflict
+				}
+				continue // Recheck budget and permissions before the next frame.
+			}
 			catchUp = g.Subscription != "" || interrupted
 			r.streamAlert(ctx, xStreamBudget, false)
-			// Recover committed mentions even if no more frames arrive.
-			r.wakeInbox()
 		}
 		if !joined && (!listening || (retry != nil && !time.Now().Before(retryAt))) {
 			retry = nil

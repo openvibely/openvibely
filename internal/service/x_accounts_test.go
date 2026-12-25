@@ -914,6 +914,11 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("missing first agent turn after restart")
 	}
+	// Wait for reconnect and its catch-up to finish before simulating another outage.
+	require.Eventually(t, func() bool {
+		_, page, err := db.Checkpoint(ctx, c.ID)
+		return err == nil && !strings.HasPrefix(page, xPollPrefix)
+	}, 3*time.Second, 10*time.Millisecond)
 	restarted.mu.Lock()
 	current := restarted.streams[c.Scope].members[c.Account]
 	restarted.mu.Unlock()
@@ -1019,6 +1024,40 @@ func setupXPoll(t *testing.T) (context.Context, *xRuntime, *xfixture.API, persis
 	require.NoError(t, err)
 	require.NoError(t, db.Acquire(ctx, g.C, "poll"))
 	return ctx, &xRuntime{XAccounts: x, c: g.C}, api, g
+}
+
+func TestXStreamInboxBeforeReconnectBudget(t *testing.T) {
+	ctx, r, api, g := setupXPoll(t)
+	o, err := r.db.Inbound(ctx, g.C.ID, "99", g.C.Account)
+	require.NoError(t, err)
+	require.NoError(t, r.base.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	delivered := make(chan string, 1)
+	r.base.channelChatRunner = func(_ context.Context, req ChannelChatRunRequest) { delivered <- req.Message }
+	require.NoError(t, r.db.XRotateApp(ctx, o.Project, g, r.seal(appLabel(g.C), xApp{Bearer: "app-bearer"})))
+	r.lease = "poll"
+	require.NoError(t, r.db.XAdvanceCheckpoint(ctx, g.C, r.lease, "100"))
+	require.NoError(t, r.stageMention(ctx, xActivity{Payload: XTweet{ID: "102", AuthorID: "77", ConversationID: "99", Text: "saved command"}}))
+	require.NoError(t, r.db.Release(ctx, g.C.ID, r.lease))
+	g, err = r.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.NoError(t, r.db.XReserve(ctx, g, g.Cap-g.Used-g.Estimate))
+	api.Hook = func(req *http.Request) (int, string) {
+		t.Errorf("spent the last reservation on %s", req.URL.Path)
+		return 400, "{}"
+	}
+	require.NoError(t, r.router.ReloadConnections(ctx))
+	select {
+	case text := <-delivered:
+		require.Equal(t, "saved command", text)
+	case <-time.After(3 * time.Second):
+		t.Fatal("queued stream command did not reach chat")
+	}
+	id, saved, err := r.db.Checkpoint(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, "102", id)
+	var recovery xPollState
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimPrefix(saved, xPollPrefix)), &recovery))
+	require.Equal(t, "100", recovery.Since, "a missed mention before the queued one must remain reachable")
 }
 
 func TestXFallbackResumesAfterSuccessfulCatchUp(t *testing.T) {
