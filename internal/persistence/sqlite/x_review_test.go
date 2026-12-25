@@ -77,6 +77,11 @@ func TestXPendingReviewsAfterRenewal(t *testing.T) {
 		require.ErrorIs(t, err, channel.ErrConflict)
 	}
 	media, job := submit(""), submit("scheduled")
+	require.ErrorIs(t, s.XSwitch(ctx, project, "one", g.C.Revision+1, "enable"), channel.ErrConflict)
+	require.NoError(t, s.XSwitch(ctx, project, "one", g.C.Revision, "enable"))
+	current, err := s.XLoad(ctx, "one")
+	require.NoError(t, err)
+	require.Equal(t, g.C.Revision, current.C.Revision, "redundant enable must preserve pending reviews")
 	g.Token = []byte("fresh")
 	connect()
 	connect()
@@ -136,6 +141,7 @@ func TestXPendingReviewsAfterRenewal(t *testing.T) {
 	require.NoError(t, err)
 	media, job = submit(""), submit("cancel")
 	require.NoError(t, s.XSwitch(ctx, project, "one", g.C.Revision, "disconnect"))
+	require.ErrorIs(t, s.XSwitch(ctx, project, "one", g.C.Revision+1, "enable"), channel.ErrConflict)
 	stale(media)
 	stale(job)
 	var state string

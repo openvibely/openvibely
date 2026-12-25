@@ -171,6 +171,9 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if err = x.db.XSwitch(ctx, project, id, in.Revision, in.Operation); err != nil {
 			return nil, err
 		}
+		if in.Operation == "enable" && g.C.Enabled {
+			return nil, nil // XSwitch validated the revision and kept the current listener.
+		}
 		x.cleanupRetries.Delete(id)
 		x.router.manager.Stop(id)
 		err = x.router.ReloadConnections(ctx)
