@@ -83,10 +83,15 @@ templ OrganizationContent(content templ.Component) {
                     }
                     return roles;
                 }
+                const save = root.querySelector('[form="organization-settings"]');
+                let actionPending = false;
                 function feedback() {
-                    const changed = settings.elements.name.value !== settings.elements.original_name.value || Object.keys(edits()).length;
+                    const name = settings.elements.name.value.trim();
+                    const changed = name !== settings.elements.original_name.value || Object.keys(edits()).length;
+                    save.disabled = actionPending || !name || !changed;
                     root.querySelector('#org-feedback').textContent = changed ? 'Unsaved changes' : '';
                 }
+                feedback();
                 root.addEventListener('input', feedback);
                 root.addEventListener('htmx:configRequest', event => {
                     if (event.target === settings) event.detail.parameters.roles = JSON.stringify(edits());
@@ -116,8 +121,10 @@ templ OrganizationContent(content templ.Component) {
                 });
                 // Immediate actions refresh membership and invitations. Keep the original
                 // values of dirty fields so a concurrent edit still conflicts on save.
-                root.addEventListener('htmx:beforeRequest', event => {
+                root.addEventListener('htmx:beforeSend', event => {
                     if (!event.target.matches('[data-immediate]')) return;
+                    actionPending = true;
+                    save.disabled = true;
                     const xhr = event.detail.xhr;
                     const target = event.detail.target;
                     function restore(swap) {
@@ -139,7 +146,11 @@ templ OrganizationContent(content templ.Component) {
                         form.dispatchEvent(new Event('input', {bubbles:true}));
                     }
                     target.addEventListener('htmx:afterSwap', restore, {once:true});
-                    xhr.addEventListener('loadend', () => target.removeEventListener('htmx:afterSwap', restore));
+                    xhr.addEventListener('loadend', () => {
+                        target.removeEventListener('htmx:afterSwap', restore);
+                        actionPending = false;
+                        if (root.isConnected) feedback();
+                    });
                 });
             }
 
