@@ -66,7 +66,7 @@ func TestAutomaticPRFallbackSkipsGenericSubjects(t *testing.T) {
 	runGitTest(t, dir, "checkout", "-b", "scheduled")
 	task := &models.Task{Title: "Standalone Bug Finder", WorktreePath: dir, WorktreeBranch: "scheduled"}
 	writeAndCommitTestFile(t, dir, "retry.go", "one", task.Title)
-	draft := prepareAutomaticPR(t.Context(), task, "main", "refs", "1 file changed", false)
+	draft := prepareAutomaticPR(t.Context(), task, "main", "1 file changed", false)
 	require.Equal(t, "Update retry.go", draft.Title)
 	require.Contains(t, draft.Body, "`git diff --check` passed")
 	prompt := draft.prompt(task.WorktreeBranch)
@@ -76,39 +76,12 @@ func TestAutomaticPRFallbackSkipsGenericSubjects(t *testing.T) {
 	writeAndCommitTestFile(t, dir, "retry.go", "two", "Respect rate limits")
 	writeAndCommitTestFile(t, dir, "retry.go", "three", "Update changes")
 	writeAndCommitTestFile(t, dir, "retry.go", "four", "Fixes #99")
-	draft = prepareAutomaticPR(t.Context(), task, "main", "refs", "1 file changed", true)
+	draft = prepareAutomaticPR(t.Context(), task, "main", "1 file changed", true)
 	require.Equal(t, "Respect rate limits", draft.Title)
 	require.NotContains(t, draft.Body, "#99")
 	require.NotContains(t, draft.Body, task.Title)
 	require.Contains(t, draft.Body, "retry.go")
 	require.NoError(t, validateGitHubSDLCReviewPRBody(draft.Body+"\n\nCloses #42", 42))
-}
-
-func TestAutomaticPRRejectsStaleDraft(t *testing.T) {
-	ctx := t.Context()
-	db := teststores.New(t).Stores
-	p := &models.Project{Name: "Scheduled task", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
-	require.NoError(t, db.Projects.Create(ctx, p))
-	agent := models.LLMConfig{Name: "Writer", Provider: models.ProviderTest, Model: "test-model", IsDefault: true}
-	require.NoError(t, db.LLMConfigs.Create(ctx, &agent))
-	task := &models.Task{ProjectID: p.ID, Title: "Standalone Bug Finder", Category: models.CategoryActive, Status: models.StatusRunning, GitAutoAction: models.GitCreatePR, MergeTargetBranch: "main"}
-	require.NoError(t, db.Tasks.Create(ctx, task))
-	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
-	dir, _, err := ws.SetupWorktree(ctx, task, p.RepoPath)
-	require.NoError(t, err)
-	writeAndCommitTestFile(t, dir, "retry.go", "one", "Respect rate limits")
-	svc := NewLLMService(db.LLMConfigs, db.Executions, db.Tasks, db.Projects, nil, nil)
-	svc.taskPullRequestRepo = db.TaskPullRequests
-	svc.githubIssueRuntime = &fakeGitHubIssueRuntimeProvider{}
-	ws.SetLLMService(svc)
-	mock := &testutil.MockLLMCaller{OnCall: func(context.Context, testutil.MockLLMCall) {
-		writeAndCommitTestFile(t, dir, "retry.go", "two", "Change while writing")
-	}}
-	svc.SetLLMCaller(mock)
-	e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "check"}
-	require.NoError(t, db.Executions.Create(ctx, e))
-	require.ErrorContains(t, ws.FinalizeGit(ctx, task.ID, e, nil), "PR branches changed")
-	require.Equal(t, 1, mock.CallCount())
 }
 
 func TestPRWriterConfig(t *testing.T) {
@@ -135,7 +108,7 @@ func TestPRFileListWhenPatchTooLarge(t *testing.T) {
 	dir := createTestGitRepo(t)
 	runGitTest(t, dir, "checkout", "-b", "large")
 	writeAndCommitTestFile(t, dir, "large.txt", strings.Repeat("line\n", 21000), "Add a large fixture")
-	d := prepareAutomaticPR(t.Context(), &models.Task{WorktreePath: dir}, "main", "refs", "1 file changed", false)
+	d := prepareAutomaticPR(t.Context(), &models.Task{WorktreePath: dir}, "main", "1 file changed", false)
 	require.Equal(t, "Changed files only:\nlarge.txt", d.changes)
 	require.Contains(t, d.prompt("large"), d.changes)
 }
