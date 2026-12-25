@@ -41,6 +41,29 @@ func (r *xRuntime) pollMentions(ctx context.Context, lease string) error {
 	if err != nil {
 		return err
 	}
+	return r.pollMentionsFrom(ctx, lease, cursor)
+}
+
+// A stream event can advance the live checkpoint while recovery backs off.
+// Keep the earlier cursor until the missed interval is covered or ages out.
+type xGapRecovery struct {
+	cursor  string
+	expires time.Time
+	delay   time.Duration
+	retry   <-chan time.Time
+}
+
+func (g *xGapRecovery) schedule(err error) {
+	next, delay := xRetryBackoff(g.delay, err)
+	if err == nil || errors.Is(err, channel.ErrTerminal) || !next.Before(g.expires) {
+		*g = xGapRecovery{}
+		return
+	}
+	g.delay = delay
+	g.retry = time.After(time.Until(next))
+}
+
+func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease, cursor string) error {
 	q := url.Values{"max_results": {"100"}, "tweet.fields": {"author_id,conversation_id,referenced_tweets,created_at,note_tweet"}}
 	if xNumeric.MatchString(cursor) {
 		q.Set("since_id", cursor)

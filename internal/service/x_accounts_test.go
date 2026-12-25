@@ -95,6 +95,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	longPoll := strings.Repeat("Review this release. ", 17) + "Do not publish. Draft only."
 	var rejectUpload, timeoutUpload, losePostResponse atomic.Bool
 	var threadFailure, threadCalls atomic.Int32
+	var recoveryCalls atomic.Int32
 	var gapMention, allowPoll, rejectNext, throttleNext, privateFollow, failRemoval atomic.Bool
 	var removals atomic.Int32
 	polls := make(chan string, 8)
@@ -162,6 +163,12 @@ func TestXAccountsDurableRouting(t *testing.T) {
 				return 200, fmt.Sprintf(`{"data":[{"id":"105","author_id":"88","text":"unauthorized","created_at":%q},{"id":"104","author_id":"77","conversation_id":"99","text":"fallback","note_tweet":{"text":%q},"created_at":%q}],"meta":{"next_token":"next"}}`, now, longPoll, now)
 			}
 			if gapMention.Load() {
+				switch recoveryCalls.Add(1) {
+				case 1:
+					return 429, `{"limit_scope":"user","retry_after":1}`
+				case 2:
+					return 503, `{}`
+				}
 				if req.URL.Query().Get("since_id") != "103" {
 					t.Error("recovery skipped the fallback checkpoint")
 				}
@@ -271,7 +278,14 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	w = waitStream()
 	require.Eventually(t, func() bool { return len(polls) == 2 }, 3*time.Second, 10*time.Millisecond)
 	require.ElementsMatch(t, []string{"11", "22"}, []string{<-polls, <-polls})
-	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "104" }, 3*time.Second, 10*time.Millisecond)
+	// Stream delivery continues while the recovery request is throttled.
+	event("22", second, "105")
+	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "105" }, 3*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		inputs, err := env.ThreadInputs.ListPendingForChat(ctx, p.ID)
+		return err == nil && len(inputs) == 5 && inputs[4].Content == "during gap"
+	}, 8*time.Second, 20*time.Millisecond)
+	require.EqualValues(t, 3, recoveryCalls.Load())
 	event("22", second, "104")
 	g, err = db.XLoad(ctx, first)
 	require.NoError(t, err)
@@ -279,8 +293,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Empty(t, api.Streams)
 	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
 	require.NoError(t, err)
-	require.Len(t, queued, 4)
-	require.Equal(t, "during gap", queued[3].Content)
+	require.Len(t, queued, 5)
+	require.Equal(t, "105", queued[3].XReplyToTweetID)
+	require.Equal(t, "during gap", queued[4].Content)
 	require.Equal(t, "104", queued[2].XReplyToTweetID)
 	require.Equal(t, longPoll, queued[2].Content)
 	cursor, _, err := db.Checkpoint(ctx, first)
@@ -288,7 +303,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Equal(t, "105", cursor, "skip the unauthorized mention after the last accepted post")
 	cursor, _, err = db.Checkpoint(ctx, second)
 	require.NoError(t, err)
-	require.Equal(t, "104", cursor)
+	require.Equal(t, "105", cursor)
 	require.False(t, router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", Message: "ambiguous"}).OK)
 	require.False(t, router.Send(ctx, other.ID, SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "wrong"}).OK)
 	approveWithMessage := func(expected string) {
@@ -479,11 +494,12 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		return e == nil && v.Subscription == "" && removals.Load() >= 2 && !warning()
 	}, 5*time.Second, 20*time.Millisecond)
 	require.Empty(t, api.Streams)
-	event("22", second, "105")
-	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "105" }, 3*time.Second, 10*time.Millisecond)
+	event("22", second, "106")
+	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "106" }, 3*time.Second, 10*time.Millisecond)
 	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
 	require.NoError(t, err)
-	require.Len(t, queued, 5, "stream replay must not repeat the recovered mention")
+	require.EqualValues(t, 3, recoveryCalls.Load())
+	require.Len(t, queued, 6, "stream replay must not repeat the recovered mention")
 	_, err = x.Manage(ctx, p.ID, XManage{Operation: "default", Connection: first, Revision: 2, Default: true})
 	require.NoError(t, err)
 	disconnected, err := x.Manage(ctx, p.ID, XManage{Operation: "disconnect", Connection: first, Revision: 2})
@@ -758,4 +774,12 @@ func TestXPollRejectedMentionCheckpoint(t *testing.T) {
 	after, err := db.XLoad(ctx, g.C.ID)
 	require.NoError(t, err)
 	require.Equal(t, before.Used+g.Estimate, after.Used, "only the next API read is charged")
+}
+
+func TestXGapRecoveryStops(t *testing.T) {
+	for _, err := range []error{nil, channel.ErrTerminal, channel.RetryAfter{Delay: 6 * time.Minute}} {
+		g := xGapRecovery{cursor: "103", expires: time.Now().Add(5 * time.Minute), delay: time.Second}
+		g.schedule(err)
+		require.Zero(t, g)
+	}
 }

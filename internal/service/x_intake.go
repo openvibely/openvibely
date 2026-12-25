@@ -52,6 +52,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	var retryAt time.Time
+	var recovery xGapRecovery
 	pollHealthy, catchUp := false, false
 	var retry, pollTimer <-chan time.Time
 	reason := ""
@@ -61,6 +62,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		r.leaveStream()
 		joined = false
 		catchUp = true
+		recovery.retry = nil
 		_ = r.db.XGap(ctx, r.c)
 		reason = "X Activity stream unavailable"
 		wait := delay
@@ -118,6 +120,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			listening, joined = false, false
 			retry, pollTimer = nil, nil
 			pollHealthy, catchUp = false, false
+			recovery = xGapRecovery{}
 			delay = time.Second
 			continue
 		}
@@ -146,7 +149,14 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		}
 		listening = true
 		if !joined && pollTimer == nil {
-			err = r.pollMentions(ctx, gen.Lease)
+			if time.Now().Before(recovery.expires) {
+				err = r.pollMentionsFrom(ctx, gen.Lease, recovery.cursor)
+			} else {
+				err = r.pollMentions(ctx, gen.Lease)
+			}
+			if err == nil {
+				recovery = xGapRecovery{}
+			}
 			pollHealthy = err == nil
 			pollTimer = time.After(time.Minute)
 			if err != nil {
@@ -176,14 +186,28 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				r.streamAlert(ctx, xStreamAuth, false)
 				if catchUp {
 					catchUp, pollHealthy, pollTimer = false, false, nil
-					if err := r.pollMentions(ctx, gen.Lease); err != nil {
-						if errors.Is(err, channel.ErrConflict) {
-							return err
-						}
-						_ = r.db.XGap(ctx, r.c)
+					if !time.Now().Before(recovery.expires) {
+						// Without a checkpoint, pollMentionsFrom uses the freshness window.
+						recovery.cursor, _, _ = r.db.Checkpoint(ctx, r.c.ID)
 					}
+					recovery.expires = time.Now().Add(5 * time.Minute)
+					recovery.delay = time.Second
+					recovery.retry = time.After(0)
 				}
 			}
+		case <-recovery.retry:
+			if !time.Now().Before(recovery.expires) {
+				recovery = xGapRecovery{}
+				continue
+			}
+			err = r.pollMentionsFrom(ctx, gen.Lease, recovery.cursor)
+			if errors.Is(err, channel.ErrConflict) {
+				return err
+			}
+			if err != nil {
+				_ = r.db.XGap(ctx, r.c)
+			}
+			recovery.schedule(err)
 		case <-pollTimer:
 			pollTimer = nil
 		case <-retry:
