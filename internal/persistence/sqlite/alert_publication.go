@@ -189,6 +189,10 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 		p.Account = fmt.Sprintf("%s · %s · %d/%d · policy %d", o.Scope, o.Account, o.Revision, o.Assignment, revision)
 		return nil
 	}
+	// Both pre-migration targets and legacy IDs use the default organization's settings.
+	if err := requireProjectOrg(ctx, c, t.ProjectID, models.DefaultOrgID); err != nil {
+		return err
+	}
 	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings
         WHERE substr(key,1,length(?)+1)=? || '_' AND (key GLOB '*token*' OR key GLOB '*secret*' OR key GLOB '*account*'
         OR key GLOB '*address' OR key GLOB '*smtp*' OR key GLOB '*provider'
