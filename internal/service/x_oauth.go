@@ -378,7 +378,7 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 		return err
 	}
 	// At the cap allow only cleanup of a recorded subscription, including
-	// looking up its ID when X did not confirm creation.
+	// verifying an unconfirmed creation or removal.
 	cleanup := method == http.MethodDelete && strings.HasPrefix(path, "/activity/subscriptions/")
 	lookup := method == http.MethodGet && req.URL.Path == "/2/activity/subscriptions" && g.C.Revision == 0 && g.Subscription == xSubscriptionPending && req.URL.Query().Get("user_id") == g.C.Account
 	if cleanup {
@@ -411,6 +411,9 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 			return errXStreamDenied
 		}
 		return channel.ErrTerminal
+	}
+	if cleanup && res.StatusCode == http.StatusNotFound {
+		return errXSubscriptionNotFound
 	}
 	if res.StatusCode >= 500 || res.StatusCode == 408 || res.StatusCode == 409 {
 		return errXTransport

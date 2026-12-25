@@ -266,6 +266,8 @@ func (x *XAccounts) findSubscription(ctx context.Context, g persistence.XGrant, 
 	}
 }
 
+var errXSubscriptionNotFound = errors.New("X subscription not found")
+
 // Only remove the subscription recorded for this connection.
 func (x *XAccounts) unsubscribe(ctx context.Context, g persistence.XGrant, t xToken, revision int64) error {
 	if g.Subscription == "" {
@@ -277,14 +279,19 @@ func (x *XAccounts) unsubscribe(ctx context.Context, g persistence.XGrant, t xTo
 	if !g.C.Enabled || revision != g.C.Revision {
 		g.C.Revision = 0
 	}
-	if g.Subscription == xSubscriptionPending {
+	lookup := func() (string, error) {
 		probe := g
 		probe.C.Revision = 0 // Cleanup may run after retirement or at the spending cap.
+		probe.Subscription = xSubscriptionPending
 		id, err := x.findSubscription(ctx, probe, t)
-		if err != nil {
-			return err
+		if err == nil && id != g.Subscription {
+			err = x.db.XSubscription(ctx, c, id)
 		}
-		if err := x.db.XSubscription(ctx, c, id); err != nil || id == "" {
+		return id, err
+	}
+	if g.Subscription == xSubscriptionPending {
+		id, err := lookup()
+		if err != nil || id == "" {
 			return err
 		}
 		g.Subscription = id
@@ -294,6 +301,15 @@ func (x *XAccounts) unsubscribe(ctx context.Context, g persistence.XGrant, t xTo
 	}
 	var result struct{ Data struct{ Deleted bool } }
 	if err := x.request(ctx, g, t, "DELETE", "/activity/subscriptions/"+g.Subscription, nil, &result, nil); err != nil {
+		if !errors.Is(err, errXSubscriptionNotFound) {
+			return err
+		}
+		// The previous DELETE may have succeeded without a response. Only a
+		// complete listing can confirm absence. Retry a matching ID with backoff.
+		id, lookupErr := lookup()
+		if lookupErr != nil || id == "" {
+			return lookupErr
+		}
 		return err
 	}
 	if !result.Data.Deleted {
