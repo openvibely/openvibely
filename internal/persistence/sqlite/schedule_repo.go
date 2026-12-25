@@ -396,13 +396,16 @@ func restoreScheduleMoves(ctx context.Context, exec sqlExecutor, id string, star
 		return err
 	}
 	// Selecting the original start of a moved run can leave every rule field
-	// unchanged. In that case the trigger did not fire. Remove only the start
-	// exception so a concurrent drag of another run survives.
+	// unchanged. The trigger then leaves the old map intact. Remove the start
+	// exception and pending moves before the start without replacing later drags.
 	_, moved := moves[start.Unix()]
 	_, err = exec.ExecContext(ctx, `UPDATE schedules SET occurrence_moves = CASE
-		WHEN occurrence_moves = '{}' THEN ? ELSE json_remove(occurrence_moves, ?) END
+		WHEN occurrence_moves = '{}' THEN ? ELSE json_patch(occurrence_moves, (
+			SELECT json_group_object(key, NULL) FROM json_each(occurrence_moves)
+			WHERE key = CAST(? AS TEXT) OR (value > unixepoch() AND value < ?)
+		)) END
 		WHERE id = ? AND (occurrence_moves = '{}' OR (next_run = run_at AND NOT ?))`,
-		string(encoded), fmt.Sprintf(`$."%d"`, start.Unix()), id, moved)
+		string(encoded), start.Unix(), start.Unix(), id, moved)
 	return err
 }
 
