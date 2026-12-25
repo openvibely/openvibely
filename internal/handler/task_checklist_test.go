@@ -315,6 +315,12 @@ func TestTaskChecklistBrowser(t *testing.T) {
  check($('.ov-mini .join button').textContent==='Explain','forgot split action');
  const instruction=$('.ov-mini ov-editor');
  check(instruction.isContentEditable && instruction.form===form && !$('.ov-mini textarea'),'mini editor missing');
+ instruction.value='See ';
+ $('.ov-mini [data-mention-trigger]').click();
+ await wait(()=>$('#task-mention-dialog[open] [data-searchable-selector-id]'),'mini toolbar picker');
+ $('#task-mention-dialog [data-searchable-selector-id]').click();
+ await wait(()=>instruction.querySelector('[data-task-mention]'),'mini toolbar insertion');
+ check(!input.value,'mini picker changed main draft');
  instruction.value='See @';
  instruction.dispatchEvent(new InputEvent('input',{data:'@',bubbles:true}));
  await wait(()=>$('#task-mention-dialog[open] [data-searchable-selector-id]'),'mini mention search');

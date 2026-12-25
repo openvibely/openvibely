@@ -24,10 +24,13 @@ func NewAlertRepo(db *sql.DB) *AlertRepo { return &AlertRepo{db: db} }
 
 func (r *AlertRepo) SetAutomationRepo(repo *AutomationRepo) { r.automationRepo = repo }
 
+const alertPageColumn = `, CASE WHEN alerts.source='task_mention' THEN
+ COALESCE((SELECT instance_id FROM page_conversations WHERE task_id=alerts.task_id AND project_id=alerts.project_id AND kind='plugin'),'') ELSE '' END`
+
 const alertSelectColumns = `id, project_id, scope, task_id, execution_id, source_task_id, type, severity,
 	title, message, body, source, metadata_json, COALESCE(idempotency_key, ''), decision_state, decided_at,
 	processing_state, COALESCE(claimant, ''), claimed_at, claim_expires_at, implementation_task_id,
-	processing_error, is_read, created_at, updated_at, publication_json`
+	processing_error, is_read, created_at, updated_at, publication_json` + alertPageColumn
 
 const alertSummarySelectColumns = `id, project_id, scope, task_id, execution_id, source_task_id, type, severity,
 	title, message, source, COALESCE(idempotency_key, ''), decision_state, decided_at,
@@ -45,7 +48,7 @@ func scanAlert(row rowScanner) (*models.Alert, error) {
 	if err := row.Scan(&a.ID, &a.ProjectID, &a.Scope, &a.TaskID, &a.ExecutionID, &a.SourceTaskID,
 		&a.Type, &a.Severity, &a.Title, &a.Message, &a.Body, &a.Source, &metadata, &a.IdempotencyKey,
 		&a.DecisionState, &a.DecidedAt, &a.ProcessingState, &a.Claimant, &a.ClaimedAt, &a.ClaimExpiresAt,
-		&a.ImplementationTaskID, &a.ProcessingError, &a.IsRead, &a.CreatedAt, &a.UpdatedAt, &publication); err != nil {
+		&a.ImplementationTaskID, &a.ProcessingError, &a.IsRead, &a.CreatedAt, &a.UpdatedAt, &publication, &a.PageInstanceID); err != nil {
 		return nil, err
 	}
 	if publication.Valid {
@@ -67,7 +70,7 @@ func scanAlertSummary(row rowScanner) (*models.AlertSummary, error) {
 	if err := row.Scan(&a.ID, &a.ProjectID, &a.Scope, &a.TaskID, &a.ExecutionID, &a.SourceTaskID,
 		&a.Type, &a.Severity, &a.Title, &a.Message, &a.Source, &a.IdempotencyKey,
 		&a.DecisionState, &a.DecidedAt, &a.ProcessingState, &a.Claimant, &a.ClaimedAt, &a.ClaimExpiresAt,
-		&a.ImplementationTaskID, &a.ProcessingError, &a.IsRead, &a.CreatedAt, &a.UpdatedAt, &a.IsPublication); err != nil {
+		&a.ImplementationTaskID, &a.ProcessingError, &a.IsRead, &a.CreatedAt, &a.UpdatedAt, &a.IsPublication, &a.PageInstanceID); err != nil {
 		return nil, err
 	}
 	return &a, nil
@@ -385,7 +388,7 @@ func buildAlertListQuery(ctx context.Context, columns, projectID string, filter 
 
 func buildAlertSummaryListQuery(ctx context.Context, projectID string, filter models.AlertListFilter) (string, []any) {
 	if len(filter.AutomationInboxBindings) == 0 {
-		return buildAlertListQuery(ctx, alertSummarySelectColumns, projectID, filter)
+		return buildAlertListQuery(ctx, alertSummarySelectColumns+alertPageColumn, projectID, filter)
 	}
 	return buildAutomationOwnedAlertSummaryListQuery(projectID, filter)
 }
@@ -402,7 +405,7 @@ func buildAutomationOwnedAlertSummaryListQuery(projectID string, filter models.A
 		automationIDs = append(automationIDs, automationID)
 	}
 	if len(automationIDs) == 0 {
-		return `SELECT ` + alertSummarySelectColumns + ` FROM alerts WHERE 0 LIMIT ? OFFSET ?`, []any{filter.Limit, filter.Offset}
+		return `SELECT ` + alertSummarySelectColumns + `, '' FROM alerts WHERE 0 LIMIT ? OFFSET ?`, []any{filter.Limit, filter.Offset}
 	}
 
 	placeholders := strings.TrimRight(strings.Repeat("?,", len(automationIDs)), ",")
@@ -411,7 +414,7 @@ func buildAutomationOwnedAlertSummaryListQuery(projectID string, filter models.A
 		FROM automation_artifact_mailbox_owners owner
 		WHERE owner.project_id = ? AND owner.artifact_type = 'alert' AND owner.automation_id IN (` + placeholders + `)
 	)
-	SELECT ` + qualifyAlertSelectColumns(alertSummarySelectColumns, "alerts") + `
+	SELECT ` + qualifyAlertSelectColumns(alertSummarySelectColumns, "alerts") + `, ''
 	FROM owned_alerts
 	CROSS JOIN alerts ON alerts.project_id = ? AND alerts.id = owned_alerts.alert_id
 	WHERE 1 = 1`

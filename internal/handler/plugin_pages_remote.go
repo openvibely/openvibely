@@ -184,6 +184,7 @@ func (h *Handler) remotePluginPage(c echo.Context) error {
 		return err
 	}
 	v := out.View
+	v.OpenChat = c.QueryParam("chat") == "open"
 	server, _ := remoteid.ServerOf(v.InstanceID)
 	v.OwningProjectID = remoteid.ID(server, v.OwningProjectID)
 	// Attachment maps have explicit execution-ID keys.
