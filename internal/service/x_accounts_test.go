@@ -685,6 +685,12 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	require.Empty(t, cursor)
 	require.NoError(t, db.Release(ctx, c.ID, "first"))
 	require.NoError(t, manager.Shutdown(ctx))
+	// Reauthorize the same account while its encrypted inbox is still pending.
+	g, err = db.XLoad(ctx, c.ID)
+	require.NoError(t, err)
+	token.Refresh = "replacement-11"
+	g.Token = x.seal(grantLabel(c), token)
+	require.NoError(t, db.XCommit(ctx, project.ID, g, false, false))
 	// A fresh runtime has no wakeups or frames from the first stream.
 	restarted, next := start()
 	defer next.Shutdown(ctx)

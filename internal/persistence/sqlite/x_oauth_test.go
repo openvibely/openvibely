@@ -178,7 +178,7 @@ func TestXMentionInboxTransaction(t *testing.T) {
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
 	project := createThreadInputProject(t, ctx, db).ID
 	s := NewChannelStore(db)
-	c := channel.Connection{ID: "11", Provider: "x", Scope: "app", Account: "11", OwnerID: models.DefaultOrgID, Config: `{}`}
+	c := channel.Connection{ID: "11", Provider: "x", Scope: "app", Account: "11", OwnerID: models.DefaultOrgID, Config: `{"Intake":true,"AutomationConsent":true}`}
 	require.NoError(t, s.XCommit(ctx, project, persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}, false, false))
 	g, err := s.XLoad(ctx, c.ID)
 	require.NoError(t, err)
@@ -201,6 +201,14 @@ func TestXMentionInboxTransaction(t *testing.T) {
 	}
 	row := next()
 	require.Equal(t, m.ID, row.ID)
+	// Fresh consent fences the old listener but keeps its saved work.
+	g.Token = []byte("replacement")
+	require.NoError(t, s.XCommit(ctx, project, g, false, false))
+	require.Zero(t, next(), "old lease cannot read pending mentions")
+	g, err = s.XLoad(ctx, c.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.Acquire(ctx, g.C, "live"))
+	require.Equal(t, row, next())
 	o, err := s.Inbound(ctx, c.ID, "99", c.Account)
 	require.NoError(t, err)
 	o.Sender = "77"
@@ -219,12 +227,29 @@ func TestXMentionInboxTransaction(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "1000", cursor, "late stream delivery must not rewind polling")
 	stage("live", false)
-	m.ID = "102"
-	stage("live", true)
-	require.NoError(t, s.XSwitch(ctx, project, c.ID, g.C.Revision, "disconnect"))
-	var count int
-	require.NoError(t, db.QueryRow(`SELECT count(*) FROM x_mention_inbox`).Scan(&count))
-	require.Zero(t, count)
+	for _, op := range []string{"disable", "intake off", "disconnect"} {
+		t.Run(op, func(t *testing.T) {
+			m.ID = "102"
+			stage("live", true)
+			if op == "intake off" {
+				g.C.Config = `{"Intake":false}`
+				require.NoError(t, s.XCommit(ctx, project, g, false, false))
+			} else {
+				require.NoError(t, s.XSwitch(ctx, project, c.ID, g.C.Revision, op))
+			}
+			var count int
+			require.NoError(t, db.QueryRow(`SELECT count(*) FROM x_mention_inbox`).Scan(&count))
+			require.Zero(t, count)
+			if op != "disconnect" {
+				g.C.Revision++
+				g.C.Config = c.Config
+				require.NoError(t, s.XCommit(ctx, project, g, false, false))
+				g, err = s.XLoad(ctx, c.ID)
+				require.NoError(t, err)
+				require.NoError(t, s.Acquire(ctx, g.C, "live"))
+			}
+		})
+	}
 }
 
 func TestXTogglePreservesOnlyCurrentInboundVerification(t *testing.T) {
