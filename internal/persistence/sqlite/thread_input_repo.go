@@ -1545,12 +1545,21 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 	}
 	return err
 }
-func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, inputID string, task *models.Task, exec *models.Execution, slackContext *models.SlackTaskContext, emailContext *models.EmailTaskContext, discordContext *models.DiscordTaskContext) error {
-	if task == nil || exec == nil {
+func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, inputID string, taskOut *models.Task, execOut *models.Execution, slackContext *models.SlackTaskContext, emailContext *models.EmailTaskContext, discordContext *models.DiscordTaskContext) error {
+	if taskOut == nil || execOut == nil {
 		return fmt.Errorf("task and execution are required")
 	}
-	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		promoted, err := scanThreadInput(tx.QueryRowContext(ctx, `SELECT `+threadInputSelectColumns+` FROM thread_inputs WHERE id = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), inputID))
+	if taskOut.Category != models.CategoryChat {
+		return persistence.ErrInputNotPending
+	}
+	// Publish the prompt and generated IDs only after the claim commits.
+	task, exec := *taskOut, *execOut
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		promoted, err := scanThreadInput(tx.QueryRowContext(ctx, `SELECT `+threadInputSelectColumns+`
+            FROM thread_inputs i
+            WHERE i.id = ? AND i.scope = 'chat' AND i.project_id = ?
+              AND i.input_mode = 'queued' AND i.input_status = 'pending' AND i.edit_hold = 0
+              AND `+scopedChatTaskPredicate(ctx, "i.project_id", "i.chat_owner_user_id", true), inputID, task.ProjectID))
 		if err == sql.ErrNoRows {
 			return persistence.ErrInputNotPending
 		}
@@ -1648,6 +1657,10 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 		}
 		return retargetRemainingQueuedInputGuards(ctx, tx, promoted, exec.ID)
 	})
+	if err == nil {
+		*taskOut, *execOut = task, exec
+	}
+	return err
 }
 
 func (r *ThreadInputRepo) EditPending(ctx context.Context, id, content string, tokens ...string) (*models.ThreadInput, error) {

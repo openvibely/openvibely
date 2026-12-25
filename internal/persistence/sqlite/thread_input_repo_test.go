@@ -2815,3 +2815,49 @@ func TestPrivateChatInputRequestVisibility(t *testing.T) {
 	require.NoError(t, err)
 	check(second, "")
 }
+
+func TestQueuedChatPromotionRequiresMatchingProjectAndEditAccess(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	model := createThreadInputLLMConfig(t, ctx, db)
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", AgentConfigID: model.ID, Content: "private message"}
+	require.NoError(t, repo.CreateQueued(ctx, input))
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','viewer')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	task := models.Task{ProjectID: input.ProjectID, Category: models.CategoryChat, Status: models.StatusRunning, Title: "Chat"}
+	run := models.Execution{AgentConfigID: model.ID, Status: models.ExecRunning}
+	denied := func(c context.Context, destination models.Task) {
+		t.Helper()
+		before, execution := destination, run
+		require.ErrorIs(t, repo.ClaimQueuedForChatExecution(c, input.ID, &destination, &execution, nil, nil, nil), persistence.ErrInputNotPending)
+		require.Equal(t, before, destination)
+		require.Equal(t, run, execution)
+		pending, err := repo.FindOldestQueuedForChat(ctx, input.ProjectID)
+		require.NoError(t, err)
+		require.NotNil(t, pending)
+		require.Equal(t, input.ID, pending.ID)
+	}
+	wrong := task
+	wrong.ProjectID = models.AllProjectsID
+	denied(ctx, wrong)
+	wrong = task
+	wrong.Category = models.CategoryActive
+	denied(ctx, wrong)
+	denied(t.Context(), task)
+	denied(persistence.WithMaintenanceOrg(t.Context(), "second"), task)
+	denied(member, task)
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='member'`)
+	require.NoError(t, err)
+	denied(member, task)
+	_, err = db.Exec(`INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	require.NoError(t, repo.ClaimQueuedForChatExecution(member, input.ID, &task, &run, nil, nil, nil))
+	require.NotEmpty(t, run.ID)
+	require.Equal(t, input.Content, run.PromptSent)
+	require.Equal(t, input.Content, task.Prompt)
+}
