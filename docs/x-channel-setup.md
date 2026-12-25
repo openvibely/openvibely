@@ -128,7 +128,7 @@ Use `POST /channels/x/accounts?project_id=PROJECT` with `Connection`, `Revision`
 
 If X rejects an enabled account’s refresh token as invalid, Settings shows **Reconnect required**. Each assigned project gets a warning toast and an Alert, including for posting-only accounts. Repeat OAuth sign-in with the existing `Connection` and current `Revision` to clear the warning. The `reconnect` operation alone only restarts the connection.
 
-Disconnect removes the local grant and attempts remote revocation. Check `revoked` and `unsubscribed`, remove any remaining Activity subscriptions in X and revoke access directly in X if needed. Shared app credentials remain for other accounts.
+If a subscription remains, disconnect refreshes expired access before attempting removal and revokes the latest refresh token. Local credentials are removed even if X cannot confirm cleanup. Check `revoked` and `unsubscribed`, remove any remaining Activity subscriptions in X and revoke access directly in X if needed. Shared app credentials remain for other accounts.
 
 ## Legacy migration
 

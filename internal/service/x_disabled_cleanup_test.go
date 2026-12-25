@@ -273,3 +273,59 @@ func TestXDeleteNotFoundRequiresConfirmation(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, alerts)
 }
+
+func TestXDisconnectExpiredGrant(t *testing.T) {
+	for _, mode := range []string{"enabled", "disabled", "refresh failed", "no subscription"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, x, api, g, _ := setupXRefresh(t, -time.Hour)
+			o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
+			require.NoError(t, err)
+			if mode != "no subscription" {
+				require.NoError(t, x.db.XSubscription(ctx, g.C, "11"))
+			}
+			if mode == "disabled" {
+				require.NoError(t, x.db.XSwitch(ctx, o.Project, g.C.ID, g.C.Revision, "disable"))
+				g.C.Revision++
+			}
+			var calls []string
+			api.Hook = func(req *http.Request) (int, string) {
+				calls = append(calls, req.URL.Path)
+				switch req.URL.Path {
+				case "/2/oauth2/token":
+					require.Equal(t, "refresh-11", req.PostFormValue("refresh_token"))
+					if mode == "refresh failed" {
+						return 503, `{}`
+					}
+					return 200, `{"access_token":"fresh","refresh_token":"rotated","expires_in":3600}`
+				case "/2/activity/subscriptions/11":
+					require.Equal(t, "DELETE", req.Method)
+					require.Equal(t, "Bearer fresh", req.Header.Get("Authorization"))
+					return 200, `{"data":{"deleted":true}}`
+				case "/2/oauth2/revoke":
+					expected := "rotated"
+					if mode == "refresh failed" || mode == "no subscription" {
+						expected = "refresh-11"
+					}
+					require.Equal(t, expected, req.PostFormValue("token"))
+					return 200, `{}`
+				}
+				return 500, `{}`
+			}
+			result, err := x.Manage(ctx, o.Project, XManage{Operation: "disconnect", Connection: g.C.ID, Revision: g.C.Revision})
+			require.NoError(t, err)
+			require.Equal(t, map[string]bool{"disconnected": true, "revoked": true, "unsubscribed": mode != "refresh failed"}, result)
+			expected := []string{"/2/oauth2/revoke"}
+			if mode != "no subscription" {
+				if mode != "refresh failed" {
+					expected = append([]string{"/2/activity/subscriptions/11"}, expected...)
+				}
+				expected = append([]string{"/2/oauth2/token"}, expected...)
+			}
+			require.Equal(t, expected, calls)
+			retired, err := x.db.XLoad(ctx, g.C.ID)
+			require.NoError(t, err)
+			require.Empty(t, retired.Token)
+			require.False(t, retired.C.Enabled)
+		})
+	}
+}
