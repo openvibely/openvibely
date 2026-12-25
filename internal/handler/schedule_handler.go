@@ -670,12 +670,12 @@ func (h *Handler) WorkerSettings(c echo.Context) error {
 
 	// For HTMX requests, return just the worker settings content
 	if isHTMX {
-		return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable))
+		return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable))
 	}
 
 	currentProjectID, _ := h.getCurrentProjectID(c)
 
-	return render(c, http.StatusOK, pages.WorkerSettingsWithAvailability(projects, currentProjectID, maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable))
+	return render(c, http.StatusOK, pages.WorkerSettingsWithAvailability(projects, currentProjectID, maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable))
 }
 
 func (h *Handler) UpdateWorkerSettings(c echo.Context) error {
@@ -698,43 +698,19 @@ func (h *Handler) UpdateWorkerSettings(c echo.Context) error {
 	totalRunning := h.workerSvc.TotalRunning()
 	applog.Infof("[handler] UpdateWorkerSettings success, resized to %d workers (actual running: %d)", maxWorkers, runningWorkers)
 
+	if c.Request().Header.Get(echo.HeaderAccept) == echo.MIMEApplicationJSON {
+		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
+	}
 	// For HTMX requests, return the updated content instead of redirecting
 	isHTMX := isHTMX(c)
 	if isHTMX {
 		queueSize := h.workerSvc.QueueSize()
 		projectStats, projectStatsAvailable := h.buildProjectWorkerStats(c.Request().Context())
 		modelStats, modelStatsAvailable := h.buildModelWorkerStatsList(c.Request().Context())
-		return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable))
+		return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable))
 	}
 
 	return c.Redirect(http.StatusSeeOther, "/workers")
-}
-
-// GlobalWorkerStats returns just the global worker pool stats for polling
-func (h *Handler) GlobalWorkerStats(c echo.Context) error {
-	runningWorkers := h.workerSvc.NumWorkers()
-	totalRunning := h.workerSvc.TotalRunning()
-	queueSize := h.workerSvc.QueueSize()
-
-	return render(c, http.StatusOK, pages.GlobalWorkerStats(runningWorkers, totalRunning, queueSize))
-}
-
-// ProjectWorkerStats returns just the project stats table body for polling
-func (h *Handler) ProjectWorkerStats(c echo.Context) error {
-	projectStats, projectStatsAvailable := h.buildProjectWorkerStats(c.Request().Context())
-
-	maxWorkers, _ := h.workerRepo.GetMaxWorkers(c.Request().Context())
-	runningWorkers := h.workerSvc.NumWorkers()
-	totalRunning := h.workerSvc.TotalRunning()
-	queueSize := h.workerSvc.QueueSize()
-
-	return render(c, http.StatusOK, pages.ProjectStatsTableBodyWithAvailability(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, projectStatsAvailable))
-}
-
-// ModelWorkerStats returns per-model worker stats for polling
-func (h *Handler) ModelWorkerStats(c echo.Context) error {
-	modelStats, modelStatsAvailable := h.buildModelWorkerStatsList(c.Request().Context())
-	return render(c, http.StatusOK, pages.ModelStatsTableBodyWithAvailability(modelStats, modelStatsAvailable))
 }
 
 func parseScheduleSelection(anchorID, raw string) ([]string, error) {
@@ -892,7 +868,10 @@ func (h *Handler) UpdateProjectWorkerLimit(c echo.Context) error {
 	if out.ValidationError != "" {
 		return h.workerLimitErrorResponse(c, out.ValidationError)
 	}
-	return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(out.Max, out.Running, out.Total, out.Queue, out.Projects, out.Models, out.ProjectsAvailable, out.ModelsAvailable))
+	if c.Request().Header.Get(echo.HeaderAccept) == echo.MIMEApplicationJSON {
+		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
+	}
+	return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(out.Max, out.Total, out.Queue, out.Projects, out.Models, out.ProjectsAvailable, out.ModelsAvailable))
 }
 
 // API endpoints for capacity information

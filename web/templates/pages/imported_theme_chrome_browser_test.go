@@ -174,7 +174,7 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 			}
 		}
 		browser.evaluate(`window.openVibelyThemes.apply('vscode-kimbie-dark');'ok'`)
-		for _, id := range []string{"openvibely-dark", "openvibely-light", "vscode-dark-2026", "vscode-light-2026", "github-light", "catppuccin-mocha"} {
+		for _, id := range []string{"openvibely-dark", "openvibely-light", "openvibely-indigo", "vscode-dark-2026", "vscode-light-2026", "github-light", "catppuccin-mocha"} {
 			browser.evaluate(`window.selectOpenVibelyTheme('` + id + `');
                 var selected = document.querySelector('[data-theme-card][aria-pressed="true"]');
                 var other = document.querySelector('[data-theme-card][aria-pressed="false"]');
@@ -184,6 +184,17 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 			browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 430, "y": 180}, nil)
 			browser.waitFor(id+" unselected card is hovered", `String(document.querySelector('#theme-hover-probe').matches(':hover'))`, "true")
 			browser.waitFor(id+" selected picker border", `window.matches('[data-theme-card][aria-pressed="true"]', 'borderTopColor', 'var(--ov-link, var(--ov-link-color))')`, "ok")
+			browser.waitFor(id+" selected Chat and Layout cards match Themes", `(()=>{
+                const accent = getComputedStyle(selected).borderTopColor;
+                for (const section of ['chat', 'layout']) {
+                    const cards = document.querySelectorAll('[data-settings-section="'+section+'"] .card[aria-pressed="true"]');
+                    if (!cards.length) return 'no selection in '+section;
+                    for (const card of cards) {
+                        if (getComputedStyle(card).borderTopColor !== accent) return card.dataset.displayPref || 'board columns';
+                    }
+                }
+                return 'ok';
+            })()`, "ok")
 			browser.waitFor(id+" subdued hover border", `window.matches('#theme-hover-probe', 'borderTopColor', 'oklch(var(--p) / 0.4)')`, "ok")
 			browser.waitFor(id+" selection differs from hover", `String(window.computed('#theme-hover-probe', 'borderTopColor') !== window.computed('[data-theme-card][aria-pressed="true"]', 'borderTopColor'))`, "true")
 			browser.waitFor(id+" exactly one selected card", `String(document.querySelectorAll('[data-theme-card][aria-pressed="true"]').length)`, "1")
