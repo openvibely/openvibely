@@ -352,7 +352,7 @@ func TestVSCodeThemeAttributionDocumentsFallbackRules(t *testing.T) {
 	}
 }
 
-func TestSidebarSettingsLinkIsInFooter(t *testing.T) {
+func TestSidebarSettingsLinkIsInUserMenu(t *testing.T) {
 	var buf bytes.Buffer
 	if err := Sidebar([]models.Project{}, "project-1").Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render Sidebar: %v", err)
@@ -370,12 +370,15 @@ func TestSidebarSettingsLinkIsInFooter(t *testing.T) {
 		t.Fatal("Settings link must not be rendered in the main navigation list")
 	}
 	footer := html[footerStart:]
-	if !strings.Contains(footer, `data-settings-entry data-nav-base="/settings"`) || !strings.Contains(footer, `<span class="sidebar-text">Settings</span>`) {
-		t.Fatal("Settings link must be rendered in the sidebar footer")
+	_, menu, ok := strings.Cut(footer, `id="sidebar-user-menu"`)
+	if !ok {
+		t.Fatal("missing user menu")
 	}
-	userMenu := strings.Index(footer, `id="sidebar-user-menu"`)
-	userMenuEnd := strings.Index(footer[userMenu:], `</ul>`)
-	if strings.Contains(footer[userMenu:userMenu+userMenuEnd], `data-settings-entry data-nav-base="/settings"`) {
-		t.Fatal("Settings link must not be rendered inside the footer user menu")
+	menu, _, _ = strings.Cut(menu, "</ul>")
+	for _, item := range []string{`id="account-menu-avatar"`, `id="account-menu-membership"`, `Personal account`, `data-settings-entry data-nav-base="/settings"`, `Settings</a>`, `Create organization`, `Manage organization`, `id="sidebar-logout-label"`} {
+		_, menu, ok = strings.Cut(menu, item)
+		if !ok {
+			t.Fatalf("missing or misplaced user menu item %s", item)
+		}
 	}
 }
