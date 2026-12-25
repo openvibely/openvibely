@@ -116,37 +116,12 @@ func (m *Manager) resolve(ctx context.Context, d Dependency) (string, string, er
 		return "", "failed", err
 	}
 
-	entry, _ := installs.LoadOrStore(root, make(chan struct{}, 1))
-	gate := entry.(chan struct{})
-	select {
-	case gate <- struct{}{}:
-		defer func() { <-gate }()
-	case <-ctx.Done():
-		return "", "failed", ctx.Err()
-	}
-	if err := os.MkdirAll(filepath.Dir(root), 0700); err != nil {
-		return "", "failed", err
-	}
-	lock, err := os.OpenFile(root+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	unlock, err := lockCache(ctx, root, true)
 	if err != nil {
 		return "", "failed", err
 	}
-	defer lock.Close()
-	for {
-		ok, err := tryLock(lock)
-		if err != nil {
-			return "", "failed", err
-		}
-		if ok {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return "", "failed", ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	executable := filepath.Join(root, filepath.FromSlash(p.Executable))
+	defer unlock()
+	executable := cachedExecutable(root, p)
 	if err := cachedHealth(ctx, root, executable, d.HealthCheck); err == nil {
 		return executable, "cached", nil
 	}
@@ -171,14 +146,16 @@ func (m *Manager) resolve(ctx context.Context, d Dependency) (string, string, er
 		return "", "failed", err
 	}
 	m.notify(d.Name, "preparing")
-	content := filepath.Join(stage, "content")
-	if err := os.Mkdir(content, 0700); err != nil {
+	// Publish the package and its metadata together without writing into the package.
+	install := filepath.Join(stage, "install")
+	content := filepath.Join(install, payloadDir)
+	if err := os.MkdirAll(content, 0700); err != nil {
 		return "", "failed", err
 	}
 	if err := prepare(ctx, p, archive, content); err != nil {
 		return "", "failed", err
 	}
-	prepared := filepath.Join(content, filepath.FromSlash(p.Executable))
+	prepared := cachedExecutable(install, p)
 	if err := inside(content, prepared); err != nil {
 		return "", "failed", err
 	}
@@ -193,10 +170,10 @@ func (m *Manager) resolve(ctx context.Context, d Dependency) (string, string, er
 	if err != nil {
 		return "", "failed", err
 	}
-	if err := os.WriteFile(filepath.Join(content, ".ready"), []byte(hash), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(install, ".ready"), []byte(hash), 0600); err != nil {
 		return "", "failed", err
 	}
-	if err := os.Rename(content, root); err != nil {
+	if err := os.Rename(install, root); err != nil {
 		// Another process may have installed the identical package while we prepared it.
 		if check := cachedHealth(ctx, root, executable, d.HealthCheck); check != nil {
 			return "", "failed", err
@@ -220,8 +197,68 @@ func fileHash(path string) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
+
+// lockCache serializes work on one cache root: the in-process gate first, then
+// the OS lock file. With create false, no directory is made, and a missing
+// directory means no repair has begun, so there is nothing to wait for.
+func lockCache(ctx context.Context, root string, create bool) (func(), error) {
+	entry, _ := installs.LoadOrStore(root, make(chan struct{}, 1))
+	gate := entry.(chan struct{})
+	select {
+	case gate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	release := func() { <-gate }
+	if create {
+		if err := os.MkdirAll(filepath.Dir(root), 0700); err != nil {
+			release()
+			return nil, err
+		}
+	} else if _, err := os.Stat(filepath.Dir(root)); err != nil {
+		if os.IsNotExist(err) {
+			return release, nil
+		}
+		release()
+		return nil, err
+	}
+	lock, err := os.OpenFile(root+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	for {
+		ok, err := tryLock(lock)
+		if err != nil {
+			lock.Close()
+			release()
+			return nil, err
+		}
+		if ok {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			lock.Close()
+			release()
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return func() {
+		lock.Close()
+		release()
+	}, nil
+}
+
+const payloadDir = "payload"
+
+func cachedExecutable(root string, p Package) string {
+	return filepath.Join(root, payloadDir, filepath.FromSlash(p.Executable))
+}
+
 func cachedHealth(ctx context.Context, root, executable string, args []string) error {
-	if err := inside(root, executable); err != nil {
+	if err := inside(filepath.Join(root, payloadDir), executable); err != nil {
 		return err
 	}
 	want, err := os.ReadFile(filepath.Join(root, ".ready"))
@@ -259,6 +296,9 @@ func inside(root, name string) error {
 	}
 	return nil
 }
+
+var errHealthCheckFailed = errors.New("dependency health check failed")
+
 func health(ctx context.Context, path string, args []string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -274,7 +314,7 @@ func health(ctx context.Context, path string, args []string) error {
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("dependency health check failed: %w", err)
+		return fmt.Errorf("%w: %w", errHealthCheckFailed, err)
 	}
 	return nil
 }
@@ -353,5 +393,7 @@ func (m *Manager) cacheRoot(d Dependency, p Package, platform string) (string, e
 		Check   []string
 	}{p, d.HealthCheck})
 	digest := sha256.Sum256(manifest)
-	return filepath.Abs(filepath.Join(m.CacheDir, d.Name, d.Version, platform, hex.EncodeToString(digest[:])))
+	// Legacy entries may have overwritten a bundled .ready file even when
+	// the executable still passes its health check.
+	return filepath.Abs(filepath.Join(m.CacheDir, d.Name, d.Version, platform, "v2-"+hex.EncodeToString(digest[:])))
 }

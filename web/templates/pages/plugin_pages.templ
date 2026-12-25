@@ -10,6 +10,7 @@ import (
 
 // PluginPageView is everything the host shell needs to render one plugin page instance.
 type PluginPageView struct {
+	OpenChat bool
 	InstanceID      string
 	Title           string
 	OwningProjectID string
@@ -40,6 +41,9 @@ templ PluginPageContent(v PluginPageView) {
 		hx-history="false"
 		class="flex flex-col h-full min-h-0"
 		data-page-chat-root
+        if v.OpenChat {
+            data-open-page-chat
+        }
 		data-plugin-handle={ v.Handle }
 		data-project-id={ v.OwningProjectID }
 		data-bridge-url={ pluginAPI(v, "/bridge") }

@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	noModelsConfiguredMessage  = "No models configured. Add at least one model to continue."
-	noModelsConfiguredLinkURL  = "/models"
-	noModelsConfiguredLinkText = "Open Models"
+	noModelsConfiguredMessage  = "No supported models available. Check your provider settings."
+	noModelsConfiguredLinkURL  = "/providers"
+	noModelsConfiguredLinkText = "Open Providers"
 )
 
 func (h *Handler) hasConfiguredModels(c echo.Context) (bool, error) {

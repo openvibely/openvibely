@@ -607,13 +607,16 @@ func (s *XService) processMention(ctx context.Context, tweet XTweet, user XUser)
 		if sender == nil || sender.Disabled {
 			return false, persistence.ErrProjectDenied
 		}
-		ctx = models.WithPrincipal(ctx, sender.Principal)
+		ctx = models.WithUserAction(models.WithPrincipal(ctx, sender.Principal))
 		if err := (&authz.Authorizer{Store: s.workerSvc.runAccess}).Require(ctx, projectID, authz.Edit); err != nil {
 			return false, err
 		}
 		if !s.workerSvc.runAuthOff || mappedID != models.BootstrapUserID {
 			ctx = models.WithXIngressIdentity(ctx, models.XIngressIdentity{InstallerUserID: installer.UserID, ExternalUserID: tweet.AuthorID, ProjectID: projectID, UserID: mappedID})
 		}
+	}
+	if !s.messageRouter().LegacyAllowed(ctx, projectID, "x") {
+		return false, persistence.ErrProjectDenied
 	}
 	claim, err := s.receiptRepo.Claim(ctx, tweet.ID, projectID, s.now(), xReceiptLease)
 	if err != nil {
@@ -692,13 +695,15 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 			}
 			return nil
 		})
-		if err != nil {
-			handoffErr = err
-		}
+		// A busy first turn can retry the handoff as a queued input.
+		handoffErr = err
 		return alreadyHandedOff, err
 	}
+	ctx = models.WithChannelSenderName(ctx, models.TaskOriginX, user.Username)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
-		Platform: "x", ProjectID: projectID, Message: text, Source: models.TaskOriginX, Surface: chatcontrol.SurfaceX, Start: s.now(),
+		Router:        s.channelMessageRouter,
+		PromoteQueued: s.queuedTurnPromoter,
+		Platform:      "x", ProjectID: projectID, Message: text, Source: models.TaskOriginX, Surface: chatcontrol.SurfaceX, Start: s.now(),
 		TaskRepo: s.taskRepo, ExecRepo: s.execRepo, ThreadInputRepo: s.threadInputRepo, LLMConfigRepo: s.llmConfigRepo,
 		ScheduleRepo: s.scheduleRepo, AgentRepo: s.agentRepo,
 		ProjectRepo: s.projectRepo, TaskSvc: s.taskSvc, ChatBroadcaster: s.chatBroadcaster,
@@ -709,6 +714,7 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 			if s.threadInputRepo == nil {
 				return false, fmt.Errorf("thread input repository is not configured")
 			}
+			taskID = ""
 			return completeWithHandoff(ctx, nil, func(tx persistence.Tx) error {
 				return s.threadInputRepo.CreateQueuedInTx(ctx, tx, input)
 			})
@@ -855,8 +861,9 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 			return s.runtimeTools(taskID, projectID, accountID, userID, conversationID, replyToTweetID, username)
 		},
 		QueuedTaskThreadPromoter: s.queuedTaskThreadPromoter,
+		OnTaskInputQueued:        s.taskSvc.notifyTaskInputQueued,
 		CompleteExecution:        channelCompletionFunc("x", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
-		ChannelMessageRouter:     s.channelMessageRouter,
+		ChannelMessageRouter:     s.channelMessageRouter.ForWork(callerTaskID).withXAccount(accountID),
 		ReplyContext:             ChannelReplyContext{Source: models.TaskOriginX, XAccountID: accountID, XConversationID: conversationID, XReplyToTweetID: replyToTweetID, XUserID: userID, XUsername: username},
 		NewQueuedInput: func(_ *models.Task, _, _ string) *models.ThreadInput {
 			return &models.ThreadInput{XAccountID: accountID, XConversationID: conversationID, XReplyToTweetID: replyToTweetID, XUserID: userID, XUsername: username}
@@ -905,18 +912,21 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 }
 
 func (s *XService) SendOutboundMessage(ctx context.Context, targetID, threadID, text string) SendMessageResult {
+	if !s.messageRouter().permitsSingletonSend(ctx, "x") {
+		return beforeSendError("channel authorization required")
+	}
 	if threadID != "" {
-		return sendMessageError("X outbound targets do not support thread IDs")
+		return beforeSendError("X outbound targets do not support thread IDs")
 	}
 	if targetID != "me" {
-		return sendMessageError("X outbound targets only support the authenticated account target x:me")
+		return beforeSendError("X outbound targets only support the authenticated account target x:me")
 	}
-	if xWeightedPostLength(text) > xMaxWeightedPostLength {
-		return sendMessageError("X posts are limited to 280 weighted characters")
+	if problem := outboundContentError("x", text); problem != "" {
+		return beforeSendError(problem)
 	}
 	id, err := s.api.Post(ctx, text, "")
 	if err != nil {
-		return sendMessageError(err.Error())
+		return SendMessageResult{Error: strings.TrimSpace(err.Error())}
 	}
 	return SendMessageResult{OK: true, Platform: "x", Target: "x:" + targetID, MessageID: id}
 }
@@ -952,6 +962,9 @@ func (s *XService) SendReply(ctx context.Context, replyTo, output, errMsg string
 	}
 }
 func (s *XService) SendChatResponse(ctx context.Context, task models.Task, output, errMsg string) {
+	if !s.messageRouter().LegacyAllowed(ctx, task.ProjectID, "x") {
+		return
+	}
 	if s.taskContextRepo == nil {
 		return
 	}
@@ -1449,6 +1462,9 @@ func xTextEntityRanges(text string) []xTextRange {
 // X conversation that created it. Chat tasks use SendChatResponse through the
 // interactive streaming path and must not be notified a second time here.
 func (s *XService) SendTaskCompletionNotification(ctx context.Context, task models.Task, output, errMsg string) {
+	if !s.messageRouter().LegacyAllowed(ctx, task.ProjectID, "x") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginX && task.ID != "" && s.taskRepo != nil {
 		loaded, err := s.taskRepo.GetByID(ctx, task.ID)
 		if err == nil && loaded != nil {
@@ -1536,4 +1552,11 @@ func truncateXPost(v string) string {
 		}
 	}
 	return text[:originalEnd] + "…"
+}
+
+func (s *XService) messageRouter() *ChannelMessageRouter {
+	if s.workerSvc == nil || s.workerSvc.llmSvc == nil {
+		return nil
+	}
+	return s.workerSvc.llmSvc.channelMessageRouter
 }

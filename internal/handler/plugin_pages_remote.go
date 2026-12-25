@@ -20,6 +20,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageplugins"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -65,17 +66,41 @@ var actPluginNav = defineAction("page.nav", func(_ *Handler, _ context.Context, 
 
 func (h *Handler) pluginNavigation(ctx context.Context, projectID string) ([]pages.PluginNavEntry, error) {
 	ids := []string{projectID}
-	if models.IsAggregateProject(projectID) {
-		var err error
-		ids, err = h.cardActionProjects(ctx, projectID)
+	switch {
+	case projectID == models.AllProjectsID:
+		// Sidebar refreshes use the picker's connected servers. Bulk actions
+		// still require every enabled server to be available.
+		local, err := h.projectSvc.ListSelectorOptions(remote.WithServer(ctx, ""))
 		if err != nil {
 			return nil, err
 		}
+		ids = make([]string, 0, len(local))
+		for _, p := range local {
+			ids = append(ids, p.ID)
+		}
+		for _, server := range h.remoteServerGroups(ctx) {
+			for _, p := range server.Projects {
+				ids = append(ids, p.ID)
+			}
+		}
+	case models.IsSharedProjectID(projectID):
+		ids, _ = models.ScopeProjects(ctx)
 	}
 	var entries []pages.PluginNavEntry
 	for _, id := range ids {
+		server, isRemote := remoteid.ServerOf(id)
+		if isRemote && (!h.remoteSignedIn(ctx, server) || h.remoteDown(ctx, server)) {
+			continue
+		}
 		rows, err := actPluginNav(h, ctx, PluginRefArgs{ProjectID: id})
 		if err != nil {
+			// A server can disconnect after the project list was collected.
+			var reconnect reconnectError
+			var httpErr *echo.HTTPError
+			unavailable := errors.As(err, &httpErr) && (httpErr.Code == http.StatusBadGateway || httpErr.Code == http.StatusServiceUnavailable || httpErr.Code == http.StatusUnauthorized)
+			if isRemote && (errors.As(err, &reconnect) || unavailable || h.remoteDown(ctx, server)) {
+				continue
+			}
 			return nil, err
 		}
 		entries = append(entries, rows...)
@@ -159,6 +184,7 @@ func (h *Handler) remotePluginPage(c echo.Context) error {
 		return err
 	}
 	v := out.View
+	v.OpenChat = c.QueryParam("chat") == "open"
 	server, _ := remoteid.ServerOf(v.InstanceID)
 	v.OwningProjectID = remoteid.ID(server, v.OwningProjectID)
 	// Attachment maps have explicit execution-ID keys.
@@ -406,6 +432,7 @@ type pluginChatResult struct {
 	Exec                  *models.Execution
 	Attachments           []models.ChatAttachment
 	Queued                *models.ThreadInput
+	QueuePublished        bool
 	ProjectID, InstanceID string
 }
 
@@ -425,6 +452,7 @@ var actPluginChat = defineAction("page.chat", func(h *Handler, ctx context.Conte
 	var queued *pageChatQueued
 	if errors.As(err, &queued) {
 		out.Queued = &queued.Input
+		out.QueuePublished = h.broadcaster != nil
 		err = nil
 	}
 	return out, err
@@ -476,9 +504,15 @@ func (h *Handler) remotePluginChat(c echo.Context) error {
 		return err
 	}
 	if q := out.Queued; q != nil {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, q.Content, pluginQueuedSteerURL(out.InstanceID, out.ProjectID, *q), q.AttachmentSessionID != "", q.TaskID, q.AuthorName))
+		if acknowledgeLiveQueue(c, q.TaskID, out.QueuePublished) {
+			return c.NoContent(http.StatusNoContent)
+		}
+		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, q.Content, pluginQueuedSteerURL(out.InstanceID, out.ProjectID, *q), q.AttachmentSessionID != "", q.TaskID, q.RunExecutionID, q.AuthorName))
 	}
-	return render(c, http.StatusOK, templ.Join(components.TaskThreadFollowupResponse(strings.TrimSpace(c.FormValue("message")), out.Exec.ID, out.Attachments, out.ProjectID, *out.Exec), components.ChatComposerActionButtonOOB(components.PageChatFormID+"-primary-action", pluginAPI(out.InstanceID, out.ProjectID, "/chat/stop"), true, out.Exec.ID)))
+	if c.Get("liveUI") == true {
+		return acknowledgeStartedMessage(c)
+	}
+	return render(c, http.StatusOK, templ.Join(components.TaskThreadFollowupResponse(out.Exec.PromptSent, out.Exec.ID, out.Attachments, out.ProjectID, *out.Exec), components.ChatComposerActionButtonOOB(components.PageChatFormID+"-primary-action", pluginAPI(out.InstanceID, out.ProjectID, "/chat/stop"), true, out.Exec.ID)))
 }
 func (h *Handler) remotePluginThreadContext(c echo.Context) error {
 	out, err := actPluginThread(h, c.Request().Context(), pluginRequestRef(c))

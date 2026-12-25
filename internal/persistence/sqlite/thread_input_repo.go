@@ -8,11 +8,13 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type ThreadInputRepo struct {
+	broadcaster            *events.Broadcaster
 	db                     *sql.DB
 	slackTaskContextRepo   *SlackTaskContextRepo
 	emailTaskContextRepo   *EmailTaskContextRepo
@@ -45,7 +47,9 @@ func defaultThreadTaskJSON(raw string) string {
 	return raw
 }
 
-const threadInputSelectColumns = `id, scope, project_id, COALESCE(task_id, ''), COALESCE(run_execution_id, ''), COALESCE(agent_config_id, ''), input_mode, input_status, COALESCE(turn_id, ''), COALESCE(expected_turn_id, ''), content, COALESCE(attachment_session_id, ''), queue_position, COALESCE(chat_mode, ''), reasoning_effort, service_tier, COALESCE(source, ''), COALESCE(origin_agent, ''), COALESCE(retry_source_execution_id, ''), COALESCE(telegram_chat_id, 0), COALESCE(slack_team_id, ''), COALESCE(slack_channel_id, ''), COALESCE(slack_thread_ts, ''), COALESCE(slack_user_id, ''), COALESCE(email_from, ''), COALESCE(email_message_id, ''), COALESCE(email_references, ''), COALESCE(email_subject, ''), COALESCE(email_session_key, ''), COALESCE(discord_channel_id, ''), COALESCE(discord_thread_id, ''), COALESCE(discord_message_id, ''), COALESCE(discord_user_id, ''), COALESCE(x_account_id, ''), COALESCE(x_conversation_id, ''), COALESCE(x_reply_to_tweet_id, ''), COALESCE(x_user_id, ''), COALESCE(x_username, ''), created_at, updated_at, applied_at, author_user_id, author_name, goal_id, telegram_user_id`
+const threadInputSelectColumns = threadInputIdentityColumns + `COALESCE(run_execution_id, '')` + threadInputDetailColumns
+const threadInputIdentityColumns = `id, scope, project_id, COALESCE(task_id, ''), `
+const threadInputDetailColumns = `, COALESCE(agent_config_id, ''), input_mode, input_status, COALESCE(turn_id, ''), COALESCE(expected_turn_id, ''), content, COALESCE(attachment_session_id, ''), queue_position, COALESCE(chat_mode, ''), reasoning_effort, service_tier, schedule_timezone, COALESCE(source, ''), COALESCE(origin_agent, ''), COALESCE(retry_source_execution_id, ''), COALESCE(telegram_chat_id, 0), COALESCE(slack_team_id, ''), COALESCE(slack_channel_id, ''), COALESCE(slack_thread_ts, ''), COALESCE(slack_user_id, ''), COALESCE(email_from, ''), COALESCE(email_message_id, ''), COALESCE(email_references, ''), COALESCE(email_subject, ''), COALESCE(email_session_key, ''), COALESCE(discord_channel_id, ''), COALESCE(discord_thread_id, ''), COALESCE(discord_message_id, ''), COALESCE(discord_user_id, ''), channel_connection_id, COALESCE(x_account_id, ''), COALESCE(x_conversation_id, ''), COALESCE(x_reply_to_tweet_id, ''), COALESCE(x_user_id, ''), COALESCE(x_username, ''), created_at, updated_at, applied_at, author_user_id, author_name, goal_id, telegram_user_id`
 
 func scanThreadInput(scanner interface {
 	Scan(dest ...interface{}) error
@@ -66,7 +70,7 @@ func scanThreadInput(scanner interface {
 		&input.AttachmentSessionID,
 		&input.QueuePosition,
 		&input.ChatMode,
-		&input.ReasoningEffort, &input.ServiceTier,
+		&input.ReasoningEffort, &input.ServiceTier, &input.ScheduleTimezone,
 		&input.Source,
 		&input.OriginAgent,
 		&input.RetrySourceExecutionID,
@@ -84,7 +88,7 @@ func scanThreadInput(scanner interface {
 		&input.DiscordThreadID,
 		&input.DiscordMessageID,
 		&input.DiscordUserID,
-		&input.XAccountID,
+		&input.ConnectionID, &input.XAccountID,
 		&input.XConversationID,
 		&input.XReplyToTweetID,
 		&input.XUserID,
@@ -173,11 +177,51 @@ func (r *ThreadInputRepo) CreateQueuedInTx(ctx context.Context, tx persistence.T
 }
 
 func (r *ThreadInputRepo) createQueuedWithExecutor(ctx context.Context, exec sqlExecutor, input *models.ThreadInput) error {
+	if input.ApprovedAlertID != "" {
+		// Approving one finding starts another execution. The other findings
+		// still belong to the source task and can queue behind that execution.
+		result, err := exec.ExecContext(ctx, `UPDATE alerts
+			SET decision_state='approved', decided_at=CURRENT_TIMESTAMP, processing_state='completed', updated_at=CURRENT_TIMESTAMP
+			WHERE id=? AND project_id=? AND source_task_id=? AND (? || body)=? AND idempotency_key LIKE 'task-followup:%'
+			AND decision_state='pending' AND publication_json IS NULL AND processing_state='unclaimed'
+			AND `+alertAudience(ctx)+` AND EXISTS (
+				SELECT 1 FROM tasks t JOIN executions e ON e.task_id=t.id
+				WHERE t.id=alerts.source_task_id AND t.project_id=alerts.project_id AND e.id=alerts.execution_id
+				AND t.category NOT IN ('chat','scheduled') AND t.status IN ('queued','running','completed','failed')
+				AND COALESCE(t.merge_status,'') <> 'merged'
+			)`, input.ApprovedAlertID, input.ProjectID, input.TaskID, models.FollowupVerification, input.Content)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return errors.New("follow-up unavailable or already queued")
+		}
+	}
 	if input.InputMode == "" {
 		input.InputMode = models.ThreadInputModeQueued
 	}
 	if input.InputStatus == "" {
 		input.InputStatus = models.ThreadInputPending
+	}
+	if input.BindActiveTurn {
+		// Admission may have observed a different turn before this write transaction.
+		activeID, err := currentActiveExecutionIDForInput(ctx, exec, input)
+		if err != nil {
+			return err
+		}
+		if activeID != "" {
+			input.RunExecutionID = activeID
+		} else if input.Scope == models.ThreadInputScopeTask && input.RunExecutionID != "" {
+			// Keep a finished turn for idle send fallback, unless a new worker
+			// is waiting. MarkRunning binds unguarded messages at admission.
+			var waiting bool
+			if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions WHERE task_id = ? AND status = 'queued')`, input.TaskID).Scan(&waiting); err != nil {
+				return fmt.Errorf("checking queued execution: %w", err)
+			}
+			if waiting {
+				input.RunExecutionID = ""
+			}
+		}
 	}
 	return r.createWithExecutor(ctx, exec, input)
 }
@@ -189,7 +233,16 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 	if input.ExpectedTurnID != activeExecutionID {
 		return persistence.ErrActiveTurnChanged
 	}
+	// Both insert paths replace input with the stored row. Keep its causal
+	// context until the input and bindings can commit together.
+	automation := input.SteeringAutomation
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		bindAutomation := func() error {
+			if automation == nil {
+				return nil
+			}
+			return bindAutomationThreadInputWithExecutor(ctx, tx, input.ID, *automation, "causal")
+		}
 		if actor, identified := models.PrincipalFromContext(ctx); identified {
 			if actor.UserID == "" {
 				return persistence.ErrProjectDenied
@@ -206,6 +259,30 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			return persistence.ErrProjectDenied
 		}
 		input.RunExecutionID = activeExecutionID
+		// Keep the active execution binding for queue promotion, but never
+		// deliver a late message to a turn already finalizing its Git changes.
+		if input.Scope == models.ThreadInputScopeTask {
+			var closed bool
+			err := tx.QueryRowContext(ctx, `SELECT steering_closed FROM executions WHERE id=? AND task_id=? AND status='running'`, activeExecutionID, input.TaskID).Scan(&closed)
+			if errors.Is(err, sql.ErrNoRows) {
+				return persistence.ErrNoActiveTurn
+			}
+			if err != nil {
+				return err
+			}
+			if closed {
+				input.InputMode, input.InputStatus = models.ThreadInputModeQueued, models.ThreadInputPending
+				input.TurnID, input.ExpectedTurnID = "", ""
+				if err := r.createQueuedWithExecutor(ctx, tx, input); err != nil {
+					return err
+				}
+				return bindAutomation()
+			}
+		}
+		origin, err := followupChannelOrigin(ctx, tx, input, input.ProjectID, input.TaskID)
+		if err != nil {
+			return err
+		}
 		input.TurnID = activeExecutionID
 		input.InputMode = models.ThreadInputModeSteering
 		input.InputStatus = models.ThreadInputPending
@@ -221,13 +298,13 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 		row := tx.QueryRowContext(ctx, `
 				INSERT INTO thread_inputs (
 					id, scope, project_id, task_id, run_execution_id, agent_config_id, input_mode, input_status,
-					turn_id, expected_turn_id, content, attachment_session_id, queue_position, chat_mode, reasoning_effort, service_tier,
+					turn_id, expected_turn_id, content, attachment_session_id, queue_position, chat_mode, reasoning_effort, service_tier, schedule_timezone,
 					source, origin_agent, retry_source_execution_id, telegram_chat_id, slack_team_id, slack_channel_id, slack_thread_ts, slack_user_id,
 					email_from, email_message_id, email_references, email_subject, email_session_key,
 					discord_channel_id, discord_thread_id, discord_message_id, discord_user_id,
-					x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id
+					channel_connection_id, x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id
 				)
-				SELECT lower(hex(randomblob(16))), ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+				SELECT lower(hex(randomblob(16))), ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 				WHERE EXISTS (					SELECT 1 FROM executions e JOIN tasks t ON t.id = e.task_id
 					WHERE e.id = ? AND e.status = 'running'
 					  AND (
@@ -249,7 +326,7 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			input.AttachmentSessionID,
 			input.QueuePosition,
 			input.ChatMode,
-			input.ReasoningEffort, input.ServiceTier,
+			input.ReasoningEffort, input.ServiceTier, input.ScheduleTimezone,
 			input.Source,
 			input.OriginAgent,
 			input.RetrySourceExecutionID,
@@ -267,7 +344,7 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			input.DiscordThreadID,
 			input.DiscordMessageID,
 			input.DiscordUserID,
-			input.XAccountID,
+			input.ConnectionID, input.XAccountID,
 			input.XConversationID,
 			input.XReplyToTweetID,
 			input.XUserID,
@@ -288,8 +365,13 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			return fmt.Errorf("creating steering input: %w", err)
 		}
 		*input = created
-		if err := saveInputAuthor(ctx, tx, input); err != nil {
+		if err := r.saveInputAuthor(ctx, tx, input); err != nil {
 			return err
+		}
+		if origin.ConnectionID != "" {
+			if err := rememberChannel(ctx, tx, "input", input.ID, origin); err != nil {
+				return err
+			}
 		}
 		if err := snapshotTelegramInput(ctx, tx, input); err != nil {
 			return err
@@ -297,9 +379,12 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 		if err := snapshotDiscordInput(ctx, tx, input); err != nil {
 			return err
 		}
-		return snapshotSlackInput(ctx, tx, input)
+		if err := snapshotSlackInput(ctx, tx, input); err != nil {
+			return err
+		}
+		return bindAutomation()
 	})
-	if err == nil {
+	if err == nil && input.InputMode == models.ThreadInputModeSteering {
 		r.notifySteeringWakeups(activeExecutionID)
 	}
 	return err
@@ -377,6 +462,10 @@ func (r *ThreadInputRepo) notifySteeringWakeups(activeExecutionID string) {
 }
 
 func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecutor, input *models.ThreadInput) error {
+	origin, err := followupChannelOrigin(ctx, exec, input, input.ProjectID, input.TaskID)
+	if err != nil {
+		return err
+	}
 	if input.ProjectID == models.AllProjectsID && input.RunExecutionID != "" {
 		var allowed bool
 		if err := exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM executions e WHERE e.id=? AND "+workspaceExecutionPredicate(ctx)+")", input.RunExecutionID).Scan(&allowed); err != nil {
@@ -387,6 +476,11 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 		}
 	}
 
+	if input.Scope == models.ThreadInputScopeTask {
+		if err := checkReviewerMerger(ctx, exec, input.TaskID); err != nil {
+			return err
+		}
+	}
 	if input.QueuePosition == 0 {
 		var next sql.NullInt64
 		if err := exec.QueryRowContext(ctx, `SELECT COALESCE(MAX(queue_position), 0) + 1 FROM thread_inputs WHERE scope = ? AND project_id = ? AND COALESCE(task_id, '') = ?`, input.Scope, input.ProjectID, input.TaskID).Scan(&next); err != nil {
@@ -399,12 +493,12 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 	row := exec.QueryRowContext(ctx, `
 		INSERT INTO thread_inputs (
 			id, scope, project_id, task_id, run_execution_id, agent_config_id, input_mode, input_status,
-			turn_id, expected_turn_id, content, attachment_session_id, queue_position, chat_mode, reasoning_effort, service_tier,
+			turn_id, expected_turn_id, content, attachment_session_id, queue_position, chat_mode, reasoning_effort, service_tier, schedule_timezone,
 			source, origin_agent, retry_source_execution_id, telegram_chat_id, slack_team_id, slack_channel_id, slack_thread_ts, slack_user_id,
 			email_from, email_message_id, email_references, email_subject, email_session_key,
 			discord_channel_id, discord_thread_id, discord_message_id, discord_user_id,
-			x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id
-		) VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(16)))), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			channel_connection_id, x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id
+		) VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(16)))), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING `+threadInputSelectColumns, input.ID, input.Scope,
 		input.ProjectID,
 		input.TaskID,
@@ -418,7 +512,7 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 		input.AttachmentSessionID,
 		input.QueuePosition,
 		input.ChatMode,
-		input.ReasoningEffort, input.ServiceTier,
+		input.ReasoningEffort, input.ServiceTier, input.ScheduleTimezone,
 		input.Source,
 		input.OriginAgent,
 		input.RetrySourceExecutionID,
@@ -436,7 +530,7 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 		input.DiscordThreadID,
 		input.DiscordMessageID,
 		input.DiscordUserID,
-		input.XAccountID,
+		input.ConnectionID, input.XAccountID,
 		input.XConversationID,
 		input.XReplyToTweetID,
 		input.XUserID,
@@ -448,8 +542,13 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 		return fmt.Errorf("creating thread input: %w", err)
 	}
 	*input = created
-	if err := saveInputAuthor(ctx, exec, input); err != nil {
+	if err := r.saveInputAuthor(ctx, exec, input); err != nil {
 		return err
+	}
+	if origin.ConnectionID != "" {
+		if err := rememberChannel(ctx, exec, "input", input.ID, origin); err != nil {
+			return err
+		}
 	}
 	if err := snapshotTelegramInput(ctx, exec, input); err != nil {
 		return err
@@ -471,18 +570,20 @@ func (r *ThreadInputRepo) GetByID(ctx context.Context, id string) (*models.Threa
 	return &input, nil
 }
 
-func (r *ThreadInputRepo) BindPreExecutionQueuedTaskInputs(ctx context.Context, taskID, executionID string) error {
-	if taskID == "" || executionID == "" {
-		return nil
-	}
-	_, err := execBoundSQLite(ctx, r.db, `
+const bindPreExecutionQueuedTaskInputsSQL = `
 		UPDATE thread_inputs
 		SET run_execution_id = ?, updated_at = datetime('now')
 		WHERE scope = 'task_thread'
 		  AND task_id = ?
 		  AND input_mode = 'queued'
 		  AND input_status = 'pending'
-		  AND COALESCE(run_execution_id, '') = ''`, executionID, taskID)
+		  AND COALESCE(run_execution_id, '') = ''`
+
+func (r *ThreadInputRepo) BindPreExecutionQueuedTaskInputs(ctx context.Context, taskID, executionID string) error {
+	if taskID == "" || executionID == "" {
+		return nil
+	}
+	_, err := execBoundSQLite(ctx, r.db, bindPreExecutionQueuedTaskInputsSQL, executionID, taskID)
 	if err != nil {
 		return fmt.Errorf("binding pre-execution queued task inputs: %w", err)
 	}
@@ -494,7 +595,12 @@ func (r *ThreadInputRepo) ListPendingForTask(ctx context.Context, taskID string)
 	// These rows have been sent to the provider but not yet committed; the SSE applied event already
 	// removed them from the composer UI at prepare time. Ambiguous deliveries become visible after
 	// their execution stops so the user can resolve them without risking an automatic replay.
-	inputs, err := r.list(ctx, `WHERE task_id = ? AND input_status = 'pending' AND NOT (
+	// Promotion retargets the stored guard immediately. Only expose it to the
+	// composer once the worker wait ends. Finished turns still allow send fallback.
+	const columns = threadInputIdentityColumns + `CASE WHEN input_mode = 'queued' AND EXISTS (
+		SELECT 1 FROM executions e WHERE e.id = thread_inputs.run_execution_id AND e.status = 'queued'
+	) THEN '' ELSE COALESCE(run_execution_id, '') END` + threadInputDetailColumns
+	inputs, err := listThreadInputs(ctx, r.db, columns, `WHERE task_id = ? AND input_status = 'pending' AND NOT (
 		input_mode = 'steering' AND COALESCE(expected_turn_id, '') = ''
 		AND NOT (
 			EXISTS (SELECT 1 FROM thread_input_provider_steering ps WHERE ps.thread_input_id = thread_inputs.id AND ps.delivery_state = 'accepted_ambiguous')
@@ -754,21 +860,26 @@ func (r *ThreadInputRepo) findOldestQueued(ctx context.Context, scope models.Thr
 }
 
 func retargetRemainingQueuedInputGuards(ctx context.Context, exec sqlExecutor, promoted models.ThreadInput, newExecutionID string) error {
-	if promoted.RunExecutionID == "" || newExecutionID == "" {
+	if newExecutionID == "" {
 		return nil
 	}
 	query := `
 		UPDATE thread_inputs
 		SET run_execution_id = ?, updated_at = datetime('now')
-		WHERE scope = ? AND input_mode = 'queued' AND input_status = 'pending' AND run_execution_id = ?`
-	args := []interface{}{newExecutionID, promoted.Scope, promoted.RunExecutionID}
+		WHERE scope = ? AND input_mode = 'queued' AND input_status = 'pending'`
+	args := []interface{}{newExecutionID, promoted.Scope}
 	switch promoted.Scope {
 	case models.ThreadInputScopeChat:
-		query += ` AND project_id = ? AND COALESCE(task_id, '') = '' AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
+		// Steering follows the project turn. Keep each message's reply metadata intact.
+		query += ` AND project_id = ? AND COALESCE(task_id, '') = ''
+			AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
 		args = append(args, promoted.ProjectID)
 	case models.ThreadInputScopeTask:
-		query += ` AND task_id = ?`
-		args = append(args, promoted.TaskID)
+		if promoted.RunExecutionID == "" {
+			return nil
+		}
+		query += ` AND task_id = ? AND run_execution_id = ?`
+		args = append(args, promoted.TaskID, promoted.RunExecutionID)
 	default:
 		return nil
 	}
@@ -783,7 +894,11 @@ func (r *ThreadInputRepo) list(ctx context.Context, where string, args ...interf
 }
 
 func (r *ThreadInputRepo) listWithExecutor(ctx context.Context, exec queryExecutor, where string, args ...interface{}) ([]models.ThreadInput, error) {
-	rows, err := exec.QueryContext(ctx, `SELECT `+threadInputSelectColumns+` FROM thread_inputs `+where, args...)
+	return listThreadInputs(ctx, exec, threadInputSelectColumns, where, args...)
+}
+
+func listThreadInputs(ctx context.Context, exec queryExecutor, columns, where string, args ...interface{}) ([]models.ThreadInput, error) {
+	rows, err := exec.QueryContext(ctx, `SELECT `+columns+` FROM thread_inputs `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing thread inputs: %w", err)
 	}
@@ -847,7 +962,7 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 				UPDATE thread_inputs
 				SET input_mode = 'steering', run_execution_id = ?, turn_id = ?, expected_turn_id = ?, updated_at = datetime('now')
 				WHERE id = ? AND input_mode = 'queued' AND input_status = 'pending' AND edit_hold = 0 AND run_execution_id = ?
-				  AND EXISTS (SELECT 1 FROM executions WHERE id = ? AND status = 'running')`, runExecutionID, expectedTurnID, expectedTurnID, id, expectedTurnID, runExecutionID)
+				  AND EXISTS (SELECT 1 FROM executions WHERE id = ? AND status = 'running' AND steering_closed = 0)`, runExecutionID, expectedTurnID, expectedTurnID, id, expectedTurnID, runExecutionID)
 		if err != nil {
 			return fmt.Errorf("converting queued input to steering: %w", err)
 		}
@@ -858,12 +973,17 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 				return fmt.Errorf("checking queued input guard: %w", checkErr)
 			}
 			if pendingQueued > 0 {
-				var stillRunning int
-				if runErr := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM executions WHERE id = ? AND status = 'running'`, runExecutionID).Scan(&stillRunning); runErr != nil {
+				var closed bool
+				runErr := tx.QueryRowContext(ctx, `SELECT steering_closed FROM executions WHERE id = ? AND status = 'running'`, runExecutionID).Scan(&closed)
+				if errors.Is(runErr, sql.ErrNoRows) {
+					return persistence.ErrNoActiveTurn
+				}
+				if runErr != nil {
 					return fmt.Errorf("checking active turn guard: %w", runErr)
 				}
-				if stillRunning == 0 {
-					return persistence.ErrNoActiveTurn
+				if closed && queued.RunExecutionID == activeID {
+					converted = &queued
+					return nil
 				}
 				return persistence.ErrActiveTurnChanged
 			}
@@ -884,7 +1004,9 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 	if err != nil {
 		return nil, err
 	}
-	r.notifySteeringWakeups(runExecutionID)
+	if converted.InputMode == models.ThreadInputModeSteering {
+		r.notifySteeringWakeups(runExecutionID)
+	}
 	return converted, nil
 }
 
@@ -1092,12 +1214,17 @@ func (r *ThreadInputRepo) RequeuePendingSteering(ctx context.Context, ids []stri
 	return requeued, nil
 }
 
-func (r *ThreadInputRepo) RequeuePendingSteeringForExecution(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error) {
+// CloseWorkerSteering queues undelivered input atomically with closing the
+// model turn. The execution stays running until Git finalization finishes.
+func (r *ThreadInputRepo) CloseWorkerSteering(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error) {
 	if runExecutionID == "" {
 		return nil, nil
 	}
 	var requeued []models.ThreadInput
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE executions SET steering_closed=1 WHERE id=? AND status='running'`, runExecutionID); err != nil {
+			return err
+		}
 		inputs, err := r.listWithExecutor(ctx, tx, `WHERE input_mode = 'steering' AND input_status = 'pending' AND run_execution_id = ?
 			AND NOT EXISTS (
 				SELECT 1 FROM thread_input_provider_steering provider_steering
@@ -1145,6 +1272,48 @@ func (r *ThreadInputRepo) ClaimQueuedForTaskExecutionWithModel(ctx context.Conte
 	return r.claimQueuedForTaskExecution(ctx, inputID, exec, expectedAgentID, true, agent, false)
 }
 
+// Check inside the claim transaction. Even a newer turn that has already
+// finished makes the original click stale.
+func checkQueueClaimGuard(ctx context.Context, tx sqlExecutor, input models.ThreadInput) error {
+	guard, guarded := persistence.QueueClaimGuardFor(ctx, input.ID)
+	if !guarded {
+		return nil
+	}
+	if input.InputStatus != models.ThreadInputPending || input.InputMode != models.ThreadInputModeQueued {
+		return persistence.ErrInputNotPending
+	}
+	expected := guard.ExpectedTurnID
+	if expected != "" && input.RunExecutionID != expected {
+		return persistence.ErrActiveTurnChanged
+	}
+	query := `SELECT e.id, e.status FROM executions e WHERE e.task_id = ? ORDER BY e.started_at DESC, e.rowid DESC LIMIT 1`
+	args := []any{input.TaskID}
+	if input.Scope == models.ThreadInputScopeChat {
+		query = scopeWorkspaceExecutions(ctx, `SELECT e.id, e.status FROM executions e WHERE e.task_project_id = ? AND e.task_category = 'chat' ORDER BY e.started_at DESC, e.history_order DESC LIMIT 1`)
+		args = []any{input.ProjectID}
+		active, err := currentActiveExecutionIDForInput(ctx, tx, &input)
+		if err != nil {
+			return err
+		}
+		if active != "" {
+			return persistence.ErrActiveTurnChanged
+		}
+	}
+	if expected == "" {
+		return nil
+	}
+	var latest string
+	var status models.ExecutionStatus
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&latest, &status)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if latest != expected || status == models.ExecRunning || status == models.ExecQueued {
+		return persistence.ErrActiveTurnChanged
+	}
+	return nil
+}
+
 func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, inputID string, exec *models.Execution, expectedAgentID *string, checkModel bool, agent *models.LLMConfig, pageChat bool) error {
 	if exec == nil {
 		return fmt.Errorf("execution is required")
@@ -1172,6 +1341,9 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 		}
 		if err != nil {
 			return fmt.Errorf("loading queued input before claim: %w", err)
+		}
+		if err := checkQueueClaimGuard(ctx, dbexec, promoted); err != nil {
+			return err
 		}
 		exec.PromptSent = promoted.Content
 		if promoted.Scope != models.ThreadInputScopeTask || promoted.TaskID != exec.TaskID || promoted.InputMode != models.ThreadInputModeQueued || promoted.InputStatus != models.ThreadInputPending {
@@ -1239,6 +1411,9 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 				return persistence.ErrInputNotPending
 			}
 			return fmt.Errorf("checking task admission before queued claim: %w", err)
+		}
+		if err := checkSwarmFollowup(ctx, dbexec, exec.TaskID, false); err != nil {
+			return err
 		}
 		res, err := dbexec.ExecContext(ctx, `
 			UPDATE thread_inputs
@@ -1339,6 +1514,12 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 		if changed == 0 {
 			return persistence.ErrInputNotPending
 		}
+		// Page turns start running here, without the worker's MarkRunning step.
+		if pageChat {
+			if _, err := dbexec.ExecContext(ctx, bindPreExecutionQueuedTaskInputsSQL, exec.ID, exec.TaskID); err != nil {
+				return fmt.Errorf("binding queued page inputs: %w", err)
+			}
+		}
 		return retargetRemainingQueuedInputGuards(ctx, dbexec, promoted, exec.ID)
 	})
 	if err == nil && claimedTier != "" {
@@ -1364,6 +1545,9 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 		if err != nil {
 			return fmt.Errorf("loading queued chat input before claim: %w", err)
 		}
+		if err := checkQueueClaimGuard(ctx, tx, promoted); err != nil {
+			return err
+		}
 		exec.PromptSent = promoted.Content
 		task.Prompt = promoted.Content
 		var maxOrder sql.NullInt64
@@ -1374,6 +1558,9 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 		if maxOrder.Valid {
 			displayOrder = int(maxOrder.Int64) + 1
 		}
+		if err := task.NormalizeGitSettings(); err != nil {
+			return err
+		}
 		autoMerge := 0
 		if task.AutoMerge {
 			autoMerge = 1
@@ -1383,8 +1570,8 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 			autoMergeOnGoalAchieved = 1
 		}
 		if err := tx.QueryRowContext(ctx, `
-				INSERT INTO tasks (id, project_id, title, category, priority, status, prompt, agent_id, agent_definition_id, tag, display_order, parent_task_id, chain_config, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id)
-					VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)			RETURNING id, created_at, updated_at`, task.ProjectID, task.Title, task.Category, task.Priority, task.Status, task.Prompt, task.AgentID, task.AgentDefinitionID, task.Tag, displayOrder, task.ParentTaskID, task.ChainConfig, task.SwarmRole, task.SwarmStatus, defaultThreadTaskJSON(task.SwarmConfig), task.SwarmSequence, task.WorktreePath, task.WorktreeBranch, autoMerge, autoMergeOnGoalAchieved, task.MergeTargetBranch, task.MergeStatus, task.BaseBranch, task.BaseCommitSHA, task.LineageDepth, task.CreatedVia, task.TelegramChatID).Scan(&task.ID, &task.CreatedAt, &task.UpdatedAt); err != nil {
+				INSERT INTO tasks (id, project_id, title, category, priority, status, prompt, agent_id, agent_definition_id, tag, display_order, parent_task_id, chain_config, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id)
+					VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)			RETURNING id, created_at, updated_at`, task.ProjectID, task.Title, task.Category, task.Priority, task.Status, task.Prompt, task.AgentID, task.AgentDefinitionID, task.Tag, displayOrder, task.ParentTaskID, task.ChainConfig, task.SwarmRole, task.SwarmStatus, defaultThreadTaskJSON(task.SwarmConfig), task.SwarmSequence, task.WorktreePath, task.WorktreeBranch, autoMerge, autoMergeOnGoalAchieved, task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch, task.MergeStatus, task.BaseBranch, task.BaseCommitSHA, task.LineageDepth, task.CreatedVia, task.TelegramChatID).Scan(&task.ID, &task.CreatedAt, &task.UpdatedAt); err != nil {
 			return fmt.Errorf("creating queued chat task: %w", err)
 		}
 		task.DisplayOrder = displayOrder
@@ -1412,7 +1599,7 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 			}
 		}
 		if promoted.Source == models.TaskOriginX {
-			if err := r.xTaskContextRepo.upsertWithExecutor(ctx, tx, &models.XTaskContext{TaskID: task.ID, ProjectID: promoted.ProjectID, AccountID: promoted.XAccountID, ConversationID: promoted.XConversationID, ReplyToTweetID: promoted.XReplyToTweetID, XUserID: promoted.XUserID, Username: promoted.XUsername}); err != nil {
+			if err := r.xTaskContextRepo.upsertWithExecutor(ctx, tx, &models.XTaskContext{TaskID: task.ID, ProjectID: promoted.ProjectID, ConnectionID: promoted.ConnectionID, AccountID: promoted.XAccountID, ConversationID: promoted.XConversationID, ReplyToTweetID: promoted.XReplyToTweetID, XUserID: promoted.XUserID, Username: promoted.XUsername}); err != nil {
 				return fmt.Errorf("creating queued X context: %w", err)
 			}
 		}
@@ -1430,6 +1617,9 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 			return fmt.Errorf("creating queued chat execution: %w", err)
 		}
 		if err := snapshotPromotedInputIdentity(ctx, tx, promoted, exec.ID); err != nil {
+			return err
+		}
+		if err := copyChannelOrigin(ctx, tx, "execution", exec.ID, "task", task.ID); err != nil {
 			return err
 		}
 
@@ -1453,7 +1643,14 @@ func (r *ThreadInputRepo) EditPending(ctx context.Context, id, content string, t
 	if len(tokens) > 0 {
 		token = tokens[0]
 	}
-	updated, err := scanThreadInput(queryRowBoundSQLite(ctx, r.db, `
+	var updated models.ThreadInput
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var previous string
+		if err := tx.QueryRowContext(ctx, `SELECT content FROM thread_inputs WHERE id=?`, id).Scan(&previous); err != nil {
+			return err
+		}
+		var err error
+		updated, err = scanThreadInput(tx.QueryRowContext(ctx, `
 		UPDATE thread_inputs
 		SET content = ?, edit_hold = 0, edit_hold_until = NULL, edit_hold_token = '', updated_at = datetime('now')
 		WHERE id = ? AND input_status = 'pending' AND ((? = '' AND edit_hold_token = '') OR (edit_hold = 1 AND edit_hold_token = ? AND edit_hold_until > datetime('now')))
@@ -1466,6 +1663,14 @@ func (r *ThreadInputRepo) EditPending(ctx context.Context, id, content string, t
 			    AND EXISTS (SELECT 1 FROM executions WHERE id = thread_inputs.run_execution_id AND status = 'running')
 			  )
 		RETURNING `+threadInputSelectColumns, content, id, token, token))
+		if err != nil {
+			return err
+		}
+		if updated.Source == models.TaskOriginSystemAgent {
+			return nil
+		}
+		return notifyTaskMentions(ctx, r.broadcaster, tx, updated.TaskID, "input:"+updated.ID, content, previous)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, persistence.ErrInputNotPending
 	}
@@ -1697,6 +1902,9 @@ func (r *ThreadInputRepo) ListAppliedSteeringByExecution(ctx context.Context, ex
 
 // Snapshot the queue's immutable identity in the same transaction as its execution.
 func snapshotPromotedInputIdentity(ctx context.Context, tx sqlExecutor, input models.ThreadInput, executionID string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO channel_origins(kind,resource_id,project_id,connection_id,origin) SELECT 'execution',?,project_id,connection_id,origin FROM channel_origins WHERE kind='input' AND resource_id=? AND project_id=?`, executionID, input.ID, input.ProjectID); err != nil {
+		return err
+	}
 	if err := requireInputProvenance(ctx, tx, input.ID); err != nil {
 		return err
 	}

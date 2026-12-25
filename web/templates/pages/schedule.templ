@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+ "net/url"
 	"github.com/openvibely/openvibely/internal/models"
  templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -13,7 +14,6 @@ import (
 
 type WeekDay struct {
 	Date    time.Time
-	IsToday bool
 	Tasks   []persistence.TaskWithSchedule
 }
 
@@ -32,68 +32,6 @@ type TimeSlot struct {
 	Label string
 }
 
-// schedNextOccurrence returns the next occurrence after t, preserving local time-of-day across DST.
-func schedNextOccurrence(t, anchor time.Time, repeatType models.RepeatType, interval int) time.Time {
-	switch repeatType {
-	case models.RepeatSeconds:
-		return t.Add(time.Duration(interval) * time.Second)
-	case models.RepeatMinutes:
-		return t.Add(time.Duration(interval) * time.Minute)
-	case models.RepeatHours:
-		return t.Add(time.Duration(interval) * time.Hour)
-	case models.RepeatDaily:
-		return t.AddDate(0, 0, interval)
-	case models.RepeatWeekly:
-		return t.AddDate(0, 0, 7*interval)
-	case models.RepeatMonthly:
-		return schedMonthlyOccurrence(anchor, t, interval)
-	default:
-		return t.AddDate(0, 0, 1)
-	}
-}
-
-// schedPrevOccurrence returns the previous occurrence before t, preserving local time-of-day across DST.
-func schedPrevOccurrence(t, anchor time.Time, repeatType models.RepeatType, interval int) time.Time {
-	switch repeatType {
-	case models.RepeatSeconds:
-		return t.Add(-time.Duration(interval) * time.Second)
-	case models.RepeatMinutes:
-		return t.Add(-time.Duration(interval) * time.Minute)
-	case models.RepeatHours:
-		return t.Add(-time.Duration(interval) * time.Hour)
-	case models.RepeatDaily:
-		return t.AddDate(0, 0, -interval)
-	case models.RepeatWeekly:
-		return t.AddDate(0, 0, -7*interval)
-	case models.RepeatMonthly:
-		return schedMonthlyOccurrence(anchor, t, -interval)
-	default:
-		return t.AddDate(0, 0, -1)
-	}
-}
-
-func schedMonthlyOccurrence(anchor, current time.Time, monthDelta int) time.Time {
-	monthsFromAnchor := (current.Year()-anchor.Year())*12 + int(current.Month()-anchor.Month())
-	return models.AddMonthsClamped(anchor, monthsFromAnchor+monthDelta)
-}
-
-// occurrencesPerHour calculates how many times a sub-daily task runs per hour.
-func occurrencesPerHour(repeatType models.RepeatType, interval int) int {
-	switch repeatType {
-	case models.RepeatSeconds:
-		return 3600 / interval
-	case models.RepeatMinutes:
-		return 60 / interval
-	case models.RepeatHours:
-		if interval <= 1 {
-			return 1
-		}
-		return 0 // less than once per hour
-	default:
-		return 0
-	}
-}
-
 func buildTaskOccurrenceMap(tasks []persistence.TaskWithSchedule, startOfWeek time.Time) map[string][]TaskOccurrence {
 	// End of week (Saturday)
 	endOfWeek := startOfWeek.AddDate(0, 0, 6)
@@ -107,60 +45,11 @@ func buildTaskOccurrenceMap(tasks []persistence.TaskWithSchedule, startOfWeek ti
 			if task.Schedule.RepeatType != models.RepeatOnce {
 				// Sub-daily schedules (seconds, minutes, hours): add one card per hour
 				// to keep the calendar clean instead of flooding with hundreds of entries.
-					if task.Schedule.RepeatType.IsSubDaily() {
-						addSubDailyOccurrences(tasksByDateTime, task, startOfWeek, endOfWeek)
-						continue
-					}
-					if task.Schedule.RepeatType == models.RepeatDaily || task.Schedule.RepeatType == models.RepeatWeekly {
-						addCalendarDayOccurrences(tasksByDateTime, task, startOfWeek, endOfWeek)
-						continue
-					}
-
-				// Convert reference time to local for DST-aware calendar placement.
-				// DB stores UTC; calendar grid uses local dates/hours.
-				// Use NextRun if set (indicates task has executed or been rescheduled),
-				// otherwise use RunAt (new schedule that hasn't run yet).
-				anchor := task.Schedule.RunAt.Local()
-				var currentRun time.Time
-				if task.Schedule.NextRun != nil {
-					currentRun = (*task.Schedule.NextRun).Local()
-				} else {
-					currentRun = task.Schedule.RunAt.Local()
-				}
-
-				// Rewind for historical weeks, but never invent occurrences before RunAt.
-				firstRun := startOfWeek
-				if anchor.After(firstRun) {
-					firstRun = anchor
-				}
-				if currentRun.Before(anchor) {
-					currentRun = anchor
-				}
-				// Uses AddDate for DST-aware calendar day arithmetic (not fixed 24h durations).
-				for !currentRun.Before(firstRun) {
-					prevRun := schedPrevOccurrence(currentRun, anchor, task.Schedule.RepeatType, task.Schedule.RepeatInterval)
-					if prevRun.Before(firstRun) {
-						break
-					}
-					currentRun = prevRun
-				}
-
-				// Fast-forward to the first occurrence in the week if still before it
-				for currentRun.Before(firstRun) {
-					currentRun = schedNextOccurrence(currentRun, anchor, task.Schedule.RepeatType, task.Schedule.RepeatInterval)
-				}
-
-				// Generate occurrences up to the end of the week. Monthly advancement
-				// remains anchored to RunAt so clamped dates do not drift.
-				for !currentRun.After(endOfWeek) {
-					if !currentRun.Before(startOfWeek) {
-						dateTimeKey := fmt.Sprintf("%s-%02d", currentRun.Format("2006-01-02"), currentRun.Hour())
-						tasksByDateTime[dateTimeKey] = append(tasksByDateTime[dateTimeKey], TaskOccurrence{
-							Task:           task,
-							OccurrenceTime: currentRun,
-						})
-					}
-					currentRun = schedNextOccurrence(currentRun, anchor, task.Schedule.RepeatType, task.Schedule.RepeatInterval)
+				switch task.Schedule.RepeatType {
+				case models.RepeatSeconds, models.RepeatMinutes, models.RepeatHours:
+					addSubDailyOccurrences(tasksByDateTime, task, startOfWeek, endOfWeek)
+				case models.RepeatDaily, models.RepeatWeekly, models.RepeatMonthly:
+					addCalendarDayOccurrences(tasksByDateTime, task, startOfWeek, endOfWeek)
 				}
 			} else {
 				// For one-time tasks, use NextRun if set (rescheduled), otherwise use RunAt
@@ -174,7 +63,7 @@ func buildTaskOccurrenceMap(tasks []persistence.TaskWithSchedule, startOfWeek ti
 				// Only add if within the week
 				if !scheduleTime.Before(startOfWeek) && !scheduleTime.After(endOfWeek) {
 					// Convert to local time for calendar placement - DB stores UTC but calendar uses local dates/hours
-					localTime := scheduleTime.Local()
+					localTime := scheduleTime.In(startOfWeek.Location())
 					dateTimeKey := fmt.Sprintf("%s-%02d", localTime.Format("2006-01-02"), localTime.Hour())
 					tasksByDateTime[dateTimeKey] = append(tasksByDateTime[dateTimeKey], TaskOccurrence{
 						Task:           task,
@@ -217,50 +106,27 @@ func addCalendarDayOccurrences(tasksByDateTime map[string][]TaskOccurrence, task
 	if models.ValidateScheduleRepeatInterval(task.Schedule.RepeatInterval) != nil {
 		return
 	}
-	next := task.Schedule.RunAt
-	if next.Before(startOfWeek) {
-		next = *task.Schedule.ComputeNextRun(startOfWeek.Add(-time.Nanosecond))
-	}
-	for !next.After(endOfWeek) {
-		local := next.Local()
+	next := task.Schedule.ComputeNextRun(startOfWeek.Add(-time.Nanosecond))
+	for next != nil && !next.After(endOfWeek) {
+		local := next.In(startOfWeek.Location())
 		key := fmt.Sprintf("%s-%02d", local.Format("2006-01-02"), local.Hour())
 		tasksByDateTime[key] = append(tasksByDateTime[key], TaskOccurrence{
 			Task: task, OccurrenceTime: local,
 		})
-		next = *task.Schedule.ComputeNextRun(next)
+		next = task.Schedule.ComputeNextRun(*next)
 	}
 }
 
 // addSubDailyOccurrences adds one card per hour for sub-daily schedules (seconds/minutes/hours).
 // This keeps the calendar clean — e.g. a task running every 5 seconds adds just one card per hour
 // showing the frequency, rather than 720 individual cards.
-// For RepeatHours with interval > 1 (e.g. every 2 hours), only places cards at hours
-// aligned with the schedule's RunAt anchor.
+// Jump directly to the next occupied hour, including individually moved runs.
 func addSubDailyOccurrences(tasksByDateTime map[string][]TaskOccurrence, task persistence.TaskWithSchedule, startOfWeek, endOfWeek time.Time) {
 	if models.ValidateScheduleRepeatInterval(task.Schedule.RepeatInterval) != nil {
 		return
 	}
-	unit := time.Second
-	switch task.Schedule.RepeatType {
-	case models.RepeatMinutes:
-		unit = time.Minute
-	case models.RepeatHours:
-		unit = time.Hour
-	}
-	interval := time.Duration(task.Schedule.RepeatInterval) * unit
-	anchor := task.Schedule.RunAt.Local()
-	// Use elapsed time from RunAt, just as the scheduler does. Jump directly
-	// into the visible week without iterating through old occurrences.
 	atOrAfter := func(boundary time.Time) time.Time {
-		if !boundary.After(anchor) {
-			return anchor
-		}
-		elapsed := boundary.Sub(anchor)
-		steps := elapsed / interval
-		if elapsed%interval != 0 {
-			steps++
-		}
-		return anchor.Add(steps * interval)
+		return task.Schedule.ComputeNextRun(boundary.Add(-time.Nanosecond)).In(startOfWeek.Location())
 	}
 	seen := make(map[string]bool)
 	for next := atOrAfter(startOfWeek); !next.After(endOfWeek); {
@@ -280,35 +146,16 @@ func addSubDailyOccurrences(tasksByDateTime map[string][]TaskOccurrence, task pe
 	}
 }
 
-func buildWeekTimeline(weekOffset int) []WeekDay {
-	now := time.Now()
-
-	// Get the start of the current week (Sunday)
-	startOfWeek := now
-	for startOfWeek.Weekday() != time.Sunday {
-		startOfWeek = startOfWeek.AddDate(0, 0, -1)
-	}
-	// Set to start of day
-	startOfWeek = time.Date(startOfWeek.Year(), startOfWeek.Month(), startOfWeek.Day(), 0, 0, 0, 0, startOfWeek.Location())
-
-	// Apply week offset
-	startOfWeek = startOfWeek.AddDate(0, 0, weekOffset*7)
+func buildWeekTimeline(weekOffset int, reference ...time.Time) []WeekDay {
+	startOfWeek := getStartOfWeek(weekOffset, reference...)
 
 	// Build the 7 days of the week
 	var weekDays []WeekDay
 	currentDate := startOfWeek
-	today := time.Now()
 
 	for i := 0; i < 7; i++ {
-		// Only highlight today when viewing the current week
-		isToday := weekOffset == 0 &&
-			currentDate.Year() == today.Year() &&
-			currentDate.Month() == today.Month() &&
-			currentDate.Day() == today.Day()
-
 		weekDays = append(weekDays, WeekDay{
 			Date:    currentDate,
-			IsToday: isToday,
 			Tasks:   []persistence.TaskWithSchedule{}, // Not used anymore
 		})
 		currentDate = currentDate.AddDate(0, 0, 1)
@@ -348,7 +195,7 @@ func formatTime(t *time.Time) string {
 	if t == nil {
 		return ""
 	}
-	return t.Local().Format("3:04 PM")
+	return t.Format("3:04 PM")
 }
 
 func exactScheduleNextRun(schedule *models.Schedule) string {
@@ -384,8 +231,11 @@ func scheduleDisplayTitle(task persistence.TaskWithSchedule) string {
 	return task.Task.Title
 }
 
-func getStartOfWeek(weekOffset int) time.Time {
+func getStartOfWeek(weekOffset int, reference ...time.Time) time.Time {
 	now := time.Now()
+	if len(reference) > 0 {
+		now = reference[0]
+	}
 	startOfWeek := now
 	for startOfWeek.Weekday() != time.Sunday {
 		startOfWeek = startOfWeek.AddDate(0, 0, -1)
@@ -395,10 +245,10 @@ func getStartOfWeek(weekOffset int) time.Time {
 	return startOfWeek.AddDate(0, 0, weekOffset*7)
 }
 
-func buildWeekData(tasks []persistence.TaskWithSchedule, weekOffset int) WeekData {
-	startOfWeek := getStartOfWeek(weekOffset)
+func buildWeekData(tasks []persistence.TaskWithSchedule, weekOffset int, reference ...time.Time) WeekData {
+	startOfWeek := getStartOfWeek(weekOffset, reference...)
 	return WeekData{
-		WeekDays:        buildWeekTimeline(weekOffset),
+		WeekDays:        buildWeekTimeline(weekOffset, reference...),
 		TasksByDateTime: buildTaskOccurrenceMap(tasks, startOfWeek),
 	}
 }
@@ -448,17 +298,17 @@ templ SchedulePrimaryAgentSelector(selected *string, agentDefs []persistence.Age
 
 templ Schedule(projects []models.Project, currentProject *models.Project, tasks []persistence.TaskWithSchedule, weekOffset int, agents []models.LLMConfig, agentDefs []persistence.AgentScheduleOption, calendarState ...models.ScheduleCalendarState) {
 	@layout.Base("Schedule", projects, projectID(currentProject)) {
-		@scheduleContent(currentProject, buildWeekData(tasks, weekOffset), weekOffset, agents, agentDefs, calendarState...)
+		@scheduleContent(currentProject, buildWeekData(tasks, weekOffset, scheduleReferenceDate(ctx)), weekOffset, agents, agentDefs, calendarState...)
 	}
 }
 
 // ScheduleContent renders just the schedule content for HTMX requests
 templ ScheduleContent(currentProject *models.Project, tasks []persistence.TaskWithSchedule, weekOffset int, agents []models.LLMConfig, agentDefs []persistence.AgentScheduleOption, calendarState ...models.ScheduleCalendarState) {
-	@scheduleContent(currentProject, buildWeekData(tasks, weekOffset), weekOffset, agents, agentDefs, calendarState...)
+	@scheduleContent(currentProject, buildWeekData(tasks, weekOffset, scheduleReferenceDate(ctx)), weekOffset, agents, agentDefs, calendarState...)
 }
 
 templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOffset int, agents []models.LLMConfig, agentDefs []persistence.AgentScheduleOption, calendarState ...models.ScheduleCalendarState) {
-	<div id="schedule-content" class="flex flex-col h-full" data-project-id={ projectID(currentProject) }>
+	<div id="schedule-content" class="flex flex-col h-full" data-project-id={ projectID(currentProject) } data-calendar-today={ scheduleReferenceDate(ctx).Format("2006-01-02") } data-requested-zone={ scheduleRequestedZone(ctx) } data-week-offset={ fmt.Sprint(weekOffset) }>
 		@layout.PageTitle("Schedule")
 		<!-- Header: Row 1 – Title + New Task button -->
 		<div class="flex-shrink-0 sticky top-0 z-30 pb-2 md:relative md:z-auto">
@@ -483,7 +333,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					if weekOffset == 0 {
 						disabled
 					}
-					hx-get={ fmt.Sprintf("/schedule?project_id=%s", projectID(currentProject)) }
+					hx-get={ fmt.Sprintf("/schedule?project_id=%s&calendar_today=%s&calendar_timezone=%s", projectID(currentProject), scheduleReferenceDate(ctx).Format("2006-01-02"),url.QueryEscape(scheduleRequestedZone(ctx))) }
 					hx-target="#schedule-content"
 					hx-swap="outerHTML show:none swap:0ms"
 					hx-push-url="true"
@@ -494,27 +344,27 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				</button>
 				<div class="flex items-center gap-0">
 					<button
-						hx-get={ fmt.Sprintf("/schedule?project_id=%s&week=%d", projectID(currentProject), weekOffset-1) }
+						hx-get={ fmt.Sprintf("/schedule?project_id=%s&week=%d&calendar_today=%s&calendar_timezone=%s", projectID(currentProject), weekOffset-1, scheduleReferenceDate(ctx).Format("2006-01-02"),url.QueryEscape(scheduleRequestedZone(ctx))) }
 						hx-target="#schedule-content"
 						hx-swap="outerHTML show:none swap:0ms"
 						hx-push-url="true"
 						class="btn btn-xs btn-ghost px-1"
 						aria-label="Previous week"
 					>
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+						<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m15 18-6-6 6-6"></path>
 						</svg>
 					</button>
 					<button
-						hx-get={ fmt.Sprintf("/schedule?project_id=%s&week=%d", projectID(currentProject), weekOffset+1) }
+						hx-get={ fmt.Sprintf("/schedule?project_id=%s&week=%d&calendar_today=%s&calendar_timezone=%s", projectID(currentProject), weekOffset+1, scheduleReferenceDate(ctx).Format("2006-01-02"),url.QueryEscape(scheduleRequestedZone(ctx))) }
 						hx-target="#schedule-content"
 						hx-swap="outerHTML show:none swap:0ms"
 						hx-push-url="true"
 						class="btn btn-xs btn-ghost px-1"
 						aria-label="Next week"
 					>
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+						<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m9 6 6 6-6 6"></path>
 						</svg>
 					</button>
 				</div>
@@ -538,13 +388,10 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 							data-end={ fmt.Sprint(day.Date.AddDate(0, 0, 1).Unix()) }
 							role="button" tabindex="0" aria-pressed="false"
 							aria-label={ "Select " + day.Date.Format("Monday January 2, 2006") }
-							class={
-								"p-2 text-center last:border-r-0",
-								templ.KV("bg-indigo-900 bg-opacity-10", day.IsToday),
-							}
+							class="p-2 text-center last:border-r-0"
 							style="border-right: 1px solid var(--ov-schedule-grid-border);"
 						>
-							<div class={ "font-semibold text-xs", templ.KV("font-bold text-indigo-400", day.IsToday) }>
+							<div data-calendar-day-label class="font-semibold text-xs">
 								{ day.Date.Weekday().String()[:3] }
 							</div>
 							<div class="text-[10px] opacity-60">
@@ -565,10 +412,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 							for _, day := range weekData.WeekDays {
                                 {{ hourInterval := scheduleHourInterval(day.Date, slot.Hour) }}
 								<div
-									class={
-										"p-0.5 min-h-[32px] min-w-0 last:border-r-0 drop-zone",
-										templ.KV("bg-indigo-900 bg-opacity-5", day.IsToday),
-									}
+									class="p-0.5 min-h-[32px] min-w-0 last:border-r-0 drop-zone"
 									data-date={ day.Date.Format("2006-01-02") }
 									data-hour={ fmt.Sprintf("%d", slot.Hour) }
                                     data-start={ fmt.Sprint(hourInterval.StartAt) }
@@ -577,17 +421,24 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 									style="border-right: 1px solid var(--ov-schedule-grid-border);"
 								>
 									for _, occurrence := range getTasksForHour(weekData.TasksByDateTime, day.Date, slot.Hour) {
+                                        {{ window := scheduleCardInterval(occurrence) }}
+                                        {{ count := scheduleCardRunCount(occurrence, window) }}
+                                        {{ cursor := "cursor-pointer" }}
+                                        {{ if count == 1 { cursor = "cursor-grab active:cursor-grabbing drag-cursor-surface" } }}
 										if occurrence.Task.Schedule != nil && !occurrence.Task.Schedule.Enabled {
 											<div
-												class="text-[10px] px-1.5 py-1 mb-0.5 rounded bg-base-300 opacity-50 cursor-grab active:cursor-grabbing drag-cursor-surface transition-colors border-l-2 border-base-content border-opacity-20 overflow-hidden"
+												class={ "text-[10px] px-1.5 py-1 mb-0.5 rounded bg-base-300 opacity-50", cursor, "transition-colors border-l-2 border-base-content border-opacity-20 overflow-hidden" }
 												title={ scheduleDisplayTitle(occurrence.Task) + " (disabled)" }
 												aria-label={ "Scheduled task " + scheduleDisplayTitle(occurrence.Task) + " (paused)" }
 												tabindex="0"
 												data-schedule-card
+                                                if count > 1 {
+                                                    data-run-count={ fmt.Sprint(count) }
+                                                }
 												data-occurrence-first={ fmt.Sprint(occurrence.OccurrenceTime.Unix()) }
-                                                data-occurrence-step={ fmt.Sprint(scheduleOccurrenceStep(occurrence)) }
-                                                data-occurrence-start={ fmt.Sprint(scheduleCardInterval(occurrence).StartAt) }
-												data-occurrence-end={ fmt.Sprint(scheduleCardInterval(occurrence).EndAt) }
+                                                data-skip-status={ scheduleCardSkipStatus(occurrence, window, calendarState) }
+                                                data-occurrence-start={ fmt.Sprint(window.StartAt) }
+												data-occurrence-end={ fmt.Sprint(window.EndAt) }
 												data-schedule-id={ getScheduleID(occurrence.Task) }
 												data-task-id={ occurrence.Task.Task.ID }
 											data-schedule-title={ scheduleDisplayTitle(occurrence.Task) }
@@ -603,15 +454,18 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 											</div>
 										} else {
 											<div
-												class="text-[10px] px-1.5 py-1 mb-0.5 rounded bg-indigo-600 bg-opacity-30 hover:bg-opacity-40 cursor-grab active:cursor-grabbing drag-cursor-surface transition-colors border-l-2 border-indigo-500 overflow-hidden"
+												class={ "text-[10px] px-1.5 py-1 mb-0.5 rounded bg-indigo-600 bg-opacity-30 hover:bg-opacity-40", cursor, "transition-colors border-l-2 border-indigo-500 overflow-hidden" }
 												title={ scheduleDisplayTitle(occurrence.Task) }
 												aria-label={ "Scheduled task " + scheduleDisplayTitle(occurrence.Task) }
 												tabindex="0"
 												data-schedule-card
+                                                if count > 1 {
+                                                    data-run-count={ fmt.Sprint(count) }
+                                                }
 												data-occurrence-first={ fmt.Sprint(occurrence.OccurrenceTime.Unix()) }
-                                                data-occurrence-step={ fmt.Sprint(scheduleOccurrenceStep(occurrence)) }
-                                                data-occurrence-start={ fmt.Sprint(scheduleCardInterval(occurrence).StartAt) }
-												data-occurrence-end={ fmt.Sprint(scheduleCardInterval(occurrence).EndAt) }
+                                                data-skip-status={ scheduleCardSkipStatus(occurrence, window, calendarState) }
+                                                data-occurrence-start={ fmt.Sprint(window.StartAt) }
+												data-occurrence-end={ fmt.Sprint(window.EndAt) }
 												data-schedule-id={ getScheduleID(occurrence.Task) }
 												data-task-id={ occurrence.Task.Task.ID }
 											data-schedule-title={ scheduleDisplayTitle(occurrence.Task) }
@@ -624,7 +478,9 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 											>
 												<div class="font-semibold truncate leading-tight">{ scheduleDisplayTitle(occurrence.Task) }</div>
 												if occurrence.Task.Schedule != nil && occurrence.Task.Schedule.RepeatType.IsSubDaily() {
-													<div class="opacity-60 leading-tight">{ models.FormatRepeatPattern(occurrence.Task.Schedule.RepeatType, occurrence.Task.Schedule.RepeatInterval) }</div>
+													{{ label := models.FormatRepeatPattern(occurrence.Task.Schedule.RepeatType, occurrence.Task.Schedule.RepeatInterval) }}
+                                                    {{ if count > 1 { label += fmt.Sprintf(" · %d runs", count) } }}
+                                                    <div class="opacity-60 leading-tight">{ label }</div>
 												} else {
 													<div class="opacity-60 leading-tight">{ formatTime(&occurrence.OccurrenceTime) }</div>
 												}
@@ -689,7 +545,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				<form
 					method="post"
 					action={ fmt.Sprintf("/tasks?project_id=%s&from=schedule", projectID(currentProject)) }
-					hx-post={ fmt.Sprintf("/tasks?project_id=%s&from=schedule", projectID(currentProject)) }
+					hx-post={ fmt.Sprintf("/tasks?project_id=%s&from=schedule&week=%d&calendar_today=%s&calendar_timezone=%s", projectID(currentProject),weekOffset,scheduleReferenceDate(ctx).Format("2006-01-02"),url.QueryEscape(scheduleRequestedZone(ctx))) }
 					hx-target="#schedule-content"
 					hx-swap="outerHTML show:none"
 				>
@@ -754,50 +610,18 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 							@components.TaskTagInput(models.TagNone)
 						</div>
 					</div>
-					<!-- Git Worktree: Automatic merge triggers -->
-					<div class="form-control mt-3 space-y-2">
-						<label class="label cursor-pointer justify-start gap-2">
-							<input type="checkbox" name="auto_merge" class="toggle toggle-sm toggle-primary"/>
-							<span class="label-text">Auto-merge to target branch on successful completion</span>
-						</label>
-						<label class="label cursor-pointer justify-start gap-2">
-							<input type="checkbox" name="auto_merge_on_goal_achieved" class="toggle toggle-sm toggle-primary"/>
-							<span class="label-text">Auto-merge to target branch when goal is achieved</span>
-						</label>
-					</div>
-					<!-- Schedule Configuration -->
+					@TaskGitForm(&models.Task{ProjectID:projectID(currentProject)})
+<!-- Schedule Configuration -->
 					<div class="divider text-xs opacity-60">Schedule Configuration</div>
-					<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-						<div class="form-control">
-							<label class="label"><span class="label-text">Run At</span></label>
-							@components.ScheduleDateTime("")
-						</div>
-						<div class="form-control">
-							<label class="label"><span class="label-text">Repeat</span></label>
-							<select name="repeat_type" class="select select-bordered w-full" id="sched-repeat-type-select">
-								<option value="once">Once</option>
-								<option value="seconds">Every N Seconds</option>
-								<option value="minutes">Every N Minutes</option>
-								<option value="hours">Every N Hours</option>
-								<option value="daily" selected>Daily</option>
-								<option value="weekly">Weekly</option>
-								<option value="monthly">Monthly</option>
-							</select>
-						</div>
-						<div class="form-control md:col-span-2" id="sched-repeat-interval-container">
-							<label class="label"><span class="label-text">Repeat Every</span></label>
-							<div class="flex items-center gap-2">
-								<input type="number" id="sched-repeat-interval-input" name="repeat_interval" class="input input-bordered w-20" value="1" min="1" max="365" step="1"/>
-								<span class="text-sm opacity-60" id="sched-repeat-interval-label">day(s)</span>
-							</div>
-						</div>
-						<div class="form-control md:col-span-2">
+					<div>
+      @scheduleFields(models.Schedule{RepeatType:models.RepeatDaily,RepeatInterval:1},"sched",true)
+      <p role="alert" data-schedule-error class="text-error text-sm"></p>
+      <div class="form-control md:col-span-2">
 							<input type="hidden" name="clear_context_on_start" value="false"/>
 							<label class="label cursor-pointer justify-start gap-3">
 								<input type="checkbox" name="clear_context_on_start" value="true" class="checkbox" checked/>
 								<span class="label-text">Clear context on start</span>
 							</label>
-							<label class="label"><span class="label-text-alt opacity-60">Start each scheduled run without prior model conversation context</span></label>
 						</div>
 					</div>
 					<div class="modal-action">
@@ -833,6 +657,8 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 								var params = new URLSearchParams();
 								if (projectId) params.set('project_id', projectId);
 								params.set('from', 'schedule');
+        params.set('calendar_today', scheduleRoot.dataset.calendarToday);
+        params.set('calendar_timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
 								if (currentParams.get('week')) params.set('week', currentParams.get('week'));
 								var query = params.toString();
 								return query ? path + '?' + query : path;
@@ -977,88 +803,30 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					const form = modal.querySelector('form');
 					const titleError = document.getElementById('sched-title-error');
 					const titleInput = document.getElementById('sched-task-title-input');
-					const repeatTypeSelect = document.getElementById('sched-repeat-type-select');
-					const repeatIntervalInput = document.getElementById('sched-repeat-interval-input');
 					if (!form) return;
+     form.reset();
+     form.refreshScheduleFields();
+     form.querySelector('[data-schedule-error]').textContent = '';
+     if (titleError) titleError.classList.add('hidden');
+     if (titleInput) titleInput.classList.remove('input-error');
+     modal.showModal();
+    }
 
-					// Reset the form
-					form.reset();
+			{
+				const createForm = document.querySelector('#new_scheduled_task_modal form');
+				const createError = createForm.querySelector('[data-schedule-error]');
+				createForm.addEventListener('htmx:beforeRequest', () => { createError.textContent = ''; });
+				createForm.addEventListener('htmx:responseError', event => {
+				 const xhr = event.detail.xhr;
+				 if (xhr.status !== 400) return;
+				 let message = xhr.responseText;
+				 try { message = JSON.parse(message).message || message; } catch (_) {}
+				 createError.textContent = message;
+				 window.openVibelyScrollIntoPanel(createError, {container: createForm.closest('.modal-box')});
+				});
+			}
 
-					// Clear errors
-					if (titleError) titleError.classList.add('hidden');
-					if (titleInput) titleInput.classList.remove('input-error');
-					if (repeatIntervalInput) {
-						repeatIntervalInput.value = '1';
-						repeatIntervalInput.setCustomValidity('');
-					}
-					if (repeatTypeSelect) {
-						repeatTypeSelect.value = 'daily';
-					}
-					if (window.updateScheduleCreateRepeatInterval) {
-						window.updateScheduleCreateRepeatInterval();
-					}
-
-					modal.showModal();
-				}
-
-				// Show/hide and update label for repeat interval in schedule task dialog
-				(function() {
-					const repeatTypeSelect = document.getElementById('sched-repeat-type-select');
-					const repeatIntervalContainer = document.getElementById('sched-repeat-interval-container');
-					const repeatIntervalInput = document.getElementById('sched-repeat-interval-input');
-					const repeatIntervalLabel = document.getElementById('sched-repeat-interval-label');
-
-					if (!repeatTypeSelect || !repeatIntervalContainer || !repeatIntervalInput || !repeatIntervalLabel) return;
-
-					function applyIntervalValidity(enabled) {
-						if (!enabled) {
-							repeatIntervalInput.value = '1';
-							repeatIntervalInput.disabled = true;
-							repeatIntervalInput.required = false;
-							repeatIntervalInput.setCustomValidity('');
-							return;
-						}
-
-						repeatIntervalInput.disabled = false;
-						repeatIntervalInput.required = true;
-						const raw = (repeatIntervalInput.value || '').trim();
-						if (raw === '' || !/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 365) {
-							repeatIntervalInput.setCustomValidity('Repeat interval must be a whole number between 1 and 365');
-						} else {
-							repeatIntervalInput.setCustomValidity('');
-						}
-					}
-
-					function updateRepeatInterval() {
-						const repeatType = repeatTypeSelect.value;
-						if (repeatType === 'once') {
-							repeatIntervalContainer.style.display = 'none';
-							applyIntervalValidity(false);
-							return;
-						}
-
-						repeatIntervalContainer.style.display = 'block';
-						switch(repeatType) {
-							case 'seconds': repeatIntervalLabel.textContent = 'second(s)'; break;
-							case 'minutes': repeatIntervalLabel.textContent = 'minute(s)'; break;
-							case 'hours': repeatIntervalLabel.textContent = 'hour(s)'; break;
-							case 'daily': repeatIntervalLabel.textContent = 'day(s)'; break;
-							case 'weekly': repeatIntervalLabel.textContent = 'week(s)'; break;
-							case 'monthly': repeatIntervalLabel.textContent = 'month(s)'; break;
-							default: repeatIntervalLabel.textContent = 'time(s)'; break;
-						}
-						applyIntervalValidity(true);
-					}
-
-					repeatTypeSelect.addEventListener('change', updateRepeatInterval);
-					repeatIntervalInput.addEventListener('input', function() {
-						applyIntervalValidity(repeatTypeSelect.value !== 'once');
-					});
-					window.updateScheduleCreateRepeatInterval = updateRepeatInterval;
-					updateRepeatInterval();
-				})();
-
-			// Handle duplicate task title errors for scheduled task form
+   // Handle duplicate task title errors for scheduled task form
 			if (!window._scheduleTitleErrorHandlerAttached) {
 				window._scheduleTitleErrorHandlerAttached = true;
 				document.body.addEventListener('htmx:responseError', function(event) {
@@ -1109,8 +877,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 			var selectedScheduleCards = new Set();
 			var draggedTaskId = null;
 			var draggedHasSchedule = false;
-			// Flag to suppress scroll-to-now after drag-drop reschedule
-			var _schedDragDropJustCompleted = false;
 			// Flag to suppress click events that fire after short drags.
 			// Browsers may fire click after a very short drag (e.g. adjacent slot),
 			// even though the drag completed successfully. Without this guard,
@@ -1326,7 +1092,9 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				function handleSchedulePointerDown(event) {
 					if (event.button !== 0 || _schedulePointerDrag || document.getElementById('schedule-content').dataset.calendarBusy === 'true') return;
 					var card = event.currentTarget;
-					_schedulePointerDrag = {
+                    if (card.dataset.runCount) return;
+                    if (selectedScheduleCards.has(card) && Array.from(selectedScheduleCards).some(c => c.dataset.runCount)) return;
+                    _schedulePointerDrag = {
 						card: card,
 						pointerId: event.pointerId,
 						startX: event.clientX,
@@ -1400,48 +1168,25 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				if (newDate && newHour) {
 					// Send reschedule request
 					var formData = new FormData();
-					formData.append('new_date', newDate);
+					formData.append('calendar_timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
+ formData.append('new_date', newDate);
 					formData.append('hour', newHour);
 					formData.append('source_date', _dragSourceDate || '');
 					formData.append('source_hour', _dragSourceHour || '');
 					formData.append('schedule_ids', draggedScheduleIds.join(','));
+					var occurrences = Object.create(null);
+					_schedulePointerDrag.dragCards.forEach(function(card) {
+						var id = card.dataset.scheduleId;
+						if (!occurrences[id]) occurrences[id] = [];
+						occurrences[id].push(Number(card.dataset.occurrenceFirst));
+					});
+					formData.append('occurrences', JSON.stringify(occurrences));
 					var scheduleRoot = document.getElementById('schedule-content');
 					var mutationProjectId = scheduleRoot ? (scheduleRoot.dataset.projectId || '') : '';
 					var mutationURL = '/schedules/' + encodeURIComponent(draggedScheduleId) + '/reschedule';
 					if (mutationProjectId) mutationURL += '?project_id=' + encodeURIComponent(mutationProjectId);
 
-					fetch(mutationURL, {
-						method: 'PATCH',
-						headers: {
-							'HX-Request': 'true'
-						},
-						body: formData
-					}).then(async function(response) {
-						if (await window.openVibelyPermissionErrors?.fetch(response)) return;
-						if (response.ok) {
-							// Suppress scroll-to-now so viewport stays where the user dropped the task
-							_schedDragDropJustCompleted = true;
-							// Use HTMX to refresh just the schedule content instead of full reload
-							var urlParams = new URLSearchParams(window.location.search);
-							var projectId = urlParams.get('project_id') || '';
-							var week = urlParams.get('week') || '';
-							var url = '/schedule?project_id=' + projectId;
-							if (week) url += '&week=' + week;
-							htmx.ajax('GET', url, {
-								target: '#schedule-content',
-								swap: 'outerHTML show:none'
-							});
-						} else {
-							if (window.showToast) {
-								window.showToast('Failed to reschedule task', 'failed');
-							}
-						}
-					}).catch(function(error) {
-						console.error('Error rescheduling task:', error);
-						if (window.showToast) {
-							window.showToast('Error rescheduling task', 'failed');
-						}
-					});
+					scheduleRoot.moveScheduleRuns(mutationURL, formData, _schedulePointerDrag.dragCards.length);
 				}
 
 				resetSchedulePointerDrag();
@@ -1454,18 +1199,66 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 
 				const now = new Date();
 				// Use local date, NOT UTC, to match the day columns
-				const todayStr = now.getFullYear() + '-' +
-					String(now.getMonth() + 1).padStart(2, '0') + '-' +
-					String(now.getDate()).padStart(2, '0');
+				const localDate = date => date.getFullYear() + '-' +
+					String(date.getMonth() + 1).padStart(2, '0') + '-' +
+					String(date.getDate()).padStart(2, '0');
+				const todayStr = localDate(now);
+				// Use the same browser-local date for the column highlight and time line.
+				const calendar = document.getElementById('schedule-content');
+				if (!calendar) return;
+				// Daily highlights update in place. Reload when the week or viewing timezone changes.
+ const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+				const sunday = new Date(now);
+				sunday.setDate(now.getDate() - now.getDay() + 7 * Number(calendar.dataset.weekOffset));
+				const firstDay = calendar.querySelector('[data-calendar-day]');
+				// Equal day boundaries mean the rendered week already uses our clock,
+    // even when the server's zone is unnamed or has a different alias.
+    const wrongZone = zone && zone !== calendar.dataset.requestedZone &&
+     Array.from(calendar.querySelectorAll('[data-calendar-day]')).some(day => {
+      const midnight = new Date(day.dataset.calendarDay + 'T00:00');
+      if (midnight.getTime() !== Number(day.dataset.start) * 1000) return true;
+      midnight.setDate(midnight.getDate() + 1);
+      return midnight.getTime() !== Number(day.dataset.end) * 1000;
+     });
+    const refreshBlocked = () => calendar.querySelector('dialog[open]') || _schedulePointerDrag ||
+					calendar.dataset.calendarBusy === 'true' || calendar.dataset.selectingDates;
+				if (window.htmx && firstDay && (firstDay.dataset.calendarDay !== localDate(sunday) || wrongZone) &&
+					!calendar.dataset.dateRefreshPending && !refreshBlocked()) {
+					calendar.dataset.dateRefreshPending = 'true';
+					const params = new URLSearchParams({project_id: calendar.dataset.projectId,
+						week: calendar.dataset.weekOffset, calendar_today: todayStr, calendar_timezone: zone || ""});
+					// An edit or drag may start while the request is in flight.
+					const guardSwap = event => {
+						if (event.detail.requestConfig.elt === calendar && refreshBlocked()) event.preventDefault();
+					};
+					calendar.addEventListener('htmx:beforeSwap', guardSwap);
+					window.htmx.ajax('GET', '/schedule?' + params, {
+						source: calendar, target: calendar, swap: 'outerHTML show:none'
+					}).catch(console.error).finally(() => {
+						calendar.removeEventListener('htmx:beforeSwap', guardSwap);
+						delete calendar.dataset.dateRefreshPending;
+					});
+				}
+				calendar.querySelectorAll('[data-calendar-day]').forEach(header => {
+					const isToday = header.dataset.calendarDay === todayStr;
+					header.classList.toggle('bg-indigo-900', isToday);
+					header.classList.toggle('bg-opacity-10', isToday);
+					const label = header.querySelector('[data-calendar-day-label]');
+					if (label) {
+						label.classList.toggle('font-bold', isToday);
+						label.classList.toggle('text-indigo-400', isToday);
+					}
+				});
+				calendar.querySelectorAll('[data-date][data-hour]').forEach(cell => {
+					const isToday = cell.dataset.date === todayStr;
+					cell.classList.toggle('bg-indigo-900', isToday);
+					cell.classList.toggle('bg-opacity-5', isToday);
+				});
 				const currentHour = now.getHours();
 				const currentMinute = now.getMinutes();
 
-				// Get the URL params to check which week we're viewing
-				const urlParams = new URLSearchParams(window.location.search);
-				const weekOffset = parseInt(urlParams.get('week') || '0');
-
 				// Find all day columns
-				const dayCells = document.querySelectorAll('[data-date]');
+				const dayCells = calendar.querySelectorAll('[data-date]');
 				if (dayCells.length === 0) {
 					timelineBefore.classList.add('hidden');
 					timelineCurrent.classList.add('hidden');
@@ -1536,8 +1329,8 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				// Start after the time column
 				const firstDayLeft = timeColumnWidthPct;
 
-				// Determine what to show based on week offset and today's position
-				if (weekOffset < 0) {
+				// Compare displayed dates with browser-local today, including at week boundaries.
+				if (todayStr > uniqueDates[uniqueDates.length - 1]) {
 					// Previous week - all days are in the past, show dashed line across all days
 					const beforeLeft = firstDayLeft;
 					const beforeWidth = 7 * dayColumnWidthPct; // All 7 days
@@ -1546,7 +1339,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					timelineBefore.style.top = topPosition + 'px';
 					timelineBefore.classList.remove('hidden');
 					timelineCurrent.classList.add('hidden');
-				} else if (weekOffset > 0) {
+				} else if (todayStr < uniqueDates[0]) {
 					// Future week - hide all timelines
 					timelineBefore.classList.add('hidden');
 					timelineCurrent.classList.add('hidden');
@@ -1709,8 +1502,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					try { updateNowIndicator(); } catch(e) { console.error('updateNowIndicator error:', e); }
 					// After drag-drop reschedule, skip the scroll so the viewport stays
 					// where the user dropped the task. Still reveal the container.
-					if (restoredCalendarScroll || _schedDragDropJustCompleted) {
-						_schedDragDropJustCompleted = false;
+					if (restoredCalendarScroll) {
 						scrollToNowIndicator(false);
 					} else {
 						scrollToNowIndicator(shouldAutoScroll());

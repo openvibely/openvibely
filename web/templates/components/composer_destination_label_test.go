@@ -15,14 +15,14 @@ func TestComposerDestinationLabel(t *testing.T) {
 		shared   bool
 		want     string
 	}{
-		{"local", "Repo · This computer", true, "Local"},
+		{"local", "Repo · Local", true, "Local"},
 		{"local", "Repo", false, "Repo · Local"},
 		{"local", "Repo · Local", false, "Repo · Local"},
-		{"local", "Repo · This computer", false, "Repo · Local"},
+		{"local", "Repo · Local", false, "Repo · Local"},
 		{remoteid.ID("0123456789abcdef", "p"), "Repo", false, "Repo · oldmac"},
 		{remoteid.ID("0123456789abcdef", "p"), "Repo · oldmac", true, "oldmac"},
 		{remoteid.ID("0123456789abcdef", "p"), "Repo · oldmac", false, "Repo · oldmac"},
-		{"local", "Repo · This computer (~/second-copy)", true, "Local (~/second-copy)"},
+		{"local", "Repo · Local (~/second-copy)", true, "Local (~/second-copy)"},
 	} {
 		if got := composerDestinationLabel(ctx, models.Project{ID: tc.id, Name: tc.name}, tc.shared); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)

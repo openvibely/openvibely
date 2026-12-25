@@ -23,10 +23,10 @@ func TestPrimaryNavigationFragmentsIncludeAuthoritativePageTitles(t *testing.T) 
 		{name: "reflection", title: "Reflection", component: HistoryContent(&models.History{}, "")},
 		{name: "analytics", title: "Analytics", component: AnalyticsContent(nil)},
 		{name: "alerts", title: "Alerts", component: AlertsContent(nil, "", 0)},
-		{name: "models", title: "Models", component: ModelsContent(nil, nil, false)},
+		{name: "providers", title: "Providers", component: ProvidersContent(nil)},
 		{name: "agents", title: "Agents", component: AgentsContent(nil, nil)},
 		{name: "skills", title: "Skills", component: SkillsContent(nil, false)},
-		{name: "workers", title: "Workers", component: WorkerSettingsContent(0, 0, 0, 0, nil, nil)},
+		{name: "workers", title: "Workers", component: WorkerSettingsContent(0, 0, 0, nil, nil)},
 	}
 
 	for _, tt := range tests {
@@ -36,7 +36,11 @@ func TestPrimaryNavigationFragmentsIncludeAuthoritativePageTitles(t *testing.T) 
 				t.Fatalf("render fragment: %v", err)
 			}
 			output := buf.String()
-			if !strings.HasPrefix(strings.TrimSpace(output), "<div") {
+			root := "<div"
+			if tt.name == "workers" {
+				root = `<form id="worker-settings-content"`
+			}
+			if !strings.HasPrefix(strings.TrimSpace(output), root) {
 				t.Fatalf("fragment title marker must remain inside the existing swap root: %s", output)
 			}
 			if strings.Contains(output, "history.pushState") {

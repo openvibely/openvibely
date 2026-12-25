@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -309,6 +308,11 @@ func (h *Handler) PickProjectFolder(c echo.Context) error {
 }
 
 func (h *Handler) CreateProject(c echo.Context) error {
+	if c.FormValue("computer_setting_present") == "1" || c.FormValue("max_workers") != "" {
+		if err := h.requireServerAdmin(c.Request().Context()); err != nil {
+			return err
+		}
+	}
 	localRepoPathEnabled := h.isLocalRepoPathEnabled()
 	globalMaxWorkers, err := h.configuredGlobalWorkerLimit(c.Request().Context())
 	if err != nil {
@@ -354,7 +358,7 @@ func (h *Handler) CreateProject(c echo.Context) error {
 		}
 		p.RepoPath = clonedPath
 		p.RepoURL = normalizedURL
-		if err := h.projectSvc.Update(c.Request().Context(), p); err != nil {
+		if err := h.projectSvc.UpdateSettings(c.Request().Context(), p); err != nil {
 			_ = h.projectSvc.Delete(c.Request().Context(), p.ID)
 			return h.projectErrorResponse(c, http.StatusInternalServerError, "failed to save cloned repository settings")
 		}
@@ -383,7 +387,7 @@ func (h *Handler) CreateProject(c echo.Context) error {
 			}
 			applog.Infof("[handler] CreateProject created directory: %s", dirPath)
 			p.RepoPath = dirPath
-			if err := h.projectSvc.Update(c.Request().Context(), p); err != nil {
+			if err := h.projectSvc.UpdateSettings(c.Request().Context(), p); err != nil {
 				_ = h.projectSvc.Delete(c.Request().Context(), p.ID)
 				return h.projectErrorResponse(c, http.StatusInternalServerError, "failed to update repository path")
 			}
@@ -416,8 +420,11 @@ func (h *Handler) UpdateProject(c echo.Context) error {
 	applog.Infof("[handler] UpdateProject id=%s", projectID)
 
 	form := projectEditArgs{ProjectID: projectID, AgentID: c.FormValue("default_agent_config_id"), Values: map[string]string{}}
-	for _, key := range []string{"name", "description", "repo_source", "repo_url", "repo_path", "max_workers"} {
+	for _, key := range []string{"name", "description", "repo_source", "repo_url", "repo_path"} {
 		form.Values[key] = c.FormValue(key)
+	}
+	if _, ok := c.Request().Form["max_workers"]; ok {
+		form.Values["max_workers"] = c.FormValue("max_workers")
 	}
 	knowledge := &models.Project{}
 	applyProjectKnowledgeForm(c, knowledge)
@@ -431,6 +438,9 @@ func (h *Handler) UpdateProject(c echo.Context) error {
 		return err
 	}
 	if result.Code != 0 {
+		if result.ComputerUpdateFailed {
+			c.Response().Header().Set("X-Project-Settings-Saved", "true")
+		}
 		if result.CloneError {
 			return h.projectGitHubCloneErrorResponse(c, result.Code, errors.New(result.Message))
 		}
@@ -505,31 +515,18 @@ func (h *Handler) EditProjectDialog(c echo.Context) error {
 	}
 
 	agents, _ := h.llmConfigRepo.ListChatSelectionOptions(c.Request().Context())
-	globalMaxWorkers, err := h.configuredGlobalWorkerLimit(c.Request().Context())
+	ctx := c.Request().Context()
+	args := projectPathArgs{ProjectID: projectID}
+	repoPathHealth, err := actProjectPathHealth(h, ctx, args)
 	if err != nil {
 		return err
-	}
-
-	repoPathHealth, err := actProjectPathHealth(h, c.Request().Context(), projectPathArgs{ProjectID: projectID})
-	if err != nil {
-		return err
-	}
-	enabled := false
-	if _, remote := remoteid.ServerOf(projectID); remote {
-		if enabled, err = actComputerEnabled(h, c.Request().Context(), ComputerArgs{ProjectID: projectID}); err != nil {
-			return err
-		}
-	} else if h.computerSvc != nil {
-		state, err := h.computerSvc.Get(c.Request().Context(), projectID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if state != nil {
-			enabled = state.Enabled
-		}
 	}
 	_, remoteProject := remoteid.ServerOf(projectID)
-	return render(c, http.StatusOK, pages.EditProjectDialog(p, agents, h.isLocalRepoPathEnabled() && !remoteProject, globalMaxWorkers, repoPathHealth, enabled))
+	settings, err := actProjectInfrastructure(h, ctx, args)
+	if err != nil {
+		return err
+	}
+	return render(c, http.StatusOK, pages.EditProjectDialog(p, agents, h.isLocalRepoPathEnabled() && !remoteProject, settings.GlobalMaxWorkers, repoPathHealth, settings.CanManage, settings.ComputerEnabled))
 }
 
 func (h *Handler) DeleteProject(c echo.Context) error {
@@ -622,6 +619,7 @@ func (h *Handler) ViewSchedule(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	c.SetRequest(c.Request().WithContext(pages.WithScheduleToday(c.Request().Context(), c.QueryParam("calendar_today"), c.QueryParam("calendar_timezone"))))
 	// For HTMX requests, return just the schedule content
 	if isHTMX {
 		return render(c, http.StatusOK, pages.ScheduleContent(currentProject, tasks, weekOffset, agents, agentDefs, calendarState))
@@ -651,7 +649,8 @@ func render(c echo.Context, status int, component templ.Component) error {
 	if s := cardcursor.From(c.Request().Context()); s != nil && s.Err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, s.Err.Error())
 	}
-	ctx := c.Request().Context()
+	ctx := taskPaneContext(c)
+	ctx = templateui.WithChatScripts(ctx, c.Request().Header, isHTMX(c))
 	if h, ok := c.Get("handler").(*Handler); ok {
 		ctx = templateui.WithMessageAuthors(ctx, h.authEnabled())
 		if h.localBackend != nil {
@@ -661,8 +660,11 @@ func render(c echo.Context, status int, component templ.Component) error {
 
 		var servers []layout.RemoteServer
 		workspace := layout.WorkspaceProjectID(ctx, c.QueryParam("project_id"))
-		if !isHTMX(c) || models.IsAggregateProject(workspace) {
+		if !isHTMX(c) || models.IsAggregateProject(workspace) || c.Path() == "/tasks/new" {
 			servers = h.remoteServerGroups(ctx)
+		}
+		if c.Path() == "/tasks/new" {
+			ctx = layout.WithRemoteServers(ctx, servers)
 		}
 		if workspace == models.AllProjectsID {
 			projects, err := h.projectSvc.ListSelectorOptions(ctx)

@@ -154,7 +154,7 @@ func TestLLMService_ExecuteTaskWithAgent_PublishesInitialThreadExecutionStarted(
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	task := &models.Task{ProjectID: project.ID, Title: "Initial thread event", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "initial prompt", AgentID: &agent.ID}
+	task := &models.Task{ProjectID: project.ID, Title: "Initial thread event", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "Review [Tab expansion](ov://task/t2)", AgentID: &agent.ID}
 	if err := taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
@@ -173,6 +173,10 @@ func TestLLMService_ExecuteTaskWithAgent_PublishesInitialThreadExecutionStarted(
 	if exec == nil || exec.ID == "" {
 		t.Fatalf("expected execution with id, got %#v", exec)
 	}
+
+	require.Equal(t, task.Prompt, exec.PromptSent)
+	require.Contains(t, mock.LastCall().Prompt, "Review [Task: Tab expansion, task_id=t2]")
+	require.NotContains(t, mock.LastCall().Prompt, "ov://task/")
 
 	deadline := time.After(2 * time.Second)
 	for {
@@ -1366,6 +1370,8 @@ func TestLLMService_ExecuteTaskWithAgent_ClaimsToolBoundarySteering(t *testing.T
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetThreadInputRepo(threadInputRepo)
+	const draft = "review only [Tab expansion](ov://task/peer/r-1234567890abcdef-abc123)"
+	const rendered = "review only [Task: Tab expansion, task_id=r-1234567890abcdef-abc123]"
 	adapter := &taskSteeringProviderAdapter{}
 	svc.providerAdapters = map[models.LLMProvider]ProviderAdapter{models.LLMProvider("task-steer-test"): adapter}
 
@@ -1382,7 +1388,7 @@ func TestLLMService_ExecuteTaskWithAgent_ClaimsToolBoundarySteering(t *testing.T
 		TaskID:              task.ID,
 		InputMode:           models.ThreadInputModeQueued,
 		InputStatus:         models.ThreadInputPending,
-		Content:             "review only",
+		Content:             draft,
 		RunExecutionID:      "",
 		ExpectedTurnID:      "",
 		AttachmentSessionID: "",
@@ -1416,11 +1422,11 @@ func TestLLMService_ExecuteTaskWithAgent_ClaimsToolBoundarySteering(t *testing.T
 	if exec == nil || createdExecID == "" {
 		t.Fatal("expected execution")
 	}
-	if adapter.steering != "review only" {
+	if adapter.steering != rendered {
 		t.Fatalf("expected steering injected, got %q", adapter.steering)
 	}
 	wantContext := []llmcontracts.ChatContextMessage{
-		{Role: "user", Content: "review only"},
+		{Role: "user", Content: rendered},
 		{Role: "assistant", Content: "task output"},
 	}
 	if !reflect.DeepEqual(chatContext.Messages, wantContext) {
@@ -1433,6 +1439,7 @@ func TestLLMService_ExecuteTaskWithAgent_ClaimsToolBoundarySteering(t *testing.T
 	if updated == nil || updated.InputStatus != models.ThreadInputApplied {
 		t.Fatalf("expected steering applied, got %#v", updated)
 	}
+	require.Equal(t, draft, updated.Content)
 }
 
 func TestLLMService_HydrateTaskSteeringAttachmentsKeepsImagesStructured(t *testing.T) {
@@ -1553,6 +1560,24 @@ func TestLLMService_ExecuteTaskWithAgent_DoesNotReplayProviderCall(t *testing.T)
 	if updated == nil || updated.InputMode != models.ThreadInputModeQueued || updated.InputStatus != models.ThreadInputPending {
 		t.Fatalf("expected steering requeued after failed call, got %#v", updated)
 	}
+}
+
+func TestSendToTaskDuringWorkerFailureCleanup(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	agent := ensureDefaultAgent(t, env.LLMConfigs)
+	task := &models.Task{ProjectID: "default", Title: "Closing turn", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "test"}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "test"}
+	require.NoError(t, env.Executions.Create(ctx, exec))
+	svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
+	svc.SetThreadInputRepo(env.ThreadInputs)
+	svc.requeuePendingTaskSteeringForExecution(ctx, exec.ID)
+	// The execution is still running in the database while failure is finalized.
+	late, err := SteerTaskInput(ctx, env.Executions, env.ThreadInputs, task, "correction", models.TaskOriginWeb, nil)
+	require.NoError(t, err)
+	require.NotNil(t, late)
+	require.Equal(t, models.ThreadInputModeQueued, late.InputMode)
 }
 
 func TestLLMService_ExecuteTaskWithAgent_RequeuesToolBoundarySteeringOnFailure(t *testing.T) {
@@ -1690,6 +1715,8 @@ func TestLLMService_ExecuteTaskWithAgent_DrainsLocalSteering(t *testing.T) {
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetThreadInputRepo(threadInputRepo)
+	const draft = "change direction [Tab expansion](ov://task/peer/r-1234567890abcdef-abc123)"
+	const rendered = "change direction [Task: Tab expansion, task_id=r-1234567890abcdef-abc123]"
 	testProvider := models.LLMProvider("task-mid-turn-steer-test")
 	task := &models.Task{ProjectID: "default", Title: "Mid-turn Steer", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
@@ -1699,7 +1726,7 @@ func TestLLMService_ExecuteTaskWithAgent_DrainsLocalSteering(t *testing.T) {
 		testProvider: providerAdapterFunc(func(req llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
 			steering := &models.ThreadInput{
 				Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID,
-				AgentConfigID: req.Agent.ID, ExpectedTurnID: req.ExecID, Content: "change direction",
+				AgentConfigID: req.Agent.ID, ExpectedTurnID: req.ExecID, Content: draft,
 			}
 			require.NoError(t, threadInputRepo.CreateSteeringForActiveExecution(ctx, steering, req.ExecID))
 			steeringID = steering.ID
@@ -1707,9 +1734,9 @@ func TestLLMService_ExecuteTaskWithAgent_DrainsLocalSteering(t *testing.T) {
 			require.NotNil(t, callback)
 			input, err := callback(req.Ctx)
 			require.Len(t, input.Messages, 1)
-			require.Equal(t, "change direction", input.Messages[0].Text)
+			require.Equal(t, rendered, input.Messages[0].Text)
 			require.NotNil(t, input.Commit)
-			require.NoError(t, input.Commit(req.Ctx, []any{map[string]any{"type": "message", "role": "user", "content": "change direction"}}))
+			require.NoError(t, input.Commit(req.Ctx, []any{map[string]any{"type": "message", "role": "user", "content": input.Messages[0].Text}}))
 			if err != nil {
 				return llmcontracts.AgentResult{}, err
 			}
@@ -1726,6 +1753,7 @@ func TestLLMService_ExecuteTaskWithAgent_DrainsLocalSteering(t *testing.T) {
 	stored, err := threadInputRepo.GetByID(ctx, steeringID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
+	require.Equal(t, draft, stored.Content)
 }
 
 func TestLLMService_ExecuteTaskWithAgent_SteeringFilesArePublishedOnlyOnDelivery(t *testing.T) {
@@ -1806,7 +1834,7 @@ func TestLLMService_ExecuteTaskWithAgent_SteeringFilesArePublishedOnlyOnDelivery
 			require.Len(t, replay[req.ExecID], 1)
 			require.Contains(t, replay[req.ExecID][0].TranscriptJSON, "checkpoint 2")
 			// Recovery uses persisted applied status, not the callback's lifetime.
-			requeued, err := threadInputRepo.RequeuePendingSteeringForExecution(ctx, req.ExecID)
+			requeued, err := threadInputRepo.CloseWorkerSteering(ctx, req.ExecID)
 			require.NoError(t, err)
 			require.Empty(t, requeued)
 
@@ -3855,6 +3883,81 @@ func TestLLMService_ExecuteTaskWithAgent_CommitsWorktreeEditsAndPersistsDiff(t *
 	}
 }
 
+func TestGoalGitCommitFailureBeforeAchievement(t *testing.T) {
+	for _, action := range []string{models.GitCreatePR, models.GitMerge} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			env := teststores.New(t)
+			project := &models.Project{Name: "Pending goal", RepoPath: createTestGitRepo(t)}
+			require.NoError(t, env.Projects.Create(ctx, project))
+			agent := ensureDefaultAgent(t, env.LLMConfigs)
+			task := &models.Task{ProjectID: project.ID, Title: "Add a file", Prompt: "Create a file.", AgentID: &agent.ID,
+				Category: models.CategoryActive, Status: models.StatusPending, GitAutoAction: action, GitAutoTrigger: models.GitGoal}
+			require.NoError(t, env.Tasks.Create(ctx, task))
+			goals := NewTaskGoalService(env.TaskGoals, env.Tasks, nil)
+			_, err := goals.SetGoal(ctx, task.ID, "Check work", GoalOptions{})
+			require.NoError(t, err)
+			ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+			ws.SetTaskGoalService(goals)
+			mock := testutil.NewMockLLMCaller()
+			mock.Response = "Created a file."
+			mock.TextOnly = mock.Response
+			mock.OnCall = func(ctx context.Context, call testutil.MockLLMCall) {
+				if call.ExecID != "" {
+					require.NoError(t, os.WriteFile(filepath.Join(call.WorkDir, "feature.txt"), []byte("feature\n"), 0644))
+					gitDir := runGitTest(t, call.WorkDir, "rev-parse", "--absolute-git-dir")
+					require.NoError(t, os.WriteFile(filepath.Join(gitDir, "index.lock"), nil, 0600))
+				}
+			}
+			svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
+			svc.SetLLMCaller(mock)
+			svc.SetWorktreeService(ws)
+			execution, err := svc.ExecuteTaskWithAgent(ctx, *task, *agent)
+			require.NoError(t, err)
+			updated, err := env.Tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecFailed, execution.Status)
+			require.Equal(t, models.StatusFailed, updated.Status)
+			require.Empty(t, updated.GitAutoRun)
+			require.Contains(t, updated.GitAutoError, "Could not commit task changes")
+		})
+	}
+}
+
+func TestLLMService_ExecuteTaskWithAgent_AutoPREnabledDuringRun(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	project := &models.Project{Name: "Mid-run Auto-PR", RepoPath: createTestGitRepo(t)}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	agent := ensureDefaultAgent(t, env.LLMConfigs)
+	task := &models.Task{ProjectID: project.ID, Title: "Add a file", Prompt: "Create a file.", AgentID: &agent.ID, Category: models.CategoryActive, Status: models.StatusPending}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	require.False(t, task.HasGitAutomation())
+
+	mock := testutil.NewMockLLMCaller()
+	mock.Response = "Created a file."
+	mock.TextOnly = mock.Response
+	mock.OnCall = func(ctx context.Context, call testutil.MockLLMCall) {
+		if call.ExecID == "" {
+			return
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(call.WorkDir, "feature.txt"), []byte("feature\n"), 0644))
+		require.NoError(t, env.Tasks.UpdateDetailProperty(ctx, task.ID, "git_auto_action", models.GitCreatePR))
+	}
+	svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
+	svc.SetLLMCaller(mock)
+	svc.SetWorktreeService(NewWorktreeService(env.Tasks, env.Projects, env.Settings))
+	execution, err := svc.ExecuteTaskWithAgent(ctx, *task, *agent)
+	require.NoError(t, err)
+	updated, err := env.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.GitCreatePR, updated.GitAutoAction)
+	require.Equal(t, models.ExecFailed, execution.Status)
+	require.Equal(t, models.StatusFailed, updated.Status)
+	require.Empty(t, updated.GitAutoRun)
+	require.NotEmpty(t, updated.GitAutoError)
+}
+
 func TestLLMService_ExecuteTaskWithAgent_AllowsCompletionWithoutCodeChanges(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
@@ -5222,7 +5325,7 @@ func TestTaskRuntimeEditTask(t *testing.T) {
 	taskSvc.SetDeletionUploadsDir(t.TempDir())
 	svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
 	svc.SetTaskService(taskSvc)
-	rt := svc.taskActionRuntimeTools(ctx, *caller)
+	rt := svc.TaskActionRuntimeTools(ctx, *caller)
 	require.True(t, rt.HasDefinition("edit_task"))
 	attachment := filepath.Join(t.TempDir(), "input.txt")
 	require.NoError(t, os.WriteFile(attachment, []byte("task attachment"), 0600))
@@ -5294,10 +5397,66 @@ func TestTaskRuntimeApplicationProviderCannotBypassPolicy(t *testing.T) {
 			},
 		}
 	})
-	rt := svc.taskActionRuntimeTools(context.Background(), models.Task{ID: "task", ProjectID: "project"}, "execution")
+	rt := svc.TaskActionRuntimeTools(context.Background(), models.Task{ID: "task", ProjectID: "project"}, "execution")
 	require.True(t, called)
 	require.False(t, rt.HasDefinition("cancel_task"))
 	_, handled, _, err := rt.Executor(context.Background(), "cancel_task", json.RawMessage(`{}`))
 	require.NoError(t, err)
 	require.False(t, handled)
+}
+
+func TestWorkerSteeringDuringFailedAutoPR(t *testing.T) {
+	ctx := t.Context()
+	env := teststores.New(t)
+	project := &models.Project{Name: "Worker steering", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	agent := ensureDefaultAgent(t, env.LLMConfigs)
+	task := &models.Task{ProjectID: project.ID, Title: "Add a file", Prompt: "Create a file.", AgentID: &agent.ID, Category: models.CategoryActive, Status: models.StatusPending, GitAutoAction: models.GitCreatePR, MergeTargetBranch: GetDefaultBranch(project.RepoPath)}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
+	svc.SetThreadInputRepo(env.ThreadInputs)
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	svc.SetWorktreeService(ws)
+	ws.SetLLMService(svc)
+	svc.taskPullRequestRepo = env.TaskPullRequests
+	var run string
+	steer := func(text string) *models.ThreadInput {
+		input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, ExpectedTurnID: run, Content: text}
+		require.NoError(t, env.ThreadInputs.CreateSteeringForActiveExecution(ctx, input, run))
+		return input
+	}
+	mock := testutil.NewMockLLMCaller()
+	mock.Response = "Created a file."
+	mock.TextOnly = mock.Response
+	mock.OnCall = func(ctx context.Context, call testutil.MockLLMCall) {
+		if call.ExecID == "" {
+			return
+		}
+		run = call.ExecID
+		require.NoError(t, os.WriteFile(filepath.Join(call.WorkDir, "feature.txt"), []byte("feature\n"), 0644))
+		require.Equal(t, models.ThreadInputModeSteering, steer("before finalization").InputMode)
+	}
+	svc.SetLLMCaller(mock)
+	var late *models.ThreadInput
+	svc.githubIssueRuntime = &fakeGitHubIssueRuntimeProvider{publishBranchFn: func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+		active, err := env.Executions.GetByID(ctx, run)
+		require.NoError(t, err)
+		require.Equal(t, models.ExecRunning, active.Status)
+		late = steer("during push")
+		return nil, fmt.Errorf("offline")
+	}}
+	result, err := svc.ExecuteTaskWithAgent(ctx, *task, *agent)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecFailed, result.Status)
+	require.NotNil(t, late)
+	require.Equal(t, models.ThreadInputModeQueued, late.InputMode)
+	pending, err := env.ThreadInputs.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	require.Equal(t, "before finalization", pending[0].Content)
+	require.Equal(t, late.ID, pending[1].ID)
+	for _, input := range pending {
+		require.Equal(t, models.ThreadInputModeQueued, input.InputMode)
+		require.Empty(t, input.ExpectedTurnID)
+	}
 }

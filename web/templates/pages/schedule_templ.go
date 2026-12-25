@@ -16,14 +16,14 @@ import (
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
+	"net/url"
 	"slices"
 	"time"
 )
 
 type WeekDay struct {
-	Date    time.Time
-	IsToday bool
-	Tasks   []persistence.TaskWithSchedule
+	Date  time.Time
+	Tasks []persistence.TaskWithSchedule
 }
 
 type TaskOccurrence struct {
@@ -41,68 +41,6 @@ type TimeSlot struct {
 	Label string
 }
 
-// schedNextOccurrence returns the next occurrence after t, preserving local time-of-day across DST.
-func schedNextOccurrence(t, anchor time.Time, repeatType models.RepeatType, interval int) time.Time {
-	switch repeatType {
-	case models.RepeatSeconds:
-		return t.Add(time.Duration(interval) * time.Second)
-	case models.RepeatMinutes:
-		return t.Add(time.Duration(interval) * time.Minute)
-	case models.RepeatHours:
-		return t.Add(time.Duration(interval) * time.Hour)
-	case models.RepeatDaily:
-		return t.AddDate(0, 0, interval)
-	case models.RepeatWeekly:
-		return t.AddDate(0, 0, 7*interval)
-	case models.RepeatMonthly:
-		return schedMonthlyOccurrence(anchor, t, interval)
-	default:
-		return t.AddDate(0, 0, 1)
-	}
-}
-
-// schedPrevOccurrence returns the previous occurrence before t, preserving local time-of-day across DST.
-func schedPrevOccurrence(t, anchor time.Time, repeatType models.RepeatType, interval int) time.Time {
-	switch repeatType {
-	case models.RepeatSeconds:
-		return t.Add(-time.Duration(interval) * time.Second)
-	case models.RepeatMinutes:
-		return t.Add(-time.Duration(interval) * time.Minute)
-	case models.RepeatHours:
-		return t.Add(-time.Duration(interval) * time.Hour)
-	case models.RepeatDaily:
-		return t.AddDate(0, 0, -interval)
-	case models.RepeatWeekly:
-		return t.AddDate(0, 0, -7*interval)
-	case models.RepeatMonthly:
-		return schedMonthlyOccurrence(anchor, t, -interval)
-	default:
-		return t.AddDate(0, 0, -1)
-	}
-}
-
-func schedMonthlyOccurrence(anchor, current time.Time, monthDelta int) time.Time {
-	monthsFromAnchor := (current.Year()-anchor.Year())*12 + int(current.Month()-anchor.Month())
-	return models.AddMonthsClamped(anchor, monthsFromAnchor+monthDelta)
-}
-
-// occurrencesPerHour calculates how many times a sub-daily task runs per hour.
-func occurrencesPerHour(repeatType models.RepeatType, interval int) int {
-	switch repeatType {
-	case models.RepeatSeconds:
-		return 3600 / interval
-	case models.RepeatMinutes:
-		return 60 / interval
-	case models.RepeatHours:
-		if interval <= 1 {
-			return 1
-		}
-		return 0 // less than once per hour
-	default:
-		return 0
-	}
-}
-
 func buildTaskOccurrenceMap(tasks []persistence.TaskWithSchedule, startOfWeek time.Time) map[string][]TaskOccurrence {
 	// End of week (Saturday)
 	endOfWeek := startOfWeek.AddDate(0, 0, 6)
@@ -116,60 +54,11 @@ func buildTaskOccurrenceMap(tasks []persistence.TaskWithSchedule, startOfWeek ti
 			if task.Schedule.RepeatType != models.RepeatOnce {
 				// Sub-daily schedules (seconds, minutes, hours): add one card per hour
 				// to keep the calendar clean instead of flooding with hundreds of entries.
-				if task.Schedule.RepeatType.IsSubDaily() {
+				switch task.Schedule.RepeatType {
+				case models.RepeatSeconds, models.RepeatMinutes, models.RepeatHours:
 					addSubDailyOccurrences(tasksByDateTime, task, startOfWeek, endOfWeek)
-					continue
-				}
-				if task.Schedule.RepeatType == models.RepeatDaily || task.Schedule.RepeatType == models.RepeatWeekly {
+				case models.RepeatDaily, models.RepeatWeekly, models.RepeatMonthly:
 					addCalendarDayOccurrences(tasksByDateTime, task, startOfWeek, endOfWeek)
-					continue
-				}
-
-				// Convert reference time to local for DST-aware calendar placement.
-				// DB stores UTC; calendar grid uses local dates/hours.
-				// Use NextRun if set (indicates task has executed or been rescheduled),
-				// otherwise use RunAt (new schedule that hasn't run yet).
-				anchor := task.Schedule.RunAt.Local()
-				var currentRun time.Time
-				if task.Schedule.NextRun != nil {
-					currentRun = (*task.Schedule.NextRun).Local()
-				} else {
-					currentRun = task.Schedule.RunAt.Local()
-				}
-
-				// Rewind for historical weeks, but never invent occurrences before RunAt.
-				firstRun := startOfWeek
-				if anchor.After(firstRun) {
-					firstRun = anchor
-				}
-				if currentRun.Before(anchor) {
-					currentRun = anchor
-				}
-				// Uses AddDate for DST-aware calendar day arithmetic (not fixed 24h durations).
-				for !currentRun.Before(firstRun) {
-					prevRun := schedPrevOccurrence(currentRun, anchor, task.Schedule.RepeatType, task.Schedule.RepeatInterval)
-					if prevRun.Before(firstRun) {
-						break
-					}
-					currentRun = prevRun
-				}
-
-				// Fast-forward to the first occurrence in the week if still before it
-				for currentRun.Before(firstRun) {
-					currentRun = schedNextOccurrence(currentRun, anchor, task.Schedule.RepeatType, task.Schedule.RepeatInterval)
-				}
-
-				// Generate occurrences up to the end of the week. Monthly advancement
-				// remains anchored to RunAt so clamped dates do not drift.
-				for !currentRun.After(endOfWeek) {
-					if !currentRun.Before(startOfWeek) {
-						dateTimeKey := fmt.Sprintf("%s-%02d", currentRun.Format("2006-01-02"), currentRun.Hour())
-						tasksByDateTime[dateTimeKey] = append(tasksByDateTime[dateTimeKey], TaskOccurrence{
-							Task:           task,
-							OccurrenceTime: currentRun,
-						})
-					}
-					currentRun = schedNextOccurrence(currentRun, anchor, task.Schedule.RepeatType, task.Schedule.RepeatInterval)
 				}
 			} else {
 				// For one-time tasks, use NextRun if set (rescheduled), otherwise use RunAt
@@ -183,7 +72,7 @@ func buildTaskOccurrenceMap(tasks []persistence.TaskWithSchedule, startOfWeek ti
 				// Only add if within the week
 				if !scheduleTime.Before(startOfWeek) && !scheduleTime.After(endOfWeek) {
 					// Convert to local time for calendar placement - DB stores UTC but calendar uses local dates/hours
-					localTime := scheduleTime.Local()
+					localTime := scheduleTime.In(startOfWeek.Location())
 					dateTimeKey := fmt.Sprintf("%s-%02d", localTime.Format("2006-01-02"), localTime.Hour())
 					tasksByDateTime[dateTimeKey] = append(tasksByDateTime[dateTimeKey], TaskOccurrence{
 						Task:           task,
@@ -226,50 +115,27 @@ func addCalendarDayOccurrences(tasksByDateTime map[string][]TaskOccurrence, task
 	if models.ValidateScheduleRepeatInterval(task.Schedule.RepeatInterval) != nil {
 		return
 	}
-	next := task.Schedule.RunAt
-	if next.Before(startOfWeek) {
-		next = *task.Schedule.ComputeNextRun(startOfWeek.Add(-time.Nanosecond))
-	}
-	for !next.After(endOfWeek) {
-		local := next.Local()
+	next := task.Schedule.ComputeNextRun(startOfWeek.Add(-time.Nanosecond))
+	for next != nil && !next.After(endOfWeek) {
+		local := next.In(startOfWeek.Location())
 		key := fmt.Sprintf("%s-%02d", local.Format("2006-01-02"), local.Hour())
 		tasksByDateTime[key] = append(tasksByDateTime[key], TaskOccurrence{
 			Task: task, OccurrenceTime: local,
 		})
-		next = *task.Schedule.ComputeNextRun(next)
+		next = task.Schedule.ComputeNextRun(*next)
 	}
 }
 
 // addSubDailyOccurrences adds one card per hour for sub-daily schedules (seconds/minutes/hours).
 // This keeps the calendar clean — e.g. a task running every 5 seconds adds just one card per hour
 // showing the frequency, rather than 720 individual cards.
-// For RepeatHours with interval > 1 (e.g. every 2 hours), only places cards at hours
-// aligned with the schedule's RunAt anchor.
+// Jump directly to the next occupied hour, including individually moved runs.
 func addSubDailyOccurrences(tasksByDateTime map[string][]TaskOccurrence, task persistence.TaskWithSchedule, startOfWeek, endOfWeek time.Time) {
 	if models.ValidateScheduleRepeatInterval(task.Schedule.RepeatInterval) != nil {
 		return
 	}
-	unit := time.Second
-	switch task.Schedule.RepeatType {
-	case models.RepeatMinutes:
-		unit = time.Minute
-	case models.RepeatHours:
-		unit = time.Hour
-	}
-	interval := time.Duration(task.Schedule.RepeatInterval) * unit
-	anchor := task.Schedule.RunAt.Local()
-	// Use elapsed time from RunAt, just as the scheduler does. Jump directly
-	// into the visible week without iterating through old occurrences.
 	atOrAfter := func(boundary time.Time) time.Time {
-		if !boundary.After(anchor) {
-			return anchor
-		}
-		elapsed := boundary.Sub(anchor)
-		steps := elapsed / interval
-		if elapsed%interval != 0 {
-			steps++
-		}
-		return anchor.Add(steps * interval)
+		return task.Schedule.ComputeNextRun(boundary.Add(-time.Nanosecond)).In(startOfWeek.Location())
 	}
 	seen := make(map[string]bool)
 	for next := atOrAfter(startOfWeek); !next.After(endOfWeek); {
@@ -289,36 +155,17 @@ func addSubDailyOccurrences(tasksByDateTime map[string][]TaskOccurrence, task pe
 	}
 }
 
-func buildWeekTimeline(weekOffset int) []WeekDay {
-	now := time.Now()
-
-	// Get the start of the current week (Sunday)
-	startOfWeek := now
-	for startOfWeek.Weekday() != time.Sunday {
-		startOfWeek = startOfWeek.AddDate(0, 0, -1)
-	}
-	// Set to start of day
-	startOfWeek = time.Date(startOfWeek.Year(), startOfWeek.Month(), startOfWeek.Day(), 0, 0, 0, 0, startOfWeek.Location())
-
-	// Apply week offset
-	startOfWeek = startOfWeek.AddDate(0, 0, weekOffset*7)
+func buildWeekTimeline(weekOffset int, reference ...time.Time) []WeekDay {
+	startOfWeek := getStartOfWeek(weekOffset, reference...)
 
 	// Build the 7 days of the week
 	var weekDays []WeekDay
 	currentDate := startOfWeek
-	today := time.Now()
 
 	for i := 0; i < 7; i++ {
-		// Only highlight today when viewing the current week
-		isToday := weekOffset == 0 &&
-			currentDate.Year() == today.Year() &&
-			currentDate.Month() == today.Month() &&
-			currentDate.Day() == today.Day()
-
 		weekDays = append(weekDays, WeekDay{
-			Date:    currentDate,
-			IsToday: isToday,
-			Tasks:   []persistence.TaskWithSchedule{}, // Not used anymore
+			Date:  currentDate,
+			Tasks: []persistence.TaskWithSchedule{}, // Not used anymore
 		})
 		currentDate = currentDate.AddDate(0, 0, 1)
 	}
@@ -357,7 +204,7 @@ func formatTime(t *time.Time) string {
 	if t == nil {
 		return ""
 	}
-	return t.Local().Format("3:04 PM")
+	return t.Format("3:04 PM")
 }
 
 func exactScheduleNextRun(schedule *models.Schedule) string {
@@ -393,8 +240,11 @@ func scheduleDisplayTitle(task persistence.TaskWithSchedule) string {
 	return task.Task.Title
 }
 
-func getStartOfWeek(weekOffset int) time.Time {
+func getStartOfWeek(weekOffset int, reference ...time.Time) time.Time {
 	now := time.Now()
+	if len(reference) > 0 {
+		now = reference[0]
+	}
 	startOfWeek := now
 	for startOfWeek.Weekday() != time.Sunday {
 		startOfWeek = startOfWeek.AddDate(0, 0, -1)
@@ -404,10 +254,10 @@ func getStartOfWeek(weekOffset int) time.Time {
 	return startOfWeek.AddDate(0, 0, weekOffset*7)
 }
 
-func buildWeekData(tasks []persistence.TaskWithSchedule, weekOffset int) WeekData {
-	startOfWeek := getStartOfWeek(weekOffset)
+func buildWeekData(tasks []persistence.TaskWithSchedule, weekOffset int, reference ...time.Time) WeekData {
+	startOfWeek := getStartOfWeek(weekOffset, reference...)
 	return WeekData{
-		WeekDays:        buildWeekTimeline(weekOffset),
+		WeekDays:        buildWeekTimeline(weekOffset, reference...),
 		TasksByDateTime: buildTaskOccurrenceMap(tasks, startOfWeek),
 	}
 }
@@ -508,7 +358,7 @@ func SchedulePrimaryAgentSelector(selected *string, agentDefs []persistence.Agen
 				var templ_7745c5c3_Var4 string
 				templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ad.ID).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 434, Col: 18}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 284, Col: 18}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
 				if templ_7745c5c3_Err != nil {
@@ -531,7 +381,7 @@ func SchedulePrimaryAgentSelector(selected *string, agentDefs []persistence.Agen
 				var templ_7745c5c3_Var5 string
 				templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Name)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 439, Col: 14}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 289, Col: 14}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 				if templ_7745c5c3_Err != nil {
@@ -549,7 +399,7 @@ func SchedulePrimaryAgentSelector(selected *string, agentDefs []persistence.Agen
 					var templ_7745c5c3_Var6 string
 					templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Model)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 441, Col: 17}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 291, Col: 17}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 					if templ_7745c5c3_Err != nil {
@@ -603,7 +453,7 @@ func Schedule(projects []models.Project, currentProject *models.Project, tasks [
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = scheduleContent(currentProject, buildWeekData(tasks, weekOffset), weekOffset, agents, agentDefs, calendarState...).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = scheduleContent(currentProject, buildWeekData(tasks, weekOffset, scheduleReferenceDate(ctx)), weekOffset, agents, agentDefs, calendarState...).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -635,7 +485,7 @@ func ScheduleContent(currentProject *models.Project, tasks []persistence.TaskWit
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = scheduleContent(currentProject, buildWeekData(tasks, weekOffset), weekOffset, agents, agentDefs, calendarState...).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = scheduleContent(currentProject, buildWeekData(tasks, weekOffset, scheduleReferenceDate(ctx)), weekOffset, agents, agentDefs, calendarState...).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -667,13 +517,52 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 		var templ_7745c5c3_Var11 string
 		templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression(projectID(currentProject)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 461, Col: 100}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 311, Col: 100}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "\" data-calendar-today=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var12 string
+		templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleReferenceDate(ctx).Format("2006-01-02")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 311, Col: 172}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "\" data-requested-zone=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var13 string
+		templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleRequestedZone(ctx)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 311, Col: 223}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "\" data-week-offset=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var14 string
+		templ_7745c5c3_Var14, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(weekOffset)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 311, Col: 267}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var14)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -681,7 +570,7 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "<!-- Header: Row 1 – Title + New Task button --><div class=\"flex-shrink-0 sticky top-0 z-30 pb-2 md:relative md:z-auto\"><div data-page-header class=\"flex justify-between items-center mb-6\"><h2 class=\"text-2xl font-bold\">Schedule</h2><div id=\"schedule-selection-slot\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "<!-- Header: Row 1 – Title + New Task button --><div class=\"flex-shrink-0 sticky top-0 z-30 pb-2 md:relative md:z-auto\"><div data-page-header class=\"flex justify-between items-center mb-6\"><h2 class=\"text-2xl font-bold\">Schedule</h2><div id=\"schedule-selection-slot\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -689,7 +578,7 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "</div><div id=\"schedule-header-actions\" class=\"icon-action-group\"><button class=\"sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square\" aria-label=\"New Scheduled Task\" data-tooltip-disabled onclick=\"openNewScheduledTaskModal()\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "</div><div id=\"schedule-header-actions\" class=\"icon-action-group\"><button class=\"sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square\" aria-label=\"New Scheduled Task\" data-tooltip-disabled onclick=\"openNewScheduledTaskModal()\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -697,11 +586,11 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "</button>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "</button>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Var12 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_Var15 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -713,17 +602,17 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "<li><button type=\"button\" data-calendar-action=\"pause_all\">Pause all</button></li><li><button type=\"button\" data-calendar-action=\"resume_all\" hidden>Resume all</button></li>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "<li><button type=\"button\" data-calendar-action=\"pause_all\">Pause all</button></li><li><button type=\"button\" data-calendar-action=\"resume_all\" hidden>Resume all</button></li>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = components.CardActionDropdown(components.CardActionDropdownConfig{Label: "Calendar actions", TriggerClass: "sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square", IconClass: "h-5 w-5"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var12), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = components.CardActionDropdown(components.CardActionDropdownConfig{Label: "Calendar actions", TriggerClass: "sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square", IconClass: "h-5 w-5"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var15), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "</div></div><!-- Header: Row 2 – Week navigation controls --><div class=\"flex items-center gap-2\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "</div></div><!-- Header: Row 2 – Week navigation controls --><div class=\"flex items-center gap-2\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -731,48 +620,48 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 			templ_7745c5c3_Buffer := templ.GetBuffer()
 			var templ_7745c5c3_ElementScripts []templ.ComponentScript
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "<button")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<button")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if weekOffset == 0 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, " disabled")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, " disabled")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, " hx-get=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, " hx-get=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var13 string
-			templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/schedule?project_id=%s", projectID(currentProject))).Resolve(ctx)
+			var templ_7745c5c3_Var16 string
+			templ_7745c5c3_Var16, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/schedule?project_id=%s&calendar_today=%s&calendar_timezone=%s", projectID(currentProject), scheduleReferenceDate(ctx).Format("2006-01-02"), url.QueryEscape(scheduleRequestedZone(ctx)))).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 486, Col: 79}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 336, Col: 211}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "\" hx-target=\"#schedule-content\" hx-swap=\"outerHTML show:none swap:0ms\" hx-push-url=\"true\" class=\"")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var16)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var14 = []any{"btn btn-xs btn-ghost", templ.KV("btn-disabled", weekOffset == 0)}
-			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var14...)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "\" hx-target=\"#schedule-content\" hx-swap=\"outerHTML show:none swap:0ms\" hx-push-url=\"true\" class=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var15 string
-			templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var14).String()).Resolve(ctx)
+			var templ_7745c5c3_Var17 = []any{"btn btn-xs btn-ghost", templ.KV("btn-disabled", weekOffset == 0)}
+			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var17...)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var18 string
+			templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var17).String()).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
 				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1, Col: 0}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var15)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var18)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "\" aria-label=\"Go to current week\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "\" aria-label=\"Go to current week\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -786,46 +675,46 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, ">Today</button><div class=\"flex items-center gap-0\"><button hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, ">Today</button><div class=\"flex items-center gap-0\"><button hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var16 string
-		templ_7745c5c3_Var16, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/schedule?project_id=%s&week=%d", projectID(currentProject), weekOffset-1)).Resolve(ctx)
+		var templ_7745c5c3_Var19 string
+		templ_7745c5c3_Var19, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/schedule?project_id=%s&week=%d&calendar_today=%s&calendar_timezone=%s", projectID(currentProject), weekOffset-1, scheduleReferenceDate(ctx).Format("2006-01-02"), url.QueryEscape(scheduleRequestedZone(ctx)))).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 497, Col: 102}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 347, Col: 234}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var16)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "\" hx-target=\"#schedule-content\" hx-swap=\"outerHTML show:none swap:0ms\" hx-push-url=\"true\" class=\"btn btn-xs btn-ghost px-1\" aria-label=\"Previous week\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M15 19l-7-7 7-7\"></path></svg></button> <button hx-get=\"")
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var19)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var17 string
-		templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/schedule?project_id=%s&week=%d", projectID(currentProject), weekOffset+1)).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 509, Col: 102}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var17)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "\" hx-target=\"#schedule-content\" hx-swap=\"outerHTML show:none swap:0ms\" hx-push-url=\"true\" class=\"btn btn-xs btn-ghost px-1\" aria-label=\"Previous week\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-3.5 w-3.5\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"m15 18-6-6 6-6\"></path></svg></button> <button hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "\" hx-target=\"#schedule-content\" hx-swap=\"outerHTML show:none swap:0ms\" hx-push-url=\"true\" class=\"btn btn-xs btn-ghost px-1\" aria-label=\"Next week\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M9 5l7 7-7 7\"></path></svg></button></div><span class=\"text-sm select-none\">")
+		var templ_7745c5c3_Var20 string
+		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/schedule?project_id=%s&week=%d&calendar_today=%s&calendar_timezone=%s", projectID(currentProject), weekOffset+1, scheduleReferenceDate(ctx).Format("2006-01-02"), url.QueryEscape(scheduleRequestedZone(ctx)))).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 359, Col: 234}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var18 string
-		templ_7745c5c3_Var18, templ_7745c5c3_Err = templ.JoinStringErrs(formatWeekRange(weekData.WeekDays))
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 521, Col: 74}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var18))
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "\" hx-target=\"#schedule-content\" hx-swap=\"outerHTML show:none swap:0ms\" hx-push-url=\"true\" class=\"btn btn-xs btn-ghost px-1\" aria-label=\"Next week\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-3.5 w-3.5\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"m9 6 6 6-6 6\"></path></svg></button></div><span class=\"text-sm select-none\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "</span></div></div>")
+		var templ_7745c5c3_Var21 string
+		templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(formatWeekRange(weekData.WeekDays))
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 371, Col: 74}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "</span></div></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -833,710 +722,722 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "<!-- Week Timeline View --><div id=\"schedule-calendar-viewport\"><div id=\"schedule-timeline-container\" class=\"bg-base-100 rounded-lg shadow-lg overflow-x-auto flex flex-1 flex-col min-h-0 overflow-y-auto opacity-0\" style=\"border: 1px solid var(--ov-schedule-grid-border); overscroll-behavior-y: none;\"><div class=\"min-w-[800px] flex flex-1 flex-col min-h-0\"><!-- Day Headers --><div class=\"grid bg-base-200 sticky top-0 z-20\" style=\"grid-template-columns: 60px repeat(7, 1fr); border-bottom: 1px solid var(--ov-schedule-grid-border);\"><div class=\"p-2 text-center font-semibold text-xs\" style=\"border-right: 1px solid var(--ov-schedule-grid-border);\"></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "<!-- Week Timeline View --><div id=\"schedule-calendar-viewport\"><div id=\"schedule-timeline-container\" class=\"bg-base-100 rounded-lg shadow-lg overflow-x-auto flex flex-1 flex-col min-h-0 overflow-y-auto opacity-0\" style=\"border: 1px solid var(--ov-schedule-grid-border); overscroll-behavior-y: none;\"><div class=\"min-w-[800px] flex flex-1 flex-col min-h-0\"><!-- Day Headers --><div class=\"grid bg-base-200 sticky top-0 z-20\" style=\"grid-template-columns: 60px repeat(7, 1fr); border-bottom: 1px solid var(--ov-schedule-grid-border);\"><div class=\"p-2 text-center font-semibold text-xs\" style=\"border-right: 1px solid var(--ov-schedule-grid-border);\"></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, day := range weekData.WeekDays {
-			{
-				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
-				templ_7745c5c3_Buffer := templ.GetBuffer()
-				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "<div data-calendar-day=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var19 string
-				templ_7745c5c3_Var19, templ_7745c5c3_Err = templruntime.NewAttributeExpression(day.Date.Format("2006-01-02")).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 535, Col: 56}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var19)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "\" title=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var20 string
-				templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Click to select or deselect a day\nClick and drag across header to select days").Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 536, Col: 116}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "\" data-start=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var21 string
-				templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(day.Date.Unix())).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 537, Col: 47}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "\" data-end=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var22 string
-				templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(day.Date.AddDate(0, 0, 1).Unix())).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 538, Col: 62}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "\" role=\"button\" tabindex=\"0\" aria-pressed=\"false\" aria-label=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var23 string
-				templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Select " + day.Date.Format("Monday January 2, 2006")).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 540, Col: 73}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "\" class=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var24 = []any{"p-2 text-center last:border-r-0",
-					templ.KV("bg-indigo-900 bg-opacity-10", day.IsToday),
-				}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var24...)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var25 string
-				templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var24).String()).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1, Col: 0}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "\" style=\"border-right: 1px solid var(--ov-schedule-grid-border);\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templ.RenderScriptItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_ElementScripts...)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteTo(templ_7745c5c3_ElementWriter)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "<div data-calendar-day=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			{
-				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
-				templ_7745c5c3_Buffer := templ.GetBuffer()
-				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "<div class=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var26 = []any{"font-semibold text-xs", templ.KV("font-bold text-indigo-400", day.IsToday)}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var26...)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var27 string
-				templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var26).String()).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1, Col: 0}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templ.RenderScriptItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_ElementScripts...)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteTo(templ_7745c5c3_ElementWriter)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
+			var templ_7745c5c3_Var22 string
+			templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(day.Date.Format("2006-01-02")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 385, Col: 56}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, ">")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "\" title=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var23 string
+			templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Click to select or deselect a day\nClick and drag across header to select days").Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 386, Col: 116}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "\" data-start=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var24 string
+			templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(day.Date.Unix())).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 387, Col: 47}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "\" data-end=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var25 string
+			templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(day.Date.AddDate(0, 0, 1).Unix())).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 388, Col: 62}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "\" role=\"button\" tabindex=\"0\" aria-pressed=\"false\" aria-label=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var26 string
+			templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Select " + day.Date.Format("Monday January 2, 2006")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 390, Col: 73}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "\" class=\"p-2 text-center last:border-r-0\" style=\"border-right: 1px solid var(--ov-schedule-grid-border);\"><div data-calendar-day-label class=\"font-semibold text-xs\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var27 string
+			templ_7745c5c3_Var27, templ_7745c5c3_Err = templ.JoinStringErrs(day.Date.Weekday().String()[:3])
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 395, Col: 41}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var27))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "</div><div class=\"text-[10px] opacity-60\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var28 string
-			templ_7745c5c3_Var28, templ_7745c5c3_Err = templ.JoinStringErrs(day.Date.Weekday().String()[:3])
+			templ_7745c5c3_Var28, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%s %d", day.Date.Month().String()[:3], day.Date.Day()))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 548, Col: 41}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 398, Col: 77}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var28))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</div><div class=\"text-[10px] opacity-60\">")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var29 string
-			templ_7745c5c3_Var29, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%s %d", day.Date.Month().String()[:3], day.Date.Day()))
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 551, Col: 77}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var29))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "</div></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "</div></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "</div><!-- Timeline Grid --><div class=\"relative flex flex-1 flex-col min-h-0\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</div><!-- Timeline Grid --><div class=\"relative flex flex-1 flex-col min-h-0\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, slot := range getTimeSlots() {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "<div class=\"grid flex-1 schedule-grid-row last:border-b-0\" style=\"grid-template-columns: 60px repeat(7, 1fr); border-bottom: 1px solid var(--ov-schedule-grid-border);\"><!-- Time Label --><div data-calendar-hour=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<div class=\"grid flex-1 schedule-grid-row last:border-b-0\" style=\"grid-template-columns: 60px repeat(7, 1fr); border-bottom: 1px solid var(--ov-schedule-grid-border);\"><!-- Time Label --><div data-calendar-hour=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var29 string
+			templ_7745c5c3_Var29, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(slot.Hour)).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 408, Col: 54}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var29)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "\" role=\"button\" tabindex=\"0\" aria-pressed=\"false\" aria-label=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var30 string
-			templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(slot.Hour)).Resolve(ctx)
+			templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Select " + slot.Label + " across displayed dates").Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 561, Col: 54}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 408, Col: 168}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var30)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "\" role=\"button\" tabindex=\"0\" aria-pressed=\"false\" aria-label=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "\" class=\"py-1 px-2 text-[10px] font-medium text-right bg-base-200 schedule-time-label\" style=\"border-right: 1px solid var(--ov-schedule-grid-border);\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var31 string
-			templ_7745c5c3_Var31, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Select " + slot.Label + " across displayed dates").Resolve(ctx)
+			templ_7745c5c3_Var31, templ_7745c5c3_Err = templ.JoinStringErrs(slot.Label)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 561, Col: 168}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 409, Col: 20}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var31)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "\" class=\"py-1 px-2 text-[10px] font-medium text-right bg-base-200 schedule-time-label\" style=\"border-right: 1px solid var(--ov-schedule-grid-border);\">")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var31))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var32 string
-			templ_7745c5c3_Var32, templ_7745c5c3_Err = templ.JoinStringErrs(slot.Label)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 562, Col: 20}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var32))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "</div><!-- Day Columns -->")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "</div><!-- Day Columns -->")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			for _, day := range weekData.WeekDays {
 				hourInterval := scheduleHourInterval(day.Date, slot.Hour)
-				{
-					templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
-					templ_7745c5c3_Buffer := templ.GetBuffer()
-					var templ_7745c5c3_ElementScripts []templ.ComponentScript
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "<div class=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var33 = []any{"p-0.5 min-h-[32px] min-w-0 last:border-r-0 drop-zone",
-						templ.KV("bg-indigo-900 bg-opacity-5", day.IsToday),
-					}
-					templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var33...)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var34 string
-					templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var33).String()).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1, Col: 0}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "\" data-date=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var35 string
-					templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(day.Date.Format("2006-01-02")).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 572, Col: 50}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "\" data-hour=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var36 string
-					templ_7745c5c3_Var36, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", slot.Hour)).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 573, Col: 49}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "\" data-start=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var37 string
-					templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(hourInterval.StartAt)).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 574, Col: 81}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\" data-end=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var38 string
-					templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(hourInterval.EndAt)).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 575, Col: 77}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "\" title=\"Select schedules (Drag empty space)\" style=\"border-right: 1px solid var(--ov-schedule-grid-border);\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templ.RenderScriptItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_ElementScripts...)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteTo(templ_7745c5c3_ElementWriter)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ.ReleaseBuffer(templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "<div class=\"p-0.5 min-h-[32px] min-w-0 last:border-r-0 drop-zone\" data-date=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, ">")
+				var templ_7745c5c3_Var32 string
+				templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(day.Date.Format("2006-01-02")).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 416, Col: 50}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var32)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "\" data-hour=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var33 string
+				templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", slot.Hour)).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 417, Col: 49}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var33)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "\" data-start=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var34 string
+				templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(hourInterval.StartAt)).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 418, Col: 81}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "\" data-end=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var35 string
+				templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(hourInterval.EndAt)).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 419, Col: 77}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "\" title=\"Select schedules (Drag empty space)\" style=\"border-right: 1px solid var(--ov-schedule-grid-border);\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				for _, occurrence := range getTasksForHour(weekData.TasksByDateTime, day.Date, slot.Hour) {
+					window := scheduleCardInterval(occurrence)
+					count := scheduleCardRunCount(occurrence, window)
+					cursor := "cursor-pointer"
+					if count == 1 {
+						cursor = "cursor-grab active:cursor-grabbing drag-cursor-surface"
+					}
 					if occurrence.Task.Schedule != nil && !occurrence.Task.Schedule.Enabled {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, "<div class=\"text-[10px] px-1.5 py-1 mb-0.5 rounded bg-base-300 opacity-50 cursor-grab active:cursor-grabbing drag-cursor-surface transition-colors border-l-2 border-base-content border-opacity-20 overflow-hidden\" title=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
+						{
+							templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
+							templ_7745c5c3_Buffer := templ.GetBuffer()
+							var templ_7745c5c3_ElementScripts []templ.ComponentScript
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "<div class=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var36 = []any{"text-[10px] px-1.5 py-1 mb-0.5 rounded bg-base-300 opacity-50", cursor, "transition-colors border-l-2 border-base-content border-opacity-20 overflow-hidden"}
+							templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var36...)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var37 string
+							templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var36).String()).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1, Col: 0}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\" title=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var38 string
+							templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleDisplayTitle(occurrence.Task) + " (disabled)").Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 431, Col: 73}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "\" aria-label=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var39 string
+							templ_7745c5c3_Var39, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Scheduled task " + scheduleDisplayTitle(occurrence.Task) + " (paused)").Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 432, Col: 96}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var39)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "\" tabindex=\"0\" data-schedule-card")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							if count > 1 {
+								templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, " data-run-count=\"")
+								if templ_7745c5c3_Err != nil {
+									return templ_7745c5c3_Err
+								}
+								var templ_7745c5c3_Var40 string
+								templ_7745c5c3_Var40, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(count)).Resolve(ctx)
+								if templ_7745c5c3_Err != nil {
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 436, Col: 86}
+								}
+								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var40)
+								if templ_7745c5c3_Err != nil {
+									return templ_7745c5c3_Err
+								}
+								templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "\"")
+								if templ_7745c5c3_Err != nil {
+									return templ_7745c5c3_Err
+								}
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, " data-occurrence-first=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var41 string
+							templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(occurrence.OccurrenceTime.Unix())).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 438, Col: 80}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var41)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "\" data-skip-status=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var42 string
+							templ_7745c5c3_Var42, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleCardSkipStatus(occurrence, window, calendarState)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 439, Col: 124}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var42)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "\" data-occurrence-start=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var43 string
+							templ_7745c5c3_Var43, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(window.StartAt)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 440, Col: 98}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var43)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "\" data-occurrence-end=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var44 string
+							templ_7745c5c3_Var44, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(window.EndAt)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 441, Col: 58}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var44)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "\" data-schedule-id=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var45 string
+							templ_7745c5c3_Var45, templ_7745c5c3_Err = templruntime.NewAttributeExpression(getScheduleID(occurrence.Task)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 442, Col: 61}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var45)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "\" data-task-id=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var46 string
+							templ_7745c5c3_Var46, templ_7745c5c3_Err = templruntime.NewAttributeExpression(occurrence.Task.Task.ID).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 443, Col: 50}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var46)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 66, "\" data-schedule-title=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var47 string
+							templ_7745c5c3_Var47, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleDisplayTitle(occurrence.Task)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 444, Col: 70}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var47)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "\" data-schedule-next-run=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var48 string
+							templ_7745c5c3_Var48, templ_7745c5c3_Err = templruntime.NewAttributeExpression(exactScheduleNextRun(occurrence.Task.Schedule)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 445, Col: 82}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var48)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, "\" data-schedule-enabled=\"false\" data-has-schedule=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var49 string
+							templ_7745c5c3_Var49, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%t", occurrence.Task.Schedule != nil && getScheduleID(occurrence.Task) != "")).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 447, Col: 121}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var49)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "\" onclick=\"handleScheduleSelect(event)\" oncontextmenu=\"openScheduleContextMenu(event)\" onpointerdown=\"handleSchedulePointerDown(event)\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templ.RenderScriptItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_ElementScripts...)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteTo(templ_7745c5c3_ElementWriter)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 						}
-						var templ_7745c5c3_Var39 string
-						templ_7745c5c3_Var39, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleDisplayTitle(occurrence.Task) + " (disabled)").Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 583, Col: 73}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var39)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "\" aria-label=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var40 string
-						templ_7745c5c3_Var40, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Scheduled task " + scheduleDisplayTitle(occurrence.Task) + " (paused)").Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 584, Col: 96}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var40)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, "\" tabindex=\"0\" data-schedule-card data-occurrence-first=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var41 string
-						templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(occurrence.OccurrenceTime.Unix())).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 587, Col: 80}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var41)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "\" data-occurrence-step=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var42 string
-						templ_7745c5c3_Var42, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(scheduleOccurrenceStep(occurrence))).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 588, Col: 117}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var42)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "\" data-occurrence-start=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var43 string
-						templ_7745c5c3_Var43, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(scheduleCardInterval(occurrence).StartAt)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 589, Col: 124}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var43)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "\" data-occurrence-end=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var44 string
-						templ_7745c5c3_Var44, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(scheduleCardInterval(occurrence).EndAt)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 590, Col: 84}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var44)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "\" data-schedule-id=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var45 string
-						templ_7745c5c3_Var45, templ_7745c5c3_Err = templruntime.NewAttributeExpression(getScheduleID(occurrence.Task)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 591, Col: 61}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var45)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "\" data-task-id=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var46 string
-						templ_7745c5c3_Var46, templ_7745c5c3_Err = templruntime.NewAttributeExpression(occurrence.Task.Task.ID).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 592, Col: 50}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var46)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 66, "\" data-schedule-title=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var47 string
-						templ_7745c5c3_Var47, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleDisplayTitle(occurrence.Task)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 593, Col: 70}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var47)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "\" data-schedule-next-run=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var48 string
-						templ_7745c5c3_Var48, templ_7745c5c3_Err = templruntime.NewAttributeExpression(exactScheduleNextRun(occurrence.Task.Schedule)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 594, Col: 82}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var48)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, "\" data-schedule-enabled=\"false\" data-has-schedule=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var49 string
-						templ_7745c5c3_Var49, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%t", occurrence.Task.Schedule != nil && getScheduleID(occurrence.Task) != "")).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 596, Col: 121}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var49)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "\" onclick=\"handleScheduleSelect(event)\" oncontextmenu=\"openScheduleContextMenu(event)\" onpointerdown=\"handleSchedulePointerDown(event)\"><div class=\"font-semibold truncate leading-tight line-through\">")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 70, "><div class=\"font-semibold truncate leading-tight line-through\">")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var50 string
 						templ_7745c5c3_Var50, templ_7745c5c3_Err = templ.JoinStringErrs(scheduleDisplayTitle(occurrence.Task))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 601, Col: 114}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 452, Col: 114}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var50))
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 70, "</div><div class=\"opacity-60 leading-tight\">paused</div></div>")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, "</div><div class=\"opacity-60 leading-tight\">paused</div></div>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 					} else {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, "<div class=\"text-[10px] px-1.5 py-1 mb-0.5 rounded bg-indigo-600 bg-opacity-30 hover:bg-opacity-40 cursor-grab active:cursor-grabbing drag-cursor-surface transition-colors border-l-2 border-indigo-500 overflow-hidden\" title=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var51 string
-						templ_7745c5c3_Var51, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleDisplayTitle(occurrence.Task)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 607, Col: 57}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var51)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "\" aria-label=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var52 string
-						templ_7745c5c3_Var52, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Scheduled task " + scheduleDisplayTitle(occurrence.Task)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 608, Col: 82}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var52)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 73, "\" tabindex=\"0\" data-schedule-card data-occurrence-first=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var53 string
-						templ_7745c5c3_Var53, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(occurrence.OccurrenceTime.Unix())).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 611, Col: 80}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, "\" data-occurrence-step=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var54 string
-						templ_7745c5c3_Var54, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(scheduleOccurrenceStep(occurrence))).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 612, Col: 117}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var54)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 75, "\" data-occurrence-start=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var55 string
-						templ_7745c5c3_Var55, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(scheduleCardInterval(occurrence).StartAt)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 613, Col: 124}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var55)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 76, "\" data-occurrence-end=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var56 string
-						templ_7745c5c3_Var56, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(scheduleCardInterval(occurrence).EndAt)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 614, Col: 84}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var56)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 77, "\" data-schedule-id=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var57 string
-						templ_7745c5c3_Var57, templ_7745c5c3_Err = templruntime.NewAttributeExpression(getScheduleID(occurrence.Task)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 615, Col: 61}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var57)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 78, "\" data-task-id=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var58 string
-						templ_7745c5c3_Var58, templ_7745c5c3_Err = templruntime.NewAttributeExpression(occurrence.Task.Task.ID).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 616, Col: 50}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var58)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 79, "\" data-schedule-title=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var59 string
-						templ_7745c5c3_Var59, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleDisplayTitle(occurrence.Task)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 617, Col: 70}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var59)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 80, "\" data-schedule-next-run=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var60 string
-						templ_7745c5c3_Var60, templ_7745c5c3_Err = templruntime.NewAttributeExpression(exactScheduleNextRun(occurrence.Task.Schedule)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 618, Col: 82}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var60)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, "\" data-schedule-enabled=\"true\" data-has-schedule=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var61 string
-						templ_7745c5c3_Var61, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%t", occurrence.Task.Schedule != nil && getScheduleID(occurrence.Task) != "")).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 620, Col: 121}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var61)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "\" onclick=\"handleScheduleSelect(event)\" oncontextmenu=\"openScheduleContextMenu(event)\" onpointerdown=\"handleSchedulePointerDown(event)\"><div class=\"font-semibold truncate leading-tight\">")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var62 string
-						templ_7745c5c3_Var62, templ_7745c5c3_Err = templ.JoinStringErrs(scheduleDisplayTitle(occurrence.Task))
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 625, Col: 101}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var62))
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 83, "</div>")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						if occurrence.Task.Schedule != nil && occurrence.Task.Schedule.RepeatType.IsSubDaily() {
-							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "<div class=\"opacity-60 leading-tight\">")
+						{
+							templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
+							templ_7745c5c3_Buffer := templ.GetBuffer()
+							var templ_7745c5c3_ElementScripts []templ.ComponentScript
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "<div class=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var51 = []any{"text-[10px] px-1.5 py-1 mb-0.5 rounded bg-indigo-600 bg-opacity-30 hover:bg-opacity-40", cursor, "transition-colors border-l-2 border-indigo-500 overflow-hidden"}
+							templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var51...)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var52 string
+							templ_7745c5c3_Var52, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var51).String()).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1, Col: 0}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var52)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 73, "\" title=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var53 string
+							templ_7745c5c3_Var53, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleDisplayTitle(occurrence.Task)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 458, Col: 57}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, "\" aria-label=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var54 string
+							templ_7745c5c3_Var54, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Scheduled task " + scheduleDisplayTitle(occurrence.Task)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 459, Col: 82}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var54)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 75, "\" tabindex=\"0\" data-schedule-card")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							if count > 1 {
+								templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 76, " data-run-count=\"")
+								if templ_7745c5c3_Err != nil {
+									return templ_7745c5c3_Err
+								}
+								var templ_7745c5c3_Var55 string
+								templ_7745c5c3_Var55, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(count)).Resolve(ctx)
+								if templ_7745c5c3_Err != nil {
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 463, Col: 86}
+								}
+								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var55)
+								if templ_7745c5c3_Err != nil {
+									return templ_7745c5c3_Err
+								}
+								templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 77, "\"")
+								if templ_7745c5c3_Err != nil {
+									return templ_7745c5c3_Err
+								}
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 78, " data-occurrence-first=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var56 string
+							templ_7745c5c3_Var56, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(occurrence.OccurrenceTime.Unix())).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 465, Col: 80}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var56)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 79, "\" data-skip-status=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var57 string
+							templ_7745c5c3_Var57, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleCardSkipStatus(occurrence, window, calendarState)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 466, Col: 124}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var57)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 80, "\" data-occurrence-start=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var58 string
+							templ_7745c5c3_Var58, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(window.StartAt)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 467, Col: 98}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var58)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, "\" data-occurrence-end=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var59 string
+							templ_7745c5c3_Var59, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(window.EndAt)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 468, Col: 58}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var59)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "\" data-schedule-id=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var60 string
+							templ_7745c5c3_Var60, templ_7745c5c3_Err = templruntime.NewAttributeExpression(getScheduleID(occurrence.Task)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 469, Col: 61}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var60)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 83, "\" data-task-id=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var61 string
+							templ_7745c5c3_Var61, templ_7745c5c3_Err = templruntime.NewAttributeExpression(occurrence.Task.Task.ID).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 470, Col: 50}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var61)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "\" data-schedule-title=\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var62 string
+							templ_7745c5c3_Var62, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleDisplayTitle(occurrence.Task)).Resolve(ctx)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 471, Col: 70}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var62)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 85, "\" data-schedule-next-run=\"")
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
 							var templ_7745c5c3_Var63 string
-							templ_7745c5c3_Var63, templ_7745c5c3_Err = templ.JoinStringErrs(models.FormatRepeatPattern(occurrence.Task.Schedule.RepeatType, occurrence.Task.Schedule.RepeatInterval))
+							templ_7745c5c3_Var63, templ_7745c5c3_Err = templruntime.NewAttributeExpression(exactScheduleNextRun(occurrence.Task.Schedule)).Resolve(ctx)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 627, Col: 157}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 472, Col: 82}
 							}
-							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var63))
-							if templ_7745c5c3_Err != nil {
-								return templ_7745c5c3_Err
-							}
-							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 85, "</div>")
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var63)
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
-						} else {
-							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, "<div class=\"opacity-60 leading-tight\">")
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, "\" data-schedule-enabled=\"true\" data-has-schedule=\"")
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
 							var templ_7745c5c3_Var64 string
-							templ_7745c5c3_Var64, templ_7745c5c3_Err = templ.JoinStringErrs(formatTime(&occurrence.OccurrenceTime))
+							templ_7745c5c3_Var64, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%t", occurrence.Task.Schedule != nil && getScheduleID(occurrence.Task) != "")).Resolve(ctx)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 629, Col: 91}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 474, Col: 121}
 							}
-							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var64))
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var64)
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
-							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, "</div>")
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, "\" onclick=\"handleScheduleSelect(event)\" oncontextmenu=\"openScheduleContextMenu(event)\" onpointerdown=\"handleSchedulePointerDown(event)\"")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templ.RenderScriptItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_ElementScripts...)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteTo(templ_7745c5c3_ElementWriter)
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ.ReleaseBuffer(templ_7745c5c3_Buffer)
+						}
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "><div class=\"font-semibold truncate leading-tight\">")
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						var templ_7745c5c3_Var65 string
+						templ_7745c5c3_Var65, templ_7745c5c3_Err = templ.JoinStringErrs(scheduleDisplayTitle(occurrence.Task))
+						if templ_7745c5c3_Err != nil {
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 479, Col: 101}
+						}
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var65))
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "</div>")
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						if occurrence.Task.Schedule != nil && occurrence.Task.Schedule.RepeatType.IsSubDaily() {
+							label := models.FormatRepeatPattern(occurrence.Task.Schedule.RepeatType, occurrence.Task.Schedule.RepeatInterval)
+							if count > 1 {
+								label += fmt.Sprintf(" · %d runs", count)
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "<div class=\"opacity-60 leading-tight\">")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var66 string
+							templ_7745c5c3_Var66, templ_7745c5c3_Err = templ.JoinStringErrs(label)
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 483, Col: 97}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var66))
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "</div>")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+						} else {
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "<div class=\"opacity-60 leading-tight\">")
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							var templ_7745c5c3_Var67 string
+							templ_7745c5c3_Var67, templ_7745c5c3_Err = templ.JoinStringErrs(formatTime(&occurrence.OccurrenceTime))
+							if templ_7745c5c3_Err != nil {
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 485, Col: 91}
+							}
+							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var67))
+							if templ_7745c5c3_Err != nil {
+								return templ_7745c5c3_Err
+							}
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "</div>")
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "</div>")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, "</div>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "<!-- Current Time Timeline Indicators --><!-- Line before current day (dashed) --><div id=\"timeline-before\" class=\"absolute pointer-events-none hidden\" style=\"left: 0; width: 100%; z-index: 10;\"><div class=\"h-0.5 w-full\" style=\"height: 2px; background: var(--ov-schedule-timeline-dash);\"></div></div><!-- Current day timeline (solid with circles) --><div id=\"timeline-current\" class=\"absolute pointer-events-none hidden\" style=\"left: 0; width: 100%; z-index: 10;\"><div class=\"flex items-center h-full\"><div class=\"w-2 h-2 rounded-full flex-shrink-0\" style=\"background-color: var(--ov-link-color);\"></div><div class=\"flex-1 h-0.5\" style=\"background-color: var(--ov-link-color);\"></div><div class=\"w-2 h-2 rounded-full flex-shrink-0\" style=\"background-color: var(--ov-link-color);\"></div></div></div></div></div></div></div><div id=\"schedule-context-menu\" class=\"ov-menu fixed z-[100] hidden w-52 max-w-[calc(100vw-2rem)]\" role=\"menu\" aria-label=\"Scheduled task actions\" data-schedule-context-menu><ul class=\"ov-menu-actions menu\"><li><button type=\"button\" role=\"menuitem\" data-calendar-action=\"skip\">Skip</button></li><li><button type=\"button\" role=\"menuitem\" data-calendar-action=\"restore\">Unskip</button></li><li><button type=\"button\" role=\"menuitem\" data-calendar-action=\"pause\">Pause</button></li><li><button type=\"button\" role=\"menuitem\" data-calendar-action=\"resume\">Resume</button></li><li><button type=\"button\" role=\"menuitem\" data-schedule-context-action=\"run\">Run</button></li><li><button type=\"button\" role=\"menuitem\" data-schedule-context-action=\"edit\">Edit</button></li><li><button type=\"button\" role=\"menuitem\" class=\"text-error\" data-schedule-context-action=\"delete\">Delete</button></li></ul></div><!-- Legend --><div class=\"mt-2 flex gap-3 text-xs flex-shrink-0\"><div class=\"flex items-center gap-1.5\"><div class=\"w-3 h-3 rounded bg-indigo-600 bg-opacity-30 border-l-2 border-indigo-500\"></div><span>Scheduled Task</span></div><div class=\"flex items-center gap-1.5\"><div class=\"w-3 h-3 rounded bg-base-300 opacity-50 border-l-2 border-base-content border-opacity-20\"></div><span>Paused / Skipped</span></div><div class=\"flex items-center gap-1.5\"><div class=\"w-3 h-3 rounded bg-indigo-900 bg-opacity-10 border border-indigo-400 border-opacity-30\"></div><span>Today</span></div></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, "<!-- Current Time Timeline Indicators --><!-- Line before current day (dashed) --><div id=\"timeline-before\" class=\"absolute pointer-events-none hidden\" style=\"left: 0; width: 100%; z-index: 10;\"><div class=\"h-0.5 w-full\" style=\"height: 2px; background: var(--ov-schedule-timeline-dash);\"></div></div><!-- Current day timeline (solid with circles) --><div id=\"timeline-current\" class=\"absolute pointer-events-none hidden\" style=\"left: 0; width: 100%; z-index: 10;\"><div class=\"flex items-center h-full\"><div class=\"w-2 h-2 rounded-full flex-shrink-0\" style=\"background-color: var(--ov-link-color);\"></div><div class=\"flex-1 h-0.5\" style=\"background-color: var(--ov-link-color);\"></div><div class=\"w-2 h-2 rounded-full flex-shrink-0\" style=\"background-color: var(--ov-link-color);\"></div></div></div></div></div></div></div><div id=\"schedule-context-menu\" class=\"ov-menu fixed z-[100] hidden w-52 max-w-[calc(100vw-2rem)]\" role=\"menu\" aria-label=\"Scheduled task actions\" data-schedule-context-menu><ul class=\"ov-menu-actions menu\"><li><button type=\"button\" role=\"menuitem\" data-calendar-action=\"skip\">Skip</button></li><li><button type=\"button\" role=\"menuitem\" data-calendar-action=\"restore\">Unskip</button></li><li><button type=\"button\" role=\"menuitem\" data-calendar-action=\"pause\">Pause</button></li><li><button type=\"button\" role=\"menuitem\" data-calendar-action=\"resume\">Resume</button></li><li><button type=\"button\" role=\"menuitem\" data-schedule-context-action=\"run\">Run</button></li><li><button type=\"button\" role=\"menuitem\" data-schedule-context-action=\"edit\">Edit</button></li><li><button type=\"button\" role=\"menuitem\" class=\"text-error\" data-schedule-context-action=\"delete\">Delete</button></li></ul></div><!-- Legend --><div class=\"mt-2 flex gap-3 text-xs flex-shrink-0\"><div class=\"flex items-center gap-1.5\"><div class=\"w-3 h-3 rounded bg-indigo-600 bg-opacity-30 border-l-2 border-indigo-500\"></div><span>Scheduled Task</span></div><div class=\"flex items-center gap-1.5\"><div class=\"w-3 h-3 rounded bg-base-300 opacity-50 border-l-2 border-base-content border-opacity-20\"></div><span>Paused / Skipped</span></div><div class=\"flex items-center gap-1.5\"><div class=\"w-3 h-3 rounded bg-indigo-900 bg-opacity-10 border border-indigo-400 border-opacity-30\"></div><span>Today</span></div></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Var65 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_Var68 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -1548,17 +1449,17 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "The task will remain, but it will no longer run on this schedule.")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 98, "The task will remain, but it will no longer run on this schedule.")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = DestructiveConfirmDialog("delete_schedule_confirm_modal", "Close delete schedule confirmation", "Delete Schedule", "Are you sure you want to delete the schedule for ", "delete_schedule_confirm_name", "", "? This action cannot be undone.", templ.ComponentScript{Call: "delete_schedule_confirm_modal.close()"}, templ.ComponentScript{Call: "confirmDeleteSchedule()"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var65), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = DestructiveConfirmDialog("delete_schedule_confirm_modal", "Close delete schedule confirmation", "Delete Schedule", "Are you sure you want to delete the schedule for ", "delete_schedule_confirm_name", "", "? This action cannot be undone.", templ.ComponentScript{Call: "delete_schedule_confirm_modal.close()"}, templ.ComponentScript{Call: "confirmDeleteSchedule()"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var68), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "<!-- New Scheduled Task Dialog --><dialog id=\"new_scheduled_task_modal\" class=\"modal\"><div class=\"modal-box\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 99, "<!-- New Scheduled Task Dialog --><dialog id=\"new_scheduled_task_modal\" class=\"modal\"><div class=\"modal-box\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1566,125 +1467,125 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, "<h3 class=\"font-bold text-lg mb-4 pr-10\">New Scheduled Task</h3><form method=\"post\" action=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 100, "<h3 class=\"font-bold text-lg mb-4 pr-10\">New Scheduled Task</h3><form method=\"post\" action=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var66 string
-		templ_7745c5c3_Var66, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks?project_id=%s&from=schedule", projectID(currentProject))).ResolveURL(ctx)
+		var templ_7745c5c3_Var69 string
+		templ_7745c5c3_Var69, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks?project_id=%s&from=schedule", projectID(currentProject))).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 691, Col: 90}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 547, Col: 90}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var66)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "\" hx-post=\"")
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var69)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var67 string
-		templ_7745c5c3_Var67, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks?project_id=%s&from=schedule", projectID(currentProject))).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 692, Col: 91}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var67)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 101, "\" hx-post=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, "\" hx-target=\"#schedule-content\" hx-swap=\"outerHTML show:none\"><input type=\"hidden\" name=\"category\" value=\"scheduled\"> ")
+		var templ_7745c5c3_Var70 string
+		templ_7745c5c3_Var70, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks?project_id=%s&from=schedule&week=%d&calendar_today=%s&calendar_timezone=%s", projectID(currentProject), weekOffset, scheduleReferenceDate(ctx).Format("2006-01-02"), url.QueryEscape(scheduleRequestedZone(ctx)))).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 548, Col: 241}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var70)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 102, "\" hx-target=\"#schedule-content\" hx-swap=\"outerHTML show:none\"><input type=\"hidden\" name=\"category\" value=\"scheduled\"> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if models.IsAggregateProject(projectID(currentProject)) {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, "<label class=\"form-control mb-3\"><span class=\"label-text\">Project</span> <select name=\"destination_project\" class=\"select select-bordered\" required onchange=\"const agents=this.form.querySelector('[name=agent_definition_id]');if(agents){Array.from(agents.options).forEach(option=>{const unavailable=!!option.dataset.projectId &amp;&amp; option.dataset.projectId!==this.value;option.hidden=unavailable;option.disabled=unavailable;});if(agents.selectedOptions[0]?.disabled)agents.value='';}\"><option value=\"\">Choose project</option> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 103, "<label class=\"form-control mb-3\"><span class=\"label-text\">Project</span> <select name=\"destination_project\" class=\"select select-bordered\" required onchange=\"const agents=this.form.querySelector('[name=agent_definition_id]');if(agents){Array.from(agents.options).forEach(option=>{const unavailable=!!option.dataset.projectId &amp;&amp; option.dataset.projectId!==this.value;option.hidden=unavailable;option.disabled=unavailable;});if(agents.selectedOptions[0]?.disabled)agents.value='';}\"><option value=\"\">Choose project</option> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			for _, project := range templateui.ProjectOptions(ctx) {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 98, "<option value=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 104, "<option value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var68 string
-				templ_7745c5c3_Var68, templ_7745c5c3_Err = templruntime.NewAttributeExpression(project.ID).Resolve(ctx)
+				var templ_7745c5c3_Var71 string
+				templ_7745c5c3_Var71, templ_7745c5c3_Err = templruntime.NewAttributeExpression(project.ID).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 702, Col: 27}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 558, Col: 27}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var68)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 99, "\">")
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var71)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var69 string
-				templ_7745c5c3_Var69, templ_7745c5c3_Err = templ.JoinStringErrs(project.Name)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 702, Col: 44}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var69))
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 105, "\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 100, "</option>")
+				var templ_7745c5c3_Var72 string
+				templ_7745c5c3_Var72, templ_7745c5c3_Err = templ.JoinStringErrs(project.Name)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 558, Col: 44}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var72))
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 106, "</option>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 101, "</select></label>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 107, "</select></label>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 102, "<div class=\"form-control mb-3\"><label class=\"label\"><span class=\"label-text\">Title</span></label> <input type=\"text\" name=\"title\" id=\"sched-task-title-input\" class=\"input input-bordered\" required placeholder=\"Task title\"><div id=\"sched-title-error\" class=\"hidden mt-2 flex items-center gap-2 text-error text-sm\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-5 w-5 flex-shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z\"></path></svg> <span id=\"sched-title-error-message\"></span></div></div><div class=\"form-control mb-3\"><label class=\"label\"><span class=\"label-text\">Prompt</span></label> <textarea name=\"prompt\" class=\"textarea textarea-bordered h-24\" required placeholder=\"The prompt/instruction for the model to execute\"></textarea></div><div class=\"grid grid-cols-1 gap-3 sm:grid-cols-2\"><div class=\"form-control min-w-0\"><label class=\"label\"><span class=\"label-text\">Model</span></label> <select name=\"agent_id\" class=\"select select-bordered w-full max-w-full\"><option value=\"\">Use Default Model</option> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 108, "<div class=\"form-control mb-3\"><label class=\"label\"><span class=\"label-text\">Title</span></label> <input type=\"text\" name=\"title\" id=\"sched-task-title-input\" class=\"input input-bordered\" required placeholder=\"Task title\"><div id=\"sched-title-error\" class=\"hidden mt-2 flex items-center gap-2 text-error text-sm\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-5 w-5 flex-shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z\"></path></svg> <span id=\"sched-title-error-message\"></span></div></div><div class=\"form-control mb-3\"><label class=\"label\"><span class=\"label-text\">Prompt</span></label> <textarea name=\"prompt\" class=\"textarea textarea-bordered h-24\" required placeholder=\"The prompt/instruction for the model to execute\"></textarea></div><div class=\"grid grid-cols-1 gap-3 sm:grid-cols-2\"><div class=\"form-control min-w-0\"><label class=\"label\"><span class=\"label-text\">Model</span></label> <select name=\"agent_id\" class=\"select select-bordered w-full max-w-full\"><option value=\"\">Use Default Model</option> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, agent := range agents {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 103, "<option value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 109, "<option value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var70 string
-			templ_7745c5c3_Var70, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ID).Resolve(ctx)
+			var templ_7745c5c3_Var73 string
+			templ_7745c5c3_Var73, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 726, Col: 33}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 582, Col: 33}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var70)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 104, "\">")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var73)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var71 string
-			templ_7745c5c3_Var71, templ_7745c5c3_Err = templ.JoinStringErrs(agent.Name)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 727, Col: 22}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var71))
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 110, "\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 105, " ")
+			var templ_7745c5c3_Var74 string
+			templ_7745c5c3_Var74, templ_7745c5c3_Err = templ.JoinStringErrs(agent.Name)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 583, Col: 22}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var74))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 111, " ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if agent.IsDefault {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 106, "(Default)")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 112, "(Default)")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 107, "</option>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 113, "</option>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 108, "</select> <label class=\"label\"><span class=\"label-text-alt opacity-60\">Model configuration</span></label></div><div class=\"form-control min-w-0\"><label class=\"label\"><span class=\"label-text\">Primary Agent</span></label>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 114, "</select> <label class=\"label\"><span class=\"label-text-alt opacity-60\">Model configuration</span></label></div><div class=\"form-control min-w-0\"><label class=\"label\"><span class=\"label-text\">Primary Agent</span></label>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1692,7 +1593,7 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 109, "<label class=\"label\"><span class=\"label-text-alt opacity-60\">Agent definition used for scheduled runs</span></label></div></div><div class=\"grid grid-cols-1 gap-3 mt-3 sm:grid-cols-2\"><div class=\"form-control min-w-0\"><label class=\"label\"><span class=\"label-text\">Priority</span></label> <select name=\"priority\" class=\"select select-bordered w-full max-w-full\"><option value=\"1\">Low</option> <option value=\"2\" selected>Normal</option> <option value=\"3\">High</option> <option value=\"4\">Urgent</option></select></div><div class=\"form-control min-w-0\"><label class=\"label\"><span class=\"label-text\">Tag</span></label>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 115, "<label class=\"label\"><span class=\"label-text-alt opacity-60\">Agent definition used for scheduled runs</span></label></div></div><div class=\"grid grid-cols-1 gap-3 mt-3 sm:grid-cols-2\"><div class=\"form-control min-w-0\"><label class=\"label\"><span class=\"label-text\">Priority</span></label> <select name=\"priority\" class=\"select select-bordered w-full max-w-full\"><option value=\"1\">Low</option> <option value=\"2\" selected>Normal</option> <option value=\"3\">High</option> <option value=\"4\">Urgent</option></select></div><div class=\"form-control min-w-0\"><label class=\"label\"><span class=\"label-text\">Tag</span></label>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1700,15 +1601,23 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 110, "</div></div><!-- Git Worktree: Automatic merge triggers --><div class=\"form-control mt-3 space-y-2\"><label class=\"label cursor-pointer justify-start gap-2\"><input type=\"checkbox\" name=\"auto_merge\" class=\"toggle toggle-sm toggle-primary\"> <span class=\"label-text\">Auto-merge to target branch on successful completion</span></label> <label class=\"label cursor-pointer justify-start gap-2\"><input type=\"checkbox\" name=\"auto_merge_on_goal_achieved\" class=\"toggle toggle-sm toggle-primary\"> <span class=\"label-text\">Auto-merge to target branch when goal is achieved</span></label></div><!-- Schedule Configuration --><div class=\"divider text-xs opacity-60\">Schedule Configuration</div><div class=\"grid grid-cols-1 gap-3 md:grid-cols-2\"><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Run At</span></label>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 116, "</div></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = components.ScheduleDateTime("").Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = TaskGitForm(&models.Task{ProjectID: projectID(currentProject)}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 111, "</div><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Repeat</span></label> <select name=\"repeat_type\" class=\"select select-bordered w-full\" id=\"sched-repeat-type-select\"><option value=\"once\">Once</option> <option value=\"seconds\">Every N Seconds</option> <option value=\"minutes\">Every N Minutes</option> <option value=\"hours\">Every N Hours</option> <option value=\"daily\" selected>Daily</option> <option value=\"weekly\">Weekly</option> <option value=\"monthly\">Monthly</option></select></div><div class=\"form-control md:col-span-2\" id=\"sched-repeat-interval-container\"><label class=\"label\"><span class=\"label-text\">Repeat Every</span></label><div class=\"flex items-center gap-2\"><input type=\"number\" id=\"sched-repeat-interval-input\" name=\"repeat_interval\" class=\"input input-bordered w-20\" value=\"1\" min=\"1\" max=\"365\" step=\"1\"> <span class=\"text-sm opacity-60\" id=\"sched-repeat-interval-label\">day(s)</span></div></div><div class=\"form-control md:col-span-2\"><input type=\"hidden\" name=\"clear_context_on_start\" value=\"false\"> <label class=\"label cursor-pointer justify-start gap-3\"><input type=\"checkbox\" name=\"clear_context_on_start\" value=\"true\" class=\"checkbox\" checked> <span class=\"label-text\">Clear context on start</span></label> <label class=\"label\"><span class=\"label-text-alt opacity-60\">Start each scheduled run without prior model conversation context</span></label></div></div><div class=\"modal-action\"><button type=\"button\" class=\"btn\" onclick=\"new_scheduled_task_modal.close()\">Cancel</button> <button type=\"submit\" class=\"btn btn-primary\">Create Scheduled Task</button></div></form></div><form method=\"dialog\" class=\"modal-backdrop\"><button>close</button></form></dialog><script>\n\t\t\t\t\t\tvar deleteScheduleID = '';\n\t\t\t\t\t\tvar deleteScheduleTarget = '#schedule-content';\n\t\t\t\t\t\tvar deleteScheduleSwap = 'outerHTML show:none';\n\n\t\t\t\t\t\tfunction openDeleteScheduleConfirm(button) {\n\t\t\t\t\t\t\tif (!button) return;\n\t\t\t\t\t\t\tdeleteScheduleID = button.dataset.scheduleId || '';\n\t\t\t\t\t\t\tif (!deleteScheduleID) return;\n\t\t\t\t\t\t\tdeleteScheduleTarget = button.dataset.scheduleTarget || '#schedule-content';\n\t\t\t\t\t\t\tdeleteScheduleSwap = button.dataset.scheduleSwap || 'outerHTML show:none';\n\t\t\t\t\t\t\t\twindow.openDestructiveConfirmDialog('delete_schedule_confirm_modal', 'delete_schedule_confirm_name', button.dataset.scheduleTitle || 'this task');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tvar deleteSchedulePending = false;\n\n\t\t\t\t\t\t\tfunction schedulePageMutationURL(path) {\n\t\t\t\t\t\t\t\tvar scheduleRoot = document.getElementById('schedule-content');\n\t\t\t\t\t\t\t\tvar projectId = scheduleRoot ? (scheduleRoot.dataset.projectId || '') : '';\n\t\t\t\t\t\t\t\tvar currentParams = new URLSearchParams(window.location.search);\n\t\t\t\t\t\t\t\tvar params = new URLSearchParams();\n\t\t\t\t\t\t\t\tif (projectId) params.set('project_id', projectId);\n\t\t\t\t\t\t\t\tparams.set('from', 'schedule');\n\t\t\t\t\t\t\t\tif (currentParams.get('week')) params.set('week', currentParams.get('week'));\n\t\t\t\t\t\t\t\tvar query = params.toString();\n\t\t\t\t\t\t\t\treturn query ? path + '?' + query : path;\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tfunction confirmDeleteSchedule() {\n\t\t\t\t\t\t\t\tif (!deleteScheduleID || deleteSchedulePending) return;\n\t\t\t\t\t\t\t\tdeleteSchedulePending = true;\n\t\t\t\t\t\t\t\tvar scheduleID = deleteScheduleID;\n\t\t\t\t\t\t\t\tvar modal = document.getElementById('delete_schedule_confirm_modal');\n\t\t\t\t\t\t\t\tvar confirmButton = modal ? modal.querySelector('.btn-error') : null;\n\t\t\t\t\t\t\t\tif (confirmButton) confirmButton.disabled = true;\n\t\t\t\t\t\t\t\tif (modal) {\n\t\t\t\t\t\t\t\t\tmodal.__openVibelyDestructiveTrigger = null;\n\t\t\t\t\t\t\t\t\tmodal.close();\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tvar request = htmx.ajax('DELETE', schedulePageMutationURL('/schedules/' + encodeURIComponent(scheduleID)), {\n\t\t\t\t\t\t\t\t\ttarget: deleteScheduleTarget,\n\t\t\t\t\t\t\t\t\tswap: deleteScheduleSwap\n\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\tif (request && typeof request.finally === 'function') {\n\t\t\t\t\t\t\t\t\trequest.finally(function() {\n\t\t\t\t\t\t\t\t\t\tdeleteSchedulePending = false;\n\t\t\t\t\t\t\t\t\t\tif (confirmButton) confirmButton.disabled = false;\n\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\t(function() {\n\t\t\t\t\t\t\t\tif (window._scheduleContextMenuAbort) window._scheduleContextMenuAbort.abort();\n\t\t\t\t\t\t\t\tvar abortController = new AbortController();\n\t\t\t\t\t\t\t\twindow._scheduleContextMenuAbort = abortController;\n\t\t\t\t\t\t\t\tvar signal = abortController.signal;\n\t\t\t\t\t\t\t\tvar menu = document.getElementById('schedule-context-menu');\n\t\t\t\t\t\t\t\tvar menuCard = null;\n\n\t\t\t\t\t\t\t\tfunction hideMenu() {\n\t\t\t\t\t\t\t\t\tif (!menu || menu.classList.contains('hidden')) return;\n\t\t\t\t\t\t\t\t\tmenu.classList.add('hidden');\n\t\t\t\t\t\t\t\t\tif (window.updateScheduleSelection) window.updateScheduleSelection();\n\t\t\t\t\t\t\t\t\tmenu.removeAttribute('data-schedule-id');\n\t\t\t\t\t\t\t\t\tmenu.removeAttribute('data-task-id');\n\t\t\t\t\t\t\t\t\tmenuCard = null;\n\t\t\t\t\t\t\t\t}\n\n                                var contextController=window.ovMenuController.create({trigger:function(){return menuCard;},panels:[menu],isOpen:function(){return menu&&!menu.classList.contains('hidden');},open:positionMenu,close:hideMenu});\n                                function closeMenu(restoreFocus){contextController.close(restoreFocus);}\n                                window.closeScheduleContextMenu=closeMenu;\n\n\t\t\t\t\t\t\t\tfunction positionMenu(event) {\n\t\t\t\t\t\t\t\t\tif (!menu) return;\n\t\t\t\t\t\t\t\t\tmenu.style.left = '0px';\n\t\t\t\t\t\t\t\t\tmenu.style.top = '0px';\n\t\t\t\t\t\t\t\t\tmenu.classList.remove('hidden');\n\t\t\t\t\t\t\t\t\tvar rect = menu.getBoundingClientRect();\n\t\t\t\t\t\t\t\t\tvar left = Math.min(event.clientX, Math.max(8, window.innerWidth - rect.width - 8));\n\t\t\t\t\t\t\t\t\tvar top = Math.min(event.clientY, Math.max(8, window.innerHeight - rect.height - 8));\n\t\t\t\t\t\t\t\t\tmenu.style.left = Math.max(8, left) + 'px';\n\t\t\t\t\t\t\t\t\tmenu.style.top = Math.max(8, top) + 'px';\n\t\t\t\t\t\t\t\t}\n\n                                window.openScheduleSelectionContextMenu = function(event, anchor) {\n                                    if (!menu) return;\n                                    event.preventDefault();\n                                    event.stopPropagation();\n                                    closeMenu(false);\n                                    menuCard = anchor;\n                                    menu.setAttribute('aria-label', 'Selected dates or hours');\n                                    if (window.updateScheduleSelection) window.updateScheduleSelection();\n                                    var first = menu.querySelector('[role=\"menuitem\"]:not([hidden]):not([disabled])');\n                                    if (!first) { menuCard = null; return; }\n                                    contextController.open(event);\n                                    if (window.updateScheduleSelection) window.updateScheduleSelection();\n                                    first.focus({preventScroll: true});\n                                };\n\n\t\t\t\t\t\t\t\twindow.openScheduleContextMenu = function(event) {\n\t\t\t\t\t\t\t\t\tif (!event || !menu) return;\n\t\t\t\t\t\t\t\t\tvar card = event.currentTarget && event.currentTarget.closest ? event.currentTarget.closest('[data-schedule-card]') : null;\n\t\t\t\t\t\t\t\t\tif (!card || card.dataset.hasSchedule !== 'true' || _schedDragActive) return;\n\t\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\t\tevent.stopPropagation();\n\t\t\t\t\t\t\t\t\tcloseMenu(false);\n\t\t\t\t\t\t\t\t\tmenuCard = card;\n                                    menu.setAttribute('aria-label', 'Scheduled task actions');\n\t\t\t\t\t\t\t\t\tif (window.selectScheduleContextCard) window.selectScheduleContextCard(card);\n\t\t\t\t\t\t\t\t\tcard.focus({preventScroll: true});\n\t\t\t\t\t\t\t\t\tmenu.dataset.scheduleId = card.dataset.scheduleId || '';\n\t\t\t\t\t\t\t\t\tmenu.dataset.taskId = card.dataset.taskId || '';\n\t\t\t\t\t\t\t\t\tmenu.dataset.scheduleTitle = card.dataset.scheduleTitle || 'this task';\n\t\t\t\t\t\t\t\t\tmenu.dataset.scheduleEnabled = card.dataset.scheduleEnabled || 'true';\n\t\t\t\t\t\t\t\t\tcontextController.open(event);\n\t\t\t\t\t\t\t\t\tif (window.updateScheduleSelection) window.updateScheduleSelection();\n\t\t\t\t\t\t\t\t\tvar first = menu.querySelector('[role=\"menuitem\"]:not([hidden])');\n\t\t\t\t\t\t\t\t\tif (first) first.focus({preventScroll: true});\n\t\t\t\t\t\t\t\t};\n\n\t\t\t\t\t\t\t\tfunction handleMenuAction(event) {\n\t\t\t\t\t\t\t\t\tvar button = event.target && event.target.closest ? event.target.closest('[data-schedule-context-action]') : null;\n\t\t\t\t\t\t\t\t\tif (!button || !menu || menu.classList.contains('hidden')) return;\n\t\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\t\tevent.stopPropagation();\n\t\t\t\t\t\t\t\t\tvar scheduleID = menu.dataset.scheduleId || '';\n\t\t\t\t\t\t\t\t\tvar taskID = menu.dataset.taskId || '';\n\t\t\t\t\t\t\t\t\tvar action = button.dataset.scheduleContextAction;\n\t\t\t\t\t\t\t\t\tif (action === 'delete') {\n\t\t\t\t\t\t\t\t\t\tdeleteScheduleID = scheduleID;\n\t\t\t\t\t\t\t\t\t\tdeleteScheduleTarget = '#schedule-content';\n\t\t\t\t\t\t\t\t\t\tdeleteScheduleSwap = 'outerHTML show:none';\n\t\t\t\t\t\t\t\t\t\tif (menuCard && document.contains(menuCard)) menuCard.focus({preventScroll: true});\n\t\t\t\t\t\t\t\t\t\tcloseMenu(false);\n\t\t\t\t\t\t\t\t\t\twindow.openDestructiveConfirmDialog('delete_schedule_confirm_modal', 'delete_schedule_confirm_name', menu.dataset.scheduleTitle || 'this task');\n\t\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\tcloseMenu(false);\n\t\t\t\t\t\t\t\t\tif (action === 'run' && taskID) {\n\t\t\t\t\t\t\t\t\t\thtmx.ajax('POST', schedulePageMutationURL('/tasks/' + encodeURIComponent(taskID) + '/run'), {target: '#schedule-content', swap: 'outerHTML show:none'});\n\t\t\t\t\t\t\t\t\t} else if (action === 'edit' && taskID) {\n\t\t\t\t\t\t\t\t\t\tvar scheduleRoot = document.getElementById('schedule-content');\n\t\t\t\t\t\t\t\t\t\tvar projectId = scheduleRoot ? (scheduleRoot.dataset.projectId || '') : '';\n\t\t\t\t\t\t\t\t\t\tvar editURL = '/tasks/' + encodeURIComponent(taskID) + '?tab=schedules&from=schedule';\n\t\t\t\t\t\t\t\t\t\tif (projectId) editURL += '&project_id=' + encodeURIComponent(projectId);\n\t\t\t\t\t\t\t\t\t\twindow.openVibelyNavigate(editURL);\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\t\tif (menu) menu.addEventListener('click', handleMenuAction, {signal: signal});\n\t\t\t\t\t\t\t\tdocument.addEventListener('contextmenu', function(event) {\n\t\t\t\t\t\t\t\t\tif (!menu || menu.classList.contains('hidden')) return;\n\t\t\t\t\t\t\t\t\tif (event.target && event.target.closest && event.target.closest('[data-schedule-card]')) return;\n\t\t\t\t\t\t\t\t\tcloseMenu(true);\n\t\t\t\t\t\t\t\t}, {signal: signal});\n\t\t\t\t\t\t\t\tdocument.body.addEventListener('htmx:beforeSwap', function(event) {\n\t\t\t\t\t\t\t\t\tif (event.detail && event.detail.target && event.detail.target.id === 'schedule-content') closeMenu(false);\n\t\t\t\t\t\t\t\t}, {signal: signal});\n\t\t\t\t\t\t\t})();\n\n\t\t\t\t// New Scheduled Task modal logic\n\t\t\t\tfunction openNewScheduledTaskModal() {\n\t\t\t\t\tconst modal = document.getElementById('new_scheduled_task_modal');\n\t\t\t\t\tif (!modal) return;\n\t\t\t\t\tconst form = modal.querySelector('form');\n\t\t\t\t\tconst titleError = document.getElementById('sched-title-error');\n\t\t\t\t\tconst titleInput = document.getElementById('sched-task-title-input');\n\t\t\t\t\tconst repeatTypeSelect = document.getElementById('sched-repeat-type-select');\n\t\t\t\t\tconst repeatIntervalInput = document.getElementById('sched-repeat-interval-input');\n\t\t\t\t\tif (!form) return;\n\n\t\t\t\t\t// Reset the form\n\t\t\t\t\tform.reset();\n\n\t\t\t\t\t// Clear errors\n\t\t\t\t\tif (titleError) titleError.classList.add('hidden');\n\t\t\t\t\tif (titleInput) titleInput.classList.remove('input-error');\n\t\t\t\t\tif (repeatIntervalInput) {\n\t\t\t\t\t\trepeatIntervalInput.value = '1';\n\t\t\t\t\t\trepeatIntervalInput.setCustomValidity('');\n\t\t\t\t\t}\n\t\t\t\t\tif (repeatTypeSelect) {\n\t\t\t\t\t\trepeatTypeSelect.value = 'daily';\n\t\t\t\t\t}\n\t\t\t\t\tif (window.updateScheduleCreateRepeatInterval) {\n\t\t\t\t\t\twindow.updateScheduleCreateRepeatInterval();\n\t\t\t\t\t}\n\n\t\t\t\t\tmodal.showModal();\n\t\t\t\t}\n\n\t\t\t\t// Show/hide and update label for repeat interval in schedule task dialog\n\t\t\t\t(function() {\n\t\t\t\t\tconst repeatTypeSelect = document.getElementById('sched-repeat-type-select');\n\t\t\t\t\tconst repeatIntervalContainer = document.getElementById('sched-repeat-interval-container');\n\t\t\t\t\tconst repeatIntervalInput = document.getElementById('sched-repeat-interval-input');\n\t\t\t\t\tconst repeatIntervalLabel = document.getElementById('sched-repeat-interval-label');\n\n\t\t\t\t\tif (!repeatTypeSelect || !repeatIntervalContainer || !repeatIntervalInput || !repeatIntervalLabel) return;\n\n\t\t\t\t\tfunction applyIntervalValidity(enabled) {\n\t\t\t\t\t\tif (!enabled) {\n\t\t\t\t\t\t\trepeatIntervalInput.value = '1';\n\t\t\t\t\t\t\trepeatIntervalInput.disabled = true;\n\t\t\t\t\t\t\trepeatIntervalInput.required = false;\n\t\t\t\t\t\t\trepeatIntervalInput.setCustomValidity('');\n\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\trepeatIntervalInput.disabled = false;\n\t\t\t\t\t\trepeatIntervalInput.required = true;\n\t\t\t\t\t\tconst raw = (repeatIntervalInput.value || '').trim();\n\t\t\t\t\t\tif (raw === '' || !/^\\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 365) {\n\t\t\t\t\t\t\trepeatIntervalInput.setCustomValidity('Repeat interval must be a whole number between 1 and 365');\n\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\trepeatIntervalInput.setCustomValidity('');\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction updateRepeatInterval() {\n\t\t\t\t\t\tconst repeatType = repeatTypeSelect.value;\n\t\t\t\t\t\tif (repeatType === 'once') {\n\t\t\t\t\t\t\trepeatIntervalContainer.style.display = 'none';\n\t\t\t\t\t\t\tapplyIntervalValidity(false);\n\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\trepeatIntervalContainer.style.display = 'block';\n\t\t\t\t\t\tswitch(repeatType) {\n\t\t\t\t\t\t\tcase 'seconds': repeatIntervalLabel.textContent = 'second(s)'; break;\n\t\t\t\t\t\t\tcase 'minutes': repeatIntervalLabel.textContent = 'minute(s)'; break;\n\t\t\t\t\t\t\tcase 'hours': repeatIntervalLabel.textContent = 'hour(s)'; break;\n\t\t\t\t\t\t\tcase 'daily': repeatIntervalLabel.textContent = 'day(s)'; break;\n\t\t\t\t\t\t\tcase 'weekly': repeatIntervalLabel.textContent = 'week(s)'; break;\n\t\t\t\t\t\t\tcase 'monthly': repeatIntervalLabel.textContent = 'month(s)'; break;\n\t\t\t\t\t\t\tdefault: repeatIntervalLabel.textContent = 'time(s)'; break;\n\t\t\t\t\t\t}\n\t\t\t\t\t\tapplyIntervalValidity(true);\n\t\t\t\t\t}\n\n\t\t\t\t\trepeatTypeSelect.addEventListener('change', updateRepeatInterval);\n\t\t\t\t\trepeatIntervalInput.addEventListener('input', function() {\n\t\t\t\t\t\tapplyIntervalValidity(repeatTypeSelect.value !== 'once');\n\t\t\t\t\t});\n\t\t\t\t\twindow.updateScheduleCreateRepeatInterval = updateRepeatInterval;\n\t\t\t\t\tupdateRepeatInterval();\n\t\t\t\t})();\n\n\t\t\t// Handle duplicate task title errors for scheduled task form\n\t\t\tif (!window._scheduleTitleErrorHandlerAttached) {\n\t\t\t\twindow._scheduleTitleErrorHandlerAttached = true;\n\t\t\t\tdocument.body.addEventListener('htmx:responseError', function(event) {\n\t\t\t\t\tif (event.detail.target && event.detail.target.id === 'schedule-content') {\n\t\t\t\t\t\tconst xhr = event.detail.xhr;\n\t\t\t\t\t\tif (xhr.status === 409) {\n\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\tconst titleInput = document.getElementById('sched-task-title-input');\n\t\t\t\t\t\t\tconst titleError = document.getElementById('sched-title-error');\n\t\t\t\t\t\t\tconst titleErrorMessage = document.getElementById('sched-title-error-message');\n\t\t\t\t\t\t\tif (titleInput && titleError && titleErrorMessage) {\n\t\t\t\t\t\t\t\ttitleInput.classList.add('input-error');\n\t\t\t\t\t\t\t\ttitleErrorMessage.textContent = xhr.responseText || 'A task with this name already exists in this project';\n\t\t\t\t\t\t\t\ttitleError.classList.remove('hidden');\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t}\n\n\t\t\t// Clear error on typing in scheduled task title\n\t\t\tdocument.getElementById('sched-task-title-input')?.addEventListener('input', function() {\n\t\t\t\tconst titleError = document.getElementById('sched-title-error');\n\t\t\t\tif (titleError && !titleError.classList.contains('hidden')) {\n\t\t\t\t\ttitleError.classList.add('hidden');\n\t\t\t\t\tthis.classList.remove('input-error');\n\t\t\t\t}\n\t\t\t});\n\n\t\t\t// Guard against duplicate handler registration from repeated HTMX navigation\n\t\t\tif (!window._scheduleDialogHandlersAttached) {\n\t\t\t\twindow._scheduleDialogHandlersAttached = true;\n\n\t\t\t\t// Close modal on successful task creation (schedule-content swap)\n\t\t\t\tdocument.body.addEventListener('htmx:afterSwap', function(event) {\n\t\t\t\t\tif (event.detail.target && event.detail.target.id === 'schedule-content') {\n\t\t\t\t\t\tif (typeof clearScheduleSelection === 'function') clearScheduleSelection();\n\t\t\t\t\t\tconst modal = document.getElementById('new_scheduled_task_modal');\n\t\t\t\t\t\tif (modal && modal.open) {\n\t\t\t\t\t\t\tmodal.close();\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tvar draggedScheduleId = null;\n\t\t\tvar draggedScheduleIds = [];\n\t\t\tvar selectedScheduleCards = new Set();\n\t\t\tvar draggedTaskId = null;\n\t\t\tvar draggedHasSchedule = false;\n\t\t\t// Flag to suppress scroll-to-now after drag-drop reschedule\n\t\t\tvar _schedDragDropJustCompleted = false;\n\t\t\t// Flag to suppress click events that fire after short drags.\n\t\t\t// Browsers may fire click after a very short drag (e.g. adjacent slot),\n\t\t\t// even though the drag completed successfully. Without this guard,\n\t\t\t// openTaskDialog navigates away and the user never sees the reschedule.\n\t\t\tvar _schedDragActive = false;\n\n\t\t\tfunction clearScheduleSelection() {\n\t\t\t\tselectedScheduleCards.forEach(function(card) { card.classList.remove('schedule-selected'); });\n\t\t\t\tselectedScheduleCards.clear();\n\t\t\t\tdraggedScheduleIds = [];\n\t\t\t\tif (window.updateScheduleSelection) window.updateScheduleSelection();\n\t\t\t}\n\n\t\t\tfunction handleScheduleSelect(event) {\n\t\t\t\tvar card = event.currentTarget;\n\t\t\t\tif (!card || _schedDragActive) {\n\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tif (event.metaKey || event.ctrlKey) {\n\t\t\t\t\tif (window.clearScheduleDates) window.clearScheduleDates();\n\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\tevent.stopPropagation();\n\t\t\t\t\tif (selectedScheduleCards.has(card)) {\n\t\t\t\t\t\tselectedScheduleCards.delete(card);\n\t\t\t\t\t\tcard.classList.remove('schedule-selected');\n\t\t\t\t\t} else {\n\t\t\t\t\t\tselectedScheduleCards.add(card);\n\t\t\t\t\t\tcard.classList.add('schedule-selected');\n\t\t\t\t\t}\n\t\t\t\t\tif (window.updateScheduleSelection) window.updateScheduleSelection();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\topenTaskDialog(card.dataset.taskId);\n\t\t\t}\n\t\t\twindow.handleScheduleSelect = handleScheduleSelect;\n\n\t\t\tfunction openTaskDialog(taskId) {\n\t\t\t\t// Only navigate if not dragging and not just finished dragging\n\t\t\t\tif (!draggedScheduleId && !_schedDragActive) {\n\t\t\t\t\tvar scheduleRoot = document.getElementById('schedule-content');\n\t\t\t\t\tvar projectId = scheduleRoot ? (scheduleRoot.dataset.projectId || '') : '';\n\t\t\t\t\tvar taskURL = '/tasks/' + encodeURIComponent(taskId) + '?tab=chat&from=schedule';\n\t\t\t\t\tif (projectId) taskURL += '&project_id=' + encodeURIComponent(projectId);\n\t\t\t\t\twindow.openVibelyNavigate(taskURL);\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tvar _dragSourceHour = null;\n\t\t\tvar _dragSourceDate = null;\n\n\t\t\t\tvar _schedulePointerDrag = null;\n\n\t\t\t\tfunction schedulePointerDropZoneAt(clientX, clientY) {\n\t\t\t\t\tvar hit = document.elementFromPoint(clientX, clientY);\n\t\t\t\t\treturn hit ? hit.closest('.drop-zone') : null;\n\t\t\t\t}\n\n\t\t\t\tfunction clearDropZoneFeedback(zone) {\n\t\t\t\t\tif (!zone) return;\n\t\t\t\t\tzone.style.backgroundColor = '';\n\t\t\t\t\tzone.style.outline = '';\n\t\t\t\t\tzone.style.cursor = '';\n\t\t\t\t}\n\n\t\t\t\tfunction applyDropZoneFeedback(zone, valid) {\n\t\t\t\t\tif (!zone) return;\n\t\t\t\t\tif (valid) {\n\t\t\t\t\t\tzone.style.backgroundColor = 'var(--ov-schedule-drop-valid-bg, rgba(99, 102, 241, 0.2))';\n\t\t\t\t\t\tzone.style.outline = '2px solid var(--ov-schedule-drop-valid-outline, rgba(99, 102, 241, 0.5))';\n\t\t\t\t\t\tzone.style.cursor = '';\n\t\t\t\t\t} else {\n\t\t\t\t\t\tzone.style.backgroundColor = 'var(--ov-schedule-drop-invalid-bg, rgba(239, 68, 68, 0.15))';\n\t\t\t\t\t\tzone.style.outline = '2px dashed var(--ov-schedule-drop-invalid-outline, rgba(239, 68, 68, 0.6))';\n\t\t\t\t\t\tzone.style.cursor = 'not-allowed';\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tfunction handleScheduleDragOver(event) {\n\t\t\t\t\tvar dropZone = event.currentTarget;\n\t\t\t\t\tvar hasScheduleType = event.dataTransfer.types &&\n\t\t\t\t\t\tevent.dataTransfer.types.indexOf('application/x-schedule-drag') !== -1;\n\t\t\t\t\tvar isValidDrop = hasScheduleType && draggedScheduleId && draggedHasSchedule;\n\n\t\t\t\t\tif (isValidDrop) {\n\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\tevent.dataTransfer.dropEffect = 'move';\n\t\t\t\t\t\tapplyDropZoneFeedback(dropZone, true);\n\t\t\t\t\t} else if (hasScheduleType) {\n\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\tevent.dataTransfer.dropEffect = 'none';\n\t\t\t\t\t\tapplyDropZoneFeedback(dropZone, false);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tevent.dataTransfer.dropEffect = 'none';\n\t\t\t\t\t\tapplyDropZoneFeedback(dropZone, false);\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tfunction resetSchedulePointerDrag() {\n\t\t\t\t\tvar state = _schedulePointerDrag;\n\t\t\t\t\tvar wasStarted = !!(state && state.started);\n\t\t\t\t\tif (window.stopPointerAutoScroll) window.stopPointerAutoScroll();\n\t\t\t\t\tif (state && state.dropZone) clearDropZoneFeedback(state.dropZone);\n\t\t\t\t\tif (state && state.motions) {\n\t\t\t\t\t\tstate.motions.forEach(function(motion) {\n\t\t\t\t\t\t\twindow.endPointerCardMotion(motion);\n\t\t\t\t\t\t\tmotion.card.classList.remove('dragging');\n\t\t\t\t\t\t});\n\t\t\t\t\t} else if (state && state.card) {\n\t\t\t\t\t\twindow.endPointerCardMotion(state.motion);\n\t\t\t\t\t\tstate.card.classList.remove('dragging');\n\t\t\t\t\t}\n\t\t\t\t\tdocument.documentElement.classList.remove('drag-cursor-active');\n\t\t\t\t\tdocument.body.classList.remove('drag-cursor-active');\n\t\t\t\t\twindow.removeEventListener('pointermove', handleSchedulePointerMove, true);\n\t\t\t\t\twindow.removeEventListener('pointerup', handleSchedulePointerUp, true);\n\t\t\t\t\twindow.removeEventListener('pointercancel', handleSchedulePointerCancel, true);\n\t\t\t\t\t_schedulePointerDrag = null;\n\t\t\t\t\tdraggedScheduleId = null;\n\t\t\t\t\tdraggedScheduleIds = [];\n\t\t\t\t\tdraggedTaskId = null;\n\t\t\t\t\tdraggedHasSchedule = false;\n\t\t\t\t\t_dragSourceHour = null;\n\t\t\t\t\t_dragSourceDate = null;\n\t\t\t\t\tif (wasStarted) clearScheduleSelection();\n\t\t\t\t\tsetTimeout(function() { _schedDragActive = false; }, 0);\n\t\t\t\t}\n\t\t\t\tfunction beginSchedulePointerDrag() {\n\t\t\t\t\tvar state = _schedulePointerDrag;\n\t\t\t\t\tif (!state || state.started) return;\n\t\t\t\t\tstate.started = true;\n\t\t\t\t\tif (window.clearScheduleDates) window.clearScheduleDates();\n\t\t\t\t\tvar card = state.card;\n\t\t\t\t\tdraggedScheduleId = card.dataset.scheduleId;\n\t\t\t\t\tdraggedTaskId = card.dataset.taskId;\n\t\t\t\t\tdraggedHasSchedule = card.dataset.hasSchedule === 'true';\n\t\t\t\t\tif (selectedScheduleCards.has(card) && selectedScheduleCards.size > 1) {\n\t\t\t\t\t\tstate.dragCards = Array.from(selectedScheduleCards);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tclearScheduleSelection();\n\t\t\t\t\t\tstate.dragCards = [card];\n\t\t\t\t\t}\n\t\t\t\t\tdraggedScheduleIds = Array.from(new Set(state.dragCards.map(function(selected) {\n\t\t\t\t\t\treturn selected.dataset.scheduleId;\n\t\t\t\t\t}).filter(Boolean)));\n\t\t\t\t\t_schedDragActive = true;\n\t\t\t\t\tdocument.documentElement.classList.add('drag-cursor-active');\n\t\t\t\t\tdocument.body.classList.add('drag-cursor-active');\n\t\t\t\t\tstate.motions = state.dragCards.map(function(selected) {\n\t\t\t\t\t\tselected.classList.add('dragging');\n\t\t\t\t\t\treturn window.beginPointerCardMotion(selected);\n\t\t\t\t\t});\n\t\t\t\t\tstate.motion = state.motions[state.dragCards.indexOf(card)];\n\t\t\t\t\tvar sourceZone = state.motion.placeholder.closest('.drop-zone');\n\t\t\t\t\t_dragSourceHour = sourceZone ? sourceZone.dataset.hour : null;\n\t\t\t\t\t_dragSourceDate = sourceZone ? sourceZone.dataset.date : null;\n\t\t\t\t}\n\t\t\t\tfunction refreshSchedulePointerDropZone(clientX, clientY) {\n\t\t\t\t\tvar state = _schedulePointerDrag;\n\t\t\t\t\tif (!state || !state.started) return null;\n\t\t\t\t\tvar zone = schedulePointerDropZoneAt(clientX, clientY);\n\t\t\t\t\tif (state.dropZone !== zone) {\n\t\t\t\t\t\tclearDropZoneFeedback(state.dropZone);\n\t\t\t\t\t\tstate.dropZone = zone;\n\t\t\t\t\t}\n\t\t\t\t\tif (!zone) return null;\n\t\t\t\t\tapplyDropZoneFeedback(zone, !!(draggedScheduleId && draggedHasSchedule));\n\t\t\t\t\treturn zone;\n\t\t\t\t}\n\n\t\t\t\tfunction updateSchedulePointerDropZone(event) {\n\t\t\t\t\tvar zone = refreshSchedulePointerDropZone(event.clientX, event.clientY);\n\t\t\t\t\tvar timeline = document.getElementById('schedule-timeline-container');\n\t\t\t\t\twindow.handlePointerAutoScroll(event, timeline, null, function() {\n\t\t\t\t\t\trefreshSchedulePointerDropZone(event.clientX, event.clientY);\n\t\t\t\t\t});\n\t\t\t\t}\n\n\t\t\t\tfunction handleSchedulePointerMove(event) {\n\t\t\t\t\tvar state = _schedulePointerDrag;\n\t\t\t\t\tif (!state || event.pointerId !== state.pointerId) return;\n\t\t\t\t\tvar deltaX = event.clientX - state.startX;\n\t\t\t\t\tvar deltaY = event.clientY - state.startY;\n\t\t\t\t\tif (!state.started && Math.hypot(deltaX, deltaY) < 4) return;\n\t\t\t\t\tbeginSchedulePointerDrag();\n\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\tstate.motions.forEach(function(motion) { window.movePointerCard(motion, deltaX, deltaY); });\n\t\t\t\t\tupdateSchedulePointerDropZone(event);\n\t\t\t\t}\n\n\t\t\t\tfunction handleSchedulePointerUp(event) {\n\t\t\t\t\tvar state = _schedulePointerDrag;\n\t\t\t\t\tif (!state || event.pointerId !== state.pointerId) return;\n\t\t\t\t\tvar dropZone = schedulePointerDropZoneAt(event.clientX, event.clientY) || state.dropZone;\n\t\t\t\t\tif (state.started && dropZone) {\n\t\t\t\t\t\thandleScheduleDrop({\n\t\t\t\t\t\t\tcurrentTarget: dropZone,\n\t\t\t\t\t\t\ttarget: dropZone,\n\t\t\t\t\t\t\tclientY: event.clientY,\n\t\t\t\t\t\t\tstopPropagation: function() {},\n\t\t\t\t\t\t\tpreventDefault: function() {}\n\t\t\t\t\t\t});\n\t\t\t\t\t} else {\n\t\t\t\t\t\tresetSchedulePointerDrag();\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tfunction handleSchedulePointerCancel(event) {\n\t\t\t\t\tif (!_schedulePointerDrag || event.pointerId !== _schedulePointerDrag.pointerId) return;\n\t\t\t\t\tresetSchedulePointerDrag();\n\t\t\t\t}\n\n\t\t\t\tfunction handleSchedulePointerDown(event) {\n\t\t\t\t\tif (event.button !== 0 || _schedulePointerDrag || document.getElementById('schedule-content').dataset.calendarBusy === 'true') return;\n\t\t\t\t\tvar card = event.currentTarget;\n\t\t\t\t\t_schedulePointerDrag = {\n\t\t\t\t\t\tcard: card,\n\t\t\t\t\t\tpointerId: event.pointerId,\n\t\t\t\t\t\tstartX: event.clientX,\n\t\t\t\t\t\tstartY: event.clientY,\n\t\t\t\t\t\tstarted: false,\n\t\t\t\t\t\tdropZone: null\n\t\t\t\t\t};\n\t\t\t\t\ttry { card.setPointerCapture(event.pointerId); } catch (_) {}\n\t\t\t\t\twindow.addEventListener('pointermove', handleSchedulePointerMove, true);\n\t\t\t\t\twindow.addEventListener('pointerup', handleSchedulePointerUp, true);\n\t\t\t\t\twindow.addEventListener('pointercancel', handleSchedulePointerCancel, true);\n\t\t\t\t}\n\t\t\t\twindow.handleSchedulePointerDown = handleSchedulePointerDown;\n\n\t\t\t\tfunction handleScheduleDrop(event) {\n\t\t\t\t\tevent.stopPropagation();\n\t\t\t\t\tevent.preventDefault();\n\n\t\t\t\tvar dropZone = event.currentTarget;\n\t\t\t\tclearDropZoneFeedback(dropZone);\n\n\t\t\t\tvar newDate = dropZone.dataset.date;\n\t\t\t\tvar newHour = dropZone.dataset.hour;\n\n\t\t\t\t// If the drop landed on the same cell as the source, use cursor\n\t\t\t\t// position to snap to the correct adjacent slot. This fixes the\n\t\t\t\t// case where the task card makes its row taller than neighboring\n\t\t\t\t// rows, and the user drops in the cell padding area below the\n\t\t\t\t// card (still within the source cell) when intending to target\n\t\t\t\t// the adjacent slot.\n\t\t\t\tif (_dragSourceHour !== null && newHour === _dragSourceHour && newDate === _dragSourceDate) {\n\t\t\t\t\tvar rect = dropZone.getBoundingClientRect();\n\t\t\t\t\tvar cursorY = event.clientY;\n\t\t\t\t\t// Cursor in bottom half of the source cell → snap to the next hour\n\t\t\t\t\tif (cursorY > rect.top + rect.height / 2) {\n\t\t\t\t\t\tvar nextHour = parseInt(newHour) + 1;\n\t\t\t\t\t\tif (nextHour <= 23) {\n\t\t\t\t\t\t\tvar nextSlot = document.querySelector(\n\t\t\t\t\t\t\t\t'.drop-zone[data-date=\"' + newDate + '\"][data-hour=\"' + nextHour + '\"]'\n\t\t\t\t\t\t\t);\n\t\t\t\t\t\t\tif (nextSlot) {\n\t\t\t\t\t\t\t\tnewHour = String(nextHour);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t\t// Cursor in top half → snap to the previous hour\n\t\t\t\t\telse {\n\t\t\t\t\t\tvar prevHour = parseInt(newHour) - 1;\n\t\t\t\t\t\tif (prevHour >= 0) {\n\t\t\t\t\t\t\tvar prevSlot = document.querySelector(\n\t\t\t\t\t\t\t\t'.drop-zone[data-date=\"' + newDate + '\"][data-hour=\"' + prevHour + '\"]'\n\t\t\t\t\t\t\t);\n\t\t\t\t\t\t\tif (prevSlot) {\n\t\t\t\t\t\t\t\tnewHour = String(prevHour);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\t// Reject drops from non-scheduled tasks\n\t\t\t\tif (!draggedScheduleId || !draggedHasSchedule) {\n\t\t\t\t\tif (window.showToast) {\n\t\t\t\t\t\tvar reason = !draggedScheduleId\n\t\t\t\t\t\t\t? 'This task has no schedule configuration. Add a schedule first before moving it to a time slot.'\n\t\t\t\t\t\t\t: 'Only tasks with active schedule configuration can be moved between time slots.';\n\t\t\t\t\t\twindow.showToast(reason, 'failed');\n\t\t\t\t\t}\n\t\t\t\t\tresetSchedulePointerDrag();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tif (newDate && newHour) {\n\t\t\t\t\t// Send reschedule request\n\t\t\t\t\tvar formData = new FormData();\n\t\t\t\t\tformData.append('new_date', newDate);\n\t\t\t\t\tformData.append('hour', newHour);\n\t\t\t\t\tformData.append('source_date', _dragSourceDate || '');\n\t\t\t\t\tformData.append('source_hour', _dragSourceHour || '');\n\t\t\t\t\tformData.append('schedule_ids', draggedScheduleIds.join(','));\n\t\t\t\t\tvar scheduleRoot = document.getElementById('schedule-content');\n\t\t\t\t\tvar mutationProjectId = scheduleRoot ? (scheduleRoot.dataset.projectId || '') : '';\n\t\t\t\t\tvar mutationURL = '/schedules/' + encodeURIComponent(draggedScheduleId) + '/reschedule';\n\t\t\t\t\tif (mutationProjectId) mutationURL += '?project_id=' + encodeURIComponent(mutationProjectId);\n\n\t\t\t\t\tfetch(mutationURL, {\n\t\t\t\t\t\tmethod: 'PATCH',\n\t\t\t\t\t\theaders: {\n\t\t\t\t\t\t\t'HX-Request': 'true'\n\t\t\t\t\t\t},\n\t\t\t\t\t\tbody: formData\n\t\t\t\t\t}).then(async function(response) {\n\t\t\t\t\t\tif (await window.openVibelyPermissionErrors?.fetch(response)) return;\n\t\t\t\t\t\tif (response.ok) {\n\t\t\t\t\t\t\t// Suppress scroll-to-now so viewport stays where the user dropped the task\n\t\t\t\t\t\t\t_schedDragDropJustCompleted = true;\n\t\t\t\t\t\t\t// Use HTMX to refresh just the schedule content instead of full reload\n\t\t\t\t\t\t\tvar urlParams = new URLSearchParams(window.location.search);\n\t\t\t\t\t\t\tvar projectId = urlParams.get('project_id') || '';\n\t\t\t\t\t\t\tvar week = urlParams.get('week') || '';\n\t\t\t\t\t\t\tvar url = '/schedule?project_id=' + projectId;\n\t\t\t\t\t\t\tif (week) url += '&week=' + week;\n\t\t\t\t\t\t\thtmx.ajax('GET', url, {\n\t\t\t\t\t\t\t\ttarget: '#schedule-content',\n\t\t\t\t\t\t\t\tswap: 'outerHTML show:none'\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\tif (window.showToast) {\n\t\t\t\t\t\t\t\twindow.showToast('Failed to reschedule task', 'failed');\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}).catch(function(error) {\n\t\t\t\t\t\tconsole.error('Error rescheduling task:', error);\n\t\t\t\t\t\tif (window.showToast) {\n\t\t\t\t\t\t\twindow.showToast('Error rescheduling task', 'failed');\n\t\t\t\t\t\t}\n\t\t\t\t\t});\n\t\t\t\t}\n\n\t\t\t\tresetSchedulePointerDrag();\n\t\t\t}\n\t\t\t// Current time timeline indicator\n\t\t\tfunction updateNowIndicator() {\n\t\t\t\tconst timelineBefore = document.getElementById('timeline-before');\n\t\t\t\tconst timelineCurrent = document.getElementById('timeline-current');\n\t\t\t\tif (!timelineBefore || !timelineCurrent) return;\n\n\t\t\t\tconst now = new Date();\n\t\t\t\t// Use local date, NOT UTC, to match the day columns\n\t\t\t\tconst todayStr = now.getFullYear() + '-' +\n\t\t\t\t\tString(now.getMonth() + 1).padStart(2, '0') + '-' +\n\t\t\t\t\tString(now.getDate()).padStart(2, '0');\n\t\t\t\tconst currentHour = now.getHours();\n\t\t\t\tconst currentMinute = now.getMinutes();\n\n\t\t\t\t// Get the URL params to check which week we're viewing\n\t\t\t\tconst urlParams = new URLSearchParams(window.location.search);\n\t\t\t\tconst weekOffset = parseInt(urlParams.get('week') || '0');\n\n\t\t\t\t// Find all day columns\n\t\t\t\tconst dayCells = document.querySelectorAll('[data-date]');\n\t\t\t\tif (dayCells.length === 0) {\n\t\t\t\t\ttimelineBefore.classList.add('hidden');\n\t\t\t\t\ttimelineCurrent.classList.add('hidden');\n\t\t\t\t\treturn;\n\t\t\t\t}\n\n\t\t\t\t// Build list of unique dates in order\n\t\t\t\tconst uniqueDates = [];\n\t\t\t\tconst dateSet = new Set();\n\t\t\t\tdayCells.forEach(cell => {\n\t\t\t\t\tconst dateStr = cell.getAttribute('data-date');\n\t\t\t\t\tif (dateStr && !dateSet.has(dateStr)) {\n\t\t\t\t\t\tdateSet.add(dateStr);\n\t\t\t\t\t\tuniqueDates.push(dateStr);\n\t\t\t\t\t}\n\t\t\t\t});\n\n\t\t\t\t// Find which column is today\n\t\t\t\tconst todayColumnIndex = uniqueDates.indexOf(todayStr);\n\n\t\t\t\t// Calculate vertical position based on current time\n\t\t\t\t// Each hour row is the same height, so find the hour's row\n\t\t\t\tconst hourRows = document.querySelectorAll('[data-hour]');\n\t\t\t\tlet currentHourRow = null;\n\t\t\t\tlet nextHourRow = null;\n\n\t\t\t\thourRows.forEach(row => {\n\t\t\t\t\tconst hour = parseInt(row.getAttribute('data-hour'));\n\t\t\t\t\tif (hour === currentHour) {\n\t\t\t\t\t\tcurrentHourRow = row;\n\t\t\t\t\t} else if (hour === currentHour + 1) {\n\t\t\t\t\t\tnextHourRow = row;\n\t\t\t\t\t}\n\t\t\t\t});\n\n\t\t\t\tif (!currentHourRow) {\n\t\t\t\t\ttimelineBefore.classList.add('hidden');\n\t\t\t\t\ttimelineCurrent.classList.add('hidden');\n\t\t\t\t\treturn;\n\t\t\t\t}\n\n\t\t\t\t// Calculate precise vertical position within the hour\n\t\t\t\tconst rowRect = currentHourRow.getBoundingClientRect();\n\t\t\t\tconst containerRect = currentHourRow.closest('.relative').getBoundingClientRect();\n\t\t\t\tconst rowTop = rowRect.top - containerRect.top;\n\n\t\t\t\t// Position based on minutes within the hour (0-60 minutes)\n\t\t\t\tconst minuteOffset = (currentMinute / 60) * rowRect.height;\n\t\t\t\tconst topPosition = rowTop + minuteOffset;\n\n\t\t\t\t// Calculate actual column widths based on the grid\n\t\t\t\t// Find the time column element to get its actual width\n\t\t\t\tconst timeColumn = document.querySelector('.schedule-grid-row .schedule-time-label');\n\t\t\t\tif (!timeColumn) return;\n\n\t\t\t\tconst timeColumnRect = timeColumn.getBoundingClientRect();\n\t\t\t\tconst containerWidth = containerRect.width;\n\n\t\t\t\t// Calculate the width of each day column\n\t\t\t\tconst remainingWidth = containerWidth - timeColumnRect.width;\n\t\t\t\tconst dayColumnWidth = remainingWidth / 7;\n\n\t\t\t\t// Convert to percentages\n\t\t\t\tconst timeColumnWidthPct = (timeColumnRect.width / containerWidth) * 100;\n\t\t\t\tconst dayColumnWidthPct = (dayColumnWidth / containerWidth) * 100;\n\n\t\t\t\t// Calculate horizontal positions\n\t\t\t\t// Start after the time column\n\t\t\t\tconst firstDayLeft = timeColumnWidthPct;\n\n\t\t\t\t// Determine what to show based on week offset and today's position\n\t\t\t\tif (weekOffset < 0) {\n\t\t\t\t\t// Previous week - all days are in the past, show dashed line across all days\n\t\t\t\t\tconst beforeLeft = firstDayLeft;\n\t\t\t\t\tconst beforeWidth = 7 * dayColumnWidthPct; // All 7 days\n\t\t\t\t\ttimelineBefore.style.left = beforeLeft + '%';\n\t\t\t\t\ttimelineBefore.style.width = beforeWidth + '%';\n\t\t\t\t\ttimelineBefore.style.top = topPosition + 'px';\n\t\t\t\t\ttimelineBefore.classList.remove('hidden');\n\t\t\t\t\ttimelineCurrent.classList.add('hidden');\n\t\t\t\t} else if (weekOffset > 0) {\n\t\t\t\t\t// Future week - hide all timelines\n\t\t\t\t\ttimelineBefore.classList.add('hidden');\n\t\t\t\t\ttimelineCurrent.classList.add('hidden');\n\t\t\t\t} else {\n\t\t\t\t\t// Current week\n\t\t\t\t\t// Show timeline before current day (dashed) only if there are days before today\n\t\t\t\t\tif (todayColumnIndex > 0) {\n\t\t\t\t\t\tconst beforeLeft = firstDayLeft;\n\t\t\t\t\t\tconst beforeWidth = todayColumnIndex * dayColumnWidthPct;\n\t\t\t\t\t\ttimelineBefore.style.left = beforeLeft + '%';\n\t\t\t\t\t\ttimelineBefore.style.width = beforeWidth + '%';\n\t\t\t\t\t\ttimelineBefore.style.top = topPosition + 'px';\n\t\t\t\t\t\ttimelineBefore.classList.remove('hidden');\n\t\t\t\t\t} else {\n\t\t\t\t\t\ttimelineBefore.classList.add('hidden');\n\t\t\t\t\t}\n\n\t\t\t\t\t// Show current day timeline (solid with circles)\n\t\t\t\t\tif (todayColumnIndex >= 0) {\n\t\t\t\t\t\tconst currentLeft = firstDayLeft + (todayColumnIndex * dayColumnWidthPct);\n\t\t\t\t\t\tconst currentWidth = dayColumnWidthPct;\n\t\t\t\t\t\ttimelineCurrent.style.left = currentLeft + '%';\n\t\t\t\t\t\ttimelineCurrent.style.width = currentWidth + '%';\n\t\t\t\t\t\ttimelineCurrent.style.top = topPosition + 'px';\n\t\t\t\t\t\ttimelineCurrent.style.height = '2px';\n\t\t\t\t\t\ttimelineCurrent.classList.remove('hidden');\n\t\t\t\t\t} else {\n\t\t\t\t\t\ttimelineCurrent.classList.add('hidden');\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\n\t\t\t// Scroll to current time indicator\n\t\t\tfunction scrollToNowIndicator(shouldScroll) {\n\t\t\t\tconst container = document.getElementById('schedule-timeline-container');\n\t\t\t\tif (!container) {\n\t\t\t\t\treturn;\n\t\t\t\t}\n\n\t\t\t\t// Calculate current time position (works for any week, not just when indicators are visible)\n\t\t\t\tconst now = new Date();\n\t\t\t\tconst currentHour = now.getHours();\n\t\t\t\tconst currentMinute = now.getMinutes();\n\n\t\t\t\t// Find the current hour row\n\t\t\t\tconst hourRows = document.querySelectorAll('[data-hour]');\n\t\t\t\tlet currentHourRow = null;\n\n\t\t\t\thourRows.forEach(row => {\n\t\t\t\t\tconst hour = parseInt(row.getAttribute('data-hour'));\n\t\t\t\t\tif (hour === currentHour) {\n\t\t\t\t\t\tcurrentHourRow = row;\n\t\t\t\t\t}\n\t\t\t\t});\n\n\t\t\t\tif (!currentHourRow) {\n\t\t\t\t\t// Make container visible even if we can't find the row\n\t\t\t\t\tcontainer.classList.remove('opacity-0');\n\t\t\t\t\tcontainer.classList.add('opacity-100');\n\t\t\t\t\treturn;\n\t\t\t\t}\n\n\t\t\t\t// Only scroll if shouldScroll is true\n\t\t\t\tif (shouldScroll) {\n\t\t\t\t\t// Calculate precise vertical position within the hour\n\t\t\t\t\tconst rowRect = currentHourRow.getBoundingClientRect();\n\t\t\t\t\tconst containerRect = currentHourRow.closest('.relative').getBoundingClientRect();\n\t\t\t\t\tconst rowTop = rowRect.top - containerRect.top;\n\n\t\t\t\t\t// Position based on minutes within the hour (0-60 minutes)\n\t\t\t\t\tconst minuteOffset = (currentMinute / 60) * rowRect.height;\n\t\t\t\t\tconst topPosition = rowTop + minuteOffset;\n\n\t\t\t\t\t// Center the current time in the viewport\n\t\t\t\t\t// Subtract half the container height to center it\n\t\t\t\t\tconst containerHeight = container.clientHeight;\n\t\t\t\t\tconst scrollPosition = topPosition - (containerHeight / 2);\n\n\t\t\t\t\t// Instant scroll to position (no animation)\n\t\t\t\t\tcontainer.scrollTo({\n\t\t\t\t\t\ttop: Math.max(0, scrollPosition),\n\t\t\t\t\t\tbehavior: 'instant'\n\t\t\t\t\t});\n\t\t\t\t}\n\n\t\t\t\t// Make container visible after scrolling\n\t\t\t\tcontainer.classList.remove('opacity-0');\n\t\t\t\tcontainer.classList.add('opacity-100');\n\t\t\t}\n\n\t\t\t// Check if we should auto-scroll to the current time of day\n\t\t\tfunction shouldAutoScroll() {\n\t\t\t\t// Always auto-scroll to the current time position regardless of which week\n\t\t\t\t// is being viewed. This keeps the viewport centered on the same time of day\n\t\t\t\t// when navigating between weeks, preventing disorientation.\n\t\t\t\treturn true;\n\t\t\t}\n\n\t\t\t// Track if we've already scrolled for this page visit\n\t\t\tvar hasScrolledToNow = false;\n\n\t\t\t// Update on load — run synchronously (no setTimeout) so scroll\n\t\t\t// position is set before the browser's first paint. The script\n\t\t\t// is at the bottom of the template, so all DOM elements exist.\n\t\t\ttry { updateNowIndicator(); } catch(e) { console.error('updateNowIndicator error:', e); }\n\t\t\tvar savedCalendarScroll = window._scheduleCalendarScroll;\n            var calendarRoot = document.getElementById('schedule-content');\n            var restoredCalendarScroll = savedCalendarScroll && savedCalendarScroll.project === calendarRoot.dataset.projectId && savedCalendarScroll.week === (new URLSearchParams(location.search).get('week') || '0');\n            delete window._scheduleCalendarScroll;\n            var doScroll = !restoredCalendarScroll && shouldAutoScroll() && !hasScrolledToNow;\n\t\t\tscrollToNowIndicator(doScroll);\n            if (restoredCalendarScroll) {\n                var timeline = document.getElementById('schedule-timeline-container');\n                timeline.scrollTop = savedCalendarScroll.top;\n                timeline.scrollLeft = savedCalendarScroll.left;\n            }\n\t\t\tif (doScroll) {\n\t\t\t\thasScrolledToNow = true;\n\t\t\t}\n\t\t\t// Guard against duplicate intervals on HTMX swaps (inline script re-executes)\n\t\t\tif (window._schedIntervalId) clearInterval(window._schedIntervalId);\n\t\t\twindow._schedIntervalId = setInterval(updateNowIndicator, 60000);\n\t\t\t(function(root, intervalId) {\n\t\t\t\tif (!root) return;\n\t\t\t\t// Cancelled swaps never clean up elements; the incoming page's script runs before this fires.\n\t\t\t\tdocument.body.addEventListener('htmx:beforeCleanupElement', function stopScheduleInterval(event) {\n\t\t\t\t\tvar elt = event.detail && event.detail.elt;\n\t\t\t\t\tif (!elt || (elt !== root && !elt.contains(root))) return;\n\t\t\t\t\tdocument.body.removeEventListener('htmx:beforeCleanupElement', stopScheduleInterval);\n\t\t\t\t\tclearInterval(intervalId);\n\t\t\t\t\tif (window._schedIntervalId === intervalId) {\n\t\t\t\t\t\twindow._schedIntervalId = null;\n\t\t\t\t\t\tcalendarRoot = null;\n\t\t\t\t\t\ttimeline = null;\n\t\t\t\t\t\tselectedScheduleCards.clear();\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t})(document.currentScript && document.currentScript.closest('#schedule-content'), window._schedIntervalId);\n\n\t\t\t// Update after HTMX loads new content into the DOM.\n\t\t\t// htmx:load fires on newly-inserted elements and bubbles correctly,\n\t\t\t// unlike htmx:afterSwap which is dispatched on the (now-detached)\n\t\t\t// trigger element for outerHTML swaps and never reaches document.body.\n\t\t\tif (!window._schedLoadRegistered) {\n\t\t\t\twindow._schedLoadRegistered = true;\n\t\t\t\tdocument.addEventListener('htmx:load', function(event) {\n\t\t\t\t\t// Check if the loaded content is or contains the schedule timeline\n\t\t\t\t\tvar elt = event.detail.elt;\n\t\t\t\t\tif (!elt) return;\n\t\t\t\t\tvar isSchedule = (elt.id === 'schedule-content') ||\n\t\t\t\t\t\t(elt.querySelector && elt.querySelector('#schedule-timeline-container'));\n\t\t\t\t\tif (!isSchedule) return;\n\n\t\t\t\t\t// Run synchronously before browser paint to prevent flicker\n\t\t\t\t\t// during week navigation. Elements are in the DOM when htmx:load\n\t\t\t\t\t// fires, so layout queries and scrollTo work correctly.\n\t\t\t\t\t// Using setTimeout here would defer to the next event loop tick,\n\t\t\t\t\t// allowing the browser to paint a frame with opacity-0 (invisible\n\t\t\t\t\t// timeline), causing a visible flicker.\n\t\t\t\t\ttry { updateNowIndicator(); } catch(e) { console.error('updateNowIndicator error:', e); }\n\t\t\t\t\t// After drag-drop reschedule, skip the scroll so the viewport stays\n\t\t\t\t\t// where the user dropped the task. Still reveal the container.\n\t\t\t\t\tif (restoredCalendarScroll || _schedDragDropJustCompleted) {\n\t\t\t\t\t\t_schedDragDropJustCompleted = false;\n\t\t\t\t\t\tscrollToNowIndicator(false);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tscrollToNowIndicator(shouldAutoScroll());\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t}\n\t\t</script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 117, "<!-- Schedule Configuration --><div class=\"divider text-xs opacity-60\">Schedule Configuration</div><div>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = scheduleFields(models.Schedule{RepeatType: models.RepeatDaily, RepeatInterval: 1}, "sched", true).Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 118, "<p role=\"alert\" data-schedule-error class=\"text-error text-sm\"></p><div class=\"form-control md:col-span-2\"><input type=\"hidden\" name=\"clear_context_on_start\" value=\"false\"> <label class=\"label cursor-pointer justify-start gap-3\"><input type=\"checkbox\" name=\"clear_context_on_start\" value=\"true\" class=\"checkbox\" checked> <span class=\"label-text\">Clear context on start</span></label></div></div><div class=\"modal-action\"><button type=\"button\" class=\"btn\" onclick=\"new_scheduled_task_modal.close()\">Cancel</button> <button type=\"submit\" class=\"btn btn-primary\">Create Scheduled Task</button></div></form></div><form method=\"dialog\" class=\"modal-backdrop\"><button>close</button></form></dialog><script>\n\t\t\t\t\t\tvar deleteScheduleID = '';\n\t\t\t\t\t\tvar deleteScheduleTarget = '#schedule-content';\n\t\t\t\t\t\tvar deleteScheduleSwap = 'outerHTML show:none';\n\n\t\t\t\t\t\tfunction openDeleteScheduleConfirm(button) {\n\t\t\t\t\t\t\tif (!button) return;\n\t\t\t\t\t\t\tdeleteScheduleID = button.dataset.scheduleId || '';\n\t\t\t\t\t\t\tif (!deleteScheduleID) return;\n\t\t\t\t\t\t\tdeleteScheduleTarget = button.dataset.scheduleTarget || '#schedule-content';\n\t\t\t\t\t\t\tdeleteScheduleSwap = button.dataset.scheduleSwap || 'outerHTML show:none';\n\t\t\t\t\t\t\t\twindow.openDestructiveConfirmDialog('delete_schedule_confirm_modal', 'delete_schedule_confirm_name', button.dataset.scheduleTitle || 'this task');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tvar deleteSchedulePending = false;\n\n\t\t\t\t\t\t\tfunction schedulePageMutationURL(path) {\n\t\t\t\t\t\t\t\tvar scheduleRoot = document.getElementById('schedule-content');\n\t\t\t\t\t\t\t\tvar projectId = scheduleRoot ? (scheduleRoot.dataset.projectId || '') : '';\n\t\t\t\t\t\t\t\tvar currentParams = new URLSearchParams(window.location.search);\n\t\t\t\t\t\t\t\tvar params = new URLSearchParams();\n\t\t\t\t\t\t\t\tif (projectId) params.set('project_id', projectId);\n\t\t\t\t\t\t\t\tparams.set('from', 'schedule');\n        params.set('calendar_today', scheduleRoot.dataset.calendarToday);\n        params.set('calendar_timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);\n\t\t\t\t\t\t\t\tif (currentParams.get('week')) params.set('week', currentParams.get('week'));\n\t\t\t\t\t\t\t\tvar query = params.toString();\n\t\t\t\t\t\t\t\treturn query ? path + '?' + query : path;\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tfunction confirmDeleteSchedule() {\n\t\t\t\t\t\t\t\tif (!deleteScheduleID || deleteSchedulePending) return;\n\t\t\t\t\t\t\t\tdeleteSchedulePending = true;\n\t\t\t\t\t\t\t\tvar scheduleID = deleteScheduleID;\n\t\t\t\t\t\t\t\tvar modal = document.getElementById('delete_schedule_confirm_modal');\n\t\t\t\t\t\t\t\tvar confirmButton = modal ? modal.querySelector('.btn-error') : null;\n\t\t\t\t\t\t\t\tif (confirmButton) confirmButton.disabled = true;\n\t\t\t\t\t\t\t\tif (modal) {\n\t\t\t\t\t\t\t\t\tmodal.__openVibelyDestructiveTrigger = null;\n\t\t\t\t\t\t\t\t\tmodal.close();\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tvar request = htmx.ajax('DELETE', schedulePageMutationURL('/schedules/' + encodeURIComponent(scheduleID)), {\n\t\t\t\t\t\t\t\t\ttarget: deleteScheduleTarget,\n\t\t\t\t\t\t\t\t\tswap: deleteScheduleSwap\n\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\tif (request && typeof request.finally === 'function') {\n\t\t\t\t\t\t\t\t\trequest.finally(function() {\n\t\t\t\t\t\t\t\t\t\tdeleteSchedulePending = false;\n\t\t\t\t\t\t\t\t\t\tif (confirmButton) confirmButton.disabled = false;\n\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\t(function() {\n\t\t\t\t\t\t\t\tif (window._scheduleContextMenuAbort) window._scheduleContextMenuAbort.abort();\n\t\t\t\t\t\t\t\tvar abortController = new AbortController();\n\t\t\t\t\t\t\t\twindow._scheduleContextMenuAbort = abortController;\n\t\t\t\t\t\t\t\tvar signal = abortController.signal;\n\t\t\t\t\t\t\t\tvar menu = document.getElementById('schedule-context-menu');\n\t\t\t\t\t\t\t\tvar menuCard = null;\n\n\t\t\t\t\t\t\t\tfunction hideMenu() {\n\t\t\t\t\t\t\t\t\tif (!menu || menu.classList.contains('hidden')) return;\n\t\t\t\t\t\t\t\t\tmenu.classList.add('hidden');\n\t\t\t\t\t\t\t\t\tif (window.updateScheduleSelection) window.updateScheduleSelection();\n\t\t\t\t\t\t\t\t\tmenu.removeAttribute('data-schedule-id');\n\t\t\t\t\t\t\t\t\tmenu.removeAttribute('data-task-id');\n\t\t\t\t\t\t\t\t\tmenuCard = null;\n\t\t\t\t\t\t\t\t}\n\n                                var contextController=window.ovMenuController.create({trigger:function(){return menuCard;},panels:[menu],isOpen:function(){return menu&&!menu.classList.contains('hidden');},open:positionMenu,close:hideMenu});\n                                function closeMenu(restoreFocus){contextController.close(restoreFocus);}\n                                window.closeScheduleContextMenu=closeMenu;\n\n\t\t\t\t\t\t\t\tfunction positionMenu(event) {\n\t\t\t\t\t\t\t\t\tif (!menu) return;\n\t\t\t\t\t\t\t\t\tmenu.style.left = '0px';\n\t\t\t\t\t\t\t\t\tmenu.style.top = '0px';\n\t\t\t\t\t\t\t\t\tmenu.classList.remove('hidden');\n\t\t\t\t\t\t\t\t\tvar rect = menu.getBoundingClientRect();\n\t\t\t\t\t\t\t\t\tvar left = Math.min(event.clientX, Math.max(8, window.innerWidth - rect.width - 8));\n\t\t\t\t\t\t\t\t\tvar top = Math.min(event.clientY, Math.max(8, window.innerHeight - rect.height - 8));\n\t\t\t\t\t\t\t\t\tmenu.style.left = Math.max(8, left) + 'px';\n\t\t\t\t\t\t\t\t\tmenu.style.top = Math.max(8, top) + 'px';\n\t\t\t\t\t\t\t\t}\n\n                                window.openScheduleSelectionContextMenu = function(event, anchor) {\n                                    if (!menu) return;\n                                    event.preventDefault();\n                                    event.stopPropagation();\n                                    closeMenu(false);\n                                    menuCard = anchor;\n                                    menu.setAttribute('aria-label', 'Selected dates or hours');\n                                    if (window.updateScheduleSelection) window.updateScheduleSelection();\n                                    var first = menu.querySelector('[role=\"menuitem\"]:not([hidden]):not([disabled])');\n                                    if (!first) { menuCard = null; return; }\n                                    contextController.open(event);\n                                    if (window.updateScheduleSelection) window.updateScheduleSelection();\n                                    first.focus({preventScroll: true});\n                                };\n\n\t\t\t\t\t\t\t\twindow.openScheduleContextMenu = function(event) {\n\t\t\t\t\t\t\t\t\tif (!event || !menu) return;\n\t\t\t\t\t\t\t\t\tvar card = event.currentTarget && event.currentTarget.closest ? event.currentTarget.closest('[data-schedule-card]') : null;\n\t\t\t\t\t\t\t\t\tif (!card || card.dataset.hasSchedule !== 'true' || _schedDragActive) return;\n\t\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\t\tevent.stopPropagation();\n\t\t\t\t\t\t\t\t\tcloseMenu(false);\n\t\t\t\t\t\t\t\t\tmenuCard = card;\n                                    menu.setAttribute('aria-label', 'Scheduled task actions');\n\t\t\t\t\t\t\t\t\tif (window.selectScheduleContextCard) window.selectScheduleContextCard(card);\n\t\t\t\t\t\t\t\t\tcard.focus({preventScroll: true});\n\t\t\t\t\t\t\t\t\tmenu.dataset.scheduleId = card.dataset.scheduleId || '';\n\t\t\t\t\t\t\t\t\tmenu.dataset.taskId = card.dataset.taskId || '';\n\t\t\t\t\t\t\t\t\tmenu.dataset.scheduleTitle = card.dataset.scheduleTitle || 'this task';\n\t\t\t\t\t\t\t\t\tmenu.dataset.scheduleEnabled = card.dataset.scheduleEnabled || 'true';\n\t\t\t\t\t\t\t\t\tcontextController.open(event);\n\t\t\t\t\t\t\t\t\tif (window.updateScheduleSelection) window.updateScheduleSelection();\n\t\t\t\t\t\t\t\t\tvar first = menu.querySelector('[role=\"menuitem\"]:not([hidden])');\n\t\t\t\t\t\t\t\t\tif (first) first.focus({preventScroll: true});\n\t\t\t\t\t\t\t\t};\n\n\t\t\t\t\t\t\t\tfunction handleMenuAction(event) {\n\t\t\t\t\t\t\t\t\tvar button = event.target && event.target.closest ? event.target.closest('[data-schedule-context-action]') : null;\n\t\t\t\t\t\t\t\t\tif (!button || !menu || menu.classList.contains('hidden')) return;\n\t\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\t\tevent.stopPropagation();\n\t\t\t\t\t\t\t\t\tvar scheduleID = menu.dataset.scheduleId || '';\n\t\t\t\t\t\t\t\t\tvar taskID = menu.dataset.taskId || '';\n\t\t\t\t\t\t\t\t\tvar action = button.dataset.scheduleContextAction;\n\t\t\t\t\t\t\t\t\tif (action === 'delete') {\n\t\t\t\t\t\t\t\t\t\tdeleteScheduleID = scheduleID;\n\t\t\t\t\t\t\t\t\t\tdeleteScheduleTarget = '#schedule-content';\n\t\t\t\t\t\t\t\t\t\tdeleteScheduleSwap = 'outerHTML show:none';\n\t\t\t\t\t\t\t\t\t\tif (menuCard && document.contains(menuCard)) menuCard.focus({preventScroll: true});\n\t\t\t\t\t\t\t\t\t\tcloseMenu(false);\n\t\t\t\t\t\t\t\t\t\twindow.openDestructiveConfirmDialog('delete_schedule_confirm_modal', 'delete_schedule_confirm_name', menu.dataset.scheduleTitle || 'this task');\n\t\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\tcloseMenu(false);\n\t\t\t\t\t\t\t\t\tif (action === 'run' && taskID) {\n\t\t\t\t\t\t\t\t\t\thtmx.ajax('POST', schedulePageMutationURL('/tasks/' + encodeURIComponent(taskID) + '/run'), {target: '#schedule-content', swap: 'outerHTML show:none'});\n\t\t\t\t\t\t\t\t\t} else if (action === 'edit' && taskID) {\n\t\t\t\t\t\t\t\t\t\tvar scheduleRoot = document.getElementById('schedule-content');\n\t\t\t\t\t\t\t\t\t\tvar projectId = scheduleRoot ? (scheduleRoot.dataset.projectId || '') : '';\n\t\t\t\t\t\t\t\t\t\tvar editURL = '/tasks/' + encodeURIComponent(taskID) + '?tab=schedules&from=schedule';\n\t\t\t\t\t\t\t\t\t\tif (projectId) editURL += '&project_id=' + encodeURIComponent(projectId);\n\t\t\t\t\t\t\t\t\t\twindow.openVibelyNavigate(editURL);\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\t\tif (menu) menu.addEventListener('click', handleMenuAction, {signal: signal});\n\t\t\t\t\t\t\t\tdocument.addEventListener('contextmenu', function(event) {\n\t\t\t\t\t\t\t\t\tif (!menu || menu.classList.contains('hidden')) return;\n\t\t\t\t\t\t\t\t\tif (event.target && event.target.closest && event.target.closest('[data-schedule-card]')) return;\n\t\t\t\t\t\t\t\t\tcloseMenu(true);\n\t\t\t\t\t\t\t\t}, {signal: signal});\n\t\t\t\t\t\t\t\tdocument.body.addEventListener('htmx:beforeSwap', function(event) {\n\t\t\t\t\t\t\t\t\tif (event.detail && event.detail.target && event.detail.target.id === 'schedule-content') closeMenu(false);\n\t\t\t\t\t\t\t\t}, {signal: signal});\n\t\t\t\t\t\t\t})();\n\n\t\t\t\t// New Scheduled Task modal logic\n\t\t\t\tfunction openNewScheduledTaskModal() {\n\t\t\t\t\tconst modal = document.getElementById('new_scheduled_task_modal');\n\t\t\t\t\tif (!modal) return;\n\t\t\t\t\tconst form = modal.querySelector('form');\n\t\t\t\t\tconst titleError = document.getElementById('sched-title-error');\n\t\t\t\t\tconst titleInput = document.getElementById('sched-task-title-input');\n\t\t\t\t\tif (!form) return;\n     form.reset();\n     form.refreshScheduleFields();\n     form.querySelector('[data-schedule-error]').textContent = '';\n     if (titleError) titleError.classList.add('hidden');\n     if (titleInput) titleInput.classList.remove('input-error');\n     modal.showModal();\n    }\n\n\t\t\t{\n\t\t\t\tconst createForm = document.querySelector('#new_scheduled_task_modal form');\n\t\t\t\tconst createError = createForm.querySelector('[data-schedule-error]');\n\t\t\t\tcreateForm.addEventListener('htmx:beforeRequest', () => { createError.textContent = ''; });\n\t\t\t\tcreateForm.addEventListener('htmx:responseError', event => {\n\t\t\t\t const xhr = event.detail.xhr;\n\t\t\t\t if (xhr.status !== 400) return;\n\t\t\t\t let message = xhr.responseText;\n\t\t\t\t try { message = JSON.parse(message).message || message; } catch (_) {}\n\t\t\t\t createError.textContent = message;\n\t\t\t\t window.openVibelyScrollIntoPanel(createError, {container: createForm.closest('.modal-box')});\n\t\t\t\t});\n\t\t\t}\n\n   // Handle duplicate task title errors for scheduled task form\n\t\t\tif (!window._scheduleTitleErrorHandlerAttached) {\n\t\t\t\twindow._scheduleTitleErrorHandlerAttached = true;\n\t\t\t\tdocument.body.addEventListener('htmx:responseError', function(event) {\n\t\t\t\t\tif (event.detail.target && event.detail.target.id === 'schedule-content') {\n\t\t\t\t\t\tconst xhr = event.detail.xhr;\n\t\t\t\t\t\tif (xhr.status === 409) {\n\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\tconst titleInput = document.getElementById('sched-task-title-input');\n\t\t\t\t\t\t\tconst titleError = document.getElementById('sched-title-error');\n\t\t\t\t\t\t\tconst titleErrorMessage = document.getElementById('sched-title-error-message');\n\t\t\t\t\t\t\tif (titleInput && titleError && titleErrorMessage) {\n\t\t\t\t\t\t\t\ttitleInput.classList.add('input-error');\n\t\t\t\t\t\t\t\ttitleErrorMessage.textContent = xhr.responseText || 'A task with this name already exists in this project';\n\t\t\t\t\t\t\t\ttitleError.classList.remove('hidden');\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t}\n\n\t\t\t// Clear error on typing in scheduled task title\n\t\t\tdocument.getElementById('sched-task-title-input')?.addEventListener('input', function() {\n\t\t\t\tconst titleError = document.getElementById('sched-title-error');\n\t\t\t\tif (titleError && !titleError.classList.contains('hidden')) {\n\t\t\t\t\ttitleError.classList.add('hidden');\n\t\t\t\t\tthis.classList.remove('input-error');\n\t\t\t\t}\n\t\t\t});\n\n\t\t\t// Guard against duplicate handler registration from repeated HTMX navigation\n\t\t\tif (!window._scheduleDialogHandlersAttached) {\n\t\t\t\twindow._scheduleDialogHandlersAttached = true;\n\n\t\t\t\t// Close modal on successful task creation (schedule-content swap)\n\t\t\t\tdocument.body.addEventListener('htmx:afterSwap', function(event) {\n\t\t\t\t\tif (event.detail.target && event.detail.target.id === 'schedule-content') {\n\t\t\t\t\t\tif (typeof clearScheduleSelection === 'function') clearScheduleSelection();\n\t\t\t\t\t\tconst modal = document.getElementById('new_scheduled_task_modal');\n\t\t\t\t\t\tif (modal && modal.open) {\n\t\t\t\t\t\t\tmodal.close();\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tvar draggedScheduleId = null;\n\t\t\tvar draggedScheduleIds = [];\n\t\t\tvar selectedScheduleCards = new Set();\n\t\t\tvar draggedTaskId = null;\n\t\t\tvar draggedHasSchedule = false;\n\t\t\t// Flag to suppress click events that fire after short drags.\n\t\t\t// Browsers may fire click after a very short drag (e.g. adjacent slot),\n\t\t\t// even though the drag completed successfully. Without this guard,\n\t\t\t// openTaskDialog navigates away and the user never sees the reschedule.\n\t\t\tvar _schedDragActive = false;\n\n\t\t\tfunction clearScheduleSelection() {\n\t\t\t\tselectedScheduleCards.forEach(function(card) { card.classList.remove('schedule-selected'); });\n\t\t\t\tselectedScheduleCards.clear();\n\t\t\t\tdraggedScheduleIds = [];\n\t\t\t\tif (window.updateScheduleSelection) window.updateScheduleSelection();\n\t\t\t}\n\n\t\t\tfunction handleScheduleSelect(event) {\n\t\t\t\tvar card = event.currentTarget;\n\t\t\t\tif (!card || _schedDragActive) {\n\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tif (event.metaKey || event.ctrlKey) {\n\t\t\t\t\tif (window.clearScheduleDates) window.clearScheduleDates();\n\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\tevent.stopPropagation();\n\t\t\t\t\tif (selectedScheduleCards.has(card)) {\n\t\t\t\t\t\tselectedScheduleCards.delete(card);\n\t\t\t\t\t\tcard.classList.remove('schedule-selected');\n\t\t\t\t\t} else {\n\t\t\t\t\t\tselectedScheduleCards.add(card);\n\t\t\t\t\t\tcard.classList.add('schedule-selected');\n\t\t\t\t\t}\n\t\t\t\t\tif (window.updateScheduleSelection) window.updateScheduleSelection();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\topenTaskDialog(card.dataset.taskId);\n\t\t\t}\n\t\t\twindow.handleScheduleSelect = handleScheduleSelect;\n\n\t\t\tfunction openTaskDialog(taskId) {\n\t\t\t\t// Only navigate if not dragging and not just finished dragging\n\t\t\t\tif (!draggedScheduleId && !_schedDragActive) {\n\t\t\t\t\tvar scheduleRoot = document.getElementById('schedule-content');\n\t\t\t\t\tvar projectId = scheduleRoot ? (scheduleRoot.dataset.projectId || '') : '';\n\t\t\t\t\tvar taskURL = '/tasks/' + encodeURIComponent(taskId) + '?tab=chat&from=schedule';\n\t\t\t\t\tif (projectId) taskURL += '&project_id=' + encodeURIComponent(projectId);\n\t\t\t\t\twindow.openVibelyNavigate(taskURL);\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tvar _dragSourceHour = null;\n\t\t\tvar _dragSourceDate = null;\n\n\t\t\t\tvar _schedulePointerDrag = null;\n\n\t\t\t\tfunction schedulePointerDropZoneAt(clientX, clientY) {\n\t\t\t\t\tvar hit = document.elementFromPoint(clientX, clientY);\n\t\t\t\t\treturn hit ? hit.closest('.drop-zone') : null;\n\t\t\t\t}\n\n\t\t\t\tfunction clearDropZoneFeedback(zone) {\n\t\t\t\t\tif (!zone) return;\n\t\t\t\t\tzone.style.backgroundColor = '';\n\t\t\t\t\tzone.style.outline = '';\n\t\t\t\t\tzone.style.cursor = '';\n\t\t\t\t}\n\n\t\t\t\tfunction applyDropZoneFeedback(zone, valid) {\n\t\t\t\t\tif (!zone) return;\n\t\t\t\t\tif (valid) {\n\t\t\t\t\t\tzone.style.backgroundColor = 'var(--ov-schedule-drop-valid-bg, rgba(99, 102, 241, 0.2))';\n\t\t\t\t\t\tzone.style.outline = '2px solid var(--ov-schedule-drop-valid-outline, rgba(99, 102, 241, 0.5))';\n\t\t\t\t\t\tzone.style.cursor = '';\n\t\t\t\t\t} else {\n\t\t\t\t\t\tzone.style.backgroundColor = 'var(--ov-schedule-drop-invalid-bg, rgba(239, 68, 68, 0.15))';\n\t\t\t\t\t\tzone.style.outline = '2px dashed var(--ov-schedule-drop-invalid-outline, rgba(239, 68, 68, 0.6))';\n\t\t\t\t\t\tzone.style.cursor = 'not-allowed';\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tfunction handleScheduleDragOver(event) {\n\t\t\t\t\tvar dropZone = event.currentTarget;\n\t\t\t\t\tvar hasScheduleType = event.dataTransfer.types &&\n\t\t\t\t\t\tevent.dataTransfer.types.indexOf('application/x-schedule-drag') !== -1;\n\t\t\t\t\tvar isValidDrop = hasScheduleType && draggedScheduleId && draggedHasSchedule;\n\n\t\t\t\t\tif (isValidDrop) {\n\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\tevent.dataTransfer.dropEffect = 'move';\n\t\t\t\t\t\tapplyDropZoneFeedback(dropZone, true);\n\t\t\t\t\t} else if (hasScheduleType) {\n\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\tevent.dataTransfer.dropEffect = 'none';\n\t\t\t\t\t\tapplyDropZoneFeedback(dropZone, false);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tevent.dataTransfer.dropEffect = 'none';\n\t\t\t\t\t\tapplyDropZoneFeedback(dropZone, false);\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tfunction resetSchedulePointerDrag() {\n\t\t\t\t\tvar state = _schedulePointerDrag;\n\t\t\t\t\tvar wasStarted = !!(state && state.started);\n\t\t\t\t\tif (window.stopPointerAutoScroll) window.stopPointerAutoScroll();\n\t\t\t\t\tif (state && state.dropZone) clearDropZoneFeedback(state.dropZone);\n\t\t\t\t\tif (state && state.motions) {\n\t\t\t\t\t\tstate.motions.forEach(function(motion) {\n\t\t\t\t\t\t\twindow.endPointerCardMotion(motion);\n\t\t\t\t\t\t\tmotion.card.classList.remove('dragging');\n\t\t\t\t\t\t});\n\t\t\t\t\t} else if (state && state.card) {\n\t\t\t\t\t\twindow.endPointerCardMotion(state.motion);\n\t\t\t\t\t\tstate.card.classList.remove('dragging');\n\t\t\t\t\t}\n\t\t\t\t\tdocument.documentElement.classList.remove('drag-cursor-active');\n\t\t\t\t\tdocument.body.classList.remove('drag-cursor-active');\n\t\t\t\t\twindow.removeEventListener('pointermove', handleSchedulePointerMove, true);\n\t\t\t\t\twindow.removeEventListener('pointerup', handleSchedulePointerUp, true);\n\t\t\t\t\twindow.removeEventListener('pointercancel', handleSchedulePointerCancel, true);\n\t\t\t\t\t_schedulePointerDrag = null;\n\t\t\t\t\tdraggedScheduleId = null;\n\t\t\t\t\tdraggedScheduleIds = [];\n\t\t\t\t\tdraggedTaskId = null;\n\t\t\t\t\tdraggedHasSchedule = false;\n\t\t\t\t\t_dragSourceHour = null;\n\t\t\t\t\t_dragSourceDate = null;\n\t\t\t\t\tif (wasStarted) clearScheduleSelection();\n\t\t\t\t\tsetTimeout(function() { _schedDragActive = false; }, 0);\n\t\t\t\t}\n\t\t\t\tfunction beginSchedulePointerDrag() {\n\t\t\t\t\tvar state = _schedulePointerDrag;\n\t\t\t\t\tif (!state || state.started) return;\n\t\t\t\t\tstate.started = true;\n\t\t\t\t\tif (window.clearScheduleDates) window.clearScheduleDates();\n\t\t\t\t\tvar card = state.card;\n\t\t\t\t\tdraggedScheduleId = card.dataset.scheduleId;\n\t\t\t\t\tdraggedTaskId = card.dataset.taskId;\n\t\t\t\t\tdraggedHasSchedule = card.dataset.hasSchedule === 'true';\n\t\t\t\t\tif (selectedScheduleCards.has(card) && selectedScheduleCards.size > 1) {\n\t\t\t\t\t\tstate.dragCards = Array.from(selectedScheduleCards);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tclearScheduleSelection();\n\t\t\t\t\t\tstate.dragCards = [card];\n\t\t\t\t\t}\n\t\t\t\t\tdraggedScheduleIds = Array.from(new Set(state.dragCards.map(function(selected) {\n\t\t\t\t\t\treturn selected.dataset.scheduleId;\n\t\t\t\t\t}).filter(Boolean)));\n\t\t\t\t\t_schedDragActive = true;\n\t\t\t\t\tdocument.documentElement.classList.add('drag-cursor-active');\n\t\t\t\t\tdocument.body.classList.add('drag-cursor-active');\n\t\t\t\t\tstate.motions = state.dragCards.map(function(selected) {\n\t\t\t\t\t\tselected.classList.add('dragging');\n\t\t\t\t\t\treturn window.beginPointerCardMotion(selected);\n\t\t\t\t\t});\n\t\t\t\t\tstate.motion = state.motions[state.dragCards.indexOf(card)];\n\t\t\t\t\tvar sourceZone = state.motion.placeholder.closest('.drop-zone');\n\t\t\t\t\t_dragSourceHour = sourceZone ? sourceZone.dataset.hour : null;\n\t\t\t\t\t_dragSourceDate = sourceZone ? sourceZone.dataset.date : null;\n\t\t\t\t}\n\t\t\t\tfunction refreshSchedulePointerDropZone(clientX, clientY) {\n\t\t\t\t\tvar state = _schedulePointerDrag;\n\t\t\t\t\tif (!state || !state.started) return null;\n\t\t\t\t\tvar zone = schedulePointerDropZoneAt(clientX, clientY);\n\t\t\t\t\tif (state.dropZone !== zone) {\n\t\t\t\t\t\tclearDropZoneFeedback(state.dropZone);\n\t\t\t\t\t\tstate.dropZone = zone;\n\t\t\t\t\t}\n\t\t\t\t\tif (!zone) return null;\n\t\t\t\t\tapplyDropZoneFeedback(zone, !!(draggedScheduleId && draggedHasSchedule));\n\t\t\t\t\treturn zone;\n\t\t\t\t}\n\n\t\t\t\tfunction updateSchedulePointerDropZone(event) {\n\t\t\t\t\tvar zone = refreshSchedulePointerDropZone(event.clientX, event.clientY);\n\t\t\t\t\tvar timeline = document.getElementById('schedule-timeline-container');\n\t\t\t\t\twindow.handlePointerAutoScroll(event, timeline, null, function() {\n\t\t\t\t\t\trefreshSchedulePointerDropZone(event.clientX, event.clientY);\n\t\t\t\t\t});\n\t\t\t\t}\n\n\t\t\t\tfunction handleSchedulePointerMove(event) {\n\t\t\t\t\tvar state = _schedulePointerDrag;\n\t\t\t\t\tif (!state || event.pointerId !== state.pointerId) return;\n\t\t\t\t\tvar deltaX = event.clientX - state.startX;\n\t\t\t\t\tvar deltaY = event.clientY - state.startY;\n\t\t\t\t\tif (!state.started && Math.hypot(deltaX, deltaY) < 4) return;\n\t\t\t\t\tbeginSchedulePointerDrag();\n\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\tstate.motions.forEach(function(motion) { window.movePointerCard(motion, deltaX, deltaY); });\n\t\t\t\t\tupdateSchedulePointerDropZone(event);\n\t\t\t\t}\n\n\t\t\t\tfunction handleSchedulePointerUp(event) {\n\t\t\t\t\tvar state = _schedulePointerDrag;\n\t\t\t\t\tif (!state || event.pointerId !== state.pointerId) return;\n\t\t\t\t\tvar dropZone = schedulePointerDropZoneAt(event.clientX, event.clientY) || state.dropZone;\n\t\t\t\t\tif (state.started && dropZone) {\n\t\t\t\t\t\thandleScheduleDrop({\n\t\t\t\t\t\t\tcurrentTarget: dropZone,\n\t\t\t\t\t\t\ttarget: dropZone,\n\t\t\t\t\t\t\tclientY: event.clientY,\n\t\t\t\t\t\t\tstopPropagation: function() {},\n\t\t\t\t\t\t\tpreventDefault: function() {}\n\t\t\t\t\t\t});\n\t\t\t\t\t} else {\n\t\t\t\t\t\tresetSchedulePointerDrag();\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tfunction handleSchedulePointerCancel(event) {\n\t\t\t\t\tif (!_schedulePointerDrag || event.pointerId !== _schedulePointerDrag.pointerId) return;\n\t\t\t\t\tresetSchedulePointerDrag();\n\t\t\t\t}\n\n\t\t\t\tfunction handleSchedulePointerDown(event) {\n\t\t\t\t\tif (event.button !== 0 || _schedulePointerDrag || document.getElementById('schedule-content').dataset.calendarBusy === 'true') return;\n\t\t\t\t\tvar card = event.currentTarget;\n                    if (card.dataset.runCount) return;\n                    if (selectedScheduleCards.has(card) && Array.from(selectedScheduleCards).some(c => c.dataset.runCount)) return;\n                    _schedulePointerDrag = {\n\t\t\t\t\t\tcard: card,\n\t\t\t\t\t\tpointerId: event.pointerId,\n\t\t\t\t\t\tstartX: event.clientX,\n\t\t\t\t\t\tstartY: event.clientY,\n\t\t\t\t\t\tstarted: false,\n\t\t\t\t\t\tdropZone: null\n\t\t\t\t\t};\n\t\t\t\t\ttry { card.setPointerCapture(event.pointerId); } catch (_) {}\n\t\t\t\t\twindow.addEventListener('pointermove', handleSchedulePointerMove, true);\n\t\t\t\t\twindow.addEventListener('pointerup', handleSchedulePointerUp, true);\n\t\t\t\t\twindow.addEventListener('pointercancel', handleSchedulePointerCancel, true);\n\t\t\t\t}\n\t\t\t\twindow.handleSchedulePointerDown = handleSchedulePointerDown;\n\n\t\t\t\tfunction handleScheduleDrop(event) {\n\t\t\t\t\tevent.stopPropagation();\n\t\t\t\t\tevent.preventDefault();\n\n\t\t\t\tvar dropZone = event.currentTarget;\n\t\t\t\tclearDropZoneFeedback(dropZone);\n\n\t\t\t\tvar newDate = dropZone.dataset.date;\n\t\t\t\tvar newHour = dropZone.dataset.hour;\n\n\t\t\t\t// If the drop landed on the same cell as the source, use cursor\n\t\t\t\t// position to snap to the correct adjacent slot. This fixes the\n\t\t\t\t// case where the task card makes its row taller than neighboring\n\t\t\t\t// rows, and the user drops in the cell padding area below the\n\t\t\t\t// card (still within the source cell) when intending to target\n\t\t\t\t// the adjacent slot.\n\t\t\t\tif (_dragSourceHour !== null && newHour === _dragSourceHour && newDate === _dragSourceDate) {\n\t\t\t\t\tvar rect = dropZone.getBoundingClientRect();\n\t\t\t\t\tvar cursorY = event.clientY;\n\t\t\t\t\t// Cursor in bottom half of the source cell → snap to the next hour\n\t\t\t\t\tif (cursorY > rect.top + rect.height / 2) {\n\t\t\t\t\t\tvar nextHour = parseInt(newHour) + 1;\n\t\t\t\t\t\tif (nextHour <= 23) {\n\t\t\t\t\t\t\tvar nextSlot = document.querySelector(\n\t\t\t\t\t\t\t\t'.drop-zone[data-date=\"' + newDate + '\"][data-hour=\"' + nextHour + '\"]'\n\t\t\t\t\t\t\t);\n\t\t\t\t\t\t\tif (nextSlot) {\n\t\t\t\t\t\t\t\tnewHour = String(nextHour);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t\t// Cursor in top half → snap to the previous hour\n\t\t\t\t\telse {\n\t\t\t\t\t\tvar prevHour = parseInt(newHour) - 1;\n\t\t\t\t\t\tif (prevHour >= 0) {\n\t\t\t\t\t\t\tvar prevSlot = document.querySelector(\n\t\t\t\t\t\t\t\t'.drop-zone[data-date=\"' + newDate + '\"][data-hour=\"' + prevHour + '\"]'\n\t\t\t\t\t\t\t);\n\t\t\t\t\t\t\tif (prevSlot) {\n\t\t\t\t\t\t\t\tnewHour = String(prevHour);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\t// Reject drops from non-scheduled tasks\n\t\t\t\tif (!draggedScheduleId || !draggedHasSchedule) {\n\t\t\t\t\tif (window.showToast) {\n\t\t\t\t\t\tvar reason = !draggedScheduleId\n\t\t\t\t\t\t\t? 'This task has no schedule configuration. Add a schedule first before moving it to a time slot.'\n\t\t\t\t\t\t\t: 'Only tasks with active schedule configuration can be moved between time slots.';\n\t\t\t\t\t\twindow.showToast(reason, 'failed');\n\t\t\t\t\t}\n\t\t\t\t\tresetSchedulePointerDrag();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tif (newDate && newHour) {\n\t\t\t\t\t// Send reschedule request\n\t\t\t\t\tvar formData = new FormData();\n\t\t\t\t\tformData.append('calendar_timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);\n formData.append('new_date', newDate);\n\t\t\t\t\tformData.append('hour', newHour);\n\t\t\t\t\tformData.append('source_date', _dragSourceDate || '');\n\t\t\t\t\tformData.append('source_hour', _dragSourceHour || '');\n\t\t\t\t\tformData.append('schedule_ids', draggedScheduleIds.join(','));\n\t\t\t\t\tvar occurrences = Object.create(null);\n\t\t\t\t\t_schedulePointerDrag.dragCards.forEach(function(card) {\n\t\t\t\t\t\tvar id = card.dataset.scheduleId;\n\t\t\t\t\t\tif (!occurrences[id]) occurrences[id] = [];\n\t\t\t\t\t\toccurrences[id].push(Number(card.dataset.occurrenceFirst));\n\t\t\t\t\t});\n\t\t\t\t\tformData.append('occurrences', JSON.stringify(occurrences));\n\t\t\t\t\tvar scheduleRoot = document.getElementById('schedule-content');\n\t\t\t\t\tvar mutationProjectId = scheduleRoot ? (scheduleRoot.dataset.projectId || '') : '';\n\t\t\t\t\tvar mutationURL = '/schedules/' + encodeURIComponent(draggedScheduleId) + '/reschedule';\n\t\t\t\t\tif (mutationProjectId) mutationURL += '?project_id=' + encodeURIComponent(mutationProjectId);\n\n\t\t\t\t\tscheduleRoot.moveScheduleRuns(mutationURL, formData, _schedulePointerDrag.dragCards.length);\n\t\t\t\t}\n\n\t\t\t\tresetSchedulePointerDrag();\n\t\t\t}\n\t\t\t// Current time timeline indicator\n\t\t\tfunction updateNowIndicator() {\n\t\t\t\tconst timelineBefore = document.getElementById('timeline-before');\n\t\t\t\tconst timelineCurrent = document.getElementById('timeline-current');\n\t\t\t\tif (!timelineBefore || !timelineCurrent) return;\n\n\t\t\t\tconst now = new Date();\n\t\t\t\t// Use local date, NOT UTC, to match the day columns\n\t\t\t\tconst localDate = date => date.getFullYear() + '-' +\n\t\t\t\t\tString(date.getMonth() + 1).padStart(2, '0') + '-' +\n\t\t\t\t\tString(date.getDate()).padStart(2, '0');\n\t\t\t\tconst todayStr = localDate(now);\n\t\t\t\t// Use the same browser-local date for the column highlight and time line.\n\t\t\t\tconst calendar = document.getElementById('schedule-content');\n\t\t\t\tif (!calendar) return;\n\t\t\t\t// Daily highlights update in place. Reload when the week or viewing timezone changes.\n const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;\n\t\t\t\tconst sunday = new Date(now);\n\t\t\t\tsunday.setDate(now.getDate() - now.getDay() + 7 * Number(calendar.dataset.weekOffset));\n\t\t\t\tconst firstDay = calendar.querySelector('[data-calendar-day]');\n\t\t\t\t// Equal day boundaries mean the rendered week already uses our clock,\n    // even when the server's zone is unnamed or has a different alias.\n    const wrongZone = zone && zone !== calendar.dataset.requestedZone &&\n     Array.from(calendar.querySelectorAll('[data-calendar-day]')).some(day => {\n      const midnight = new Date(day.dataset.calendarDay + 'T00:00');\n      if (midnight.getTime() !== Number(day.dataset.start) * 1000) return true;\n      midnight.setDate(midnight.getDate() + 1);\n      return midnight.getTime() !== Number(day.dataset.end) * 1000;\n     });\n    const refreshBlocked = () => calendar.querySelector('dialog[open]') || _schedulePointerDrag ||\n\t\t\t\t\tcalendar.dataset.calendarBusy === 'true' || calendar.dataset.selectingDates;\n\t\t\t\tif (window.htmx && firstDay && (firstDay.dataset.calendarDay !== localDate(sunday) || wrongZone) &&\n\t\t\t\t\t!calendar.dataset.dateRefreshPending && !refreshBlocked()) {\n\t\t\t\t\tcalendar.dataset.dateRefreshPending = 'true';\n\t\t\t\t\tconst params = new URLSearchParams({project_id: calendar.dataset.projectId,\n\t\t\t\t\t\tweek: calendar.dataset.weekOffset, calendar_today: todayStr, calendar_timezone: zone || \"\"});\n\t\t\t\t\t// An edit or drag may start while the request is in flight.\n\t\t\t\t\tconst guardSwap = event => {\n\t\t\t\t\t\tif (event.detail.requestConfig.elt === calendar && refreshBlocked()) event.preventDefault();\n\t\t\t\t\t};\n\t\t\t\t\tcalendar.addEventListener('htmx:beforeSwap', guardSwap);\n\t\t\t\t\twindow.htmx.ajax('GET', '/schedule?' + params, {\n\t\t\t\t\t\tsource: calendar, target: calendar, swap: 'outerHTML show:none'\n\t\t\t\t\t}).catch(console.error).finally(() => {\n\t\t\t\t\t\tcalendar.removeEventListener('htmx:beforeSwap', guardSwap);\n\t\t\t\t\t\tdelete calendar.dataset.dateRefreshPending;\n\t\t\t\t\t});\n\t\t\t\t}\n\t\t\t\tcalendar.querySelectorAll('[data-calendar-day]').forEach(header => {\n\t\t\t\t\tconst isToday = header.dataset.calendarDay === todayStr;\n\t\t\t\t\theader.classList.toggle('bg-indigo-900', isToday);\n\t\t\t\t\theader.classList.toggle('bg-opacity-10', isToday);\n\t\t\t\t\tconst label = header.querySelector('[data-calendar-day-label]');\n\t\t\t\t\tif (label) {\n\t\t\t\t\t\tlabel.classList.toggle('font-bold', isToday);\n\t\t\t\t\t\tlabel.classList.toggle('text-indigo-400', isToday);\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t\tcalendar.querySelectorAll('[data-date][data-hour]').forEach(cell => {\n\t\t\t\t\tconst isToday = cell.dataset.date === todayStr;\n\t\t\t\t\tcell.classList.toggle('bg-indigo-900', isToday);\n\t\t\t\t\tcell.classList.toggle('bg-opacity-5', isToday);\n\t\t\t\t});\n\t\t\t\tconst currentHour = now.getHours();\n\t\t\t\tconst currentMinute = now.getMinutes();\n\n\t\t\t\t// Find all day columns\n\t\t\t\tconst dayCells = calendar.querySelectorAll('[data-date]');\n\t\t\t\tif (dayCells.length === 0) {\n\t\t\t\t\ttimelineBefore.classList.add('hidden');\n\t\t\t\t\ttimelineCurrent.classList.add('hidden');\n\t\t\t\t\treturn;\n\t\t\t\t}\n\n\t\t\t\t// Build list of unique dates in order\n\t\t\t\tconst uniqueDates = [];\n\t\t\t\tconst dateSet = new Set();\n\t\t\t\tdayCells.forEach(cell => {\n\t\t\t\t\tconst dateStr = cell.getAttribute('data-date');\n\t\t\t\t\tif (dateStr && !dateSet.has(dateStr)) {\n\t\t\t\t\t\tdateSet.add(dateStr);\n\t\t\t\t\t\tuniqueDates.push(dateStr);\n\t\t\t\t\t}\n\t\t\t\t});\n\n\t\t\t\t// Find which column is today\n\t\t\t\tconst todayColumnIndex = uniqueDates.indexOf(todayStr);\n\n\t\t\t\t// Calculate vertical position based on current time\n\t\t\t\t// Each hour row is the same height, so find the hour's row\n\t\t\t\tconst hourRows = document.querySelectorAll('[data-hour]');\n\t\t\t\tlet currentHourRow = null;\n\t\t\t\tlet nextHourRow = null;\n\n\t\t\t\thourRows.forEach(row => {\n\t\t\t\t\tconst hour = parseInt(row.getAttribute('data-hour'));\n\t\t\t\t\tif (hour === currentHour) {\n\t\t\t\t\t\tcurrentHourRow = row;\n\t\t\t\t\t} else if (hour === currentHour + 1) {\n\t\t\t\t\t\tnextHourRow = row;\n\t\t\t\t\t}\n\t\t\t\t});\n\n\t\t\t\tif (!currentHourRow) {\n\t\t\t\t\ttimelineBefore.classList.add('hidden');\n\t\t\t\t\ttimelineCurrent.classList.add('hidden');\n\t\t\t\t\treturn;\n\t\t\t\t}\n\n\t\t\t\t// Calculate precise vertical position within the hour\n\t\t\t\tconst rowRect = currentHourRow.getBoundingClientRect();\n\t\t\t\tconst containerRect = currentHourRow.closest('.relative').getBoundingClientRect();\n\t\t\t\tconst rowTop = rowRect.top - containerRect.top;\n\n\t\t\t\t// Position based on minutes within the hour (0-60 minutes)\n\t\t\t\tconst minuteOffset = (currentMinute / 60) * rowRect.height;\n\t\t\t\tconst topPosition = rowTop + minuteOffset;\n\n\t\t\t\t// Calculate actual column widths based on the grid\n\t\t\t\t// Find the time column element to get its actual width\n\t\t\t\tconst timeColumn = document.querySelector('.schedule-grid-row .schedule-time-label');\n\t\t\t\tif (!timeColumn) return;\n\n\t\t\t\tconst timeColumnRect = timeColumn.getBoundingClientRect();\n\t\t\t\tconst containerWidth = containerRect.width;\n\n\t\t\t\t// Calculate the width of each day column\n\t\t\t\tconst remainingWidth = containerWidth - timeColumnRect.width;\n\t\t\t\tconst dayColumnWidth = remainingWidth / 7;\n\n\t\t\t\t// Convert to percentages\n\t\t\t\tconst timeColumnWidthPct = (timeColumnRect.width / containerWidth) * 100;\n\t\t\t\tconst dayColumnWidthPct = (dayColumnWidth / containerWidth) * 100;\n\n\t\t\t\t// Calculate horizontal positions\n\t\t\t\t// Start after the time column\n\t\t\t\tconst firstDayLeft = timeColumnWidthPct;\n\n\t\t\t\t// Compare displayed dates with browser-local today, including at week boundaries.\n\t\t\t\tif (todayStr > uniqueDates[uniqueDates.length - 1]) {\n\t\t\t\t\t// Previous week - all days are in the past, show dashed line across all days\n\t\t\t\t\tconst beforeLeft = firstDayLeft;\n\t\t\t\t\tconst beforeWidth = 7 * dayColumnWidthPct; // All 7 days\n\t\t\t\t\ttimelineBefore.style.left = beforeLeft + '%';\n\t\t\t\t\ttimelineBefore.style.width = beforeWidth + '%';\n\t\t\t\t\ttimelineBefore.style.top = topPosition + 'px';\n\t\t\t\t\ttimelineBefore.classList.remove('hidden');\n\t\t\t\t\ttimelineCurrent.classList.add('hidden');\n\t\t\t\t} else if (todayStr < uniqueDates[0]) {\n\t\t\t\t\t// Future week - hide all timelines\n\t\t\t\t\ttimelineBefore.classList.add('hidden');\n\t\t\t\t\ttimelineCurrent.classList.add('hidden');\n\t\t\t\t} else {\n\t\t\t\t\t// Current week\n\t\t\t\t\t// Show timeline before current day (dashed) only if there are days before today\n\t\t\t\t\tif (todayColumnIndex > 0) {\n\t\t\t\t\t\tconst beforeLeft = firstDayLeft;\n\t\t\t\t\t\tconst beforeWidth = todayColumnIndex * dayColumnWidthPct;\n\t\t\t\t\t\ttimelineBefore.style.left = beforeLeft + '%';\n\t\t\t\t\t\ttimelineBefore.style.width = beforeWidth + '%';\n\t\t\t\t\t\ttimelineBefore.style.top = topPosition + 'px';\n\t\t\t\t\t\ttimelineBefore.classList.remove('hidden');\n\t\t\t\t\t} else {\n\t\t\t\t\t\ttimelineBefore.classList.add('hidden');\n\t\t\t\t\t}\n\n\t\t\t\t\t// Show current day timeline (solid with circles)\n\t\t\t\t\tif (todayColumnIndex >= 0) {\n\t\t\t\t\t\tconst currentLeft = firstDayLeft + (todayColumnIndex * dayColumnWidthPct);\n\t\t\t\t\t\tconst currentWidth = dayColumnWidthPct;\n\t\t\t\t\t\ttimelineCurrent.style.left = currentLeft + '%';\n\t\t\t\t\t\ttimelineCurrent.style.width = currentWidth + '%';\n\t\t\t\t\t\ttimelineCurrent.style.top = topPosition + 'px';\n\t\t\t\t\t\ttimelineCurrent.style.height = '2px';\n\t\t\t\t\t\ttimelineCurrent.classList.remove('hidden');\n\t\t\t\t\t} else {\n\t\t\t\t\t\ttimelineCurrent.classList.add('hidden');\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\n\t\t\t// Scroll to current time indicator\n\t\t\tfunction scrollToNowIndicator(shouldScroll) {\n\t\t\t\tconst container = document.getElementById('schedule-timeline-container');\n\t\t\t\tif (!container) {\n\t\t\t\t\treturn;\n\t\t\t\t}\n\n\t\t\t\t// Calculate current time position (works for any week, not just when indicators are visible)\n\t\t\t\tconst now = new Date();\n\t\t\t\tconst currentHour = now.getHours();\n\t\t\t\tconst currentMinute = now.getMinutes();\n\n\t\t\t\t// Find the current hour row\n\t\t\t\tconst hourRows = document.querySelectorAll('[data-hour]');\n\t\t\t\tlet currentHourRow = null;\n\n\t\t\t\thourRows.forEach(row => {\n\t\t\t\t\tconst hour = parseInt(row.getAttribute('data-hour'));\n\t\t\t\t\tif (hour === currentHour) {\n\t\t\t\t\t\tcurrentHourRow = row;\n\t\t\t\t\t}\n\t\t\t\t});\n\n\t\t\t\tif (!currentHourRow) {\n\t\t\t\t\t// Make container visible even if we can't find the row\n\t\t\t\t\tcontainer.classList.remove('opacity-0');\n\t\t\t\t\tcontainer.classList.add('opacity-100');\n\t\t\t\t\treturn;\n\t\t\t\t}\n\n\t\t\t\t// Only scroll if shouldScroll is true\n\t\t\t\tif (shouldScroll) {\n\t\t\t\t\t// Calculate precise vertical position within the hour\n\t\t\t\t\tconst rowRect = currentHourRow.getBoundingClientRect();\n\t\t\t\t\tconst containerRect = currentHourRow.closest('.relative').getBoundingClientRect();\n\t\t\t\t\tconst rowTop = rowRect.top - containerRect.top;\n\n\t\t\t\t\t// Position based on minutes within the hour (0-60 minutes)\n\t\t\t\t\tconst minuteOffset = (currentMinute / 60) * rowRect.height;\n\t\t\t\t\tconst topPosition = rowTop + minuteOffset;\n\n\t\t\t\t\t// Center the current time in the viewport\n\t\t\t\t\t// Subtract half the container height to center it\n\t\t\t\t\tconst containerHeight = container.clientHeight;\n\t\t\t\t\tconst scrollPosition = topPosition - (containerHeight / 2);\n\n\t\t\t\t\t// Instant scroll to position (no animation)\n\t\t\t\t\tcontainer.scrollTo({\n\t\t\t\t\t\ttop: Math.max(0, scrollPosition),\n\t\t\t\t\t\tbehavior: 'instant'\n\t\t\t\t\t});\n\t\t\t\t}\n\n\t\t\t\t// Make container visible after scrolling\n\t\t\t\tcontainer.classList.remove('opacity-0');\n\t\t\t\tcontainer.classList.add('opacity-100');\n\t\t\t}\n\n\t\t\t// Check if we should auto-scroll to the current time of day\n\t\t\tfunction shouldAutoScroll() {\n\t\t\t\t// Always auto-scroll to the current time position regardless of which week\n\t\t\t\t// is being viewed. This keeps the viewport centered on the same time of day\n\t\t\t\t// when navigating between weeks, preventing disorientation.\n\t\t\t\treturn true;\n\t\t\t}\n\n\t\t\t// Track if we've already scrolled for this page visit\n\t\t\tvar hasScrolledToNow = false;\n\n\t\t\t// Update on load — run synchronously (no setTimeout) so scroll\n\t\t\t// position is set before the browser's first paint. The script\n\t\t\t// is at the bottom of the template, so all DOM elements exist.\n\t\t\ttry { updateNowIndicator(); } catch(e) { console.error('updateNowIndicator error:', e); }\n\t\t\tvar savedCalendarScroll = window._scheduleCalendarScroll;\n            var calendarRoot = document.getElementById('schedule-content');\n            var restoredCalendarScroll = savedCalendarScroll && savedCalendarScroll.project === calendarRoot.dataset.projectId && savedCalendarScroll.week === (new URLSearchParams(location.search).get('week') || '0');\n            delete window._scheduleCalendarScroll;\n            var doScroll = !restoredCalendarScroll && shouldAutoScroll() && !hasScrolledToNow;\n\t\t\tscrollToNowIndicator(doScroll);\n            if (restoredCalendarScroll) {\n                var timeline = document.getElementById('schedule-timeline-container');\n                timeline.scrollTop = savedCalendarScroll.top;\n                timeline.scrollLeft = savedCalendarScroll.left;\n            }\n\t\t\tif (doScroll) {\n\t\t\t\thasScrolledToNow = true;\n\t\t\t}\n\t\t\t// Guard against duplicate intervals on HTMX swaps (inline script re-executes)\n\t\t\tif (window._schedIntervalId) clearInterval(window._schedIntervalId);\n\t\t\twindow._schedIntervalId = setInterval(updateNowIndicator, 60000);\n\t\t\t(function(root, intervalId) {\n\t\t\t\tif (!root) return;\n\t\t\t\t// Cancelled swaps never clean up elements; the incoming page's script runs before this fires.\n\t\t\t\tdocument.body.addEventListener('htmx:beforeCleanupElement', function stopScheduleInterval(event) {\n\t\t\t\t\tvar elt = event.detail && event.detail.elt;\n\t\t\t\t\tif (!elt || (elt !== root && !elt.contains(root))) return;\n\t\t\t\t\tdocument.body.removeEventListener('htmx:beforeCleanupElement', stopScheduleInterval);\n\t\t\t\t\tclearInterval(intervalId);\n\t\t\t\t\tif (window._schedIntervalId === intervalId) {\n\t\t\t\t\t\twindow._schedIntervalId = null;\n\t\t\t\t\t\tcalendarRoot = null;\n\t\t\t\t\t\ttimeline = null;\n\t\t\t\t\t\tselectedScheduleCards.clear();\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t})(document.currentScript && document.currentScript.closest('#schedule-content'), window._schedIntervalId);\n\n\t\t\t// Update after HTMX loads new content into the DOM.\n\t\t\t// htmx:load fires on newly-inserted elements and bubbles correctly,\n\t\t\t// unlike htmx:afterSwap which is dispatched on the (now-detached)\n\t\t\t// trigger element for outerHTML swaps and never reaches document.body.\n\t\t\tif (!window._schedLoadRegistered) {\n\t\t\t\twindow._schedLoadRegistered = true;\n\t\t\t\tdocument.addEventListener('htmx:load', function(event) {\n\t\t\t\t\t// Check if the loaded content is or contains the schedule timeline\n\t\t\t\t\tvar elt = event.detail.elt;\n\t\t\t\t\tif (!elt) return;\n\t\t\t\t\tvar isSchedule = (elt.id === 'schedule-content') ||\n\t\t\t\t\t\t(elt.querySelector && elt.querySelector('#schedule-timeline-container'));\n\t\t\t\t\tif (!isSchedule) return;\n\n\t\t\t\t\t// Run synchronously before browser paint to prevent flicker\n\t\t\t\t\t// during week navigation. Elements are in the DOM when htmx:load\n\t\t\t\t\t// fires, so layout queries and scrollTo work correctly.\n\t\t\t\t\t// Using setTimeout here would defer to the next event loop tick,\n\t\t\t\t\t// allowing the browser to paint a frame with opacity-0 (invisible\n\t\t\t\t\t// timeline), causing a visible flicker.\n\t\t\t\t\ttry { updateNowIndicator(); } catch(e) { console.error('updateNowIndicator error:', e); }\n\t\t\t\t\t// After drag-drop reschedule, skip the scroll so the viewport stays\n\t\t\t\t\t// where the user dropped the task. Still reveal the container.\n\t\t\t\t\tif (restoredCalendarScroll) {\n\t\t\t\t\t\tscrollToNowIndicator(false);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tscrollToNowIndicator(shouldAutoScroll());\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t}\n\t\t</script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1716,7 +1625,7 @@ func scheduleContent(currentProject *models.Project, weekData WeekData, weekOffs
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 112, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 119, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1741,7 +1650,7 @@ func SchedulePrimaryAgentOptionSelector(selected *string, agentDefs []persistenc
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 113, "<input type=\"hidden\" name=\"schedule_agent_definition_present\" value=\"1\"> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 120, "<input type=\"hidden\" name=\"schedule_agent_definition_present\" value=\"1\"> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1749,25 +1658,25 @@ func SchedulePrimaryAgentOptionSelector(selected *string, agentDefs []persistenc
 			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 			templ_7745c5c3_Buffer := templ.GetBuffer()
 			var templ_7745c5c3_ElementScripts []templ.ComponentScript
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 114, "<select name=\"agent_definition_id\" class=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 121, "<select name=\"agent_definition_id\" class=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var73 = []any{selectClass}
-			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var73...)
+			var templ_7745c5c3_Var76 = []any{selectClass}
+			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var76...)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var74 string
-			templ_7745c5c3_Var74, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var73).String()).Resolve(ctx)
+			var templ_7745c5c3_Var77 string
+			templ_7745c5c3_Var77, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var76).String()).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
 				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1, Col: 0}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var74)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var77)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 115, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 122, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1781,105 +1690,105 @@ func SchedulePrimaryAgentOptionSelector(selected *string, agentDefs []persistenc
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 116, "><option value=\"\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 123, "><option value=\"\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if selected == nil || *selected == "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 117, " selected")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 124, " selected")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 118, ">No Agent</option> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 125, ">No Agent</option> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, ad := range agentDefs {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 119, "<option value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 126, "<option value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var75 string
-			templ_7745c5c3_Var75, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ad.ID).Resolve(ctx)
+			var templ_7745c5c3_Var78 string
+			templ_7745c5c3_Var78, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ad.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1736, Col: 17}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1528, Col: 17}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var75)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 120, "\" data-project-id=\"")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var78)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var76 string
-			templ_7745c5c3_Var76, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ad.ProjectID).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1737, Col: 31}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var76)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 127, "\" data-project-id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 121, "\"")
+			var templ_7745c5c3_Var79 string
+			templ_7745c5c3_Var79, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ad.ProjectID).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1529, Col: 31}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var79)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 128, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if len(templateui.ProjectOptions(ctx)) > 0 && ad.ProjectID != "" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 122, " disabled hidden")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 129, " disabled hidden")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 			if selected != nil && *selected == ad.ID {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 123, " selected")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 130, " selected")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 124, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 131, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var77 string
-			templ_7745c5c3_Var77, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Name)
+			var templ_7745c5c3_Var80 string
+			templ_7745c5c3_Var80, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Name)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1746, Col: 13}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1538, Col: 13}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var77))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var80))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 125, " ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 132, " ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if ad.Model != "inherit" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 126, "(")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 133, "(")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var78 string
-				templ_7745c5c3_Var78, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Model)
+				var templ_7745c5c3_Var81 string
+				templ_7745c5c3_Var81, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Model)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1748, Col: 16}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule.templ`, Line: 1540, Col: 16}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var78))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var81))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 127, ")")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 134, ")")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 128, "</option>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 135, "</option>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 129, "</select>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 136, "</select>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

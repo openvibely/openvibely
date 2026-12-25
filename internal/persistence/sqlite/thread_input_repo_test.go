@@ -29,7 +29,7 @@ func TestThreadInputRepo_QueuedFIFOAndApply(t *testing.T) {
 		t.Fatalf("create active execution: %v", err)
 	}
 
-	first := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "first", Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal}
+	first := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "first", ScheduleTimezone: "America/New_York", Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal}
 	second := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "second"}
 	if err := repo.CreateQueued(ctx, first); err != nil {
 		t.Fatalf("CreateQueued first: %v", err)
@@ -44,6 +44,9 @@ func TestThreadInputRepo_QueuedFIFOAndApply(t *testing.T) {
 	}
 	if next == nil || next.ID != first.ID {
 		t.Fatalf("oldest queued = %#v, want first %s", next, first.ID)
+	}
+	if next.ScheduleTimezone != first.ScheduleTimezone {
+		t.Fatalf("lost queued timezone: %q", next.ScheduleTimezone)
 	}
 	if next.Source != models.TaskOriginSystemAgent || next.OriginAgent != models.AgentSystemKindGoal {
 		t.Fatalf("oldest queued lineage source=%q origin_agent=%q", next.Source, next.OriginAgent)
@@ -359,12 +362,22 @@ func TestThreadInputRepo_ClaimQueuedForTaskExecutionRetargetsRemainingQueuedGuar
 	if storedSecond == nil || storedSecond.RunExecutionID != promoted.ID {
 		t.Fatalf("remaining queued task input guard = %#v, want promoted exec %s", storedSecond, promoted.ID)
 	}
+	// The composer must not offer the new guard until a worker is running.
+	pending, err := repo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, second.ID, pending[0].ID)
+	require.Empty(t, pending[0].RunExecutionID)
 	if _, err := repo.ConvertQueuedToSteering(ctx, second.ID, promoted.ID, promoted.ID); err == nil {
 		t.Fatalf("remaining queued task input should not steer before promoted execution is running")
 	}
 	if err := execRepo.MarkRunning(ctx, promoted.ID); err != nil {
 		t.Fatalf("mark promoted execution running: %v", err)
 	}
+	pending, err = repo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, promoted.ID, pending[0].RunExecutionID)
 	if _, err := repo.ConvertQueuedToSteering(ctx, second.ID, promoted.ID, promoted.ID); err != nil {
 		t.Fatalf("remaining queued task input should steer against promoted turn: %v", err)
 	}
@@ -987,7 +1000,7 @@ func TestThreadInputRepo_RestorePreparedSteeringMakesInputClaimableAgain(t *test
 	}
 }
 
-func TestThreadInputRepo_RequeuePendingSteeringForExecutionRecoversUnpreparedRows(t *testing.T) {
+func TestThreadInputRepo_CloseWorkerSteeringRecoversUnpreparedRows(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
 	repo := NewThreadInputRepo(db)
@@ -1003,9 +1016,9 @@ func TestThreadInputRepo_RequeuePendingSteeringForExecutionRecoversUnpreparedRow
 	if err := repo.CreateSteeringForActiveExecution(ctx, steering, active.ID); err != nil {
 		t.Fatalf("CreateSteeringForActiveExecution: %v", err)
 	}
-	requeuedInputs, err := repo.RequeuePendingSteeringForExecution(ctx, active.ID)
+	requeuedInputs, err := repo.CloseWorkerSteering(ctx, active.ID)
 	if err != nil {
-		t.Fatalf("RequeuePendingSteeringForExecution: %v", err)
+		t.Fatalf("CloseWorkerSteering: %v", err)
 	}
 	if len(requeuedInputs) != 1 || requeuedInputs[0].ID != steering.ID {
 		t.Fatalf("expected recovered steering row returned, got %#v", requeuedInputs)
@@ -1037,7 +1050,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 	require.NoError(t, repo.RecordProviderSteering(ctx, []string{steering.ID}, "steer_ambiguous", "resp_original", "", ProviderSteeringAcceptedPending))
 	require.NoError(t, repo.MarkProviderSteeringAmbiguous(ctx, []string{"steer_ambiguous"}))
 
-	requeued, err := repo.RequeuePendingSteeringForExecution(ctx, active.ID)
+	requeued, err := repo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
 	require.Empty(t, requeued)
 	stored, err := repo.GetByID(ctx, steering.ID)
@@ -1060,7 +1073,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 	require.Equal(t, ProviderSteeringAcceptedAmbiguous, pending[0].ProviderSteeringState)
 
 	require.NoError(t, repo.ClearProviderSteering(ctx, []string{"steer_ambiguous"}))
-	requeued, err = repo.RequeuePendingSteeringForExecution(ctx, active.ID)
+	requeued, err = repo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
 	require.Len(t, requeued, 1)
 	require.Equal(t, steering.ID, requeued[0].ID)
@@ -1090,7 +1103,7 @@ func TestThreadInputRepo_ConfirmedProviderSteeringIsAppliedAtomically(t *testing
 
 	// The normal end-of-call commit remains safe after the confirmation transaction.
 	require.NoError(t, repo.MarkApplied(ctx, steering.ID, active.ID, active.ID))
-	requeued, err := repo.RequeuePendingSteeringForExecution(ctx, active.ID)
+	requeued, err := repo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
 	require.Empty(t, requeued)
 }
@@ -1242,12 +1255,18 @@ func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesDirectF
 	require.NoError(t, execRepo.Create(ctx, active))
 	require.NoError(t, taskRepo.UpdateStatus(ctx, task.ID, models.StatusQueued))
 
+	_, err := db.ExecContext(ctx, `UPDATE executions SET started_at = datetime('now', '-5 minutes') WHERE id = ?`, active.ID)
+	require.NoError(t, err)
+
 	recovered, err := execRepo.RecoverPreRestartRunningTaskExecutions(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, recovered)
 	stored, err := execRepo.GetByID(ctx, active.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecFailed, stored.Status)
+	require.NotNil(t, stored.CompletedAt)
+	require.GreaterOrEqual(t, stored.CompletedAt.Sub(stored.StartedAt), 5*time.Minute)
+	require.Zero(t, stored.DurationMs)
 	storedTask, err := taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusFailed, storedTask.Status)
@@ -1703,9 +1722,9 @@ func TestThreadInputRepo_ListPendingForTask_PreparedSteeringReappearsAfterRequeu
 	}
 
 	// Simulate provider failure: requeue the steering.
-	requeued, err := repo.RequeuePendingSteeringForExecution(ctx, active.ID)
+	requeued, err := repo.CloseWorkerSteering(ctx, active.ID)
 	if err != nil || len(requeued) == 0 {
-		t.Fatalf("RequeuePendingSteeringForExecution: err=%v rows=%d", err, len(requeued))
+		t.Fatalf("CloseWorkerSteering: err=%v rows=%d", err, len(requeued))
 	}
 
 	// After requeue, the row is now input_mode='queued' and must reappear.
@@ -2307,4 +2326,214 @@ func TestInstallationActiveQuestionsExcludeAnsweredHistory(t *testing.T) {
 	old, err := repo.Get(ctx, "old-answered-installation")
 	require.NoError(t, err)
 	require.NotNil(t, old, "filtering active cards must not delete history")
+}
+
+func TestQueuedSteerFallbackClaim(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("newer=%t", newer), func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			ctx := t.Context()
+			repo := NewThreadInputRepo(db)
+			project := createThreadInputProject(t, ctx, db)
+			task := createThreadInputTask(t, ctx, db, project.ID)
+			agent := createThreadInputLLMConfig(t, ctx, db)
+			executions := NewExecutionRepo(db)
+			prior := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "first"}
+			require.NoError(t, executions.Create(ctx, prior))
+			require.NoError(t, NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusCompleted))
+			input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, RunExecutionID: prior.ID, AgentConfigID: agent.ID, Content: "queued"}
+			require.NoError(t, repo.CreateQueued(ctx, input))
+			manual := persistence.WithQueueClaimGuard(ctx, input.ID, persistence.QueueClaimGuard{ExpectedTurnID: prior.ID})
+			claim := func(ctx context.Context) error {
+				return repo.ClaimQueuedForTaskExecution(ctx, input.ID, &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true})
+			}
+			if newer {
+				require.NoError(t, executions.Create(ctx, &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "intervening"}))
+				require.ErrorIs(t, claim(manual), persistence.ErrActiveTurnChanged)
+				stored, err := repo.GetByID(ctx, input.ID)
+				require.NoError(t, err)
+				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+				return
+			}
+			results := make(chan error, 2)
+			ready := make(chan struct{})
+			for _, c := range []context.Context{ctx, manual} {
+				go func() { <-ready; results <- claim(c) }()
+			}
+			close(ready)
+			require.ElementsMatch(t, []error{nil, persistence.ErrInputNotPending}, []error{<-results, <-results})
+			all, err := executions.ListByTaskChronological(ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, all, 2)
+		})
+	}
+}
+
+func TestQueuedSteerChatFallbackBlocksConcurrentAutomaticPromotion(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := t.Context()
+	repo := NewThreadInputRepo(db)
+	project := createThreadInputProject(t, ctx, db)
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	task := &models.Task{ProjectID: project.ID, Category: models.CategoryChat, Status: models.StatusCompleted, Title: "Previous chat"}
+	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
+	prior := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "previous"}
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, prior))
+	queue := func(message string) string {
+		input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, RunExecutionID: prior.ID, AgentConfigID: agent.ID, Content: message}
+		require.NoError(t, repo.CreateQueued(ctx, input))
+		return input.ID
+	}
+	first, selected := queue("automatic"), queue("selected")
+	claim := func(id string, guard persistence.QueueClaimGuard) error {
+		next := &models.Task{ProjectID: project.ID, Category: models.CategoryChat, Status: models.StatusRunning, Title: "Next chat"}
+		exec := &models.Execution{AgentConfigID: agent.ID, Status: models.ExecRunning}
+		return repo.ClaimQueuedForChatExecution(persistence.WithQueueClaimGuard(ctx, id, guard), id, next, exec, nil, nil, nil)
+	}
+	require.NoError(t, claim(selected, persistence.QueueClaimGuard{ExpectedTurnID: prior.ID}))
+	require.ErrorIs(t, claim(first, persistence.QueueClaimGuard{}), persistence.ErrActiveTurnChanged)
+	stored, err := repo.GetByID(ctx, first)
+	require.NoError(t, err)
+	require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+}
+
+func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
+	const session = "email:alice@example.com:<first@example.com>"
+	for _, promotedSession := range []string{"", session} {
+		t.Run(fmt.Sprintf("email=%t", promotedSession != ""), func(t *testing.T) {
+			ctx := t.Context()
+			db := testutil.NewTestDB(t)
+			repo := NewThreadInputRepo(db)
+			project := createThreadInputProject(t, ctx, db)
+			agent := createThreadInputLLMConfig(t, ctx, db)
+			original := &models.Task{ProjectID: project.ID, Title: "Original", Category: models.CategoryChat, Status: models.StatusRunning, Prompt: "first"}
+			require.NoError(t, NewTaskRepo(db, nil).Create(ctx, original))
+			require.NoError(t, NewEmailTaskContextRepo(db).Upsert(ctx, &models.EmailTaskContext{TaskID: original.ID, EmailFrom: "alice@example.com", EmailSessionKey: session}))
+			turn := &models.Execution{TaskID: original.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: original.Prompt}
+			execs := NewExecutionRepo(db)
+			require.NoError(t, execs.Create(ctx, turn))
+			queue := func(key string) *models.ThreadInput {
+				input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
+					RunExecutionID: turn.ID, Content: "follow-up", Source: models.TaskOriginWeb, BindActiveTurn: true}
+				if key != "" {
+					input.Source, input.EmailFrom, input.EmailSessionKey = models.TaskOriginEmail, "alice@example.com", key
+				}
+				require.NoError(t, repo.CreateQueued(ctx, input))
+				return input
+			}
+			first := queue(promotedSession)
+			web, email := queue(""), queue(session)
+			// Replies keep their email metadata while following the project turn.
+			other := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
+				RunExecutionID: turn.ID, Content: "other reply", Source: models.TaskOriginEmail,
+				EmailFrom: "alice@example.com", EmailSessionKey: "email:alice@example.com:<other@example.com>"}
+			require.NoError(t, repo.CreateQueued(ctx, other))
+			// A second email session becomes the latest project turn before promotion.
+			const otherSession = "email:alice@example.com:<other@example.com>"
+			second := &models.Task{ProjectID: project.ID, Title: "Second", Category: models.CategoryChat, Status: models.StatusRunning, Prompt: "second"}
+			require.NoError(t, NewTaskRepo(db, nil).Create(ctx, second))
+			require.NoError(t, NewEmailTaskContextRepo(db).Upsert(ctx, &models.EmailTaskContext{TaskID: second.ID, EmailFrom: "alice@example.com", EmailSessionKey: otherSession}))
+			secondTurn := &models.Execution{TaskID: second.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: second.Prompt}
+			require.NoError(t, execs.Create(ctx, secondTurn))
+			laterWeb, laterEmail := queue(""), queue(otherSession)
+			remaining := []*models.ThreadInput{web, email, other, laterWeb, laterEmail}
+			if promotedSession != "" {
+				// Another reply to the promoted thread arrived behind a different project turn.
+				reply := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
+					RunExecutionID: secondTurn.ID, Content: "later reply", Source: models.TaskOriginEmail,
+					EmailFrom: "alice@example.com", EmailSessionKey: promotedSession}
+				require.NoError(t, repo.CreateQueued(ctx, reply))
+				remaining = append(remaining, reply)
+			}
+			// ChatSend leaves Source unset for browser submissions.
+			for _, source := range []string{"", models.TaskOriginSlack, models.TaskOriginDiscord, models.TaskOriginTelegram, models.TaskOriginX} {
+				input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
+					Content: "follow-up", Source: source, BindActiveTurn: true}
+				require.NoError(t, repo.CreateQueued(ctx, input))
+				require.Equal(t, secondTurn.ID, input.RunExecutionID)
+				remaining = append(remaining, input)
+			}
+			require.Equal(t, secondTurn.ID, laterWeb.RunExecutionID)
+			require.Equal(t, secondTurn.ID, laterEmail.RunExecutionID)
+			require.NoError(t, execs.Complete(ctx, secondTurn.ID, models.ExecCompleted, "done", "", 0, 0))
+			require.NoError(t, execs.Complete(ctx, turn.ID, models.ExecCompleted, "done", "", 0, 0))
+			task := &models.Task{ProjectID: project.ID, Title: "Promoted", Category: models.CategoryChat, Status: models.StatusRunning, CreatedVia: first.Source}
+			next := &models.Execution{AgentConfigID: agent.ID, Status: models.ExecRunning}
+			var emailCtx *models.EmailTaskContext
+			if promotedSession != "" {
+				emailCtx = &models.EmailTaskContext{EmailFrom: first.EmailFrom, EmailSessionKey: first.EmailSessionKey}
+			}
+			require.NoError(t, repo.ClaimQueuedForChatExecution(ctx, first.ID, task, next, nil, emailCtx, nil))
+			for _, input := range remaining {
+				stored, err := repo.GetByID(ctx, input.ID)
+				require.NoError(t, err)
+				require.Equal(t, input.EmailSessionKey, stored.EmailSessionKey)
+				require.Equal(t, next.ID, stored.RunExecutionID, "source=%s", input.Source)
+				_, err = repo.ConvertQueuedToSteering(ctx, input.ID, next.ID, next.ID)
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestThreadInputRepo_FollowupApproval(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewThreadInputRepo(db)
+	project := createThreadInputProject(t, ctx, db)
+	task := createThreadInputTask(t, ctx, db, project.ID)
+	_, err := db.Exec(`UPDATE tasks SET status='completed' WHERE id=?`, task.ID)
+	require.NoError(t, err)
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	createExec := func() {
+		require.NoError(t, NewExecutionRepo(db).Create(ctx, &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "implement"}))
+	}
+	createExec()
+	alerts := NewAlertRepo(db)
+	notify := func(body string) *models.Alert {
+		a, err := alerts.CreateIdempotent(ctx, &models.Alert{ProjectID: project.ID, Scope: models.AlertScopeProject, Type: models.AlertCustom, Severity: models.SeverityInfo, SourceTaskID: &task.ID, DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed, IdempotencyKey: models.AlertFollowupPrefix, Body: body, Title: "Suggestion"})
+		require.NoError(t, err)
+		return a
+	}
+	a := notify("fix the issue")
+	require.Equal(t, a.ID, notify(a.Body).ID)
+	require.Error(t, alerts.SetDecision(ctx, project.ID, a.ID, models.AlertDecisionApproved))
+	queue := func(id, body string) error {
+		return repo.CreateQueued(ctx, &models.ThreadInput{Scope: models.ThreadInputScopeTask, TaskID: task.ID, ProjectID: project.ID, AgentConfigID: agent.ID, Content: models.FollowupVerification + body, ApprovedAlertID: id, BindActiveTurn: true})
+	}
+	require.Error(t, queue(a.ID, "different"))
+	require.NoError(t, queue(a.ID, a.Body))
+	require.Error(t, queue(a.ID, a.Body))
+	rejected := notify("rejected")
+	require.NoError(t, alerts.SetDecision(ctx, project.ID, rejected.ID, models.AlertDecisionRejected))
+	require.Error(t, queue(rejected.ID, rejected.Body))
+	second := notify("second finding")
+	third := notify("third finding")
+	later := notify("later finding")
+	merged := notify("merged task")
+	first, err := repo.FindOldestQueuedForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, a.FollowupInstructions(), first.Content)
+	active := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: first.Content, IsFollowup: true}
+	require.NoError(t, repo.ClaimQueuedForTaskExecution(ctx, first.ID, active))
+	require.NoError(t, queue(second.ID, second.Body))
+	execs := NewExecutionRepo(db)
+	require.NoError(t, execs.MarkRunning(ctx, active.ID))
+	require.NoError(t, queue(third.ID, third.Body))
+	require.Error(t, queue(second.ID, second.Body))
+	pending, err := repo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	require.Equal(t, second.FollowupInstructions(), pending[0].Content)
+	require.Equal(t, third.FollowupInstructions(), pending[1].Content)
+	require.Equal(t, active.ID, pending[1].RunExecutionID)
+	require.NoError(t, execs.Complete(ctx, active.ID, models.ExecCompleted, "done", "", 0, 0))
+	require.NoError(t, NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusCompleted))
+	createExec() // An unrelated turn also leaves existing approvals available.
+	require.NoError(t, queue(later.ID, later.Body))
+	_, err = db.Exec(`UPDATE tasks SET merge_status='merged' WHERE id=?`, task.ID)
+	require.NoError(t, err)
+	require.Error(t, queue(merged.ID, merged.Body))
+	require.NoError(t, NewTaskRepo(db, nil).Delete(ctx, task.ID))
+	require.Error(t, queue(merged.ID, merged.Body))
 }

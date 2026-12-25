@@ -26,6 +26,8 @@ type SwarmTaskRuntimeInput struct {
 	ReviewerEnabled         *bool  `json:"reviewer_enabled"`
 	MergerEnabled           *bool  `json:"merger_enabled"`
 	StartImmediately        *bool  `json:"start_immediately"`
+	GitAutoAction           string `json:"git_auto_action,omitempty"`
+	GitAutoTrigger          string `json:"git_auto_trigger,omitempty"`
 	AutoMerge               bool   `json:"auto_merge"`
 	AutoMergeOnGoalAchieved bool   `json:"auto_merge_on_goal_achieved"`
 	MergeTargetBranch       string `json:"merge_target_branch"`
@@ -108,6 +110,8 @@ func ExecuteCreateSwarmTaskRuntime(ctx context.Context, opts CreateSwarmTaskRunt
 		ReviewerEnabled:         reviewerEnabled,
 		MergerEnabled:           mergerEnabled,
 		StartImmediately:        req.StartImmediately,
+		GitAutoAction:           req.GitAutoAction,
+		GitAutoTrigger:          req.GitAutoTrigger,
 		AutoMerge:               req.AutoMerge,
 		AutoMergeOnGoalAchieved: req.AutoMergeOnGoalAchieved,
 		MergeTargetBranch:       req.MergeTargetBranch,

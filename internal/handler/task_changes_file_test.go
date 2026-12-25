@@ -522,7 +522,10 @@ func TestCaptureTaskDiffOutput_UsesCurrentWorktreeLineageWhenMetadataIsStale(t *
 	// capture must still use the current managed worktree and target, not HEAD.
 	task.WorktreePath = ""
 	task.WorktreeBranch = ""
-	diff := h.captureTaskDiffOutput(ctx, task, nil, worktreePath, "follow-up complete")
+	diff, commitErr := h.captureTaskDiffOutput(ctx, task, nil, worktreePath, "follow-up complete")
+	if commitErr != nil {
+		t.Fatal(commitErr)
+	}
 	if !strings.Contains(diff, "committed.txt") || !strings.Contains(diff, "earlier task commit") {
 		t.Fatalf("expected committed task output in target-based final diff:\n%s", diff)
 	}

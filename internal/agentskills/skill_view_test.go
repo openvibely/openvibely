@@ -23,7 +23,7 @@ func mustWriteFile(t *testing.T, root, rel, body string) {
 func TestSkillView_RejectsHandleNotInFrozenIndex(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill", "---\ntitle: T\n---\nbody")
-	cat, _ := BuildCatalog("turn-1", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn-1", root, "")
 
 	rt := SkillRuntimeTools(cat, root, "", nil)
 	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"nonexistent"}`))
@@ -41,7 +41,7 @@ func TestSkillView_RejectsHandleNotInFrozenIndex(t *testing.T) {
 func TestSelectedSkillRuntimeToolsOmitsLibraryToolsAndViewsSelectedSkill(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill", "---\ntitle: T\n---\nselected body")
-	cat, _ := BuildCatalog("turn-1", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn-1", root, "")
 
 	rt := SelectedSkillRuntimeTools(cat)
 	if rt == nil {
@@ -71,7 +71,7 @@ func TestSelectedSkillRuntimeToolsOmitsLibraryToolsAndViewsSelectedSkill(t *test
 func TestSkillView_RejectsTraversalAbsoluteAndAgentPrefixedPaths(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill", "---\ntitle: T\n---\nbody")
-	cat, _ := BuildCatalog("turn-1", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn-1", root, "")
 	rt := SkillRuntimeTools(cat, root, "", nil)
 
 	for _, bad := range []string{
@@ -97,7 +97,7 @@ func TestSkillView_ReadsResolvedSkillBodyAndLinkedFiles(t *testing.T) {
 	writeSkill(t, root, "skill", body)
 	mustWriteFile(t, root, "skills/skill/references/notes.md", "reference notes")
 	mustWriteFile(t, root, "skills/skill/assets/example.json", `{"ok":true}`)
-	cat, _ := BuildCatalog("turn-1", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn-1", root, "")
 	rt := SkillRuntimeTools(cat, root, "", nil)
 
 	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"skill"}`))
@@ -127,7 +127,7 @@ func TestSkillView_QualifiedHandlesDisambiguateMergedCatalogs(t *testing.T) {
 	writeSkill(t, root, "shared", "---\ntitle: Standalone\n---\nstandalone body")
 	mustWriteFile(t, root, "agents/reviewer/SKILLS.md", "# Reviewer Skills\n\n## reviewer/shared\n")
 	mustWriteFile(t, root, "agents/reviewer/skills/shared/SKILL.md", "---\ntitle: Agent\n---\nagent body")
-	standalone, err := BuildCatalog("turn-standalone", root, "")
+	standalone, err := BuildCatalogContext(t.Context(), "turn-standalone", root, "")
 	if err != nil {
 		t.Fatalf("build standalone: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestSkillView_LoadsAuthorizedSupportFile(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill", "---\ntitle: T\n---\nbody")
 	mustWriteFile(t, root, "skills/skill/references/notes.md", "reference notes")
-	cat, _ := BuildCatalog("turn-1", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn-1", root, "")
 	rt := SkillRuntimeTools(cat, root, "", nil)
 
 	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"skill","file_path":"references/notes.md"}`))
@@ -174,7 +174,7 @@ func TestSkillView_ExposesSkillAndScriptDirectories(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill", "---\ntitle: T\n---\nrun ${OPENVIBELY_SKILL_DIR}/scripts/echo.sh")
 	mustWriteFile(t, root, "skills/skill/scripts/echo.sh", "#!/bin/sh\necho hi\n")
-	cat, _ := BuildCatalog("turn-1", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn-1", root, "")
 	rt := SkillRuntimeTools(cat, root, "", nil)
 
 	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"skill"}`))
@@ -202,7 +202,7 @@ func TestSkillView_ExposesSkillAndScriptDirectories(t *testing.T) {
 func TestSkillView_RejectsSupportFileTraversalAndUnknownDirs(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill", "---\ntitle: T\n---\nbody")
-	cat, _ := BuildCatalog("turn-1", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn-1", root, "")
 	rt := SkillRuntimeTools(cat, root, "", nil)
 
 	for _, bad := range []string{
@@ -225,7 +225,7 @@ func TestSkillsList_ReturnsRawTopLevelSkillsMd(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill_x", "---\ntitle: T1\n---\nbody")
 	writeSkill(t, root, "skill_y", "---\ntitle: T2\n---\nbody")
-	cat, _ := BuildCatalog("turn-1", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn-1", root, "")
 	rt := SkillRuntimeTools(cat, root, "", nil)
 
 	out, handled, isErr, err := rt.Executor(context.Background(), "skills_list", json.RawMessage(`{}`))
@@ -245,9 +245,9 @@ func TestSkillsList_ExcludesDisabledSkillsFromOutput(t *testing.T) {
 	writeSkill(t, root, "enabled_skill", "---\ntitle: Enabled\n---\nbody")
 	writeDisabledSkill(t, root, "disabled_skill")
 	// Runtime catalog only contains enabled_skill.
-	cat, err := BuildCatalog("turn-disabled", root, "")
+	cat, err := BuildCatalogContext(t.Context(), "turn-disabled", root, "")
 	if err != nil {
-		t.Fatalf("BuildCatalog: %v", err)
+		t.Fatalf("BuildCatalogContext: %v", err)
 	}
 	rt := SkillRuntimeTools(cat, root, "", nil)
 
@@ -284,7 +284,7 @@ func (f *fakeInspector) InspectAgent(ctx context.Context, key string) (*AgentDet
 func TestAgentList_OptionalAndReturnsInspectorSummaries(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill", "---\ntitle: T\n---\nbody")
-	cat, _ := BuildCatalog("turn", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn", root, "")
 
 	rtNo := SkillRuntimeTools(cat, root, "", nil)
 	for _, def := range rtNo.Definitions {
@@ -318,7 +318,7 @@ func TestAgentList_OptionalAndReturnsInspectorSummaries(t *testing.T) {
 func TestAgentView_OptionalAndRequiresInspector(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill", "---\ntitle: T\n---\nbody")
-	cat, _ := BuildCatalog("turn", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn", root, "")
 
 	rtNo := SkillRuntimeTools(cat, root, "", nil)
 	for _, def := range rtNo.Definitions {
@@ -353,7 +353,7 @@ func TestAgentView_OptionalAndRequiresInspector(t *testing.T) {
 func TestAgentView_RejectsBadKeys(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill", "---\ntitle: T\n---\nbody")
-	cat, _ := BuildCatalog("turn", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn", root, "")
 	rt := SkillRuntimeTools(cat, root, "", &fakeInspector{})
 
 	for _, bad := range []string{`{"key":""}`, `{"key":"../etc"}`, `{"key":"a b"}`, `{}`} {
@@ -378,7 +378,7 @@ func TestBuildCatalog_RejectsSlugsSkillViewCannotLoad(t *testing.T) {
 	writeSkill(t, root, "_leading-underscore", "body")
 	writeSkill(t, root, "good-skill", "---\n---\nbody")
 
-	cat, err := BuildCatalog("turn", root, "")
+	cat, err := BuildCatalogContext(t.Context(), "turn", root, "")
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -395,7 +395,7 @@ func TestBuildCatalog_RejectsSlugsSkillViewCannotLoad(t *testing.T) {
 func TestSkillView_DoesNotHandleOtherTools(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "skill", "---\ntitle: T\n---\nbody")
-	cat, _ := BuildCatalog("turn-1", root, "")
+	cat, _ := BuildCatalogContext(t.Context(), "turn-1", root, "")
 	rt := SkillRuntimeTools(cat, root, "", nil)
 
 	out, handled, isErr, err := rt.Executor(context.Background(), "other_tool", json.RawMessage(`{}`))

@@ -382,6 +382,7 @@ func (s *TaskGoalService) publishGoalEvent(ctx context.Context, eventType events
 		}
 	}
 	s.broadcaster.Publish(events.TaskEvent{
+		ActorUserID:   models.ActorUserID(ctx),
 		Type:          eventType,
 		ProjectID:     projectID,
 		TaskID:        goal.TaskID,
@@ -445,7 +446,7 @@ func (s *TaskGoalService) authorizeGoalRun(ctx context.Context, goal *models.Tas
 		return authz.ErrDenied
 	}
 	permission := authz.Edit
-	if task.AutoMergeOnGoalAchieved {
+	if task.AutoMergeOnGoalAchieved || task.GitAutoAction == models.GitCreatePR && task.GitAutoTrigger == models.GitGoal {
 		permission = authz.Manage
 	}
 	// The active caller also needs merge authority before an achievement callback.

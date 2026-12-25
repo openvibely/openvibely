@@ -12,13 +12,14 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
+	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/stretchr/testify/require"
 )
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"local", "remote", "cached-local", "cached-remote", "empty", "switch", "reconnect", "draft", "loading", "error", "disconnect", "empty-after-probe"} {
+	for _, mode := range []string{"local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "reconnect", "draft", "loading", "error", "disconnect", "empty-after-probe"} {
 		t.Run(mode, func(t *testing.T) {
 			cached := mode == "cached-local" || mode == "cached-remote"
 			var probes atomic.Int32
@@ -59,6 +60,19 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						return
 					}
 					_ = NewTaskContent(&models.Project{ID: groupID}, nil, nil, projects...).Render(ctx, w)
+					return
+				}
+				if r.URL.Path == "/breadcrumb-selectors/tasks" {
+					project := r.FormValue("project_id")
+					if project != groupID {
+						http.Error(w, "missing shared scope", http.StatusBadRequest)
+						return
+					}
+					items := []models.BreadcrumbSelectorItem{
+						{ID: "t1", Name: "Local task", ProjectID: "local-one"},
+						{ID: "r-1234567890abcdef-t2", Name: "Remote task", ProjectID: remoteID},
+					}
+					_ = components.BreadcrumbSelectorResults("Task", "", items, false, false, project).Render(ctx, w)
 					return
 				}
 				if r.URL.Path != "/chat" {
@@ -125,7 +139,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					} else {
 						b.waitFor("probe started", `document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending || ''`, "false")
 					}
-					b.waitFor("composer unavailable during resolution", `String(document.querySelector('#shared-chat-composer')?.inert && document.querySelector('#shared-chat-form textarea')?.getClientRects().length === 0)`, "true")
+					b.waitFor("composer unavailable during resolution", `String(document.querySelector('#shared-chat-composer')?.inert && document.querySelector('#shared-chat-form ov-editor')?.getClientRects().length === 0)`, "true")
 					b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) window.composerHiddenDuringNavigation=document.querySelector('#shared-chat-composer').inert;});'installed'`)
 					if mode == "disconnect" {
 						b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) window.resumeNavigationStarted=true;});'installed'`)
@@ -134,10 +148,10 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.waitFor("navigation in flight", `String(window.resumeNavigationStarted)`, "true")
 						b.evaluate(`document.getElementById('shared-chat-form').dataset.destinationOffline='true';'disconnected'`)
 						b.waitFor("offline composer editable", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
-						b.evaluate(`document.querySelector('#shared-chat-form textarea').value='keep text after disconnect';'typed'`)
+						b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value='keep text after disconnect';'typed'`)
 						b.evaluate(`fetch('/release-navigation').then(function(){setTimeout(function(){window.lateNavigationSettled=true;},300);});'released'`)
 						b.waitFor("late response settled", `String(window.lateNavigationSettled)`, "true")
-						b.waitFor("late navigation discarded", `String(!document.querySelector('#chat-page-root') && document.querySelector('#shared-chat-form textarea')?.value === 'keep text after disconnect')`, "true")
+						b.waitFor("late navigation discarded", `String(!document.querySelector('#chat-page-root') && document.querySelector('#shared-chat-form ov-editor')?.value === 'keep text after disconnect')`, "true")
 						return
 					}
 					if mode == "error" {
@@ -152,7 +166,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				if mode == "empty-after-probe" {
 					require.Eventually(t, func() bool { return probes.Load() >= 2 }, 10*time.Second, 20*time.Millisecond)
 					b.waitFor("empty response stops restoration", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
-					b.evaluate(`document.querySelector('#shared-chat-form textarea').value="keep text";'typed'`)
+					b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value="keep text";'typed'`)
 					if probes.Load() != 2 {
 						t.Fatalf("expected probe and navigation, got %d", probes.Load())
 					}
@@ -180,11 +194,51 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				b.waitFor("empty destination selected", `document.getElementById('shared-chat-project')?.value || ''`, "local-one")
 				b.waitFor("catalog settled", `document.getElementById('shared-chat-form')?.dataset.destinationCatalogPending || ''`, "false")
 				b.waitFor("empty composer ready", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
+				if mode == "mentions" {
+					b.evaluate(`document.getElementById('shared-chat-input').focus(); 'focused'`)
+					b.typeText("Review ")
+					for _, choice := range []struct{ project, title, id string }{{"local-one", "Local task", "t1"}, {remoteID, "Remote task", "t2"}} {
+						b.waitFor("selected project", `document.getElementById('shared-chat-project').value`, choice.project)
+						b.evaluate(`document.getElementById('shared-chat-input').focus(); 'focused'`)
+						b.typeText("@")
+						row := `#task-mention-dialog[open] [data-selector-project="` + choice.project + `"]`
+						b.waitFor("both computers available", `String(document.querySelectorAll('#task-mention-dialog[open] [data-selector-project]').length)`, "2")
+						b.click(row)
+						b.waitFor("stored task reference", `document.getElementById('shared-chat-input').value`, "Review ["+choice.title+"](ov://task/"+choice.project+"/"+choice.id+") ")
+						b.waitFor("ready to send", `String(!document.getElementById('shared-chat-form')._composerSendBlocked())`, "true")
+						b.evaluate(`window.outgoing='';document.addEventListener('htmx:configRequest',function capture(e){
+                            if(e.detail.elt.id!=='shared-chat-form')return;
+                            document.removeEventListener('htmx:configRequest',capture);
+                            if(!e.defaultPrevented)window.outgoing=e.detail.parameters.message.trim();e.preventDefault();
+                        });document.getElementById('shared-chat-form').requestSubmit();'submitted'`)
+						b.waitFor("request uses server local ID", `window.outgoing`, "Review ["+choice.title+"](ov://task/"+choice.id+")")
+						next, target, path := remoteID, "/tasks/t1?project_id=local-one", "local-one/t1"
+						if choice.project == remoteID {
+							next, target, path = "local-one", "/tasks/r-1234567890abcdef-t2?project_id="+remoteID, remoteID[19:]+"/r-1234567890abcdef-t2"
+						}
+						b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + next + `'}}));'selected'`)
+						b.waitFor("destination changed", `document.getElementById('shared-chat-project').value`, next)
+						b.evaluate(`window.openVibelyNavigate=url=>window.badgeURL=url;
+                            document.querySelector('#shared-chat-form [data-task-mention]').click(); 'clicked'`)
+						b.waitFor("badge retains origin", `window.badgeURL`, target)
+						b.waitFor("switch ready to send", `String(!document.getElementById('shared-chat-form')._composerSendBlocked())`, "true")
+						b.evaluate(`window.outgoing='';document.addEventListener('htmx:configRequest',function capture(e){
+                            if(e.detail.elt.id!=='shared-chat-form')return;
+                            document.removeEventListener('htmx:configRequest',capture);
+                            if(!e.defaultPrevented)window.outgoing=e.detail.parameters.message.trim();e.preventDefault();
+                        });document.getElementById('shared-chat-form').requestSubmit();'submitted'`)
+						b.waitFor("cross-server send retains origin", `window.outgoing`, "Review ["+choice.title+"](ov://task/"+path+")")
+						b.waitFor("draft retained", `document.querySelector('#shared-chat-form [data-task-mention]').textContent`, choice.title)
+						b.evaluate(`var input=document.getElementById('shared-chat-input');input.value='Review ';
+                            input.dispatchEvent(new Event('input',{bubbles:true}));'reset'`)
+					}
+					return
+				}
 				if mode == "empty" {
 					return
 				}
 				if mode == "draft" {
-					b.evaluate(`document.querySelector('#shared-chat-form textarea').value='keep my unsent message';'set'`)
+					b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value='keep my unsent message';'set'`)
 				}
 				if mode == "reconnect" {
 					b.evaluate(`var f=document.getElementById('shared-chat-form');f.dataset.destinationOffline='true';document.getElementById('shared-chat-project').value='r-1234567890abcdef-remote-one';'offline'`)
@@ -194,7 +248,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'r-1234567890abcdef-remote-one'}}));'selected'`)
 				}
 				if mode == "draft" {
-					b.waitFor("draft retained", `document.querySelector('#shared-chat-form textarea')?.value || ''`, "keep my unsent message")
+					b.waitFor("draft retained", `document.querySelector('#shared-chat-form ov-editor')?.value || ''`, "keep my unsent message")
 				} else {
 					b.waitFor("remote conversation resumed", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
 				}
@@ -267,7 +321,21 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
 		b.evaluate(`document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'local-one'},bubbles:true}));'selected'`)
 		b.waitFor("local conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, "local-one")
 		b.waitFor("local draft restored", `document.querySelector('#message-input').value`, "Keep this local draft")
+		b.waitFor("local switch committed", `String(location.search === '?project_id=local-one' && !document.getElementById('chat-form').inert)`, "true")
 
+		// Revisit a cached destination. A failed refresh must undo its preview.
+		failNext.Store(true)
+		b.evaluate(`document.addEventListener('htmx:afterSwap', e => {
+			if (e.detail._ovCachedPreview && document.querySelector('#chat-page-root')?.dataset.projectId === '` + remoteID + `') window.sawRemotePreview = true;
+		});
+		document.addEventListener('htmx:afterRequest', e => {
+			if (e.detail.xhr.status === 503) window.cachedSwitchFailed = true;
+		});
+		document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'},bubbles:true}));'selected'`)
+		b.waitFor("remote preview displayed", `String(window.sawRemotePreview)`, "true")
+		b.waitFor("cached switch rolled back", `String(window.cachedSwitchFailed && location.search === '?project_id=local-one' &&
+			document.querySelector('#chat-page-root')?.dataset.projectId === 'local-one' &&
+			!document.querySelector('#chat-form')?.inert && document.querySelector('#message-input')?.value === 'Keep this local draft')`, "true")
 	})
 }
 

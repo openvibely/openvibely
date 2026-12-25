@@ -13,7 +13,7 @@ import (
 // instanceSettingsPath identifies server-wide controls. Project IDs on these
 // URLs are navigation state, never a destination for settings writes.
 func instanceSettingsPath(path string) bool {
-	if path == "/settings/computer" || capacityAPIPath(path) {
+	if path == "/settings/server" || path == "/settings/updates" || path == "/settings/account" || path == "/settings/computer" || capacityAPIPath(path) {
 		return true
 	}
 	if modelManagementPath(path) || path == "/organization" || strings.HasPrefix(path, "/organization/") {
@@ -25,7 +25,7 @@ func instanceSettingsPath(path string) bool {
 	if path == "/api/system/health" || path == "/api/system/update" || path == "/api/system/update/apply" || path == "/api/system/update/cancel" {
 		return true
 	}
-	if path == "/workers" || path == "/settings/workers" || path == "/settings/worktree" || strings.HasPrefix(path, "/workers/stats/") {
+	if path == "/workers" || path == "/settings/workers" || path == "/settings/worktree" {
 		return true
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")

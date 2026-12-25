@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
@@ -47,7 +46,7 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 			if tc.all {
 				workspace = models.AllProjectsOption()
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -60,7 +59,7 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 					return
 				}
 				if r.URL.Query().Get("model_options") != "" {
-					fmt.Fprint(w, `<li data-value="default">Default</li>`)
+					fmt.Fprint(w, `<li data-value="auto">Auto</li><li data-value="default">Default</li>`)
 					return
 				}
 				choices := projects

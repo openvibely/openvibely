@@ -117,6 +117,8 @@ type AutomationTriggerOwner struct {
 }
 
 type AutomationDefinition struct {
+	ScheduleBaseline map[string]AutomationScheduleBaseline `json:"-"`
+
 	Automation Automation                     `json:"automation"`
 	Version    AutomationVersion              `json:"version"`
 	Nodes      []AutomationNode               `json:"nodes"`
@@ -398,6 +400,9 @@ type AutomationExternalState struct {
 }
 
 type AutomationLiveGraph struct {
+	OutboundTargets  []ChannelTarget                       `json:"-"`
+	ScheduleBaseline map[string]AutomationScheduleBaseline `json:"-"`
+
 	Automation              Automation                  `json:"automation"`
 	Version                 AutomationVersion           `json:"version"`
 	Nodes                   []AutomationLiveNode        `json:"nodes"`

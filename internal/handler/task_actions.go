@@ -18,7 +18,10 @@ type TaskRef struct {
 }
 
 func (a TaskRef) owner(h *Handler, ctx context.Context) (string, authz.Permission, error) {
-	projectID, permission, err := editTask(h, ctx, a.TaskID)
+	return a.checkProject(editTask(h, ctx, a.TaskID))
+}
+
+func (a TaskRef) checkProject(projectID string, permission authz.Permission, err error) (string, authz.Permission, error) {
 	if err == nil && a.ProjectID != "" && !models.IsAggregateProject(a.ProjectID) && a.ProjectID != projectID {
 		return "", "", statusErr(http.StatusBadRequest, "task does not belong to the active project")
 	}
@@ -63,6 +66,23 @@ var actRunTask = defineAction("task.run", ownTaskRef[TaskRef], func(h *Handler, 
 			return struct{}{}, statusErr(http.StatusBadRequest, err.Error())
 		}
 		return struct{}{}, nil
+	}
+	// A stopped role must rerun its assignment before draining saved messages.
+	if task.Status == models.StatusCancelled && task.ParentTaskID != nil {
+		role := task.SwarmRole
+		if role == models.SwarmRoleLegacyIntegrator {
+			role = models.SwarmRoleMerger
+		}
+		if role == models.SwarmRoleMerger {
+			// Match the dedicated merger rerun endpoint's permission check.
+			if err := h.requireActionProject(ctx, task.ProjectID, authz.Manage); err != nil {
+				return struct{}{}, err
+			}
+		}
+		if role == models.SwarmRoleReviewer || role == models.SwarmRoleMerger {
+			_, err := actSwarm(h, ctx, swarmArgs{TaskRef: TaskRef{TaskID: *task.ParentTaskID, ProjectID: task.ProjectID}, Op: "rerun", Role: role})
+			return struct{}{}, err
+		}
 	}
 	return struct{}{}, h.taskSvc.RunTask(ctx, a.TaskID)
 })
@@ -139,13 +159,43 @@ var actCancelTask = defineAction("task.cancel", func(h *Handler, ctx context.Con
 	return result, nil
 })
 
-// deleteTaskResult reports the project a deleted task belonged to.
-var actDeleteTask = defineAction("task.delete", ownTaskRef[TaskRef], func(h *Handler, ctx context.Context, a TaskRef) (string, error) {
+// Hold the same reservation as a transfer for the entire deletion, including
+// cleanup. Bulk actions skip busy tasks, while individual Delete returns 409.
+func (h *Handler) reserveTaskDeletion(id string) (func(), bool) {
+	if _, busy := h.taskTransfers.LoadOrStore(id, struct{}{}); busy {
+		return nil, false
+	}
+	return func() { h.taskTransfers.Delete(id) }, true
+}
+
+// Explicit deletion may discard an interrupted transfer. Other edits remain frozen.
+var actDeleteTask = defineAction("task.delete", func(h *Handler, ctx context.Context, a TaskRef) (string, authz.Permission, error) {
+	return a.checkProject(h.taskActionOwner(ctx, a.TaskID, authz.Edit))
+}, func(h *Handler, ctx context.Context, a TaskRef) (string, error) {
+	release, ok := h.reserveTaskDeletion(a.TaskID)
+	if !ok {
+		return "", statusErr(http.StatusConflict, "A task transfer or deletion is in progress")
+	}
+	defer release()
 	task, err := h.loadTask(ctx, a.TaskID)
 	if err != nil {
 		return "", err
 	}
-	return task.ProjectID, h.taskSvc.Delete(ctx, a.TaskID)
+	move, err := h.taskRepo.GetTaskMove(ctx, a.TaskID)
+	if err != nil {
+		return "", err
+	}
+	if move != nil && ((move.State != "preparing" && move.State != "receiving") || move.TargetTaskID != "") {
+		return "", statusErr(http.StatusConflict, "This task has moved. Open its destination to continue.")
+	}
+	deleted, err := h.taskSvc.DeleteWithResult(persistence.WithTaskDeletionSelection(ctx, a.TaskID, move), a.TaskID)
+	if errors.Is(err, persistence.ErrTaskMoveChanged) {
+		return "", statusErr(http.StatusConflict, "The transfer changed. Refresh the task before deleting it.")
+	}
+	if deleted && move != nil && move.State == "preparing" {
+		removeTaskMoveArchive(move.ID)
+	}
+	return task.ProjectID, err
 })
 
 type taskCategoryArgs struct {
@@ -158,6 +208,7 @@ type taskCategoryArgs struct {
 func (a taskCategoryArgs) ref() TaskRef { return a.TaskRef }
 
 var actUpdateTaskCategory = defineAction("task.category", ownTaskRef[taskCategoryArgs], func(h *Handler, ctx context.Context, a taskCategoryArgs) (string, error) {
+	defer persistence.LockTaskSettings(a.TaskID)()
 	if a.Category == models.CategoryScheduled {
 		schedules, err := h.scheduleRepo.ListByTask(ctx, a.TaskID)
 		if err != nil {
@@ -262,6 +313,9 @@ var actTaskGoal = defineAction("task.goal", func(h *Handler, ctx context.Context
 	}
 	return projectID, permission, err
 }, func(h *Handler, ctx context.Context, a taskGoalArgs) (*models.TaskGoal, error) {
+	if a.Op != "get" {
+		defer persistence.LockTaskSettings(a.TaskID)()
+	}
 	svc := h.taskGoalSvc
 	if svc == nil {
 		return nil, statusErr(http.StatusInternalServerError, "task goal service unavailable")
@@ -339,6 +393,12 @@ var actSwarm = defineAction("task.swarm", ownTaskRef[swarmArgs], func(h *Handler
 		child, err := h.swarmSvc.RerunRole(ctx, a.TaskID, a.Role)
 		if errors.Is(err, service.ErrSwarmRoleActive) {
 			return "", statusErr(http.StatusConflict, "swarm role is already running; wait for it to finish before retrying")
+		}
+		if errors.Is(err, persistence.ErrSwarmMergerRunning) {
+			return "", statusErr(http.StatusConflict, "Wait for the merger to finish before rerunning the reviewer.")
+		}
+		if errors.Is(err, persistence.ErrSwarmNotReady) {
+			return "", statusErr(http.StatusConflict, swarmNotReadyMessage(a.Role, err))
 		}
 		if err != nil {
 			return "", err

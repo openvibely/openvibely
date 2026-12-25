@@ -71,6 +71,7 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 		ctx = context.WithValue(ctx, conversationRecorderKey{}, recorder)
 	}
 
+	req.Ctx = ctx
 	switch req.Operation {
 	case llmcontracts.OperationDirect:
 		output, usage, err := a.callDirect(ctx, req, workDir)
@@ -118,6 +119,15 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 		}
 		client = openaiclient.NewWithCompatibleAPIKey(strings.TrimSpace(agent.APIKey), agent.BaseURL, agent.GetAuthHeaderName(), agent.GetAuthHeaderValuePrefix())
 	case models.AuthMethodOAuth:
+		if agent.IsManagedGuest() {
+			agent, err = managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			if err != nil {
+				return nil, nil, err
+			}
+			client = openaiclient.NewWithCompatibleOAuthToken(agent.OAuthAccessToken, "", agent.OAuthExpiresAt, agent.BaseURL)
+			a.setGuestRecovery(client, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			break
+		}
 		agent, err = a.ensureFreshOAuth(ctx, agent, false, "")
 		if err != nil {
 			return nil, nil, err
@@ -145,7 +155,11 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 		if _, err := llmcustomauth.ValidateEndpoint(agent.BaseURL, requestPrivate); err != nil {
 			return nil, nil, fmt.Errorf("invalid custom provider base URL: %w", err)
 		}
-		client.SetHTTPClient(llmcustomauth.NewModelHTTPClient(requestPrivate))
+		httpClient := llmcustomauth.NewModelHTTPClient(requestPrivate)
+		if agent.IsManagedGuest() {
+			httpClient = managedinference.GuestHTTPClient(httpClient, a.configRepo, agent)
+		}
+		client.SetHTTPClient(httpClient)
 	}
 	finalize := func(req *http.Request, body []byte) error {
 		if agent.AuthMethod == models.AuthMethodOAuth {
@@ -164,6 +178,22 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 		return llmcustomauth.PrepareRequest(req, body, cfg, state, token)
 	}
 	return client, finalize, nil
+}
+
+// Guests use the same bounded request retry as OAuth accounts, but only issue
+// a replacement near expiration. Rejected tokens outside the renewal window
+// are not replaced.
+func (a *Adapter) setGuestRecovery(client *openaiclient.Client, agent models.LLMConfig, issuer *http.Client) {
+	client.SetOAuthUnauthorizedHandler(func(ctx context.Context, tokenUsed string) (openaiclient.OAuthTokens, bool, error) {
+		fresh, err := managedinference.EnsureGuest(ctx, a.configRepo, agent, issuer)
+		if err != nil {
+			return openaiclient.OAuthTokens{}, false, err
+		}
+		if fresh.OAuthAccessToken == tokenUsed {
+			return openaiclient.OAuthTokens{}, false, nil
+		}
+		return openaiclient.OAuthTokens{AccessToken: fresh.OAuthAccessToken, ExpiresAt: fresh.OAuthExpiresAt}, true, nil
+	})
 }
 
 func (a *Adapter) currentOAuthAgent(ctx context.Context, snapshot models.LLMConfig) (models.LLMConfig, error) {
@@ -208,6 +238,9 @@ func presetUsesPrivateEndpoints(preset string) bool {
 }
 
 func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, force bool, tokenUsed string) (models.LLMConfig, error) {
+	if agent.IsManagedGuest() {
+		return managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+	}
 	if agent.OAuthNeedsReauth {
 		return agent, llmcustomauth.ErrReauthenticationRequired
 	}
@@ -270,6 +303,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				return customTokenSet(agent), nil
 			}
 			if agent.OAuthRefreshToken == "" {
+				applog.Infof("[provider-oauth] refresh unavailable config=%s connection=%s revision=%d reason=missing_refresh_token", agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision)
 				if agent.OAuthAccessToken == "" {
 					return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth model %q is not connected", agent.Name)
 				}
@@ -280,9 +314,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				return llmcustomauth.TokenSet{}, parseErr
 			}
 			refreshClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout, cfg.AllowPrivateEndpoints)
-			refreshed, refreshErr := llmcustomauth.Refresh(ctx, refreshClient, cfg, agent.OAuthRefreshToken, llmcustomauth.RefreshOptions{
-				ClientID: agent.OAuthClientID, ClientSecret: agent.OAuthClientSecret,
-			})
+			refreshed, refreshErr := llmcustomauth.RefreshForConfig(ctx, refreshClient, cfg, agent, "inference")
 			if refreshErr != nil {
 				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, a.configRepo, agent, refreshErr)
 			}
@@ -293,11 +325,15 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			} else {
 				updated, persistErr = a.configRepo.UpdateCustomOAuthTokensIfRevision(ctx, agent.ID, agent.OAuthConfigRevision, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
 			}
+			applog.Infof("[provider-oauth] persist refresh source=inference config=%s connection=%s revision=%d applied=%t persistence_failed=%t", agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, updated, persistErr != nil)
 			if persistErr != nil {
 				return llmcustomauth.TokenSet{}, persistErr
 			}
 			if !updated {
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth configuration changed during token refresh")
+			}
+			if err := llmcustomauth.PersistWorkspace(ctx, a.configRepo, agent, refreshed); err != nil {
+				return llmcustomauth.TokenSet{}, err
 			}
 			return refreshed, nil
 		},
@@ -360,7 +396,7 @@ func (a *Adapter) callDirect(ctx context.Context, req llmcontracts.AgentRequest,
 		// coding-agent framing it has no use for.
 		systemPrompt = req.ProjectInstructions
 	default:
-		systemPrompt = llmprompt.BuildAgentSystemPrompt(req.ProjectInstructions, effectiveWorkDir(workDir))
+		systemPrompt = llmprompt.BuildCompatibleAgentSystemPromptWithTools(req.Agent.Model, req.ProjectInstructions, PromptToolNames(req), effectiveWorkDir(workDir))
 	}
 	if preserved, ok := llmcontracts.SummarySystemPromptFromContext(ctx); ok {
 		systemPrompt = preserved
@@ -435,7 +471,7 @@ func (a *Adapter) callTaskStreaming(ctx context.Context, req llmcontracts.AgentR
 		ContextWindow:            contextWindow,
 		MaxOutputTokens:          maxOutput,
 		Temperature:              compatibleTemperature(req.Agent),
-		System:                   llmprompt.BuildAgentSystemPrompt(req.ProjectInstructions, effectiveWorkDir(workDir)) + llmprompt.BuildTaskStatusInstructions(),
+		System:                   llmprompt.BuildCompatibleAgentSystemPromptWithTools(req.Agent.Model, req.ProjectInstructions, PromptToolNames(req), effectiveWorkDir(workDir)) + llmprompt.BuildTaskStatusInstructions(),
 		WorkDir:                  effectiveWorkDir(workDir),
 		OmitExecutionEnvironment: req.RawDirectPrompt || req.LifecycleHookCall,
 		DisableTools:             req.DisableTools,
@@ -480,7 +516,7 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 	}
 	client.SetPreparedCompletionsHistory(history[0])
 	rt := llmcontracts.RuntimeToolsFromContext(ctx)
-	systemPrompt := llmprompt.BuildChatSystemPrompt(req.Followup, req.ChatMode, req.ChatSystemContext, false)
+	systemPrompt := llmprompt.BuildCompatibleChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false, PromptToolNames(req)...)
 	if req.ChatMode == models.ChatModeOrchestrate && !req.Followup {
 		systemPrompt = llmprompt.ApplyChatActionToolMode(systemPrompt, rt.DefinitionNames())
 	}

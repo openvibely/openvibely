@@ -14,9 +14,35 @@ templ InspectorStyles() {
  [data-ov-theme-layer="custom"] .inspector-tabs { box-shadow:inset 0 -1px var(--ov-subtle-border); }
  [data-ov-theme-layer="custom"] .inspector-tabs > [role=tab] { color:var(--ov-text-muted) !important; opacity:1; }
  [data-ov-theme-layer="custom"] .inspector-tabs > [aria-selected=true] { color:var(--ov-text) !important; }
- .inspector-property-row { display:grid; grid-template-columns:7rem minmax(0,1fr) 1rem; align-items:baseline; gap:12px; text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:4px 12px; border-radius:8px; font-size:14px; }
+ .inspector-property-row { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) 1rem; align-items:center; gap:var(--inspector-col-gap, 12px); text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:5px 12px; border-radius:6px; font-size:14px; line-height:1.35; transition:background-color .2s cubic-bezier(0,0,.2,1); }
  .inspector-property-row > span { min-width:0; overflow-wrap:anywhere; }
- .inspector-property-row:hover:not(:disabled), .inspector-summary:hover:not(:disabled) { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }
+ @supports not (selector(:has(*)) and (background:color-mix(in srgb,currentColor 5%,transparent))) {
+  .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]), .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) { background:var(--ov-hover-subtle); }
+ }
+ .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]):not(:has([aria-expanded="true"])), .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, color-mix(in srgb,currentColor 5%,transparent)); }
+ @media (prefers-reduced-motion:no-preference) {
+  .inspector-property-row > span:not(.inspector-chevron, [data-tag-badge]) { transition:scale .2s cubic-bezier(0,0,.2,1); }
+  button.inspector-property-row:not(:disabled):active:hover > span,
+  .task-tag-row:not(:has([data-remove-tag]:active)):active:hover > span:not([data-tag-badge]) { scale:var(--inspector-press-scale, .97); }
+ }
+ .inspector-chevron { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; justify-self:end; opacity:.35; transition:scale .2s cubic-bezier(0,0,.2,1), opacity .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }
+ .inspector-chevron-icon { width:14px; height:14px; flex-shrink:0; }
+ .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]):not(:has([aria-expanded="true"])) .inspector-chevron, .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) .inspector-chevron { opacity:.9; transform:translateX(1px); }
+ .inspector-property-row:is([aria-expanded="true"], :has([aria-expanded="true"])) .inspector-chevron { opacity:.9; transform:rotate(90deg); }
+ .inspector-section { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; min-width:0; }
+ .inspector-section + .inspector-section { margin-top:18px; }
+ .inspector-section-header { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) auto; grid-template-rows:20px; align-items:center; gap:var(--inspector-col-gap, 12px); height:20px; margin-bottom:4px; }
+ .inspector-section-header > h3 { margin:0; }
+ .inspector-section-header > .inspector-header-actions { grid-column:3; }
+ .inspector-header-actions { display:inline-flex; align-items:center; gap:2px; margin-right:-4px; justify-self:end; }
+ .inspector-header-icon-btn { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:6px; border:0; background:transparent; color:inherit; opacity:.6; cursor:pointer; transition:color .11s ease, background-color .11s ease, opacity .11s ease; }
+ [data-ov-theme-layer="custom"] .inspector-header-icon-btn { color:var(--ov-text-muted); opacity:.85; }
+ .inspector-header-icon-btn:hover:not(:disabled) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, var(--ov-hover-subtle)); opacity:1; }
+ .inspector-header-icon-btn.is-play:hover:not(:disabled) { color:var(--ov-link, var(--ov-primary-action-color, oklch(var(--p)))); }
+ .inspector-header-icon-btn.is-danger:hover:not(:disabled) { color:var(--ov-error, oklch(var(--er))); }
+ .inspector-header-icon-btn:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:2px; }
+ .inspector-header-icon-btn[hidden] { display:none !important; }
+ .inspector-header-icon-btn:disabled { opacity:.3; cursor:not-allowed; }
  .inspector-summary { display:grid; grid-template-columns:minmax(0,1fr) 1rem; align-items:center; gap:12px; text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:4px 12px; border-radius:8px; }
  .inspector-summary:disabled { cursor:default; }
  .inspector-picker { position:fixed; display:none; margin:0; width:280px; max-width:calc(100vw - 24px); }
@@ -29,26 +55,52 @@ templ InspectorStyles() {
  </style>
 }
 
-templ InspectorTabs(idPrefix, panelPrefix, label string, tabs []InspectorTab) {
+templ InspectorTabs(idPrefix, panelPrefix, label string, tabs []InspectorTab, taskIDs ...string) {
+ {{ taskID := ""; if len(taskIDs)>0 { taskID=taskIDs[0] } }}
  @InspectorStyles()
  <div role="tablist" aria-label={ label } class="inspector-tabs">
   for _, tab := range tabs {
-   <button type="button" role="tab" id={ idPrefix + tab.Key } data-tab={ tab.Key } aria-controls={ panelPrefix + tab.Key } aria-selected="false" tabindex="-1">{ tab.Label }</button>
+   <button type="button" role="tab" id={ TaskPaneDOMID(ctx, taskID, idPrefix + tab.Key) } data-tab={ tab.Key } aria-controls={ TaskPaneDOMID(ctx, taskID, panelPrefix + tab.Key) } aria-selected="false" tabindex="-1">{ tab.Label }</button>
   }
  </div>
 }
 
+templ InspectorChevron() {
+ <svg class="inspector-chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
+}
+
+templ InspectorPlusIcon() {
+ <svg class="h-4 w-4" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+}
+
 templ InspectorPropertyContent(label, text string) {
- <span class="opacity-60">{ label + ":" }</span><span data-property-label>{ text }</span><span aria-hidden="true">›</span>
+ <span class="opacity-60">{ label }</span><span data-property-label>{ text }</span><span class="inspector-chevron" aria-hidden="true">@InspectorChevron()</span>
 }
 
 templ InspectorSummary(title, timing, context string, attrs templ.Attributes, readOnly bool) {
  <button type="button" class="inspector-summary" disabled?={ readOnly } { attrs... }>
-  <span><span class="block text-sm font-semibold" data-summary-title>{ title }</span><span class="block text-sm opacity-60 mt-1" data-summary-timing>{ timing }</span><span class="block text-sm opacity-60 mt-1" data-summary-context>{ context }</span></span>
-  if !readOnly {
-   <span aria-hidden="true">›</span>
-  }
+  @inspectorSummaryContent(title, timing, &context, readOnly)
  </button>
+}
+
+// Links share the summary layout without the schedule editor's third line.
+templ InspectorSummaryLink(title, subtitle, href string) {
+ <a class="inspector-summary" href={ templ.SafeURL(href) } hx-get={ href } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" title={ title }>
+  @inspectorSummaryContent(title, subtitle, nil, false)
+ </a>
+}
+
+templ inspectorSummaryContent(title, timing string, context *string, readOnly bool) {
+ <span class="min-w-0">
+  <span class={ "block text-sm font-semibold", templ.KV("truncate", context == nil) } data-summary-title>{ title }</span>
+  <span class="block text-sm opacity-60 mt-1" data-summary-timing>{ timing }</span>
+  if context != nil {
+   <span class="block text-sm opacity-60 mt-1" data-summary-context>{ *context }</span>
+  }
+ </span>
+ if !readOnly {
+  <span class="inspector-chevron" aria-hidden="true">@InspectorChevron()</span>
+ }
 }
 
 templ InspectorDialog(id, title string, attributes ...templ.Attributes) {
@@ -77,7 +129,10 @@ templ InspectorPicker(id string, actions ...templ.Component) {
  </div>
 }
 
+var inspectorPickerScriptOnce = templ.NewOnceHandle()
+
 templ InspectorPickerScript() {
+ @inspectorPickerScriptOnce.Once() {
  <script>
  window.createInspectorPicker = window.createInspectorPicker || function(root, picker, isBusy, available) {
   var current=null, active=null, abort=new AbortController();
@@ -87,7 +142,12 @@ templ InspectorPickerScript() {
   function hide(){if(nativePopover && isOpen())picker.hidePopover();picker.removeAttribute('data-openvibely-picker-open');}
   function returnFocus(row){if(!row||!row.isConnected)return;row.setAttribute('data-picker-return-focus','');row.focus({preventScroll:true});row.addEventListener('blur',function(){row.removeAttribute('data-picker-return-focus');},{once:true});}
   function options(){return Array.from(picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]:not([hidden])')).filter(function(b){return !b.disabled;});}
-  function highlight(option){if(active===option&&(!option||option.hasAttribute('data-active')))return;active=option;picker.querySelectorAll('button[data-value]').forEach(function(b){b.toggleAttribute('data-active',b===option);});}
+  function highlight(option){
+   if(active===option && (!option || option.hasAttribute('data-active'))) return;
+   if(active) active.removeAttribute('data-active');
+   active=option;
+   if(active) active.setAttribute('data-active','');
+  }
   if(!nativePopover)picker.removeAttribute('popover');
   // Own vertical wheel scrolling for top-layer pickers, including WebKit.
   var list=picker.querySelector('.ov-menu-scroll');
@@ -98,41 +158,61 @@ templ InspectorPickerScript() {
    e.preventDefault();
   },{passive:false,signal:abort.signal});
   var menus=new WeakMap();
-  function menu(row){var controller=menus.get(row);if(!controller){controller=window.ovMenuController.create({trigger:row,panels:[picker],isOpen:function(){return current===row&&isOpen();},open:function(){show(row);},close:hide,restoreFocus:returnFocus});menus.set(row,controller);}return controller;}
+  function menu(row){var controller=menus.get(row);if(!controller){controller=window.ovMenuController.create({trigger:row,panels:[picker],contains:function(target){var tagRow=row.closest('.task-tag-row');return !!(tagRow&&tagRow.contains(target)&&!target.closest('[data-remove-tag]'));},isOpen:function(){return current===row&&isOpen();},open:function(){show(row);},close:hide,restoreFocus:returnFocus});menus.set(row,controller);}return controller;}
   function open(row){menu(row).toggle();}
   function close(){if(current)menu(current).close(false);}
-  function place(row){var r=row.getBoundingClientRect(),end=row.dataset.pickerAlign==='end',auto=row.dataset.pickerAlign==='auto',gap=end||auto?6:0;var left=end?r.right-picker.offsetWidth:r.left;var top=(end||auto)&&r.bottom+gap+picker.offsetHeight>innerHeight-12?r.top-gap-picker.offsetHeight:r.bottom+gap;picker.style.left=Math.max(12,Math.min(left,innerWidth-picker.offsetWidth-12))+'px';picker.style.top=Math.max(12,Math.min(top,innerHeight-picker.offsetHeight-12))+'px';}
+  function place(row){var anchor=row.closest('.inspector-property-row')||row,isRow=anchor.classList.contains('inspector-property-row'),r=anchor.getBoundingClientRect();picker.style.width=row.hasAttribute('data-picker-match-width')?r.width+'px':isRow?Math.max(280,Math.round(r.width))+'px':'';var end=row.dataset.pickerAlign==='end',auto=row.dataset.pickerAlign==='auto',gap=end||auto?6:isRow?4:0;var left=end?r.right-picker.offsetWidth:r.left;var top=(end||auto||isRow)&&r.bottom+gap+picker.offsetHeight>innerHeight-12&&r.top-gap-picker.offsetHeight>=12?r.top-gap-picker.offsetHeight:r.bottom+gap;picker.style.left=Math.max(12,Math.min(left,innerWidth-picker.offsetWidth-12))+'px';picker.style.top=Math.max(12,Math.min(top,innerHeight-picker.offsetHeight-12))+'px';}
   var sizeObserver=new ResizeObserver(function(){if(isOpen()&&current)place(current);});
   sizeObserver.observe(picker);
   abort.signal.addEventListener('abort',function(){sizeObserver.disconnect();},{once:true});
   on(window,'resize',function(){if(isOpen()&&current)place(current);});
   var scroller=root.closest('#main-content');if(scroller)on(scroller,'scroll',function(){if(current?.dataset.pickerAlign==='end')close();});
-  function show(row){current=row;search.value='';picker.querySelector('[data-property-error]').textContent='';picker.querySelectorAll('button[data-value]').forEach(function(b){b.hidden=!!available&&!available(b);if(!b.closest('.ov-menu-create-row')){b.setAttribute('aria-pressed',String(b.dataset.value===row.dataset.value));}});highlight(options().find(function(b){return b.dataset.value===row.dataset.value;})||(picker.hasAttribute('data-picker-no-default-highlight')?null:options()[0]));picker.style.visibility='hidden';if(nativePopover)picker.showPopover();else picker.setAttribute('data-openvibely-picker-open','true');place(row);picker.style.visibility='';search.focus();}
-  function searchPattern(text, exact) {
-   var literal = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-   return new RegExp(exact ? '^' + literal + '$' : literal, 'iu');
+  var optionsState='ready';
+  function setOptionsState(state){
+   optionsState=state;
+   if(state!=='ready' || !current?.dataset.value)return;
+   // Search can hide a saved option that still exists in the loaded list.
+   const saved=Array.from(picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]')).find(b=>b.dataset.value===current.dataset.value);
+   if(!saved){
+    optionsState='missing';
+    highlight(null);
+    if(current.dataset.detailProperty==='merge_target_branch') window.showToast?.('Saved branch “'+current.dataset.value+'” no longer exists.', 'error');
+   }else if(saved && !search.value.trim() && document.activeElement===search){
+    highlight(saved);
+   }
   }
+  function show(row){optionsState='ready';current=row;search.value='';picker.querySelector('[data-property-error]').textContent='';picker.querySelectorAll('button[data-value]').forEach(function(b){b.hidden=!!available&&!available(b);if(!b.closest('.ov-menu-create-row')){b.setAttribute('aria-pressed',String(b.dataset.value===row.dataset.value));}});highlight(options().find(function(b){return b.dataset.value===row.dataset.value;})||(picker.hasAttribute('data-picker-no-default-highlight')?null:options()[0]));picker.style.visibility='hidden';if(nativePopover)picker.showPopover();else picker.setAttribute('data-openvibely-picker-open','true');place(row);picker.style.visibility='';search.focus();}
+  var searchPattern = window.ovMenuController.searchPattern;
   on(search,'input',function(){
    var query = search.value.trim();
    var contains = searchPattern(query);
-   var equals = searchPattern(query, true);
-   picker.querySelectorAll('button[data-value]').forEach(function(option) {
-    option.hidden = (!!available && !available(option)) || !contains.test(option.textContent);
+   // A picker shares its DOM across properties. Only filter the open groups,
+   // including options hidden by a previous query and newly loaded results.
+   var items = [];
+   picker.querySelectorAll('[data-options]:not([hidden])').forEach(function(group) {
+    group.querySelectorAll('button[data-value]').forEach(function(option) {
+     var hidden = (!!available && !available(option)) || !contains.test(option.textContent);
+     if (option.hidden !== hidden) option.hidden = hidden;
+     if (!hidden && !option.disabled) items.push(option);
+    });
    });
-   var items = options();
-   var exact = query && document.activeElement === search && items.find(function(option) {
-    return option.parentElement.hasAttribute('data-prefer-exact-value') && equals.test(option.dataset.value);
-   });
-   if (exact) highlight(exact);
+   var exact = document.activeElement === search && window.ovMenuController.exactOption(items, query);
+   if (optionsState==='missing') highlight(null);
+   else if (exact) highlight(exact);
    else if (!items.includes(active)) highlight((!query && items.find(option => option.dataset.value === current.dataset.value)) || (picker.hasAttribute('data-picker-no-default-highlight')?null:items[0]));
   });
   // Pointer hover is CSS-only; it must not change the keyboard/search choice.
   on(picker,'focusin',function(e){if(e.target.matches('button[data-value]'))highlight(e.target);});
   on(picker, 'keydown', function(e) {
-   if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if((isBusy&&isBusy())||e.altKey||e.ctrlKey||e.metaKey||!['ArrowDown','ArrowUp','Enter'].includes(e.key))return;var items=options();if(!items.length)return;e.preventDefault();var focused=items.includes(document.activeElement)?document.activeElement:active;var i=items.indexOf(focused);if(e.key==='Enter'){if(i<0&&picker.hasAttribute('data-picker-no-default-highlight'))return;(items[i]||items[0]).click();return;}i=i<0?(e.key==='ArrowDown'?0:items.length-1):(i+(e.key==='ArrowDown'?1:items.length-1))%items.length;items[i].focus({preventScroll:true});window.openVibelyScrollIntoPanel(items[i]);
+   if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;
+   // Require explicit focus when the saved selection cannot be verified.
+   if(e.key==='Enter' && (optionsState==='loading' || (optionsState!=='ready' && e.target===search))){e.preventDefault();return;}
+   if((isBusy&&isBusy())||e.altKey||e.ctrlKey||e.metaKey||!['ArrowDown','ArrowUp','Enter'].includes(e.key))return;var items=options();if(!items.length)return;e.preventDefault();var focused=items.includes(document.activeElement)?document.activeElement:active;var i=items.indexOf(focused);if(e.key==='Enter'){if(i<0&&picker.hasAttribute('data-picker-no-default-highlight'))return;(items[i]||items[0]).click();return;}i=i<0?(e.key==='ArrowDown'?0:items.length-1):(i+(e.key==='ArrowDown'?1:items.length-1))%items.length;items[i].focus({preventScroll:true});window.openVibelyScrollIntoPanel(items[i]);
   });
-  on(root,'htmx:beforeCleanupElement',function(e){if(e.target===root){hide();abort.abort();}});
-  return {open:open,close:close,isOpen:isOpen,returnFocus:returnFocus,searchPattern:searchPattern};
+  function dispose(){hide();highlight(null);abort.abort();}
+  on(root,'htmx:beforeCleanupElement',function(e){if(e.target===root)dispose();});
+  return {open:open,close:close,isOpen:isOpen,setOptionsState:setOptionsState,returnFocus:returnFocus,searchPattern:searchPattern,dispose:dispose};
  };
  </script>
+ }
 }

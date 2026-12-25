@@ -122,15 +122,33 @@ mv "$rfb.tmp" "$rfb"
 cp "$cache/novnc/LICENSE.txt" "$cache/novnc/docs/LICENSE.MPL-2.0" "$cache/novnc/docs/LICENSE.BSD-3-Clause" "$dist/vendor/novnc/"
 
 cp "$assets/kanban.js" "$dist/kanban.js"
+cp "$assets/page-navigation.js" "$dist/page-navigation.js"
+cp "$assets/task-mentions.js" "$dist/task-mentions.js"
+cp "$assets/task-checklist.js" "$dist/task-checklist.js"
 cp "$assets/thread-navigation.js" "$dist/thread-navigation.js"
 cp "$assets/prompt-history.js" "$dist/prompt-history.js"
 cp "$assets/prompt-navigation.js" "$dist/prompt-navigation.js"
 cp "$assets/prompt-navigation.css" "$dist/prompt-navigation.css"
+cp "$assets/task-workspaces.js" "$dist/task-workspaces.js"
+cp "$assets/workspace-tabs.js" "$dist/workspace-tabs.js"
+cp "$assets/task-pane-host.js" "$dist/task-pane-host.js"
+cp "$assets/workspace-tab-controller.js" "$dist/workspace-tab-controller.js"
 cp "$assets/thread-output-window.js" "$dist/thread-output-window.js"
 cp "$assets/live-transport.js" "$dist/live-transport.js"
 cp "$assets/thread-snapshots.js" "$dist/thread-snapshots.js"
 cp "$assets/code-copy.js" "$dist/code-copy.js"
 cp "$assets/conversation-renderer.js" "$dist/conversation-renderer.js"
+cp "$assets/chat-composer.js" "$dist/chat-composer.js"
+cp "$assets/chat-rendering.js" "$dist/chat-rendering.js"
+{
+  cat "$root/web/templates/http_client.js"
+  echo '(function () {'
+  cat "$root/web/templates/model_name_sort.js"
+  echo
+  cat "$root/web/templates/components/conversation_model_picker.js"
+  echo
+  echo '})();'
+} >"$dist/chat-model-picker.js"
 cp "$assets/chat-virtual-list.js" "$dist/chat-virtual-list.js"
 for entry in "${FILES[@]}"; do
   IFS='|' read -r dest url sha <<<"$entry"

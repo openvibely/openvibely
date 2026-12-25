@@ -73,25 +73,9 @@ templ BreadcrumbSelectorResults(kind string, currentID string, items []models.Br
 			<div role="listbox" aria-label={ kind + "s" } class={ templateui.SearchableSelectorMenuClass }>
 				for index, item := range items {
 					if breadcrumbSelectorShowSectionLabel(kind, items, index) {
-						<div class="menu-title px-4 pb-1 pt-2" role="presentation" data-breadcrumb-selector-section>
-							<span>{ breadcrumbSelectorSectionLabel(item, searchActive) }</span>
-						</div>
+						@selectorSection(breadcrumbSelectorSectionLabel(item, searchActive))
 					}
-					<a
-						class={ templateui.SearchableSelectorOptionClass }
-						href={ templ.URL(item.URL) }
-						role="option"
-						aria-selected={ fmt.Sprintf("%t", item.ID == currentID) }
-						aria-current={ fmt.Sprintf("%t", item.ID == currentID) }
-						data-breadcrumb-selector-option
-						data-searchable-selector-option
-					>
-							if kind == "Task" {
-								@TaskStateIcon(models.Task{Status: item.Status, Category: item.Category, MergeStatus: item.MergeStatus, GoalMet: item.GoalMet, HasOpenPullRequest: item.HasOpenPullRequest})
-							}
-							<span class="min-w-0 flex-1 truncate">{ item.Name }</span>
-@ProjectBadge(item.ProjectID, projectID == models.AllProjectsID)
-					</a>
+					@breadcrumbOption(kind, currentID, item, projectID)
 				}
 			</div>
 		if hasMore {
@@ -125,4 +109,61 @@ func breadcrumbSelectorSectionLabel(item models.BreadcrumbSelectorItem, searchAc
 		return "Matches"
 	}
 	return "Recent"
+}
+
+templ SubscribedTaskBreadcrumb(currentID string, subscribed bool, items []models.BreadcrumbSelectorItem, hasMore bool, searchActive bool, projectID string) {
+ @TaskSubscription(currentID,subscribed)
+ @BreadcrumbSelectorResults("Task",currentID,items,hasMore,searchActive,projectID)
+}
+
+templ selectorSection(label string) {
+	<div class="menu-title px-4 pb-1 pt-2" role="presentation" data-breadcrumb-selector-section><span>{ label }</span></div>
+}
+
+templ breadcrumbOption(kind, currentID string, item models.BreadcrumbSelectorItem, projectID string) {
+	<a
+		class={ templateui.SearchableSelectorOptionClass }
+		href={ templ.URL(item.URL) }
+		role="option"
+		aria-selected={ fmt.Sprintf("%t", item.ID == currentID) }
+		aria-current={ fmt.Sprintf("%t", item.ID == currentID) }
+		data-breadcrumb-selector-option
+		data-searchable-selector-id={ item.ID }
+		data-selector-project={ item.ProjectID }
+		data-searchable-selector-option
+	>
+		if kind == "Task" {
+			@TaskStateIcon(models.Task{Status: item.Status, Category: item.Category, MergeStatus: item.MergeStatus, GoalMet: item.GoalMet, HasOpenPullRequest: item.HasOpenPullRequest})
+		}
+		<span class="min-w-0 flex-1 truncate">{ item.Name }</span>
+		@ProjectBadge(item.ProjectID, projectID == models.AllProjectsID)
+	</a>
+}
+
+templ MentionResults(people []models.MentionPerson, items []models.BreadcrumbSelectorItem, more bool, projectID string) {
+	if len(people)+len(items)==0 {
+		<div class="px-3 py-8 text-center" data-breadcrumb-selector-empty data-searchable-selector-empty>No people or tasks found</div>
+	} else {
+		<div role="listbox" aria-label="People and tasks" class={ templateui.SearchableSelectorMenuClass }>
+			if len(people)>0 {
+				@selectorSection("People")
+				for _, person := range people {
+					<button type="button" class={ templateui.SearchableSelectorOptionClass } role="option" aria-selected="false" data-breadcrumb-selector-option data-searchable-selector-option data-mention-user-id={ person.UserID } data-mention-username={ person.Username }>
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="7" r="4"></circle><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"></path></svg>
+						<span class="min-w-0 flex-1 truncate text-left">{ person.DisplayName }</span>
+						<span class="truncate text-xs opacity-60">{ "@"+person.Username }</span>
+					</button>
+				}
+			}
+			if len(items)>0 {
+				@selectorSection("Tasks")
+				for _,item:=range items {
+					@breadcrumbOption("Task", "", item, projectID)
+				}
+			}
+		</div>
+		if more {
+			<p class="px-3 py-2 text-center text-xs text-base-content/60">More matches are available. Refine your search.</p>
+		}
+	}
 }

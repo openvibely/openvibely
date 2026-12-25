@@ -175,7 +175,7 @@ func (r *InsightsRepo) GetFailedTaskPatterns(ctx context.Context, projectID stri
 
 func (r *InsightsRepo) GetCompletedBugFixes(ctx context.Context, projectID string, limit int) ([]models.Task, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, project_id, title, prompt, category, status, priority, tag, COALESCE(agent_id, ''), display_order, parent_task_id, chain_config, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, merge_target_branch, merge_status, created_via, telegram_chat_id, created_at, updated_at
+		SELECT id, project_id, title, prompt, category, status, priority, tag, COALESCE(agent_id, ''), display_order, parent_task_id, chain_config, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, merge_target_branch, merge_status, created_via, telegram_chat_id, created_at, updated_at
 		FROM tasks
 		WHERE `+insightsTaskPredicate(ctx, "", projectID)+` AND tag = 'bug' AND status = 'completed'
 		ORDER BY updated_at DESC LIMIT ?`, projectID, limit,
@@ -189,7 +189,7 @@ func (r *InsightsRepo) GetCompletedBugFixes(ctx context.Context, projectID strin
 	for rows.Next() {
 		var t models.Task
 		var agentID string
-		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Prompt, &t.Category, &t.Status, &t.Priority, &t.Tag, &agentID, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.MergeTargetBranch, &t.MergeStatus, &t.CreatedVia, &t.TelegramChatID, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Prompt, &t.Category, &t.Status, &t.Priority, &t.Tag, &agentID, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError, &t.MergeTargetBranch, &t.MergeStatus, &t.CreatedVia, &t.TelegramChatID, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if agentID != "" {
@@ -208,17 +208,17 @@ func (r *InsightsRepo) GetSlowExecutions(ctx context.Context, projectID string, 
 	rows, err := r.db.QueryContext(ctx, `
 		WITH exec_durations AS (
 			SELECT e.task_id, e.agent_config_id,
-				CAST((julianday(e.completed_at) - julianday(e.started_at)) * 86400 AS INTEGER) as duration_secs
+				ROUND((julianday(e.completed_at) - julianday(e.started_at)) * 86400, 3) as duration_exact
 			FROM executions e
 			JOIN tasks t ON t.id = e.task_id
 			WHERE `+insightsTaskPredicate(ctx, "t.", projectID)+` AND e.status = 'completed' AND e.completed_at IS NOT NULL
 		)
-		SELECT t.title, ed.duration_secs, COALESCE(a.name, 'unknown') as agent_name
+		SELECT t.title, CAST(ROUND(ed.duration_exact) AS INTEGER), COALESCE(a.name, 'unknown') as agent_name
 		FROM exec_durations ed
 		JOIN tasks t ON t.id = ed.task_id
 		LEFT JOIN agent_configs a ON a.id = ed.agent_config_id
-		WHERE ed.duration_secs > ?
-		ORDER BY ed.duration_secs DESC LIMIT ?`, projectID, minDurationSecs, limit,
+		WHERE ed.duration_exact > ?
+		ORDER BY ed.duration_exact DESC LIMIT ?`, projectID, minDurationSecs, limit,
 	)
 	if err != nil {
 		return nil, err

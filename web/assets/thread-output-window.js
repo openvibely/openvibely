@@ -52,7 +52,7 @@
             if (replace && node.dataset.streamingResume === 'true') {
                 // A rewritten live source requires a fresh HTTP seed and stream
                 // offset together. Never splice it into an active subscription.
-                if (window.openVibelyNavigate) await window.openVibelyNavigate(location.pathname + location.search);
+                if (window.openVibelyNavigate) await window.openVibelyNavigate(location.pathname + location.search, undefined, undefined, false, {reload:true});
                 else window.location.reload();
                 return;
             }
@@ -65,7 +65,8 @@
                 // of the obsolete response and newly fetched history.
                 node._outputWindowSeed = {text, cursor, revision: rawRevision};
             }
-            await window.renderStreamingContent(node, text);
+            const prependLength = !replace && !oldContext && !page.context ? page.text.length : 0;
+            await window.renderStreamingContent(node, text, undefined, {prependLength});
             if (!current()) return;
             // Keep the visible suffix at the same reading position.
             messages.scrollTop += messages.scrollHeight - height;

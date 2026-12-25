@@ -781,3 +781,48 @@ func TestResizeTranslucentAnimatedWebP(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscardAlphaNRGBAUsesRGBAViewWithSameBytes(t *testing.T) {
+	rect := image.Rect(3, 2, 19, 12)
+	// Padded stride (wider than 4*width) with non-zero bounds origin.
+	stride := 4*rect.Dx() + 12
+	src := &image.NRGBA{Pix: make([]byte, stride*rect.Dy()), Stride: stride, Rect: rect}
+	for i := range src.Pix {
+		src.Pix[i] = byte(i*7 + 3)
+	}
+	want := &image.NRGBA{Pix: make([]byte, len(src.Pix)), Stride: stride, Rect: rect}
+	copy(want.Pix, src.Pix)
+	for i := 3; i < len(want.Pix); i += 4 {
+		want.Pix[i] = 0xff
+	}
+	wantJPEG, err := encodeJPEG(want, 78)
+	require.NoError(t, err)
+
+	got, ok := discardAlpha(src).(*image.RGBA)
+	require.True(t, ok, "opaque NRGBA should be encoded through an RGBA view")
+	require.Equal(t, src.Rect, got.Rect)
+	require.Equal(t, src.Stride, got.Stride)
+	require.Equal(t, src.Pix, got.Pix)
+
+	gotJPEG, err := encodeJPEG(got, 78)
+	require.NoError(t, err)
+	require.Equal(t, wantJPEG, gotJPEG)
+}
+
+func BenchmarkEncodeJPEGOpaqueNRGBAAttachment(b *testing.B) {
+	rect := image.Rect(3, 2, 1571, 1002)
+	stride := 4*rect.Dx() + 16
+	src := &image.NRGBA{Pix: make([]byte, stride*rect.Dy()), Stride: stride, Rect: rect}
+	var s uint32 = 1
+	for i := range src.Pix {
+		s = 1664525*s + 1013904223
+		src.Pix[i] = byte(s >> 24)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := encodeJPEG(discardAlpha(src), 78); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

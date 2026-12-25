@@ -114,7 +114,7 @@ func TestTaskChangesWorktreeContent_RendersPRSettingsAndDirectAction(t *testing.
 	out := buf.String()
 	for _, want := range []string{
 		`data-changes-primary disabled aria-disabled="true" aria-busy="true"`,
-		`data-changes-mode="pr" aria-pressed="false">Pull request</button>`,
+		`data-changes-mode="pr" aria-selected="false">Pull request</button>`,
 		`data-changes-repo`, `data-changes-branch`,
 		`data-changes-pr-transport hx-post="/tasks/task-1/worktree/pull-request"`,
 	} {
@@ -165,7 +165,7 @@ func TestTaskChangesWorktreeContent_LocalAndPRSettings(t *testing.T) {
 		t.Fatalf("render failed: %v", err)
 	}
 	out := buf.String()
-	for _, want := range []string{`data-changes-mode="local" aria-pressed="false">Local merge</button>`, `data-changes-mode="pr" aria-pressed="false">Pull request</button>`, `data-changes-local-branch`, `data-changes-method`, `data-changes-pr-fields`} {
+	for _, want := range []string{`data-changes-mode="local" aria-selected="false">Local merge</button>`, `data-changes-mode="pr" aria-selected="false">Pull request</button>`, `data-changes-local-branch`, `data-changes-method`, `data-changes-pr-fields`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing action settings %q", want)
 		}
@@ -190,37 +190,16 @@ func TestTaskChangesWorktreeContent_LocalAndPRSettings(t *testing.T) {
 	}
 }
 
-func TestTaskWorktreeMergeActionsShareMetadataAcrossWorktreeAndChanges(t *testing.T) {
+func TestTaskWorktreeMergeActionsOnlyInChanges(t *testing.T) {
 	task := &models.Task{ID: "task-1", WorktreeBranch: "task/feature", MergeTargetBranch: "develop", MergeStatus: models.MergeStatusPending}
 
 	var worktreeBuf bytes.Buffer
-	if err := WorktreeInfoPanel(task, nil).Render(context.Background(), &worktreeBuf); err != nil {
+	if err := WorktreeInfoPanel(task).Render(context.Background(), &worktreeBuf); err != nil {
 		t.Fatalf("render worktree panel: %v", err)
 	}
-	worktree := worktreeBuf.String()
-	for _, want := range []string{
-		`data-merge-type="merge"`,
-		`data-merge-type="ff"`,
-		`data-merge-type="squash"`,
-		`data-merge-label="Merge commit"`,
-		`data-merge-label="Fast-forward only"`,
-		`data-merge-label="Squash merge"`,
-		`data-merge-endpoint="merge"`,
-		`hx-post="/tasks/task-1/worktree/merge"`,
-		`hx-target="#worktree-info-panel"`,
-		`Merge to develop`,
-	} {
-		if !strings.Contains(worktree, want) {
-			t.Fatalf("expected Worktree action metadata %q, body=%s", want, worktree)
-		}
+	if strings.Contains(worktreeBuf.String(), "data-merge-type") {
+		t.Fatal("duplicate merge controls in Git section")
 	}
-	if strings.Contains(worktree, `data-merge-type="rebase"`) {
-		t.Fatalf("Worktree panel must preserve its existing lack of a Rebase action, body=%s", worktree)
-	}
-	if !strings.Contains(worktree, `class="text-xs" data-task-worktree-merge-action`) {
-		t.Fatalf("Worktree actions must preserve their compact typography, body=%s", worktree)
-	}
-
 	var changesBuf bytes.Buffer
 	if err := TaskChangesWorktreeContent("diff --git", task, nil, nil, nil, false, true).Render(context.Background(), &changesBuf); err != nil {
 		t.Fatalf("render Changes content: %v", err)
@@ -243,7 +222,7 @@ func TestTaskWorktreeMergeActionsShareMetadataAcrossWorktreeAndChanges(t *testin
 			t.Fatalf("expected Changes action metadata %q, body=%s", want, changes)
 		}
 	}
-	if strings.Contains(changes, `class="text-xs" data-task-worktree-merge-action`) {
+	if strings.Contains(changes, `class="text-xs" data-merge-type=`) {
 		t.Fatalf("Changes actions must retain the menu's default typography, body=%s", changes)
 	}
 }
@@ -296,7 +275,7 @@ func TestTaskChangesWorktreeContent_MergedStatusWithoutDiffHidesLocalSection(t *
 	if !strings.Contains(out, `data-changes-pr-transport hx-post=`) {
 		t.Fatal("expected PR creation transport when already merged")
 	}
-	if !strings.Contains(out, `data-changes-mode="local" aria-pressed="false">Local merge</button>`) {
+	if !strings.Contains(out, `data-changes-mode="local" aria-selected="false">Local merge</button>`) {
 		t.Fatal("merged task must allow viewing local settings")
 	}
 }
@@ -366,7 +345,26 @@ func TestTaskChangesWorktreeContent_FailedMergedStatusHidesLocalSection(t *testi
 	}
 }
 
-func TestWorktreeInfoPanel_LocalSectionHeader(t *testing.T) {
+func TestWorktreeInfoPanel_KeepsMergeResultBadgeAfterCleanup(t *testing.T) {
+	for status, want := range map[models.MergeStatus]bool{
+		models.MergeStatusMerged: true, models.MergeStatusFailed: true, models.MergeStatusConflict: true,
+		models.MergeStatusPending: false, models.MergeStatusNone: false,
+	} {
+		var buf bytes.Buffer
+		if err := WorktreeInfoPanel(&models.Task{ID: "task-1", MergeStatus: status}).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		out := buf.String()
+		if strings.Contains(out, "data-worktree-badge") != want {
+			t.Errorf("status %q: badge shown = %t, want %t", status, !want, want)
+		}
+		if strings.Contains(out, "<button") {
+			t.Errorf("status %q: removed worktree still has actions", status)
+		}
+	}
+}
+
+func TestWorktreeInfoPanel_CopyAndStatusOnly(t *testing.T) {
 	task := &models.Task{
 		ID:                "task-1",
 		WorktreeBranch:    "task/feature",
@@ -374,21 +372,12 @@ func TestWorktreeInfoPanel_LocalSectionHeader(t *testing.T) {
 		MergeStatus:       models.MergeStatusPending,
 	}
 	var buf bytes.Buffer
-	if err := WorktreeInfoPanel(task, nil).Render(context.Background(), &buf); err != nil {
+	if err := WorktreeInfoPanel(task).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render failed: %v", err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "Local") {
-		t.Fatal("expected Local section header in worktree info panel merge dropdown")
-	}
-	if !strings.Contains(out, "Merge commit") {
-		t.Fatal("expected Merge commit option in worktree info panel")
-	}
-	if !strings.Contains(out, `hx-target="#worktree-info-panel"`) {
-		t.Fatal("expected worktree panel merge actions to refresh the worktree panel")
-	}
-	if !strings.Contains(out, `type="button"`) {
-		t.Fatal("expected worktree panel merge actions to be explicit buttons so clicks cannot fall back to form submission")
+	if strings.Contains(out, "Merge commit") || strings.Contains(out, "data-worktree-file-summary") || !strings.Contains(out, "data-copy-git") || !strings.Contains(out, "data-worktree-badge") {
+		t.Fatalf("unexpected worktree details %s", out)
 	}
 }
 
@@ -418,7 +407,7 @@ func TestTaskChangesWorktreeContent_BranchAlreadyMergedHidesLocalSection(t *test
 	if !strings.Contains(out, `data-changes-pr-transport hx-post=`) {
 		t.Fatal("expected PR creation transport when branch is already merged")
 	}
-	if !strings.Contains(out, `data-changes-mode="local" aria-pressed="false">Local merge</button>`) {
+	if !strings.Contains(out, `data-changes-mode="local" aria-selected="false">Local merge</button>`) {
 		t.Fatal("already merged branch must allow viewing local settings")
 	}
 }
@@ -467,8 +456,11 @@ func TestTaskChangesWorktreeContent_ToolbarActionOrder(t *testing.T) {
 			t.Fatalf("unexpected toolbar chrome: %s", unwanted)
 		}
 	}
-	if !strings.Contains(out, `class="btn join-item btn-primary btn-sm" data-changes-primary`) {
-		t.Fatal("split primary action should retain its accent color")
+	if !strings.Contains(out, `class="btn join-item ov-changes-action-btn btn-sm" data-changes-primary`) {
+		t.Fatal("split primary action should use the Changes toolbar action class")
+	}
+	if strings.Contains(out, `btn-primary btn-sm" data-changes-primary`) {
+		t.Fatal("split primary action should not use violet btn-primary")
 	}
 	buf.Reset()
 	if err := TaskChangesWorktreeContent("", task, nil, nil, nil, false, false).Render(context.Background(), &buf); err != nil {

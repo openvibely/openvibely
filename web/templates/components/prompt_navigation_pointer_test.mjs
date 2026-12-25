@@ -1,5 +1,6 @@
 // Native pointer regression: keep browser pointer capture enabled.
 import {spawn} from 'node:child_process';
+import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {readFile, mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -68,9 +69,13 @@ try {
     const pause = () => new Promise(resolve => setTimeout(resolve, 200));
     const hidden = () => evaluate(`document.querySelector('.ov-prompt-preview').hidden`);
     await mouse('mouseMoved', {x:700,y:100});
-    await mouse('mouseMoved', await marker(3));
     await pause();
-    assert.equal(await hidden(), false, 'hover opens preview');
+    assert.equal(await hidden(), true, 'start with preview closed');
+    for (const i of [1, 2, 3]) {
+        await mouse('mouseMoved', await marker(i));
+        assert.equal(await hidden(), false, 'preview opens without pausing on a marker');
+        assert.equal(await evaluate(`document.querySelector('.ov-prompt-preview-title').textContent`), `Prompt ${i}`);
+    }
     const previewPoint = await evaluate(`(() => {const r=document.querySelector('.ov-prompt-preview').getBoundingClientRect();return {x:r.left+20,y:r.top+10}})()`);
     await mouse('mouseMoved', previewPoint);
     await pause();
@@ -107,8 +112,17 @@ try {
     assert.deepEqual(await fades(), [false,false], 'resizing to fit removes fades');
     console.log('Native pointer, preview dismissal and directional edge fades passed');
 } finally {
-    chrome.kill('SIGKILL');
-    await new Promise(resolve => chrome.once('exit', resolve));
+    if (chrome.exitCode === null && chrome.signalCode === null) {
+        const stopped = once(chrome, 'close');
+        chrome.kill('SIGTERM');
+        const timer = setTimeout(() => chrome.kill('SIGKILL'), 5000);
+        try {
+            await stopped;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
     server.close();
-    await rm(profile, {recursive:true, force:true});
+    // Chrome subprocesses can finish profile writes after the main process exits.
+    await rm(profile, {recursive:true, force:true, maxRetries:5, retryDelay:100});
 }

@@ -330,7 +330,7 @@ func TestCommitTaskWorktreeChangesRecordsProducedCommitStat(t *testing.T) {
 	}
 }
 
-func TestHandlePostExecutionRecordsProducedCommitStat(t *testing.T) {
+func TestFinalizeTaskOutputChangesRecordsProducedCommitStat(t *testing.T) {
 	ctx := context.Background()
 	env := teststores.New(t)
 	projectRepo := env.Projects
@@ -367,7 +367,10 @@ func TestHandlePostExecutionRecordsProducedCommitStat(t *testing.T) {
 	llmSvc := &LLMService{execRepo: execRepo, taskCommitStatRepo: statRepo}
 	worktreeSvc := NewWorktreeService(taskRepo, projectRepo, env.Settings)
 	worktreeSvc.SetLLMService(llmSvc)
-	worktreeSvc.HandlePostExecution(ctx, task, execModel, repoDir)
+	result := worktreeSvc.FinalizeTaskOutputChanges(ctx, task, execModel, repoDir, WorktreeTaskOutputFinalizationOptions{})
+	if result.CommitError != nil {
+		t.Fatal(result.CommitError)
+	}
 
 	stats, err := env.Fixtures.ProducedCommitStats(ctx, project.ID, completedAt.Add(-time.Minute))
 	if err != nil {

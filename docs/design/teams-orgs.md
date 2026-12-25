@@ -35,7 +35,7 @@ These are specific tested contracts, not a claim that every future feature has b
 ### Remaining work and product limits
 
 - Phase 3: process/filesystem sandboxing and an org-wide audit view. Project roles do not isolate agent processes, worktrees, the database or secrets; production private-project creation remains disabled.
-- Phase 4: named conversations, participant sharing, conversation lists and collaboration features. Personal all-projects chat and shared project/task threads already exist.
+- Phase 4 is complete. It covers task subscriptions, personal read status, user mentions, stale-save checks and live event attribution. Separate named Chat-page conversations remain deferred.
 - Phase 5: user/org credential ownership, channel-specific tool restrictions and verified email sender identity.
 - Phase 6: hosted multi-user onboarding, organization isolation and billing.
 - Internal/embedded calls without principals retain their existing compatibility paths; the proposed explicit system-context migration was not completed.
@@ -291,38 +291,7 @@ For chat, the first user turn of a chat "message" is currently the chat-category
 
 Today, chat turns still use `tasks.category='chat'`, one row per turn. Ordinary project chat is shared among authorized members. The virtual `__all_projects__` workspace has a separate personal history, queue, provider context and model preferences per user. Its task/input rows carry `chat_owner_user_id`; empty ownership identifies legacy shared history restricted to org admins/owners. Task threads already support collaboration.
 
-Phase 4 adds explicit, named conversations and participant controls; it is not the first implementation of shared task threads or personal chat. The following schema is proposed, not implemented:
-
-```sql
-CREATE TABLE chat_conversations (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  title TEXT NOT NULL DEFAULT '',
-  visibility TEXT NOT NULL DEFAULT 'project' CHECK (visibility IN ('private','project')),
-  created_by_user_id TEXT REFERENCES users(id),
-  is_default INTEGER NOT NULL DEFAULT 0,     -- the legacy per-project thread
-  created_at DATETIME NOT NULL DEFAULT (datetime('now')),
-  updated_at DATETIME NOT NULL DEFAULT (datetime('now')),
-  archived_at DATETIME
-);
-CREATE TABLE chat_conversation_participants (
-  conversation_id TEXT NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  last_read_execution_id TEXT,
-  PRIMARY KEY (conversation_id, user_id)
-);
-ALTER TABLE tasks ADD COLUMN conversation_id TEXT REFERENCES chat_conversations(id);
-ALTER TABLE thread_inputs ADD COLUMN conversation_id TEXT REFERENCES chat_conversations(id);
-ALTER TABLE executions ADD COLUMN conversation_id TEXT; -- denormalized like task_project_id
-```
-
-- For ordinary projects, migrate the existing shared chat into one `is_default=1, visibility='project'` conversation and backfill turn/input/execution IDs.
-- For `__all_projects__`, migrate each user's owned rows into a separate private conversation. Preserve the admin-only restriction on unowned legacy history; never turn it into an organization-visible default conversation or infer ownership from message authors.
-- `chat_compaction_checkpoints` / `chat_context_usage` gain `scope_type='conversation'`, keyed by conversation ID. Migrate both shared project scopes and personal workspace scopes without mixing users. Preserve existing shared project model settings and per-user workspace settings when moving preferences to conversations.
-- `ClearChat` becomes "archive conversation" for editors+. It no longer deletes history for everyone.
-- `private` conversations are visible only to their creator and participants within a project they can access. They can be **shared** by flipping to `project` or by adding participants. This answers "chat should be shareable with other people".
-- The queue/FIFO semantics in `thread_inputs` (shared per ordinary project, personal per user in all-projects chat today) must become per-conversation. Two people chatting in the same conversation share one ordered queue. That is the intended collaborative semantic: each message is attributed, and the agent sees `[@alice]: …` in history.
-- Execution history for the LLM must include author labels when more than one human participated (prompt builder in `handler/chat_processing.go` / `service/task_creation.go BuildChatContext*`).
+A separate Chat-page conversation system is deferred; see “Deferred — separate Chat conversations” below. Existing chat and task-thread behavior stays unchanged.
 
 ### 2.6 Backend-neutral persistence: implemented
 
@@ -589,11 +558,11 @@ Today: global `worker_settings.max_workers`, `projects.max_workers`, and `agent_
 
 | Concern | Proposal |
 |---|---|
-| **Concurrent task edits** | Add `tasks.version INTEGER` for optimistic concurrency on title, prompt, priority, and category edits (`task_detail_property_handler.go`, kanban moves). Reject stale writes with 409 and re-render the authoritative fragment, which fits the existing "server fragments are authoritative" rule. Status transitions already go through `TaskRepo.ClaimTask` and lifecycle locks |
+| **Concurrent task edits** | The full settings form sends a fingerprint of editable settings. The prompt editor sends the prompt it opened with. SQLite checks the original value under the write lock. A stale save returns HTTP 409 and leaves the draft open. Quick property edits update individual fields. |
 | **Concurrent chat/thread sends** | Already serialized via `thread_inputs` FIFO and steering. With attribution, two users queue in order. Steering/Stop require `task.run`. Show who is steering |
 | **Merge conflicts on shared worktrees** | `project_merge_conflict_owners` already exists. Add `merge_requested_by_user_id`. Merge requires `task.merge` |
-| **Realtime fan-out** | `events.Broadcaster` already supports project-scoped subscription. Add per-user notification subscriptions over the same WebSocket (a proposed internal `SubscribeUser(userID)` broadcaster API), and include `actor_user_id` in `TaskEvent`/`ChatEvent` so UIs can show "Alice moved X". Enforce authorization at subscribe time (§3.2) and on membership changes |
-| **Notifications per user** | Alerts are project-scoped broadcasts today. Add `alert_recipients(alert_id, user_id, read_at)`, or simpler per-user read state, `alert_reads(alert_id, user_id)`, replacing the global `alerts.is_read`. Add notification types: mentioned in chat (`@username`), task assigned, review requested, run failed (your run), share invite. Delivery: in-app, plus optional email or linked Slack DM via existing `send_message` channels |
+| **Realtime fan-out** | WebSocket task and chat events carry `actor_user_id` for human actions, including events forwarded between servers. Project and recipient access checks still apply. |
+| **Notifications per user** | Migration 267 added task subscriptions, notification recipients and personal read receipts. Selected user mentions reach the recipient even if they do not follow the task. Delivery is in-app and requires current project access. |
 | **Audit log** | `audit_events(id, org_id, project_id, actor_user_id, actor_kind, action, target_type, target_id, metadata_json, ip, created_at)`. Write on: membership/role changes, visibility changes, shares, invites, credential changes, merges, PR opens, alert decisions, automation publish, project delete/transfer (marked when an org admin acts on a project they do not own), and login success/failure. Read view for org admins and project maintainers |
 | **Presence** | Later nice-to-have: in-memory presence per project or conversation via the existing WebSocket (`presence` frames with a heartbeat). It does not need persistence |
 | **Mentions** | `@user` in chat creates notifications and puts the participant into the conversation |
@@ -628,9 +597,9 @@ The implemented Phase 2 schema is one migration: **223 → 224**, in `224_projec
 - Add `chat_owner_user_id` to tasks and inputs. Pre-existing all-projects history remains unowned and admin-only, even when messages have authors.
 - Personal all-projects model preferences reuse `app_settings` with user-specific keys; no separate settings migration is needed. Shared project preferences retain their existing keys.
 
-Future migrations belong to their respective phases:
+Migration status by phase
 
-- **Phase 4:** introduce conversations and participants, preserving personal workspace histories, shared project threads and restricted legacy history as described in §2.5. Migrate queue, provider-context and preference scopes without widening access.
+- **Phase 4:** migration 267 added personal notification state. Conflict checks and live event attribution require no further migration. Separate Chat-page conversations remain deferred.
 - **Phase 5:** introduce credential ownership and encrypted integration storage. Existing app settings and credentials remain in their current stores until then.
 
 
@@ -694,7 +663,6 @@ The [original project-access audit](project-access-audit.md) provides historical
 context; the Phase 2 checklist records current authorization coverage.
 
 ### Phase 1: Users (implemented initial milestone)
-- Implementation and operating instructions: [Organization accounts: Phase 1](organization-phase-one.md).
 - Migration 217 adds users, identities, organization membership, revocable sessions, invitations, and personal preferences through `OrganizationStore`. A default owner/org is backfilled; `project_organizations` associates existing and new projects without changing the existing project schema.
 - `AuthMiddleware` attaches a principal. Auth-off uses the bootstrap owner and is refused for multi-member installations. Local auth uses database accounts seeded once from the configured credentials. Hosted SSO binds the verified workspace owner and retains single-owner access.
 - Organization UI: rename, member listing, role changes/removal, expiring single-use invitation links, and invitation acceptance. Owner/admin boundaries and last-owner protection apply to organization administration.
@@ -722,16 +690,17 @@ Delivered: explicit project grants and the Sharing tab; personal all-projects ch
 
 - Org-wide audit view for org admins/owners, combining existing audit records across projects. Deferred from Phase 2; audit recording and project-level audit access are already implemented.
 
-### Phase 4: Conversations and collaboration (3–4 weeks)
-- `chat_conversations` + participants, titles and conversation-list UI. Add multiple private/project-visible conversations and explicit participant/sharing controls.
-- Migrate existing shared project threads and personal all-projects histories separately. Keep legacy unowned history admin-only and preserve per-user model preferences. Existing task threads already support collaboration.
-- Per-conversation FIFO queue, compaction checkpoints, and context usage. Author-labeled history in model prompts. Exclude private conversations from memory extraction.
-- Per-user alert read state, `@mentions`, and notification subscriptions on the existing WebSocket. Derive the user ID from the authenticated principal; clients cannot subscribe as another user.
-- `tasks.version` optimistic concurrency: a second concurrent save is rejected instead of overwriting. `actor_user_id` on live events.
-- Milestone: two users in the same conversation see each other's messages live, with attribution. Private conversations are not visible to others.
+### Phase 4: Collaboration (complete)
+- Implemented: **Notify me** in the task breadcrumb menu, stored per authenticated user/task. Migration 267 follows tasks for their recorded creators with access. New tasks start with the creator following and everyone else off. Creators can unfollow. Only followers see completion, failure and cancellation toasts in the active project. Subscribers receive in-app alerts for completed/failed executions and requests for input, including skill-installation approval questions. Selecting a person from the `@` picker or pasting a copied person badge into a task prompt, follow-up, queued message, steering message or queued edit notifies that member when saved, even without a subscription. Delivery requires a matching user ID, username and current project access. Plain `@username` text stays plain. The model receives readable `@username` text. Notifications are in-app only.
+- Implemented: per-user alert read receipts and recipient-filtered lists/counts/details, including remote servers. Live sidebar badges refresh through the existing WebSocket. Membership and disabled-account checks apply at delivery and read time. Shared automation approval/decision workflows remain shared; read state is personal. Migration 267 preserves historical read state for existing users.
+- Implemented: the full task settings form compares a fingerprint of editable settings. The prompt editor checks only the original prompt, so a priority change does not block a prompt edit. Execution progress alone does not cause a conflict. Stale saves return HTTP 409 with a warning and preserve the draft. Older clients that omit the check retain their previous behavior.
+- Live `TaskEvent` and `ChatEvent` messages include `actor_user_id` for human actions. The server handling the action supplies the verified user ID. Queued messages retain their original author. Restoring an account for automated work does not make that account the actor.
+- Connected servers preserve the originating actor separately from the viewer. Existing project and recipient access checks still apply. Board and task detail updates omit the actor on snapshots and when several users changed the same task in a single batch.
+- Attribution adds event metadata only. It creates no UI, toasts, alert cards or audit records. The organization-wide audit page remains in Phase 3.
+- Separate named/private/shared Chat-page conversations and participant controls are deferred below. Existing project chats, personal all-projects chats, and task threads stay unchanged.
 
 ### Phase 5: Credentials and channels (3–4 weeks)
-- Implemented early: personal GitHub PATs and editable commit identities in the existing channel modal. Migration 228 assigns the legacy PAT to the bootstrap owner and removes the shared PAT; GitHub App mode and other channels remain shared. Git/API operations select the acting user, queued execution identities are retained, and Git author/committer values are process-local. Auth-off local commits retain the bot default until an identity is configured. Migrated authenticated owners must fill in their commit identity before committing. This does not implement encrypted credential storage or GitHub user OAuth.
+- Implemented early: personal GitHub PATs and editable commit identities in the existing channel modal. Migration 228 assigns the legacy PAT to the bootstrap owner and removes the shared PAT; GitHub App mode and other channels remain shared. Git/API operations select the acting user, queued execution identities are retained, and Git author/committer values are process-local. Commit author/email fields are optional: explicit personal values override Git's identity; missing fields retain the intentional Git identity fallback, with a bot default when no identity is available. This attribution fallback does not permit falling back to another user's PAT. This does not implement encrypted credential storage or GitHub user OAuth.
 - `agent_configs`/`oauth_connections` gain `owner_kind/owner_id`. Personal vs org models; project model allow-list; follow-up model re-resolution.
 - `integration_credentials` (org scope, with optional project override). Move secrets out of `app_settings`; encrypt at rest.
 - Channel-specific tool restrictions and verified email sender identity. Global sender-to-user mappings already use admin/self assignment in channel settings; no linking-code flow is required.
@@ -747,6 +716,41 @@ Delivered: explicit project grants and the Sharing tab; personal all-projects ch
 - Per-seat Stripe billing.
 - One container per org, so orgs never share a disk.
 - Can run in parallel with Phase 4 or 5.
+
+### Deferred — separate Chat conversations
+
+Deferred proposal only—not part of Phase 4. Task threads already provide separate named conversations, so adding another conversation list to the Chat page has no agreed need. Revisit only if a distinct use case emerges. The following schema and migration notes are retained for reference, not implementation:
+
+```sql
+CREATE TABLE chat_conversations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '',
+  visibility TEXT NOT NULL DEFAULT 'project' CHECK (visibility IN ('private','project')),
+  created_by_user_id TEXT REFERENCES users(id),
+  is_default INTEGER NOT NULL DEFAULT 0,     -- the legacy per-project thread
+  created_at DATETIME NOT NULL DEFAULT (datetime('now')),
+  updated_at DATETIME NOT NULL DEFAULT (datetime('now')),
+  archived_at DATETIME
+);
+CREATE TABLE chat_conversation_participants (
+  conversation_id TEXT NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  last_read_execution_id TEXT,
+  PRIMARY KEY (conversation_id, user_id)
+);
+ALTER TABLE tasks ADD COLUMN conversation_id TEXT REFERENCES chat_conversations(id);
+ALTER TABLE thread_inputs ADD COLUMN conversation_id TEXT REFERENCES chat_conversations(id);
+ALTER TABLE executions ADD COLUMN conversation_id TEXT; -- denormalized like task_project_id
+```
+
+- For ordinary projects, migrate the existing shared chat into one `is_default=1, visibility='project'` conversation and backfill turn/input/execution IDs.
+- For `__all_projects__`, migrate each user's owned rows into a separate private conversation. Preserve the admin-only restriction on unowned legacy history; never turn it into an organization-visible default conversation or infer ownership from message authors.
+- `chat_compaction_checkpoints` / `chat_context_usage` gain `scope_type='conversation'`, keyed by conversation ID. Migrate both shared project scopes and personal workspace scopes without mixing users. Preserve existing shared project model settings and per-user workspace settings when moving preferences to conversations.
+- `ClearChat` becomes "archive conversation" for editors+. It no longer deletes history for everyone.
+- `private` conversations are visible only to their creator and participants within a project they can access. They can be **shared** by flipping to `project` or by adding participants. This answers "chat should be shareable with other people".
+- The queue/FIFO semantics in `thread_inputs` (shared per ordinary project, personal per user in all-projects chat today) must become per-conversation. Two people chatting in the same conversation share one ordered queue. That is the intended collaborative semantic: each message is attributed, and the agent sees `[@alice]: …` in history.
+- Execution history for the LLM must include author labels when more than one human participated (prompt builder in `handler/chat_processing.go` / `service/task_creation.go BuildChatContext*`).
 
 ### Later
 - GitHub OAuth login, OIDC, and GitHub-org/team → role sync.
@@ -765,9 +769,9 @@ Every surface below now has production wiring and tests; the last column lists k
 | Shared permission service and migration | One store-level role resolver (`projectRole`) backs HTTP, runtime, selector, WebSocket and worker checks; migration 224 preserves project ownership and explicit grants; legacy org visibility/editor fields confer no implicit access. Auth-off resolves the bootstrap owner. Migration tests cover defaults, identity backfill, webhook owners and rollback | None known |
 | HTTP/JSON | Guards for sharing, Insights, channel settings/allowlists, global administrative actions, chat, conversation model settings and outbound targets. `route_authorization_sweep_test.go` walks every registered route as an authenticated non-member of a private project (no leak, no mutation, ≥400 on scoped routes) and as a project viewer (every mutating route refused) | Channels propagates denied project resolution for full and fragment responses; aggregate reorder mutations and anchors are limited to editable projects (`project_scope_regressions_test.go`, `task_reorder_access_test.go`). New routes are covered automatically by the sweep; editor/maintainer/owner boundaries are covered by focused tests, not by the sweep |
 | Runtime tools | One classification (`service.RuntimeToolPermission`) covers every registry tool: task/schedule/alert reads=viewer, writes=editor; automation and project-settings mutations, merge/auto-merge fields and GitHub mutations=maintainer; messaging and `request_user_input`=editor; settings/models/agents also require an org admin. Web/API/follow-up executors apply it before discovery caches; Telegram, Slack, Discord and X channel runtimes and background task runtimes recheck it on every call after their sender/run-as checks. Production GitHub runtimes keep their stronger provider-boundary rechecks. `create_project` is org-scoped; `switch_project` targets are authorized by the guarded project store. Tests: role matrix in `TestProjectRuntimeToolsEnforceRoleBoundaries` and `TestRuntimeToolRoleRechecksCurrentProjectRole` | Email remains fail-closed without verified sender evidence |
-| Lists/selectors | All project lists, selectors, worker-capacity rows, repo validation and API projections go through `authz.ProjectStore`, which filters by current view access for any principal; `list_projects` tools use the same store (test asserts a private project is hidden from a non-member and shown to its owner). `/events/running-executions` filters by project view access. Aggregate database reads filter real project permissions before pagination/counting; aggregate alert writes require edit access and mixed-permission bulk selections roll back (`aggregate_access_test.go`, `audit_regressions_test.go`) | None known |
+| Lists/selectors | All project lists, selectors, worker-capacity rows, repo validation and API projections go through `authz.ProjectStore`, which filters by current view access for any principal; `list_projects` tools use the same store (test asserts a private project is hidden from a non-member and shown to its owner). WebSocket execution discovery filters by project view access. Aggregate database reads filter real project permissions before pagination/counting; aggregate alert writes require edit access and mixed-permission bulk selections roll back (`aggregate_access_test.go`, `audit_regressions_test.go`) | None known |
 | WebSockets | Subscription admission/replay checks view access and object ownership. Change interests are registered before admission, and changes queued during admission are applied before output starts (`TestRevocationDuringSubscriptionAdmissionBlocksOutput`). Targeted access-change notifications recheck affected subscriptions and retire denied ones. All-project events use an in-memory visibility map; retired subscriptions discard queued frames. No per-frame database authorization queries or 1s subscription recheck. Existing 15s ping-time session-expiry checks remain | None known |
-| Personal all-projects chat | User-owned history, pending/active turns, direct reads, live-event audiences, provider context and model preferences. Legacy history is admin-only. Tests: `TestWorkspaceChatIsPersonal`, `TestWorkspaceChatModelSettingsArePersonal`, `TestWorkspaceChatModelSettingsAuthOffUsesOwner`, `TestPrivateChatModelSettingsRequireOwnership`, workspace migration and provider recovery tests | Named conversations and participant sharing remain Phase 4 work; project chat and task threads remain shared |
+| Personal all-projects chat | User-owned history, pending/active turns, direct reads, live-event audiences, provider context and model preferences. Legacy history is admin-only. Tests: `TestWorkspaceChatIsPersonal`, `TestWorkspaceChatModelSettingsArePersonal`, `TestWorkspaceChatModelSettingsAuthOffUsesOwner`, `TestPrivateChatModelSettingsRequireOwnership`, workspace migration and provider recovery tests | Separate named Chat-page conversations and participant sharing are deferred; project chat and task threads remain shared |
 | Sharing/member/ownership UI | Project Settings Sharing tab: explicit grants, removal, owner transfer, audit list. Handler tests cover viewer/editor denial (404), maintainer mutation denial and audit visibility, owner/org-admin-only policy/grants/transfer, removal denying access for ordinary members, stale forms after downgrade, same-origin check and private visibility being refused. `TestProjectSharingPanelInChrome` drives the panel in headless Chrome (tab switching, grant, removal, audit, confirmed transfer) | None known |
 | Workers | Saved run-as and execution snapshots resolved at admission, claim and recovery (`worker_authorization.go`); missing identity fails closed except auth-off (bootstrap owner); no periodic authorization watcher: admitted runs may finish; subsequent starts/recovery and new actions check current access; unmapped Telegram/Discord origins and authenticated email origins rejected. Tests: `TestWorkerDurableRunIdentityAndRevocation`, `TestWorkerMissingIdentityAndAuthOff`, `TestWorkerRejectsMissingIdentityBeforeClaimOrHooks`, channel binding revocation tests | Email execution stays rejected without verified sender evidence |
 | Schedules | Independent user/Slack/Discord provenance; calendar and automation admission checks; dispatched runs use worker admission checks without a per-run authorization timer. Tests: `TestScheduleRunIdentityAdmissionRecoveryAndRevocation`, `TestScheduleMissingIdentityFailsClosedExceptAuthOff` | None known |

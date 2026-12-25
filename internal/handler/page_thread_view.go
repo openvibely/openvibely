@@ -2,7 +2,6 @@ package handler
 
 import (
 	"github.com/openvibely/openvibely/internal/remoteid"
-	"net/http"
 	"net/url"
 
 	"github.com/labstack/echo/v4"
@@ -12,7 +11,7 @@ import (
 )
 
 func pluginThreadSurface(instanceID, projectID string) components.ThreadSurface {
-	return components.ThreadSurface{BaseURL: "/api/plugin-pages/" + url.PathEscape(instanceID) + "/chat/thread", ProjectID: projectID, SendURL: pluginAPI(instanceID, projectID, "/chat"), StopURL: pluginAPI(instanceID, projectID, "/chat/stop")}
+	return components.ThreadSurface{InstanceID: instanceID, BaseURL: "/api/plugin-pages/" + url.PathEscape(instanceID) + "/chat/thread", ProjectID: projectID, SendURL: pluginAPI(instanceID, projectID, "/chat"), StopURL: pluginAPI(instanceID, projectID, "/chat/stop")}
 }
 
 // pluginConversationTask resolves the authorized owning page and its persisted
@@ -106,30 +105,7 @@ func (h *Handler) PluginChatThreadPending(c echo.Context) error {
 	if err := h.pluginThreadContext(c); err != nil {
 		return err
 	}
-	inputs, err := h.threadInputRepo.ListPendingForTask(c.Request().Context(), c.Param("taskId"))
-	if err != nil {
-		return err
-	}
-	return render(c, http.StatusOK, components.ChatComposerQueuedInputRowsForTask(inputs, func(input models.ThreadInput) string {
+	return h.renderThreadPendingInputs(c, c.Param("taskId"), func(input models.ThreadInput) string {
 		return pluginQueuedSteerURL(c.Param("instanceId"), c.QueryParam("project_id"), input)
-	}, c.Param("taskId")))
-}
-
-// PluginChatPrompts serves prompt navigation for the authorized page conversation.
-// @Summary Get page conversation prompt navigation
-// @Tags plugin-pages
-// @Produce json
-// @Param instanceId path string true "Page instance ID"
-// @Param project_id query string false "Project ID"
-// @Param mode query string false "Navigation mode" Enums(index,window,preview,older,newer)
-// @Param anchor query string false "Prompt execution ID"
-// @Success 200 {object} map[string]interface{}
-// @Failure 400 {object} ErrorResponse
-// @Failure 404 {object} ErrorResponse
-// @Router /api/plugin-pages/{instanceId}/chat/thread/prompts [get]
-func (h *Handler) PluginChatPrompts(c echo.Context) error {
-	if err := h.pluginThreadContext(c); err != nil {
-		return err
-	}
-	return h.PromptNavigation(c)
+	})
 }

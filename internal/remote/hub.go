@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -32,10 +33,9 @@ type Frame struct {
 
 const liveSubscriptionID = "hub-live"
 
-// silenceTimeout drops a socket that has sent no frame or ping for this long.
-// A remote pings every 15 seconds, so silence means the link is dead even when
-// no error arrives (power loss, Wi-Fi drop, sleep).
-var silenceTimeout = 60 * time.Second
+// silenceTimeout is measured from the last incoming frame, ping, or pong.
+// Heartbeats run every third of this window (5 seconds in production).
+var silenceTimeout = 15 * time.Second
 
 type connKey struct{ userID, serverID string }
 
@@ -54,17 +54,21 @@ type Hub struct {
 	OnProjects       func(userID, serverID string, projects []models.ProjectAPIItem)
 	OnProjectChanges func(userID, serverID string, changes ProjectChanges)
 	// OnChange runs after a server's socket connects or drops.
-	OnChange func(userID, serverID string)
+	OnChange           func(userID, serverID string)
+	OnProjectionChange func(userID, serverID string)
+	OnProviderCatalog  func(userID, serverID string)
 
-	mu     sync.Mutex
-	conns  map[connKey]*Conn
-	closed bool
-	wg     sync.WaitGroup
+	mu             sync.Mutex
+	conns          map[connKey]*Conn
+	executionViews map[chan<- struct{}]connKey
+	reconcileViews map[chan<- struct{}]connKey
+	closed         bool
+	wg             sync.WaitGroup
 }
 
 // Connect replaces any socket for the user and server. onExpired runs when the
 // remote rejects the session.
-func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar, onExpired func()) {
+func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar, onExpired func(), authorize ...func(context.Context, http.Header) error) {
 	ws := *base
 	if ws.Scheme == "https" {
 		ws.Scheme = "wss"
@@ -76,7 +80,10 @@ func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar
 	c := &Conn{
 		hub: h, userID: userID, serverID: serverID, wsURL: ws.String(), base: base, jar: jar,
 		ctx: ctx, cancel: cancel, onExpired: onExpired,
-		ready: make(chan struct{}), pending: map[string]chan Frame{}, subs: map[string]*subscription{},
+		retryNow: make(chan struct{}, 1), ready: make(chan struct{}), pending: map[string]chan Frame{}, subs: map[string]*subscription{},
+	}
+	if len(authorize) > 0 {
+		c.authorize = authorize[0]
 	}
 	h.mu.Lock()
 	if h.closed {
@@ -158,22 +165,6 @@ func (h *Hub) Servers(userID string) []string {
 	return out
 }
 
-// AllServers lists every server the user has a socket for, including down ones.
-func (h *Hub) AllServers(userID string) []string {
-	if h == nil {
-		return nil
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var out []string
-	for k := range h.conns {
-		if k.userID == userID {
-			out = append(out, k.serverID)
-		}
-	}
-	return out
-}
-
 type subscription struct {
 	ch       chan Frame
 	overflow atomic.Bool
@@ -181,25 +172,33 @@ type subscription struct {
 
 // Conn is one live socket to a remote server. It reconnects until closed.
 type Conn struct {
-	hub       *Hub
-	userID    string
-	serverID  string
-	wsURL     string
-	base      *url.URL
-	jar       http.CookieJar
-	ctx       context.Context
-	cancel    context.CancelFunc
-	onExpired func()
-	seq       atomic.Uint64
+	boards      BoardSnapshots
+	authorize   func(context.Context, http.Header) error
+	hub         *Hub
+	userID      string
+	serverID    string
+	wsURL       string
+	base        *url.URL
+	jar         http.CookieJar
+	ctx         context.Context
+	cancel      context.CancelFunc
+	onExpired   func()
+	seq         atomic.Uint64
+	retryNow    chan struct{}
+	connectedAt time.Time
 
-	mu          sync.Mutex
-	ws          *websocket.Conn
-	ready       chan struct{}
-	pending     map[string]chan Frame
-	subs        map[string]*subscription
-	version     string
-	machineType string
-	down        bool
+	mu              sync.Mutex
+	ws              *websocket.Conn
+	writeGate       chan struct{}
+	ready           chan struct{}
+	pending         map[string]chan Frame
+	subs            map[string]*subscription
+	projectUpdates  sync.Mutex
+	projectRevision uint64
+	projectList     projectionEntry
+	version         string
+	machineType     string
+	down            bool
 }
 
 func (c *Conn) ServerID() string { return c.serverID }
@@ -242,9 +241,38 @@ func (c *Conn) Version() string {
 	return c.version
 }
 
+// ReconnectNow skips the backoff wait without interrupting an active socket.
+func (c *Conn) ReconnectNow() bool {
+	if c.ctx.Err() != nil {
+		return false
+	}
+	select {
+	case c.retryNow <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+func reconnectDelay(ceiling time.Duration) time.Duration {
+	return ceiling/2 + time.Duration(rand.Int64N(int64(ceiling/2)))
+}
+
+func nextReconnectBackoff(ceiling time.Duration, stable bool) time.Duration {
+	if stable {
+		return 2 * time.Second
+	}
+	return min(ceiling*2, 5*time.Minute)
+}
+
 func (c *Conn) run() {
-	backoff := time.Second
+	backoff := 2 * time.Second
 	for c.ctx.Err() == nil {
+		// Consume requests made before this attempt so they cannot skip a later wait.
+		select {
+		case <-c.retryNow:
+		default:
+		}
+		c.connectedAt = time.Time{}
 		expired, err := c.session()
 		if expired {
 			if c.onExpired != nil {
@@ -258,21 +286,31 @@ func (c *Conn) run() {
 			if c.ctx.Err() == nil {
 				c.markDown()
 			}
-		} else {
-			backoff = time.Second
 		}
-		select {
-		case <-c.ctx.Done():
+		if !c.connectedAt.IsZero() && time.Since(c.connectedAt) >= time.Minute {
+			backoff = nextReconnectBackoff(backoff, true)
+		}
+		if !c.waitReconnect(reconnectDelay(backoff)) {
 			return
-		case <-time.After(backoff):
 		}
-		if backoff < 30*time.Second {
-			backoff *= 2
-		}
+		backoff = nextReconnectBackoff(backoff, false)
 	}
 }
 
-func (c *Conn) header() http.Header {
+func (c *Conn) waitReconnect(delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-c.ctx.Done():
+		return false
+	case <-c.retryNow:
+		return c.ctx.Err() == nil
+	case <-timer.C:
+		return c.ctx.Err() == nil
+	}
+}
+
+func (c *Conn) header(ctx context.Context) (http.Header, error) {
 	header := http.Header{}
 	header.Set("Origin", c.base.Scheme+"://"+c.base.Host)
 	header.Set("User-Agent", "OpenVibely-Hub")
@@ -283,7 +321,12 @@ func (c *Conn) header() http.Header {
 	if len(cookies) > 0 {
 		header.Set("Cookie", strings.Join(cookies, "; "))
 	}
-	return header
+	if c.authorize != nil {
+		if err := c.authorize(ctx, header); err != nil {
+			return nil, err
+		}
+	}
+	return header, nil
 }
 
 func (c *Conn) httpClient() *http.Client {
@@ -299,9 +342,14 @@ func (c *Conn) session() (expired bool, err error) {
 	defer stop()
 	var lastHeard atomic.Int64
 	heard := func() { lastHeard.Store(time.Now().UnixNano()) }
+	header, err := c.header(dialCtx)
+	if err != nil {
+		return false, err
+	}
 	ws, resp, err := websocket.Dial(dialCtx, c.wsURL, &websocket.DialOptions{
-		HTTPHeader:     c.header(),
+		HTTPHeader:     header,
 		OnPingReceived: func(context.Context, []byte) bool { heard(); return true },
+		OnPongReceived: func(context.Context, []byte) { heard() },
 		HTTPClient:     c.httpClient(),
 		Subprotocols:   []string{"openvibely-live"},
 	})
@@ -327,35 +375,26 @@ func (c *Conn) session() (expired bool, err error) {
 	_ = json.Unmarshal(first.Data, &hello)
 	c.mu.Lock()
 	c.ws = ws
+	c.connectedAt = time.Now()
 	c.version = hello.Version
 	c.machineType = machinetype.Normalize(hello.MachineType)
 	c.down = false
+	c.projectList.next = time.Time{}
 	close(c.ready)
 	c.mu.Unlock()
 	defer c.disconnected()
 	c.changed()
+	heard()
+	watchCtx, stopWatch := context.WithCancel(c.ctx)
+	defer stopWatch()
+	go monitorSocket(watchCtx, ws, &lastHeard, silenceTimeout)
+	if c.authorize != nil {
+		go c.renewSocketAuth(watchCtx, ws, header.Get("Authorization"))
+	}
 	if err := wsjson.Write(c.ctx, ws, map[string]any{"op": "live", "id": liveSubscriptionID, "project_id": models.AllProjectsID, "local_only": true}); err != nil {
 		return false, err
 	}
-	heard()
-	timeout := silenceTimeout
-	watchCtx, stopWatch := context.WithCancel(c.ctx)
-	defer stopWatch()
-	go func() {
-		tick := time.NewTicker(timeout / 4)
-		defer tick.Stop()
-		for {
-			select {
-			case <-watchCtx.Done():
-				return
-			case <-tick.C:
-				if time.Since(time.Unix(0, lastHeard.Load())) > timeout {
-					ws.CloseNow()
-					return
-				}
-			}
-		}
-	}()
+
 	for {
 		var f Frame
 		err := wsjson.Read(c.ctx, ws, &f)
@@ -367,7 +406,40 @@ func (c *Conn) session() (expired bool, err error) {
 	}
 }
 
+// monitorSocket owns connection health. A single slow application request does
+// not affect it. Keep at most one ping in flight, while the independent timer
+// still observes other traffic if that ping's pong never arrives.
+func monitorSocket(ctx context.Context, ws *websocket.Conn, lastHeard *atomic.Int64, timeout time.Duration) {
+	tick := time.NewTicker(timeout / 3)
+	defer tick.Stop()
+	var pingDone chan error
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case err := <-pingDone:
+			pingDone = nil
+			if err != nil {
+				ws.CloseNow()
+				return
+			}
+		case <-tick.C:
+			if time.Since(time.Unix(0, lastHeard.Load())) > timeout {
+				ws.CloseNow()
+				return
+			}
+			if pingDone == nil {
+				pingDone = make(chan error, 1)
+				go func(done chan<- error) { done <- ws.Ping(ctx) }(pingDone)
+			}
+		}
+	}
+}
+
 func (c *Conn) disconnected() {
+	c.boards.mu.Lock()
+	c.boards.entries = nil
+	c.boards.mu.Unlock()
 	c.mu.Lock()
 	c.ws = nil
 	c.ready = make(chan struct{})
@@ -382,7 +454,80 @@ func (c *Conn) disconnected() {
 	}
 }
 
+// WatchExecutionChanges wakes only discovery readers of this user's peer.
+func (h *Hub) WatchExecutionChanges(userID, serverID string, changed chan<- struct{}) func() {
+	h.mu.Lock()
+	if h.executionViews == nil {
+		h.executionViews = make(map[chan<- struct{}]connKey)
+	}
+	h.executionViews[changed] = connKey{userID, serverID}
+	h.mu.Unlock()
+	return func() {
+		h.mu.Lock()
+		delete(h.executionViews, changed)
+		h.mu.Unlock()
+	}
+}
+
+// WatchReconcile registers a task reader's buffered invalidation channel. An
+// empty serverID covers aggregate views that can include multiple peers.
+func (h *Hub) WatchReconcile(userID, serverID string, changed chan<- struct{}) func() {
+	h.mu.Lock()
+	if h.reconcileViews == nil {
+		h.reconcileViews = make(map[chan<- struct{}]connKey)
+	}
+	h.reconcileViews[changed] = connKey{userID, serverID}
+	h.mu.Unlock()
+	return func() {
+		h.mu.Lock()
+		delete(h.reconcileViews, changed)
+		h.mu.Unlock()
+	}
+}
+
 func (c *Conn) dispatch(f Frame) {
+	if f.ID == "" && f.Event == "provider_models_updated" {
+		if c.hub.OnProviderCatalog != nil {
+			c.hub.OnProviderCatalog(c.userID, c.serverID)
+		}
+		return
+	}
+	// A new peer subscription can also follow a gap in event delivery.
+	loss := f.ID == "" && f.Event == "reconcile"
+	if loss || (f.ID == liveSubscriptionID && (f.Event == "subscribed" || f.Event == "execution_change")) {
+		c.hub.mu.Lock()
+		defer c.hub.mu.Unlock()
+		for changed, scope := range c.hub.executionViews {
+			if scope == (connKey{c.userID, c.serverID}) {
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+			}
+		}
+		if !loss {
+			return
+		}
+		// Loss is socket-wide. Wake local readers without relaying the signal
+		// to peers or discarding the versions used for incremental board reads.
+		for changed, scope := range c.hub.reconcileViews {
+			if scope.userID != c.userID || (scope.serverID != "" && scope.serverID != c.serverID) {
+				continue
+			}
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		}
+		return
+	}
+	if f.ID == "" && (f.Event == "repository_projects" || f.Event == "repository_project_changes") {
+		c.projectUpdates.Lock()
+		defer c.projectUpdates.Unlock()
+		c.mu.Lock()
+		c.projectRevision++
+		c.mu.Unlock()
+	}
 	if f.ID == "" && f.Event == "repository_project_changes" {
 		var changes ProjectChanges
 		if json.Unmarshal(f.Data, &changes) == nil && c.hub.OnProjectChanges != nil {
@@ -406,7 +551,6 @@ func (c *Conn) dispatch(f Frame) {
 
 	if f.ID == liveSubscriptionID {
 		switch f.Event {
-		case "subscribed":
 		case "retry", "error", "done":
 			go func() {
 				select {
@@ -469,15 +613,64 @@ func (c *Conn) publish(f Frame) {
 }
 
 func (c *Conn) write(v any) error {
+	return c.writeContext(c.ctx, v)
+}
+
+// writeContext lets a caller stop waiting without cancelling an in-flight
+// write on the shared socket. Only the connection lifetime and write deadline
+// may interrupt that write, since websocket cancellation closes the socket.
+func (c *Conn) writeContext(parent context.Context, v any) error {
+	if err := parent.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	ws := c.ws
+	if c.writeGate == nil {
+		c.writeGate = make(chan struct{}, 1)
+	}
+	gate := c.writeGate
 	c.mu.Unlock()
 	if ws == nil {
 		return ErrUnavailable
 	}
-	ctx, stop := context.WithTimeout(c.ctx, 30*time.Second)
-	defer stop()
-	return wsjson.Write(ctx, ws, v)
+	queue, stopQueue := context.WithTimeout(c.ctx, 30*time.Second)
+	defer stopQueue()
+	select {
+	case gate <- struct{}{}:
+	case <-parent.Done():
+		return parent.Err()
+	case <-queue.Done():
+		return queue.Err()
+	}
+	if err := parent.Err(); err != nil {
+		<-gate
+		return err
+	}
+	// Encode before returning control to the caller, which may reuse v.
+	data, err := json.Marshal(v)
+	if err != nil {
+		<-gate
+		return err
+	}
+	if err := parent.Err(); err != nil {
+		<-gate
+		return err
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer func() { <-gate }()
+		ctx, stop := context.WithTimeout(c.ctx, 30*time.Second)
+		defer stop()
+		done <- ws.Write(ctx, websocket.MessageText, data)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-parent.Done():
+		return parent.Err()
+	case <-c.ctx.Done():
+		return c.ctx.Err()
+	}
 }
 
 func (c *Conn) waitReady(ctx context.Context) error {
@@ -498,11 +691,34 @@ func (c *Conn) waitReady(ctx context.Context) error {
 
 // Call runs one read on the remote server.
 func (c *Conn) Call(ctx context.Context, read Read) (Result, error) {
-	return c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
+	var prev *boardSnapshot
+	var key [32]byte
+	if read.isBoard() {
+		key = read.boardKey()
+		finish, err := c.boards.begin(ctx, key)
+		if err != nil {
+			return Result{}, err
+		}
+		defer finish()
+		prev = c.boards.get(key)
+		base := ""
+		if prev != nil {
+			base = prev.version
+		}
+		read.BoardBase = &base
+	}
+	result, err := c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
+	if err != nil || result.Error != "" || result.BoardDelta == nil || !read.isBoard() {
+		return result, err
+	}
+	return c.boards.restore(key, prev, result)
 }
 
 // Act runs one named action on the remote server.
 func (c *Conn) Act(ctx context.Context, action Action) (Result, error) {
+	if !c.Connected() {
+		return Result{}, ErrUnavailable
+	}
 	return c.request(ctx, map[string]any{"op": "action", "action": action}, 15*time.Minute)
 }
 
@@ -521,7 +737,7 @@ func (c *Conn) request(ctx context.Context, cmd map[string]any, timeout time.Dur
 		c.mu.Unlock()
 	}()
 	cmd["id"] = id
-	if err := c.write(cmd); err != nil {
+	if err := c.writeContext(ctx, cmd); err != nil {
 		return Result{}, ErrUnavailable
 	}
 	wait, stop := context.WithTimeout(ctx, timeout)
@@ -539,12 +755,6 @@ func (c *Conn) request(ctx context.Context, cmd map[string]any, timeout time.Dur
 	case <-wait.Done():
 		return Result{}, ErrUnavailable
 	}
-}
-
-// Stream relays one execution subscription. The returned channel closes when the
-// stream ends; overflowed reports whether it ended because the reader fell behind.
-func (c *Conn) Stream(ctx context.Context, projectID, taskID, execID string, offset int) (<-chan Frame, func() bool, func(), error) {
-	return c.Subscribe(ctx, map[string]any{"op": "execution", "project_id": projectID, "task_id": taskID, "exec_id": execID, "offset": offset})
 }
 
 // Subscribe relays one live subscription command, such as "op":"computer".
@@ -565,10 +775,11 @@ func (c *Conn) Subscribe(ctx context.Context, cmd map[string]any) (<-chan Frame,
 			close(s.ch)
 		}
 		c.mu.Unlock()
-		_ = c.write(map[string]string{"op": "unsubscribe", "id": id})
+		// Cleanup must not delay a cancelled subscriber behind its own send.
+		go func() { _ = c.write(map[string]string{"op": "unsubscribe", "id": id}) }()
 	}
 	cmd["id"] = id
-	if err := c.write(cmd); err != nil {
+	if err := c.writeContext(ctx, cmd); err != nil {
 		stop()
 		return nil, nil, nil, ErrUnavailable
 	}
@@ -588,13 +799,31 @@ func (c *Conn) Dial(ctx context.Context, path string, query url.Values, subproto
 	u.RawQuery = query.Encode()
 	dialCtx, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
-	ws, resp, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{HTTPHeader: c.header(), HTTPClient: c.httpClient(), Subprotocols: subprotocols})
+	header, err := c.header(dialCtx)
+	if err != nil {
+		return nil, err
+	}
+	ws, resp, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{HTTPHeader: header, HTTPClient: c.httpClient(), Subprotocols: subprotocols})
 	if err != nil && resp != nil && (resp.StatusCode == http.StatusUnauthorized || c.signInRedirect(resp)) {
 		if c.onExpired != nil {
 			c.onExpired()
 		}
 		c.cancel()
 		return nil, ErrSessionExpired
+	}
+	if err == nil {
+		lifetime, stop := context.WithCancel(ctx)
+		go func() {
+			defer stop()
+			select {
+			case <-ctx.Done():
+			case <-c.ctx.Done():
+			}
+			_ = ws.CloseNow()
+		}()
+		if c.authorize != nil {
+			go c.renewSocketAuth(lifetime, ws, header.Get("Authorization"))
+		}
 	}
 	return ws, err
 }
@@ -621,4 +850,37 @@ func (c *Conn) MachineType() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return machinetype.Normalize(c.machineType)
+}
+
+// Renewal is a control message on the existing socket, including binary computer
+// streams. The receiving workspace consumes it rather than forwarding it to RFB.
+func (c *Conn) renewSocketAuth(ctx context.Context, ws *websocket.Conn, previous string) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			callCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+			header, err := c.header(callCtx)
+			if err == nil && header.Get("Authorization") != previous {
+				current := header.Get("Authorization")
+				token, ok := strings.CutPrefix(current, "Bearer ")
+				if !ok {
+					stop()
+					_ = ws.CloseNow()
+					return
+				}
+				err = wsjson.Write(callCtx, ws, map[string]string{"op": "reauth", "access_token": token})
+				if err != nil {
+					stop()
+					_ = ws.CloseNow()
+					return
+				}
+				previous = current
+			}
+			stop()
+		}
+	}
 }

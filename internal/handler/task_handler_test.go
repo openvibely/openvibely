@@ -608,6 +608,8 @@ func TestHandler_SwarmParentStopRejectsDelayedReviewerFollowup(t *testing.T) {
 	parent := &models.Task{ProjectID: project.ID, Title: "Parent", Prompt: "parent", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1}`}
 	require.NoError(t, h.taskRepo.Create(ctx, parent))
 	parentID := parent.ID
+	worker := &models.Task{ProjectID: parent.ProjectID, Title: "Worker", Prompt: "work", Category: models.CategoryCompleted, Status: models.StatusCompleted, ParentTaskID: &parentID, SwarmRole: models.SwarmRoleWorker, SwarmConfig: `{"required":true,"rerun_generation":1,"completed_generation":1}`}
+	require.NoError(t, h.taskRepo.Create(ctx, worker))
 	reviewer := &models.Task{ProjectID: project.ID, Title: "Reviewer", Prompt: "review", Category: models.CategoryCompleted, Status: models.StatusCompleted, ParentTaskID: &parentID, SwarmRole: models.SwarmRoleReviewer, SwarmConfig: `{"rerun_generation":1}`}
 	require.NoError(t, h.taskRepo.Create(ctx, reviewer))
 	button := htmxGet(e, "/tasks/"+parent.ID+"/thread/composer-action")
@@ -885,8 +887,8 @@ func TestHandler_RunTask_NoModelsConfiguredHTMX(t *testing.T) {
 	if !strings.Contains(hxTrigger, noModelsConfiguredLinkURL) {
 		t.Fatalf("expected HX-Trigger to contain models link URL %q, got %q", noModelsConfiguredLinkURL, hxTrigger)
 	}
-	if !strings.Contains(hxTrigger, `"click_url":"/models"`) {
-		t.Fatalf("expected toast body to open Models, got %q", hxTrigger)
+	if !strings.Contains(hxTrigger, `"click_url":"/providers"`) {
+		t.Fatalf("expected toast body to open Providers, got %q", hxTrigger)
 	}
 	if !strings.Contains(hxTrigger, noModelsConfiguredLinkText) {
 		t.Fatalf("expected HX-Trigger to contain models link text %q, got %q", noModelsConfiguredLinkText, hxTrigger)
@@ -1254,7 +1256,7 @@ func TestHandler_TaskThread_LightModeToolCallContrastStyles(t *testing.T) {
 	if !strings.Contains(body, `id="task-thread-view"`) {
 		t.Fatal("expected embedded thread when chat tab is active")
 	}
-	if !strings.Contains(body, `function _loadThreadContent(taskId, forceReload, expectedExecId)`) {
+	if !strings.Contains(body, `function _loadThreadContent(taskId, forceReload)`) {
 		t.Fatal("expected thread lazy-load helper in task detail response")
 	}
 	if !strings.Contains(body, `--ov-link-color: #7480ff;`) {
@@ -1394,11 +1396,34 @@ func TestHandler_SwarmChildDetailLoadsOnlySameProjectParentSummary(t *testing.T)
 
 	response := htmxGet(e, "/tasks/"+child.ID+"?project_id="+project.ID)
 	assertCode(t, response, http.StatusOK)
-	assertContains(t, response, ">Release Planning</a>")
-	assertContains(t, response, "Planning")
+	assertContains(t, response, ">Release Planning</span>")
+	assertContains(t, response, "Swarm parent · Queued")
 
 	crossResponse := htmxGet(e, "/tasks/"+crossChild.ID+"?project_id="+project.ID)
 	assertCode(t, crossResponse, http.StatusOK)
 	require.NotContains(t, crossResponse.Body.String(), "Foreign Secret Title")
-	assertContains(t, crossResponse, ">"+foreignParent.ID+"</a>")
+	assertContains(t, crossResponse, ">"+foreignParent.ID+"</span>")
+}
+
+func TestHandler_SwarmWorkflowInitialWorkerCapacity(t *testing.T) {
+	h, e, _, _ := setupTestHandlerWithStores(t)
+	parent := createTask(t, h, "default", "Release", func(task *models.Task) {
+		task.SwarmRole, task.Status = models.SwarmRoleParent, models.StatusBlocked
+	})
+	for _, status := range []models.ExecutionStatus{models.ExecQueued, models.ExecRunning} {
+		worker := createTask(t, h, parent.ProjectID, string(status), func(task *models.Task) {
+			task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRoleWorker
+			task.Category, task.Status = models.CategoryActive, models.StatusRunning
+		})
+		require.NoError(t, h.execRepo.Create(t.Context(), &models.Execution{TaskID: worker.ID, Status: status}))
+		if status == models.ExecQueued {
+			child := htmxGet(e, "/tasks/"+worker.ID+"?project_id=default&tab=chaining")
+			assertContains(t, child, "Swarm parent · Queued")
+		}
+	}
+	response := htmxGet(e, "/tasks/"+parent.ID+"?project_id=default&tab=chaining")
+	assertCode(t, response, http.StatusOK)
+	assertContains(t, response, "2 workers · 0/2 done · 1 running · 1 waiting")
+	assertContains(t, response, "Worker · Queued")
+	assertContains(t, response, "Worker · In progress")
 }

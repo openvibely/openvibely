@@ -11,6 +11,7 @@ import (
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
@@ -38,7 +39,11 @@ func (h *Handler) authorizeProjectRuntimeHandlers(projectID string, handlers map
 }
 
 func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, name string, permission authz.Permission, input json.RawMessage) error {
-	if def := chatcontrol.Get(name); def != nil {
+	if name == "view_system_update" {
+		if err := h.requireServerAdmin(ctx); err != nil {
+			return err
+		}
+	} else if def := chatcontrol.Get(name); def != nil {
 		switch def.Domain {
 		case chatcontrol.DomainSettings, chatcontrol.DomainModels, chatcontrol.DomainAgents:
 			principal, ok := models.PrincipalFromContext(ctx)
@@ -66,6 +71,8 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 		TaskID                  string  `json:"task_id"`
 		ScheduleID              string  `json:"schedule_id"`
 		ProjectID               string  `json:"project_id"`
+		GitAutoAction           string  `json:"git_auto_action,omitempty"`
+		GitAutoTrigger          string  `json:"git_auto_trigger,omitempty"`
 		AutoMerge               *bool   `json:"auto_merge"`
 		AutoMergeOnGoalAchieved *bool   `json:"auto_merge_on_goal_achieved"`
 		MergeTargetBranch       *string `json:"merge_target_branch"`
@@ -76,7 +83,7 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 	if args.ProjectID != "" && args.ProjectID != projectID {
 		return authz.ErrDenied
 	}
-	if name == "merge_task" || args.AutoMerge != nil || args.AutoMergeOnGoalAchieved != nil || args.MergeTargetBranch != nil {
+	if name == "merge_task" || args.GitAutoAction != "" || args.GitAutoTrigger != "" || args.AutoMerge != nil || args.AutoMergeOnGoalAchieved != nil || args.MergeTargetBranch != nil {
 		if err := h.projectAccessSvc.Require(ctx, projectID, authz.Manage); err != nil {
 			return err
 		}
@@ -124,6 +131,13 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 	// "current" and title resolution are performed by the existing scoped
 	// handlers. Explicit IDs must never cross the runtime's project boundary.
 	if taskID != "" && taskID != "current" {
+		_, remoteProject := remoteid.ServerOf(projectID)
+		if _, remote := remoteid.ServerOf(taskID); remote && !remoteProject && peerTaskTool(name) {
+			if _, err := h.runtimePeerTask(ctx, projectID, taskID); err != nil {
+				return authz.ErrDenied
+			}
+			return nil
+		}
 		return h.requireRuntimeTaskProject(ctx, taskID, projectID)
 	}
 	return nil
@@ -143,16 +157,22 @@ func (h *Handler) requireRuntimeTaskProject(ctx context.Context, taskID, project
 // The executor may return cached discovery results without invoking a handler.
 // Authorize before that cache as well as at direct handler entry points.
 func (h *Handler) authorizeProjectRuntimeExecutor(projectID string, next llmcontracts.RuntimeToolExecutor) llmcontracts.RuntimeToolExecutor {
-	if h.projectAccessSvc == nil {
+	if h.projectAccessSvc == nil && h.remoteHub() == nil {
 		return next
 	}
 	return func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
 		ctx = h.projectRuntimePrincipalContext(ctx)
 		name = strings.ToLower(strings.TrimSpace(name))
-		if permission, protected := projectRuntimePermission(name); protected {
+		if permission, protected := projectRuntimePermission(name); protected && h.projectAccessSvc != nil {
+			if peerTaskTool(name) {
+				ctx = context.WithValue(ctx, peerTaskLookupKey{}, &peerTaskLookup{user: principalUserID(ctx), project: projectID})
+			}
 			if err := h.requireProjectRuntimeAction(ctx, projectID, name, permission, input); err != nil {
 				return "", true, true, err
 			}
+		}
+		if name == "list_tasks" {
+			ctx = h.withTaskDiscoveryScope(ctx, projectID)
 		}
 		return next(ctx, name, input)
 	}
@@ -181,7 +201,7 @@ func (h *Handler) authorizeSelectedProjectRuntimeExecutor(params streamingRespon
 // In authenticated modes, background work must supply its persisted run-as user.
 func (h *Handler) projectRuntimePrincipalContext(ctx context.Context) context.Context {
 	if _, ok := models.PrincipalFromContext(ctx); !ok && h.authMode == auth.AuthModeDisabled {
-		return models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+		return models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	}
 	return ctx
 }

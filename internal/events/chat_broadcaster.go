@@ -6,6 +6,7 @@ import "encoding/json"
 type ChatEventType string
 
 const (
+	ChatHistoryCleared ChatEventType = "chat_history_cleared"
 	// ChatNewMessage is sent when a new chat message arrives (from Telegram, web, or API)
 	ChatNewMessage ChatEventType = "chat_new_message"
 	// ChatResponseDone is sent when the AI response is complete
@@ -14,6 +15,8 @@ const (
 	ChatTurnSteered ChatEventType = "chat_turn_steered"
 	// ChatThreadInputApplied is sent when a queued/steering row is consumed by a running turn.
 	ChatThreadInputApplied ChatEventType = "chat_thread_input_applied"
+	// ChatThreadInputEdited updates a pending queued or steering message.
+	ChatThreadInputEdited ChatEventType = "chat_thread_input_edited"
 	// ChatThreadInputCancelled is sent when a pending queued/steering row is cancelled.
 	ChatThreadInputCancelled ChatEventType = "chat_thread_input_cancelled"
 	// ChatUserInputRequested is sent when a runtime tool call is waiting for a Chat-page answer.
@@ -24,6 +27,7 @@ const (
 
 // ChatEvent represents a chat event for real-time updates
 type ChatEvent struct {
+	ActorUserID     string                 `json:"actor_user_id,omitempty" remote:"raw"` // verified actor on the originating server
 	AudienceUserID  string                 `json:"-"`
 	RemoteUserID    string                 `json:"-"` // local owner of the remote socket that delivered the event
 	Type            ChatEventType          `json:"type"`
@@ -31,6 +35,7 @@ type ChatEvent struct {
 	ExecID          string                 `json:"exec_id"`
 	TaskID          string                 `json:"task_id,omitempty"`
 	Message         string                 `json:"message,omitempty"`
+	AuthorName      string                 `json:"author_name,omitempty"`
 	Source          string                 `json:"source,omitempty"` // "telegram", "web", "api"
 	AgentName       string                 `json:"agent_name,omitempty"`
 	CompletedOutput string                 `json:"completed_output,omitempty"` // Final assistant output for ChatResponseDone; enables plan-completion prompt without DOM scan
@@ -140,3 +145,13 @@ func (b *ChatBroadcaster) SubscriberCount() int {
 
 // Missed signals that this subscriber lost one or more events.
 func (b *ChatBroadcaster) Missed(sub ChatSubscriber) <-chan struct{} { return b.core.Missed(sub) }
+
+func (b *ChatBroadcaster) SubscribeExecutionChanges() (ChatSubscriber, error) {
+	return b.core.subscribeFiltered("", func(ev ChatEvent) bool {
+		return ev.ChangesExecutions()
+	})
+}
+
+func (ev ChatEvent) ChangesExecutions() bool {
+	return ev.Type == ChatNewMessage || ev.Type == ChatResponseDone || ev.Type == ChatHistoryCleared || ev.Type == ChatThreadInputApplied
+}

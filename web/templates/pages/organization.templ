@@ -15,6 +15,22 @@ templ OrganizationContent(content templ.Component) {
     @layout.PageTitle("Organization")
     @content
     <style>
+ #organization-container{font-size:13px}
+ #organization-container .muted{font-size:12px;opacity:.65;line-height:1.5;margin-top:5px}
+ #organization-container h2{font-size:13px;font-weight:600;margin-top:24px}
+ #organization-container .setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid oklch(var(--bc)/.07);min-height:58px;padding:10px 0;overflow-wrap:anywhere}
+ #organization-container .btn,#organization-container select{font-size:12px;height:32px;min-height:32px;border-radius:7px}
+ #organization-container select{min-width:0;max-width:100%;width:112px}
+ #organization-container .input {font-size:13px;height:34px;min-height:34px;border-radius:7px;width:min(255px,100%)}
+ #organization-container .settings-footer {display:flex;justify-content:flex-end;align-items:center;gap:14px;margin-top:24px;flex-wrap:wrap}
+ #organization-container .setting-row {flex-wrap:wrap}
+ #organization-container .setting-row > div {min-width:0}
+ #organization-container .org-actions {display:flex;max-width:100%;flex-shrink:0;align-items:center;gap:8px;flex-wrap:wrap}
+ #organization-container .org-actions .muted {margin:0}
+ #organization-container .btn-square {width:24px;height:24px;min-height:24px;padding:0;border-radius:8px}
+ #organization-container .org-actions :disabled {opacity:.45}
+ #organization-container .settings-footer .muted {margin:0}
+
         #organization-invite-link .code-copy-btn { opacity: 1; pointer-events: auto; }
         #organization-invite-link pre { padding-right: 3rem; }
     </style>
@@ -55,15 +71,153 @@ templ OrganizationContent(content templ.Component) {
                 });
             }
 
-            function initInviteCopy() {
+            const root = document.getElementById('organization-container');
+            const settings = root?.querySelector('#organization-settings');
+            if (settings?.elements.original_name) {
+                function edits() {
+                    const roles = Object.create(null);
+                    for (const field of root.querySelectorAll('select[data-member]:enabled')) {
+                        if (field.value !== field.dataset.original) {
+                            roles[field.dataset.member] = {Before:field.dataset.original, After:field.value};
+                        }
+                    }
+                    return roles;
+                }
+                const save = root.querySelector('[form="organization-settings"]');
+                let saving = false;
+                function feedback() {
+                    const name = settings.elements.name.value.trim();
+                    const changed = name !== settings.elements.original_name.value || Object.keys(edits()).length;
+                    save.disabled = saving || !name || !changed;
+                    root.querySelector('#org-feedback').textContent = changed ? 'Unsaved changes' : '';
+                }
+                feedback();
+                root.addEventListener('input', feedback);
+                root.addEventListener('htmx:configRequest', event => {
+                    event.detail.parameters.inline = '1';
+                    if (event.target === settings) event.detail.parameters.roles = JSON.stringify(edits());
+                });
+                // Reconcile after subscription (including reconnect) and each join.
+                // Keep edited controls, unrelated requests and unused copy links intact.
+                let refresh;
+                async function syncJoins() {
+                    refresh?.abort();
+                    const request = refresh = new AbortController();
+                    try {
+                        const response = await fetch('/organization', {
+                            headers: {'HX-Request':'true'}, cache:'no-store', signal:request.signal
+                        });
+                        if (!response.ok) return;
+                        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+                        if (!root.isConnected || request.signal.aborted || page.querySelector('[name="org_id"]')?.value !== settings.elements.org_id.value) return;
+                        for (const row of page.querySelectorAll('[data-used="true"]')) {
+                            const current = root.querySelector('[data-invitation="'+CSS.escape(row.dataset.invitation)+'"]');
+                            if (!current || current.dataset.used === 'true') continue;
+                            if (current.previousElementSibling?.id === 'organization-invite-link') current.previousElementSibling.remove();
+                            current.replaceWith(row);
+                        }
+                        const members = root.querySelector('#org-members');
+                        for (const row of page.querySelectorAll('#org-members [data-user]')) {
+                            if (members.querySelector('[data-user="'+CSS.escape(row.dataset.user)+'"]')) continue;
+                            members.append(row);
+                            htmx.process(row);
+                        }
+                        updateOwners();
+                    } catch (err) {
+                        if (!request.signal.aborted) console.error('Organization refresh failed',err);
+                    } finally {
+                        if (refresh === request) refresh = null;
+                    }
+                }
+                if (root.querySelector('#org-invitations')) {
+                    const live = window.openVibelyLive?.organization?.({onopen:syncJoins, listeners:{invitation_accepted:syncJoins}});
+                    root.addEventListener('htmx:beforeCleanupElement', event => {
+                        if (event.target !== root) return;
+                        live?.close();
+                        refresh?.abort();
+                    });
+                }
+                function revoke(row) {
+                    if (row.previousElementSibling?.id === 'organization-invite-link') row.previousElementSibling.remove();
+                    row.querySelector('.muted').textContent = 'Revoked';
+                    row.querySelector('form').remove();
+                }
+                // Removing or demoting an issuer also invalidates their outstanding links.
+                function updateInvites(id, role) {
+                    for (const form of root.querySelectorAll('[data-revoke]')) {
+                        const row = form.closest('[data-issuer]');
+                        if (row.dataset.issuer === id && (!role || role === 'member' || (role === 'admin' && row.dataset.role === 'admin'))) revoke(row);
+                    }
+                }
+                function updateOwners() {
+                    if (root.dataset.owner !== 'true') return;
+                    const owners = root.querySelectorAll('[data-member][data-original="owner"][data-active="true"]');
+                    const hint = root.querySelector('[data-owner-hint]');
+                    if (hint) hint.hidden = owners.length !== 1;
+                    for (const field of owners) {
+                        field.disabled = saving || owners.length === 1;
+                        const remove = field.form.querySelector('button');
+                        if (!remove.hasAttribute('data-disabled-by-htmx')) remove.disabled = owners.length === 1;
+                    }
+                }
+                settings.addEventListener('htmx:beforeSend', event => {
+                    const xhr = event.detail.xhr;
+                    const controls = root.querySelectorAll('#org-name, select[data-member]:enabled');
+                    saving = true;
+                    save.disabled = true;
+                    controls.forEach(control => control.disabled = true);
+                    xhr.addEventListener('loadend', () => {
+                        // A change to our own role reloads the page with fresh permissions.
+                        if (xhr.getResponseHeader('HX-Location')) return;
+                        saving = false;
+                        controls.forEach(control => control.disabled = false);
+                        if (xhr.status === 204) {
+                            const name = settings.elements.name;
+                            name.value = settings.elements.original_name.value = name.value.trim();
+                            // A member added during this request wasn't in the submitted draft.
+                            for (const field of controls) {
+                                if (!field.isConnected || !field.dataset.member || field.value === field.dataset.original) continue;
+                                field.dataset.original = field.value;
+                                updateInvites(field.dataset.member, field.value);
+                            }
+                        }
+                        updateOwners();
+                        feedback();
+                    });
+                });
+                root.addEventListener('htmx:afterRequest', event => {
+                    const form = event.target;
+                    if (event.detail.xhr.status !== 204) return;
+                    if (form.matches('[data-revoke]')) {
+                        if (event.detail.xhr.getResponseHeader('X-Invitation-Status') === 'accepted') syncJoins();
+                        else revoke(form.closest('[data-issuer]'));
+                    }
+                    if (form.matches('[data-remove]')) {
+                        updateInvites(form.querySelector('select').dataset.member);
+                        form.closest('.setting-row').remove();
+                        if (refresh) syncJoins();
+                        updateOwners();
+                        feedback();
+                    }
+                });
+                root.addEventListener('htmx:afterSwap', event => {
+                    if (event.detail.target.id !== 'org-invitations') return;
+                    root.querySelector('[data-no-invites]')?.remove();
+                    const links = root.querySelectorAll('#organization-invite-link');
+                    for (const old of Array.from(links).slice(1)) old.remove();
+                    initInviteCopy().catch(console.error);
+                });
+            }
+
+            async function initInviteCopy() {
                 var link = document.getElementById('organization-invite-link');
-                if (!link || !window.addCodeCopyButtons) return;
+                if (!link) return;
+                if (!window.addCodeCopyButtons) await window.ensureCodeCopyButtons();
                 window.addCodeCopyButtons(link);
                 var button = link.querySelector('.code-copy-btn');
                 if (button) button.setAttribute('aria-label', 'Copy invite link');
             }
-            if (window.addCodeCopyButtons) initInviteCopy();
-            else if (document.getElementById('organization-invite-link')) window.ensureCodeCopyButtons().then(initInviteCopy).catch(function(error) { console.error(error); });
+            initInviteCopy().catch(console.error);
         })();
     </script>
 }

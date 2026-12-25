@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/openvibely/openvibely/internal/auth"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/lifecycle"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
@@ -23,6 +23,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/openvibely/openvibely/internal/testutil/automationfixture"
 	"github.com/openvibely/openvibely/internal/testutil/storefixture"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
@@ -556,7 +557,7 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 		AdapterKey:     service.AutomationAdapterCustom,
 		Nodes: []models.AutomationDraftNode{{
 			Key: "schedule", Name: "Daily schedule", Type: models.AutomationNodeTrigger, Role: "fixed_schedule",
-			Config:   map[string]any{"prompt": "Review one focused area.", "category": "scheduled", "priority": 2, "run_at": "09:00", "repeat_type": "daily", "repeat_interval": 1, "enabled": true},
+			Config:   map[string]any{"prompt": "Review one focused area.", "category": "scheduled", "priority": 2, "run_at": "09:00", "repeat_type": "seconds", "repeat_interval": 30, "enabled": true},
 			Position: &models.AutomationDraftPoint{X: 24, Y: 48},
 		}},
 	}
@@ -576,6 +577,10 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 	sourceTaskID := persistedAutomationResourceID(t, sourceGraph, "schedule", "task")
 	sourceScheduleID := persistedAutomationResourceID(t, sourceGraph, "schedule", "schedule")
 	require.NoError(t, tc.stores.Fixtures.SeedAutomationInvocation(context.Background(), models.AutomationInvocation{ID: "duplicate-source-history", ProjectID: project.ID, AutomationID: sourceAutomationID, VersionID: sourceGraph.Version.ID, TriggerNodeID: sourceNode.ID, TriggerResourceType: "schedule", TriggerResourceID: sourceScheduleID, OccurrenceKey: "duplicate-source-history", Status: "completed"}))
+	start, err := time.Parse(time.RFC3339Nano, sourceGraph.ScheduleBaseline["schedule"].NextRunExact)
+	require.NoError(t, err)
+	next := start.UTC().Add(30 * time.Second)
+	require.NoError(t, tc.stores.Fixtures.SetScheduleNextRun(context.Background(), sourceScheduleID, &next))
 	sourceBefore, err := drafts.LoadCurrentCandidate(context.Background(), project.ID, sourceAutomationID)
 	require.NoError(t, err)
 
@@ -625,10 +630,11 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 	require.Empty(t, invalidSave.Header().Get("HX-Redirect"))
 	require.Equal(t, beforeCounts, automationHandlerState(t, tc), "duplicate preview and rejected save must preserve state")
 
+	baseline := automationHiddenValueFromResponse(t, opened, "schedule_baseline")
 	rawDuplicate, err := json.Marshal(duplicateCandidate)
 	require.NoError(t, err)
 	savedDuplicate := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{
-		"project_id": {project.ID}, "builder_source": {"blank"}, "candidate_json": {string(rawDuplicate)}, "save_changes": {"true"},
+		"project_id": {project.ID}, "builder_source": {"blank"}, "candidate_json": {string(rawDuplicate)}, "schedule_baseline": {baseline}, "save_changes": {"true"},
 	}).Execute()
 	require.Equal(t, http.StatusNoContent, savedDuplicate.Code, savedDuplicate.Body.String())
 
@@ -641,6 +647,24 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 	duplicateScheduleID := persistedAutomationResourceID(t, duplicateGraph, "schedule", "schedule")
 	require.NotEqual(t, sourceTaskID, duplicateTaskID)
 	require.NotEqual(t, sourceScheduleID, duplicateScheduleID)
+
+	copySchedule, err := tc.scheduleRepo.GetByID(context.Background(), duplicateScheduleID)
+	require.NoError(t, err)
+	require.Equal(t, next, *copySchedule.NextRun)
+
+	duplicateCandidate.Name = "Rescheduled copy"
+	moved := next.Add(time.Hour).Truncate(time.Minute)
+	duplicateCandidate.Nodes[0].Config["run_at"] = moved.Local().Format("2006-01-02T15:04")
+	rescheduled := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{
+		"project_id": {project.ID}, "builder_source": {"blank"}, "candidate_json": {automationDraftCandidateJSONForTest(t, duplicateCandidate)}, "schedule_baseline": {baseline}, "save_changes": {"true"},
+	}).Execute()
+	require.Equal(t, http.StatusNoContent, rescheduled.Code, rescheduled.Body.String())
+	movedID := savedAutomationByNameHandler(t, tc, project.ID, duplicateCandidate.Name).ID
+	movedGraph, err := automationRepo.GetDefinition(context.Background(), project.ID, movedID)
+	require.NoError(t, err)
+	movedSchedule, err := tc.scheduleRepo.GetByID(context.Background(), persistedAutomationResourceID(t, movedGraph, "schedule", "schedule"))
+	require.NoError(t, err)
+	require.Equal(t, moved, *movedSchedule.NextRun)
 
 	sourceAfter, err := drafts.LoadCurrentCandidate(context.Background(), project.ID, sourceAutomationID)
 	require.NoError(t, err)
@@ -1444,6 +1468,7 @@ func TestAutomationBuilderRejectsEmptyYAMLWithoutSideEffects(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		require.Empty(t, response.Header().Get("HX-Redirect"))
 		require.Contains(t, response.Body.String(), "YAML did not parse")
+		require.Contains(t, response.Body.String(), `name="initial_view" value="yaml"`)
 		require.Regexp(t, `(?s)<textarea[^>]*name="automation_yaml"[^>]*>\s*</textarea>`, response.Body.String())
 		require.Zero(t, automationHandlerState(t, tc).Automations)
 		require.Zero(t, automationHandlerState(t, tc).Tasks)
@@ -1472,6 +1497,7 @@ func TestAutomationBuilderRejectsEmptyYAMLWithoutSideEffects(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		require.Empty(t, response.Header().Get("HX-Redirect"))
 		require.Contains(t, response.Body.String(), "YAML did not parse")
+		require.Contains(t, response.Body.String(), `name="initial_view" value="yaml"`)
 		require.Regexp(t, `(?s)<textarea[^>]*name="automation_yaml"[^>]*>\s*</textarea>`, response.Body.String())
 		require.Equal(t, &versionID, storedAutomationHandler(t, tc, project.ID, automationID).PublishedVersionID)
 		after, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
@@ -1494,6 +1520,7 @@ func TestAutomationBuilderRejectsMalformedYAMLWithoutSideEffects(t *testing.T) {
 	}).Execute()
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), "YAML did not parse")
+	require.Contains(t, response.Body.String(), `name="initial_view" value="yaml"`)
 	require.Contains(t, response.Body.String(), `name="automation_yaml"`)
 	require.Contains(t, response.Body.String(), "name: duplicate")
 	require.Zero(t, automationHandlerState(t, tc).Automations)
@@ -1891,6 +1918,10 @@ func TestAutomationGitHubTemplateSaveUsesVisibleGitHubSetupAndBrowserActionField
 	capabilities := service.NewAutomationCapabilitySnapshotBuilder(tc.projectRepo, tc.stores.Agents, tc.taskRepo, tc.settingsRepo)
 	capabilities.SetGitHubAuthRepository(githubAuthRepo)
 	capabilities.SetGitHubConnectionProvider(github)
+	capabilities.SetLLMConfigRepository(tc.llmConfigRepo)
+	implementationModel := createAgent(t, tc.llmConfigRepo, func(a *models.LLMConfig) {
+		a.Name, a.IsDefault = "Z Implementation", false
+	})
 	drafts.SetCapabilitySnapshotBuilder(capabilities)
 	compiler := service.NewAutomationCompiler(automationRepo, tc.handler.taskSvc, tc.taskRepo, tc.scheduleRepo, validator)
 	tc.handler.SetAutomationBuilderServices(drafts, capabilities, validator, compiler, nil, service.NewAutomationLifecycleService(automationRepo, tc.scheduleRepo))
@@ -1899,6 +1930,8 @@ func TestAutomationGitHubTemplateSaveUsesVisibleGitHubSetupAndBrowserActionField
 	require.NoError(t, err)
 	for i := range candidate.Nodes {
 		switch candidate.Nodes[i].Role {
+		case "implementation":
+			candidate.Nodes[i].Config["model_config_id"] = implementationModel.ID
 		case "create_github_issue":
 			candidate.Nodes[i].Config["instructions"] = "Open one focused, reviewable GitHub issue."
 			candidate.Nodes[i].Config["labels"] = []string{"suggestion"}
@@ -1926,6 +1959,45 @@ func TestAutomationGitHubTemplateSaveUsesVisibleGitHubSetupAndBrowserActionField
 	automationID, templateRevision := stored.ID, stored.TemplateRevision
 	require.NotNil(t, templateRevision)
 	require.Equal(t, service.CurrentAutomationTemplateRevision(service.AutomationAdapterGitHubSDLC), *templateRevision)
+	// Discovery can push a saved model beyond the first 50 picker entries.
+	for i := range 50 {
+		createAgent(t, tc.llmConfigRepo, func(a *models.LLMConfig) {
+			a.Name, a.IsDefault = fmt.Sprintf("Earlier %02d", i), false
+		})
+	}
+	builderURL := "/automations/" + automationID + "/builder?project_id=" + project.ID
+	opened := tc.HTMX().Post(builderURL).WithForm(url.Values{"project_id": {project.ID}}).Execute()
+	require.True(t, strings.Contains(opened.Body.String(), `value="`+implementationModel.ID+`" selected`), "saved Implementation model should still be selected")
+	for _, node := range candidate.Nodes {
+		if node.Key == "redundancy_finder" {
+			node.Config["repeat_interval"] = 3
+		}
+	}
+	resaved := tc.HTMX().Post(builderURL).WithForm(url.Values{
+		"project_id": {project.ID}, "builder_source": {"edit"},
+		"candidate_json": {automationDraftCandidateJSONForTest(t, candidate)}, "save_changes": {"true"},
+	}).Execute()
+	require.Equal(t, http.StatusNoContent, resaved.Code)
+	updated, err := automationRepo.GetDefinition(ctx, project.ID, automationID)
+	require.NoError(t, err)
+	configs := map[string]string{}
+	for _, node := range updated.Nodes {
+		configs[node.NodeKey] = node.ConfigJSON
+	}
+	require.Contains(t, configs["implementation"], implementationModel.ID)
+	require.Contains(t, configs["redundancy_finder"], `"repeat_interval":3`)
+	missing := automationCandidateWithoutNodeHandler(candidate, "vision_suggestions")
+	for i := range missing.Nodes {
+		if missing.Nodes[i].Key == "implementation" {
+			missing.Nodes[i].Config = map[string]any{"model_config_id": "missing-model"}
+		}
+	}
+	blocked := tc.HTMX().Post(builderURL).WithForm(url.Values{
+		"project_id": {project.ID}, "builder_source": {"edit"},
+		"candidate_json": {automationDraftCandidateJSONForTest(t, missing)}, "save_changes": {"true"},
+	}).Execute()
+	require.Contains(t, html.UnescapeString(blocked.Body.String()), `The model selected for "Implementation" is unavailable.`)
+
 	withoutVision := automationCandidateWithoutNodeHandler(candidate, "vision_suggestions")
 	edited := tc.HTMX().Post("/automations/" + automationID + "/builder?project_id=" + project.ID).WithForm(url.Values{
 		"project_id": {project.ID}, "builder_source": {"edit"},
@@ -2093,7 +2165,8 @@ func TestAutomationBuilderWebSaveIsBrowserLocalUntilAtomicSaveAndProjectScoped(t
 	body := portfolio.Body.String()
 	for _, marker := range []string{
 		`<button type="button" tabindex="0" class="sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square" aria-label="New Automation" data-tooltip-disabled onclick="handleDropdownToggle(event)">`,
-		`Create one from Template, Describe, or Custom.`,
+		`Choose Template, Describe, Custom, or Import from the New Automation menu.`,
+		`data-automation-new-import`,
 		`data-automation-new-menu`,
 		`data-automation-new-template`,
 		`data-automation-new-describe`,
@@ -4093,18 +4166,51 @@ func TestAutomationSendToTaskPersistsCausalBindingsWithQueuedInput(t *testing.T)
 	active := models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: task.Prompt}
 	require.NoError(t, tc.execRepo.Create(ctx, &active))
 	causalCtx := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: project.ID, Bindings: []models.AutomationBinding{binding}})
-	output, err := tc.handler.executeSendToTaskTool(causalCtx, streamingResponseParams{ProjectID: project.ID, TaskID: task.ID, IsTaskFollowup: true},
-		json.RawMessage(fmt.Sprintf(`{"task_id":%q,"message":"continue causal work"}`, task.ID)))
+	params := streamingResponseParams{ProjectID: project.ID, TaskID: task.ID, IsTaskFollowup: true}
+	invalid := binding
+	invalid.AutomationID = "wrong-automation"
+	deniedCtx := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: project.ID, Bindings: []models.AutomationBinding{invalid}})
+	_, err = tc.handler.executeSendToTaskTool(deniedCtx, params, json.RawMessage(`{"task_id":"current","message":"unauthorized","mode":"steer"}`))
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	pending, err := tc.handler.threadInputRepo.ListPendingForTask(ctx, task.ID)
 	require.NoError(t, err)
-	var result struct {
-		QueuedMessageID string `json:"queued_message_id"`
+	require.Empty(t, pending)
+
+	send := func(mode service.TaskDeliveryMode, expectedStatus string) string {
+		t.Helper()
+		payload, err := json.Marshal(service.SendToTaskRequest{TaskID: task.ID, Message: "continue causal work", Mode: mode})
+		require.NoError(t, err)
+		output, err := tc.handler.executeSendToTaskTool(causalCtx, params, payload)
+		require.NoError(t, err)
+		var result struct {
+			MessageID       string `json:"message_id"`
+			QueuedMessageID string `json:"queued_message_id"`
+			Status          string `json:"status"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(output), &result))
+		require.Equal(t, expectedStatus, result.Status)
+		require.NotEmpty(t, result.MessageID)
+		if expectedStatus == "queued" {
+			require.Equal(t, result.MessageID, result.QueuedMessageID)
+		}
+		return result.MessageID
 	}
-	require.NoError(t, json.Unmarshal([]byte(output), &result))
-	require.NotEmpty(t, result.QueuedMessageID)
-	loaded, err := automationRepo.ContextForThreadInput(ctx, project.ID, result.QueuedMessageID)
+	checkBinding := func(id string) {
+		t.Helper()
+		loaded, err := automationRepo.ContextForThreadInput(ctx, project.ID, id)
+		require.NoError(t, err)
+		require.Len(t, loaded.Bindings, 1)
+		require.Equal(t, item.ID, loaded.Bindings[0].WorkItemID)
+	}
+	checkBinding(send("", "queued"))
+	id := send(service.DeliverySteer, "steered")
+	checkBinding(id)
+	recovered, err := tc.handler.threadInputRepo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
-	require.Len(t, loaded.Bindings, 1)
-	require.Equal(t, item.ID, loaded.Bindings[0].WorkItemID)
+	require.Len(t, recovered, 1)
+	require.Equal(t, id, recovered[0].ID)
+	checkBinding(id)
+	checkBinding(send(service.DeliverySteer, "queued"))
 }
 
 type handlerAutomationExternalProvider struct {
@@ -4254,4 +4360,312 @@ func TestAllProjectsAutomationRunToastPreservesWorkspace(t *testing.T) {
 	invocations, err := repo.ListAutomationInvocations(t.Context(), project.ID, definition.Automation.ID, 10, "")
 	require.NoError(t, err)
 	require.Len(t, invocations.Items, 1)
+}
+
+func TestAutomationPublicationBuilderAndHumanReview(t *testing.T) {
+	for _, change := range []string{"delete", "replace", "recipient", "account", "unchanged", "paused", "missing-target", "removed-match", "changed-fixed"} {
+		t.Run(change, func(t *testing.T) { testPublicationReviewLifecycle(t, change) })
+	}
+}
+
+func testPublicationReviewLifecycle(t *testing.T, change string) {
+	tc := NewStoreTestContext(t)
+	ctx := context.Background()
+	tc.handler.SetAuthMode(auth.AuthModeDisabled)
+	project := tc.CreateProject().WithName("Publication review").Build()
+	registry := service.NewAutomationAdapterRegistry()
+	drafts := service.NewAutomationDraftService(tc.stores.Automations, registry)
+	drafts.SetPublicationTargets(tc.stores.ChannelTargets)
+	tc.handler.SetChannelTargetRepo(tc.stores.ChannelTargets)
+	target := models.ChannelTarget{ID: "newsletter", ProjectID: project.ID, Name: "newsletter", Platform: "email", TargetKind: "email", TargetID: "newsletter@example.org"}
+	require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{target}))
+	validator := service.NewAutomationSaveValidator(registry, drafts)
+	compiler := service.NewAutomationCompiler(tc.stores.Automations, tc.handler.taskSvc, tc.taskRepo, tc.scheduleRepo, validator)
+	tc.handler.SetAutomationServices(service.NewAutomationGraphService(tc.stores.Automations), nil)
+	tc.handler.SetAutomationBuilderServices(drafts, nil, validator, compiler, nil, service.NewAutomationLifecycleService(tc.stores.Automations, tc.scheduleRepo))
+	candidate := automationfixture.Publication()
+	doc, err := service.EncodeAutomationDraftYAML(candidate)
+	require.NoError(t, err)
+	opened := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{"project_id": {project.ID}, "source": {"blank"}, "automation_yaml": {doc}}).Execute()
+	require.Equal(t, http.StatusOK, opened.Code)
+	require.Contains(t, opened.Body.String(), target.TargetID)
+	if change == "unchanged" {
+		require.Contains(t, opened.Body.String(), `data-node-key="publish"`)
+		require.NotContains(t, opened.Body.String(), "Save did not apply")
+		blocked := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{"project_id": {project.ID}, "builder_source": {"blank"}, "automation_yaml": {doc}, "save_changes": {"true"}}).Execute()
+		require.Contains(t, blocked.Body.String(), "Save did not apply")
+		require.Contains(t, blocked.Body.String(), "Select a saved outbound destination.")
+		require.Zero(t, automationHandlerState(t, tc).Automations)
+	}
+	for _, node := range candidate.Nodes {
+		if node.Role == "publish_to_channel" {
+			if change == "removed-match" {
+				node.Config["destination_mode"] = "matching"
+				delete(node.Config, "destination")
+			} else {
+				node.Config["destination"] = target.ID
+			}
+		}
+	}
+	saved, err := compiler.Save(ctx, service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
+	require.NoError(t, err)
+	d := saved.Definition
+	var taskID, nodeID string
+	for _, n := range d.Nodes {
+		if n.NodeKey == "draft" {
+			nodeID = n.ID
+		}
+	}
+	for _, r := range d.Resources {
+		if r.NodeID == nodeID && r.ResourceType == "task" {
+			taskID = r.ResourceID
+		}
+	}
+	require.NotEmpty(t, taskID)
+	source := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: project.ID, Bindings: []models.AutomationBinding{{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: nodeID}}})
+	runtime := service.BuildAlertRuntimeActionHandlers(service.AlertRuntimeOptions{ProjectID: project.ID, CallerTaskID: taskID, AlertSvc: tc.handler.alertSvc})
+	result, err := runtime["create_notification"](source, json.RawMessage(`{"type":"publication","title":"Review","body":"Original","message":"Private context","metadata":{"platform":"email","target_kind":"email","target_id":"newsletter@example.org","thread_id":""}}`))
+	require.NoError(t, err)
+	var created struct {
+		Notification models.Alert `json:"notification"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(result), &created))
+	a := created.Notification
+	require.NotNil(t, a.Publication)
+	endpoint := "/alerts/" + a.ID + "/approve?project_id=" + project.ID
+	post := func(action, revision string) int {
+		return tc.HTMX().Post(endpoint).WithForm(url.Values{"publication_action": {action}, "publication_revision": {revision}, "subject": {"Edited"}, "body": {"Reviewed"}}).Execute().Code
+	}
+	require.Equal(t, http.StatusOK, post("edit", a.Publication.Revision))
+	require.Equal(t, http.StatusConflict, post("approve", a.Publication.Revision))
+	current, err := tc.handler.alertSvc.GetByID(ctx, project.ID, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Reviewed", current.Body)
+	reviewHTML := func() string {
+		rec := tc.HTMX().Get("/alerts/" + a.ID + "/details?project_id=" + project.ID).Execute()
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.String()
+	}
+	if change == "unchanged" {
+		const label = "Email · newsletter · newsletter@example.org"
+		require.Contains(t, opened.Body.String(), label)
+		require.Contains(t, reviewHTML(), label)
+		live := tc.HTMX().Get("/automations/" + d.Automation.ID + "?project_id=" + project.ID).Execute()
+		require.Equal(t, http.StatusOK, live.Code)
+		require.Contains(t, live.Body.String(), label)
+	}
+	checkRejectOnly := func() {
+		t.Helper()
+		html := reviewHTML()
+		require.Contains(t, html, `value="reject"`)
+		require.NotContains(t, html, `data-publication-editor`)
+		for _, op := range []string{"approve", "edit", "regenerate"} {
+			require.NotContains(t, html, `value="`+op+`"`)
+		}
+	}
+	if change == "removed-match" {
+		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, nil))
+		html := reviewHTML()
+		require.NotContains(t, html, `value="approve"`)
+		require.NotContains(t, html, `data-publication-editor`)
+		require.Contains(t, html, `value="regenerate"`)
+		require.Contains(t, html, `value="reject"`)
+		require.Equal(t, http.StatusConflict, post("approve", current.Publication.Revision))
+		require.Equal(t, http.StatusConflict, post("edit", current.Publication.Revision))
+		require.Equal(t, http.StatusOK, post("reject", current.Publication.Revision))
+		return
+	}
+	if change == "changed-fixed" {
+		target.TargetID = "updated@example.org"
+		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{target}))
+		html := reviewHTML()
+		require.NotContains(t, html, `value="approve"`)
+		require.Contains(t, html, `data-publication-editor`)
+		require.Contains(t, html, `value="reject"`)
+		require.Equal(t, http.StatusConflict, post("approve", current.Publication.Revision))
+		require.Equal(t, http.StatusOK, post("edit", current.Publication.Revision))
+		require.Equal(t, http.StatusConflict, post("approve", current.Publication.Revision))
+		html = reviewHTML()
+		require.Contains(t, html, target.TargetID)
+		require.Contains(t, html, `value="approve"`)
+		return
+	}
+	if change == "missing-target" {
+		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, nil))
+		checkRejectOnly()
+		for _, op := range []string{"approve", "edit", "regenerate"} {
+			require.Equal(t, http.StatusConflict, post(op, current.Publication.Revision))
+		}
+		unchanged, err := tc.handler.alertSvc.GetByID(ctx, project.ID, a.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.AlertDecisionPending, unchanged.DecisionState)
+		require.Equal(t, current.Publication.Revision, unchanged.Publication.Revision)
+		require.Equal(t, http.StatusOK, post("reject", current.Publication.Revision))
+		return
+	}
+	if change == "paused" {
+		require.NoError(t, tc.handler.automationLifecycleSvc.Pause(ctx, project.ID, d.Automation.ID))
+		checkRejectOnly()
+		for _, op := range []string{"approve", "edit", "regenerate"} {
+			require.Equal(t, http.StatusConflict, post(op, current.Publication.Revision))
+		}
+		require.NoError(t, tc.handler.automationLifecycleSvc.Resume(ctx, project.ID, d.Automation.ID))
+		html := reviewHTML()
+		require.Contains(t, html, `value="approve"`)
+		require.Contains(t, html, `data-publication-editor`)
+	}
+	require.Contains(t, reviewHTML(), `value="regenerate"`)
+	require.Equal(t, http.StatusOK, post("approve", current.Publication.Revision))
+	require.NotContains(t, reviewHTML(), `value="regenerate"`)
+	require.Equal(t, http.StatusConflict, post("regenerate", current.Publication.Revision))
+	approved, err := tc.handler.alertSvc.GetByID(ctx, project.ID, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.AlertDecisionApproved, approved.DecisionState)
+	require.Empty(t, approved.Publication.Attempts)
+	if change == "paused" {
+		require.NoError(t, tc.handler.automationLifecycleSvc.Pause(ctx, project.ID, d.Automation.ID))
+		checkRejectOnly()
+		require.Equal(t, http.StatusOK, post("reject", approved.Publication.Revision))
+		return
+	}
+	store := tc.stores.Alerts.(interface {
+		BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)
+		FinishPublication(context.Context, string, string, string, string, string, bool) error
+	})
+	pub := approved.Publication
+	claimed, err := store.BeginPublication(ctx, project.ID, a.ID, models.AutomationBinding{AutomationID: pub.AutomationID, VersionID: pub.VersionID, NodeID: pub.InboxID})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	require.NoError(t, store.FinishPublication(ctx, project.ID, a.ID, claimed.Claimant, "", "Channel unavailable", true))
+	detail := func() string {
+		html := reviewHTML()
+		require.Contains(t, html, "Channel unavailable")
+		return html
+	}
+	require.Contains(t, detail(), `value="retry"`)
+	switch change {
+	case "recipient", "unchanged":
+		if change == "recipient" {
+			target.TargetID = "other@example.org"
+		}
+		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{target}))
+		if change == "unchanged" {
+			require.Contains(t, detail(), `value="retry"`)
+			require.Equal(t, http.StatusOK, post("retry", pub.Revision))
+			return
+		}
+	case "account":
+		require.NoError(t, tc.stores.Settings.Set(ctx, "email_address", "other-sender@example.org"))
+	case "delete":
+		require.NoError(t, tc.handler.automationLifecycleSvc.Delete(ctx, project.ID, pub.AutomationID))
+	case "replace":
+		candidate.Description = "Replacement graph"
+		_, err = compiler.Save(ctx, service.AutomationSaveRequest{ProjectID: project.ID, AutomationID: pub.AutomationID, Source: "manual", CreatedVia: "web", Candidate: candidate})
+		require.NoError(t, err)
+	}
+	require.NotContains(t, detail(), `value="retry"`)
+	require.Equal(t, http.StatusConflict, post("retry", pub.Revision))
+}
+
+func TestAutomationBuilderPreservesTaskScheduleAcrossStaleSave(t *testing.T) {
+	t.Run("direct save", func(t *testing.T) { testStaleScheduleSave(t, false) })
+	t.Run("retry after YAML error", func(t *testing.T) { testStaleScheduleSave(t, true) })
+}
+
+func testStaleScheduleSave(t *testing.T, retry bool) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().WithName("Shared schedule").Build()
+	repo := tc.stores.Automations
+	registry := service.NewAutomationAdapterRegistry()
+	drafts := service.NewAutomationDraftService(repo, registry)
+	validator := service.NewAutomationSaveValidator(registry, drafts)
+	compiler := service.NewAutomationCompiler(repo, tc.handler.taskSvc, tc.taskRepo, tc.scheduleRepo, validator)
+	tc.handler.SetAutomationServices(service.NewAutomationGraphService(repo), nil)
+	tc.handler.SetAutomationBuilderServices(drafts, nil, validator, compiler, nil, service.NewAutomationLifecycleService(repo, tc.scheduleRepo))
+	candidate := models.AutomationDraftCandidate{SchemaVersion: 1, Name: "Scheduled review", AutomationType: "custom", AdapterKey: service.AutomationAdapterCustom,
+		Nodes: []models.AutomationDraftNode{{Key: "schedule", Name: "Check", Type: models.AutomationNodeTrigger, Role: "fixed_schedule",
+			Config: map[string]any{"prompt": "Review the project.", "category": "scheduled", "priority": 2, "run_at": "09:00", "repeat_type": "daily", "repeat_interval": 1, "enabled": true, "clear_context_on_start": true}}}}
+	first, err := compiler.Save(ctx, service.AutomationSaveRequest{ProjectID: project.ID, Candidate: candidate})
+	require.NoError(t, err)
+	id := persistedAutomationResourceID(t, first.Definition, "schedule", "schedule")
+	path := "/automations/" + first.Definition.Automation.ID + "/builder?project_id=" + project.ID
+	opened := tc.HTMX().Get(path).Execute()
+	require.Equal(t, http.StatusOK, opened.Code)
+	stale := automationCandidateFromResponse(t, opened)
+	stale.Nodes[0].Config["prompt"] = "Review only recent changes."
+	// Another editor changes the task after this page opened.
+	schedule, err := tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	anchor := time.Now().UTC().Truncate(time.Minute).Add(-24 * time.Hour)
+	next := anchor.Add(27*time.Hour + 17*time.Second)
+	schedule.RunAt, schedule.NextRun = anchor, &next
+	schedule.RepeatType, schedule.RepeatInterval = models.RepeatHours, 3
+	schedule.ClearContextOnStart = false
+	require.NoError(t, tc.scheduleRepo.Update(ctx, schedule))
+	yaml, err := service.EncodeAutomationDraftYAML(stale)
+	require.NoError(t, err)
+	baseline := automationHiddenValueFromResponse(t, opened, "schedule_baseline")
+	if retry {
+		invalid := yaml + "broken: ["
+		failed := tc.HTMX().Post(path).WithForm(url.Values{
+			"automation_yaml": {invalid}, "save_changes": {"true"}, "schedule_baseline": {baseline},
+		}).Execute()
+		require.Equal(t, http.StatusOK, failed.Code)
+		require.Contains(t, failed.Body.String(), "YAML did not parse")
+		require.Contains(t, html.UnescapeString(failed.Body.String()), invalid)
+		retryBaseline := automationHiddenValueFromResponse(t, failed, "schedule_baseline")
+		require.JSONEq(t, baseline, retryBaseline)
+		baseline = retryBaseline
+	}
+	saved := tc.HTMX().Post(path).WithForm(url.Values{
+		"automation_yaml": {yaml}, "save_changes": {"true"}, "schedule_baseline": {baseline},
+	}).Execute()
+	require.Equal(t, http.StatusNoContent, saved.Code)
+	stored, err := tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, anchor, stored.RunAt)
+	require.Equal(t, next, *stored.NextRun)
+	require.Equal(t, models.RepeatHours, stored.RepeatType)
+	require.Equal(t, 3, stored.RepeatInterval)
+	require.False(t, stored.ClearContextOnStart)
+	reopened := tc.HTMX().Get(path).Execute()
+	require.Contains(t, reopened.Body.String(), `data-next-run="`+next.Local().Format("2006-01-02T15:04")+`"`)
+	current := automationCandidateFromResponse(t, reopened)
+	config := current.Nodes[0].Config
+	require.Equal(t, stale.Nodes[0].Config["prompt"], config["prompt"])
+	require.Equal(t, anchor.Local().Format("2006-01-02T15:04"), config["run_at"])
+	require.Equal(t, "hours", config["repeat_type"])
+	require.Equal(t, "3", fmt.Sprint(config["repeat_interval"]))
+	require.Equal(t, false, config["clear_context_on_start"])
+	// Another task edit changes the unit. The picker still shows hours.
+	stored.RepeatType = models.RepeatMinutes
+	require.NoError(t, tc.scheduleRepo.Update(ctx, stored))
+	// An explicit change from the automation still updates the same row.
+	config["run_at"] = next.Local().Format("2006-01-02T15:04")
+	config["repeat_interval"] = 4
+	config["clear_context_on_start"] = true
+	saved = tc.HTMX().Post(path).WithForm(url.Values{"candidate_json": {automationDraftCandidateJSONForTest(t, current)}, "node_schedule_clear_context_on_start": {"true"}, "save_changes": {"true"}, "schedule_baseline": {automationHiddenValueFromResponse(t, reopened, "schedule_baseline")}}).Execute()
+	require.Equal(t, http.StatusNoContent, saved.Code)
+	stored, err = tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, models.RepeatHours, stored.RepeatType)
+	require.Equal(t, 4, stored.RepeatInterval)
+	require.True(t, stored.ClearContextOnStart)
+	require.Equal(t, next, *stored.NextRun)
+
+	// A date-only save from the original daily draft must retain the newer frequency.
+	moved := next.Add(48 * time.Hour).Truncate(time.Minute)
+	stale.Nodes[0].Config["run_at"] = moved.Local().Format("2006-01-02T15:04")
+	yaml, err = service.EncodeAutomationDraftYAML(stale)
+	require.NoError(t, err)
+	saved = tc.HTMX().Post(path).WithForm(url.Values{
+		"automation_yaml": {yaml}, "save_changes": {"true"}, "schedule_baseline": {baseline},
+	}).Execute()
+	require.Equal(t, http.StatusNoContent, saved.Code)
+	stored, err = tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, moved, *stored.NextRun)
+	require.Equal(t, models.RepeatHours, stored.RepeatType)
+	require.Equal(t, 4, stored.RepeatInterval)
 }

@@ -20,7 +20,7 @@ func TestBrowserFunctional_ProjectKnowledgeDialog(t *testing.T) {
 			t.Error(err)
 		}
 		fmt.Fprint(w, `<section id="test-general" data-project-panel="general"><input name="name" required>`)
-		if err := ProjectDefaultsFields("test", &models.Project{}, nil, 4).Render(r.Context(), w); err != nil {
+		if err := ProjectDefaultsFields("test", &models.Project{}, nil, 4, true).Render(r.Context(), w); err != nil {
 			t.Error(err)
 		}
 		fmt.Fprint(w, "</section>")
@@ -63,13 +63,19 @@ func TestBrowserFunctional_ProjectDialogStableTabHeight(t *testing.T) {
 				if static.ServeAsset(w, r) {
 					return
 				}
+				// Only the page route renders a dialog; ancillary browser requests
+				// must not start a render that can outlive their canceled request.
+				if r.URL.Path != "/" {
+					http.NotFound(w, r)
+					return
+				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				fmt.Fprintf(w, `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="%s"><link rel="stylesheet" href="%s"><style>*,*::before,*::after { animation: none !important; transition: none !important; }</style></head><body>`, static.URL("app.css"), static.URL("app-utilities.css"))
 				dialog := NewProjectDialog(nil, true, 4)
 				if mode == "edit" {
-					dialog = EditProjectDialog(&models.Project{ID: "test", Name: "Test project", RepoPath: "/tmp/project", IsDefault: true}, nil, true, 4, models.ProjectRepoPathHealth{})
+					dialog = EditProjectDialog(&models.Project{ID: "test", Name: "Test project", RepoPath: "/tmp/project", IsDefault: true}, nil, true, 4, models.ProjectRepoPathHealth{}, true, false)
 				}
-				if err := dialog.Render(r.Context(), w); err != nil {
+				if err := dialog.Render(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}), w); err != nil {
 					t.Error(err)
 				}
 				fmt.Fprint(w, `<input id="standard-modal-input" class="input input-bordered" aria-label="Standard input" style="position:fixed;visibility:hidden"></body></html>`)
@@ -128,7 +134,7 @@ func TestBrowserFunctional_ProjectRepoRecovery(t *testing.T) {
 			return
 		}
 		fmt.Fprintf(w, `<!doctype html><html><head><link rel="stylesheet" href="%s"><link rel="stylesheet" href="%s"></head><body>`, static.URL("app.css"), static.URL("app-utilities.css"))
-		if err := EditProjectDialog(&models.Project{ID: "recover-test", Name: "Test", RepoURL: "https://github.com/acme/widgets", RepoPath: "/missing", IsDefault: true}, nil, true, 4, models.ProjectRepoPathHealth{Status: models.RepoPathHealthMissing}).Render(r.Context(), w); err != nil {
+		if err := EditProjectDialog(&models.Project{ID: "recover-test", Name: "Test", RepoURL: "https://github.com/acme/widgets", RepoPath: "/missing", IsDefault: true}, nil, true, 4, models.ProjectRepoPathHealth{Status: models.RepoPathHealthMissing}, false, false).Render(r.Context(), w); err != nil {
 			t.Error(err)
 		}
 		fmt.Fprint(w, `<script src="/static/permission-errors.js"></script></body></html>`)
@@ -177,7 +183,7 @@ func TestBrowserFunctional_ProjectRepositorySourceVisibility(t *testing.T) {
 					if mode == "edit-remote" {
 						project.RepoURL = "https://github.com/acme/widgets"
 					}
-					dialog = EditProjectDialog(project, nil, mode != "edit-legacy-local", 4, models.ProjectRepoPathHealth{})
+					dialog = EditProjectDialog(project, nil, mode != "edit-legacy-local", 4, models.ProjectRepoPathHealth{}, true, false)
 				}
 				if err := dialog.Render(r.Context(), w); err != nil {
 					t.Error(err)
@@ -227,6 +233,7 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 		{"edit", "local", "Saving..."}, {"edit", "github", "Cloning repository..."}, {"edit-remote", "github", "Saving..."},
 	} {
 		t.Run(tc.mode+"-"+tc.source, func(t *testing.T) {
+			computerEnabled := tc.source == "local"
 			responses := make(chan int, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
@@ -239,8 +246,23 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 					return
 				}
 				if r.URL.Path == "/submit" {
+					if tc.mode != "new" {
+						if err := r.ParseForm(); err != nil {
+							t.Error(err)
+						}
+						if r.PostForm.Has("max_workers") {
+							t.Error("unchanged worker limit included in project edit")
+						}
+					}
 					select {
 					case status := <-responses:
+						if tc.mode != "new" {
+							// The first save edits only the description. The retry flips the toggle.
+							changed := status == http.StatusOK
+							if r.PostForm.Has("computer_setting_present") != changed || r.PostForm.Has("computer_enabled") != (changed && !computerEnabled) {
+								t.Errorf("unexpected computer fields in project edit: %v", r.PostForm)
+							}
+						}
 						w.WriteHeader(status)
 					case <-r.Context().Done():
 					}
@@ -252,11 +274,12 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 				}
 				dialog := NewProjectDialog(nil, true, 4)
 				if tc.mode != "new" {
-					project := &models.Project{ID: "test", Name: "Test", RepoPath: "/tmp/project"}
+					limit := 2
+					project := &models.Project{ID: "test", Name: "Test", RepoPath: "/tmp/project", MaxWorkers: &limit}
 					if tc.mode == "edit-remote" {
 						project.RepoURL = "https://github.com/acme/new"
 					}
-					dialog = EditProjectDialog(project, nil, true, 4, models.ProjectRepoPathHealth{})
+					dialog = EditProjectDialog(project, nil, true, 4, models.ProjectRepoPathHealth{}, true, computerEnabled)
 				}
 				if err := dialog.Render(r.Context(), w); err != nil {
 					t.Error(err)
@@ -273,6 +296,9 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
      submitForm.setAttribute(submitForm.hasAttribute('hx-put')?'hx-put':'hx-post','/submit');htmx.process(submitForm);
      submitForm.elements.description.value='Updated description';submitForm.elements.name.value='Test';submitForm.elements.repo_path.value='/tmp/project';submitForm.elements.repo_url.value='https://github.com/acme/new';submitForm.elements.repo_source.value=%q;submitForm.elements.repo_source.dispatchEvent(new Event('change'));'ok'`, tc.source))
 				for _, status := range []int{http.StatusBadRequest, http.StatusOK} {
+					if tc.mode != "new" && status == http.StatusOK {
+						b.evaluate(`submitForm.elements.computer_enabled.click();'ok'`)
+					}
 					b.evaluate(`submitForm.requestSubmit();'ok'`)
 					b.waitFor("busy label and spinner", fmt.Sprintf(`String(submitButton.disabled && submitButton.innerText.trim()===%q && submitSpinner.getBoundingClientRect().width>0 && getComputedStyle(submitSpinner).opacity==='1' && submitForm.querySelector('[id$="-cancel-button"]').disabled)`, tc.label), "true")
 					for _, viewport := range []struct{ width, height int }{{1280, 900}, {390, 640}, {320, 640}} {
@@ -297,4 +323,50 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestBrowserFunctional_ProjectPartialSaveRetry(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/":
+			if err := layout.Base("Projects", nil, "default").Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/dialog":
+			limit := 5
+			project := &models.Project{ID: "test", Name: "Test", RepoPath: "/tmp/project", MaxWorkers: &limit}
+			if err := EditProjectDialog(project, nil, true, 5, models.ProjectRepoPathHealth{}, true, true).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "partial-save", func(b *composerFocusCDP) {
+		b.waitFor("shell", `String(document.readyState==='complete' && !!window.htmx)`, "true")
+		b.evaluate(`htmx.ajax('GET','/dialog',{target:'#project-settings-container',swap:'innerHTML'});'ok'`)
+		b.waitFor("dialog", `String(!!document.querySelector('dialog[open] form[hx-put]'))`, "true")
+		b.evaluate(`window.projectForm=document.querySelector('dialog[open] form[hx-put]');
+			window.attempts=[];
+			const originalFetch=window.fetch;
+			window.fetch=async (url,opts)=>{
+				if(opts?.method!=='PUT') return originalFetch(url,opts);
+				attempts.push([opts.body.get('max_workers'),opts.body.get('computer_setting_present'),opts.body.has('computer_enabled')]);
+				return new Response(null,{status:204,headers:{'X-Project-Settings-Saved':'true'}});
+			};
+			projectForm.elements.computer_enabled.click();'ok'`)
+		// Retry the busy toggle alone, then restore the original worker limit.
+		for i, limit := range []int{2, 2, 5} {
+			b.evaluate(fmt.Sprintf(`projectForm.elements.max_workers.value='%d';projectForm.requestSubmit();'ok'`, limit))
+			b.waitFor("partial save", `String(attempts.length && !projectForm.elements.max_workers.disabled ? attempts.length : 0)`, fmt.Sprint(i+1))
+		}
+		if got := b.evaluate(`JSON.stringify(attempts)`); got != `[["2","1",false],[null,"1",false],["5","1",false]]` {
+			t.Fatalf("unexpected retry fields: %s", got)
+		}
+	})
 }

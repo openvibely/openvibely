@@ -6,26 +6,45 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
+var ErrOrgConflict = errors.New("organization settings changed since you opened this page. Reload before saving")
+
+type OrgRoleEdit struct {
+	Before string
+	After  string
+}
+
 var ErrOrgDenied = errors.New("organization action is not allowed")
+var ErrInvitationAccepted = errors.New("invitation already accepted")
 var ErrInvitationInvalid = errors.New("invitation is invalid, expired, or already used")
 var ErrAccountExists = errors.New("username is unavailable; sign in to join with an existing account")
+var ErrLastServerAdmin = errors.New("promote another active server administrator first")
 var ErrLastOwner = errors.New("the last owner cannot be removed or demoted")
+
+const ProfilePhotoKey = "account.photo"
 
 // OrganizationStore keeps membership changes and invitation consumption atomic.
 // Actor IDs are verified against persisted membership inside each mutation.
 type OrganizationStore interface {
+	InitializeServerAdmin(ctx context.Context, authOff bool) error
+	ServerAccounts(ctx context.Context, actorID string) ([]models.ServerAccount, error)
+	SetServerAdmin(ctx context.Context, actorID, userID string, enabled bool) error
 	Bootstrap(context.Context, string, string) error
 	Organization(context.Context) (*models.Organization, error)
 	RenameOrganization(context.Context, string, string) error
+	SaveOrganizationSettings(ctx context.Context, actor, orgID, originalName, name string, roles map[string]OrgRoleEdit) error
+	UpdateProfile(ctx context.Context, userID, displayName string, photo *string) error
+	ChangePassword(ctx context.Context, userID, oldHash, newHash, sessionHash string) error
+	// UserByID resolves membership in the trusted active organization.
 	UserByID(context.Context, string) (*models.OrgUser, error)
-	UserByUsername(context.Context, string) (*models.OrgUser, error)
+	// UserByUsername resolves credentials only and never confers a role.
+	UserByUsername(context.Context, string) (*models.Account, error)
 	Members(context.Context) ([]models.OrgUser, error)
 	ChangeMember(ctx context.Context, actorID, userID, role string, remove bool) error
 	CreateInvitation(ctx context.Context, actorID, id, tokenHash, role string, expiresAt int64) error
 	Invitations(context.Context) ([]models.OrgInvitation, error)
 	RevokeInvitation(ctx context.Context, actorID, id string) error
-	AcceptInvitation(ctx context.Context, tokenHash string, now int64, newUser models.OrgUser, existingUserID string) (*models.OrgUser, error)
-	CreateSession(ctx context.Context, tokenHash, userID string, expiresAt int64) error
+	AcceptInvitation(ctx context.Context, tokenHash string, now int64, newUser models.Account, existingUserID, sessionHash string) (*models.OrgUser, error)
+	CreateSession(ctx context.Context, tokenHash, userID string, expiresAt int64, verifiedHash *string) error
 	SessionUser(ctx context.Context, tokenHash string, now int64) (*models.OrgUser, error)
 	RevokeSession(context.Context, string) error
 	// ExtendSession moves a live session's expiry later; it never shortens one.

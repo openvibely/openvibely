@@ -17,6 +17,32 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
+func TestChannelsWebhookDesktopURL(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	h.SetDesktopMode(true)
+	h.SetDesktopInvitationBaseURL("http://127.0.0.1:43210/")
+	for _, tt := range []struct {
+		project, public, want string
+		native                bool
+	}{
+		{"default", "", "http://127.0.0.1:43210", true},
+		{models.AllProjectsID, "", "http://127.0.0.1:43210", true},
+		{"default", "https://app.example.org/", "https://app.example.org", true},
+		{"default", "", "", false},
+	} {
+		h.SetAppBaseURL(tt.public)
+		req := httptest.NewRequest(http.MethodGet, "/channels?project_id="+tt.project, nil)
+		if tt.native {
+			req.Header.Set("X-OpenVibely-Native-Window", "1")
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-webhook-base-url="`+tt.want+`"`) {
+			t.Errorf("project %s native=%v expected webhook base %q, status %d", tt.project, tt.native, tt.want, rec.Code)
+		}
+	}
+}
+
 func TestChannelsPageRendersConfiguredXWithoutOAuthSecrets(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
@@ -529,11 +555,11 @@ func TestChannelsPageUsesCompactAgentPickerProjection(t *testing.T) {
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 
-	alpha := &models.Agent{Name: "Alpha Picker", SystemPrompt: strings.Repeat("large hidden prompt ", 1024), ToolConfig: models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: "src", Permissions: []string{"read"}}}}}
+	alpha := &models.Agent{Name: "Alpha Picker", Enabled: true, SelectableAsPrimary: true, SystemPrompt: strings.Repeat("large hidden prompt ", 1024), ToolConfig: models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: "src", Permissions: []string{"read"}}}}}
 	if err := agentRepo.Create(context.Background(), alpha); err != nil {
 		t.Fatalf("create alpha agent: %v", err)
 	}
-	zulu := &models.Agent{Name: "Zulu Picker", SystemPrompt: strings.Repeat("large hidden prompt ", 1024)}
+	zulu := &models.Agent{Name: "Zulu Picker", Enabled: true, SelectableAsPrimary: true, SystemPrompt: strings.Repeat("large hidden prompt ", 1024)}
 	if err := agentRepo.Create(context.Background(), zulu); err != nil {
 		t.Fatalf("create zulu agent: %v", err)
 	}
@@ -553,11 +579,21 @@ func TestChannelsPageUsesCompactAgentPickerProjection(t *testing.T) {
 		t.Fatalf("expected status 200, got %d; body=%s", rec.Code, rec.Body.String())
 	}
 
+	if got := counter.Snapshot().AgentReads; got != 0 || strings.Contains(rec.Body.String(), alpha.ID) {
+		t.Fatal("Channels should defer agent options until the editor opens")
+	}
+	counter.SetEnabled(true)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tasks/new?agent_options=1&project_id=default", nil))
+	counter.SetEnabled(false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("agent options: %d %s", rec.Code, rec.Body.String())
+	}
 	body := rec.Body.String()
 	alphaIdx := strings.Index(body, alpha.ID)
 	zuluIdx := strings.Index(body, zulu.ID)
 	if alphaIdx == -1 || zuluIdx == -1 {
-		t.Fatalf("expected compact picker IDs in Channels response; alpha=%d zulu=%d body=%s", alphaIdx, zuluIdx, body)
+		t.Fatalf("expected compact picker IDs in webhook picker response; alpha=%d zulu=%d body=%s", alphaIdx, zuluIdx, body)
 	}
 	if alphaIdx > zuluIdx {
 		t.Fatalf("expected picker JSON to keep name ASC order, alpha index %d after zulu index %d", alphaIdx, zuluIdx)

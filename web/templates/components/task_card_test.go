@@ -261,6 +261,24 @@ func TestKanbanBoard_RendersCapacityQueuedAutomationInPendingDropzone(t *testing
 	}
 }
 
+func TestKanbanBoard_BacklogSwarmWithRunningMerger(t *testing.T) {
+	parent := models.Task{ID: "retry", Category: models.CategoryBacklog, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent,
+		SwarmChildren: []models.Task{
+			{SwarmRole: models.SwarmRoleReviewer, Status: models.StatusCompleted},
+			{SwarmRole: models.SwarmRoleMerger, Status: models.StatusRunning},
+		},
+	}
+	tasks := []models.Task{parent}
+	active := filterActiveColumn(tasks)
+	if len(filterRunningTasks(active)) != 1 || countActiveDisplayedTasks(active) != 1 || len(filterByCategory(tasks, models.CategoryBacklog)) != 0 {
+		t.Fatal("swarm should appear once in Active while the merger runs")
+	}
+	tasks[0].Category, tasks[0].Status = models.CategoryCompleted, models.StatusCompleted
+	if len(filterActiveColumn(tasks)) != 0 || len(filterByCategory(tasks, models.CategoryCompleted)) != 1 {
+		t.Fatal("a stale merger status should not move a completed swarm")
+	}
+}
+
 func TestKanbanBoard_RendersSwarmParentWithRunningChildInProgress(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -362,7 +380,8 @@ func TestTaskCardDefersMergeSubmenusUntilMenuOpen(t *testing.T) {
 		`data-task-card-merge-options-url="/tasks/merge-card-task/card/merge-options?project_id=project-1"`,
 		`role="status"`,
 		`w-52`,
-		`Merge options`,
+		`>Local merge</span>`,
+		`>GitHub</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected lazy task card menu contract %q, body=%s", want, body)
@@ -658,7 +677,7 @@ func TestRunningTaskCancelControlRendersForTaskCardAndExecutionHistory(t *testin
 		`hx-target="#kanban-board"`,
 		`hx-swap="outerHTML"`,
 		`hx-confirm="Cancel this running task?"`,
-		">Cancel</button></li>",
+		`>Cancel</button></li><li><button type="button" class="text-error" hx-delete="/tasks/running-cancel-task"`,
 	} {
 		if !strings.Contains(card.String(), want) {
 			t.Errorf("running task card cancel control missing %q; body=%s", want, card.String())

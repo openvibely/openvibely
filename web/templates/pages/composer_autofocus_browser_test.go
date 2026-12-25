@@ -205,9 +205,33 @@ func (c *composerFocusCDP) saveChromeTrace(path string) {
 	c.call("IO.close", map[string]any{"handle": c.traceStream}, nil)
 }
 
+func (c *composerFocusCDP) cancelAppConfirmation() {
+	// Wait for the close event so the next shortcut sees the settled dialog.
+	c.evaluateAwait(`new Promise(resolve => {
+		const dialog = document.getElementById('app_confirm_modal');
+		dialog.addEventListener('close', () => resolve('closed'), {once: true});
+		dialog.querySelector('[autofocus]').click();
+	})`)
+}
+
 func (c *composerFocusCDP) click(selector string) {
 	c.t.Helper()
 	c.clickTarget(selector, false)
+}
+
+// Hold one pixel inside the edge through the press transition. A shrinking
+// button can otherwise pass a fast click test but lose the release event.
+func (c *composerFocusCDP) clickRightEdge(selector string) {
+	c.t.Helper()
+	raw := c.evaluate(fmt.Sprintf(`(()=>{const r=document.querySelector(%q).getBoundingClientRect();return JSON.stringify([r.right-1,r.top+r.height/2]);})()`, selector))
+	var pt [2]float64
+	if err := json.Unmarshal([]byte(raw), &pt); err != nil {
+		c.t.Fatal(err)
+	}
+	c.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": pt[0], "y": pt[1]}, nil)
+	c.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": pt[0], "y": pt[1], "button": "left", "buttons": 1, "clickCount": 1}, nil)
+	c.evaluateAwait(fmt.Sprintf(`Promise.allSettled(document.querySelector(%q).getAnimations().map(a=>a.finished)).then(()=>"settled")`, selector))
+	c.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": pt[0], "y": pt[1], "button": "left", "buttons": 0, "clickCount": 1}, nil)
 }
 
 // Dismiss at a control’s coordinates, requiring the menu backdrop to receive
@@ -290,10 +314,15 @@ func (c *composerFocusCDP) reload() {
 	c.t.Helper()
 	loads := c.loads
 	c.call("Page.reload", map[string]any{}, nil)
+	c.waitForPageLoad(loads)
+}
+
+func (c *composerFocusCDP) waitForPageLoad(loads int) {
+	c.t.Helper()
 	for c.loads == loads {
 		_, message, err := c.conn.Read(c.ctx)
 		if err != nil {
-			c.t.Fatalf("wait for reload load event: %v", err)
+			c.t.Fatalf("wait for page load event: %v", err)
 		}
 		c.captureEvent(message)
 	}

@@ -19,6 +19,7 @@ var adaptedCodexPrompts profileCache
 var codexToolNames = strings.NewReplacer("`apply_patch`", "`edit_file` or `write_file`", "exec_command", "shell",
 	"the `cmd` argument", "the `command` argument",
 	"ImageGen or image search", "`generate_image` or image search when available",
+	"ImageGen-generated images", "images generated with `generate_image`",
 )
 
 func CodexSystemPrompt(model string) string {

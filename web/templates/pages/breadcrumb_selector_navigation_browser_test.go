@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,18 +25,6 @@ func TestBrowserFunctional_BreadcrumbSelectorsNavigateAndCleanUpAcrossHTMXHistor
 	if err != nil {
 		t.Fatalf("read pinned HTMX fixture: %v", err)
 	}
-
-	var base bytes.Buffer
-	if err := layout.Base("Breadcrumb navigation fixture", nil, "project-browser").Render(context.Background(), &base); err != nil {
-		t.Fatalf("render navigation helper: %v", err)
-	}
-	baseHTML := base.String()
-	navStart := strings.Index(baseHTML, "window.openVibelyNavigate = function")
-	navEnd := strings.Index(baseHTML[navStart:], "// Scroll position restoration for drop zones")
-	if navStart < 0 || navEnd < 0 {
-		t.Fatal("could not isolate production HTMX navigation and title helper")
-	}
-	navigationScript := baseHTML[navStart : navStart+navEnd]
 
 	renderTask := func(id, title string) string {
 		t.Helper()
@@ -138,7 +125,8 @@ window.addEventListener('DOMContentLoaded', function() {
     setSearch('slow');
     await waitCount('taskSlow', 1, 'slow search request');
     setSearch('two');
-    await waitFor(function(){ return options().some(function(option){return option.textContent.indexOf('Task Two')>=0;}); }, 'fresh Task search response');
+    // The unfiltered results also contain Task Two; wait for the filtered response.
+    await waitFor(function(){ return options().length===1 && options()[0].textContent.indexOf('Task Two')>=0; }, 'fresh Task search response');
     await new Promise(function(resolve){ setTimeout(resolve, 450); });
     if (options().some(function(option){return option.textContent.indexOf('Stale Task')>=0;})) fail('stale Task response replaced newer results');
     input().focus();
@@ -178,7 +166,8 @@ window.addEventListener('DOMContentLoaded', function() {
     button().click();
     await waitFor(function(){ return dialog().open && options().length>0; }, 'Chat-origin Task selector');
     setSearch('two');
-    await waitFor(function(){ return options().some(function(option){return option.textContent.indexOf('Task Two')>=0;}); }, 'Chat-origin Task search');
+    // The unfiltered results also contain Task Two; wait for the filtered response.
+    await waitFor(function(){ return options().length===1 && options()[0].textContent.indexOf('Task Two')>=0; }, 'Chat-origin Task search');
     // A refresh arriving between pointer press and release must not remove the
     // option under the pointer and swallow the eventual click.
     var pressedOption=options().filter(function(option){ return option.textContent.indexOf('Task Two')>=0; })[0];
@@ -288,7 +277,7 @@ window.addEventListener('DOMContentLoaded', function() {
 				_, _ = w.Write([]byte(fragment))
 				return
 			}
-			document := `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Task One - OpenVibely</title><script src="/htmx.js"></script><script>` + navigationScript + `</script>` + style + runner + `</head><body>` + panel.String() + `<nav><a data-nav-base="/tasks" href="/tasks?project_id=project-browser">Tasks</a><a data-nav-base="/automations" href="/automations?project_id=project-browser">Automations</a></nav><main id="main-content" hx-history-elt>` + fragment + `</main></body></html>`
+			document := `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Task One - OpenVibely</title><script src="/htmx.js"></script><script src="/static/page-navigation.js"></script>` + style + runner + `</head><body>` + panel.String() + `<nav><a data-nav-base="/tasks" href="/tasks?project_id=project-browser">Tasks</a><a data-nav-base="/automations" href="/automations?project_id=project-browser">Automations</a></nav><main id="main-content" hx-history-elt>` + fragment + `</main></body></html>`
 			_, _ = w.Write([]byte(document))
 		case "/tasks/task-two":
 			_, _ = w.Write([]byte(renderTask("task-two", "Task Two")))

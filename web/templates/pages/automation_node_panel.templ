@@ -15,7 +15,7 @@ templ automationNodePanelScript() {
 	<style>
 		[data-side-panel-root][data-inspector-overlay="true"] #automation-details-opener { position:fixed; top:var(--side-panel-top,0px); right:0; z-index:61; }
 		#automation-node-panel [hidden] { display:none !important; }
-		#automation-node-panel .input, #automation-node-panel .select, #automation-node-panel .textarea { width:100%; min-width:0; }
+		#automation-node-panel .input:not(.schedule-interval-input), #automation-node-panel .select, #automation-node-panel .textarea { width:100%; min-width:0; }
 		#automation-node-panel .form-control { min-width:0; }
 		[data-node-key][data-selected="true"] > rect { stroke:oklch(var(--p)); stroke-width:4px; }
 	</style>

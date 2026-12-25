@@ -168,7 +168,7 @@ window.addEventListener('DOMContentLoaded',function(){
    assert(document.querySelectorAll('.stream-tool').length<40,'initial task page rendered offscreen tools');
    await window.materializeVirtualChatRows(view(),{renderLazy:false});
    const originalPrompt=document.querySelector('.chat-bubble-user-msg').textContent;
-   await openVibelyNavigate(%q);
+   await openVibelyNavigateProject(%q);
    await until(()=>view()?.dataset.taskId===%q,'other thread');
    await fetch('/advance');
    let warmURL=%q;
@@ -184,9 +184,11 @@ window.addEventListener('DOMContentLoaded',function(){
        }
        return nativeTimeout(callback,delay,...args);
      };
+     // Rebuild from cached data so the delayed initializer runs even with a parked editor.
+     if(round===1) window.releaseStandaloneThread(new URL(warmURL,location.href).pathname.split("/").pop());
      const beforeWarmParses=parsedSources;
      let done=false;
-     const warm=openVibelyNavigate(warmURL).then(()=>{done=true});
+     const warm=openVibelyNavigateProject(warmURL).then(()=>{done=true});
      await until(()=>view()?.dataset.taskId===%q,'cached preview');
      assert(!done,'preview waited for network');
      await checkToggle();
@@ -206,7 +208,7 @@ window.addEventListener('DOMContentLoaded',function(){
      window.taskWorkspace.togglePanel();
      const panelOpen=round===0;
      assert(document.getElementById('task-details-panel').hidden!==panelOpen,'panel did not toggle during refresh');
-     const input=form.querySelector('textarea'); input.value='draft typed during refresh'; input.dispatchEvent(new Event('input',{bubbles:true}));
+     const input=form.querySelector('ov-editor'); input.value='draft typed during refresh'; input.dispatchEvent(new Event('input',{bubbles:true}));
      const messages=document.getElementById('task-thread-messages');
      let readingHistory=false;
      if(round===1 && messages.querySelectorAll('[data-virtual-chat-row]').length>100){
@@ -215,7 +217,7 @@ window.addEventListener('DOMContentLoaded',function(){
        // Deliver input before releasing the older initializer, but before
        // asynchronous render completion saves a newer navigation snapshot.
        messages.dispatchEvent(new Event('scroll'));
-       assert(delayedInit && window._taskThreadPageTracker.userScrolledUp,'test did not establish upward reading before initialization');
+       assert(delayedInit && window.resolveScrollTracker('scrollTracker_task-thread-messages', messages).userScrolledUp,'test did not establish upward reading before initialization');
        window.setTimeout=nativeTimeout;
        delayedInit();
        await window.renderVisibleChatRows(messages); await wait(40);
@@ -236,7 +238,7 @@ window.addEventListener('DOMContentLoaded',function(){
      assert(form.querySelector('#task-thread-form-primary-action').dataset.composerRunning==='false','stale running state survived refresh');
      assert(!form.querySelector('input[name="expected_turn_id"]'),'stale turn guard survived refresh');
      await checkToggle();
-     if(round===0){warmURL=location.pathname+location.search;await openVibelyNavigate(%q);await until(()=>view()?.dataset.taskId===%q,'other thread again')}
+     if(round===0){warmURL=location.pathname+location.search;await openVibelyNavigateProject(%q);await until(()=>view()?.dataset.taskId===%q,'other thread again')}
      else {
        form.querySelector('#pending-thread-inputs button[aria-label="Cancel queued follow-up"]').click();
        await until(()=>!form.querySelector('#pending-thread-inputs').textContent.includes('queued-while-away'),'refreshed queue cancel handler');

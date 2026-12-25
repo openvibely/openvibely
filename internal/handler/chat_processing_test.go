@@ -2989,6 +2989,15 @@ func TestQueuedTaskFollowupRoutesMemoryFromFollowupMessageAfterInitialMemoryTask
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "memory task response"
 	mock.TextOnly = "memory task response"
+	initialTurnRelease := make(chan struct{})
+	mock.OnCall = func(ctx context.Context, _ testutil.MockLLMCall) {
+		if mock.CallCount() == 1 {
+			select {
+			case <-initialTurnRelease:
+			case <-ctx.Done():
+			}
+		}
+	}
 	h.llmSvc.SetLLMCaller(mock)
 
 	agent := createAgent(t, llmConfigRepo)
@@ -3029,11 +3038,9 @@ func TestQueuedTaskFollowupRoutesMemoryFromFollowupMessageAfterInitialMemoryTask
 		Content:        "Now answer using the usage analytics memory file.",
 	}
 	require.NoError(t, h.threadInputRepo.CreateQueued(ctx, followup))
-	// The initial turn's finalization drains queued inputs through this same function and may claim
-	// the followup first on a slow runner; either path starts the same turn.
-	if err := h.startQueuedTaskThreadInput(ctx, *followup); err != nil && !errors.Is(err, persistence.ErrInputNotPending) {
-		require.NoError(t, err)
-	}
+	// Queue while the initial turn is still active, then let its completion promote
+	// the followup. A concurrent manual promotion races the active-turn transition.
+	close(initialTurnRelease)
 	require.Eventually(t, func() bool { return mock.CallCount() == 2 }, 2*time.Second, 25*time.Millisecond)
 
 	seen := invoker.Seen()
@@ -3466,10 +3473,20 @@ func TestStartQueuedTaskThreadInputCancelsQueuedInputWhenNoModelAvailable(t *tes
 	mock.TextOnly = "done"
 	h.llmSvc.SetLLMCaller(mock)
 
+	h.broadcaster = events.NewBroadcaster()
+	sub, err := h.broadcaster.SubscribeProject(project.ID)
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(sub)
 	require.NoError(t, h.startQueuedTaskThreadInput(ctx, *input))
 	updated, err := h.threadInputRepo.GetByID(ctx, input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputCancelled, updated.InputStatus)
+	h.cancelUnstartableQueuedInput(ctx, *input) // A second attempt must not publish again.
+	require.Len(t, sub, 1)
+	event := <-sub
+	require.Equal(t, events.TaskThreadInputCancelled, event.Type)
+	require.Equal(t, input.ID, event.PendingInputID)
+	require.Equal(t, task.ID, event.TaskID)
 	require.Equal(t, 0, mock.CallCount())
 }
 
@@ -5585,7 +5602,7 @@ func TestResolveWorktreeWorkDir_ReactivatedConflictContinuesInPreservedWorktree(
 		t.Fatalf("git commit main conflict version: %v\n%s", err, out)
 	}
 
-	workDir, worktreeContext, _, err := h.resolveWorktreeWorkDir(ctx, task)
+	workDir, worktreeContext, err := h.resolveWorktreeWorkDir(ctx, task)
 	if err != nil {
 		t.Fatalf("terminal followup should continue in preserved worktree after startup conflict: %v", err)
 	}
@@ -5675,7 +5692,7 @@ func TestProcessStreamingResponse_ReactivatedSyncConflictIncludesWorktreeWarning
 		t.Fatalf("git commit main conflict version: %v\n%s", err, out)
 	}
 
-	workDir, worktreeContext, _, err := h.resolveWorktreeWorkDir(ctx, task)
+	workDir, worktreeContext, err := h.resolveWorktreeWorkDir(ctx, task)
 	if err != nil {
 		t.Fatalf("terminal followup should continue in preserved worktree after startup conflict: %v", err)
 	}
@@ -5724,7 +5741,7 @@ func TestResolveWorktreeWorkDir_UnbornRepoFailsClosed(t *testing.T) {
 	})
 	h.worktreeSvc = service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo)
 
-	workDir, _, _, err := h.resolveWorktreeWorkDir(ctx, task)
+	workDir, _, err := h.resolveWorktreeWorkDir(ctx, task)
 	if err == nil || !strings.Contains(err.Error(), "repository has no commit for worktree base") {
 		t.Fatalf("expected missing base commit error, got workDir=%q err=%v", workDir, err)
 	}
@@ -5781,31 +5798,24 @@ func TestResolveWorktreeWorkDir_SyncsExistingWorktreeFromTargetBeforeFollowup(t 
 		t.Fatalf("expected stale worktree to not have main-only.txt before followup sync, stat err=%v", err)
 	}
 
-	workDir, worktreeContext, republishOpenPR, err := h.resolveWorktreeWorkDir(ctx, task)
+	workDir, worktreeContext, err := h.resolveWorktreeWorkDir(ctx, task)
 	if err != nil {
 		t.Fatalf("resolve worktree workdir: %v", err)
 	}
 	if workDir != wtPath {
 		t.Fatalf("expected workDir %q, got %q", wtPath, workDir)
 	}
-	if !republishOpenPR {
-		t.Fatal("expected startup sync to require existing PR publication")
-	}
-	if !strings.Contains(worktreeContext, "Pull Request Reconciliation Required") || !strings.Contains(worktreeContext, "pull request #1196") || !strings.Contains(worktreeContext, "not an audit-only turn") {
-		t.Fatalf("expected model-visible PR reconciliation context, got %q", worktreeContext)
-	}
+	require.Empty(t, worktreeContext)
 	persistedPR, err := prRepo.GetByTaskID(ctx, task.ID)
 	require.NoError(t, err)
-	require.True(t, persistedPR.NeedsRepublish)
+	require.False(t, persistedPR.NeedsRepublish)
 	if _, err := os.Stat(filepath.Join(wtPath, "main-only.txt")); err != nil {
 		t.Fatalf("expected followup worktree sync to include main-only.txt: %v", err)
 	}
 
-	_, retryContext, retryRepublish, err := h.resolveWorktreeWorkDir(ctx, task)
+	_, retryContext, err := h.resolveWorktreeWorkDir(ctx, task)
 	require.NoError(t, err)
-	require.True(t, retryRepublish, "durable publication requirement must survive an already-up-to-date retry")
-	require.Contains(t, retryContext, "Pull Request Reconciliation Required")
-
+	require.Empty(t, retryContext)
 	defaultBranch := service.GetDefaultBranch(repoDir)
 	cmd = exec.Command("git", "merge-base", "--is-ancestor", defaultBranch, "HEAD")
 	cmd.Dir = wtPath
@@ -5860,7 +5870,7 @@ func TestResolveWorktreeWorkDir_MergedStaleFollowupStartsFromCurrentTarget(t *te
 		t.Fatalf("git commit accepted main edit: %v\n%s", err, out)
 	}
 
-	workDir, worktreeContext, _, err := h.resolveWorktreeWorkDir(ctx, task)
+	workDir, worktreeContext, err := h.resolveWorktreeWorkDir(ctx, task)
 	if err != nil {
 		t.Fatalf("resolve worktree workdir should skip stale startup merge conflict: %v", err)
 	}
@@ -6120,147 +6130,7 @@ func TestCompleteWithSuccess_GitHubSDLCImplementationWithSuccessfullyReplacedPul
 	require.Equal(t, models.CategoryCompleted, updatedTask.Category)
 }
 
-func TestRepublishOpenPullRequestAfterStartupSyncPreservesPendingUntilCompletion(t *testing.T) {
-	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
-	prRepo := db.TaskPullRequests
-	h.SetTaskPullRequestRepo(prRepo)
-
-	project := &models.Project{Name: "Startup sync publication", RepoURL: "https://github.com/openvibely/openvibely", RepoPath: t.TempDir()}
-	require.NoError(t, h.projectSvc.Create(ctx, project))
-	task := &models.Task{
-		ProjectID: project.ID, Title: "Republish synchronized task", Category: models.CategoryActive, Status: models.StatusRunning,
-		Prompt: "Reconcile and publish", WorktreePath: t.TempDir(), WorktreeBranch: "task/synchronized", MergeTargetBranch: "main",
-	}
-	require.NoError(t, h.taskSvc.Create(ctx, task))
-	issueNumber := 1185
-	previousHead := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	publishedHead := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	require.NoError(t, prRepo.Upsert(ctx, &models.TaskPullRequest{
-		TaskID: task.ID, PRNumber: 1196, PRURL: "https://github.com/openvibely/openvibely/pull/1196", PRState: "open",
-		PublishedHeadSHA: previousHead, NeedsRepublish: true, IssueNumber: &issueNumber, IssueURL: "https://github.com/openvibely/openvibely/issues/1185",
-	}))
-
-	publishCalls := 0
-	h.SetGitHubService(&fakeGitHubService{
-		resolveRepoFn: func(context.Context, string, string) (*service.GitHubRepoRef, error) {
-			return &service.GitHubRepoRef{Owner: "openvibely", Name: "openvibely", FullName: "openvibely/openvibely", HTMLURL: "https://github.com/openvibely/openvibely"}, nil
-		},
-		publishBranchFn: func(_ context.Context, _ *service.GitHubRepoRef, req service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
-			publishCalls++
-			require.Equal(t, task.WorktreeBranch, req.Branch)
-			require.Equal(t, task.WorktreePath, req.WorktreePath)
-			require.Equal(t, "main", req.BaseBranch)
-			return &service.GitHubPublishBranchResult{HeadSHA: publishedHead}, nil
-		},
-		getPullRequestFn: func(context.Context, *service.GitHubRepoRef, int) (*service.GitHubPullRequest, error) {
-			return &service.GitHubPullRequest{Number: 1196, URL: "https://github.com/openvibely/openvibely/pull/1196", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: publishedHead}, nil
-		},
-	})
-
-	publication, err := h.republishOpenPullRequestAfterStartupSync(ctx, task.ID)
-	require.NoError(t, err)
-	require.Equal(t, &startupSyncPublication{prNumber: 1196, headSHA: publishedHead}, publication)
-	require.Equal(t, 1, publishCalls)
-	reloaded, err := prRepo.GetByTaskID(ctx, task.ID)
-	require.NoError(t, err)
-	require.Equal(t, publishedHead, reloaded.PublishedHeadSHA)
-	require.Equal(t, 1196, reloaded.PRNumber)
-	require.True(t, reloaded.NeedsRepublish)
-}
-
-func TestStartupSyncSkipsClosedLivePullRequestAndCancelsPendingPublication(t *testing.T) {
-	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
-	prRepo := db.TaskPullRequests
-	h.SetTaskPullRequestRepo(prRepo)
-	project := &models.Project{Name: "Closed startup PR", RepoURL: "https://github.com/openvibely/openvibely", RepoPath: t.TempDir()}
-	require.NoError(t, h.projectSvc.Create(ctx, project))
-	task := &models.Task{ProjectID: project.ID, Title: "Closed PR follow-up", Prompt: "Continue work", Category: models.CategoryActive, Status: models.StatusRunning, WorktreeBranch: "task/closed-followup"}
-	require.NoError(t, h.taskSvc.Create(ctx, task))
-	require.NoError(t, prRepo.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 1196, PRState: "open", NeedsRepublish: true}))
-	publishCalls := 0
-	createCalls := 0
-	h.SetGitHubService(&fakeGitHubService{
-		resolveRepoFn: func(context.Context, string, string) (*service.GitHubRepoRef, error) {
-			return &service.GitHubRepoRef{Owner: "openvibely", Name: "openvibely", FullName: "openvibely/openvibely", HTMLURL: "https://github.com/openvibely/openvibely"}, nil
-		},
-		getPullRequestFn: func(_ context.Context, _ *service.GitHubRepoRef, number int) (*service.GitHubPullRequest, error) {
-			require.Equal(t, 1196, number)
-			return &service.GitHubPullRequest{Number: 1196, URL: "https://github.com/openvibely/openvibely/pull/1196", State: "closed"}, nil
-		},
-		publishBranchFn: func(context.Context, *service.GitHubRepoRef, service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
-			publishCalls++
-			return nil, errors.New("closed PR must not publish")
-		},
-		createPRFn: func(context.Context, *service.GitHubRepoRef, service.GitHubCreatePullRequestRequest) (*service.GitHubPullRequest, error) {
-			createCalls++
-			return nil, errors.New("closed PR must not be replaced")
-		},
-	})
-
-	reservation, err := h.reserveStartupSyncPublication(ctx, task)
-	require.NoError(t, err)
-	require.False(t, reservation.active)
-	publication, err := h.republishOpenPullRequestAfterStartupSync(ctx, task.ID)
-	require.NoError(t, err)
-	require.Nil(t, publication)
-	require.Zero(t, publishCalls)
-	require.Zero(t, createCalls)
-	recorded, err := prRepo.GetByTaskID(ctx, task.ID)
-	require.NoError(t, err)
-	require.Equal(t, 1196, recorded.PRNumber)
-	require.Equal(t, "closed", recorded.PRState)
-	require.False(t, recorded.NeedsRepublish)
-}
-
-func TestStartupSyncPublicationDoesNotReadPRAfterSuccessfulPublish(t *testing.T) {
-	h, _, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
-	prRepo := db.TaskPullRequests
-	h.SetTaskPullRequestRepo(prRepo)
-	project := &models.Project{Name: "PR closes during publication", RepoURL: "https://github.com/openvibely/openvibely", RepoPath: t.TempDir()}
-	require.NoError(t, h.projectSvc.Create(ctx, project))
-	task := &models.Task{ProjectID: project.ID, Title: "PR closes during publication", Prompt: "Continue work", Category: models.CategoryActive, Status: models.StatusRunning, WorktreeBranch: "task/closes-during-publish", MergeTargetBranch: "main"}
-	require.NoError(t, h.taskSvc.Create(ctx, task))
-	require.NoError(t, prRepo.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 1196, PRState: "open", NeedsRepublish: true}))
-	getCalls := 0
-	createCalls := 0
-	h.SetGitHubService(&fakeGitHubService{
-		resolveRepoFn: func(context.Context, string, string) (*service.GitHubRepoRef, error) {
-			return &service.GitHubRepoRef{Owner: "openvibely", Name: "openvibely", FullName: "openvibely/openvibely", HTMLURL: "https://github.com/openvibely/openvibely"}, nil
-		},
-		getPullRequestFn: func(_ context.Context, _ *service.GitHubRepoRef, number int) (*service.GitHubPullRequest, error) {
-			require.Equal(t, 1196, number)
-			getCalls++
-			state := "open"
-			if getCalls >= 3 {
-				state = "closed"
-			}
-			return &service.GitHubPullRequest{Number: 1196, URL: "https://github.com/openvibely/openvibely/pull/1196", State: state, HeadRef: task.WorktreeBranch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
-		},
-		publishBranchFn: func(context.Context, *service.GitHubRepoRef, service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
-			return &service.GitHubPublishBranchResult{HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
-		},
-		createPRFn: func(context.Context, *service.GitHubRepoRef, service.GitHubCreatePullRequestRequest) (*service.GitHubPullRequest, error) {
-			createCalls++
-			return nil, errors.New("closed PR must not be replaced")
-		},
-	})
-
-	publication, err := h.republishOpenPullRequestAfterStartupSync(ctx, task.ID)
-	require.NoError(t, err)
-	require.Equal(t, &startupSyncPublication{prNumber: 1196, headSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, publication)
-	require.Equal(t, 2, getCalls)
-	require.Zero(t, createCalls)
-	recorded, err := prRepo.GetByTaskID(ctx, task.ID)
-	require.NoError(t, err)
-	require.Equal(t, 1196, recorded.PRNumber)
-	require.Equal(t, "open", recorded.PRState)
-	require.True(t, recorded.NeedsRepublish)
-}
-
-func TestProcessStreamingResponseRepublishesOpenPRAfterStartupSync(t *testing.T) {
+func TestProcessStreamingResponseAutoOffDoesNotPublishAfterStartupSync(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
 	h.workerSvc = nil
 	ctx := context.Background()
@@ -6313,80 +6183,20 @@ func TestProcessStreamingResponseRepublishesOpenPRAfterStartupSync(t *testing.T)
 
 	h.processStreamingResponse(streamingResponseParams{
 		ExecID: exec.ID, TaskID: task.ID, Message: exec.PromptSent, Agent: *agent, ProjectID: project.ID,
-		IsTaskFollowup: true, Task: task, RepublishOpenPRAfterStartupSync: true,
+		IsTaskFollowup: true, Task: task,
 	})
 
-	require.Equal(t, 1, publishCalls)
-	require.Equal(t, 2, getCalls, "completion must not read PR state again after successful publication")
+	require.Zero(t, publishCalls)
+	require.Zero(t, getCalls)
 	completed, err := h.execRepo.GetByID(ctx, exec.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecCompleted, completed.Status)
 	reloaded, err := prRepo.GetByTaskID(ctx, task.ID)
 	require.NoError(t, err)
-	require.Equal(t, publishedHead, reloaded.PublishedHeadSHA)
-	require.False(t, reloaded.NeedsRepublish)
+	require.NotEqual(t, publishedHead, reloaded.PublishedHeadSHA)
 }
 
-func TestProcessStreamingResponseKeepsStartupSyncPublicationPendingAfterFailure(t *testing.T) {
-	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	h.workerSvc = nil
-	ctx := context.Background()
-	prRepo := db.TaskPullRequests
-	h.SetTaskPullRequestRepo(prRepo)
-
-	agent := createAgent(t, llmConfigRepo)
-	project := &models.Project{Name: "Failed synchronized publication", RepoURL: "https://github.com/openvibely/openvibely", RepoPath: t.TempDir()}
-	require.NoError(t, h.projectSvc.Create(ctx, project))
-	task := &models.Task{
-		ProjectID: project.ID, Title: "Failed synchronized publication", Prompt: "Reconcile", Category: models.CategoryActive, Status: models.StatusRunning,
-		AgentID: &agent.ID, WorktreePath: t.TempDir(), WorktreeBranch: "task/failed-synchronized-publication", MergeTargetBranch: "main",
-	}
-	require.NoError(t, h.taskSvc.Create(ctx, task))
-	require.NoError(t, prRepo.Upsert(ctx, &models.TaskPullRequest{
-		TaskID: task.ID, PRNumber: 1196, PRURL: "https://github.com/openvibely/openvibely/pull/1196", PRState: "open",
-		PublishedHeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", NeedsRepublish: true,
-	}))
-	var executionID string
-	h.SetGitHubService(&fakeGitHubService{
-		resolveRepoFn: func(context.Context, string, string) (*service.GitHubRepoRef, error) {
-			return &service.GitHubRepoRef{Owner: "openvibely", Name: "openvibely", FullName: "openvibely/openvibely", HTMLURL: "https://github.com/openvibely/openvibely"}, nil
-		},
-		getPullRequestFn: func(context.Context, *service.GitHubRepoRef, int) (*service.GitHubPullRequest, error) {
-			return &service.GitHubPullRequest{Number: 1196, State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
-		},
-		publishBranchFn: func(context.Context, *service.GitHubRepoRef, service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
-			duringPublish, err := h.execRepo.GetByID(ctx, executionID)
-			require.NoError(t, err)
-			require.Equal(t, models.ExecRunning, duringPublish.Status, "failed publication must not finalize execution or automation first")
-			return nil, errors.New("temporary publication failure")
-		},
-	})
-	mock := testutil.NewMockLLMCaller()
-	mock.Response = "Reconciliation validation passed."
-	mock.TextOnly = mock.Response
-	h.llmSvc.SetLLMCaller(mock)
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
-		ex.PromptSent = "Reconcile synchronized branch"
-		ex.IsFollowup = true
-	})
-	executionID = exec.ID
-
-	h.processStreamingResponse(streamingResponseParams{
-		ExecID: exec.ID, TaskID: task.ID, Message: exec.PromptSent, Agent: *agent, ProjectID: project.ID,
-		IsTaskFollowup: true, Task: task, RepublishOpenPRAfterStartupSync: true,
-	})
-
-	failed, err := h.execRepo.GetByID(ctx, exec.ID)
-	require.NoError(t, err)
-	require.Equal(t, models.ExecFailed, failed.Status)
-	require.Contains(t, failed.ErrorMessage, "temporary publication failure")
-	reloaded, err := prRepo.GetByTaskID(ctx, task.ID)
-	require.NoError(t, err)
-	require.True(t, reloaded.NeedsRepublish)
-}
-
-func TestCompleteWithSuccessDefersStartupSyncPublicationForPendingSteering(t *testing.T) {
+func TestCompleteWithSuccessDefersGitForPendingSteering(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
 	ctx := context.Background()
 	prRepo := db.TaskPullRequests
@@ -6426,7 +6236,7 @@ func TestCompleteWithSuccessDefersStartupSyncPublicationForPendingSteering(t *te
 		},
 	})
 
-	outcome, err := h.completeWithSuccessWithPRReconciliation(ctx, exec.ID, task.ID, "waiting for steering", task.WorktreePath, 0, 1, true)
+	outcome, err := h.completeTaskSuccess(ctx, exec.ID, task.ID, "waiting for steering", task.WorktreePath, 0, 1)
 	require.NoError(t, err)
 	require.Equal(t, persistence.CompleteSuccessPendingSteering, outcome)
 	require.Zero(t, publishCalls)
@@ -6578,7 +6388,8 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 		Category: models.CategoryActive, Priority: 2, Prompt: "Test",
 		Status: models.StatusRunning,
 	}
-	if err := h.taskSvc.Create(ctx, task); err != nil {
+	creator := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	if err := h.taskSvc.Create(creator, task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -6616,7 +6427,7 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 	}
 
 	// Verify failure alert was created
-	alerts, err := h.alertSvc.ListByProject(ctx, project.ID, 100)
+	alerts, err := h.alertSvc.ListByProject(creator, project.ID, 100)
 	if err != nil {
 		t.Fatalf("failed to list alerts: %v", err)
 	}
@@ -6708,7 +6519,8 @@ func TestCompleteWithFailure_WorksWithExpiredContext(t *testing.T) {
 		Category: models.CategoryActive, Priority: 2, Prompt: "Test",
 		Status: models.StatusRunning,
 	}
-	if err := h.taskSvc.Create(ctx, task); err != nil {
+	creator := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	if err := h.taskSvc.Create(creator, task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -6747,7 +6559,7 @@ func TestCompleteWithFailure_WorksWithExpiredContext(t *testing.T) {
 	}
 
 	// Verify alert was created even with expired caller context
-	alerts, err := h.alertSvc.ListByProject(ctx, project.ID, 100)
+	alerts, err := h.alertSvc.ListByProject(creator, project.ID, 100)
 	if err != nil {
 		t.Fatalf("failed to list alerts: %v", err)
 	}
@@ -8955,6 +8767,10 @@ func TestQueuedFailedRetryPreservesSourceAndExcludesItOnPromotion(t *testing.T) 
 	})
 	require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusQueued))
 
+	h.broadcaster = events.NewBroadcaster()
+	sub, err := h.broadcaster.SubscribeProject(project.ID)
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(sub)
 	handled, err := h.RetryLatestFailedTaskThreadFollowup(ctx, task.ID)
 	require.NoError(t, err)
 	require.True(t, handled)
@@ -8962,6 +8778,12 @@ func TestQueuedFailedRetryPreservesSourceAndExcludesItOnPromotion(t *testing.T) 
 	require.NoError(t, err)
 	require.NotNil(t, queued)
 	require.Equal(t, failed.ID, queued.RetrySourceExecutionID)
+	require.Len(t, sub, 1)
+	event := <-sub
+	require.Equal(t, events.TaskThreadInputQueued, event.Type)
+	require.Equal(t, task.ID, event.TaskID)
+	require.Equal(t, queued.ID, event.PendingInputID)
+	require.Equal(t, failed.PromptSent, event.Message)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "ok"
@@ -9047,7 +8869,7 @@ func TestCompleteExecutionSuccessAtomicBoardState(t *testing.T) {
 				// Exercise the transaction guard itself, beyond handler readiness.
 				outcome, err = h.taskRepo.CompleteExecutionSuccess(ctx, execution.ID, "done", 1, 2)
 			} else {
-				outcome, err = h.completeWithSuccessWithPRReconciliation(ctx, execution.ID, task.ID, "done", "", 1, 2, false)
+				outcome, err = h.completeTaskSuccess(ctx, execution.ID, task.ID, "done", "", 1, 2)
 			}
 			if scenario == "task write failure" {
 				require.ErrorContains(t, err, "task completion rejected")
@@ -9355,4 +9177,188 @@ func TestProcessStreamingResponse_TaskFollowupEditTask(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, foreign.Title, unchanged.Title)
 	require.Equal(t, foreign.Prompt, unchanged.Prompt)
+}
+
+func TestCompleteWithSuccessFollowupGitActionFailure(t *testing.T) {
+	for _, action := range []string{models.GitMerge, models.GitCreatePR} {
+		t.Run(action, func(t *testing.T) {
+			h, _, _, db := setupTestHandlerWithStores(t)
+			ctx := t.Context()
+			p := &models.Project{Name: "Follow-up", RepoPath: createHandlerTestGitRepo(t)}
+			require.NoError(t, h.projectRepo.Create(ctx, p))
+			task := &models.Task{ProjectID: p.ID, Title: "Post changes", Category: models.CategoryActive, Status: models.StatusRunning, GitAutoAction: action, MergeTargetBranch: gitCurrentBranch(t, p.RepoPath)}
+			require.NoError(t, h.taskRepo.Create(ctx, task))
+			h.worktreeSvc = service.NewWorktreeService(h.taskRepo, h.projectRepo, db.Settings)
+			dir, _, err := h.worktreeSvc.SetupWorktree(ctx, task, p.RepoPath)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "test.txt"), []byte("change"), 0644))
+			require.NoError(t, h.taskRepo.UpdateDetailProperty(ctx, task.ID, "merge_target_branch", "missing-target"))
+			e := &models.Execution{TaskID: task.ID, AgentConfigID: firstAgentID(t, h), Status: models.ExecRunning, IsFollowup: true}
+			require.NoError(t, h.execRepo.Create(ctx, e))
+			h.completeWithSuccess(ctx, e.ID, task.ID, "finished", dir, 2, 5)
+			current, err := h.taskRepo.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusFailed, current.Status)
+			require.NotEmpty(t, current.GitAutoError)
+			failed, err := h.execRepo.GetByID(ctx, e.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecFailed, failed.Status)
+			require.Contains(t, failed.ErrorMessage, current.GitAutoError)
+		})
+	}
+}
+
+func TestSendToTaskDeliveryModes(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Delivery modes")
+	task := createTask(t, h, project.ID, "Destination", func(task *models.Task) {
+		task.Category = models.CategoryActive
+		task.Status = models.StatusRunning
+		task.AgentID = &agent.ID
+	})
+	params := streamingResponseParams{ProjectID: project.ID}
+	send := func(mode string) (string, error) {
+		return h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+task.ID+`","message":"correction"`+mode+`}`))
+	}
+	active := createExec(t, h, task.ID, agent.ID, func(e *models.Execution) { e.Status = models.ExecRunning })
+	for _, invalid := range []string{"auto", "", "STEER"} {
+		_, err := send(`,"mode":"` + invalid + `"`)
+		require.ErrorContains(t, err, "queue or steer")
+	}
+	pending, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	out, err := send(`,"mode":"steer"`)
+	require.NoError(t, err)
+	steers, err := h.threadInputRepo.PreparePendingSteering(ctx, active.ID, active.ID)
+	require.NoError(t, err)
+	require.Len(t, steers, 1)
+	require.Contains(t, out, `"status":"steered"`)
+	require.Contains(t, out, `"message_id":"`+steers[0].ID+`"`)
+	require.Contains(t, out, `"mode":"steer"`)
+	require.NotContains(t, out, "queued_message_id")
+	for _, mode := range []string{"", `,"mode":"queue"`} {
+		out, err = send(mode)
+		require.NoError(t, err)
+		require.Contains(t, out, `"mode":"queue"`)
+		require.Contains(t, out, `"queued_message_id"`)
+	}
+	h.requeuePendingSteeringForExecution(ctx, active.ID)
+	out, err = send(`,"mode":"steer"`)
+	require.NoError(t, err)
+	require.Contains(t, out, `"status":"queued"`)
+	pending, err = h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 4)
+	for _, input := range pending {
+		require.Equal(t, models.ThreadInputModeQueued, input.InputMode)
+	}
+	for _, status := range []models.TaskStatus{models.StatusPending, models.StatusCompleted, models.StatusFailed, models.StatusCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			idle := createTask(t, h, project.ID, "Idle "+string(status), func(task *models.Task) {
+				task.Category = models.CategoryBacklog
+				if status == models.StatusCompleted {
+					task.Category = models.CategoryCompleted
+				}
+				task.Status = status
+				task.AgentID = &agent.ID
+			})
+			var started []string
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				started = append(started, params.ExecID)
+				require.Equal(t, idle.ID, params.TaskID)
+				require.Equal(t, "correction", params.Message)
+				if params.updateWorkDone != nil {
+					params.updateWorkDone()
+				}
+				return nil
+			}
+			out, err := h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+idle.ID+`","message":"correction","mode":"steer"}`))
+			require.NoError(t, err)
+			require.Len(t, started, 1)
+			require.Contains(t, out, `"status":"started"`)
+			require.Contains(t, out, `"execution_id":"`+started[0]+`"`)
+		})
+	}
+}
+
+func TestSendToTaskReportsImmediateFollowupFailure(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Follow-up startup")
+	for _, status := range []models.ExecutionStatus{models.ExecFailed, models.ExecCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			task := createTask(t, h, project.ID, string(status), func(task *models.Task) {
+				task.Category = models.CategoryCompleted
+				task.Status = models.StatusCompleted
+				task.AgentID = &agent.ID
+			})
+			var execID string
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				if params.updateWorkDone != nil {
+					defer params.updateWorkDone()
+				}
+				execID = params.ExecID
+				require.NoError(t, h.execRepo.Complete(ctx, execID, status, "", "stopped during setup", 0, 0))
+				return nil
+			}
+			out, err := h.executeSendToTaskTool(ctx, streamingResponseParams{ProjectID: project.ID}, []byte(`{"task_id":"`+task.ID+`","message":"correction","mode":"steer"}`))
+			require.NoError(t, err)
+			var result map[string]any
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			require.Equal(t, false, result["ok"])
+			require.Equal(t, string(status), result["status"])
+			require.Equal(t, "stopped during setup", result["error"])
+			require.Equal(t, execID, result["execution_id"])
+		})
+	}
+}
+
+type failingInputRefreshStore struct {
+	persistence.ThreadInputStore
+	started int
+}
+
+func (s *failingInputRefreshStore) GetByID(ctx context.Context, id string) (*models.ThreadInput, error) {
+	if s.started > 0 {
+		return nil, errors.New("input lookup failed")
+	}
+	return s.ThreadInputStore.GetByID(ctx, id)
+}
+
+func TestSendToTaskReportsUnknownWhenStartupRefreshFails(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Startup refresh")
+	task := createTask(t, h, project.ID, "Idle", func(task *models.Task) {
+		task.Category = models.CategoryCompleted
+		task.Status = models.StatusCompleted
+		task.AgentID = &agent.ID
+	})
+	store := &failingInputRefreshStore{ThreadInputStore: h.threadInputRepo}
+	h.threadInputRepo = store
+	h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+		store.started++
+		if params.updateWorkDone != nil {
+			params.updateWorkDone()
+		}
+		return nil
+	}
+	out, err := h.executeSendToTaskTool(ctx, streamingResponseParams{ProjectID: project.ID}, []byte(`{"task_id":"`+task.ID+`","message":"correction","mode":"steer"}`))
+	require.NoError(t, err)
+	var result map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Equal(t, true, result["ok"])
+	require.Equal(t, "unknown", result["status"])
+	require.Contains(t, result["message"], "Message accepted")
+	require.NotContains(t, result, "queued_message_id")
+	require.Equal(t, 1, store.started)
+	saved, err := store.ThreadInputStore.GetByID(ctx, result["message_id"].(string))
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	require.Equal(t, models.ThreadInputApplied, saved.InputStatus)
 }

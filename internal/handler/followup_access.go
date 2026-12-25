@@ -130,7 +130,7 @@ func (h *Handler) requireFollowupAccess(ctx context.Context, params streamingRes
 		}
 	}
 	permission := authz.Edit
-	if task.AutoMerge || task.AutoMergeOnGoalAchieved || task.CreatedVia == models.TaskOriginWebhook {
+	if task.HasGitAutomation() || task.CreatedVia == models.TaskOriginWebhook {
 		permission = authz.Manage
 	}
 	if params.AutomationContext != nil && (params.AutomationContext.OriginTask || len(params.AutomationContext.Bindings) > 0) {
@@ -159,6 +159,7 @@ func (h *Handler) rejectUnauthorizedQueuedFollowup(ctx context.Context, input mo
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadInputCancelled, ProjectID: input.ProjectID, TaskID: input.TaskID, PendingInputID: input.ID, Message: "Queued follow-up cancelled because access is no longer available"})
 	}
+	h.recheckSwarmAfterInputCancellation(context.WithoutCancel(ctx), &input)
 	go h.PromoteQueuedTaskThreadInput(input.TaskID)
 	return cause
 }

@@ -14,7 +14,7 @@ import (
 func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var mu sync.Mutex
-	free, failed := false, false
+	free, failed, guest := false, false, false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -34,7 +34,7 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 				return
 			}
 			mu.Lock()
-			isFree, isFailed := free, failed
+			isFree, isFailed, isGuest := free, failed, guest
 			mu.Unlock()
 			daily, weekly, monthly := 25.0, 50.0, 75.0
 			if isFree {
@@ -49,6 +49,10 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 				{"limit_key": "weekly", "label": "Weekly limit", "window_minutes": 10080, "used_percent": weekly},
 				{"limit_key": "monthly", "label": "Monthly limit", "used_percent": monthly},
 			}, "managed_credit": map[string]any{"included_micro_usd": 0, "purchased_micro_usd": 1234567, "use_extra_credit": true, "billing_url": "https://openvibely.ai/billing/inference"}}
+			if isGuest {
+				account = map[string]any{"provider": "openvibely", "guest": true, "guest_provider_id": "guest-provider", "guest_status": "Free guest access", "plan_type": "Free guest"}
+				errText = ""
+			}
 			json.NewEncoder(w).Encode(map[string]any{"snapshots": map[string]any{"ov": map[string]any{"account_limits": []any{account}, "error": errText, "resets": map[string]any{"available_count": 0}}}})
 		default:
 			w.WriteHeader(204)
@@ -57,6 +61,8 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "managed-usage-rail", func(b *composerFocusCDP) {
 		b.waitFor("managed meter", `String(!!document.querySelector('.rail-account[data-key="ov"]'))`, "true")
+		// This scenario exercises the two-ring logo style, not the default dots.
+		b.evaluate(`openVibelyDisplay.set('meters','logos'); 'ring style'`)
 		b.waitFor("two rings and existing theme icon", `String(document.querySelectorAll('[data-key="ov"] svg circle').length===2 && !!document.querySelector('[data-key="ov"] .ov-provider-icon-light') && !!document.querySelector('[data-key="ov"] .ov-provider-icon-dark'))`, "true")
 		b.click(`[data-key="ov"]`)
 		b.waitFor("three popup meters", `String(document.querySelectorAll('#rail-account-popup [role="meter"]').length)`, "3")
@@ -71,5 +77,20 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 		mu.Unlock()
 		b.evaluate(`document.querySelector('#rail-account-popup [data-action="refresh"]').click(); 'refresh'`)
 		b.waitFor("stale warning retains credit", `String(document.getElementById('rail-account-popup').textContent.includes('Usage is stale') && document.getElementById('rail-account-popup').textContent.includes('$1.234567'))`, "true")
+		b.evaluate(`window.ovDirectReconnect.start=options=>{window.reconnectURL=options.url('/models/oauth/setup');window.reconnectID=options.id;options.changed({ready:true,manual:false})};const a=window.openVibelyAccountRail.accounts[0]; a.needsReauth=true; a.provider_connection_id='ov-connection'; document.querySelector('[data-key="ov"]').click(); document.querySelector('[data-key="ov"]').click(); 'ready'`)
+		b.click(`#rail-account-popup [data-action="reconnect"]`)
+		b.waitFor("reconnect preserves project", `String(window.reconnectURL)`, `/models/oauth/setup?project_id=project`)
+		b.waitFor("reconnect opens correct account", `String(window.reconnectID)`, `ov-connection`)
+		b.waitFor("reconnect leaves current page intact", `String(!!document.querySelector('[data-chat-transcript]') && !document.querySelector('dialog[open]'))`, "true")
+		b.click(`[data-key="ov"]`)
+		b.evaluate(`window.openVibelyAccountRail.accounts[0].needsReauth=false; document.querySelector('[data-key="ov"]').click(); document.querySelector('[data-key="ov"]').click(); 'reset'`)
+		mu.Lock()
+		guest = true
+		mu.Unlock()
+		b.evaluate(`document.querySelector('#rail-account-popup [data-action="refresh"]').click(); 'refresh'`)
+		b.waitFor("guest popup without credit", `String(JSON.stringify([...document.getElementById('rail-account-popup').children].map(n=>n.textContent)) === JSON.stringify(['OpenVibely', 'Free guest', 'Sign in']) && !document.getElementById('rail-account-popup').textContent.includes('$') && !document.querySelector('#rail-account-popup [role="meter"]') && !!document.querySelector('#rail-account-popup [data-action="sign-in"]'))`, "true")
+		b.waitFor("guest rail uses OV icon without allowance", `String(document.querySelectorAll('[data-key="ov"] svg circle').length===0 && !!document.querySelector('[data-key="ov"] .ov-provider-icon-light'))`, "true")
+		b.evaluate(`window.ovDirectReconnect.start=options=>{window.guestSignIn=options.id};document.querySelector('#rail-account-popup [data-action="sign-in"]').click();'sign-in'`)
+		b.waitFor("guest sign in uses guest connection", `String(window.guestSignIn)`, `guest-provider`)
 	})
 }

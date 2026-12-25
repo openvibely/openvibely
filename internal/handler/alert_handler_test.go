@@ -8,8 +8,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/lifecycle"
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
@@ -126,7 +129,7 @@ func TestHandler_AlertMutationHTMXRefreshContract(t *testing.T) {
 		}
 		require.NoError(t, invoke(c))
 		assertCode(t, rec, http.StatusOK)
-		assertAlertBadgeUpdate(t, rec)
+		assertNoHTTPBadgeUpdate(t, rec)
 		require.Contains(t, rec.Body.String(), `id="alerts-content"`)
 		return rec
 	}
@@ -522,7 +525,7 @@ func TestHandler_MarkAlertRead(t *testing.T) {
 		err := h.MarkAlertRead(c)
 		require.NoError(t, err)
 		assertCode(t, rec, http.StatusOK)
-		assertAlertBadgeUpdate(t, rec)
+		assertNoHTTPBadgeUpdate(t, rec)
 
 		// Verify alert is marked as read
 		updatedAlert, err := h.alertSvc.GetByIDAdmin(context.Background(), alert.ID)
@@ -572,7 +575,7 @@ func TestHandler_MarkAllAlertsRead(t *testing.T) {
 		err := h.MarkAllAlertsRead(c)
 		require.NoError(t, err)
 		assertCode(t, rec, http.StatusOK)
-		assertAlertBadgeUpdate(t, rec)
+		assertNoHTTPBadgeUpdate(t, rec)
 		assertNotContains(t, rec, "badge-error badge-sm ml-2")
 
 		// Verify all alerts are marked as read
@@ -713,7 +716,7 @@ func TestHandler_DeleteAlert(t *testing.T) {
 		err := h.DeleteAlert(c)
 		require.NoError(t, err)
 		assertCode(t, rec, http.StatusOK)
-		assertAlertBadgeUpdate(t, rec)
+		assertNoHTTPBadgeUpdate(t, rec)
 
 		// Response should contain updated list without deleted alert
 		assertNotContains(t, rec, alert1.Title)
@@ -768,45 +771,6 @@ func TestHandler_GetPendingAlertCountIsProjectScoped(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, httpErr.Code)
 }
 
-func TestHandler_GetUnreadAlertCount(t *testing.T) {
-	t.Run("returns correct unread count", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		project := createProject(t, h, "Test Project")
-
-		// Create alerts
-		createAlert(t, h, project.ID, "Unread 1")
-		createAlert(t, h, project.ID, "Unread 2")
-		createAlert(t, h, project.ID, "Unread 3")
-
-		// Get unread count
-		req := httptest.NewRequest(http.MethodGet, "/alerts/unread-count?project_id="+project.ID, nil)
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
-
-		err := h.GetUnreadAlertCount(c)
-		require.NoError(t, err)
-		assertCode(t, rec, http.StatusOK)
-		assertContains(t, rec, "3")
-		assertContains(t, rec, "badge-error")
-	})
-
-	t.Run("returns zero for no alerts", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		project := createProject(t, h, "Test Project")
-
-		req := httptest.NewRequest(http.MethodGet, "/alerts/unread-count?project_id="+project.ID, nil)
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
-
-		err := h.GetUnreadAlertCount(c)
-		require.NoError(t, err)
-		assertCode(t, rec, http.StatusOK)
-		// Zero count typically shows no badge or a "0"
-		body := rec.Body.String()
-		require.True(t, contains(body, "0") || !contains(body, "alert-badge"))
-	})
-}
-
 func TestHandler_DeleteAllAlerts(t *testing.T) {
 	t.Run("deletes all alerts for project", func(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
@@ -825,7 +789,7 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 		err := h.DeleteAllAlerts(c)
 		require.NoError(t, err)
 		assertCode(t, rec, http.StatusOK)
-		assertAlertBadgeUpdate(t, rec)
+		assertNoHTTPBadgeUpdate(t, rec)
 		assertContains(t, rec, "No alerts. You're all clear!")
 
 		// Verify all alerts are deleted
@@ -887,3 +851,105 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 }
 
 // Helper function to check if string contains substring
+
+func TestCustomHookRuntimeGrants(t *testing.T) {
+	h, _, _ := setupTestHandler(t)
+	project := createProject(t, h, "Hook tools")
+	ctx := context.Background()
+	task := models.Task{ID: "source", ProjectID: project.ID}
+	agent := &models.Agent{Tools: []string{"create_notification", "get_alert", "view_task_thread", "decide_alert"}}
+	rt := h.CustomHookRuntimeTools(ctx, task, agent, models.LifecycleAfterComplete)
+	require.NotNil(t, rt)
+	for _, name := range []string{"create_notification", "get_alert", "view_task_thread"} {
+		require.True(t, rt.HasDefinition(name), name)
+	}
+	for _, name := range []string{"decide_alert", "list_alerts", "send_to_task"} {
+		require.False(t, rt.HasDefinition(name), name)
+		_, handled, _, _ := rt.Executor(ctx, name, nil)
+		require.False(t, handled)
+	}
+}
+
+type notificationHookInvoker struct {
+	artifactID string
+	output     string
+}
+
+func (i *notificationHookInvoker) Invoke(ctx context.Context, _ models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
+	i.artifactID = llmcontracts.ArtifactExecutionIDFromContext(ctx)
+	out, handled, bad, err := in.Tools.Executor(ctx, "create_notification", []byte(`{"action":"follow_up","title":"Check","type":"suggestion","body":"Verify the proposed fix"}`))
+	if err != nil {
+		return nil, err
+	}
+	if !handled || bad {
+		return nil, fmt.Errorf("notification tool failed: %s", out)
+	}
+	i.output = out
+	return json.RawMessage(`{"summary":"Sent notification","changed_paths":[]}`), nil
+}
+
+func TestCustomHookFollowupNotificationDetail(t *testing.T) {
+	h, e, configs, db := setupTestHandlerWithStores(t)
+	project := createProject(t, h, "Hook alert")
+	ctx := t.Context()
+	task := models.Task{ProjectID: project.ID, Title: "source task", Category: models.CategoryCompleted, Status: models.StatusCompleted, Priority: 2}
+	require.NoError(t, db.Tasks.Create(ctx, &task))
+	config := createAgent(t, configs)
+	exec := &models.Execution{TaskID: task.ID, AgentConfigID: config.ID, Status: models.ExecCompleted, PromptSent: "implement"}
+	require.NoError(t, db.Executions.Create(ctx, exec))
+	agent := &models.Agent{Name: "Check", Enabled: true, Tools: []string{"create_notification"}}
+	require.NoError(t, db.Agents.Create(ctx, agent))
+	require.NoError(t, db.Lifecycle.CreateHook(ctx, &models.AgentLifecycleHook{AgentID: agent.ID, When: models.LifecycleAfterComplete, Enabled: true, SkillKey: "check", OutputContract: models.OutputContractActivitySummary}))
+	invoker := &notificationHookInvoker{}
+	runner := lifecycle.NewRunner(db.Lifecycle, invoker, nil)
+	done := make(chan models.LifecycleExecution, 1)
+	runner.SetExecutionChangedObserver(func(_ context.Context, _ string, row models.LifecycleExecution) {
+		if row.CompletedAt != nil {
+			done <- row
+		}
+	})
+	worker := service.NewWorkerService(nil, 0, db.Projects)
+	worker.SetTaskRepo(db.Tasks)
+	worker.SetLifecycleAgentRepo(db.Agents)
+	worker.SetLifecycleRepo(db.Lifecycle)
+	worker.SetLifecycleRunner(runner)
+	worker.SetHookToolProvider(h.CustomHookRuntimeTools)
+	run := func() models.LifecycleExecution {
+		turn := worker.PrepareLifecycleTurn(ctx, task)
+		service.CaptureHookBaseline(turn.Ctx, "", exec.ID)
+		turn.AfterComplete(nil, llmcontracts.ChatContext{})
+		select {
+		case row := <-done:
+			return row
+		case <-time.After(5 * time.Second):
+			t.Fatal("hook did not finish")
+			return models.LifecycleExecution{}
+		}
+	}
+	row := run()
+	require.Equal(t, models.LifecycleExecCompleted, row.Status, row.Error)
+	require.Equal(t, row.ID, invoker.artifactID)
+	require.NotEqual(t, exec.ID, row.ID)
+	out := invoker.output
+	var response struct {
+		Notification models.Alert `json:"notification"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &response), out)
+	a := response.Notification
+	require.Equal(t, &task.ID, a.SourceTaskID)
+	require.Equal(t, &exec.ID, a.ExecutionID)
+	req := httptest.NewRequest(http.MethodGet, "/alerts/"+a.ID+"?project_id="+project.ID, nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	c.SetParamNames("id")
+	c.SetParamValues(a.ID)
+	require.NoError(t, h.GetAlertDetail(c))
+	require.Contains(t, rec.Body.String(), a.FollowupInstructions())
+	require.Contains(t, rec.Body.String(), "Approve and queue follow-up")
+
+	// A delayed hook must never attach its instructions to a newer execution.
+	require.NoError(t, db.Executions.Create(ctx, &models.Execution{TaskID: task.ID, AgentConfigID: config.ID, Status: models.ExecCompleted, PromptSent: "another turn"}))
+	stale := run()
+	require.Equal(t, models.LifecycleExecFailed, stale.Status)
+	require.Contains(t, stale.Error, "follow-up requires a current task execution")
+}

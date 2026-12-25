@@ -7,6 +7,8 @@ type ScheduleSkip struct {
 	StartAt    int64  `json:"start_at"`
 	EndAt      int64  `json:"end_at"`
 	Restored   bool   `json:"restored,omitempty"`
+	// Aggregate calendars map project blackouts to each visible schedule ID.
+	ProjectWide bool `json:"project_wide,omitempty"`
 }
 
 type ScheduleSkipChange struct {
@@ -15,6 +17,10 @@ type ScheduleSkipChange struct {
 }
 
 type ScheduleCalendarState struct {
+	// ProjectSkips preserves project-wide intervals for every editable project in
+	// an aggregate calendar, including projects with no schedules or exclusions.
+	// Card status continues to use the schedule-scoped Skips entries.
+	ProjectSkips map[string][]ScheduleSkip `json:"project_skips,omitempty"`
 	// ProjectPauses maps schedule IDs to the owning project pause start (Unix seconds).
 	// It is populated for aggregate calendars; Paused remains the all-project flag.
 	ProjectPauses map[string]int64 `json:"project_pauses,omitempty"`

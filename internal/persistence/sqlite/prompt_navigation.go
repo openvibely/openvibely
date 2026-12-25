@@ -13,7 +13,7 @@ import (
 // metadata first, then bounded display tails for at most nine executions.
 func (r *ExecutionRepo) ReadPromptNavigation(ctx context.Context, projectID, taskID, anchorID, mode string) (models.PromptNavigationPage, error) {
 	page := models.PromptNavigationPage{Items: []models.PromptReference{}}
-	if mode != "index" && mode != "window" && mode != "preview" && mode != "older" && mode != "newer" {
+	if mode != "index" && mode != "reference" && mode != "window" && mode != "preview" && mode != "older" && mode != "newer" {
 		return page, fmt.Errorf("invalid navigation mode")
 	}
 	scope := "e.task_project_id = ? AND e.task_category = 'chat'"
@@ -71,7 +71,11 @@ func (r *ExecutionRepo) ReadPromptNavigation(ctx context.Context, projectID, tas
 		if taskID != "" {
 			label = "CASE WHEN e.is_followup=0 THEN (SELECT prompt FROM tasks WHERE id=e.task_id) ELSE e.prompt_sent END"
 		}
-		q := "SELECT e.id,e.task_id,substr(COALESCE(" + label + ",''),1,2000)," + show + " FROM executions e WHERE " + where + " ORDER BY e.started_at " + direction + "," + order + " " + direction + " LIMIT ?"
+		label = "substr(COALESCE(" + label + ",''),1,240)"
+		if mode == "index" || mode == "reference" {
+			label = "''"
+		}
+		q := "SELECT e.started_at,CAST(" + order + " AS TEXT),e.id,e.task_id," + label + "," + show + " FROM executions e WHERE " + where + " ORDER BY e.started_at " + direction + "," + order + " " + direction + " LIMIT ?"
 		args = append(args, limit)
 		rows, err := tx.QueryContext(ctx, q, args...)
 		if err != nil {
@@ -81,11 +85,11 @@ func (r *ExecutionRepo) ReadPromptNavigation(ctx context.Context, projectID, tas
 		result := []models.PromptReference{}
 		for rows.Next() {
 			var item models.PromptReference
-			if err := rows.Scan(&item.ID, &item.TaskID, &item.Label, &item.ShowPrompt); err != nil {
+			if err := rows.Scan(&item.StartedAt, &item.Order, &item.ID, &item.TaskID, &item.Label, &item.ShowPrompt); err != nil {
 				return nil, err
 			}
 			item.Label = strings.TrimSpace(item.Label)
-			if item.Label == "" {
+			if item.Label == "" && mode != "index" && mode != "reference" {
 				item.Label = "Attachment"
 			}
 			result = append(result, item)
@@ -97,7 +101,15 @@ func (r *ExecutionRepo) ReadPromptNavigation(ctx context.Context, projectID, tas
 			items[i], items[j] = items[j], items[i]
 		}
 	}
-	if mode == "index" {
+	if mode == "reference" {
+		page.Items, err = query("DESC", true, 1, true)
+		if err != nil {
+			return page, err
+		}
+		if len(page.Items) > 0 && page.Items[0].ID != anchorID {
+			page.Items = []models.PromptReference{}
+		}
+	} else if mode == "index" {
 		page.Items, err = query("DESC", false, 101, true)
 		if err != nil {
 			return page, err

@@ -498,7 +498,7 @@ func (a *Adapter) CallDirect(ctx context.Context, prompt string, attachments []m
 			ContextWindow:            agent.ContextWindow,
 			MaxOutputTokens:          openAIDirectOutputBudget,
 			System:                   systemPrompt,
-			ReasoningEffort:          reasoningEffort(agent.Model, agent.ReasoningEffort),
+			ReasoningEffort:          configReasoningEffort(agent),
 			ServiceTier:              agent.EffectiveServiceTier(),
 			ReasoningSummary:         "auto",
 			WorkDir:                  effectiveWorkDir,
@@ -535,7 +535,7 @@ func (a *Adapter) CallDirect(ctx context.Context, prompt string, attachments []m
 		Model:               agent.Model,
 		MaxOutputTokens:     openAIDirectOutputBudget,
 		System:              systemPrompt,
-		ReasoningEffort:     reasoningEffort(agent.Model, agent.ReasoningEffort),
+		ReasoningEffort:     configReasoningEffort(agent),
 		ServiceTier:         agent.EffectiveServiceTier(),
 		DisableTools:        disableTools,
 		SuppressToolMarkers: disableTools,
@@ -603,7 +603,7 @@ func (a *Adapter) CallStreaming(ctx context.Context, prompt string, attachments 
 		ContextWindow:             agent.ContextWindow,
 		MaxOutputTokens:           openAIAgenticOutputBudget,
 		System:                    llmprompt.BuildCodexAgentSystemPrompt(agent.Model, projectInstructions, effectiveWorkDir) + llmprompt.BuildTaskStatusInstructions(),
-		ReasoningEffort:           reasoningEffort(agent.Model, agent.ReasoningEffort),
+		ReasoningEffort:           configReasoningEffort(agent),
 		ServiceTier:               agent.EffectiveServiceTier(),
 		ReasoningSummary:          "auto",
 		AutoCompaction:            !agent.DisableNativeCompaction,
@@ -756,7 +756,7 @@ func (a *Adapter) CallChatStreaming(ctx context.Context, message string, attachm
 		ContextWindow:             agent.ContextWindow,
 		MaxOutputTokens:           openAIAgenticOutputBudget,
 		System:                    systemPromptStr,
-		ReasoningEffort:           reasoningEffort(agent.Model, agent.ReasoningEffort),
+		ReasoningEffort:           configReasoningEffort(agent),
 		ServiceTier:               agent.EffectiveServiceTier(),
 		ReasoningSummary:          "auto",
 		AutoCompaction:            !agent.DisableNativeCompaction,
@@ -883,7 +883,7 @@ func (a *Adapter) CallCompletionsStreaming(ctx context.Context, prompt string, a
 	resp, err := client.SendCompletions(ctx, fullPrompt, &openaiclient.CompletionsOptions{
 		ContinueFromHistory: llmcontracts.HistoryContinuationFromContext(ctx),
 		Model:               agent.Model,
-		ReasoningEffort:     reasoningEffort(agent.Model, agent.ReasoningEffort),
+		ReasoningEffort:     configReasoningEffort(agent),
 		ServiceTier:         agent.EffectiveServiceTier(),
 		FirstPartyOpenAI:    true,
 		Temperature:         agent.Temperature,
@@ -974,7 +974,7 @@ func (a *Adapter) CallCompletionsChatStreaming(ctx context.Context, message stri
 	resp, err := client.SendCompletions(ctx, message, &openaiclient.CompletionsOptions{
 		ContinueFromHistory: llmcontracts.HistoryContinuationFromContext(ctx),
 		Model:               agent.Model,
-		ReasoningEffort:     reasoningEffort(agent.Model, agent.ReasoningEffort),
+		ReasoningEffort:     configReasoningEffort(agent),
 		ServiceTier:         agent.EffectiveServiceTier(),
 		FirstPartyOpenAI:    true,
 		Temperature:         agent.Temperature,
@@ -1525,4 +1525,11 @@ func responsesReplayItems(replay models.ExecutionReplayMessage, borrow bool) ([]
 		}
 	}
 	return out, nil
+}
+
+func configReasoningEffort(agent models.LLMConfig) string {
+	if _, ok := agent.DiscoveryEfforts(); ok {
+		return agent.EffectiveEffort()
+	}
+	return reasoningEffort(agent.Model, agent.ReasoningEffort)
 }

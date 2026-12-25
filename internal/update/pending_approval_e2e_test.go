@@ -30,14 +30,17 @@ type pendingApprovalE2E struct {
 	requests atomic.Int32
 }
 
-func preparePendingApprovalE2E(t *testing.T, appData string, workGate ...<-chan struct{}) *pendingApprovalE2E {
-	t.Helper()
-	if err := os.MkdirAll(appData, 0700); err != nil {
-		t.Fatal(err)
-	}
-	backend := teststores.OpenBackend(t, filepath.Join(appData, "openvibely.db"), nil)
-	f := &pendingApprovalE2E{stores: backend.Stores()}
-	modelServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func (f *pendingApprovalE2E) modelHandler(t *testing.T, workGate ...<-chan struct{}) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" && r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"object":"list","data":[{"id":"fixture","object":"model","owned_by":"fixture"}]}`)
+			return
+		}
+		if r.URL.Path != "/v1/chat/completions" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Error(err)
@@ -75,7 +78,17 @@ func preparePendingApprovalE2E(t *testing.T, appData string, workGate ...<-chan 
 			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"UPDATE_APPROVAL_RESUMED\"},\"finish_reason\":\"stop\"}]}\n\n")
 		}
 		fmt.Fprint(w, "data: [DONE]\n\n")
-	}))
+	})
+}
+
+func preparePendingApprovalE2E(t *testing.T, appData string, workGate ...<-chan struct{}) *pendingApprovalE2E {
+	t.Helper()
+	if err := os.MkdirAll(appData, 0700); err != nil {
+		t.Fatal(err)
+	}
+	backend := teststores.OpenBackend(t, filepath.Join(appData, "openvibely.db"), nil)
+	f := &pendingApprovalE2E{stores: backend.Stores()}
+	modelServer := httptest.NewServer(f.modelHandler(t, workGate...))
 	t.Cleanup(modelServer.Close)
 	ctx := context.Background()
 	model := models.LLMConfig{Name: "Update E2E model", Provider: models.ProviderOpenAICompatible, Model: "fixture", APIKey: "fixture", AuthMethod: models.AuthMethodAPIKey, BaseURL: modelServer.URL + "/v1", Transport: "chat_completions", PresetSlug: "vllm", MaxTokens: 4096, ContextWindow: 128000, IsDefault: true}

@@ -99,7 +99,7 @@ func wireTestHandler(t testing.TB, stores persistence.Stores, o testHandlerOptio
 	alertSvc := service.NewAlertService(env.AlertRepo, nil)
 	upcomingSvc := service.NewUpcomingService(upcomingRepo)
 	if o.taskGoals {
-		env.TaskGoals = service.NewTaskGoalService(stores.TaskGoals, env.TaskRepo, nil)
+		env.TaskGoals = service.NewTaskGoalService(stores.TaskGoals, env.TaskRepo, o.broadcaster)
 		env.TaskSvc.SetTaskGoalService(env.TaskGoals)
 		env.WorkerSvc.SetTaskGoalService(env.TaskGoals)
 	}
@@ -112,6 +112,8 @@ func wireTestHandler(t testing.TB, stores persistence.Stores, o testHandlerOptio
 	h := New(env.ProjectSvc, env.TaskSvc, env.LLMSvc, env.WorkerSvc, schedulerSvc, alertSvc, upcomingSvc, insightsSvc,
 		env.LLMConfigRepo, env.TaskRepo, env.ScheduleRepo, env.ExecRepo, env.WorkerRepo, env.AttachmentRepo, chatAttachmentRepo,
 		env.ProjectRepo, env.SettingsRepo, o.broadcaster, nil, runtimeStoresForTests(stores))
+	h.channelCredentialTransport = credentialFixtureTransport(successfulCredentialProbe)
+	h.taskPullRequestRepo = stores.TaskPullRequests
 	h.oauthIdentityResolver = nil
 	h.SetGitHubAuthRepo(stores.GitHubAuth)
 	h.SetSlackAuthRepo(stores.SlackAuth)

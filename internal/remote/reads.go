@@ -11,7 +11,7 @@ var readMethods = map[string]map[string]bool{
 		"AlertOwnedByAutomation": true, "CountPending": true, "CountUnread": true, "GetByIDAdmin": true,
 		"GetByIDForProject": true, "GetByIdempotencyKey": true, "ListByProject": true, "ListFiltered": true,
 		"ListFilteredSummaries": true, "ListOwnerProjectIDs": true, "ListSummariesByProject": true,
-		"NativeInboxBindings": true,
+		"NativeInboxBindings": true, "TaskSubscribed": true, "ListMentionPeople": true, "FirstUnavailableMention": true,
 	},
 	"Attachments": {
 		"GeneratedFile": true, "GetByID": true, "GetByIDForProject": true, "ListByExecutionIDs": true, "ListByTask": true, "ListGeneratedFiles": true, "ListUploadedFiles": true,
@@ -50,7 +50,7 @@ var readMethods = map[string]map[string]bool{
 		"ReadPromptNavigation": true,
 		"ConversationRevision": true, "CountByTask": true, "FindActiveTaskExecution": true,
 		"FindActiveTaskThreadExecution": true, "FindLatestActiveChatExecution": true,
-		"FindLatestActiveEmailChatExecution": true, "GetAPIChatStatusByID": true, "GetAgentUsageByProject": true,
+		"GetAPIChatStatusByID": true, "GetAgentUsageByProject": true,
 		"GetAnalyticsDashboard": true, "GetAvgExecutionTimeByAgent": true, "GetAvgExecutionTimeByTask": true,
 		"GetByID": true, "GetByIDForProject": true, "GetChatCompactionCheckpoint": true,
 		"GetChatCompactionCheckpointIfChanged": true, "GetChatContextUsage": true, "GetDisplayExecution": true,
@@ -72,6 +72,7 @@ var readMethods = map[string]map[string]bool{
 		"ListByType":        true, "ListReports": true,
 	},
 	"LLMConfigs": {
+		"ListProviderConnections": true, "GetProviderConnection": true,
 		"ExistsByID": true, "GetByID": true, "GetByIDs": true, "GetDefault": true, "GetDefaultID": true,
 		"GetOAuthConnectionByID": true, "GetRuntimeSummary": true, "HasAny": true, "List": true, "ListBadgeOptions": true, "ListCardsPageFiltered": true, "ListChatSelectionOptions": true, "ListMixtureDefinitions": true,
 		"ListModelCardOptions": true, "ListOAuthConnections": true, "ListPickerOptions": true, "ListRefreshableOAuth": true, "ListRuntimeSummaries": true, "ListTaskCreationSelectionOptions": true, "ListUnrefreshableOpenAIOAuth": true, "ListVisionSelectionOptions": true, "ListWorkerCapacities": true, "OAuthProviderPresence": true,
@@ -98,16 +99,19 @@ var readMethods = map[string]map[string]bool{
 		"GetByTaskID": true,
 	},
 	"TaskPullRequests": {
-		"GetByTaskID": true, "ListOpenByProjectID": true,
+		"GetPendingHead": true,
+		"GetByTaskID":    true, "ListOpenByProjectID": true,
 	},
 	"Tasks": {
+		"GetTaskChecklist":       true,
+		"GetTaskMove":            true,
 		"ListCustomTags":         true,
 		"CountBacklogByPriority": true, "CountByProjectAndCategory": true, "CountPendingByProject": true,
 		"CountPendingForProject": true, "CountProjectStatus": true, "FilterNonChatTaskIDs": true,
 		"FindBlockedChildByParent": true, "FindChainChildByParent": true, "FindSwarmChildByRole": true, "GetByID": true, "GetByIDForProject": true, "GetByProjectAndTitle": true, "GetDetailActionMetadata": true,
-		"GetTaskForSwarmInspection": true, "GetThreadRenderMetadata": true, "HasNonTerminalDescendants": true,
+		"GetTaskForSwarmInspection": true, "GetThreadRenderMetadata": true, "MissingFromProject": true, "HasNonTerminalDescendants": true,
 		"HasPendingAutomationDispatch": true, "IsPageConversation": true, "ListActivePendingAdmissions": true,
-		"ListAutomationReusableTasks": true, "ListBacklogByPriority": true, "ListBoardByProjectWithCategorySorts": true, "ListBreadcrumbSelector": true, "ListByProject": true, "ListByProjectWithCategorySorts": true,
+		"ListAutomationReusableTasks": true, "ListBacklogByPriority": true, "GetBoardTaskForProject": true, "ListBoardByProjectWithCategorySorts": true, "ListBreadcrumbSelector": true, "ListByProject": true, "ListByProjectWithCategorySorts": true,
 		"ListByTags": true, "ListChatContextByProject": true, "ListReservedActiveLaneAdmissions": true,
 		"ListRunningChatTaskIDs": true, "ListStaleQueuedTasks": true, "ListSwarmChildren": true,
 		"ListSwarmChildrenForInspection": true, "ListTaskReferences": true, "ListTasksForDiscovery": true,
@@ -130,7 +134,7 @@ var readMethods = map[string]map[string]bool{
 		"GetUsageRateBucketsByModel": true, "GetUsageTotals": true,
 	},
 	"Webhooks": {
-		"GetByID": true, "GetByIDForProject": true, "GetByPathToken": true, "GetEndpointAgents": true,
+		"GetByID": true, "GetByIDForProject": true, "GetByPathToken": true,
 		"ListCardsByProject": true, "ListCardsByProjectPageFiltered": true,
 	},
 	"Workers": {

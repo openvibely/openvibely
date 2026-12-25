@@ -17,11 +17,13 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/lifecycle"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	llmnormalize "github.com/openvibely/openvibely/internal/llm/normalize"
 	llmoutput "github.com/openvibely/openvibely/internal/llm/output"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/taskmention"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/pkg/agenttools"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
@@ -40,6 +42,9 @@ type LLMService struct {
 	computerSvc               *ProjectComputerService
 	skillInstallationResult   func(context.Context, llmcontracts.AgentRequest) (string, error)
 	skillInstallationPrompt   func(context.Context, llmcontracts.AgentRequest, skilldeps.InstallationRequest) error
+	mentionRenderer           func(context.Context, string) func(string) string
+	taskDiscoveryScope        func(context.Context, string) context.Context
+	taskPeerRouter            func(models.Task, map[string]chatcontrol.RuntimeActionHandler)
 	taskRuntimeProvider       func(context.Context, models.Task, string, map[string]bool) *llmcontracts.RuntimeTools
 	llmConfigRepo             persistence.LLMConfigStore
 	execRepo                  persistence.ExecutionStore
@@ -154,7 +159,24 @@ func (s *LLMService) SetXService(xSvc *XService) {
 	s.xServiceMu.Unlock()
 }
 
-func (s *LLMService) sendXTaskCompletionNotification(ctx context.Context, task models.Task, output, errMsg string) {
+func (s *LLMService) notifyBackgroundCompletion(ctx context.Context, task models.Task, exec *models.Execution) {
+	output, errMsg := exec.Output, exec.ErrorMessage
+	if s.channelMessageRouter.ForWork(task.ID, exec.ID).HandleReply(ctx, &task, ChannelReplyContext{}, output, errMsg) {
+		return
+	}
+	// Legacy workers never sent cancellation notifications.
+	if exec.Status == models.ExecCancelled {
+		return
+	}
+	if s.telegramSvc != nil {
+		s.telegramSvc.SendTaskCompletionNotification(ctx, task, output, errMsg)
+	}
+	if s.slackSvc != nil {
+		s.slackSvc.SendTaskCompletionNotification(ctx, task, output, errMsg)
+	}
+	if s.discordSvc != nil {
+		s.discordSvc.SendTaskCompletionNotification(ctx, task, output, errMsg)
+	}
 	s.xServiceMu.RLock()
 	xSvc := s.xSvc
 	s.xServiceMu.RUnlock()
@@ -235,7 +257,7 @@ func (s *LLMService) SetGitHubPRFeedbackRepo(repo persistence.GitHubPRFeedbackSt
 	s.githubPRFeedbackRepo = repo
 }
 
-func (s *LLMService) taskSendMessageRuntimeTools(task models.Task) *llmcontracts.RuntimeTools {
+func (s *LLMService) taskSendMessageRuntimeTools(task models.Task, executions ...string) *llmcontracts.RuntimeTools {
 	if s == nil || s.channelMessageRouter == nil || strings.TrimSpace(task.ProjectID) == "" {
 		return nil
 	}
@@ -254,7 +276,7 @@ func (s *LLMService) taskSendMessageRuntimeTools(task models.Task) *llmcontracts
 		Definitions: filtered,
 		Executor: chatcontrol.BuildRuntimeToolExecutorForActions(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, map[string]chatcontrol.RuntimeActionHandler{
 			"send_message": func(ctx context.Context, input json.RawMessage) (string, error) {
-				return ExecuteSendMessageTool(ctx, s.channelMessageRouter.WithAuditContext(string(chatcontrol.SurfaceWeb), "task"), task.ProjectID, input)
+				return ExecuteSendMessageTool(ctx, s.channelMessageRouter.ForWork(task.ID, executions...).WithAuditContext(string(chatcontrol.SurfaceWeb), "task"), task.ProjectID, input)
 			},
 		}, map[string]bool{"send_message": true}),
 	}
@@ -265,7 +287,25 @@ func (s *LLMService) SetTaskRuntimeProvider(provider func(context.Context, model
 	s.taskRuntimeProvider = provider
 }
 
-func (s *LLMService) taskActionRuntimeTools(ctx context.Context, task models.Task, executionIDs ...string) *llmcontracts.RuntimeTools {
+func (s *LLMService) SetMentionRenderer(renderer func(context.Context, string) func(string) string) {
+	s.mentionRenderer = renderer
+}
+
+func (s *LLMService) taskMentionRenderer(ctx context.Context, projectID string) func(string) string {
+	if s.mentionRenderer != nil {
+		return s.mentionRenderer(ctx, projectID)
+	}
+	return taskmention.Prompt
+}
+
+// SetTaskPeerRouter wraps service-owned task tools before the runtime applies its role checks.
+func (s *LLMService) SetTaskPeerRouter(route func(models.Task, map[string]chatcontrol.RuntimeActionHandler), scope func(context.Context, string) context.Context) {
+	s.taskPeerRouter = route
+	s.taskDiscoveryScope = scope
+}
+
+// TaskActionRuntimeTools builds the policy-filtered tools for an initial task execution.
+func (s *LLMService) TaskActionRuntimeTools(ctx context.Context, task models.Task, executionIDs ...string) *llmcontracts.RuntimeTools {
 	if s == nil || strings.TrimSpace(task.ProjectID) == "" {
 		return nil
 	}
@@ -289,7 +329,7 @@ func (s *LLMService) taskActionRuntimeTools(ctx context.Context, task models.Tas
 		AfterPRFeedbackForwarded: s.promoteQueuedTaskThreadAfterCompletion,
 		SuppressIssueComments:    automationBound,
 	})
-	runtime := llmcontracts.CompositeRuntimeTools(s.taskSendMessageRuntimeTools(task), s.taskControlRuntimeTools(task), githubTools, s.automationBootstrapRuntimeTools(ctx, task), s.computerSvc.RuntimeTools(ctx, task.ProjectID, task.ID))
+	runtime := llmcontracts.CompositeRuntimeTools(s.taskSendMessageRuntimeTools(task, executionIDs...), s.taskControlRuntimeTools(task), githubTools, s.automationBootstrapRuntimeTools(ctx, task), s.computerSvc.RuntimeTools(ctx, task.ProjectID, task.ID))
 	if s.taskRuntimeProvider != nil {
 		missing := chatcontrol.TaskToolNames(task.CreatedVia)
 		// Automation deliberately suppresses status comments; the application fallback
@@ -327,6 +367,9 @@ func (s *LLMService) taskActionRuntimeTools(ctx context.Context, task models.Tas
 			normalized := strings.ToLower(strings.TrimSpace(name))
 			if chatcontrol.Get(normalized) != nil && !policy[normalized] {
 				return "", false, false, nil
+			}
+			if normalized == "list_tasks" && s.taskDiscoveryScope != nil {
+				ctx = s.taskDiscoveryScope(ctx, task.ProjectID)
 			}
 			return base(ctx, name, input)
 		}
@@ -527,6 +570,7 @@ func (s *LLMService) taskControlRuntimeTools(task models.Task) *llmcontracts.Run
 		}
 	}
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
+		OnAgentSaved:      s.taskSvc.notifyAgentSaved,
 		GitHubConnection:  personalGitHubStatusProvider(s.gitCredentials),
 		ProjectID:         task.ProjectID,
 		CallerTaskID:      task.ID,
@@ -544,6 +588,9 @@ func (s *LLMService) taskControlRuntimeTools(task models.Task) *llmcontracts.Run
 			return s.prepareAutomationAlertImplementationTask(ctx, task.ProjectID, input)
 		},
 	}))
+	if s.taskPeerRouter != nil {
+		s.taskPeerRouter(task, handlers)
+	}
 	handlers["list_capabilities"] = func(_ context.Context, _ json.RawMessage) (string, error) {
 		var summaries []chatcontrol.ActionSummary
 		for _, summary := range chatcontrol.ListForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb) {
@@ -669,6 +716,9 @@ func (s *LLMService) prepareAutomationTaskCreation(ctx context.Context, projectI
 	}
 	prompt, _ := config["prompt"].(string)
 	prompt = strings.TrimSpace(prompt)
+	if strings.HasPrefix(prompt, "Implement the assigned GitHub issue in the current project.") && strings.Contains(prompt, "Supply pr_body with a concise factual Markdown summary") {
+		prompt = strings.Replace(prompt, "and use github_open_pull_request to open or reuse the reviewable pull request when implementation is complete. Supply pr_body with a concise factual Markdown summary of the changes and validation, followed by Closes #<source issue number>.", "and summarize the changes and validation results for automatic publication.", 1)
+	}
 	if prompt == "" {
 		return errors.New("published GitHub task configuration has no prompt")
 	}
@@ -690,8 +740,9 @@ func (s *LLMService) prepareAutomationTaskCreation(ctx context.Context, projectI
 			}
 			instructions, _ := prConfig["instructions"].(string)
 			base, _ := prConfig["base"].(string)
-			draft, _ := prConfig["draft"].(bool)
-			prompt += "\n\nPull request handoff:\n" + strings.TrimSpace(instructions) + "\nAfter implementation and validation, call github_open_pull_request for this task and source issue using base \"" + strings.TrimSpace(base) + "\" and draft=" + fmt.Sprintf("%t", draft) + ". Human review and merge remain authoritative."
+			request.GitAutoAction, request.GitAutoTrigger, request.MergeTargetBranch = models.GitCreatePR, models.GitCompletion, strings.TrimSpace(base)
+			request.AutoMerge, request.AutoMergeOnGoalAchieved = false, false
+			prompt += gitHubPublicationHandoff(instructions)
 		}
 		break
 	}
@@ -897,7 +948,7 @@ func (s *LLMService) createPreparedAutomationTask(ctx context.Context, projectID
 	category := resolveTaskCreationCategory(request, selectedAgentID, agents)
 	task := &models.Task{ProjectID: projectID, Title: request.Title, Prompt: request.Prompt,
 		Status: models.StatusPending, Category: category, Priority: request.Priority,
-		AutoMerge: request.AutoMerge, AutoMergeOnGoalAchieved: request.AutoMergeOnGoalAchieved,
+		GitAutoAction: request.GitAutoAction, GitAutoTrigger: request.GitAutoTrigger, AutoMerge: request.AutoMerge, AutoMergeOnGoalAchieved: request.AutoMergeOnGoalAchieved,
 		MergeTargetBranch: strings.TrimSpace(request.MergeTargetBranch),
 		CreatedVia:        persistence.AutomationCompilerTaskCreatedVia(plan.sourceBinding.AutomationID, plan.targetNode.NodeKey)}
 	if selectedAgentID != "" {
@@ -1056,8 +1107,17 @@ func (s *LLMService) executeTaskWithChatContext(ctx context.Context, task models
 	var agent *models.LLMConfig
 	var err error
 
-	// If task has a specific agent assigned, use it; otherwise use default
-	if task.AgentID != nil && *task.AgentID != "" {
+	// Resolve Auto for this execution only. A later run can choose another model.
+	if task.AgentID == nil && task.ModelSelection == models.TaskModelAuto && task.SwarmRole == "" {
+		id, err := AutoModelID(ctx, s.llmConfigRepo, task.Prompt, false)
+		if err != nil {
+			return nil, llmcontracts.ChatContext{}, err
+		}
+		agent, err = s.llmConfigRepo.GetByID(ctx, id)
+		if err != nil {
+			return nil, llmcontracts.ChatContext{}, err
+		}
+	} else if task.AgentID != nil && *task.AgentID != "" {
 		agent, err = s.llmConfigRepo.GetByID(ctx, *task.AgentID)
 		if err != nil {
 			applog.Infof("[agent-svc] ExecuteTask error getting agent %s: %v", *task.AgentID, err)
@@ -1294,6 +1354,12 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			finalizeCtx = context.WithoutCancel(ctx)
 		}
 	}
+	// The start event triggers a refresh of queued Steer buttons. Bind their turn first.
+	if s.threadInputRepo != nil {
+		if err := s.threadInputRepo.BindPreExecutionQueuedTaskInputs(ctx, task.ID, exec.ID); err != nil {
+			applog.Infof("[agent-svc] ExecuteTaskWithAgent error binding pre-execution queued inputs: %v", err)
+		}
+	}
 	if s.broadcaster != nil {
 		s.broadcaster.Publish(events.TaskEvent{
 			Type:      events.TaskThreadExecutionStarted,
@@ -1303,11 +1369,6 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			ExecID:    exec.ID,
 			Message:   task.Prompt,
 		})
-	}
-	if s.threadInputRepo != nil {
-		if err := s.threadInputRepo.BindPreExecutionQueuedTaskInputs(ctx, task.ID, exec.ID); err != nil {
-			applog.Infof("[agent-svc] ExecuteTaskWithAgent error binding pre-execution queued inputs: %v", err)
-		}
 	}
 	applog.Debugf("[agent-svc] ExecuteTaskWithAgent execution=%s created, calling LLM...", exec.ID)
 
@@ -1450,16 +1511,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 					}
 					exec.Status = models.ExecFailed
 					exec.ErrorMessage = syncErr.Error()
-					if s.telegramSvc != nil {
-						s.telegramSvc.SendTaskCompletionNotification(finalizeCtx, task, "", syncErr.Error())
-					}
-					if s.slackSvc != nil {
-						s.slackSvc.SendTaskCompletionNotification(finalizeCtx, task, "", syncErr.Error())
-					}
-					if s.discordSvc != nil {
-						s.discordSvc.SendTaskCompletionNotification(finalizeCtx, task, "", syncErr.Error())
-					}
-					s.sendXTaskCompletionNotification(finalizeCtx, task, "", syncErr.Error())
+					s.notifyBackgroundCompletion(finalizeCtx, task, exec)
 					s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 					return exec, llmcontracts.ChatContext{}, fmt.Errorf("startup worktree auto-merge failed: %w", syncErr)
 				}
@@ -1467,6 +1519,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 	}
 
+	CaptureHookBaseline(ctx, workDir, exec.ID)
 	if agentDef != nil && len(agentDef.ToolConfig.ScopedFiles) > 0 {
 		// Scoped Files directories are configured project-relative and resolved
 		// against the effective execution root. Agents using runtime worktrees get
@@ -1537,7 +1590,8 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			}
 			preparedSteering = append(preparedSteering, inputs...)
 			s.publishTaskThreadInputAppliedEvents(exec.ID, inputs)
-			return FormatQueuedSteeringText(inputs), nil
+			render := s.taskMentionRenderer(callbackCtx, task.ProjectID)
+			return render(FormatQueuedSteeringText(inputs)), nil
 		})
 		callCtx = llmcontracts.WithLocalSteeringCallback(callCtx, func(callbackCtx context.Context) (llmcontracts.LocalSteeringInput, error) {
 			inputs, steeringErr := s.threadInputRepo.PreparePendingSteering(callbackCtx, exec.ID, exec.ID)
@@ -1548,6 +1602,10 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			messages, steeringErr := s.hydrateTaskSteeringMessages(inputs, exec.ID)
 			if steeringErr != nil {
 				return llmcontracts.LocalSteeringInput{}, steeringErr
+			}
+			render := s.taskMentionRenderer(callbackCtx, task.ProjectID)
+			for i := range messages {
+				messages[i].Text = render(messages[i].Text)
 			}
 			s.publishTaskThreadInputAppliedEvents(exec.ID, inputs)
 			// Delivery publishes files and atomically records the applied inputs with
@@ -1603,13 +1661,16 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	runtimeToolsSupported := SupportsRuntimeChatActionTools(callCtx, s.llmConfigRepo, agent)
 	var taskActionTools *llmcontracts.RuntimeTools
 	if runtimeToolsSupported {
-		taskActionTools = s.taskActionRuntimeTools(llmcontracts.WithArtifactExecutionID(callCtx, exec.ID), task, exec.ID)
+		taskActionTools = s.TaskActionRuntimeTools(llmcontracts.WithArtifactExecutionID(callCtx, exec.ID), task, exec.ID)
 	}
 	if runtimeToolsSupported || agent.Provider != models.ProviderMixture {
 		if ctxTools := llmcontracts.RuntimeToolsFromContext(callCtx); ctxTools != nil || runtimeTools != nil || taskActionTools != nil {
 			mergedTools := llmcontracts.CompositeRuntimeTools(runtimeTools, ctxTools, taskActionTools)
 			if taskActionTools != nil && taskActionTools.HasDefinition("bash") {
 				mergedTools = llmcontracts.CompositeRuntimeTools(taskActionTools, runtimeTools, ctxTools)
+			}
+			if s.publicationTask(callCtx, &task) {
+				restrictPublicationTools(mergedTools)
 			}
 			callCtx = llmcontracts.WithRuntimeTools(callCtx, mergedTools)
 			if mergedTools != nil && mergedTools.SkipDefaultTools {
@@ -1620,7 +1681,8 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		callCtx = llmcontracts.WithoutRuntimeTools(callCtx)
 	}
 	start := time.Now()
-	result, err := s.callLLMDetailed(callCtx, task.Prompt, attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
+	render := s.taskMentionRenderer(callCtx, task.ProjectID)
+	result, err := s.callLLMDetailed(callCtx, render(task.Prompt), attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
 	if unsubscribeSteeringWakeup != nil {
 		unsubscribeSteeringWakeup()
 	}
@@ -1667,6 +1729,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 		exec.Status = models.ExecCancelled
 		exec.ErrorMessage = reason
+		s.notifyBackgroundCompletion(bgCtx, task, exec)
 		s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 		return exec, result.ChatContext, fmt.Errorf("task cancelled")
 	}
@@ -1728,17 +1791,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 		exec.Status = models.ExecFailed
 		exec.ErrorMessage = err.Error()
-		// Send Telegram notification for tasks created via Telegram
-		if s.telegramSvc != nil {
-			s.telegramSvc.SendTaskCompletionNotification(bgCtx, task, "", err.Error())
-		}
-		if s.slackSvc != nil {
-			s.slackSvc.SendTaskCompletionNotification(bgCtx, task, "", err.Error())
-		}
-		if s.discordSvc != nil {
-			s.discordSvc.SendTaskCompletionNotification(bgCtx, task, "", err.Error())
-		}
-		s.sendXTaskCompletionNotification(bgCtx, task, "", err.Error())
+		s.notifyBackgroundCompletion(bgCtx, task, exec)
 		s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 		return exec, result.ChatContext, fmt.Errorf("calling LLM: %w", err)
 	}
@@ -1746,7 +1799,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		return completeCancelled()
 	}
 
-	if err := s.commitPreparedTaskSteering(ctx, exec.ID, preparedSteering); err != nil {
+	if err := s.finishWorkerSteering(ctx, exec.ID, preparedSteering); err != nil {
 		s.requeuePendingTaskSteeringForExecution(finalizeCtx, exec.ID)
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent error committing steering task=%s exec=%s: %v", task.ID, exec.ID, err)
 		if completeErr := s.execRepo.Complete(finalizeCtx, exec.ID, models.ExecFailed, output, err.Error(), tokensUsed, durationMs); completeErr != nil {
@@ -1804,8 +1857,51 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	if statusCheckOutput == "" {
 		statusCheckOutput = output
 	}
-	if reason, found := llmoutput.ExtractMarker(statusCheckOutput, "[STATUS: FAILED |"); found {
-		applog.Infof("[agent-svc] ExecuteTaskWithAgent agent reported STATUS FAILED task=%s reason=%q", task.ID, reason)
+	reason, failed := llmoutput.ExtractMarker(statusCheckOutput, "[STATUS: FAILED |")
+	var finalizedTaskOutput WorktreeTaskOutputFinalizationResult
+	if !failed {
+		// Capture git diff of changes made during execution. Only a worktree
+		// successfully established for this execution may use target-relative review
+		// capture; persisted task metadata can refer to stale historical lineage.
+
+		if workDir != "" {
+			if managedWorktree {
+				finalizedTaskOutput = s.captureWorktreeDiffAfterExecution(finalizeCtx, exec, &task, repoDir, output, agent)
+				if finalizedTaskOutput.DiffOutput != "" {
+					exec.DiffOutput = finalizedTaskOutput.DiffOutput
+				}
+			} else if diffOutput := s.CaptureGitDiff(workDir); diffOutput != "" {
+				if diffErr := s.execRepo.UpdateDiffOutput(finalizeCtx, exec.ID, diffOutput); diffErr != nil {
+					applog.Infof("[agent-svc] ExecuteTaskWithAgent error saving diff output: %v", diffErr)
+				} else {
+					exec.DiffOutput = diffOutput
+					applog.Infof("[agent-svc] ExecuteTaskWithAgent captured diff output for exec=%s (%d bytes)", exec.ID, len(diffOutput))
+					PublishDiffSnapshotIfChanged(finalizeCtx, nil, s.fileChangeBroadcaster, &DiffSnapshotState{}, task.ID, exec.ID, diffOutput, true)
+				}
+			}
+		}
+
+		if s.worktreeSvc != nil && managedWorktree {
+			if finalizedTaskOutput.CommitError != nil {
+				_ = s.taskRepo.UpdateMergeStatus(finalizeCtx, task.ID, models.MergeStatusFailed)
+			} else if finalizedTaskOutput.DiffOutput != "" {
+				_ = s.taskRepo.UpdateMergeStatus(finalizeCtx, task.ID, models.MergeStatusPending)
+			}
+			checkpoint := *exec
+			checkpoint.Output = output
+			checkpoint.TokensUsed = tokensUsed
+			checkpoint.DurationMs = durationMs
+			if gitErr := s.worktreeSvc.FinalizeGit(finalizeCtx, task.ID, &checkpoint, finalizedTaskOutput.CommitError); gitErr != nil {
+				failed = true
+				reason = gitErr.Error()
+			}
+		} else if task.HasGitAutomation() && !models.IsSwarmChildRole(task.SwarmRole) {
+			failed = true
+			reason = "Git automation requires a managed worktree."
+		}
+	}
+	if failed {
+		applog.Infof("[agent-svc] ExecuteTaskWithAgent execution failed task=%s reason=%q", task.ID, reason)
 		// Preserve the assistant's visible failure transcript so task-thread follow-ups
 		// can replay the failed turn chronologically instead of looking like a blank task.
 		if completeErr := s.execRepo.Complete(finalizeCtx, exec.ID, models.ExecFailed, output, reason, tokensUsed, durationMs); completeErr != nil {
@@ -1832,17 +1928,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 		exec.Status = models.ExecFailed
 		exec.ErrorMessage = reason
-		// Send Telegram notification for tasks created via Telegram
-		if s.telegramSvc != nil {
-			s.telegramSvc.SendTaskCompletionNotification(finalizeCtx, task, "", reason)
-		}
-		if s.slackSvc != nil {
-			s.slackSvc.SendTaskCompletionNotification(finalizeCtx, task, "", reason)
-		}
-		if s.discordSvc != nil {
-			s.discordSvc.SendTaskCompletionNotification(finalizeCtx, task, "", reason)
-		}
-		s.sendXTaskCompletionNotification(finalizeCtx, task, "", reason)
+		s.notifyBackgroundCompletion(finalizeCtx, task, exec)
 		s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 		return exec, result.ChatContext, nil
 	}
@@ -1861,49 +1947,26 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent error completing execution: %v", completeErr)
 	} else {
 		completedExecution = true
-		// Closing the execution first makes steering admission and recovery
-		// ordered so input accepted before the terminal
-		// boundary is queued for the next turn; input after it is rejected.
-		s.requeuePendingTaskSteeringForExecution(finalizeCtx, exec.ID)
 	}
 	RecordUsageFromResult(finalizeCtx, s.usageRepo, UsageCapture{ProjectID: task.ProjectID, TaskID: task.ID, ExecutionID: exec.ID, TurnID: exec.ID, Operation: string(llmcontracts.OperationTask), Status: string(models.ExecCompleted), LatencyMs: durationMs, OccurredAt: time.Now().UTC()}, agent, result)
 
-	// Capture git diff of changes made during execution. Only a worktree
-	// successfully established for this execution may use target-relative review
-	// capture; persisted task metadata can refer to stale historical lineage.
-	var finalizedTaskOutput WorktreeTaskOutputFinalizationResult
-	if workDir != "" {
-		if managedWorktree {
-			finalizedTaskOutput = s.captureWorktreeDiffAfterExecution(finalizeCtx, exec, &task, repoDir, output, agent)
-			if finalizedTaskOutput.DiffOutput != "" {
-				exec.DiffOutput = finalizedTaskOutput.DiffOutput
-			}
-		} else if diffOutput := s.CaptureGitDiff(workDir); diffOutput != "" {
-			if diffErr := s.execRepo.UpdateDiffOutput(finalizeCtx, exec.ID, diffOutput); diffErr != nil {
-				applog.Infof("[agent-svc] ExecuteTaskWithAgent error saving diff output: %v", diffErr)
-			} else {
-				exec.DiffOutput = diffOutput
-				applog.Infof("[agent-svc] ExecuteTaskWithAgent captured diff output for exec=%s (%d bytes)", exec.ID, len(diffOutput))
-				PublishDiffSnapshotIfChanged(finalizeCtx, nil, s.fileChangeBroadcaster, &DiffSnapshotState{}, task.ID, exec.ID, diffOutput, true)
-			}
-		}
-	}
-
-	// Merge and update worktree status only for the managed worktree established
-	// for this execution, reusing the commit/diff finalization result instead of
-	// rebuilding and attempting a second task-output commit.
-	if managedWorktree && s.worktreeSvc != nil && repoDir != "" {
-		s.worktreeSvc.HandlePostExecutionWithFinalizedTaskOutput(finalizeCtx, &task, exec, repoDir, finalizedTaskOutput)
-	}
-	// Keep the task non-terminal until all managed-worktree commit, diff, merge,
-	// and cleanup writers have left the shared repository mutation boundary.
+	// Persist completion before automatic cleanup clears the Git recovery checkpoint.
 	// Card/manual actions gate on this status and cannot enter finalization early.
-	if statusErr := s.taskRepo.UpdateStatus(finalizeCtx, task.ID, models.StatusCompleted); statusErr != nil {
+	var statusErr error
+	// Completion reads the current Git settings in the status transaction.
+	if managedWorktree && completedExecution && finalizedTaskOutput.CommitError == nil {
+		statusErr = s.taskRepo.CompleteManagedGitRun(finalizeCtx, task.ID, exec.ID)
+	} else {
+		statusErr = s.taskRepo.UpdateStatus(finalizeCtx, task.ID, models.StatusCompleted)
+	}
+	if statusErr != nil {
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent error updating task status to completed: %v", statusErr)
 	} else if managedWorktree && s.worktreeSvc != nil {
 		// An achieved goal may have arrived while finalization held the repository
 		// lease or while the task was intentionally still non-terminal.
-		s.worktreeSvc.ReconcileGoalAutoMerge(finalizeCtx, task.ID)
+		if completedExecution && finalizedTaskOutput.CommitError == nil {
+			s.worktreeSvc.ReconcilePendingGit(finalizeCtx, task.ID)
+		}
 	}
 	if completedExecution {
 		s.publishExecutionTerminal(exec.ID, models.ExecCompleted, "")
@@ -1952,17 +2015,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 	}
 
-	// Send Telegram notification for tasks created via Telegram
-	if s.telegramSvc != nil {
-		s.telegramSvc.SendTaskCompletionNotification(finalizeCtx, task, output, "")
-	}
-	if s.slackSvc != nil {
-		s.slackSvc.SendTaskCompletionNotification(finalizeCtx, task, output, "")
-	}
-	if s.discordSvc != nil {
-		s.discordSvc.SendTaskCompletionNotification(finalizeCtx, task, output, "")
-	}
-	s.sendXTaskCompletionNotification(finalizeCtx, task, output, "")
+	s.notifyBackgroundCompletion(finalizeCtx, task, exec)
 	s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 
 	return exec, result.ChatContext, nil
@@ -1977,6 +2030,7 @@ func (s *LLMService) publishTaskThreadInputAppliedEvents(execID string, inputs [
 			continue
 		}
 		s.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           events.TaskThreadInputApplied,
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
@@ -1997,7 +2051,9 @@ func (s *LLMService) publishTaskThreadInputQueuedEvents(inputs []models.ThreadIn
 			continue
 		}
 		s.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           events.TaskThreadInputQueued,
+			AuthorName:     channelEventAuthor(s.taskSvc, input.AuthorName),
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
 			ExecID:         input.RunExecutionID,
@@ -2008,8 +2064,8 @@ func (s *LLMService) publishTaskThreadInputQueuedEvents(inputs []models.ThreadIn
 	}
 }
 
-func (s *LLMService) commitPreparedTaskSteering(ctx context.Context, execID string, inputs []models.ThreadInput) error {
-	if s.threadInputRepo == nil || len(inputs) == 0 {
+func (s *LLMService) finishWorkerSteering(ctx context.Context, execID string, inputs []models.ThreadInput) error {
+	if s.threadInputRepo == nil {
 		return nil
 	}
 	for _, input := range inputs {
@@ -2017,6 +2073,13 @@ func (s *LLMService) commitPreparedTaskSteering(ctx context.Context, execID stri
 			return err
 		}
 	}
+	// Workers have no further model turn. Queue undelivered input and close
+	// steering before Git runs, even if publication subsequently fails.
+	queued, err := s.threadInputRepo.CloseWorkerSteering(context.WithoutCancel(ctx), execID)
+	if err != nil {
+		return err
+	}
+	s.publishTaskThreadInputQueuedEvents(queued)
 	return nil
 }
 
@@ -2024,7 +2087,7 @@ func (s *LLMService) requeuePendingTaskSteeringForExecution(ctx context.Context,
 	if s.threadInputRepo == nil {
 		return
 	}
-	requeued, err := s.threadInputRepo.RequeuePendingSteeringForExecution(ctx, execID)
+	requeued, err := s.threadInputRepo.CloseWorkerSteering(context.WithoutCancel(ctx), execID)
 	if err != nil {
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error requeueing pending steering: %v", execID, err)
 		return
@@ -2389,6 +2452,9 @@ func (s *LLMService) callAgentDirectWithDefinitionMode(ctx context.Context, mess
 	adapter, err := s.ensureRoutingStrategy().resolveAdapter(agent.Provider)
 	if err != nil {
 		return "", 0, err
+	}
+	if hook, ok := lifecycle.HookAgentFromContext(ctx); ok && hook.ReadOnlyCheckout && !supportsRuntimeChatActionTools(agent) {
+		return "", 0, fmt.Errorf("read-only worktree hooks require a model with runtime tools")
 	}
 	callCtx := ctx
 	if agentDef != nil && AgentAllowsTool(agentDef, models.AgentToolScopedFiles) && len(agentDef.ToolConfig.ScopedFiles) > 0 && !disableTools {

@@ -52,7 +52,7 @@ func (h *Handler) StartChannelTaskRun(ctx context.Context, req service.ChannelTa
 			h.completeWithFailure(context.WithoutCancel(ctx), req.ExecID, req.TaskID, "channel authorization failed", 0, req.ReplyContext)
 			return
 		}
-		ctx = authorized
+		ctx = models.WithUserAction(authorized)
 	}
 	task, err := h.taskRepo.GetByID(ctx, req.TaskID)
 	if err != nil || task == nil {
@@ -70,7 +70,7 @@ func (h *Handler) StartChannelTaskRun(ctx context.Context, req service.ChannelTa
 		h.completeWithFailure(context.Background(), req.ExecID, req.TaskID, err.Error(), 0, req.ReplyContext)
 		return
 	}
-	workDir, worktreeContext, republishOpenPR, workDirErr := h.resolveWorktreeWorkDir(ctx, task)
+	workDir, worktreeContext, workDirErr := h.resolveWorktreeWorkDir(ctx, task)
 	if workDirErr != nil {
 		h.completeWithFailure(context.Background(), req.ExecID, req.TaskID, workDirErr.Error(), 0, req.ReplyContext)
 		h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: req.ProjectID, TaskID: req.TaskID, IsTaskFollowup: true}, req.ExecID)
@@ -80,24 +80,23 @@ func (h *Handler) StartChannelTaskRun(ctx context.Context, req service.ChannelTa
 	h.reactivateAchievedGoalForManualFollowup(ctx, req.TaskID, req.ReplyContext.Source, "")
 	agentDef := h.resolveTaskAgentDefinitionForTask(ctx, req.TaskID, req.AgentDefinition)
 	systemContext := combineContexts(combineContexts(req.SystemContext, h.taskGoalContext(ctx, req.TaskID, agentDef)), worktreeContext)
-	h.startStreamingResponse(streamingResponseParams{
-		ExecID:                          req.ExecID,
-		PrincipalID:                     channelRunPrincipalID(ctx),
-		TaskID:                          req.TaskID,
-		Message:                         req.Message,
-		Agent:                           req.Agent,
-		AgentDefinition:                 agentDef,
-		ChatHistory:                     filterChatHistory(req.ChatHistory, req.ExecID),
-		ProjectID:                       req.ProjectID,
-		SystemContext:                   systemContext,
-		WorkDir:                         workDir,
-		IsTaskFollowup:                  true,
-		ChatMode:                        models.ChatModeOrchestrate,
-		Surface:                         req.Surface,
-		ChannelReply:                    req.ReplyContext,
-		InputOrigin:                     req.ReplyContext.Source,
-		RuntimeTools:                    req.RuntimeTools,
-		RepublishOpenPRAfterStartupSync: republishOpenPR,
+	h.startDirectTaskFollowup(ctx, task, streamingResponseParams{
+		ExecID:          req.ExecID,
+		PrincipalID:     channelRunPrincipalID(ctx),
+		TaskID:          req.TaskID,
+		Message:         req.Message,
+		Agent:           req.Agent,
+		AgentDefinition: agentDef,
+		ChatHistory:     filterChatHistory(req.ChatHistory, req.ExecID),
+		ProjectID:       req.ProjectID,
+		SystemContext:   systemContext,
+		WorkDir:         workDir,
+		IsTaskFollowup:  true,
+		ChatMode:        models.ChatModeOrchestrate,
+		Surface:         req.Surface,
+		ChannelReply:    req.ReplyContext,
+		InputOrigin:     req.ReplyContext.Source,
+		RuntimeTools:    req.RuntimeTools,
 	})
 }
 

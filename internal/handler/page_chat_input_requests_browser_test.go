@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
@@ -28,6 +29,9 @@ func testPageSideChatQuestion(t *testing.T, analyze bool) {
 	}
 	env := setupPluginPages(t)
 	in := env.inA
+	if analyze {
+		createTask(t, env.h, in.ProjectID, "Side chat reference")
+	}
 	var turn streamingResponseParams
 	handle := env.openPage(t, in)
 	if !analyze {
@@ -68,6 +72,18 @@ func testPageSideChatQuestion(t *testing.T, analyze bool) {
             toggle.click();
             if (!panel.hidden) throw new Error('panel did not collapse');
             toggle.click();
+            if (ANALYZE_TEST) {
+                // The empty page conversation must use the owning project's task picker.
+                const input = composer.querySelector('[name=message]');
+                input.focus();
+                document.execCommand('insertText', false, '@');
+                const row = await waitFor(() => document.querySelector('#task-mention-dialog[open] [data-selector-active]'), 'page mention picker missing');
+                row.click();
+                const badge = await waitFor(() => composer.querySelector('[data-task-mention]'), 'page mention missing');
+                if (badge.textContent !== 'Side chat reference') throw new Error('wrong page mention '+badge.textContent);
+                input.value = '';
+                input.dispatchEvent(new Event('input', {bubbles:true}));
+            }
 			if (!ANALYZE_TEST) await waitFor(function() { return document.querySelector('#task-thread-messages [data-exec-id]'); }, 'side chat history missing');
 			if (!ANALYZE_TEST) await waitFor(function() { return Array.from(document.querySelectorAll('#task-thread-messages [data-streaming-resume]')).some(function(el){ return el._sseConnected; }); }, 'running reply did not reconnect after page load');
             if (!ANALYZE_TEST) {
@@ -172,7 +188,9 @@ func testPageSideChatQuestion(t *testing.T, analyze bool) {
 			return
 		}
 		recorder := httptest.NewRecorder()
-		env.e.ServeHTTP(recorder, r)
+		// The page mention picker looks up people as well as tasks for the signed-in user.
+		owner := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
+		env.e.ServeHTTP(recorder, r.WithContext(models.WithPrincipal(r.Context(), owner)))
 		for key, values := range recorder.Header() {
 			for _, value := range values {
 				w.Header().Add(key, value)

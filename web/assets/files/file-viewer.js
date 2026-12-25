@@ -52,6 +52,7 @@
  const stage=dialog.querySelector('[data-gallery-stage]'),imageControls=dialog.querySelector('[data-image-controls]');
  const prev=dialog.querySelector('[data-gallery-prev]'),next=dialog.querySelector('[data-gallery-next]');
  const selector='[data-image-gallery-item],[data-file-preview]';
+ const conversationSelector='[data-task-pane],#task-detail-content,#chat-page-root';
  let controller,opener,group,items=[],index=0,ticket=0,currentKind='',pointerOpened=false,owner=null,opening=0,svgPreview=null;
  function mode(raw,key){const url=new URL(raw,location.href);for(const k of ['view','raw','download','thumbnail'])url.searchParams.delete(k);url.searchParams.set(key,'1');return url.href}
  function original(raw){const url=new URL(raw,location.href);return url.origin===location.origin&&/\/(attachments|files)\//.test(url.pathname)?mode(raw,'download'):raw}
@@ -116,11 +117,11 @@
    // Parse off-document so the replacement iframe never starts a second load.
    const template=document.createElement('template');template.innerHTML=html;
    // Keep the loading view visible until detached Markdown/code is formatted.
-   if(template.content.querySelector('[data-file-code],[data-file-markdown]')) {
-    await window.ensureConversationRenderer();
-    if(id!==ticket||!dialog.open)return;
-   }
-   template.content.querySelectorAll('[data-file-code]').forEach(code=>window.hljs?.highlightElement(code));
+   const codeBlocks=Array.from(template.content.querySelectorAll('[data-file-code]')).filter(code=>!code.closest('[data-file-source]'));
+   if(codeBlocks.length)await window.ensureFileHighlighting();
+   if(template.content.querySelector('[data-file-markdown]'))await window.ensureConversationRenderer();
+   if(id!==ticket||!dialog.open)return;
+   codeBlocks.forEach(code=>window.hljs?.highlightElement(code));
    template.content.querySelectorAll('[data-file-markdown]').forEach(node=>{node.innerHTML=window.renderChatMarkdown(node.textContent)});
    const canvas=item.element?.closest('.file-html-canvas')||item.element?.nextElementSibling;
    const liveFrame=canvas?.classList.contains('file-html-canvas')?canvas.querySelector('iframe'):null;
@@ -153,43 +154,52 @@
  // cannot launch a worker for every row at once or block the opening click.
  const modelLinks=new WeakMap();
  let extractionQueue=Promise.resolve();
- function modelFileLinks(model){
+ function modelFileLinks(model,request){
   if(modelLinks.has(model))return modelLinks.get(model);
   if(!model.segments.some(segment=>(segment.type==='text'||segment.type==='thinking')&&(segment.content||'').includes('/files/'))){modelLinks.set(model,[]);return []}
-  const pending=extractionQueue.then(()=>new Promise(resolve=>setTimeout(resolve,0))).then(async()=>{
+  // Only cache work that actually ran. A new opening may need skipped rows.
+  // Inline iframe preservation also projects links, independently of the gallery.
+  const current=()=>request===undefined||(request===opening&&dialog.open);
+  const pending=extractionQueue.then(async()=>{
+   if(!current())return [];
+   if(modelLinks.has(model))return modelLinks.get(model);
+   // Yield between rows without paying Chrome's nested timer delay on reopen.
+   if(request!==undefined&&window.scheduler?.postTask)await window.scheduler.postTask(()=>{},{priority:'background'});
+   else await new Promise(resolve=>setTimeout(resolve,0));
+   if(!current())return [];
    const source=model.segments.filter(segment=>segment.type==='text'||segment.type==='thinking').map(segment=>segment.content||'').join('');
    if(!source.includes('/files/'))return [];
    await window.ensureConversationRenderer();
+   if(!current())return [];
    // The async renderer uses a worker and incremental sanitization for large rows.
    const rendered=window.renderChatMarkdownAsync?await window.renderChatMarkdownAsync(source):source.length<64*1024?window.renderChatMarkdown?.(source):null;
    if(!rendered)return [];
    let root=rendered;
    if(typeof rendered==='string'){const template=document.createElement('template');template.innerHTML=rendered;root=template.content;}
-   return Array.from(root.querySelectorAll('a[href]')).filter(link=>{
+   const links=Array.from(root.querySelectorAll('a[href]')).filter(link=>{
     let url;try{url=new URL(link.href,location.href)}catch{return false}
     if(url.origin!==location.origin||!/^\/files\/(?:r-[a-f0-9]{16}-)?[a-f0-9]+$/.test(url.pathname)||url.searchParams.has('download')||link.hasAttribute('download'))return false;
     link.dataset.filePreview='';return true;
    }).map(link=>{link.remove();return link});
+   modelLinks.set(model,links);return links;
   });
-  extractionQueue=pending.catch(()=>{});
-  const result=pending.catch(()=>{modelLinks.delete(model);return []});
-  modelLinks.set(model,result);return result;
+  extractionQueue=pending.catch(()=>[]);
+  return extractionQueue;
  }
  async function open(url,trigger,event){
   const request=++opening;
+  const conversation=trigger?.closest(conversationSelector);
   if (!dialog.contains(trigger)) {
-   const root=trigger?.closest('#task-detail-content,#chat-page-root');
-   owner=root?{id:root.id,task:root.dataset.taskId||'',project:root.dataset.projectId||''}:null;
+   owner=conversation?{id:conversation.id,task:conversation.dataset.taskId||'',project:conversation.dataset.projectId||''}:null;
   }
   // Snapshot a list before replacing an in-dialog Files panel.
   group=trigger?.closest('[data-image-gallery-group],[data-files-list],.chat-markdown');
   let candidates=group?Array.from(group.querySelectorAll(selector)):[];
-  const conversation=trigger?.closest('#task-detail-content,#chat-page-root');
   const identity=raw=>{const url=new URL(raw,location.href);for(const key of ['view','raw','download','thumbnail'])url.searchParams.delete(key);return url.href};
   const linkIdentity=link=>identity(link.href||link.dataset.imageUrl||link.dataset.filePreview);
   if(conversation){
    group=conversation;
-   candidates=window.queryChatVirtualElements?window.queryChatVirtualElements(conversation,selector,async model=>(await modelFileLinks(model)).map(link=>{const copy=link.cloneNode(true);copy.href=scopeFileURL(copy.getAttribute('href'),conversation);return copy})):Array.from(conversation.querySelectorAll(selector));
+   candidates=window.queryChatVirtualElements?window.queryChatVirtualElements(conversation,selector,async model=>(await modelFileLinks(model,request)).map(link=>{const copy=link.cloneNode(true);copy.href=scopeFileURL(copy.getAttribute('href'),conversation);return copy})):Array.from(conversation.querySelectorAll(selector));
   }
   if(!dialog.contains(trigger)){opener=trigger;pointerOpened=!!event && event.detail>0}else group=null;
   // Show the requested file immediately while offscreen links are collected.
@@ -227,11 +237,38 @@
  dialog.addEventListener('close',()=>{if(dialog.open)return;opening++;ticket++;controller?.abort();clear();title.textContent='File preview';download.hidden=true;download.removeAttribute('href');download.removeAttribute('download');items=[];group=null;if(opener?.isConnected){if(pointerOpened)opener.blur();else opener.focus({preventScroll:true});}opener=null});
  dialog.addEventListener('keydown',event=>{
   if(event.defaultPrevented||event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.target.closest('input,textarea,select,[contenteditable],[data-sheet-grid]'))return;
+  // Leave Space to native controls when focus moves off the dialog.
+  if(currentKind==='video'&&event.target===dialog&&event.key===' '&&!event.shiftKey){
+   event.preventDefault();
+   if(event.repeat)return;
+   const video=stage.querySelector('video');
+   if(!video)return;
+   if(video.paused)video.play().catch(()=>{});
+   else video.pause();
+   return;
+  }
   if(event.key==='Escape'){event.preventDefault();close();return}
-  if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();show(index+(event.key==='ArrowRight'?1:-1));return}
+  if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
+   if(event.target.closest('video,audio'))return;
+   event.preventDefault();show(index+(event.key==='ArrowRight'?1:-1));return
+  }
   if(currentKind==='image'&&['+','=','-','0'].includes(event.key)){event.preventDefault();window.OVFileImage.key(event.key)}
  });
- dialog.addEventListener('click',event=>{const toggle=event.target.closest('[data-file-html-mode]');if(toggle){const root=toggle.closest('[data-file-viewer]'),source=toggle.dataset.fileHtmlMode==='source';root.querySelector('iframe').hidden=source;root.querySelector('[data-file-source]').hidden=!source}});
+ dialog.addEventListener('click',async event=>{
+  const toggle=event.target.closest('[data-file-html-mode]');if(!toggle)return;
+  const root=toggle.closest('[data-file-viewer]'),source=toggle.dataset.fileHtmlMode==='source';
+  const pre=root.querySelector('[data-file-source]');
+  root.querySelector('iframe').hidden=source;pre.hidden=!source;
+  if(!source)return;
+  const code=pre.querySelector('[data-file-code]');
+  if(!code||code.dataset.highlighted)return;
+  try{
+   await window.ensureFileHighlighting();
+   if(!dialog.open||!content.contains(code)||pre.hidden||code.dataset.highlighted)return;
+   code.classList.add('language-html');
+   window.hljs?.highlightElement(code);
+  }catch{/* Leave the original source readable if the renderer is unavailable. */}
+ });
  // The preview owns its loaded content and item snapshot. Replacing a
  // message/attachment during background refresh must not dismiss it.
  document.addEventListener('htmx:beforeSwap',event=>{
@@ -248,7 +285,7 @@
  // Route only generated-file URLs, using the conversation owner rather than
  // the selected workspace. Persisted Markdown and external links are untouched.
  function scopeFileURL(raw,owner){
-  const project=owner?.closest('#task-detail-content,#chat-page-root,#plugin-page-root')?.dataset.projectId;
+  const project=owner?.closest(conversationSelector+',#plugin-page-root')?.dataset.projectId;
   const prefix=project?.match(/^r-[a-f0-9]{16}-/)?.[0];
   if(!prefix)return raw;
   let url;try{url=new URL(raw,location.href)}catch{return raw}
@@ -467,7 +504,25 @@
  const meta=new URL(url);meta.searchParams.set('metadata','1');fetch(meta).then(r=>r.ok?r.json():null).then(file=>{
  if(!file||!link.isConnected||link.closest('[data-thread-refresh-preview]'))return;
  if(/^(image|video)\//.test(file.media_type)||/\.svg$/i.test(file.file_name)){
- const video=file.media_type.startsWith('video/');link.removeAttribute('data-file-preview');link.dataset.imageGalleryItem='';link.dataset.imageName=file.file_name;link.dataset.mediaKind=video?'video':'image';(link.closest('.chat-markdown')||link.parentElement).dataset.imageGalleryGroup='';const preview=document.createElement(video?'video':'img');preview.src=mode(url,video?'raw':'thumbnail');preview.alt=file.file_name;preview.style.cssText='max-width:100%;max-height:400px;object-fit:contain';if(video){preview.muted=true;preview.preload='metadata'}link.prepend(preview);return;
+ const video=file.media_type.startsWith('video/');
+ link.removeAttribute('data-file-preview');link.dataset.imageGalleryItem='';link.dataset.imageName=file.file_name;link.dataset.mediaKind=video?'video':'image';
+ (link.closest('.chat-markdown')||link.parentElement).dataset.imageGalleryGroup='';
+ const preview=document.createElement('img');
+ preview.style.cssText='max-width:100%;max-height:400px;object-fit:contain';
+ if(video){
+  preview.alt='';preview.loading='lazy';preview.decoding='async';
+  preview.style.display='block';preview.style.minWidth='48px';preview.style.minHeight='48px';
+  preview.onerror=()=>{preview.style.visibility='hidden'};
+  preview.src=mode(url,'thumbnail');
+  const frame=document.createElement('span'),play=document.createElement('span');
+  frame.setAttribute('aria-hidden','true');frame.style.cssText='display:block;position:relative;width:fit-content;max-width:100%';
+  // Keep the link text stable for prepareStream's identity check.
+  play.style.cssText='position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);border:16px solid transparent;border-left:26px solid white;border-right:0;filter:drop-shadow(0 1px 4px black);pointer-events:none';
+  frame.append(preview,play);link.prepend(frame);
+ }else{
+  preview.alt=file.file_name;preview.src=mode(url,'thumbnail');link.prepend(preview);
+ }
+ return;
  }
  if(!/^text\/html(?:;|$)/i.test(file.media_type)&&! /\.html?$/i.test(file.file_name))return;
  link.dataset.fileName=file.file_name;

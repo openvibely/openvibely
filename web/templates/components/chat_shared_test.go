@@ -16,6 +16,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -40,7 +41,7 @@ func TestChatRenderingPathsUseBaseSafeMarkdownRenderer(t *testing.T) {
 		t.Fatalf("render ChatAutoScrollScript: %v", err)
 	}
 	content := buf.String()
-	if strings.Contains(content, "function addInlineRanges(start, end)") || strings.Contains(content, "window.isInsideCode = function") {
+	if strings.Contains(content, "function addInlineRanges(start, end)") || strings.Contains(content, "window.isInsideCodeRanges = function") {
 		t.Fatal("Chat streaming script must not redefine the base Markdown code-range helpers")
 	}
 	if strings.Count(content, "innerHTML = window.renderChatMarkdown(") != 3 {
@@ -53,8 +54,8 @@ func TestChatRenderingPathsUseBaseSafeMarkdownRenderer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated Chat components: %v", err)
 	}
-	if strings.Count(string(generated), "innerHTML = window.renderChatMarkdown(") != 4 {
-		t.Fatalf("resume, streaming, and shared hydration paths must all use the safe Markdown renderer; got %d generated call sites", strings.Count(string(generated), "innerHTML = window.renderChatMarkdown("))
+	if count := strings.Count(string(generated)+static.InlineChatScript("chat-rendering.js"), "innerHTML = window.renderChatMarkdown("); count != 4 {
+		t.Fatalf("resume, streaming, and shared hydration paths must all use the safe Markdown renderer; got %d generated call sites", count)
 	}
 	for _, unsafe := range []string{
 		"innerHTML = raw",
@@ -126,26 +127,29 @@ func TestChatInputForm_ComposerHintHasNoTooltipAndKeepsAccessibleName(t *testing
 			if !strings.Contains(form, `novalidate`) {
 				t.Fatalf("composer form must suppress native validation tooltips: %s", form)
 			}
-			textareaStart := strings.Index(body, "<textarea")
-			if textareaStart == -1 {
-				t.Fatal("composer textarea is missing")
+			if strings.Contains(body, "<textarea") {
+				t.Fatal("composer must have a single editing surface")
 			}
-			textareaEnd := strings.Index(body[textareaStart:], ">")
-			if textareaEnd == -1 {
-				t.Fatal("composer textarea opening tag is incomplete")
+			editorStart := strings.Index(body, "<ov-editor")
+			if editorStart == -1 {
+				t.Fatal("composer editor is missing")
 			}
-			textarea := body[textareaStart : textareaStart+textareaEnd+1]
-			if strings.Contains(textarea, `title=`) {
-				t.Fatalf("composer textarea must not have a tooltip: %s", textarea)
+			editorEnd := strings.Index(body[editorStart:], ">")
+			if editorEnd == -1 {
+				t.Fatal("composer editor opening tag is incomplete")
 			}
-			if !strings.Contains(textarea, `aria-label="Message"`) {
-				t.Fatalf("composer textarea must retain an accessible name: %s", textarea)
+			editor := body[editorStart : editorStart+editorEnd+1]
+			if strings.Contains(editor, `title=`) {
+				t.Fatalf("composer editor must not have a tooltip: %s", editor)
 			}
-			if !strings.Contains(textarea, `required`) {
-				t.Fatalf("composer textarea must retain required semantics: %s", textarea)
+			if !strings.Contains(editor, `aria-label="Message"`) {
+				t.Fatalf("composer editor must retain an accessible name: %s", editor)
 			}
-			if !strings.Contains(textarea, `placeholder="Enter sends or queues"`) {
-				t.Fatalf("composer textarea must retain its visible keyboard hint: %s", textarea)
+			if !strings.Contains(editor, `required`) {
+				t.Fatalf("composer editor must retain required semantics: %s", editor)
+			}
+			if !strings.Contains(editor, `placeholder="Enter sends or queues"`) {
+				t.Fatalf("composer editor must retain its visible keyboard hint: %s", editor)
 			}
 		})
 	}
@@ -311,7 +315,7 @@ func TestBrowserFunctional_LatestMessageButtonDynamicBehaviorInChrome(t *testing
 		.\\-translate-x-1\\/2 { transform: translateX(-50%); }
 	</style></head><body><main id="fixture-root" data-test-result="pending">
 		<section class="fixture"><div id="chat-messages" class="messages" data-scroll-intent-scope="project-1">` + rows + `</div>` + chatButton.String() + `</section>
-		<section class="fixture"><div id="task-thread-messages" data-chat-transcript class="messages" data-scroll-intent-scope="task-1">` + rows + `</div>` + threadButton.String() + `</section>
+		<section class="fixture"><div id="task-thread-messages" data-thread-role="task-thread-messages" data-chat-transcript class="messages" data-scroll-intent-scope="task-1">` + rows + `</div>` + threadButton.String() + `</section>
 	</main>` + chatScript.String() + `<script>
 	(function() {
 		var root = document.getElementById('fixture-root');
@@ -352,7 +356,7 @@ func TestBrowserFunctional_LatestMessageButtonDynamicBehaviorInChrome(t *testing
 			scrollUp(replacement);
 			setTimeout(function() {
 				if (root.dataset.testResult === 'fail') return;
-				var controller = window._chatLatestMessageControllers['task-thread-messages'];
+				var controller = window._chatLatestMessageControllers['task-thread-messages:task-1'];
 				if (!controller || controller.messages !== replacement) return fail('Thread controller did not rebind after HTMX replacement');
 				var button = document.querySelector('[data-messages-id="task-thread-messages"]');
 				button.classList.add('hidden'); button.hidden = true;
@@ -503,7 +507,7 @@ func TestChatBubbleStreaming_ThreadCompletionStaysSmooth(t *testing.T) {
 	if !strings.Contains(content, "showThreadTerminalStatus(terminalStatus)") {
 		t.Error("thread completion should show terminal status dynamically with the SSE terminal status")
 	}
-	if !strings.Contains(content, "/thread/composer-action") {
+	if !strings.Contains(content, "window.refreshTaskComposerAction?.(taskId)") {
 		t.Error("thread completion should refresh the primary composer action from the server")
 	}
 	if !strings.Contains(content, "stopThreadPolling()") {
@@ -591,7 +595,7 @@ func TestChatBubbleStreaming_HidesThinkingWrapperNotMixtureProgress(t *testing.T
 	}
 	html := buf.String()
 	execIdx := strings.Index(html, "var execId = container.getAttribute('data-exec-id')")
-	thinkingIdx := strings.Index(html, "document.getElementById('streaming-thinking-' + execId)")
+	thinkingIdx := strings.Index(html, "streamElement('streaming-thinking-' + execId)")
 	if execIdx == -1 || thinkingIdx == -1 || thinkingIdx < execIdx {
 		t.Fatal("streaming bubble must initialize execId before selecting and hiding the explicit thinking wrapper")
 	}
@@ -607,7 +611,7 @@ func TestChatBubbleStreamingResume_HidesThinkingWrapperNotMixtureProgress(t *tes
 	}
 	html := buf.String()
 	execIdx := strings.Index(html, "var execId = container.getAttribute('data-exec-id')")
-	thinkingIdx := strings.Index(html, "document.getElementById('streaming-thinking-resume-' + execId)")
+	thinkingIdx := strings.Index(html, "streamElement('streaming-thinking-resume-' + execId)")
 	if execIdx == -1 || thinkingIdx == -1 || thinkingIdx < execIdx {
 		t.Fatal("resume streaming must initialize execId before selecting and hiding the explicit thinking wrapper")
 	}
@@ -667,7 +671,7 @@ func TestInitThreadStreamingScript_CompletionStaysSmooth(t *testing.T) {
 	if !strings.Contains(content, "showThreadTerminalStatus(terminalStatus)") {
 		t.Error("resume completion should show terminal status dynamically with the SSE terminal status")
 	}
-	if !strings.Contains(content, "/thread/composer-action") {
+	if !strings.Contains(content, "window.refreshTaskComposerAction?.(taskId)") {
 		t.Error("resume completion should refresh the primary composer action from the server")
 	}
 	if strings.Contains(content, "eventSource.onerror") {
@@ -1015,7 +1019,7 @@ func TestTaskThreadView_ResumeHydrationUsesLiveCoordinator(t *testing.T) {
 		t.Fatalf("render task thread view: %v", err)
 	}
 	content := buf.String()
-	start := strings.Index(content, `var resumeContainers = document.querySelectorAll('[data-streaming-resume="true"]')`)
+	start := strings.Index(content, `var resumeContainers = currentView().querySelectorAll('[data-streaming-resume="true"]')`)
 	if start == -1 {
 		t.Fatal("task thread resume hydration block is missing")
 	}
@@ -1087,7 +1091,9 @@ func TestChatAutoScrollScript_RehydratesAssistantRawContentViaStreamingRenderer(
 	}
 	if !strings.Contains(content, "window.scheduleChatContentRender = function(container, textBuffer, yieldBetweenBatches)") ||
 		!strings.Contains(content, "if (window._chatContentRenderActive >= 1) return") ||
-		!strings.Contains(content, "while (next && !isCurrentRequest(next))") {
+		!strings.Contains(content, "if (!isCurrentRequest(queued)) {") ||
+		!strings.Contains(content, "queue.splice(i, 1);") ||
+		!strings.Contains(content, "queued.resolve(false);") {
 		t.Error("completed transcript hydration must serialize expensive renders")
 	}
 	if !strings.Contains(content, "window.scheduleChatElementRender(el, raw);") {
@@ -1550,7 +1556,42 @@ func TestChatContentRenderSchedulerSerializesAndRecovers(t *testing.T) {
 	if err != nil {
 		t.Skip("node is required to execute the chat render scheduler")
 	}
-	script := "global.window = { _chatContentRenderTimeoutMS: 50 }; global.document = { createTextNode: function(text) { return { text: text }; } };\n" +
+	// Exercise timer deadlines without assuming that a loaded Node process gets
+	// CPU time within a wall-clock sleep. Each timer runs in its own event-loop
+	// turn so Promise continuations settle before the next deadline is advanced.
+	clock := `
+let schedulerChecksComplete = false;
+process.on("beforeExit", () => {
+  if (!schedulerChecksComplete) { console.error("scheduler assertions did not finish"); process.exitCode = 1; }
+});
+let clockNow = 1000000, nextTimer = 0, clockArmed = false;
+const clockTimers = new Map();
+Date.now = () => clockNow;
+function armClock() {
+  if (clockArmed || !clockTimers.size) return;
+  clockArmed = true;
+  setImmediate(() => {
+    clockArmed = false;
+    const timer = [...clockTimers.values()].sort((a,b) => a.at-b.at || a.id-b.id)[0];
+    if (!timer) return;
+    clockNow = Math.max(clockNow, timer.at);
+    if (timer.interval) timer.at += timer.interval;
+    else clockTimers.delete(timer.id);
+    timer.callback(...timer.args);
+    armClock();
+  });
+}
+function addClockTimer(callback, ms, interval, args) {
+  const id = ++nextTimer, delay = Math.max(1, Number(ms) || 0);
+  clockTimers.set(id, {id, at:clockNow+delay, callback, args, interval:interval ? delay : 0});
+  armClock();
+  return id;
+}
+global.setTimeout = (callback, ms, ...args) => addClockTimer(callback, ms, false, args);
+global.setInterval = (callback, ms, ...args) => addClockTimer(callback, ms, true, args);
+global.clearTimeout = global.clearInterval = id => clockTimers.delete(id);
+`
+	script := clock + "global.window = { _chatContentRenderTimeoutMS: 50 }; global.document = { createTextNode: function(text) { return { text: text }; } };\n" +
 		"window.renderChatMarkdownLargeFallback = function(text) { return { safe: text }; };\n" +
 		"function container(connected, raw) { return { closest: function() { return null; }, isConnected: connected, hasRaw: raw !== undefined, raw: raw || '', textContent: '', attributes: {}, dataset: new Proxy({}, { set: function() { throw new Error('render cache must not create data attributes'); } }), replacements: [], hasAttribute: function(name) { return name === 'data-raw-content' && this.hasRaw; }, getAttribute: function(name) { if (name === 'data-raw-content' && this.hasRaw) return this.raw; return this.attributes[name] || null; }, setAttribute: function(name, value) { this.attributes[name] = String(value); }, removeAttribute: function(name) { delete this.attributes[name]; }, querySelector: function() { return null; }, replaceChildren: function(value) { this.replacements.push(value); this.textContent = value && value.safe ? value.safe : ''; } }; }\n" + scheduler + "\n" +
 		"window.renderIncrementalChatContent = function(c, text, yielding) { return window.renderStreamingContent(c, text, yielding); };\n" +
@@ -1586,7 +1627,7 @@ func TestChatContentRenderSchedulerSerializesAndRecovers(t *testing.T) {
 		"  const recovered = await Promise.all([hungResult, afterResult]); if (!recovered[0] || !recovered[1] || !hung.replacements[0] || calls.indexOf('after') === -1) throw new Error('timeout fallback did not release queue');\n" +
 		"  const disconnected = container(false); if (await window.scheduleChatContentRender(disconnected, 'gone')) throw new Error('disconnected render succeeded'); if (calls.indexOf('gone') !== -1) throw new Error('disconnected render ran');\n" +
 		"  const cachedMessages = { _initialTranscriptRender: {initial:new Map(), pending:new Map()} }; const cachedOwner = container(true, 'snapshot'); cachedOwner.closest = selector => selector.includes('[data-chat-transcript]') ? cachedMessages : null;\n  let initialResolve; const cachedCalls = []; window.renderStreamingContent = (c,text) => { cachedCalls.push(text); return text === 'snapshot' ? new Promise(resolve => initialResolve=resolve) : Promise.resolve(true); };\n  window._chatLiveRenderQuietUntil = Date.now()+60000; window._chatRenderMaxLiveDeferralMS=60000; window._chatContentRenderTimeoutMS=1000;\n  const initialCached = window.scheduleChatContentRender(cachedOwner, 'snapshot'); await delay(10); if (!initialResolve) throw Error('cached initial render waited behind streaming');\n  const delta1 = window.renderLiveChatContent(cachedOwner, 'snapshot delta'); const delta2 = window.renderLiveChatContent(cachedOwner, 'snapshot final', false, true);\n  if (cachedCalls.join(',') !== 'snapshot' || window._activeChatContentRender?.container !== cachedOwner) throw Error('stream interrupted cached initial render');\n  initialResolve(true); await Promise.all([initialCached,delta1,delta2]); window.releaseInitialTranscriptRender(cachedMessages); await delay(10);\n  if (cachedCalls.join(',') !== 'snapshot,snapshot final' || cachedMessages._initialTranscriptRender) throw Error('cached reveal did not apply latest terminal output');\n  const goneMessages = {_initialTranscriptRender:{initial:new Map(),pending:new Map()}}; const goneOwner=container(false); goneMessages._initialTranscriptRender.pending.set(goneOwner,{text:'detached'}); window.releaseInitialTranscriptRender(goneMessages); if (cachedCalls.includes('detached')) throw Error('cached reveal rendered detached view');\n" +
-		"})().catch(function(err) { console.error(err && err.stack || err); process.exit(1); });\n"
+		"})().then(function() { schedulerChecksComplete = true; }).catch(function(err) { console.error(err && err.stack || err); process.exit(1); });\n"
 	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("chat render scheduler failed: %v\n%s", err, output)
 	}
@@ -1814,106 +1855,6 @@ func TestChatInputForm_MessageHistoryNavigationScript(t *testing.T) {
 	}
 }
 
-func TestChatInputForm_AttachmentUploadsAppendToCurrentSession(t *testing.T) {
-	configs := []ChatInputFormConfig{
-		{
-			FormID:       "chat-form",
-			InputID:      "message-input",
-			PostEndpoint: "/chat/send",
-			TargetID:     "chat-messages",
-		},
-		{
-			FormID:       "task-thread-form",
-			InputID:      "task-message-input",
-			PostEndpoint: "/tasks/task-123/thread",
-			TargetID:     "task-thread-messages",
-			TaskID:       "task-123",
-		},
-	}
-	for _, config := range configs {
-		t.Run(config.FormID, func(t *testing.T) {
-			var buf bytes.Buffer
-			if err := ChatInputForm(config).Render(context.Background(), &buf); err != nil {
-				t.Fatalf("render ChatInputForm: %v", err)
-			}
-			content := buf.String()
-			required := []string{
-				"var existingAttachmentCount = listContainer ? listContainer.querySelectorAll('[data-pending-attachment]').length : 0;",
-				"if (existingAttachmentCount + files.length > 3)",
-				"if (sessionInput && sessionInput.value) formData.append('attachment_session_id', sessionInput.value);",
-				"if (sessionInput) sessionInput.value = result.session_id;",
-				"div.setAttribute('data-pending-attachment', 'true');",
-				"appendPendingAttachmentRow(listContainer, att);",
-			}
-			for _, r := range required {
-				if !strings.Contains(content, r) {
-					t.Fatalf("attachment upload script missing %q", r)
-				}
-			}
-			// Fixed-destination uploads append to their session. Destination transfers
-			// replace the previews atomically only after re-staging all files.
-			uploadStart := strings.Index(content, "async function uploadFiles(")
-			uploadEnd := strings.Index(content[uploadStart:], "function handleFiles(")
-			if strings.Contains(content[uploadStart:uploadStart+uploadEnd], "listContainer.innerHTML = '';") {
-				t.Fatal("fixed-destination upload must not clear existing previews")
-			}
-		})
-	}
-}
-
-func TestChatInputForm_AttachmentUploadsSerializeInFlightDrops(t *testing.T) {
-	configs := []ChatInputFormConfig{
-		{
-			FormID:       "chat-form",
-			InputID:      "message-input",
-			PostEndpoint: "/chat/send",
-			TargetID:     "chat-messages",
-		},
-		{
-			FormID:       "task-thread-form",
-			InputID:      "task-message-input",
-			PostEndpoint: "/tasks/task-123/thread",
-			TargetID:     "task-thread-messages",
-			TaskID:       "task-123",
-		},
-	}
-	for _, config := range configs {
-		t.Run(config.FormID, func(t *testing.T) {
-			var buf bytes.Buffer
-			if err := ChatInputForm(config).Render(context.Background(), &buf); err != nil {
-				t.Fatalf("render ChatInputForm: %v", err)
-			}
-			content := buf.String()
-			required := []string{
-				"var attachmentUploadQueue = Promise.resolve();",
-				"var attachmentUploadGeneration = 0;",
-				"attachmentUploadGeneration++;",
-				"async function uploadFiles(files, uploadGeneration)",
-				"function handleFiles(files)",
-				"var uploadGeneration = attachmentUploadGeneration;",
-				"attachmentUploadQueue = attachmentUploadQueue.then(function()",
-				"if (uploadGeneration !== attachmentUploadGeneration) return;",
-				"return uploadFiles(filesToUpload, uploadGeneration);",
-			}
-			for _, r := range required {
-				if !strings.Contains(content, r) {
-					t.Fatalf("in-flight attachment upload serialization script missing %q", r)
-				}
-			}
-
-			handleFilesIndex := strings.Index(content, "function handleFiles(files)")
-			uploadFilesIndex := strings.Index(content, "async function uploadFiles(files, uploadGeneration)")
-			formDataIndex := strings.Index(content, "if (sessionInput && sessionInput.value) formData.append('attachment_session_id', sessionInput.value);")
-			if uploadFilesIndex == -1 || handleFilesIndex == -1 || formDataIndex == -1 {
-				t.Fatal("attachment upload functions missing from rendered composer")
-			}
-			if !(uploadFilesIndex < formDataIndex && formDataIndex < handleFilesIndex) {
-				t.Fatal("attachment session ID must be read inside the queued upload execution, not before earlier uploads complete")
-			}
-		})
-	}
-}
-
 func TestChatInputForm_MessageHistoryScopedPerTaskThread(t *testing.T) {
 	var buf bytes.Buffer
 	err := ChatInputForm(ChatInputFormConfig{
@@ -2002,10 +1943,10 @@ func TestChatInputForm_MessageHistoryCursorGuardsPreventArrowHijack(t *testing.T
 
 	content := buf.String()
 	required := []string{
-		"function isAtMessageHistoryBoundary(textarea, key)",
+		"function isAtMessageHistoryBoundary(editor, key)",
 		"if (start !== end) return false;",
-		"textarea.value.slice(0, start).indexOf('\\n') === -1",
-		"textarea.value.slice(end).indexOf('\\n') === -1",
+		"editor.value.slice(0, start).indexOf('\\n') === -1",
+		"editor.value.slice(end).indexOf('\\n') === -1",
 		"if (messageHistoryIndex === -1 && messageInput.value !== '' && !isAtMessageHistoryBoundary(messageInput, e.key)) return false;",
 	}
 	for _, r := range required {
@@ -2159,17 +2100,24 @@ func TestPendingThreadInputRows_LeavesComposerOwnedInputsOutOfTranscript(t *test
 func TestChatComposerQueuedInputRows_RendersAmbiguousSteeringRecovery(t *testing.T) {
 	inputs := []models.ThreadInput{{
 		ID: "steer-ambiguous", TaskID: "task-1", InputMode: models.ThreadInputModeSteering,
-		Content: "possibly delivered", ProviderSteeringState: "accepted_ambiguous",
+		AuthorName: "alice", Content: "possibly delivered", ProviderSteeringState: "accepted_ambiguous",
 	}}
 	var buf bytes.Buffer
-	if err := ChatComposerQueuedInputRows(inputs, nil).Render(context.Background(), &buf); err != nil {
+	if err := ChatComposerQueuedInputRows(inputs, nil).Render(templateui.WithMessageAuthors(t.Context(), true), &buf); err != nil {
 		t.Fatalf("render ambiguous steering row: %v", err)
 	}
 	content := buf.String()
-	for _, want := range []string{"Steering delivery uncertain", "The provider may or may not have received it", `/thread-inputs/steer-ambiguous/cancel`, "Discard"} {
+	for _, want := range []string{"alice · Steering delivery uncertain", "The provider may or may not have received it", `/thread-inputs/steer-ambiguous/cancel`, "Discard"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("ambiguous steering row missing %q: %s", want, content)
 		}
+	}
+	buf.Reset()
+	if err := ChatComposerQueuedInputRows(inputs, nil).Render(templateui.WithMessageAuthors(t.Context(), false), &buf); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "alice") || !strings.Contains(buf.String(), ">Steering delivery uncertain</div>") {
+		t.Fatalf("expected warning without an author when auth is disabled: %s", buf.String())
 	}
 }
 
@@ -2193,7 +2141,7 @@ func TestChatComposerQueuedInputRows_RenderInsideInputBoxStyle(t *testing.T) {
 	if !strings.Contains(content, `data-task-id=""`) {
 		t.Fatal("global chat pending container should explicitly render an empty task scope")
 	}
-	if strings.Contains(content, `id="pending-thread-inputs" class="space-y-1.5 mb-3`) || strings.Contains(content, `id="pending-thread-inputs" class="space-y-1.5 pb-4`) {
+	if strings.Contains(content, `id="pending-thread-inputs" data-pending-thread-inputs class="space-y-1.5 mb-3`) || strings.Contains(content, `id="pending-thread-inputs" data-pending-thread-inputs class="space-y-1.5 pb-4`) {
 		t.Fatal("pending row spacing should be controlled by shared CSS, not per-render classes")
 	}
 	if !strings.Contains(content, `queued-input-row`) || !strings.Contains(content, `steering-input-row`) || !strings.Contains(content, `bg-base-300/45`) || !strings.Contains(content, `flex-1`) || !strings.Contains(content, `ml-auto`) {
@@ -2221,11 +2169,14 @@ func TestChatComposerQueuedInputRows_RenderInsideInputBoxStyle(t *testing.T) {
 
 func TestChatQueuedInputRowOOB_WithAttachmentsShowsQueuedAttachmentIndicator(t *testing.T) {
 	var buf bytes.Buffer
-	if err := ChatQueuedInputRowOOB("queued-1", "queue this", "/chat/queued/queued-1/steer", true).Render(context.Background(), &buf); err != nil {
+	if err := ChatQueuedInputRowOOB("queued-1", "queue this", "/chat/queued/queued-1/steer", true, "").Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render ChatQueuedInputRowOOB: %v", err)
 	}
 
 	content := buf.String()
+	if !strings.Contains(content, ` disabled hx-post="/chat/queued/queued-1/steer"`) {
+		t.Fatal("project Steer must wait for a turn ID")
+	}
 	if !strings.Contains(content, `onclick="window.editPendingThreadInput(this)"`) || !strings.Contains(content, `aria-label="Edit message"`) || strings.Contains(content, `>Edit</button>`) || !strings.Contains(content, `data-pending-input-content`) {
 		t.Fatal("pending message should expose an accessible pencil button and original content")
 	}
@@ -2257,7 +2208,7 @@ func TestChatSteeringInputRow_WithAttachmentsShowsIncludedAttachmentIndicator(t 
 
 func TestTaskQueuedInputRowOOB_TargetsOnlyMatchingTaskPendingContainer(t *testing.T) {
 	var buf bytes.Buffer
-	if err := ChatQueuedInputRowOOBForTask("queued-task-1", "queue this", "/tasks/task-a/thread/queued/queued-task-1/steer", false, "task-a").Render(context.Background(), &buf); err != nil {
+	if err := ChatQueuedInputRowOOBForTask("queued-task-1", "queue this", "/tasks/task-a/thread/queued/queued-task-1/steer", false, "task-a", "").Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render task ChatQueuedInputRowOOB: %v", err)
 	}
 
@@ -2265,7 +2216,7 @@ func TestTaskQueuedInputRowOOB_TargetsOnlyMatchingTaskPendingContainer(t *testin
 	if !strings.Contains(content, `data-task-id="task-a"`) || !strings.Contains(content, `data-thread-input-id="queued-task-1"`) {
 		t.Fatalf("task queued OOB row must carry task/input identity, got: %s", content)
 	}
-	if !strings.Contains(content, `hx-swap-oob="beforeend:#pending-thread-inputs[data-task-id=&#34;task-a&#34;]"`) {
+	if !strings.Contains(content, `hx-swap-oob="beforeend:[data-pending-thread-inputs][data-task-id=&#34;task-a&#34;]"`) {
 		t.Fatalf("task queued OOB row must append only to the matching task pending container, got: %s", content)
 	}
 	if strings.Contains(content, `hx-swap-oob="beforeend"`) {
@@ -2362,7 +2313,7 @@ func TestChatAutoScrollScript_BindsAttachmentImageSmartScroll(t *testing.T) {
 		"window.scrollChatToBottomAfterLayout = function(messagesEl, smooth)",
 		"window.bindAttachmentImageSmartScroll = function(messagesEl, trackerKey, trackerFallback)",
 		`querySelectorAll('img[data-chat-attachment-image="true"]')`,
-		"var hasSendIntent = window.hasChatSendScrollIntent(messagesId);",
+		"var hasSendIntent = window.hasChatSendScrollIntent(messagesId, messagesEl.getAttribute('data-scroll-intent-scope') || '');",
 		"snapshotPinnedState();",
 		"var tracker = trackerKey && window.resolveScrollTracker ? window.resolveScrollTracker(trackerKey, liveMessages) : trackerFallback;",
 		"if (hasSendIntent && tracker) tracker.userScrolledUp = false;",
@@ -2396,7 +2347,7 @@ func TestTaskThreadUsesSharedSendScrollTracker(t *testing.T) {
 	if count := strings.Count(content, `data-scroll-intent-scope="task-scroll"`); count != 2 {
 		t.Fatalf("task Thread transcript and composer must share the task-scoped send intent, got %d markers", count)
 	}
-	if !strings.Contains(content, "window.consumeChatSendScrollIntent('task-thread-messages', _taskThreadTaskId())") {
+	if !strings.Contains(content, "window.consumeChatSendScrollIntent(threadElement('task-thread-messages').id, _taskThreadTaskId())") {
 		t.Fatal("task Thread must consume send intent using the current task identity")
 	}
 }
@@ -2419,8 +2370,8 @@ func TestChatInputForm_CommitsSendScrollIntentAfterSuccessfulAcceptance(t *testi
 		t.Fatal("composer must not replace upward-reading intent before the send is accepted")
 	}
 	for _, required := range []string{
-		"if (event.detail.successful || createdTaskID)",
-		"if (responseText.trim() !== '' || createdTaskID)",
+		"if (event.detail.successful || createdTaskID || handoffAccepted)",
+		"if (responseText.trim() !== '' || createdTaskID || handoffAccepted || (completedIntent === 'steer' && request.status === 204) || request.getResponseHeader('X-OpenVibely-Queued') === '1' || request.getResponseHeader('X-OpenVibely-Accepted') === '1')",
 		"request.status >= 200 && request.status < 300 && request.getResponseHeader('X-Created-Task-ID')",
 		"messageHistoryStorageKey = 'openvibely-task-thread-message-history-' + createdTaskID",
 		"if (window.markChatSendScrollIntent) window.markChatSendScrollIntent(form);",
@@ -3188,7 +3139,7 @@ func TestSharedTaskResultLinkConversionAvailableOnDirectTaskThreadLoad(t *testin
 	for _, snippet := range []string{
 		"var encodedTaskId = encodeURIComponent(taskId.trim())",
 		"link.href = window.chatTaskResultURL(encodedTaskId, '?from=chat')",
-		"if (inCode && !inToolOutput) continue", "(inToolOutput || inMarkdownFallback) && window.isInsideCode",
+		"if (inCode && !inToolOutput) continue", "(inToolOutput || inMarkdownFallback) && window.isInsideCodeRanges",
 		"window.convertTaskLinksInMessage(bubble)",
 		"window.convertTaskEditLinksInMessage(bubble)",
 	} {
@@ -3361,6 +3312,19 @@ if (chunkedReplacements.length !== 2 || anchors(chunkedReplacements[0].next)[0].
 if (codedInline.pre.childNodes.length !== 1 || codedFence.pre.childNodes.length !== 1 || anchors(codedInline.root).length || anchors(codedFence.root).length) { console.error('cross-chunk coded metadata converted'); process.exit(19); }
 const createButtons = buttons(replacements[0].next);
 if (createButtons.length !== 1 || createButtons[0].className.indexOf('ov-task-result-start-btn') === -1) { console.error('buttons', createButtons); process.exit(8); }
+(async () => {
+  for (const [status, toast, expected] of [[204,'failed','Failed'], [204,null,'Started'], [400,null,'Failed']]) {
+    window.convertTaskLinksInMessage(message('- "Start me" (backlog) [TASK_ID:test]', 'plain'));
+    const button = buttons(replacements.at(-1).next)[0];
+    button.classList = {add(){}, remove(){}};
+    window.openVibelyJSON = async () => ({ok:status === 204, status, headers:{
+      get: key => key === 'HX-Trigger' && toast ? JSON.stringify({openvibelyToast:{status:toast}}) : null
+    }});
+    button.onclick({preventDefault(){}, stopPropagation(){}});
+    await new Promise(resolve => setImmediate(resolve));
+    if (!button.innerHTML.endsWith(expected)) throw Error('Expected '+expected+', got '+button.innerHTML);
+  }
+})().catch(error => {console.error(error); process.exit(20);});
 `
 	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("shared task-result converters failed in browser harness: %v\n%s", err, output)
@@ -3372,7 +3336,7 @@ func TestSharedTaskResultLinkConversionGeneratedParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated shared template: %v", err)
 	}
-	content := string(generated)
+	content := string(generated) + strconv.Quote(static.InlineChatScript("chat-rendering.js"))
 	for _, snippet := range []string{
 		"window.normalizeTaskResultToolOutputTextNodes = function(messageElement)",
 		"var selector = messageElement.matches && messageElement.matches('.stream-tool-body-content')",
@@ -3384,10 +3348,10 @@ func TestSharedTaskResultLinkConversionGeneratedParity(t *testing.T) {
 		"var encodedTaskId = encodeURIComponent(taskId.trim())",
 		"if (inCode && !inToolOutput) continue",
 		`textNode.parentElement.closest('[data-chat-markdown-fallback=\"true\"]')`,
-		"(inToolOutput || inMarkdownFallback) && window.isInsideCode",
+		"(inToolOutput || inMarkdownFallback) && window.isInsideCodeRanges",
 		"if (!m[3] || !m[3].trim()) continue;",
 		`container.closest('[data-execution-pair=\"true\"][data-exec-id]')`,
-		`text.match(/\\r\\n|\\r|\\n/g)`,
+		`window.isInsideCodeRanges(ranges, m.index, m.index + m[0].length)`,
 	} {
 		if !strings.Contains(content, snippet) {
 			t.Fatalf("generated shared template missing task-result conversion snippet %q", snippet)
@@ -3649,14 +3613,14 @@ func TestCleanTranscriptControls_PreservesCodeExamples(t *testing.T) {
 	}
 	bubbleCleaner := content[bubbleStart:bubbleEnd]
 	rendererStart := strings.Index(content, "// Persistent stores survive streaming rerenders")
-	rendererEnd := strings.Index(content, "// window.codeRanges and window.isInsideCode are installed by the base layout")
+	rendererEnd := strings.Index(content, "// The conversation renderer provides window.codeRanges and window.isInsideCodeRanges.")
 	if rendererStart == -1 || rendererEnd == -1 || rendererEnd <= rendererStart {
 		t.Fatal("rendered script must define shared streaming rendering")
 	}
 	renderer := content[rendererStart:rendererEnd]
 	script := "global.window = { syncToolDisclosures: function() {}, addEventListener: function() {}, innerWidth: 1280, innerHeight: 900, devicePixelRatio: 1, getComputedStyle: function() { return { lineHeight: '14px', fontFamily: 'monospace', fontSize: '12px', fontWeight: '400', letterSpacing: 'normal' }; } };\n" +
 		"global.NodeFilter = { SHOW_TEXT: 4 };\n" +
-		"global.Blob = function() {}; window.URL = { createObjectURL: function() { return 'blob:test'; } }; global.Worker = function() {}; Worker.prototype.terminate = function() {}; Worker.prototype.postMessage = function(value) { var self = this; setTimeout(function() { self.onmessage({ data: { ranges: window.codeRanges(value) } }); }, 0); };\n" +
+		"global.Blob = function() {}; window.URL = { createObjectURL: function() { return 'blob:test'; } }; global.Worker = function() {}; Worker.prototype.terminate = function() {}; Worker.prototype.postMessage = function(value) { var self = this; setTimeout(function() { self.onmessage({ data: { ranges: window.codeRanges(value.text, value.transcript) } }); }, 0); };\n" +
 		"function element(tag) { return { tagName: tag, className: '', get textContent() { return this.children.map(function(child) { return child.textContent; }).join(''); }, set textContent(value) { this.children = value ? [{textContent: value}] : []; }, children: [], replaceCount: 0, style: {}, clientHeight: 416, classList: { add: function() {}, remove: function() {} }, addEventListener: function() {}, appendChild: function(child) { this.children.push(child); child.parentNode = this; return child; }, removeChild: function(child) { this.children = this.children.filter(function(candidate) { return candidate !== child; }); }, remove: function() {}, getBoundingClientRect: function() { return { height: 28 }; }, replaceChildren: function(fragment) { this.replaceCount++; this.children = (fragment && fragment.children ? fragment.children : []).slice(); }, querySelector: function(selector) { return this.children.find(function(child) { return child.tagName === selector; }) || null; }, querySelectorAll: function() { return []; }, matches: function() { return false; }, hasAttribute: function() { return false; }, getAttribute: function() { return null; }, setAttribute: function() {}, closest: function() { return null; } }; }\n" +
 		"global.document = { documentElement: { getAttribute: function() { return ''; }, className: '' }, body: { className: '', getAttribute: function() { return ''; }, appendChild: function() {} }, createTreeWalker: function(element) { let i = 0; return { nextNode: function() { return element.nodes[i++] || null; } }; }, createElement: element, createDocumentFragment: function() { return element('fragment'); }, createTextNode: function(text) { return { textContent: text }; } };\n" +
 		codeHelpers + "\n" + content[start:end] + "\n" + renderer + "\n" + bubbleCleaner + "\n" +
@@ -3823,7 +3787,7 @@ func TestTranscriptCodeProtectionGeneratedParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated base template: %v", err)
 	}
-	content := strconv.Quote(string(baseGenerated)) + string(generated)
+	content := strconv.Quote(string(baseGenerated)+static.InlineChatScript("chat-rendering.js")) + string(generated)
 	for _, snippet := range []string{
 		"window.markdownLineRanges = function(text)",
 		"window.codeRanges = function(text, transcript)",
@@ -3839,7 +3803,6 @@ func TestTranscriptCodeProtectionGeneratedParity(t *testing.T) {
 		"addInlineRanges(plainStart, lineStart)",
 		"addInlineRanges(plainStart, text.length)",
 		"/^[ \\\\t]*$/.test(line.substring(runEnd))",
-		"window.isInsideCode = function(text, start, end)",
 		"window.isInsideCodeRanges = function(ranges, start, end)",
 		"window.stripOutsideCode = function(text, pattern, ranges)",
 		"window.dedupTaskSummaries = function(text)",
@@ -3856,7 +3819,7 @@ func TestTranscriptCodeProtectionGeneratedParity(t *testing.T) {
 			t.Fatalf("generated shared template missing code-protection snippet %q", snippet)
 		}
 	}
-	if strings.Contains(string(generated), "function addInlineRanges(start, end)") || strings.Contains(string(generated), "window.isInsideCode = function") {
+	if strings.Contains(string(generated), "function addInlineRanges(start, end)") || strings.Contains(string(generated), "window.isInsideCodeRanges = function") {
 		t.Fatal("generated Chat component must use the base layout's shared Markdown helpers instead of defining duplicates")
 	}
 	if strings.Count(content, "window.codeRanges(textBuffer, true)") != 2 {
@@ -3967,7 +3930,7 @@ func TestRenderStreamingContent_RemovesWhitespacePreWrap(t *testing.T) {
 	if rendererStart == -1 {
 		t.Fatal("renderStreamingContent definition is missing")
 	}
-	rendererEnd := strings.Index(content[rendererStart:], "// window.codeRanges and window.isInsideCode are installed by the base layout")
+	rendererEnd := strings.Index(content[rendererStart:], "// The conversation renderer provides window.codeRanges and window.isInsideCodeRanges.")
 	if rendererEnd == -1 {
 		t.Fatal("renderStreamingContent definition end is missing")
 	}
@@ -4133,6 +4096,8 @@ func TestToolOutputLineCountUsesCommonMarkLineEndings(t *testing.T) {
 	lineCountFunction := content[start : start+end]
 	script := `
 const cases = [
+  ['', 1],
+  ['\r\n\n\r\r\n\r', 6],
   ['one', 1],
   ['one\ntwo', 2],
   ['one\r\ntwo', 2],
@@ -4536,9 +4501,7 @@ func TestTaskThreadLiveEventsScript_ReconcilesChatResponseDoneCompletedOutput(t 
 		"showCompletedThreadTerminalStatus(terminalStatus)",
 		"refreshThreadComposerAction()",
 		"htmx.ajax('GET', window.taskThreadURL(taskId, '/composer-action')",
-		"stopThreadPollingAfterCompletion()",
-		"view.setAttribute('data-task-active', 'false')",
-		"document.getElementById('streaming-message-' + execId)",
+		"threadElement('streaming-message-' + execId)",
 		"streamContainer.setAttribute('data-raw-content', completedOutput)",
 		"liveRenderer(streamContainer, completedOutput)",
 		"streamContainer.classList.remove('hidden')",
@@ -4552,11 +4515,11 @@ func TestTaskThreadLiveEventsScript_ReconcilesChatResponseDoneCompletedOutput(t 
 			t.Fatalf("task-thread live script must reconcile completed task follow-up output from chat_response_done; missing %q", snippet)
 		}
 	}
-	if strings.Contains(html, "|| target.id === 'task-thread-view'") {
+	if strings.Contains(html, "|| target.matches(':is(#task-thread-view,[data-task-thread-view])')") {
 		t.Fatal("ordinary task-thread polling must not tear down preserved live handlers")
 	}
 	if strings.Contains(html, "}, { once: true });") || !strings.Contains(html, "document.body.removeEventListener('htmx:beforeSwap', cleanupTaskThreadLiveHandlers)") {
-		t.Fatal("live-handler cleanup must survive polls and unregister itself only after navigation cleanup")
+		t.Fatal("live-handler cleanup must survive thread swaps and unregister itself only after navigation cleanup")
 	}
 }
 
@@ -4711,19 +4674,19 @@ func TestTaskThreadView_ContainsHorizontalOverflowOnMobile(t *testing.T) {
 	}
 	content := buf.String()
 
-	if !strings.Contains(content, `id="task-thread-view" class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full"`) {
+	if !strings.Contains(content, `id="task-thread-view" data-task-thread-view data-thread-id-suffix="" class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full"`) {
 		t.Fatal("task thread root should stay width-bounded without clipping the composer shadow")
 	}
-	if strings.Contains(content, `id="task-thread-view" class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full overflow-x-hidden"`) {
+	if strings.Contains(content, `id="task-thread-view" data-task-thread-view data-thread-id-suffix="" class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full overflow-x-hidden"`) {
 		t.Fatal("task thread root must not clip the composer shadow; horizontal containment belongs on the messages pane and inner controls")
 	}
-	if !strings.Contains(content, `class="relative flex-1 min-h-0 min-w-0"`) || !strings.Contains(content, `id="task-thread-messages" data-chat-transcript class="h-full overflow-y-auto pt-4 pb-2 space-y-4 min-h-0"`) {
+	if !strings.Contains(content, `class="relative flex-1 min-h-0 min-w-0"`) || !strings.Contains(content, `id="task-thread-messages" data-thread-role="task-thread-messages" data-chat-transcript class="h-full overflow-y-auto pt-4 pb-2 space-y-4 min-h-0"`) {
 		t.Fatal("task thread messages shell should anchor the latest control without stacking an outer bottom margin above the composer")
 	}
-	if strings.Contains(content, `id="task-thread-messages" data-chat-transcript class="flex-1 overflow-y-auto pt-4 pb-0 mb-4`) {
+	if strings.Contains(content, `id="task-thread-messages" data-thread-role="task-thread-messages" data-chat-transcript class="flex-1 overflow-y-auto pt-4 pb-0 mb-4`) {
 		t.Fatal("task thread messages pane must not add a second vertical gap before the composer")
 	}
-	if strings.Contains(content, `id="task-thread-messages" data-chat-transcript class="flex-1 overflow-y-auto overflow-x-hidden`) {
+	if strings.Contains(content, `id="task-thread-messages" data-thread-role="task-thread-messages" data-chat-transcript class="flex-1 overflow-y-auto overflow-x-hidden`) {
 		t.Fatal("task thread messages pane must not hard-clip chat bubble shadows")
 	}
 	if strings.Contains(content, `-mr-[29px]`) || strings.Contains(content, `-mr-[18px]`) {
@@ -4773,7 +4736,7 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if !strings.Contains(content, `hx-post="/tasks/task-steer-ui/thread/queued/queued-task/steer?expected_turn_id=exec-running-task"`) || !strings.Contains(content, "Steer") {
 		t.Fatal("task-thread composer queued row must expose Steer action")
 	}
-	if !strings.Contains(content, `id="pending-thread-inputs" class="space-y-1.5" data-task-id="task-steer-ui"`) || !strings.Contains(content, `data-thread-input-id="queued-task" data-task-id="task-steer-ui"`) {
+	if !strings.Contains(content, `id="pending-thread-inputs" data-pending-thread-inputs class="space-y-1.5" data-task-id="task-steer-ui"`) || !strings.Contains(content, `data-thread-input-id="queued-task" data-task-id="task-steer-ui"`) {
 		t.Fatal("task-thread pending container and rows must carry task id so queued rows cannot leak across task tabs")
 	}
 	messagesStart := strings.Index(content, `id="task-thread-messages"`)
@@ -4796,7 +4759,7 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if strings.Contains(content, "Send now") || strings.Contains(content, "btn-warning") || strings.Contains(content, "bg-warning") || strings.Contains(queuedMarkup, ">Cancel</button>") || strings.Contains(queuedMarkup, ">×</button>") {
 		t.Fatal("task-thread queued rows should not use warning styling, Send now copy, or text/× cancel")
 	}
-	if !strings.Contains(content, "task_thread_execution_started") || !strings.Contains(content, "window.taskThreadURL(taskId, '/executions/'") || !strings.Contains(content, "'/fragment'") || !strings.Contains(content, "target: '#task-thread-messages'") || !strings.Contains(content, "swap: 'beforeend'") {
+	if !strings.Contains(content, "task_thread_execution_started") || !strings.Contains(content, "window.taskThreadURL(taskId, '/executions/'") || !strings.Contains(content, "'/fragment'") || !strings.Contains(content, "target: messages") || !strings.Contains(content, "swap: 'beforeend'") {
 		t.Fatal("task-thread UI must append promoted queued executions smoothly via authoritative live event fragments")
 	}
 	if strings.Contains(content, "function createStreamingBubble(execId)") || strings.Contains(content, "document.createElement('div');\n\t\t\t\t\t\t\t\t\tbubble.className = 'chat-bubble-assistant-msg") {
@@ -4808,7 +4771,7 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if !strings.Contains(content, "function refreshPendingInputsIfVisible()") || !strings.Contains(content, "pendingContainer.querySelector('[data-thread-input-id]')") || !strings.Contains(content, "data.type === 'task_status_changed' || data.type === 'task_category_changed'") {
 		t.Fatal("task-thread UI must reconcile visible pending rows on live task state changes so applied queued rows cannot remain stale")
 	}
-	if !strings.Contains(content, "function currentTaskThreadView()") || !strings.Contains(content, `return view && view.getAttribute('data-task-id') === taskId ? view : null;`) || !strings.Contains(content, "function scopedPendingContainerSelector()") || !strings.Contains(content, `#pending-thread-inputs[data-task-id=`) || !strings.Contains(content, "taskId.replace") {
+	if !strings.Contains(content, "function currentTaskThreadView()") || !strings.Contains(content, `return view && view.isConnected && !view.closest('[data-retained-thread]') && view.getAttribute('data-task-id') === taskId ? view : null;`) || !strings.Contains(content, "function scopedPendingContainerSelector()") || !strings.Contains(content, `:is(#pending-thread-inputs,[data-pending-thread-inputs])[data-task-id=`) || !strings.Contains(content, "taskId.replace") {
 		t.Fatal("task-thread live pending reconciliation must be scoped to the current task view")
 	}
 	if !strings.Contains(content, "pendingContainer.setAttribute('data-task-id', taskId)") || !strings.Contains(content, "queuedRow.setAttribute('data-task-id', taskId)") {
@@ -4823,7 +4786,9 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if !strings.Contains(content, "window._pendingTaskThreadLiveEvents = window._pendingTaskThreadLiveEvents || {};") || !strings.Contains(content, "rememberPendingExecutionEvent(data)") || !strings.Contains(content, "consumePendingExecutionEvent();") {
 		t.Fatal("task-thread UI must remember execution-start events that arrive before lazy thread DOM exists")
 	}
-	if !strings.Contains(content, "if (!currentTaskThreadView()) return;") {
+	const fragmentGuard = "function ensureStreamingFragment(data, attempt) { attempt = attempt || 0; " +
+		"var owner = currentTaskThreadView(); if (!owner || !data || data.task_id !== taskId || !data.exec_id) return;"
+	if !strings.Contains(strings.Join(strings.Fields(content), " "), fragmentGuard) {
 		t.Fatal("promoted execution fragments must not append after the visible task thread has changed")
 	}
 	if !strings.Contains(content, "getAttribute('data-task-id')") {
@@ -4846,12 +4811,12 @@ func TestTaskThreadView_SkipsExpensiveWorkDuringNavigation(t *testing.T) {
 	content := buf.String()
 
 	// afterSwap handler for task-thread-messages must guard expensive work
-	if !strings.Contains(content, "target.id === 'task-thread-messages'") {
+	if !strings.Contains(content, "target.matches(':is(#task-thread-messages,[data-thread-role=\"task-thread-messages\"])')") {
 		t.Fatal("expected afterSwap handler for task-thread-messages")
 	}
 
 	// afterSwap handler for task-thread-view must guard expensive work
-	if !strings.Contains(content, "target.id === 'task-thread-view'") {
+	if !strings.Contains(content, "target.matches(':is(#task-thread-view,[data-task-thread-view])')") {
 		t.Fatal("expected afterSwap handler for task-thread-view")
 	}
 
@@ -4908,7 +4873,7 @@ func TestTaskThreadView_ReconnectSkipsUnchangedDOMAndKeepsActiveStreams(t *testi
 		`data-thread-revision=`,
 		"if (currentRevision && nextRevision && currentRevision === nextRevision)",
 		"event.detail.shouldSwap = false",
-		"if (window._taskThreadStreamingActive)",
+		"window.openVibelyThreadController.hasStreams(view)",
 		"function waitForActiveCatchup()",
 		"window.reconcileTaskThreadState(reconnectTaskId);",
 		"window.reconcileTaskThreadState = function(reconnectTaskId)",
@@ -4920,7 +4885,7 @@ func TestTaskThreadView_ReconnectSkipsUnchangedDOMAndKeepsActiveStreams(t *testi
 	}
 
 	noOp := strings.Index(content, "if (currentRevision && nextRevision && currentRevision === nextRevision)")
-	closeStreams := strings.Index(content, "_closeTaskThreadEventSources();")
+	closeStreams := strings.Index(content, "_closeTaskThreadEventSources(target);")
 	if noOp < 0 || closeStreams < 0 || noOp > closeStreams {
 		t.Fatal("unchanged poll/reconnect responses must be rejected before tracked execution streams are closed")
 	}
@@ -4939,13 +4904,13 @@ func TestTaskThreadView_ClosesStreamsBeforeThreadRefresh(t *testing.T) {
 	}
 	content := buf.String()
 
-	if !strings.Contains(content, "function _closeTaskThreadEventSources()") {
+	if !strings.Contains(content, "function _closeTaskThreadEventSources(target)") {
 		t.Fatal("expected shared thread EventSource cleanup helper")
 	}
-	if !strings.Contains(content, "target.id === 'thread-content' || target.id === 'task-thread-view' || target.id === 'task-detail-content' || target.id === 'main-content'") {
+	if !strings.Contains(content, "target.matches(':is(#thread-content,[id^=thread-content--])') || target.matches(':is(#task-thread-view,[data-task-thread-view])') || target.matches(':is(#task-detail-content,[id^=task-detail-content--])') || target.id === 'main-content'") {
 		t.Fatal("expected thread refresh and navigation targets to close per-execution EventSources before swap")
 	}
-	if !strings.Contains(content, "_closeTaskThreadEventSources();") {
+	if !strings.Contains(content, "_closeTaskThreadEventSources(target);") {
 		t.Fatal("expected beforeSwap to close active thread EventSources")
 	}
 }
@@ -4967,21 +4932,21 @@ func TestTaskThreadView_BindsAttachmentImageSmartScrollAfterRenderAndSwap(t *tes
 	if count := strings.Count(content, "window.bindAttachmentImageSmartScroll"); count < 4 {
 		t.Fatalf("expected task thread to bind attachment image smart-scroll on initial render and HTMX swap paths, got %d", count)
 	}
-	trackerInit := strings.Index(content, "window._taskThreadPageTracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages)")
-	initialBind := strings.Index(content, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker)")
+	trackerInit := strings.Index(content, "threadState.tracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages)")
+	initialBind := strings.Index(content, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', threadState.tracker)")
 	if initialBind < 0 {
 		t.Fatal("task thread must bind attachment image smart-scroll with the task-thread tracker")
 	}
 	if trackerInit < 0 || trackerInit > initialBind {
 		t.Fatal("task thread must create the tracker before initial attachment image binding so restored upward scroll intent is respected")
 	}
-	if !strings.Contains(content, "window.bindAttachmentImageSmartScroll(target, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker)") {
+	if !strings.Contains(content, "window.bindAttachmentImageSmartScroll(target, 'scrollTracker_task-thread-messages', threadState.tracker)") {
 		t.Fatal("task thread message-target swaps must bind attachment image smart-scroll on the swapped element")
 	}
 	for _, required := range []string{
 		"function _consumeTaskThreadSendScrollIntent()",
-		"window._taskThreadPageTracker.resetOnUserSend();",
-		"window._taskThreadUserScrolledUp = false;",
+		"threadState.tracker.resetOnUserSend();",
+		"threadState.userScrolledUp = false;",
 		"delete window._taskThreadScrollStates[key];",
 		"_consumeTaskThreadSendScrollIntent();",
 	} {
@@ -4992,13 +4957,13 @@ func TestTaskThreadView_BindsAttachmentImageSmartScrollAfterRenderAndSwap(t *tes
 	if !strings.Contains(content, "_finishTaskThreadRenderScroll(target, renderPromise);") {
 		t.Fatal("task thread message swaps should reconcile variable-sized screenshots through the shared render barrier")
 	}
-	fullRefreshIdx := strings.Index(content, "target && target.id === 'task-detail-content'")
+	fullRefreshIdx := strings.Index(content, "target && target.matches(':is(#task-detail-content,[id^=task-detail-content--])')")
 	if fullRefreshIdx < 0 {
 		t.Fatal("task thread should handle full task detail content refreshes")
 	}
 	fullRefreshBody := content[fullRefreshIdx:]
-	fullRefreshTrackerInit := strings.Index(fullRefreshBody, "window._taskThreadPageTracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages)")
-	fullRefreshBind := strings.Index(fullRefreshBody, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker)")
+	fullRefreshTrackerInit := strings.Index(fullRefreshBody, "threadState.tracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages)")
+	fullRefreshBind := strings.Index(fullRefreshBody, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', threadState.tracker)")
 	if fullRefreshBind < 0 {
 		t.Fatal("task detail content refreshes must bind attachment image smart-scroll")
 	}
@@ -5093,7 +5058,7 @@ func TestInitThreadStreaming_FindsStreamingDotsByID(t *testing.T) {
 	content := buf.String()
 
 	// Must find streaming dots by ID (reliable across morph and inline script siblings)
-	if !strings.Contains(content, "getElementById('streaming-dots-resume-'") {
+	if !strings.Contains(content, "streamElement('streaming-dots-resume-'") {
 		t.Error("_initThreadStreaming must find streaming dots by ID, not nextElementSibling")
 	}
 
@@ -5295,7 +5260,7 @@ func TestTaskThreadView_StartsTranscriptUnderScrollCoordinator(t *testing.T) {
 	}
 	content := buf.String()
 
-	if !strings.Contains(content, `id="task-thread-messages" data-chat-transcript class="h-full overflow-y-auto pt-4 pb-2 space-y-4 min-h-0" data-transcript-hydrating="true"`) {
+	if !strings.Contains(content, `id="task-thread-messages" data-thread-role="task-thread-messages" data-chat-transcript class="h-full overflow-y-auto pt-4 pb-2 space-y-4 min-h-0" data-transcript-hydrating="true"`) {
 		t.Fatal("task thread must keep the server-rendered transcript hidden during coordinated initial hydration")
 	}
 	if !strings.Contains(content, "window.openVibelyThreadController.hydrate({") || !strings.Contains(content, "_finishTaskThreadRenderScroll(chatMessages, Promise.all(initialRenderPromises))") {
@@ -5364,12 +5329,12 @@ func TestTaskThreadView_PreservesPerTaskScrollState(t *testing.T) {
 		}
 	}
 	initialization := strings.Index(content, "var initialScrollState = window.initializeChatTranscriptScrollState")
-	attachmentBinding := strings.Index(content, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker)")
+	attachmentBinding := strings.Index(content, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', threadState.tracker)")
 	if initialization < 0 || attachmentBinding < 0 || initialization > attachmentBinding {
 		t.Fatal("task thread must consume initial scoped send intent before attachment/layout handlers can apply stale reading state")
 	}
 
-	if strings.Contains(content, "var preservedUserScrolledUp = window._taskThreadUserScrolledUp;") {
+	if strings.Contains(content, "var preservedUserScrolledUp = threadState.userScrolledUp;") {
 		t.Fatal("task thread entry must not restore scroll intent from a single global userScrolledUp flag")
 	}
 }
@@ -5388,14 +5353,14 @@ func TestTaskThreadView_DiscardsScrollStateWhenLeavingTaskDetail(t *testing.T) {
 	}
 	content := buf.String()
 
-	if !strings.Contains(content, "target.id === 'task-thread-messages' || target.id === 'task-detail-content' || target.id === 'task-thread-view' || target.id === 'thread-content' || target.id === 'main-content'") {
+	if !strings.Contains(content, "target.matches(':is(#task-thread-messages,[data-thread-role=\"task-thread-messages\"])') || target.matches(':is(#task-detail-content,[id^=task-detail-content--])') || target.matches(':is(#task-thread-view,[data-task-thread-view])') || target.matches(':is(#thread-content,[id^=thread-content--])') || target.id === 'main-content'") {
 		t.Fatal("main-content navigation must synchronously identify the outgoing task thread")
 	}
 	mainContentStart := strings.Index(content, "if (target && target.id === 'main-content' && !event.detail._ovThreadRefresh)")
 	if mainContentStart < 0 {
 		t.Fatal("task-detail navigation must release detached task-thread state")
 	}
-	mainContentEnd := strings.Index(content[mainContentStart:], "delete window['scrollTracker_task-thread-messages'];")
+	mainContentEnd := strings.Index(content[mainContentStart:], "releaseTracker();")
 	if mainContentEnd < 0 {
 		t.Fatal("could not isolate task-detail main-content navigation cleanup")
 	}
@@ -5403,8 +5368,8 @@ func TestTaskThreadView_DiscardsScrollStateWhenLeavingTaskDetail(t *testing.T) {
 	for _, required := range []string{
 		"delete window._taskThreadScrollStates[outgoingStateKey];",
 		"delete window._chatTranscriptScrollStates[outgoingStateKey];",
-		"window._taskThreadUserScrolledUp = false;",
-		"window._taskThreadPageTracker.destroy();",
+		"threadState.userScrolledUp = false;",
+
 		"window._taskThreadFreshOpenTasks[outgoingTaskId] = true;",
 	} {
 		if !strings.Contains(mainContentBlock, required) {
@@ -5413,7 +5378,7 @@ func TestTaskThreadView_DiscardsScrollStateWhenLeavingTaskDetail(t *testing.T) {
 	}
 	for _, required := range []string{
 		"else if (target && target.id === 'main-content' && !event.detail._ovThreadRefresh)",
-		"document.body.addEventListener('htmx:historyRestore'",
+		"listen('htmx:historyRestore'",
 		"_initializeFreshTaskThreadOpen();",
 	} {
 		if !strings.Contains(content, required) {
@@ -5438,7 +5403,7 @@ func TestTaskThreadView_PinsAfterQueuedTranscriptRendering(t *testing.T) {
 		"initialRenderPromises = initialRenderPromises.concat(resumeRenderPromises);",
 		"_finishTaskThreadRenderScroll(chatMessages, Promise.all(initialRenderPromises));",
 		"return window.openVibelyThreadController.hydrate({",
-		"var userScrolledUp = tracker ? !!tracker.userScrolledUp : !!window._taskThreadUserScrolledUp;",
+		"var userScrolledUp = tracker ? !!tracker.userScrolledUp : !!threadState.userScrolledUp;",
 		"defaultPinned: !userScrolledUp,",
 		"renderPromise: renderPromise",
 	} {

@@ -45,6 +45,9 @@ func (h *Handler) taskProjectBoundary(next echo.HandlerFunc) echo.HandlerFunc {
 			return err
 		}
 		if task == nil || (projectID != "" && task.ProjectID != projectID) {
+			if path == "/tasks/:taskId/worktree/pull-request" && cardMutationSource(c) {
+				return h.respondMutation(c, taskID, taskCardPullRequestNotFound)
+			}
 			return echo.NewHTTPError(http.StatusNotFound, "task not found")
 		}
 		return next(c)

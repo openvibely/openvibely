@@ -26,6 +26,13 @@ import (
 	desktopicons "github.com/openvibely/openvibely/assets/desktop/icons"
 )
 
+// desktopAppID is the freedesktop application id shared by the Linux
+// .desktop entry (com.openvibely.desktop.desktop), its hicolor icon name
+// (com.openvibely.desktop), and the GTK application id. All three must match
+// exactly or GNOME/Ubuntu Dock cannot associate the running window with the
+// desktop entry and falls back to a generic icon.
+const desktopAppID = "com.openvibely.desktop"
+
 type desktopBackend struct {
 	BaseURL           string
 	Shutdown          func()
@@ -50,6 +57,12 @@ func main() {
 		}
 		return
 	}
+	// Best-effort: register the Linux .desktop entry and icons if they are
+	// missing so the dock/taskbar can show the OpenVibely icon for
+	// the running window. Failure here is cosmetic and must never block launch.
+	if err := ensureDesktopIntegration(); err != nil {
+		applog.Infof("[desktop] Linux desktop integration unavailable: %v", err)
+	}
 	configureDesktopAppName()
 	setDesktopOAuthDefaults()
 	loadDesktopConfigFile()
@@ -66,6 +79,18 @@ func main() {
 
 	if err := runDesktop(cfg, startDesktopBackend, launchNativeWindow); err != nil {
 		log.Fatalf("[desktop] failed: %v", err)
+	}
+}
+
+// desktopLinuxOptions pins both the GTK program name (Wayland app_id source)
+// and the GtkApplication application id to desktopAppID. Setting only
+// ProgramName leaves the application id at Wails' derived
+// "org.wails.openvibely", which matches no .desktop file, so Ubuntu/GNOME
+// Dock shows a generic gear instead of the app icon when pinned.
+func desktopLinuxOptions() application.LinuxOptions {
+	return application.LinuxOptions{
+		ProgramName:   desktopAppID,
+		ApplicationID: desktopAppID,
 	}
 }
 
@@ -187,28 +212,7 @@ func startDesktopBackend(ctx context.Context, cfg *config.Config) (*desktopBacke
 	}, nil
 }
 
-func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.Coordinator) error {
-	backendURL, err := url.Parse(baseURL)
-	if err != nil {
-		return fmt.Errorf("parse desktop backend URL: %w", err)
-	}
-	// Keep the document and native runtime on Wails' origin. Application routes
-	// still use the shared backend; live updates use a ticketed loopback WebSocket.
-	proxy := desktopAssetProxy(backendURL)
-	build := buildinfo.Current(buildinfo.ArtifactDesktop)
-	app := application.New(application.Options{
-		Assets:      application.AssetOptions{Handler: proxy},
-		Name:        "OpenVibely",
-		Description: fmt.Sprintf("OpenVibely desktop application\nVersion: %s\nCommit: %s", build.Version, build.Commit),
-		Icon:        desktopicons.OpenVibelyPNG,
-		OnShutdown:  onShutdown,
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
-		},
-		Linux: application.LinuxOptions{
-			ProgramName: "com.openvibely.desktop",
-		},
-	})
+func installDesktopMenu(app *application.App) {
 	if runtime.GOOS == "darwin" {
 		menu := app.Menu.New()
 		menu.AddRole(application.AppMenu)
@@ -224,6 +228,9 @@ func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.C
 			commands.AddRole(role)
 			commands.FindByRole(role).SetHidden(true)
 		}
+		commands.FindByRole(application.ZoomOut).SetRole(application.NoRole).OnClick(func(*application.Context) {
+			application.InvokeAsync(zoomOutDesktopWindow)
+		})
 		// The native About role reads bundle metadata, which is absent when
 		// running the executable directly. Use our explicit app identity instead.
 		if about := menu.FindByRole(application.About); about != nil {
@@ -232,7 +239,34 @@ func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.C
 			})
 		}
 		app.Menu.Set(menu)
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			application.InvokeAsync(enableHiddenMenuShortcuts)
+		})
 	}
+}
+
+func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.Coordinator) error {
+	backendURL, err := url.Parse(baseURL)
+	if err != nil {
+		return fmt.Errorf("parse desktop backend URL: %w", err)
+	}
+	// Keep the document and native runtime on Wails' origin. Application routes
+	// still use the shared backend; live updates use a ticketed loopback WebSocket.
+	proxy := desktopAssetProxy(backendURL)
+	build := buildinfo.Current(buildinfo.ArtifactDesktop)
+	installWritingToolsHook()
+	app := application.New(application.Options{
+		Assets:      application.AssetOptions{Handler: proxy},
+		Name:        "OpenVibely",
+		Description: fmt.Sprintf("OpenVibely desktop application\nVersion: %s\nCommit: %s", build.Version, build.Commit),
+		Icon:        desktopicons.OpenVibelyPNG,
+		OnShutdown:  onShutdown,
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+		Linux: desktopLinuxOptions(),
+	})
+	installDesktopMenu(app)
 	if coordinator == nil {
 		return fmt.Errorf("desktop update coordinator is unavailable")
 	}
@@ -285,7 +319,6 @@ func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.C
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		application.InvokeAsync(func() {
 			installFullscreenPresentation()
-			enableHiddenMenuShortcuts()
 		})
 	})
 	registerDesktopUpdaterBinding(runtime.GOOS, app.Event.OnApplicationEvent, window.OnWindowEvent, application.InvokeAsync, bindUpdater)

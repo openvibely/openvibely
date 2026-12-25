@@ -66,8 +66,14 @@ func TestLLMConfigRepo_VerifiedPrincipalAdoptionPreservesConnections(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if connection.ProviderDisplayName != "" || connection.PrincipalHash != "" || connection.PrincipalVerified || connection.AccountID != "" {
-		t.Fatalf("disconnect retained provider identity metadata: %+v", connection)
+	if connection.ProviderDisplayName != "Real account" || connection.PrincipalHash != "verified-principal" || !connection.PrincipalVerified || connection.AccountID != "organization:shared" {
+		t.Fatal("disconnect lost provider identity metadata")
+	}
+	if connection.AccessToken != "" || connection.RefreshToken != "" || connection.ExpiresAt != 0 || !connection.NeedsReauth {
+		t.Fatal("disconnect must remove credentials and require sign-in")
+	}
+	if connection.Revision != current.OAuthConfigRevision+1 {
+		t.Fatal("disconnect must invalidate earlier credential revisions")
 	}
 }
 

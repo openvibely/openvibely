@@ -26,16 +26,22 @@ const remoteTaskID = "0123456789abcdef0123456789abcdef"
 
 // fakeRemoteOV is a remote OpenVibely server: a real handler serving the live
 // socket, behind a stand-in login that issues the session cookie.
-func fakeRemoteOV(t *testing.T, password string) (*httptest.Server, *atomic.Bool, *Handler) {
+func fakeRemoteOV(t *testing.T, password string, options ...teststores.Option) (*httptest.Server, *atomic.Bool, *Handler) {
+	t.Helper()
+	h, e, _, env := setupTestHandlerWithStores(t, options...)
+	access := &authz.Authorizer{Store: env.Stores.ProjectAccess}
+	h.SetRemote(nil, &remote.Executor{Stores: env.Stores, Projects: authz.NewProjectStore(env.Stores.Projects, access), Authorizer: access})
+	srv, revoked := serveTestOV(t, password, e)
+	return srv, revoked, h
+}
+
+func serveTestOV(t *testing.T, password string, e *echo.Echo) (*httptest.Server, *atomic.Bool) {
 	t.Helper()
 	revoked := new(atomic.Bool)
 	signedIn := func(r *http.Request) bool {
 		c, err := r.Cookie("ov_session")
 		return err == nil && c.Value == "good" && !revoked.Load()
 	}
-	h, e, _, env := setupTestHandlerWithStores(t)
-	access := &authz.Authorizer{Store: env.Stores.ProjectAccess}
-	h.SetRemote(nil, &remote.Executor{Stores: env.Stores, Projects: authz.NewProjectStore(env.Stores.Projects, access), Authorizer: access})
 	mux := http.NewServeMux()
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -62,18 +68,18 @@ func fakeRemoteOV(t *testing.T, password string) (*httptest.Server, *atomic.Bool
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID})))
+		e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, revoked, h
+	return srv, revoked
 }
 
 // setupHubHandler builds a handler whose stores route remote IDs over its hub.
-func setupHubHandler(t *testing.T) (*Handler, *echo.Echo) {
+func setupHubHandler(t *testing.T, options ...teststores.Option) (*Handler, *echo.Echo) {
 	t.Helper()
 	hub := &remote.Hub{}
-	env := wireTestHandler(t, remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub}), testHandlerOptions{})
+	env := wireTestHandler(t, remote.Wrap(teststores.New(t, options...).Stores, &remote.Router{Hub: hub}), testHandlerOptions{})
 	h := env.Handler
 	h.SetRemote(hub, nil)
 	t.Cleanup(hub.Shutdown)
@@ -542,4 +548,22 @@ func TestWebLocalServicesDisabledComposerAndSubmission(t *testing.T) {
 	after, err := stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, before, after, "rejected draft must not create a failed task")
+}
+
+func TestServerConnectionStatusResponse(t *testing.T) {
+	h, e := setupHubHandler(t)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Private"}, "url": {"https://example.org"}, "username": {"alice"}, "password": {"private-password"}, "enabled": {"false"}}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	id := savedServerID(t, h)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/servers?connection-status=1", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+	require.Contains(t, rec.Body.String(), id)
+	require.Contains(t, rec.Body.String(), `"label":"Disabled"`)
+	require.NotContains(t, rec.Body.String(), "private-password")
+	require.NotContains(t, rec.Body.String(), "alice")
+	require.NotContains(t, rec.Body.String(), "example.org")
 }

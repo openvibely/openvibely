@@ -100,7 +100,12 @@ func (h *Handler) remoteRouting(next echo.HandlerFunc) echo.HandlerFunc {
 			}
 			page := r.Method == http.MethodGet && (isHTMX(c) || strings.Contains(r.Header.Get("Accept"), "text/html"))
 			signedIn := h.remoteSignedIn(r.Context(), server)
-			if page && (!signedIn && h.restoring() || signedIn && h.remoteDown(r.Context(), server)) {
+			offline := signedIn && h.remoteDown(r.Context(), server)
+			// The background sidebar request must never replace the main page.
+			if r.Method == http.MethodGet && r.URL.Path == "/plugin-pages/nav" && (!signedIn || offline) {
+				return c.NoContent(http.StatusOK)
+			}
+			if page && (!signedIn && h.restoring() || offline) {
 				return h.serverWaiting(c, server)
 			}
 			if !signedIn {
@@ -163,8 +168,8 @@ func (h *Handler) remoteSignedIn(ctx context.Context, server string) bool {
 	return s != nil && !s.expired && h.remoteHub().Get(userID, server) != nil
 }
 
-// remoteDown reports a signed-in server whose socket is not open, including
-// one still making its first attempt.
+// remoteDown reports a signed-in server whose socket is not open.
+// Individual request timeouts do not determine connection availability.
 func (h *Handler) remoteDown(ctx context.Context, server string) bool {
 	conn := h.remoteHub().Get(principalUserID(ctx), server)
 	return conn != nil && !conn.Connected()
@@ -240,7 +245,7 @@ func (h *Handler) remoteServerURL(ctx context.Context, entityID string) string {
 }
 
 func modelManagementPath(path string) bool {
-	return path == "/models" || strings.HasPrefix(path, "/models/")
+	return path == "/models" || strings.HasPrefix(path, "/models/") || path == "/providers" || strings.HasPrefix(path, "/providers/")
 }
 
 // offlineWorkspace uses cached metadata only as an alias. Membership and access

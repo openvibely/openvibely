@@ -29,6 +29,8 @@ type TaskCreationRequest struct {
 	AgentDefinitionID       string                     `json:"agent_definition_id"` // Optional: known agent definition ID
 	Agent                   string                     `json:"agent"`               // Optional: agent definition name (resolved to AgentDefinitionID)
 	Chain                   *models.ChainConfiguration `json:"chain,omitempty"`     // Optional: chain config for sequential task execution
+	GitAutoAction           string                     `json:"git_auto_action,omitempty"`
+	GitAutoTrigger          string                     `json:"git_auto_trigger,omitempty"`
 	AutoMerge               bool                       `json:"auto_merge,omitempty"`
 	AutoMergeOnGoalAchieved bool                       `json:"auto_merge_on_goal_achieved,omitempty"`
 	MergeTargetBranch       string                     `json:"merge_target_branch,omitempty"`
@@ -166,6 +168,8 @@ func ExecuteTaskCreationsWithIndexedReturnAndPersistence(ctx context.Context, re
 			Status:                  models.StatusPending,
 			Category:                category,
 			Priority:                req.Priority,
+			GitAutoAction:           req.GitAutoAction,
+			GitAutoTrigger:          req.GitAutoTrigger,
 			AutoMerge:               req.AutoMerge,
 			AutoMergeOnGoalAchieved: req.AutoMergeOnGoalAchieved,
 			MergeTargetBranch:       strings.TrimSpace(req.MergeTargetBranch),
@@ -304,12 +308,14 @@ type TaskEditRequest struct {
 	PrioritySet             bool                       `json:"-"`                  // Internal: true when JSON explicitly supplied priority
 	Tag                     string                     `json:"tag,omitempty"`      // Optional: new tag; empty clears when explicitly supplied
 	TagSet                  bool                       `json:"-"`
-	AgentID                 string                     `json:"agent_id,omitempty"`                    // Optional: new model config ID (empty = leave unchanged)
-	AgentConfigID           string                     `json:"agent_config_id,omitempty"`             // Optional: alias for agent_id (for compatibility)
-	AgentDefinitionID       string                     `json:"agent_definition_id,omitempty"`         // Optional: known primary Agent definition ID
-	Agent                   string                     `json:"agent,omitempty"`                       // Optional: exact primary Agent definition name
-	ClearAgentDefinition    bool                       `json:"clear_agent_definition,omitempty"`      // Optional: explicitly clear the primary Agent definition
-	Chain                   *models.ChainConfiguration `json:"chain,omitempty"`                       // Optional: chain config for sequential task execution
+	AgentID                 string                     `json:"agent_id,omitempty"`               // Optional: new model config ID (empty = leave unchanged)
+	AgentConfigID           string                     `json:"agent_config_id,omitempty"`        // Optional: alias for agent_id (for compatibility)
+	AgentDefinitionID       string                     `json:"agent_definition_id,omitempty"`    // Optional: known primary Agent definition ID
+	Agent                   string                     `json:"agent,omitempty"`                  // Optional: exact primary Agent definition name
+	ClearAgentDefinition    bool                       `json:"clear_agent_definition,omitempty"` // Optional: explicitly clear the primary Agent definition
+	Chain                   *models.ChainConfiguration `json:"chain,omitempty"`                  // Optional: chain config for sequential task execution
+	GitAutoAction           string                     `json:"git_auto_action,omitempty"`
+	GitAutoTrigger          string                     `json:"git_auto_trigger,omitempty"`
 	AutoMerge               *bool                      `json:"auto_merge,omitempty"`                  // Optional: merge after successful execution completion
 	AutoMergeOnGoalAchieved *bool                      `json:"auto_merge_on_goal_achieved,omitempty"` // Optional: merge when the stored goal becomes achieved
 	MergeTargetBranch       *string                    `json:"merge_target_branch,omitempty"`         // Optional: replacement merge target branch
@@ -413,6 +419,19 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 				changes = append(changes, "tag")
 			}
 		}
+		if req.AutoMerge != nil || req.AutoMergeOnGoalAchieved != nil {
+			task.GitAutoAction = ""
+			task.GitAutoTrigger = ""
+			changes = append(changes, "legacy merge settings")
+		}
+		if req.GitAutoAction != "" {
+			task.GitAutoAction = req.GitAutoAction
+			changes = append(changes, "git_auto_action")
+		}
+		if req.GitAutoTrigger != "" {
+			task.GitAutoTrigger = req.GitAutoTrigger
+			changes = append(changes, "git_auto_trigger")
+		}
 		if req.AutoMerge != nil && task.AutoMerge != *req.AutoMerge {
 			task.AutoMerge = *req.AutoMerge
 			changes = append(changes, "auto_merge")
@@ -461,6 +480,7 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 		}
 
 		// Handle chain configuration
+		previousChain := task.ChainConfig
 		if req.Chain != nil {
 			if err := task.SetChainConfig(req.Chain); err != nil {
 				applog.Infof("[task-edit] error setting chain config for task %s: %v", req.ID, err)
@@ -562,6 +582,9 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 				applog.Infof("[task-edit] error updating task %s: %v", req.ID, err)
 				failed = append(failed, fmt.Sprintf("- \"%s\": %v", task.Title, err))
 				continue
+			}
+			if task.ChainConfig != previousChain && taskSvc.taskChainChangedHook != nil {
+				taskSvc.taskChainChangedHook(ctx, task)
 			}
 		}
 		if categoryChanged {
@@ -873,9 +896,12 @@ func BuildScheduleContextString(tasks []models.Task, scheduleMap map[string][]mo
 		// Recurrence pattern
 		sb.WriteString(fmt.Sprintf(" repeat:%s", FormatRepeatPattern(st.schedule.RepeatType, st.schedule.RepeatInterval)))
 
+		if st.schedule.Timezone != "" {
+			sb.WriteString(" timezone:" + st.schedule.Timezone)
+		}
 		// Next run
 		if st.schedule.NextRun != nil {
-			localNext := st.schedule.NextRun.Local()
+			localNext := st.schedule.NextRun.In(st.schedule.Location())
 			sb.WriteString(fmt.Sprintf(" next_run:%s", localNext.Format("2006-01-02 15:04")))
 		} else {
 			sb.WriteString(" next_run:none")
@@ -883,7 +909,7 @@ func BuildScheduleContextString(tasks []models.Task, scheduleMap map[string][]mo
 
 		// Last run
 		if st.schedule.LastRun != nil {
-			localLast := st.schedule.LastRun.Local()
+			localLast := st.schedule.LastRun.In(st.schedule.Location())
 			sb.WriteString(fmt.Sprintf(" last_run:%s", localLast.Format("2006-01-02 15:04")))
 		}
 
@@ -1072,17 +1098,22 @@ type ViewThreadRequest struct {
 
 // SendToTaskRequest represents a request to send a message to a task's thread.
 type SendToTaskRequest struct {
-	TaskID  string `json:"task_id"` // Required: task ID to send to
-	Title   string `json:"title"`   // Optional: task title for fuzzy search
-	Message string `json:"message"` // Required: message to send
+	Mode        TaskDeliveryMode `json:"mode,omitempty"`
+	Origin      string           `json:"origin,omitempty"`
+	OriginAgent string           `json:"origin_agent,omitempty"`
+	TaskID      string           `json:"task_id"` // Required: task ID to send to
+	Title       string           `json:"title"`   // Optional: task title for fuzzy search
+	Message     string           `json:"message"` // Required: message to send
 }
 
 // ScheduleTaskRequest represents a typed request to schedule a task.
 type ScheduleTaskRequest struct {
+	Date                string   `json:"date,omitempty"`
+	Timezone            string   `json:"timezone,omitempty"`
 	TaskID              string   `json:"task_id"`                // Task ID to schedule
 	Title               string   `json:"title"`                  // Optional: task title for fuzzy search
 	Time                string   `json:"time"`                   // Required: HH:MM format (24-hour)
-	Repeat              string   `json:"repeat"`                 // once, daily, weekly, monthly, hours, minutes, seconds (default: daily)
+	Repeat              string   `json:"repeat"`                 // once, daily, weekly, monthly, hours, minutes, seconds (default: once)
 	Interval            int      `json:"interval"`               // Optional: repeat interval (e.g., 2 = every 2 days/hours/etc., default: 1)
 	Days                []string `json:"days"`                   // Optional: at most one day abbreviation for weekly (mon,tue,wed,thu,fri,sat,sun)
 	ClearContextOnStart *bool    `json:"clear_context_on_start"` // Optional; defaults to true for new schedules
@@ -1097,6 +1128,7 @@ type DeleteScheduleRequest struct {
 
 // ModifyScheduleRequest represents a typed request to modify a schedule entry.
 type ModifyScheduleRequest struct {
+	Timezone            string   `json:"timezone,omitempty"`
 	ScheduleID          string   `json:"schedule_id"`            // Direct schedule ID
 	TaskID              string   `json:"task_id"`                // Task ID to find schedule for
 	Title               string   `json:"title"`                  // Optional: task title for fuzzy search

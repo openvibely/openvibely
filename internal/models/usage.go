@@ -43,6 +43,9 @@ type ManagedAccountCredit struct {
 }
 
 type AccountUsageResult struct {
+	Guest                   bool                     `json:"guest,omitempty"`
+	GuestProviderID         string                   `json:"guest_provider_id,omitempty"`
+	GuestStatus             string                   `json:"guest_status,omitempty"`
 	ManagedCredit           *ManagedAccountCredit    `json:"managed_credit,omitempty"`
 	Provider                string                   `json:"provider"`
 	AccountID               string                   `json:"account_id,omitempty"`
@@ -152,6 +155,9 @@ type AccountLimitView struct {
 }
 
 type AccountUsageView struct {
+	Guest                bool                  `json:"guest,omitempty"`
+	GuestProviderID      string                `json:"guest_provider_id,omitempty"`
+	GuestStatus          string                `json:"guest_status,omitempty"`
 	ManagedCredit        *ManagedAccountCredit `json:"managed_credit,omitempty"`
 	Provider             string                `json:"provider"`
 	AccountIdentity      string                `json:"account_identity,omitempty"`

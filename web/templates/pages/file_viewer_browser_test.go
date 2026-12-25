@@ -67,6 +67,7 @@ func fileViewerPDFWithPageHeights(pageHeights []int) string {
 }
 
 func TestBrowserFunctional_FileViewers(t *testing.T) {
+	const splitEmoji = `{"label":"A\ud83d","other":"A�"}`
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -91,7 +92,7 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/fixture/") {
 			name := strings.TrimPrefix(r.URL.Path, "/fixture/")
 			kind := components.FilePreviewKind(name)
-			text := map[string]string{"data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
+			text := map[string]string{"example.txt": "const sample = 42;", "labels.json": splitEmoji, "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
 			if r.URL.Query().Get("view") == "1" {
 				w.Header().Set("Content-Type", "text/html")
 				if name == "document.docx" {
@@ -126,7 +127,7 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 			return
 		}
 		child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-			_, err := io.WriteString(w, `<div id="mixed-files" data-image-gallery-group><a id="mixed-image" href="/fixture/robot.svg" data-image-gallery-item data-image-name="robot.svg">Robot</a><a id="mixed-pdf" href="/fixture/mixed.pdf" data-file-preview>mixed.pdf</a><a id="mixed-docx" href="/fixture/document.docx" data-file-preview>document.docx</a></div><a id="generated" href="/files/abcdef">Generated artifact</a> <a id="json" data-file-preview href="/fixture/data.json">JSON</a> <a id="sheet" data-file-preview href="/fixture/table.csv">Sheet</a> <a id="wide-sheet" data-file-preview href="/fixture/wide.csv">Wide sheet</a> <a id="unicode-sheet" data-file-preview href="/fixture/unicode.csv">Unicode sheet</a><a id="pdf" data-file-preview href="/fixture/sample.pdf">PDF</a> <a id="html" data-file-preview href="/fixture/demo.html">HTML</a> <a id="math" data-file-preview href="/fixture/math.md">Math</a>`)
+			_, err := io.WriteString(w, `<div id="mixed-files" data-image-gallery-group><a id="mixed-image" href="/fixture/robot.svg" data-image-gallery-item data-image-name="robot.svg">Robot</a><a id="mixed-pdf" href="/fixture/mixed.pdf" data-file-preview>mixed.pdf</a><a id="mixed-docx" href="/fixture/document.docx" data-file-preview>document.docx</a></div><a id="generated" href="/files/abcdef">Generated artifact</a> <a id="json" data-file-preview href="/fixture/data.json">JSON</a> <a id="labels" data-file-preview href="/fixture/labels.json">Labels</a> <a id="sheet" data-file-preview href="/fixture/table.csv">Sheet</a> <a id="wide-sheet" data-file-preview href="/fixture/wide.csv">Wide sheet</a> <a id="unicode-sheet" data-file-preview href="/fixture/unicode.csv">Unicode sheet</a><a id="pdf" data-file-preview href="/fixture/sample.pdf">PDF</a> <a id="html" data-file-preview href="/fixture/demo.html">HTML</a> <a id="math" data-file-preview href="/fixture/math.md">Math</a>`)
 			return err
 		})
 		_ = layout.Base("Viewers", []models.Project{{ID: "p", Name: "P"}}, "p").Render(templ.WithChildren(r.Context(), child), w)
@@ -178,6 +179,12 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		b.waitFor("toolbar cleared on close", `String(document.querySelector('[data-gallery-download]').hidden && !document.querySelector('[data-gallery-download]').hasAttribute('href'))`, "true")
 
 		b.evaluateAwait(`window.ensureConversationRenderer().then(() => "ready")`)
+		if got := b.evaluate(`String(typeof window.hljs)`); got != "undefined" {
+			t.Fatal("Markdown loaded the file highlighter")
+		}
+		b.evaluate(`window.OVFileViewer.open('/fixture/example.txt'); 'open'`)
+		b.waitFor("text file highlighted on demand", `document.querySelector('#image-gallery [data-file-code][data-highlighted]')?.textContent||''`, "const sample = 42;")
+		b.click("[data-file-close]")
 		b.evaluate(`window.robotSVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 260" width="240" height="260" role="img" aria-label="Friendly robot"><g stroke="#243449" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M120 45V25"/><circle cx="120" cy="18" r="9" fill="#ffcc66"/><rect x="45" y="48" width="150" height="105" rx="24" fill="#8bd3ff"/><circle cx="88" cy="90" r="12" fill="#243449"/><circle cx="152" cy="90" r="12" fill="#243449"/><path d="M92 120Q120 144 148 120" fill="none"/><rect x="65" y="165" width="110" height="60" rx="15" fill="#8bd3ff"/><circle cx="120" cy="194" r="10" fill="#ffcc66"/><path d="M65 182L35 200M175 182L210 155" fill="none"/><path d="M90 225V245H75M150 225V245H165" fill="none"/></g></svg>'; window.svgChat = document.createElement('div'); svgChat.className='chat-markdown'; document.body.append(svgChat); svgChat.innerHTML=window.renderChatMarkdown(robotSVG); 'ok'`)
 		b.waitFor("robot SVG decoded", `String(!!svgChat.querySelector('img')?.naturalWidth)`, "true")
 		b.waitFor("SVG is isolated with source and download", `String(!svgChat.querySelector('svg') && svgChat.querySelector('details code').textContent.trim()===robotSVG && !!svgChat.querySelector('a[download]'))`, "true")
@@ -302,6 +309,14 @@ window.renderChatMarkdownAsync=function(text){
 		b.click("#json")
 		b.waitFor("exact JSON number", `String(document.querySelector('[data-json-tree]')?.textContent.includes('12345678901234567890'))`, "true")
 		b.click("[data-file-close]")
+		b.click("#labels")
+		b.waitFor("split emoji escape preserved in JSON source", `document.querySelector('[data-file-viewer="json"] pre code')?.textContent ?? ""`, splitEmoji)
+		download := `fetch(document.querySelector('[data-gallery-download]').href)
+			.then(r => r.arrayBuffer()).then(bytes => new Uint8Array(bytes).toString())`
+		if got, want := b.evaluateAwait(download), b.evaluate(fmt.Sprintf(`new TextEncoder().encode(%q).toString()`, splitEmoji)); got != want {
+			t.Fatalf("JSON download bytes changed: got %s, want %s", got, want)
+		}
+		b.click("[data-file-close]")
 		b.click("#sheet")
 		b.waitFor("spreadsheet cells", `String(document.querySelector('[data-sheet-grid]')?.textContent.includes('Alpha'))`, "true")
 		b.click("[data-sheet-grid] [data-row='1'][data-col='1']")
@@ -309,6 +324,49 @@ window.renderChatMarkdownAsync=function(text){
 		b.click("[data-sheet-grid] [data-row='3'][data-col='1']")
 		b.waitFor("original sparse cell address", `document.querySelector('[data-sheet-address]')?.textContent||''`, "B4")
 		b.waitFor("original sparse cell value", `document.querySelector('[data-sheet-value]')?.textContent||''`, "84")
+		b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('ready'))))`)
+		var drag [2]struct{ X, Y float64 }
+		points := b.evaluate(`JSON.stringify(['A2','B2'].map(label=>{
+			const r=document.querySelector('[data-sheet-grid] [aria-label="'+label+'"]').getBoundingClientRect();
+			return {X:r.left+r.width/2,Y:r.top+r.height/2};
+		}))`)
+		if err := json.Unmarshal([]byte(points), &drag); err != nil {
+			t.Fatalf("decode drag points: %v", err)
+		}
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": drag[0].X, "y": drag[0].Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
+		b.waitFor("drag starts at A2", `document.querySelector('[data-sheet-address]').textContent`, "A2")
+		b.evaluate(`(()=>{
+			const grid=document.querySelector('[data-sheet-grid]'), query=grid.querySelectorAll;
+			window.sheetPaints=0;
+			grid.querySelectorAll=function(selector){if(selector==='[data-row][data-col]')window.sheetPaints++;return query.call(this,selector)};
+			return 'counting';
+		})()`)
+		for dx := 1; dx <= 6; dx++ {
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": drag[0].X + float64(dx), "y": drag[0].Y, "buttons": 1}, nil)
+		}
+		b.waitFor("unchanged drag endpoint avoids repaint", `String(window.sheetPaints)`, "0")
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": drag[1].X, "y": drag[1].Y, "buttons": 1}, nil)
+		b.waitFor("changed drag endpoint grows the range", `JSON.stringify([...document.querySelectorAll('[data-sheet-grid] [aria-selected=true]')].map(c=>c.getAttribute('aria-label')))`, `["A2","B2"]`)
+		b.waitFor("changed drag endpoint updates the value bar", `document.querySelector('[data-sheet-address]').textContent`, "B2")
+		b.evaluateAwait(`(()=>{
+			const grid=document.querySelector('[data-sheet-grid]');
+			grid.style.maxHeight='90px';
+			grid.scrollTop=40;
+			return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('ready'))));
+		})()`)
+		b.waitFor("drag endpoint is partially scrolled out", `String(document.querySelector('[data-sheet-grid]').scrollTop>28)`, "true")
+		var clipped struct{ X, Y float64 }
+		clippedPoint := b.evaluate(`(()=>{
+			const r=document.querySelector('[data-sheet-grid] [aria-label=B2]').getBoundingClientRect();
+			return JSON.stringify({X:r.left+r.width/2,Y:r.bottom-3});
+		})()`)
+		if err := json.Unmarshal([]byte(clippedPoint), &clipped); err != nil {
+			t.Fatalf("decode clipped drag point: %v", err)
+		}
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": clipped.X, "y": clipped.Y, "buttons": 1}, nil)
+		b.waitFor("unchanged but clipped endpoint is brought into view", `String(document.querySelector('[data-sheet-grid]').scrollTop)`, "28")
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": drag[1].X, "y": drag[1].Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
+		b.evaluate(`const grid=document.querySelector('[data-sheet-grid]');delete grid.querySelectorAll;grid.style.maxHeight='';grid.scrollTop=0;delete window.sheetPaints;'clean'`)
 		b.click("[data-file-close]")
 		b.click("#unicode-sheet")
 		b.waitFor("BOM-less UTF-8 spreadsheet cells", `String(document.querySelector('[data-sheet-grid]')?.textContent.includes('Zürich') && document.querySelector('[data-sheet-grid]').textContent.includes('李雷'))`, "true")
@@ -346,7 +404,7 @@ window.renderChatMarkdownAsync=function(text){
 			b.waitFor("shared gallery controls and centered Markdown at each viewport", `(()=>{const d=document.getElementById('image-gallery'),m=d.querySelector('[data-file-markdown]'),r=d.getBoundingClientRect(),b=m.getBoundingClientRect();return String(Math.abs(r.width-innerWidth)<1&&Math.abs((b.left+b.right)/2-innerWidth/2)<1&&!!d.querySelector('footer [data-gallery-download]')&&!d.querySelector('footer').hidden&&!!d.querySelector('.image-gallery-viewer>[data-gallery-prev]')&&getComputedStyle(d.querySelector('[data-gallery-prev]')).position==='absolute'&&d.querySelector('[data-gallery-plus]').hidden)})()`, "true")
 		}
 		b.waitFor("document controls do not overlap", `(()=>{const d=document.getElementById('image-gallery'),count=d.querySelector('[data-gallery-count]').getBoundingClientRect(),close=d.querySelector('[data-gallery-close]').getBoundingClientRect(),surface=d.querySelector('[data-result-content]').getBoundingClientRect(),text=d.querySelector('[data-file-markdown]').getBoundingClientRect();return String(count.right+8<=close.left&&surface.width===text.width&&surface.width<innerWidth*.75&&surface.height<innerHeight*.75&&document.activeElement===d)})()`, "true")
-		b.evaluate(`document.documentElement.setAttribute('data-theme','light');'light'`)
+		b.evaluate(`window.applyOpenVibelyTheme('openvibely-light', false);'light'`)
 		b.waitFor("document foreground follows light theme", `(()=>{const d=document.getElementById('image-gallery'),p=d.querySelector('[data-file-markdown] p'),surface=d.querySelector('[data-result-content]');const probe=document.createElement('span');probe.style.color='var(--fallback-bc,oklch(var(--bc)))';document.body.append(probe);const ok=getComputedStyle(p).color===getComputedStyle(probe).color&&getComputedStyle(p).color!==getComputedStyle(d).color;probe.remove();return String(ok)})()`, "true")
 		b.click("[data-file-markdown] h1")
 		b.waitFor("document click keeps preview open", `String(document.getElementById('image-gallery').open)`, "true")
@@ -375,6 +433,11 @@ for(const format of ['xlsx','xls','xlsb','ods','csv','tsv']) {
  const bytes=format==='tsv'?Buffer.from('Alice\t42\nBob\t55'):XLSX.write(book,{type:'buffer',bookType:format});
  fixtures[format]=Buffer.from(bytes).toString('base64');
 }
+const errors=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(errors,{
+ '!ref':'A1:B3', A1:{t:'s',v:'Ratio'}, A2:{t:'e',v:7,f:'1/0'}, A3:{t:'e',v:42}, B3:{t:'n',v:5}
+},'Errors');
+fixtures['errors.xlsx']=XLSX.write(errors,{type:'base64',bookType:'xlsx'});
 console.log(JSON.stringify(fixtures));`).Output()
 	if err != nil {
 		t.Fatalf("create workbook fixtures: %v", err)
@@ -385,6 +448,22 @@ console.log(JSON.stringify(fixtures));`).Output()
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/fixture/tags.csv" {
+			if r.URL.Query().Get("view") == "1" {
+				_ = components.FilePreview("tags.csv", components.FilePreviewKind("tags.csv"), "", r.URL.String()).Render(r.Context(), w)
+			} else {
+				w.Write([]byte("Name,Tags\nAda,red;blue;green;gold;pink\nBo,orange\n"))
+			}
+			return
+		}
+		if r.URL.Path == "/fixture/notes.tsv" {
+			if r.URL.Query().Get("view") == "1" {
+				_ = components.FilePreview("notes.tsv", components.FilePreviewKind("notes.tsv"), "", r.URL.String()).Render(r.Context(), w)
+			} else {
+				w.Write([]byte("Name\tNote\nAda\ta,b,c,d\n"))
+			}
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/fixture/data.") {
@@ -422,5 +501,175 @@ console.log(JSON.stringify(fixtures));`).Output()
 			b.waitFor(format+" copy all includes first row", `window.__copiedText`, "Alice\t42\nBob\t55")
 			b.click("[data-file-close]")
 		}
+		b.evaluate(`window.OVFileViewer.open('/fixture/data.errors.xlsx'); 'ok'`)
+		b.waitFor("formula error", `document.querySelector('[data-sheet-grid] [aria-label=A2]')?.textContent || ""`, "#DIV/0!")
+		b.waitFor("standalone error", `document.querySelector('[data-sheet-grid] [aria-label=A3]').textContent`, "#N/A")
+		b.click("[data-sheet-grid] [aria-label=B2]")
+		b.waitFor("blank value", `document.querySelector('[data-sheet-value]').textContent`, "Empty cell")
+		b.click("[data-sheet-value-expand]")
+		for _, cell := range []struct{ address, label string }{{"A3", "#N/A"}, {"A2", "#DIV/0!"}} {
+			b.click("[data-sheet-grid] [aria-label=" + cell.address + "]")
+			b.waitFor("selected "+cell.address, `document.querySelector('[data-sheet-value]').textContent`, cell.label)
+			b.waitFor("expanded "+cell.address, `document.querySelector('[data-sheet-value-expanded]:not([hidden])')?.textContent || ""`, cell.label)
+			b.click("[data-sheet-copy]")
+			b.waitFor("copy "+cell.address, `window.__copiedText`, cell.label)
+		}
+		b.evaluate(`for (const key of ['ArrowDown','ArrowRight']) document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey:true,bubbles:true})); 'ok'`)
+		b.click("[data-sheet-copy]")
+		b.waitFor("copy A2:B3", `window.__copiedText`, "#DIV/0!\t\n#N/A\t5")
+		b.click("[data-file-close]")
+
+		b.evaluate(`window.OVFileViewer.open('/fixture/tags.csv'); 'ok'`)
+		b.waitFor("csv A1", `document.querySelector('[data-sheet-grid] [aria-label=A1]')?.textContent || ""`, "Name")
+		b.waitFor("csv B3", `document.querySelector('[data-sheet-grid] [aria-label=B3]')?.textContent || ""`, "orange")
+		b.evaluate(`window.__copiedText=''; navigator.clipboard.writeText=text=>{window.__copiedText=text;return Promise.resolve()}; 'ok'`)
+		b.click("[data-sheet-grid] [aria-label=B2]")
+		b.click("[data-sheet-copy]")
+		b.waitFor("csv copy B2", `window.__copiedText`, "red;blue;green;gold;pink")
+		b.click("[data-file-close]")
+
+		t.Log("checking comma-rich TSV display and copy")
+		b.evaluate(`window.OVFileViewer.open('/fixture/notes.tsv'); 'ok'`)
+		b.waitFor("tsv neutral headers", `JSON.stringify(Array.from(document.querySelectorAll('[data-sheet-grid] [role=columnheader]'),c=>c.textContent))`, `["A","B"]`)
+		b.waitFor("tsv comma-rich row cells", `JSON.stringify(Array.from(document.querySelectorAll('[data-sheet-grid] tbody [role=gridcell]'),c=>[c.getAttribute('aria-label'),c.textContent]))`, `[["A1","Name"],["B1","Note"],["A2","Ada"],["B2","a,b,c,d"]]`)
+		b.evaluate(`window.__copiedText=''; navigator.clipboard.writeText=text=>{window.__copiedText=text;return Promise.resolve()}; 'ok'`)
+		b.click("[data-sheet-grid] [aria-label=B2]")
+		b.click("[data-sheet-copy]")
+		b.waitFor("tsv copy B2", `window.__copiedText`, "a,b,c,d")
+	})
+}
+
+// A grid that grows after its first render must draw the rows it now shows.
+func TestBrowserFunctional_SpreadsheetGridGrowsWithHeight(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var csv strings.Builder
+	for i := 1; i <= 100; i++ {
+		fmt.Fprintf(&csv, "row%d\n", i)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/fixture/long.csv" {
+			if r.URL.Query().Get("view") == "1" {
+				_ = components.FilePreview("long.csv", components.FilePreviewKind("long.csv"), "", r.URL.String()).Render(r.Context(), w)
+			} else {
+				_, _ = io.WriteString(w, csv.String())
+			}
+			return
+		}
+		if r.URL.Path != "/sheets" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = layout.Base("Sheets", []models.Project{{ID: "p", Name: "P"}}, "p").Render(r.Context(), w)
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/sheets", "spreadsheet-grid-growth", func(b *composerFocusCDP) {
+		b.waitFor("viewer ready", `String(!!window.OVFileViewer)`, "true")
+		b.evaluate(`const style=document.createElement('style');style.id='sheet-height-fixture';style.textContent='[data-sheet-grid]{max-height:140px!important}#image-gallery,#image-gallery .image-gallery-shell{max-height:none!important;height:auto!important}[data-sheet-grid]{flex:none!important;box-sizing:content-box!important}';document.head.append(style);window.OVFileViewer.open('/fixture/long.csv');'ok'`)
+		b.waitFor("short grid rendered", `String(!!document.querySelector('[data-sheet-grid] [aria-label=A1]'))`, "true")
+		b.evaluate(`document.getElementById('sheet-height-fixture').textContent='[data-sheet-grid]{max-height:840px!important;box-sizing:content-box!important}#image-gallery,#image-gallery .image-gallery-shell{max-height:none!important;height:auto!important}[data-sheet-grid]{flex:none!important;box-sizing:content-box!important}';'ok'`)
+		b.waitFor("row 25 rendered after growth without scrolling", `document.querySelector('[data-sheet-grid] [aria-label=A25]')?.textContent||''`, "row25")
+		b.click("[data-sheet-grid] [aria-label=A25]")
+		b.waitFor("row 25 selected after growth", `document.querySelector('[data-sheet-address]').textContent`, "A25")
+		b.evaluate(`document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'ok'`)
+		b.evaluate(`document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key:'PageDown',bubbles:true})); 'ok'`)
+		b.waitFor("page down selects A30", `document.querySelector('[data-sheet-address]').textContent`, "A30")
+		b.waitFor("page down shows selected row30", `document.querySelector('[data-sheet-grid] [aria-label=A30][aria-selected=true]')?.textContent||''`, "row30")
+	})
+}
+
+// pdfZoomRepaintServer serves a two-page landscape PDF on a page with a file preview.
+func pdfZoomRepaintServer() *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/fixture/landscape.pdf" {
+			if r.URL.Query().Get("view") == "1" {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_ = components.FilePreview("landscape.pdf", "pdf", "", r.URL.String()).Render(r.Context(), w)
+				return
+			}
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = io.WriteString(w, fileViewerPDFWithPageHeights([]int{225, 225}))
+			return
+		}
+		if r.URL.Path != "/pdf-zoom" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+			_, err := io.WriteString(w, `<main><a href="/fixture/landscape.pdf" data-file-preview>landscape</a></main>`)
+			return err
+		})
+		_ = layout.Base("PDF zoom", []models.Project{{ID: "p", Name: "P"}}, "p").Render(templ.WithChildren(r.Context(), child), w)
+	}))
+}
+
+// pdfSlotVisibleJS reports whether the page slot intersects the viewer and has a painted canvas.
+func pdfSlotVisibleJS(slot int) string {
+	return fmt.Sprintf(`(()=>{const v=document.querySelector('[data-pdf-viewer]').getBoundingClientRect(),s=document.querySelector('[data-pdf-slot="%d"]');if(!s)return 'false';const r=s.getBoundingClientRect();return String(r.bottom>v.top+1&&r.top<v.bottom-1&&!!s.querySelector('canvas'))})()`, slot)
+}
+
+func TestBrowserFunctional_PDFZoomRepaintsVisibleNeighbor(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := pdfZoomRepaintServer()
+	defer server.Close()
+
+	runComposerFocusCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-zoom-visible-neighbor", func(b *composerFocusCDP) {
+		b.waitFor("PDF viewer API ready", `String(!!window.OVFileViewer&&!!window.OVFilesPDF)`, "true")
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.evaluate(`window.OVFileViewer.open('/fixture/landscape.pdf');'opened'`)
+		b.waitFor("two-page landscape PDF opens", `document.querySelector('[data-pdf-page-number]')?.textContent||''`, "1 / 2")
+		b.waitFor("both landscape pages paint before zoom", `String(!!document.querySelector('[data-pdf-slot="1"] canvas')&&!!document.querySelector('[data-pdf-slot="2"] canvas'))`, "true")
+		const secondVisible = `(()=>{const v=document.querySelector('[data-pdf-viewer]').getBoundingClientRect(),s=document.querySelector('[data-pdf-slot="2"]').getBoundingClientRect();return String(s.bottom>v.top+1&&s.top<v.bottom-1)})()`
+		b.waitFor("second page is visible before zoom", secondVisible, "true")
+		b.click("[data-pdf-zoom=out]")
+		b.waitFor("visible second page repaints after zoom out", `(()=>{const v=document.querySelector('[data-pdf-viewer]').getBoundingClientRect(),s=document.querySelector('[data-pdf-slot="2"]');const r=s.getBoundingClientRect();return String(r.bottom>v.top+1&&r.top<v.bottom-1&&!!s.querySelector('canvas'))})()`, "true")
+	})
+}
+
+func TestBrowserFunctional_PDFWidthChangeRepaintsVisibleNeighbor(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := pdfZoomRepaintServer()
+	defer server.Close()
+
+	runComposerFocusCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-width-visible-neighbor", func(b *composerFocusCDP) {
+		b.waitFor("PDF viewer API ready", `String(!!window.OVFileViewer&&!!window.OVFilesPDF)`, "true")
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.evaluate(`window.OVFileViewer.open('/fixture/landscape.pdf');'opened'`)
+		b.waitFor("two-page landscape PDF opens", `document.querySelector('[data-pdf-page-number]')?.textContent||''`, "1 / 2")
+		b.waitFor("both landscape pages paint before width change", `String(!!document.querySelector('[data-pdf-slot="1"] canvas')&&!!document.querySelector('[data-pdf-slot="2"] canvas'))`, "true")
+		b.waitFor("second page is visible before width change", pdfSlotVisibleJS(2), "true")
+		b.evaluate(`window.pdfWidthBefore=document.querySelector('[data-pdf-viewer]').clientWidth;'recorded'`)
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 640, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.waitFor("PDF viewer width changes", `String(document.querySelector('[data-pdf-viewer]').clientWidth!==window.pdfWidthBefore)`, "true")
+		b.waitFor("first page repaints after width change", pdfSlotVisibleJS(1), "true")
+		b.waitFor("visible second page repaints after width change", pdfSlotVisibleJS(2), "true")
+	})
+}
+
+func TestBrowserFunctional_PDFRapidZoomKeepsLatestScaleVisible(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := pdfZoomRepaintServer()
+	defer server.Close()
+
+	runComposerFocusCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-rapid-zoom-latest-scale", func(b *composerFocusCDP) {
+		b.waitFor("PDF viewer API ready", `String(!!window.OVFileViewer&&!!window.OVFilesPDF)`, "true")
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.evaluate(`window.OVFileViewer.open('/fixture/landscape.pdf');'opened'`)
+		b.waitFor("two-page landscape PDF opens", `document.querySelector('[data-pdf-page-number]')?.textContent||''`, "1 / 2")
+		b.waitFor("both landscape pages paint before rapid zoom", `String(!!document.querySelector('[data-pdf-slot="1"] canvas')&&!!document.querySelector('[data-pdf-slot="2"] canvas'))`, "true")
+		b.evaluate(`window.pdfStartHeight=parseFloat(document.querySelector('[data-pdf-slot="1"] canvas').style.height);'recorded'`)
+		// Net zoom 1 -> 0.5 through four clicks with no waits between them.
+		b.click("[data-pdf-zoom=out]")
+		b.click("[data-pdf-zoom=in]")
+		b.click("[data-pdf-zoom=out]")
+		b.click("[data-pdf-zoom=out]")
+		// Both visible canvases must sit at the latest scale: half the starting height, equal to each other.
+		b.waitFor("rapid zoom leaves both visible pages at the latest scale", `(()=>{const h=n=>{const c=document.querySelector('[data-pdf-slot="'+n+'"] canvas');return c?parseFloat(c.style.height):NaN};const a=h(1),c2=h(2);return String(Number.isFinite(a)&&Number.isFinite(c2)&&Math.abs(c2-a)<1&&Math.abs(a/window.pdfStartHeight-.5)<.02)})()`, "true")
+		b.waitFor("visible second page repaints after rapid zoom", pdfSlotVisibleJS(2), "true")
 	})
 }

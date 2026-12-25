@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -48,6 +49,52 @@ func TestManagedAccountIdentityGrouping(t *testing.T) {
 	require.Equal(t, "account-a", saved.OAuthAccountID)
 }
 
+func TestManagedAccountEmailSave(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	env := teststores.New(t)
+	ctx := context.Background()
+	h := &Handler{llmConfigRepo: env.LLMConfigs}
+	cfg := &models.LLMConfig{Name: "Managed", Model: "model", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture"}
+	require.NoError(t, env.LLMConfigs.Create(ctx, cfg))
+	require.NoError(t, h.saveManagedAccountID(ctx, cfg, "account-a"))
+	require.NoError(t, h.saveManagedAccountEmail(ctx, cfg, ""))
+	require.NoError(t, h.saveManagedAccountEmail(ctx, cfg, "a@example.com"))
+	saved, err := env.LLMConfigs.GetByID(ctx, cfg.ID)
+	require.NoError(t, err)
+	require.Equal(t, "a@example.com", saved.OAuthProviderDisplayName)
+	require.Equal(t, "account-a", saved.OAuthAccountID)
+	// A response from before a reconnect must not replace the new identity.
+	stale := *cfg
+	stale.OAuthConfigRevision--
+	require.Error(t, h.saveManagedAccountEmail(ctx, &stale, "wrong@example.com"))
+	saved, err = env.LLMConfigs.GetByID(ctx, cfg.ID)
+	require.NoError(t, err)
+	require.Equal(t, "a@example.com", saved.OAuthProviderDisplayName)
+}
+
+func TestManagedReconnectSavesAccountEmail(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	h, _, repo := setupTestHandler(t)
+	ctx := context.Background()
+	cfg := &models.LLMConfig{Name: "OV account", Provider: models.ProviderOpenAICompatible, Model: "test"}
+	managedinference.Configure(cfg)
+	cfg.OAuthAccessToken = "ovi_old"
+	require.NoError(t, repo.Create(ctx, cfg))
+	require.NotEmpty(t, cfg.OAuthConnectionID)
+	h.managedAccountClient = &http.Client{Transport: managedBalanceTransport(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "https://openvibely.ai/oauth/token", r.URL.String())
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"ovi_new","refresh_token":"refresh","expires_in":900,"account_id":"account-a","account_email":"owner@example.com","workspace":null}`))}, nil
+	})}
+	flow := &oauthPendingFlow{ConfigID: cfg.ID, ConnectionID: cfg.OAuthConnectionID, ConfigRevision: cfg.OAuthConfigRevision, Provider: cfg.Provider, TokenURL: cfg.OAuthTokenURL, ClientID: cfg.OAuthClientID, CustomConfig: cfg.CustomAuthConfigJSON, ActorUserID: models.BootstrapUserID}
+	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(flow, "code")
+	require.NoError(t, err)
+	saved, err := repo.GetByID(ctx, cfg.ID)
+	require.NoError(t, err)
+	require.Equal(t, "ovi_new", saved.OAuthAccessToken)
+	require.Equal(t, "account-a", saved.OAuthAccountID)
+	require.Equal(t, "owner@example.com", saved.OAuthProviderDisplayName)
+}
+
 type managedBalanceTransport func(*http.Request) (*http.Response, error)
 
 func (f managedBalanceTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -66,7 +113,7 @@ func TestManagedBalanceUsesValidTokenWithoutRefresh(t *testing.T) {
 				calls++
 				require.Equal(t, "https://openvibely.ai/inference/v1/balance", r.URL.String())
 				require.Equal(t, "Bearer valid-token", r.Header.Get("Authorization"))
-				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"account_id":"balance-account","balance":{"included_micro_usd":1234567}}`))}, nil
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"account_id":"balance-account","account_email":" user@example.com ","balance":{"included_micro_usd":1234567}}`))}, nil
 			})}
 			account, err := h.managedInferenceBalanceWithClient(ctx, cfg, client)
 			require.NoError(t, err)
@@ -75,6 +122,7 @@ func TestManagedBalanceUsesValidTokenWithoutRefresh(t *testing.T) {
 			saved, err := env.LLMConfigs.GetByID(ctx, cfg.ID)
 			require.NoError(t, err)
 			require.Equal(t, "balance-account", saved.OAuthAccountID)
+			require.Equal(t, "user@example.com", saved.OAuthProviderDisplayName)
 			require.Equal(t, "valid-token", saved.OAuthAccessToken)
 		})
 	}
@@ -107,4 +155,29 @@ func TestManagedBalanceRefreshRejectsAccountChange(t *testing.T) {
 			require.Equal(t, "original", cfg.OAuthAccessToken)
 		})
 	}
+}
+
+func TestManagedSameAccountConnectionsMerge(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	env := teststores.New(t)
+	ctx := context.Background()
+	h := &Handler{llmConfigRepo: env.LLMConfigs}
+	create := func(name, accountID string) *models.LLMConfig {
+		cfg := &models.LLMConfig{Name: name, Model: "model", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: name}
+		require.NoError(t, env.LLMConfigs.Create(ctx, cfg))
+		require.NoError(t, h.saveManagedAccountID(ctx, cfg, accountID))
+		require.NoError(t, h.saveManagedAccountEmail(ctx, cfg, ""))
+		return cfg
+	}
+	a := create("A", "account-a")
+	b := create("B", "account-a")
+	c := create("C", "account-c")
+	savedA, err := env.LLMConfigs.GetByID(ctx, a.ID)
+	require.NoError(t, err)
+	savedB, err := env.LLMConfigs.GetByID(ctx, b.ID)
+	require.NoError(t, err)
+	savedC, err := env.LLMConfigs.GetByID(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, savedA.OAuthConnectionID, savedB.OAuthConnectionID)
+	require.NotEqual(t, savedA.OAuthConnectionID, savedC.OAuthConnectionID)
 }

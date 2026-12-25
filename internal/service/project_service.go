@@ -16,6 +16,7 @@ import (
 	"github.com/openvibely/openvibely/internal/attachmentsession"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/pkg/filecontent"
 )
 
 type ManagedProjectRepoResolver interface {
@@ -148,6 +149,24 @@ func (s *ProjectService) Update(ctx context.Context, p *models.Project) error {
 	return s.repo.Update(ctx, p)
 }
 
+// UpdateSettings saves ordinary edits without writing a previously read worker limit.
+func (s *ProjectService) UpdateSettings(ctx context.Context, p *models.Project) error {
+	if p.ID == models.AllProjectsID {
+		return fmt.Errorf("All projects is a chat workspace, not an editable project")
+	}
+	return s.repo.UpdateSettings(ctx, p)
+}
+
+func (s *ProjectService) UpdateWorkerLimit(ctx context.Context, p *models.Project) error {
+	if p.ID == models.AllProjectsID {
+		return fmt.Errorf("All projects is a chat workspace, not an editable project")
+	}
+	if err := s.validateProjectWorkerLimit(ctx, p, true); err != nil {
+		return err
+	}
+	return s.repo.UpdateWorkerLimit(ctx, p.ID, p.MaxWorkers)
+}
+
 func (s *ProjectService) validateProjectWorkerLimit(ctx context.Context, p *models.Project, allowUnchanged bool) error {
 	if p.MaxWorkers != nil && *p.MaxWorkers == 0 {
 		p.MaxWorkers = nil
@@ -267,10 +286,21 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 			return deleteErr
 		}
 		s.invalidateProjectSelectionCaches(id)
+		if s.taskSvc != nil {
+			s.taskSvc.videoThumbnails.CancelTasks(manifest.TaskIDs...)
+		}
+		for _, paths := range [][]string{manifest.GeneratedPreviewSources, manifest.TaskAttachmentPaths, manifest.ExecutionAttachmentPaths} {
+			for _, path := range paths {
+				filecontent.RemoveVideoThumbnail(path)
+			}
+		}
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cleanupCancel()
 		var cleanupErrors []error
 		if s.taskSvc != nil {
+			if err := s.taskSvc.cleanupChecklistFiles(manifest.TaskIDs); err != nil {
+				cleanupErrors = append(cleanupErrors, err)
+			}
 			if runtimeErr := s.taskSvc.cleanupDeletedProjectRuntime(cleanupCtx, manifest.TaskIDs); runtimeErr != nil {
 				cleanupErrors = append(cleanupErrors, runtimeErr)
 			}
@@ -327,6 +357,7 @@ func projectDeletionManifestsEqual(a, b persistence.TaskDeletionManifest) bool {
 	}
 	return stringSetEqual(a.TaskIDs, b.TaskIDs) &&
 		stringSetEqual(worktreeSet(a.TaskWorktrees), worktreeSet(b.TaskWorktrees)) &&
+		stringSetEqual(a.GeneratedPreviewSources, b.GeneratedPreviewSources) &&
 		stringSetEqual(a.TaskAttachmentPaths, b.TaskAttachmentPaths) &&
 		stringSetEqual(a.ExecutionAttachmentPaths, b.ExecutionAttachmentPaths) &&
 		stringSetEqual(a.PendingUploadSessionIDs, b.PendingUploadSessionIDs)

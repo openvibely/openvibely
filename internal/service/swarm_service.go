@@ -32,6 +32,8 @@ type CreateSwarmTaskRequest struct {
 	ReviewerEnabled         bool
 	MergerEnabled           bool
 	StartImmediately        *bool
+	GitAutoAction           string `json:"git_auto_action,omitempty"`
+	GitAutoTrigger          string `json:"git_auto_trigger,omitempty"`
 	AutoMerge               bool
 	AutoMergeOnGoalAchieved bool
 	MergeTargetBranch       string
@@ -73,17 +75,24 @@ type PlannerWorker struct {
 var ErrSwarmRoleActive = errors.New("swarm role already has an active execution")
 
 type SwarmService struct {
-	taskSvc       *TaskService
-	taskRepo      persistence.TaskStore
-	execRepo      persistence.ExecutionStore
-	workerSvc     *WorkerService
-	llmConfigRepo persistence.LLMConfigStore
-	projectRepo   persistence.ProjectStore
-	orchestration sync.Mutex
+	gitService         *WorktreeService
+	taskSvc            *TaskService
+	taskRepo           persistence.TaskStore
+	execRepo           persistence.ExecutionStore
+	workerSvc          *WorkerService
+	llmConfigRepo      persistence.LLMConfigStore
+	projectRepo        persistence.ProjectStore
+	orchestration      sync.Mutex
+	promoteQueuedInput func(string)
+	progress           chan struct{}
 }
 
 func NewSwarmService(taskSvc *TaskService, taskRepo persistence.TaskStore, execRepo persistence.ExecutionStore, workerSvc *WorkerService) *SwarmService {
 	return &SwarmService{taskSvc: taskSvc, taskRepo: taskRepo, execRepo: execRepo, workerSvc: workerSvc}
+}
+
+func (s *SwarmService) SetQueuedTaskThreadPromoter(promote func(string)) {
+	s.promoteQueuedInput = promote
 }
 
 func (s *SwarmService) SetModelSelectionRepos(llmConfigRepo persistence.LLMConfigStore, projectRepo persistence.ProjectStore) {
@@ -133,31 +142,6 @@ func (s *SwarmService) CreateSwarmTask(ctx context.Context, req CreateSwarmTaskR
 	if req.Priority == 0 {
 		req.Priority = 2
 	}
-	if req.MaxWorkers <= 0 {
-		req.MaxWorkers = 3
-	}
-	if req.MaxWorkers > 8 {
-		req.MaxWorkers = 8
-	}
-	if req.WorkerIsolation == "" {
-		req.WorkerIsolation = "worktree"
-	}
-	req.AgentID = s.resolveAssignedAgentID(ctx, req.ProjectID, req.AgentID)
-	cfg := models.SwarmConfig{
-		Mode:                             "autonomous",
-		DefaultWorkerIsolation:           req.WorkerIsolation,
-		MaxWorkers:                       req.MaxWorkers,
-		ReviewerEnabled:                  req.ReviewerEnabled,
-		MergerEnabled:                    req.MergerEnabled,
-		RerunReviewerAfterWorkerFollowup: true,
-		RerunMergerAfterReviewer:         true,
-		Generation:                       1,
-		MergeStrategy:                    "patch_apply",
-	}
-	cfgJSON, err := cfg.JSON()
-	if err != nil {
-		return nil, err
-	}
 	parent := &models.Task{
 		ProjectID:               req.ProjectID,
 		Title:                   req.Title,
@@ -168,25 +152,87 @@ func (s *SwarmService) CreateSwarmTask(ctx context.Context, req CreateSwarmTaskR
 		AgentID:                 req.AgentID,
 		AgentDefinitionID:       req.AgentDefinitionID,
 		Tag:                     req.Tag,
+		GitAutoAction:           req.GitAutoAction,
+		GitAutoTrigger:          req.GitAutoTrigger,
 		AutoMerge:               req.AutoMerge,
 		AutoMergeOnGoalAchieved: req.AutoMergeOnGoalAchieved,
 		MergeTargetBranch:       req.MergeTargetBranch,
-		SwarmRole:               models.SwarmRoleParent,
-		SwarmStatus:             "planning",
-		SwarmConfig:             cfgJSON,
 	}
-	if err := s.taskSvc.CreateWithGoal(ctx, parent, req.Goal); err != nil {
+	opts := models.SwarmCreateOptions{MaxWorkers: req.MaxWorkers, WorkerIsolation: req.WorkerIsolation, ReviewerEnabled: req.ReviewerEnabled, MergerEnabled: req.MergerEnabled}
+	return s.CreateSwarmParent(ctx, parent, req.Goal, opts, nil)
+}
+
+// CreateSwarmParent commits the parent's origin, goal and channel metadata before starting a planner.
+func (s *SwarmService) CreateSwarmParent(ctx context.Context, parent *models.Task, goal string, opts models.SwarmCreateOptions, callback func(persistence.Tx) error) (*models.Task, error) {
+	if s == nil || s.taskSvc == nil || s.taskRepo == nil {
+		return nil, errors.New("swarm service unavailable")
+	}
+	if !opts.MergerEnabled && parent.HasGitAutomation() {
+		return nil, models.ErrGitRequiresMerger
+	}
+	if opts.WorkerIsolation == "" {
+		opts.WorkerIsolation = "worktree"
+	}
+	if err := models.ValidateWorkerIsolation(opts.WorkerIsolation); err != nil {
 		return nil, err
 	}
-	if err := s.ensureIntegrationWorktreeMetadata(ctx, parent); err != nil {
-		return nil, err
-	}
-	if parent.Category == models.CategoryActive {
-		if err := s.StartPlanner(ctx, parent.ID); err != nil {
+	if parent.ModelSelection == models.TaskModelAuto && s.llmConfigRepo != nil {
+		// Swarm children share a single model, selected from the original task prompt.
+		id, err := AutoModelID(ctx, s.llmConfigRepo, parent.Prompt, false)
+		if err != nil {
 			return nil, err
 		}
+		parent.AgentID, parent.ModelSelection = &id, models.TaskModelExplicit
+	} else {
+		parent.AgentID = s.resolveAssignedAgentID(ctx, parent.ProjectID, parent.AgentID)
+	}
+	if opts.MaxWorkers <= 0 {
+		opts.MaxWorkers = 3
+	}
+	if opts.MaxWorkers > 8 {
+		opts.MaxWorkers = 8
+	}
+	cfg := models.SwarmConfig{
+		Mode:                             "autonomous",
+		DefaultWorkerIsolation:           opts.WorkerIsolation,
+		MaxWorkers:                       opts.MaxWorkers,
+		ReviewerEnabled:                  opts.ReviewerEnabled,
+		MergerEnabled:                    opts.MergerEnabled,
+		RerunReviewerAfterWorkerFollowup: true,
+		RerunMergerAfterReviewer:         true,
+		Generation:                       1,
+		MergeStrategy:                    "patch_apply",
+	}
+	cfgJSON, err := cfg.JSON()
+	if err != nil {
+		return nil, err
+	}
+	parent.SwarmRole = models.SwarmRoleParent
+	parent.Status = models.StatusBlocked
+	parent.SwarmStatus = "planning"
+	parent.SwarmConfig = cfgJSON
+	if err := s.taskSvc.CreateWithGoalAndCallback(ctx, parent, goal, callback); err != nil {
+		return nil, err
+	}
+	err = s.ensureIntegrationWorktreeMetadata(ctx, parent)
+	if err == nil && parent.Category == models.CategoryActive {
+		err = s.StartPlanner(ctx, parent.ID)
+	}
+	if err != nil {
+		if parent.CreatedVia != models.TaskOriginWebhook {
+			return nil, err
+		}
+		s.taskSvc.failWebhookStartup(ctx, parent, err)
 	}
 	return parent, nil
+}
+
+// Webhook-origin tasks require Manage permission for each execution, including child runs.
+func swarmChildOrigin(parent *models.Task) string {
+	if parent.CreatedVia == models.TaskOriginWebhook {
+		return parent.CreatedVia
+	}
+	return ""
 }
 
 func (s *SwarmService) StartPlanner(ctx context.Context, parentTaskID string) error {
@@ -208,7 +254,7 @@ func (s *SwarmService) StartPlannerForScheduledRun(ctx context.Context, parentTa
 			return nil, err
 		}
 		return &models.Task{ProjectID: parent.ProjectID, Title: parent.Title + " · Planner", Prompt: plannerPrompt(parent.Prompt, maxWorkers(parent)),
-			Category: models.CategoryActive, Status: models.StatusPending, Priority: parent.Priority, AgentID: parent.AgentID,
+			Category: models.CategoryActive, Status: models.StatusPending, Priority: parent.Priority, CreatedVia: swarmChildOrigin(parent), AgentID: parent.AgentID,
 			AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRolePlanner,
 			SwarmStatus: "planning", SwarmConfig: config}, nil
 	})
@@ -368,6 +414,7 @@ func (s *SwarmService) firstPlannerTask(parent *models.Task, startsNewContext bo
 		Category:          models.CategoryActive,
 		Priority:          parent.Priority,
 		Status:            models.StatusPending,
+		CreatedVia:        swarmChildOrigin(parent),
 		AgentID:           parent.AgentID,
 		AgentDefinitionID: parent.AgentDefinitionID,
 		ParentTaskID:      &parent.ID,
@@ -467,12 +514,12 @@ func (s *SwarmService) ApplyPlannerOutput(ctx context.Context, plannerTaskID str
 	if parentCfg.ReviewerEnabled && findChild(existing, models.SwarmRoleReviewer) == nil {
 		cfg := models.SwarmConfig{Isolation: "read_only", DependsOnRoles: []string{"worker"}, RerunGeneration: parentCfg.Generation, Required: true}
 		cfgJSON, _ := cfg.JSON()
-		commit.Creates = append(commit.Creates, &models.Task{ProjectID: parent.ProjectID, Title: parent.Title + " · Reviewer", Prompt: reviewerPrompt(parent.Prompt, output.ReviewerPrompt), Category: models.CategoryActive, Priority: parent.Priority, Status: models.StatusBlocked, AgentID: parent.AgentID, AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleReviewer, SwarmStatus: "pending", SwarmConfig: cfgJSON, SwarmSequence: 900})
+		commit.Creates = append(commit.Creates, &models.Task{ProjectID: parent.ProjectID, Title: parent.Title + " · Reviewer", Prompt: reviewerPrompt(parent.Prompt, output.ReviewerPrompt), Category: models.CategoryActive, Priority: parent.Priority, Status: models.StatusBlocked, CreatedVia: swarmChildOrigin(parent), AgentID: parent.AgentID, AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleReviewer, SwarmStatus: "pending", SwarmConfig: cfgJSON, SwarmSequence: 900})
 	}
 	if parentCfg.MergerEnabled && findMergerChild(existing) == nil {
 		cfg := models.SwarmConfig{Isolation: "worktree", DependsOnRoles: []string{"reviewer"}, RerunGeneration: parentCfg.Generation, Required: true}
 		cfgJSON, _ := cfg.JSON()
-		commit.Creates = append(commit.Creates, &models.Task{ProjectID: parent.ProjectID, Title: parent.Title + " · Merger", Prompt: mergerPrompt(parent.Prompt, output.MergerPrompt, parent.WorktreePath), Category: models.CategoryActive, Priority: parent.Priority, Status: models.StatusBlocked, AgentID: parent.AgentID, AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleMerger, SwarmStatus: "pending", SwarmConfig: cfgJSON, SwarmSequence: 1000, WorktreePath: parent.WorktreePath, WorktreeBranch: parent.WorktreeBranch})
+		commit.Creates = append(commit.Creates, &models.Task{ProjectID: parent.ProjectID, Title: parent.Title + " · Merger", Prompt: mergerPrompt(parent.Prompt, output.MergerPrompt, parent.WorktreePath), Category: models.CategoryActive, Priority: parent.Priority, Status: models.StatusBlocked, CreatedVia: swarmChildOrigin(parent), AgentID: parent.AgentID, AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleMerger, SwarmStatus: "pending", SwarmConfig: cfgJSON, SwarmSequence: 1000, WorktreePath: parent.WorktreePath, WorktreeBranch: parent.WorktreeBranch})
 	}
 	commit.Writes = append(commit.Writes, plannedWrite(planner))
 	if err := s.taskRepo.ApplySwarmPlan(ctx, commit); err != nil {
@@ -530,7 +577,7 @@ func plannedWrite(planner *models.Task) persistence.SwarmTaskWrite {
 func planWorkerTask(parent *models.Task, worker PlannerWorker, parentCfg models.SwarmConfig, sequence int) *models.Task {
 	cfg := models.SwarmConfig{WorkerKind: worker.WorkerKind, Ownership: worker.Ownership, Isolation: workerIsolation(worker, parentCfg), DependsOnRoles: []string{"planner"}, RerunGeneration: parentCfg.Generation, Required: worker.Required || !worker.ReadOnly, WriteScope: worker.WriteScope, ReadScope: worker.ReadScope}
 	cfgJSON, _ := cfg.JSON()
-	child := &models.Task{ProjectID: parent.ProjectID, Title: strings.TrimSpace(worker.Title), Prompt: workerPrompt(parent.Prompt, worker, ""), Category: models.CategoryActive, Priority: parent.Priority, Status: models.StatusPending, AgentID: parent.AgentID, AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: "running", SwarmConfig: cfgJSON, SwarmSequence: sequence}
+	child := &models.Task{ProjectID: parent.ProjectID, Title: strings.TrimSpace(worker.Title), Prompt: workerPrompt(parent.Prompt, worker, ""), Category: models.CategoryActive, Priority: parent.Priority, Status: models.StatusPending, CreatedVia: swarmChildOrigin(parent), AgentID: parent.AgentID, AgentDefinitionID: parent.AgentDefinitionID, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: "running", SwarmConfig: cfgJSON, SwarmSequence: sequence}
 	if cfg.Isolation == "worktree" {
 		child.WorktreeBranch = swarmBranch(parent.Title, worker.WorkerKind, "pending")
 		child.WorktreePath = filepath.Join(".worktrees", child.WorktreeBranch)
@@ -669,6 +716,24 @@ func (s *SwarmService) StartReadyWorkers(ctx context.Context, parentTaskID strin
 	return nil
 }
 
+// FollowupProgress lets executions waiting for prerequisites retry without
+// occupying a worker slot. Subscribe before checking readiness to avoid a lost wakeup.
+func (s *SwarmService) FollowupProgress() <-chan struct{} {
+	s.orchestration.Lock()
+	defer s.orchestration.Unlock()
+	if s.progress == nil {
+		s.progress = make(chan struct{})
+	}
+	return s.progress
+}
+
+func (s *SwarmService) signalProgressLocked() {
+	if s.progress != nil {
+		close(s.progress)
+		s.progress = nil
+	}
+}
+
 func (s *SwarmService) OnChildCompleted(ctx context.Context, childTaskID string) error {
 	child, err := s.taskRepo.GetByID(ctx, childTaskID)
 	if err != nil || child == nil || child.ParentTaskID == nil || !models.IsSwarmChildRole(child.SwarmRole) {
@@ -679,6 +744,7 @@ func (s *SwarmService) OnChildCompleted(ctx context.Context, childTaskID string)
 	}
 	s.orchestration.Lock()
 	defer s.orchestration.Unlock()
+	defer s.signalProgressLocked()
 	return s.onChildCompletedLocked(ctx, childTaskID)
 }
 
@@ -699,6 +765,7 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		return err
 	}
 	parentCfg, _ := models.ParseSwarmConfig(parent.SwarmConfig)
+	var replaceReview, replaceMerge bool
 	if child.Status == models.StatusFailed {
 		failedStatus := "failed"
 		if child.SwarmStatus == "followup_pending" || child.SwarmStatus == "followup_failed" {
@@ -709,10 +776,27 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 				return err
 			}
 		}
-		return s.recomputeParentStatusLocked(ctx, parent.ID)
+		// A superseded run may fail after its replacement's prerequisites finish.
+		// Let this callback schedule the replacement in that case.
+		cfg, err := models.ParseSwarmConfig(child.SwarmConfig)
+		stale := err == nil && persistence.SwarmRoleNeedsFreshRun(child.Status, cfg.RerunGeneration, parentCfg.Generation)
+		replaceReview = stale && child.SwarmRole == models.SwarmRoleReviewer
+		replaceMerge = stale && isMergerRole(child.SwarmRole)
+		if !replaceReview && !replaceMerge {
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
+		}
 	}
 	if child.Status == models.StatusCancelled {
 		return s.handleChildCancelled(ctx, parent, child, parentCfg)
+	}
+	// A delayed callback can arrive after a new execution has been admitted.
+	for _, snapshot := range children {
+		if snapshot.ID != child.ID || child.Status != models.StatusCompleted {
+			continue
+		}
+		if snapshot.Status != models.StatusCompleted || snapshot.SwarmExecutionActive || snapshot.SwarmConfig != child.SwarmConfig {
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
+		}
 	}
 	if child.SwarmRole == models.SwarmRoleWorker && child.Status == models.StatusCompleted {
 		cfg, _ := models.ParseSwarmConfig(child.SwarmConfig)
@@ -720,7 +804,7 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		if targetGeneration <= 0 {
 			targetGeneration = cfg.CompletedGeneration
 		}
-		if targetGeneration != parentCfg.Generation {
+		if targetGeneration <= 0 || targetGeneration > parentCfg.Generation {
 			return s.recomputeParentStatusLocked(ctx, parent.ID)
 		}
 		if cfg.CompletedGeneration < targetGeneration || child.SwarmStatus != "completed" {
@@ -731,20 +815,23 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 			}
 			child.SwarmStatus = "completed"
 		}
-		if refreshed, refreshErr := s.taskRepo.ListSwarmChildren(ctx, parent.ID); refreshErr == nil {
-			children = refreshed
+		children, err = s.taskRepo.ListSwarmChildren(ctx, parent.ID)
+		if err != nil {
+			return err
 		}
 	}
-	if child.SwarmRole == models.SwarmRoleWorker && child.Status == models.StatusCompleted && allRequiredWorkersCompleted(children, parentCfg.Generation) && parentCfg.ReviewerEnabled {
-		if reviewer := findChild(children, models.SwarmRoleReviewer); reviewer != nil {
-			revCfg, _ := models.ParseSwarmConfig(reviewer.SwarmConfig)
-			if revCfg.ReviewedGeneration < parentCfg.Generation && reviewer.Status != models.StatusRunning && reviewer.Status != models.StatusPending && (reviewer.Status != models.StatusCompleted || revCfg.RerunGeneration < parentCfg.Generation) && child.Status != models.StatusFailed {
-				revCfg.RerunGeneration = parentCfg.Generation
-				reviewer.SwarmConfig, _ = revCfg.JSON()
-				if err := s.dispatchCompletedChildSuccessor(ctx, parent, child, reviewer); err != nil {
+	workersReady := persistence.SwarmWorkersReady(children, parentCfg.Generation)
+	if (child.Status == models.StatusCompleted || replaceReview) && parentCfg.ReviewerEnabled && workersReady {
+		if reviewer := nextSwarmReview(children, parentCfg.Generation); reviewer != nil {
+			if source := reviewSource(child, children, parentCfg.Generation); source != nil {
+				if err := s.dispatchCompletedChildSuccessor(ctx, parent, source, reviewer); err != nil {
 					return err
 				}
+				return s.recomputeParentStatusLocked(ctx, parent.ID)
 			}
+		}
+		if child.SwarmRole == models.SwarmRoleWorker && s.retryQueuedFollowup(findChild(children, models.SwarmRoleReviewer)) {
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
 		}
 	}
 	if child.SwarmRole == models.SwarmRoleReviewer && child.Status == models.StatusCompleted {
@@ -753,7 +840,7 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		if targetGeneration <= 0 {
 			targetGeneration = cfg.ReviewedGeneration
 		}
-		if targetGeneration != parentCfg.Generation || !allRequiredWorkersCompleted(children, targetGeneration) {
+		if targetGeneration != parentCfg.Generation || !workersReady {
 			return s.recomputeParentStatusLocked(ctx, parent.ID)
 		}
 		if cfg.ReviewedGeneration < targetGeneration || child.SwarmStatus != "reviewed" {
@@ -765,47 +852,39 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 			child.SwarmStatus = "reviewed"
 		}
 	}
-	children, _ = s.taskRepo.ListSwarmChildren(ctx, parent.ID)
-	integrationTargetGeneration := 0
-	if parentCfg.ReviewerEnabled {
-		if reviewer := findChild(children, models.SwarmRoleReviewer); reviewer != nil {
-			revCfg, _ := models.ParseSwarmConfig(reviewer.SwarmConfig)
-			integrationTargetGeneration = revCfg.ReviewedGeneration
-		}
-	} else if allRequiredWorkersCompleted(children, parentCfg.Generation) {
-		integrationTargetGeneration = parentCfg.Generation
+	children, err = s.taskRepo.ListSwarmChildren(ctx, parent.ID)
+	if err != nil {
+		return err
 	}
-	if parentCfg.MergerEnabled && integrationTargetGeneration > parentCfg.MergedGeneration && !(isMergerRole(child.SwarmRole) && child.Status == models.StatusCompleted) {
-		if merger := findMergerChild(children); merger != nil {
-			intCfg, _ := models.ParseSwarmConfig(merger.SwarmConfig)
-			if merger.Status != models.StatusRunning && merger.Status != models.StatusPending && (merger.Status != models.StatusCompleted || intCfg.RerunGeneration < integrationTargetGeneration || intCfg.MergedGeneration >= integrationTargetGeneration) {
-				intCfg.RerunGeneration = integrationTargetGeneration
-				merger.SwarmConfig, _ = intCfg.JSON()
-				if err := s.dispatchCompletedChildSuccessor(ctx, parent, child, merger); err != nil {
-					return err
+	readyToMerge := persistence.SwarmWorkersReady(children, parentCfg.Generation) && persistence.SwarmReviewReady(children, parentCfg)
+	if parentCfg.MergerEnabled && parentCfg.Generation > parentCfg.MergedGeneration && readyToMerge && (child.Status == models.StatusCompleted || replaceMerge) {
+		if merger := nextSwarmMerger(children, parentCfg.Generation, isMergerRole(child.SwarmRole)); merger != nil {
+			source := child
+			if isMergerRole(child.SwarmRole) {
+				// A new review can finish before the previous merger exits.
+				source = findChild(children, models.SwarmRoleReviewer)
+				if !parentCfg.ReviewerEnabled {
+					source = currentSwarmWorker(children, parentCfg.Generation)
 				}
 			}
+			if source != nil {
+				if err := s.dispatchCompletedChildSuccessor(ctx, parent, source, merger); err != nil {
+					return err
+				}
+				return s.recomputeParentStatusLocked(ctx, parent.ID)
+			}
+		}
+		if !isMergerRole(child.SwarmRole) && s.retryQueuedFollowup(findMergerChild(children)) {
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
 		}
 	}
 	if isMergerRole(child.SwarmRole) && child.Status == models.StatusCompleted {
-		if refreshed, refreshErr := s.taskRepo.ListSwarmChildren(ctx, parent.ID); refreshErr == nil {
-			children = refreshed
-		}
-		child, _ = s.taskRepo.GetByID(ctx, child.ID)
-		if child == nil {
-			return nil
-		}
 		cfg, _ := models.ParseSwarmConfig(child.SwarmConfig)
 		targetGeneration := cfg.RerunGeneration
 		if targetGeneration <= 0 {
 			targetGeneration = cfg.MergedGeneration
 		}
-		reviewedCurrent := !parentCfg.ReviewerEnabled
-		if reviewer := findChild(children, models.SwarmRoleReviewer); reviewer != nil && parentCfg.ReviewerEnabled {
-			revCfg, _ := models.ParseSwarmConfig(reviewer.SwarmConfig)
-			reviewedCurrent = revCfg.ReviewedGeneration >= targetGeneration && reviewer.Status == models.StatusCompleted
-		}
-		if targetGeneration <= parentCfg.MergedGeneration || targetGeneration != parentCfg.Generation || !reviewedCurrent || hasActiveSwarmWorkBeforeIntegration(children) {
+		if targetGeneration <= parentCfg.MergedGeneration || targetGeneration != parentCfg.Generation || !readyToMerge || hasActiveSwarmWorkBeforeIntegration(children) {
 			return s.recomputeParentStatusLocked(ctx, parent.ID)
 		}
 		cfg.MergedGeneration = targetGeneration
@@ -820,10 +899,107 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		parentCfg.MergedGeneration = targetGeneration
 		parent.SwarmConfig, _ = parentCfg.JSON()
 		_ = s.taskRepo.UpdateSwarmFields(ctx, parent.ID, parent.SwarmRole, "current", parent.SwarmConfig, parent.SwarmSequence)
-		_ = s.taskRepo.UpdateStatus(ctx, parent.ID, models.StatusCompleted)
+		if s.gitService != nil && s.execRepo != nil {
+			result, err := s.execRepo.GetLatestCompletedByTask(ctx, parent.ID)
+			if err != nil {
+				return err
+			}
+			if result == nil {
+				return fmt.Errorf("missing integrated parent execution")
+			}
+			if err = s.gitService.FinalizeGit(ctx, parent.ID, result, nil); err != nil {
+				_ = s.taskRepo.UpdateStatus(ctx, parent.ID, models.StatusFailed)
+				return err
+			}
+			if err = s.taskRepo.CompleteManagedGitRun(ctx, parent.ID, result.ID); err != nil {
+				return err
+			}
+		} else if err := s.taskRepo.UpdateStatus(ctx, parent.ID, models.StatusCompleted); err != nil {
+			return err
+		}
 		_ = s.taskRepo.UpdateCategory(ctx, parent.ID, models.CategoryCompleted)
+		if s.gitService != nil {
+			s.gitService.ReconcilePendingGit(ctx, parent.ID)
+		}
 	}
 	return s.recomputeParentStatusLocked(ctx, parent.ID)
+}
+
+// Retry deferred messages only after checking for a required role run.
+// Promotion can reenter orchestration.
+func (s *SwarmService) retryQueuedFollowup(task *models.Task) bool {
+	if s.promoteQueuedInput == nil || task == nil || !task.SwarmInputPending || task.SwarmExecutionActive {
+		return false
+	}
+	if task.Status != models.StatusCompleted && task.Status != models.StatusFailed {
+		return false
+	}
+	go s.promoteQueuedInput(task.ID)
+	return true
+}
+
+func nextSwarmReview(children []models.Task, generation int) *models.Task {
+	reviewer := findChild(children, models.SwarmRoleReviewer)
+	if reviewer == nil || reviewer.SwarmExecutionActive {
+		return nil
+	}
+	cfg, err := models.ParseSwarmConfig(reviewer.SwarmConfig)
+	if err != nil || cfg.ReviewedGeneration >= generation {
+		return nil
+	}
+	stale := persistence.SwarmRoleNeedsFreshRun(reviewer.Status, cfg.RerunGeneration, generation)
+	if reviewer.Status != models.StatusBlocked && !stale {
+		return nil
+	}
+	cfg.RerunGeneration = generation
+	reviewer.SwarmConfig, _ = cfg.JSON()
+	return reviewer
+}
+
+func nextSwarmMerger(children []models.Task, generation int, mergerCallback bool) *models.Task {
+	merger := findMergerChild(children)
+	if merger == nil || merger.SwarmExecutionActive {
+		return nil
+	}
+	cfg, err := models.ParseSwarmConfig(merger.SwarmConfig)
+	if err != nil {
+		return nil
+	}
+	// A previously integrated merger can be requested again by a manual review.
+	rerun := persistence.SwarmRoleNeedsFreshRun(merger.Status, cfg.RerunGeneration, generation) ||
+		(merger.Status == models.StatusCompleted && !mergerCallback && cfg.MergedGeneration >= generation)
+	if merger.Status != models.StatusBlocked && !rerun {
+		return nil
+	}
+	cfg.RerunGeneration = generation
+	merger.SwarmConfig, _ = cfg.JSON()
+	return merger
+}
+
+// If the last worker finished during an older review, that review's completion
+// triggers the next dispatch. Authorize it against the latest worker assignment.
+func reviewSource(child *models.Task, children []models.Task, generation int) *models.Task {
+	if child.SwarmRole == models.SwarmRoleWorker {
+		return child
+	}
+	if child.SwarmRole == models.SwarmRoleReviewer {
+		return currentSwarmWorker(children, generation)
+	}
+	return nil
+}
+
+func currentSwarmWorker(children []models.Task, generation int) *models.Task {
+	for i := range children {
+		worker := &children[i]
+		if worker.SwarmRole != models.SwarmRoleWorker || worker.Status != models.StatusCompleted {
+			continue
+		}
+		cfg, err := models.ParseSwarmConfig(worker.SwarmConfig)
+		if err == nil && cfg.RerunGeneration == generation {
+			return worker
+		}
+	}
+	return nil
 }
 
 // Completion may record an outcome after revocation, but authorizing the next
@@ -841,6 +1017,9 @@ func (s *SwarmService) dispatchCompletedChildSuccessor(ctx context.Context, pare
 	identities = append(identities, persistence.SwarmWriteIdentities(targetCtx)...)
 	guarded := persistence.WithSwarmWriteIdentities(targetCtx, identities)
 	if err := s.taskRepo.PrepareSwarmSuccessor(guarded, parent.ID, source.ID, target); err != nil {
+		if errors.Is(err, persistence.ErrSwarmNotReady) {
+			return nil
+		}
 		return err
 	}
 	target.Category = models.CategoryActive
@@ -859,8 +1038,8 @@ func (s *SwarmService) dispatchCompletedChildSuccessor(ctx context.Context, pare
 
 func hasActiveSwarmWorkBeforeIntegration(children []models.Task) bool {
 	for _, child := range children {
-		if isMergerRole(child.SwarmRole) {
-			continue
+		if isMergerRole(child.SwarmRole) && (child.SwarmInputPending || child.SwarmExecutionActive) {
+			return true
 		}
 		switch child.Status {
 		case models.StatusPending, models.StatusQueued, models.StatusRunning:
@@ -1204,6 +1383,7 @@ func (s *SwarmService) RerunRole(ctx context.Context, parentTaskID string, role 
 func (s *SwarmService) RecomputeParentStatus(ctx context.Context, parentTaskID string) error {
 	s.orchestration.Lock()
 	defer s.orchestration.Unlock()
+	defer s.signalProgressLocked()
 
 	children, err := s.taskRepo.ListSwarmChildren(ctx, parentTaskID)
 	if err != nil {
@@ -1246,16 +1426,37 @@ func (s *SwarmService) recomputeParentStatusLocked(ctx context.Context, parentTa
 	status := models.StatusBlocked
 	anyRunnable := false
 	anyFailed := false
+	anyCancelled := false
 	anyBlocked := false
 	for _, child := range children {
 		switch child.Status {
-		case models.StatusRunning, models.StatusPending, models.StatusQueued:
-			anyRunnable = true
+		case models.StatusCancelled:
+			anyCancelled = true
 		case models.StatusFailed:
 			anyFailed = true
 		case models.StatusBlocked:
 			anyBlocked = true
 		}
+	}
+	for _, child := range children {
+		if child.Status == models.StatusRunning {
+			anyRunnable = true
+			break
+		}
+		if !child.SwarmExecutionActive && !child.SwarmInputPending && child.Status != models.StatusPending && child.Status != models.StatusQueued {
+			continue
+		}
+		// Downstream queues cannot run past a failed or cancelled prerequisite.
+		// A repair queued on the prerequisite itself can still run.
+		if (anyFailed || anyCancelled) && (child.SwarmRole == models.SwarmRoleReviewer || isMergerRole(child.SwarmRole)) {
+			// Messages preserved by Stop wait for an explicit role rerun.
+			if child.Status == models.StatusCancelled || !persistence.SwarmWorkersReady(children, parentCfg.Generation) ||
+				(isMergerRole(child.SwarmRole) && !persistence.SwarmReviewReady(children, parentCfg)) {
+				continue
+			}
+		}
+		anyRunnable = true
+		break
 	}
 	switch {
 	case anyRunnable:
@@ -1265,6 +1466,9 @@ func (s *SwarmService) recomputeParentStatusLocked(ctx context.Context, parentTa
 	case anyBlocked:
 		status = models.StatusBlocked
 	case parentCfg.Generation > 0 && parentCfg.MergerEnabled && parentCfg.MergedGeneration >= parentCfg.Generation:
+		if parent.Status == models.StatusFailed && parent.GitAutoError != "" {
+			return nil
+		}
 		if merger := findMergerChild(children); merger != nil && merger.Status == models.StatusCompleted {
 			status = models.StatusCompleted
 		}
@@ -1294,18 +1498,10 @@ func (s *SwarmService) recomputeParentStatusLocked(ctx context.Context, parentTa
 }
 
 func swarmCompleteWithoutMerger(children []models.Task, parentCfg models.SwarmConfig) bool {
-	if parentCfg.Generation <= 0 || parentCfg.MergerEnabled || !allRequiredWorkersCompleted(children, parentCfg.Generation) {
+	if parentCfg.Generation <= 0 || parentCfg.MergerEnabled || !persistence.SwarmWorkersReady(children, parentCfg.Generation) {
 		return false
 	}
-	if !parentCfg.ReviewerEnabled {
-		return true
-	}
-	reviewer := findChild(children, models.SwarmRoleReviewer)
-	if reviewer == nil || reviewer.Status != models.StatusCompleted {
-		return false
-	}
-	reviewerCfg, _ := models.ParseSwarmConfig(reviewer.SwarmConfig)
-	return reviewerCfg.ReviewedGeneration >= parentCfg.Generation
+	return persistence.SwarmReviewReady(children, parentCfg)
 }
 
 func (s *SwarmService) CancelSwarm(ctx context.Context, parentTaskID string) error {
@@ -1602,15 +1798,8 @@ func validatePlannerOutput(output PlannerOutput, parentCfg models.SwarmConfig) e
 		if strings.TrimSpace(w.Title) == "" || strings.TrimSpace(w.Prompt) == "" || strings.TrimSpace(w.WorkerKind) == "" || len(w.Ownership) == 0 {
 			return fmt.Errorf("worker %d must include title, prompt, worker_kind, and ownership", i+1)
 		}
-		iso := workerIsolation(w, parentCfg)
-		if iso != "read_only" && iso != "worktree" && iso != "shared" {
-			return fmt.Errorf("worker %q has invalid isolation %q", w.Title, iso)
-		}
-		if iso == "shared" && parentCfg.DefaultWorkerIsolation != "shared" {
-			return fmt.Errorf("worker %q requested shared isolation but parent does not allow it", w.Title)
-		}
-		if iso != "read_only" && iso != "worktree" {
-			return fmt.Errorf("code-changing worker %q must use worktree isolation", w.Title)
+		if err := models.ValidateWorkerIsolation(workerIsolation(w, parentCfg)); err != nil {
+			return fmt.Errorf("worker %q: %w", w.Title, err)
 		}
 	}
 	return nil
@@ -1782,21 +1971,6 @@ func workerIsolation(w PlannerWorker, parentCfg models.SwarmConfig) string {
 		return parentCfg.DefaultWorkerIsolation
 	}
 	return "worktree"
-}
-
-func allRequiredWorkersCompleted(children []models.Task, generation int) bool {
-	workers := 0
-	for _, child := range children {
-		if child.SwarmRole != models.SwarmRoleWorker {
-			continue
-		}
-		workers++
-		cfg, _ := models.ParseSwarmConfig(child.SwarmConfig)
-		if cfg.Required && (child.Status != models.StatusCompleted || cfg.CompletedGeneration < generation) {
-			return false
-		}
-	}
-	return workers > 0
 }
 
 func findChild(children []models.Task, role models.SwarmRole) *models.Task {

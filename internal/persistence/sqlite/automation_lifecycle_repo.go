@@ -89,6 +89,20 @@ func (r *AutomationRepo) ResumeAutomation(ctx context.Context, projectID, automa
 		}
 	}
 
+	// Older pauses stranded pending trigger tasks in Backlog. Restore only tasks
+	// bound to the same node as their schedule, without starting them on resume.
+	if _, err := conn.ExecContext(ctx, `UPDATE tasks SET category = 'scheduled', updated_at = CURRENT_TIMESTAMP
+		WHERE project_id = ? AND category = 'backlog' AND status = 'pending' AND id IN (
+			SELECT s.task_id FROM automation_trigger_owners o
+			JOIN schedules s ON s.id = o.schedule_id
+			JOIN automation_definition_resources r ON r.project_id = o.project_id
+				AND r.automation_id = o.automation_id AND r.version_id = o.version_id AND r.node_id = o.node_id
+				AND r.resource_type = 'task' AND r.resource_id = s.task_id AND r.relation = 'owned'
+			WHERE o.project_id = ? AND o.automation_id = ? AND o.version_id = ?
+		)`, projectID, projectID, automationID, versionID.String); err != nil {
+		return nil, err
+	}
+
 	admittedTaskIDs := []string{}
 	admittedTaskSet := map[string]bool{}
 	nodesByKey := make(map[string]models.AutomationDraftNode, len(candidate.Nodes))
@@ -348,7 +362,7 @@ func (r *AutomationRepo) SetAutomationLifecycle(ctx context.Context, projectID, 
 		return err
 	}
 	if _, err := conn.ExecContext(ctx, `UPDATE tasks SET category = 'backlog', updated_at = CURRENT_TIMESTAMP
-		WHERE project_id = ? AND category IN ('active', 'scheduled') AND status = 'pending'
+		WHERE project_id = ? AND status = 'pending' AND (category = 'active' OR (? AND category = 'scheduled'))
 		  AND (id IN (SELECT resource_id FROM automation_definition_resources
 			WHERE project_id = ? AND automation_id = ? AND version_id = ? AND resource_type = 'task')
 		  OR id IN (SELECT resource.resource_id FROM automation_activity_resources resource
@@ -356,7 +370,7 @@ func (r *AutomationRepo) SetAutomationLifecycle(ctx context.Context, projectID, 
 			WHERE resource.resource_type = 'task' AND resource.relation = 'child'
 				AND activity.project_id = ? AND activity.automation_id = ? AND activity.version_id = ?
 				AND activity.activity_type = 'create_task'))`,
-		projectID, projectID, automationID, published.String, projectID, automationID, published.String); err != nil {
+		projectID, state == models.AutomationArchived, projectID, automationID, published.String, projectID, automationID, published.String); err != nil {
 		return err
 	}
 	if state == models.AutomationArchived {
@@ -411,6 +425,13 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 	if len(automationIDs) == 0 {
 		return nil, nil, errors.New("at least one automation is required")
 	}
+	var previews deletedTaskPreviews
+	var committed bool
+	defer func() {
+		if committed {
+			r.afterCommit(previews)
+		}
+	}()
 	conn, finishImmediate, err := beginImmediateConn(ctx, r.db)
 	if err != nil {
 		return nil, nil, err
@@ -493,6 +514,9 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 		for _, id := range automationIDs {
 			deleteArgs = append(deleteArgs, id)
 		}
+		if err := previews.capture(ctx, conn, triggerTaskIDs); err != nil {
+			return nil, nil, err
+		}
 		deletedRows, err := conn.QueryContext(ctx, `DELETE FROM tasks AS task
 			WHERE `+analyticsProjectPredicate(ctx, "task.project_id", projectID)+` AND task.id IN (`+taskPlaceholders+`)
 			  AND NOT EXISTS (SELECT 1 FROM schedules schedule WHERE schedule.task_id = task.id)
@@ -512,8 +536,12 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 				return nil, nil, err
 			}
 			deletedTasks = append(deletedTasks, task)
+			previews.ids = append(previews.ids, task.id)
 		}
-		if err := deletedRows.Close(); err != nil {
+		if err := deletedRows.Err(); err != nil {
+			return nil, nil, err
+		}
+		if err := previews.keepUnreferenced(ctx, conn); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -524,6 +552,7 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return nil, nil, err
 	}
+	committed = true
 	if len(deletedTasks) > 0 {
 		requestDeletionCleanup(r.db)
 	}

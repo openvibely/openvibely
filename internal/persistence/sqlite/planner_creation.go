@@ -62,9 +62,9 @@ func (r *TaskRepo) publishFirstPlannerParent(ctx context.Context) {
 		return
 	}
 	if parent.Category != models.CategoryActive {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskCategoryChanged, TaskID: parent.ID, TaskName: parent.Title, ProjectID: parent.ProjectID, Category: string(models.CategoryActive), OldCategory: string(parent.Category)})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskCategoryChanged, TaskID: parent.ID, TaskName: parent.Title, ProjectID: parent.ProjectID, Category: string(models.CategoryActive), OldCategory: string(parent.Category)})
 	}
 	if parent.Status != models.StatusBlocked {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, TaskID: parent.ID, TaskName: parent.Title, ProjectID: parent.ProjectID, Category: string(models.CategoryActive), Status: string(models.StatusBlocked), OldStatus: string(parent.Status)})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskStatusChanged, TaskID: parent.ID, TaskName: parent.Title, ProjectID: parent.ProjectID, Category: string(models.CategoryActive), Status: string(models.StatusBlocked), OldStatus: string(parent.Status)})
 	}
 }

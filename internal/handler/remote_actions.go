@@ -11,7 +11,6 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
-	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
@@ -64,7 +63,7 @@ func defineAction[A, R any](name string, owner func(*Handler, context.Context, A
 		if _, _, err := owner(h, ctx, args); err != nil {
 			return out, actionHTTPError(err)
 		}
-		out, err = run(h, ctx, args)
+		out, err = run(h, models.WithUserAction(ctx), args)
 		return out, actionHTTPError(err)
 	}
 }
@@ -102,7 +101,7 @@ func (h *Handler) runRemoteAction(ctx context.Context, action remote.Action) rem
 	if err != nil {
 		return remote.EncodeResult(nil, err, nil)
 	}
-	res, err := a.run(h, ctx, args.Elem().Interface())
+	res, err := a.run(h, models.WithUserAction(ctx), args.Elem().Interface())
 	var httpErr *echo.HTTPError
 	if errors.As(err, &httpErr) {
 		err = &remote.StatusError{Status: httpErr.Code, Message: fmt.Sprint(httpErr.Message)}
@@ -181,8 +180,7 @@ type changesFileMeta struct {
 }
 
 type worktreeInfo struct {
-	Task      *models.Task
-	FileStats []service.WorktreeFileStat
+	Task *models.Task
 }
 
 func viewTask(h *Handler, ctx context.Context, taskID string) (string, authz.Permission, error) {
@@ -190,7 +188,15 @@ func viewTask(h *Handler, ctx context.Context, taskID string) (string, authz.Per
 }
 
 func editTask(h *Handler, ctx context.Context, taskID string) (string, authz.Permission, error) {
-	return h.taskActionOwner(ctx, taskID, authz.Edit)
+	project, permission, err := h.taskActionOwner(ctx, taskID, authz.Edit)
+	if err != nil {
+		return project, permission, err
+	}
+	move, err := h.taskRepo.GetTaskMove(ctx, taskID)
+	if err == nil && move != nil {
+		err = statusErr(http.StatusConflict, "This task is moving or has moved. Use the server switch to continue at its destination.")
+	}
+	return project, permission, err
 }
 
 // editProject authorizes an action on a project the caller named; the project
@@ -208,11 +214,16 @@ func editProject(h *Handler, ctx context.Context, projectID string) (string, aut
 
 func init() {
 	registerAction("changes.state", viewTask, func(h *Handler, ctx context.Context, taskID string) (taskChangesWorktreeState, error) {
+		revision := nextMergeRevision()
 		task, err := h.taskSvc.GetByID(ctx, taskID)
 		if err != nil || task == nil {
 			return taskChangesWorktreeState{}, err
 		}
-		return h.resolveTaskChangesWorktreeState(ctx, task), nil
+		state := h.taskChangesState(ctx, task, true)
+		state.MergeRevision = revision
+		state.MergeStatus, state.MergeTargetBranch = task.MergeStatus, task.MergeTargetBranch
+		state.WorktreeBranch, state.WorktreePath = task.WorktreeBranch, task.WorktreePath
+		return state, nil
 	})
 	registerAction("changes.file", func(h *Handler, ctx context.Context, a changesFileArgs) (string, authz.Permission, error) {
 		return viewTask(h, ctx, a.TaskID)
@@ -229,20 +240,8 @@ func init() {
 		if err != nil || task == nil {
 			return worktreeInfo{}, err
 		}
-		project, _ := h.projectRepo.GetByID(ctx, task.ProjectID)
-		h.recoverTaskWorktreeState(ctx, task, project)
-		info := worktreeInfo{Task: task}
-		if task.WorktreeBranch != "" {
-			h.reconcileAlreadyMergedBranch(ctx, task)
-			if project != nil && project.RepoPath != "" {
-				target := task.MergeTargetBranch
-				if target == "" {
-					target = service.GetDefaultBranch(project.RepoPath)
-				}
-				info.FileStats = service.GetWorktreeFileStats(project.RepoPath, task.WorktreeBranch, target)
-			}
-		}
-		return info, nil
+		h.prepareWorktreeInfo(ctx, task)
+		return worktreeInfo{Task: task}, nil
 	})
 	registerAction("changes.settings", viewTask, (*Handler).changesActionSettings)
 	registerAction("changes.branches", func(h *Handler, ctx context.Context, a changesBranchesArgs) (string, authz.Permission, error) {

@@ -14,9 +14,10 @@ import (
 
 // Executor answers reads from hub clients on the owning server.
 type Executor struct {
-	Stores     persistence.Stores
-	Projects   persistence.ProjectStore
-	Authorizer *authz.Authorizer
+	Stores             persistence.Stores
+	Projects           persistence.ProjectStore
+	Authorizer         *authz.Authorizer
+	RequireServerAdmin func(context.Context) error
 }
 
 // readableStores excludes credentials, identity and instance settings.
@@ -30,10 +31,18 @@ var readableStores = map[string]bool{
 }
 
 func (e *Executor) Run(ctx context.Context, read Read) Result {
+	return e.RunWithBoards(ctx, read, nil)
+}
+
+// RunWithBoards computes differences only after the normal access checks and scrubbing.
+func (e *Executor) RunWithBoards(ctx context.Context, read Read, boards *BoardSnapshots) Result {
 	values, err := e.run(ctx, read)
 	if err != nil {
 		code, msg := errorCode(err)
 		return Result{Code: code, Error: msg}
+	}
+	if boards != nil && read.BoardBase != nil && read.isBoard() {
+		return boards.reply(read, values[0].Interface().([]models.Task))
 	}
 	encoded, err := encodeValues(values)
 	if err != nil {
@@ -61,6 +70,11 @@ func (e *Executor) run(ctx context.Context, read Read) ([]reflect.Value, error) 
 	}
 	if _, known := paramNames[read.Store][read.Method]; !known {
 		return nil, ErrUnsupported
+	}
+	// Recheck on each read, since a socket can outlive the caller's grant.
+	capacity := read.Store == "Workers" || (read.Store == "LLMConfigs" && read.Method == "ListWorkerCapacities")
+	if capacity && (e.RequireServerAdmin == nil || e.RequireServerAdmin(ctx) != nil) {
+		return nil, authz.ErrDenied
 	}
 	store := reflect.ValueOf(e.Stores).FieldByName(read.Store)
 	if read.Store == "Projects" {
@@ -159,6 +173,37 @@ func (e *Executor) run(ctx context.Context, read Read) ([]reflect.Value, error) 
 		}
 		if err := e.authorize(ctx, row, decided); err != nil {
 			return nil, err
+		}
+	}
+	// Full model reads can also contain pool limits. Keep the models usable
+	// for selection and remove only the capacity field from the private copy.
+	if read.Store == "LLMConfigs" && !capacity {
+		checked, allowed := false, false
+		redact := func(cfg *models.LLMConfig) {
+			if cfg == nil || cfg.MaxWorkers == 0 {
+				return
+			}
+			if !checked {
+				allowed = e.RequireServerAdmin != nil && e.RequireServerAdmin(ctx) == nil
+				checked = true
+			}
+			if !allowed {
+				cfg.MaxWorkers = 0
+			}
+		}
+		for _, v := range out {
+			switch configs := v.Interface().(type) {
+			case *models.LLMConfig:
+				redact(configs)
+			case []models.LLMConfig:
+				for i := range configs {
+					redact(&configs[i])
+				}
+			case map[string]*models.LLMConfig:
+				for _, cfg := range configs {
+					redact(cfg)
+				}
+			}
 		}
 	}
 	managed := map[string]bool{}

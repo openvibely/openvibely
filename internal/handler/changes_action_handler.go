@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,19 +11,15 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
-// Preferences belong to the project, not the browser or an individual task.
-type changesActionPreferences struct {
-	Mode        string `json:"mode"`
-	Repository  string `json:"repository"`
-	Branch      string `json:"branch"`
-	LocalBranch string `json:"local_branch"`
-	Method      string `json:"method"`
-}
+// A task owns its choices. A manual save also seeds this user’s future tasks.
+type changesActionPreferences = events.GitPreferences
 type changesRepositoryChoice struct {
 	URL           string `json:"url"`
 	Name          string `json:"name"`
@@ -36,8 +33,6 @@ type changesActionOptions struct {
 	LocalBranches []string                  `json:"local_branches"`
 	GitHubError   string                    `json:"github_error,omitempty"`
 }
-
-func changesPreferenceKey(projectID string) string { return "project:" + projectID + ":changes_action" }
 
 func (h *Handler) changesActionContext(c echo.Context) (*models.Task, *models.Project, error) {
 	task, err := h.taskSvc.GetByID(c.Request().Context(), c.Param("taskId"))
@@ -78,7 +73,7 @@ func (h *Handler) changesTaskProject(ctx context.Context, taskID string) (*model
 	return task, project, err
 }
 func localChangesBranches(ctx context.Context, path string) ([]string, error) {
-	output, err := exec.CommandContext(ctx, "git", "-C", path, "for-each-ref", "--format=%(refname:short)", "refs/heads/").Output()
+	output, err := exec.CommandContext(ctx, "git", "-C", path, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/").Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing local branches: %w", err)
 	}
@@ -98,6 +93,7 @@ func (h *Handler) changesRepositories(ctx context.Context, project *models.Proje
 	if err != nil {
 		return nil, nil, err
 	}
+	repo.ProjectID = project.ID
 	if err = service.ConfigureGitHubRepoEndpoint(repo, h.githubSvc.GlobalAPIEndpoint(ctx)); err != nil {
 		return nil, nil, err
 	}
@@ -158,7 +154,7 @@ func (h *Handler) changesActionSettings(ctx context.Context, taskID string) (cha
 		prefs.Branch = choices[0].DefaultBranch
 	}
 	if h.settingsRepo != nil {
-		raw, err := h.settingsRepo.Get(ctx, changesPreferenceKey(project.ID))
+		raw, err := h.settingsRepo.Get(ctx, persistence.TaskGitActionKey(task.ID))
 		if err != nil {
 			return result, err
 		}
@@ -239,19 +235,23 @@ func (h *Handler) SaveChangesActionSettings(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	var prefs changesActionPreferences
-	if err = json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 8192)).Decode(&prefs); err != nil {
+	var input struct {
+		changesActionPreferences
+		PickerID string `json:"picker_id"`
+	}
+	if err = json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 8192)).Decode(&input); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid preferences")
 	}
-	if _, err := actChangesSettings(h, c.Request().Context(), changesSettingsArgs{TaskID: task.ID, Prefs: prefs}); err != nil {
+	if _, err := actChangesSettings(h, c.Request().Context(), changesSettingsArgs{TaskID: task.ID, Prefs: input.changesActionPreferences, PickerID: input.PickerID}); err != nil {
 		return err
 	}
 	return c.NoContent(http.StatusNoContent)
 }
 
 type changesSettingsArgs struct {
-	TaskID string
-	Prefs  changesActionPreferences
+	TaskID   string
+	Prefs    changesActionPreferences
+	PickerID string `remote:"raw"`
 }
 
 var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, ctx context.Context, a changesSettingsArgs) (string, authz.Permission, error) {
@@ -261,6 +261,12 @@ var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, 
 	if err != nil {
 		return struct{}{}, err
 	}
+	// Validate the opaque picker identifier. It is never stored with preferences.
+	if a.PickerID != "" {
+		if _, err := hex.DecodeString(a.PickerID); len(a.PickerID) != 32 || err != nil {
+			return struct{}{}, statusErr(http.StatusBadRequest, "Invalid Git picker ID")
+		}
+	}
 	if err := h.validateChangesPreferences(ctx, project, a.Prefs); err != nil {
 		return struct{}{}, statusErr(http.StatusBadRequest, err.Error())
 	}
@@ -268,7 +274,21 @@ var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, 
 		return struct{}{}, statusErr(http.StatusServiceUnavailable, "Preference storage unavailable")
 	}
 	data, _ := json.Marshal(a.Prefs)
-	return struct{}{}, h.settingsRepo.Set(ctx, changesPreferenceKey(project.ID), string(data))
+	err = h.settingsRepo.SetMany(ctx, map[string]string{
+		persistence.TaskGitActionKey(a.TaskID):              string(data),
+		persistence.RememberedGitActionKey(ctx, project.ID): string(data),
+	})
+	if err == nil && h.broadcaster != nil {
+		// Only the active destination was validated. Leave inactive selections private.
+		prefs := a.Prefs
+		if prefs.Mode == "local" {
+			prefs.Repository, prefs.Branch = "", ""
+		} else {
+			prefs.LocalBranch = ""
+		}
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.GitActionChanged, ProjectID: project.ID, TaskID: a.TaskID, GitPickerID: a.PickerID, GitPreferences: &prefs})
+	}
+	return struct{}{}, err
 })
 
 func (h *Handler) GetChangesActionBranches(c echo.Context) error {
@@ -348,7 +368,7 @@ func (h *Handler) selectChangesLocalTarget(ctx context.Context, task *models.Tas
 	if task.Status == models.StatusRunning || task.MergeStatus == models.MergeStatusConflict {
 		return fmt.Errorf("task cannot select a merge target while running or resolving conflicts")
 	}
-	if target == task.WorktreeBranch {
+	if models.IsSelfTarget(task.WorktreeBranch, target) {
 		return fmt.Errorf("target cannot be the task branch")
 	}
 	prefs := changesActionPreferences{Mode: "local", Method: "merge", LocalBranch: target}

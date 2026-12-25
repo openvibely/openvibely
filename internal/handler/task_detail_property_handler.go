@@ -2,12 +2,15 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
@@ -18,37 +21,76 @@ func (h *Handler) UpdateTaskDetailProperty(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "project context required")
 	}
 	field := c.FormValue("field")
-	task, err := actTaskProperty(h, c.Request().Context(), taskPropertyArgs{
+	args := taskPropertyArgs{
 		TaskRef: TaskRef{TaskID: c.Param("taskId"), ProjectID: projectID},
 		Field:   field, Value: strings.TrimSpace(c.FormValue("value")),
-	})
+	}
+	update := actTaskProperty
+	if field == "prompt" && c.Request().Form.Has("original_prompt") {
+		base := c.FormValue("original_prompt")
+		args.OriginalPrompt = &base
+		update = actTaskPropertyChecked
+	}
+	task, err := update(h, c.Request().Context(), args)
 	if err != nil {
 		return err
 	}
+	if c.Get("liveUI") == true {
+		return c.NoContent(http.StatusOK)
+	}
 	switch field {
-	case "auto_merge", "auto_merge_on_goal_achieved":
+	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 		return render(c, http.StatusOK, pages.TaskAutoMergePanel(task))
 	case "prompt":
 		return render(c, http.StatusOK, pages.TaskPromptPanel(task))
 	}
-	return h.GetTaskDetailStatus(c)
+	// The task feed updates inspector fields. A late HTML response could overwrite newer execution timing.
+	return c.NoContent(http.StatusOK)
 }
 
 type taskPropertyArgs struct {
 	TaskRef
-	Field string
-	Value string
+	Field          string
+	Value          string
+	OriginalPrompt *string `remote:"raw"`
 }
 
 func (a taskPropertyArgs) ref() TaskRef { return a.TaskRef }
 
-var actTaskProperty = defineAction("task.property", ownTaskRef[taskPropertyArgs], func(h *Handler, ctx context.Context, a taskPropertyArgs) (*models.Task, error) {
+var actTaskProperty = defineAction("task.property", taskPropertyOwner, updateTaskProperty)
+var actTaskPropertyChecked = defineAction("task.property.checked", taskPropertyOwner, updateTaskProperty)
+
+func taskPropertyOwner(h *Handler, ctx context.Context, a taskPropertyArgs) (string, authz.Permission, error) {
+	id, permission, err := a.TaskRef.owner(h, ctx)
+	switch a.Field {
+	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
+		permission = authz.Manage
+	}
+	return id, permission, err
+}
+
+func updateTaskProperty(h *Handler, ctx context.Context, a taskPropertyArgs) (*models.Task, error) {
 	task, err := h.loadTask(ctx, a.TaskID)
 	if err != nil {
 		return nil, err
 	}
 	value := a.Value
 	switch a.Field {
+	case "git_auto_action", "git_auto_trigger", "merge_target_branch":
+		switch a.Field {
+		case "git_auto_action":
+			task.GitAutoAction = value
+		case "git_auto_trigger":
+			task.GitAutoTrigger = value
+		default:
+			task.MergeTargetBranch = value
+		}
+		if value == "" && a.Field != "merge_target_branch" {
+			return nil, statusErr(http.StatusBadRequest, "Missing Git setting")
+		}
+		if err := task.NormalizeGitSettings(); err != nil {
+			return nil, statusErr(http.StatusBadRequest, err.Error())
+		}
 	case "agent_id":
 		if value == "default" {
 			model, err := h.selectTaskAgent(ctx, task.ProjectID, "default", "", false)
@@ -77,6 +119,9 @@ var actTaskProperty = defineAction("task.property", ownTaskRef[taskPropertyArgs]
 			return nil, err
 		}
 	case "auto_merge", "auto_merge_on_goal_achieved":
+		if value == "true" && task.SwarmWithoutMerger() {
+			return nil, statusErr(http.StatusBadRequest, models.ErrGitRequiresMerger.Error())
+		}
 		if value != "true" && value != "false" {
 			return nil, statusErr(http.StatusBadRequest, "invalid auto-merge setting")
 		}
@@ -94,6 +139,10 @@ var actTaskProperty = defineAction("task.property", ownTaskRef[taskPropertyArgs]
 	case "prompt":
 		if value == "" {
 			return nil, statusErr(http.StatusBadRequest, "Prompt is required")
+		}
+		value, err = h.canonicalTaskMentions(ctx, task.ProjectID, value)
+		if err != nil {
+			return nil, err
 		}
 	case "category":
 		valid := false
@@ -126,16 +175,53 @@ var actTaskProperty = defineAction("task.property", ownTaskRef[taskPropertyArgs]
 	default:
 		return nil, statusErr(http.StatusBadRequest, "unsupported task property")
 	}
+	if a.Field == "prompt" && a.OriginalPrompt != nil {
+		ctx = persistence.WithTaskEditBase(ctx, task.ID, *a.OriginalPrompt)
+	}
 	if err := h.taskRepo.UpdateDetailProperty(ctx, task.ID, a.Field, value); err != nil {
+		if errors.Is(err, persistence.ErrTaskEditConflict) {
+			return nil, statusErr(http.StatusConflict, err.Error())
+		}
 		return nil, err
 	}
 	switch a.Field {
-	case "auto_merge":
-		task.AutoMerge = value == "true"
-	case "auto_merge_on_goal_achieved":
-		task.AutoMergeOnGoalAchieved = value == "true"
+	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
+		return h.loadTask(ctx, task.ID)
 	case "prompt":
 		task.Prompt = value
 	}
 	return task, nil
+}
+
+var actGitBranches = defineAction("task.git-branches", func(h *Handler, ctx context.Context, id string) (string, authz.Permission, error) {
+	return id, authz.View, nil
+}, func(h *Handler, ctx context.Context, id string) ([]string, error) {
+	p, err := h.projectRepo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil || p.RepoPath == "" {
+		return []string{}, nil
+	}
+	return localChangesBranches(ctx, p.RepoPath)
 })
+
+// GetGitBranches lists local targets for task Git automation.
+// @Summary List local task target branches
+// @Tags tasks
+// @Produce json
+// @Param project_id query string true "Project ID"
+// @Success 200 {array} string "Local branches"
+// @Router /api/tasks/git-branches [get]
+func (h *Handler) GetGitBranches(c echo.Context) error {
+	id, err := h.getCurrentProjectID(c)
+	if err != nil {
+		return err
+	}
+	branches, err := actGitBranches(h, c.Request().Context(), id)
+	if err != nil {
+		return err
+	}
+	c.Response().Header().Set("Cache-Control", "no-store")
+	return c.JSON(http.StatusOK, branches)
+}

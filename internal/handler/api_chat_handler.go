@@ -2,7 +2,7 @@ package handler
 
 import (
 	"context"
-	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -308,7 +308,7 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 		return ChatMessageAcceptedResponse{}, statusErr(http.StatusInternalServerError, "failed to check chat queue")
 	}
 
-	if activeChatExec != nil {
+	queue := func(activeID string) (ChatMessageAcceptedResponse, error) {
 		if h.threadInputRepo == nil {
 			return ChatMessageAcceptedResponse{}, statusErr(http.StatusInternalServerError, "chat input queue is unavailable")
 		}
@@ -322,9 +322,10 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 			}
 		}
 		queued := &models.ThreadInput{
+			BindActiveTurn:      true,
 			Scope:               models.ThreadInputScopeChat,
 			ProjectID:           projectID,
-			RunExecutionID:      activeChatExec.ID,
+			RunExecutionID:      activeID,
 			AgentConfigID:       selectedModel.ID,
 			InputMode:           models.ThreadInputModeQueued,
 			InputStatus:         models.ThreadInputPending,
@@ -341,6 +342,7 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 		}
 		if h.chatBroadcaster != nil {
 			h.publishChatEvent(events.ChatEvent{
+				ActorUserID:    models.ActorUserID(ctx),
 				Type:           events.ChatNewMessage,
 				ProjectID:      projectID,
 				ExecID:         queued.ID,
@@ -351,12 +353,16 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 				HasAttachments: queued.AttachmentSessionID != "",
 			})
 		}
+		h.promoteChatIfIdleAfterInsert(ctx, queued)
 		return ChatMessageAcceptedResponse{
 			MessageID: queued.ID,
 			Status:    "queued",
 			StatusURL: fmt.Sprintf("/api/chat/message/%s", queued.ID),
 			Queued:    true,
 		}, nil
+	}
+	if activeChatExec != nil {
+		return queue(activeChatExec.ID)
 	}
 
 	agent, err := h.llmConfigRepo.GetByID(ctx, selectedModel.ID)
@@ -389,11 +395,15 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 		Status:        execStatus,
 		PromptSent:    message,
 	}
-	if err := h.execRepo.Create(ctx, exec); err != nil {
-		applog.Infof("[handler] APIChatMessage error creating execution: %v", err)
-		if delErr := h.taskRepo.Delete(ctx, task.ID); delErr != nil {
+	if err := h.execRepo.Create(persistence.WithChatAdmission(ctx, projectID), exec); err != nil {
+		if delErr := h.taskRepo.Delete(context.WithoutCancel(ctx), task.ID); delErr != nil {
 			applog.Infof("[handler] APIChatMessage error cleaning up chat task=%s after execution create failure: %v", task.ID, delErr)
 		}
+		var busy *persistence.ChatBusyError
+		if errors.As(err, &busy) {
+			return queue(busy.ActiveID)
+		}
+		applog.Infof("[handler] APIChatMessage error creating execution: %v", err)
 		return ChatMessageAcceptedResponse{}, statusErr(http.StatusInternalServerError, "failed to create execution")
 	}
 
@@ -401,13 +411,15 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 	// Broadcast new message event
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
-			Type:      events.ChatNewMessage,
-			ProjectID: projectID,
-			ExecID:    exec.ID,
-			TaskID:    task.ID,
-			Message:   message,
-			Source:    "api",
-			AgentName: agent.Name,
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.ChatNewMessage,
+			AuthorName:  exec.AuthorName,
+			ProjectID:   projectID,
+			ExecID:      exec.ID,
+			TaskID:      task.ID,
+			Message:     message,
+			Source:      "api",
+			AgentName:   agent.Name,
 		})
 	}
 
@@ -418,54 +430,42 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 
 	if len(savedFiles) > 0 {
 		execDir := filepath.Join(uploadsDir, "chat", exec.ID)
-		if err := os.MkdirAll(execDir, 0755); err != nil {
-			applog.Infof("[handler] APIChatMessage error creating exec dir: %v", err)
-			if cleanupErr := os.RemoveAll(execDir); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
-				applog.Infof("[handler] APIChatMessage error removing failed exec dir %s: %v", execDir, cleanupErr)
+		var published []attachmentPublication
+		failAttachments := func(errorMessage string, cause error) (ChatMessageAcceptedResponse, error) {
+			cleanupCtx := context.WithoutCancel(ctx)
+			for _, cleanupErr := range rollbackAttachmentPublications(cleanupCtx, published, h.chatAttachmentRepo.Delete) {
+				applog.Infof("[handler] APIChatMessage attachment rollback: %v", cleanupErr)
 			}
-			h.completeWithFailure(ctx, exec.ID, task.ID, fmt.Sprintf("failed to create upload directory: %v", err), 0)
+			// Remove only an empty directory: rollback retains files whose metadata
+			// could not be deleted. Unpublished and partial files are tracked too.
+			if cleanupErr := os.Remove(execDir); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
+				applog.Infof("[handler] APIChatMessage removing failed upload directory: %v", cleanupErr)
+			}
+			h.completeWithFailure(cleanupCtx, exec.ID, task.ID, fmt.Sprintf("%s: %v", errorMessage, cause), 0)
 			h.finalizeStreamingTurn(streamingResponseParams{
-				ExecID:         exec.ID,
-				TaskID:         task.ID,
-				ProjectID:      projectID,
-				Surface:        chatcontrol.SurfaceAPI,
-				ChatMode:       models.ChatModeOrchestrate,
-				Message:        message,
-				IsTaskFollowup: false,
+				ExecID: exec.ID, TaskID: task.ID, ProjectID: projectID,
+				Surface: chatcontrol.SurfaceAPI, ChatMode: models.ChatModeOrchestrate, Message: message,
 			}, "")
-			return ChatMessageAcceptedResponse{}, statusErr(http.StatusInternalServerError, "failed to create upload directory")
+			return ChatMessageAcceptedResponse{}, statusErr(http.StatusInternalServerError, errorMessage)
+		}
+		if err := os.MkdirAll(execDir, 0755); err != nil {
+			return failAttachments("failed to create upload directory", err)
 		}
 
 		var contextFiles []chatAttachmentModelContextFile
 		for _, sf := range savedFiles {
 			filename := filepath.Base(sf.name())
 			// Generate unique filename to avoid collisions
-			uniqueName := fmt.Sprintf("%s_%s", generateShortID(), filename)
+			uniqueName := apiChatStorageName(filename)
 			destPath := filepath.Join(execDir, uniqueName)
 
-			// Open uploaded file
-			src, err := sf.open()
+			created, err := saveAPIChatFile(sf, destPath)
+			if created {
+				published = append(published, attachmentPublication{path: destPath})
+			}
 			if err != nil {
-				applog.Infof("[handler] APIChatMessage error opening file %s: %v", filename, err)
-				continue
+				return failAttachments("failed to save attachments", err)
 			}
-
-			// Save to disk
-			dst, err := os.Create(destPath)
-			if err != nil {
-				src.Close()
-				applog.Infof("[handler] APIChatMessage error creating file %s: %v", filename, err)
-				continue
-			}
-			if _, err := io.Copy(dst, src); err != nil {
-				dst.Close()
-				src.Close()
-				os.Remove(destPath)
-				applog.Infof("[handler] APIChatMessage error saving file %s: %v", filename, err)
-				continue
-			}
-			dst.Close()
-			src.Close()
 
 			// Determine media type from extension
 			mediaType := mediaTypeFromExtension(filename)
@@ -479,13 +479,9 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 				FileSize:    sf.size(),
 			}
 			if err := h.chatAttachmentRepo.Create(ctx, chatAtt); err != nil {
-				applog.Infof("[handler] APIChatMessage error creating attachment record: %v", err)
-				if cleanupErr := os.Remove(destPath); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
-					applog.Infof("[handler] APIChatMessage error removing unpublished attachment %s: %v", destPath, cleanupErr)
-				}
-				_ = os.Remove(execDir) // Remove only when no published attachment still owns the directory.
-				continue
+				return failAttachments("failed to save attachment metadata", err)
 			}
+			published[len(published)-1].id = chatAtt.ID
 
 			attachmentURLs = append(attachmentURLs, components.ChatAttachmentDownloadURL(chatAtt.ID, projectID))
 
@@ -500,9 +496,9 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 		}
 
 		var contextErr error
-		attachmentContext, imageAttachments, contextErr = buildChatAttachmentModelContext(contextFiles, chatAttachmentModelContextOptions{IgnoreReadErrors: true})
+		attachmentContext, imageAttachments, contextErr = buildChatAttachmentModelContext(contextFiles, chatAttachmentModelContextOptions{})
 		if contextErr != nil {
-			applog.Infof("[handler] APIChatMessage error building attachment context: %v", contextErr)
+			return failAttachments("failed to read attachments", contextErr)
 		}
 	}
 
@@ -708,42 +704,72 @@ func saveAPIChatFilesToPendingSession(savedFiles []apiSavedFile) (string, error)
 			_ = os.RemoveAll(sessionDir)
 		}
 	}()
+	names := make(map[string]string, len(savedFiles))
 	for _, sf := range savedFiles {
 		filename := filepath.Base(sf.name())
-		uniqueName := fmt.Sprintf("%s_%s", generateShortID(), filename)
-		destPath := filepath.Join(sessionDir, uniqueName)
-		src, err := sf.open()
-		if err != nil {
-			return "", fmt.Errorf("opening %s: %w", filename, err)
+		storageName := apiChatStorageName(filename)
+		if _, err := saveAPIChatFile(sf, filepath.Join(sessionDir, storageName)); err != nil {
+			return "", err
 		}
-		dst, err := os.Create(destPath)
-		if err != nil {
-			src.Close()
-			return "", fmt.Errorf("creating %s: %w", filename, err)
-		}
-		if _, err := io.Copy(dst, src); err != nil {
-			dst.Close()
-			src.Close()
-			_ = os.Remove(destPath)
-			return "", fmt.Errorf("saving %s: %w", filename, err)
-		}
-		if err := dst.Close(); err != nil {
-			src.Close()
-			return "", fmt.Errorf("closing %s: %w", filename, err)
-		}
-		if err := src.Close(); err != nil {
-			return "", fmt.Errorf("closing upload %s: %w", filename, err)
-		}
+		names[storageName] = filename
 	}
+	metadataDir := filepath.Join(sessionDir, uploadReceiptDir)
+	if err := os.MkdirAll(metadataDir, 0700); err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(names)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(metadataDir, "api-names.json"), data, 0600); err != nil {
+		return "", err
+	}
+
 	cleanup = false
 	return sessionID, nil
 }
 
-// generateShortID creates a short random hex string for unique filenames
-func generateShortID() string {
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
-		return "0000"
+// API storage names are independent of user filename length. Display names live
+// in attachment records, or in session metadata until queued promotion.
+func apiChatStorageName(filename string) string {
+	return persistence.NewID() + filepath.Ext(filename)
+}
+
+// saveAPIChatFile reports whether this call created the destination, including
+// when copying or closing fails, so callers can roll back only files they own.
+func saveAPIChatFile(sf apiSavedFile, destPath string) (created bool, err error) {
+	src, err := sf.open()
+	if err != nil {
+		return false, err
 	}
-	return fmt.Sprintf("%x", b)
+	defer src.Close()
+	dst, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return false, err
+	}
+	_, copyErr := io.Copy(dst, src)
+	closeErr := dst.Close()
+	return true, errors.Join(copyErr, closeErr)
+}
+
+func apiChatPendingNames(sessionDir string) (map[string]string, error) {
+	data, err := os.ReadFile(filepath.Join(sessionDir, uploadReceiptDir, "api-names.json"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names map[string]string
+	if err := json.Unmarshal(data, &names); err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
+func pendingAttachmentDisplayName(names map[string]string, storageName string) string {
+	if name := names[storageName]; name != "" {
+		return name
+	}
+	return storageName
 }

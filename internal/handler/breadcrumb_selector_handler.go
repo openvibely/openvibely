@@ -9,6 +9,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
@@ -40,7 +41,24 @@ func (h *Handler) GetBreadcrumbSelectorResults(c echo.Context) error {
 		if h.taskSvc == nil {
 			return echo.NewHTTPError(http.StatusServiceUnavailable, "selector unavailable")
 		}
-		items, err = h.taskSvc.ListBreadcrumbSelector(c.Request().Context(), projectID, search, currentID, scheduleOnly, breadcrumbSelectorLimit+1)
+		ctx := c.Request().Context()
+		if origin := c.QueryParam("mention_project"); origin != "" && models.IsSharedProjectID(projectID) {
+			shared := h.sharedProject(ctx, projectID)
+			if shared == nil || !sharedHasMember(shared, origin) {
+				return echo.NewHTTPError(http.StatusNotFound, "selector unavailable")
+			}
+			// Keep the exact active checkout and one transfer destination per other machine.
+			ids := shared.MachineProjectIDs()
+			owner, _ := remoteid.ServerOf(origin)
+			for i, id := range ids {
+				if server, _ := remoteid.ServerOf(id); server == owner {
+					ids[i] = origin
+					break
+				}
+			}
+			ctx = models.WithScopeProjects(ctx, ids)
+		}
+		items, err = h.taskSvc.ListBreadcrumbSelector(ctx, projectID, search, currentID, scheduleOnly, breadcrumbSelectorLimit+1)
 	case "custom-pages":
 		kind = "Custom page"
 		instances, listErr := h.pluginNavigation(c.Request().Context(), projectID)
@@ -78,6 +96,24 @@ func (h *Handler) GetBreadcrumbSelectorResults(c echo.Context) error {
 	items, hasMore := trimBreadcrumbSelectorItems(items, breadcrumbSelectorLimit, currentID)
 	for i := range items {
 		items[i].URL = breadcrumbSelectorItemURL(c.Param("resource"), items[i].ID, projectID, c.QueryParam("tab"), c.QueryParam("view"), c.QueryParam("from"), c.QueryParam("automation_id"), c.QueryParam("automation_name"))
+	}
+	if kind == "Task" && c.QueryParam("people") == "1" && h.alertSvc != nil {
+		// Task links can span shared checkouts. Usernames belong to the sending project only.
+		origin := c.QueryParam("mention_project")
+		if origin == "" || (origin != projectID && !models.IsSharedProjectID(projectID)) || models.IsAggregateProject(origin) {
+			return echo.NewHTTPError(http.StatusNotFound, "selector unavailable")
+		}
+		people, lookupErr := h.alertSvc.ListMentionPeople(c.Request().Context(), origin, search)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		return render(c, http.StatusOK, components.MentionResults(people, items, hasMore, projectID))
+	}
+	if kind == "Task" && currentID != "" && h.alertSvc != nil {
+		subscribed, subErr := h.alertSvc.TaskSubscribed(c.Request().Context(), currentID)
+		if subErr == nil {
+			return render(c, http.StatusOK, components.SubscribedTaskBreadcrumb(currentID, subscribed, items, hasMore, search != "", projectID))
+		}
 	}
 	return render(c, http.StatusOK, components.BreadcrumbSelectorResults(kind, currentID, items, hasMore, search != "", projectID))
 }

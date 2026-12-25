@@ -16,7 +16,7 @@ func (h *Handler) authorizeTaskResource(c echo.Context) error {
 	path := c.Path()
 	taskID := ""
 	permission := authz.Edit
-	if c.Request().Method == http.MethodGet || c.Request().Method == http.MethodHead || path == "/tasks/:taskId/changes/live" || path == "/attachments/:id/download" {
+	if c.Request().Method == http.MethodGet || c.Request().Method == http.MethodHead || path == "/tasks/:taskId/changes/live" || path == "/attachments/:id/download" || path == "/tasks/:taskId/subscription" {
 		permission = authz.View
 	}
 	switch {
@@ -117,7 +117,7 @@ func (h *Handler) authorizeTaskResource(c echo.Context) error {
 		if err := h.projectAccessSvc.Require(ctx, projectID, permission); err != nil {
 			return err
 		}
-		if path == "/tasks" && c.Request().Method == http.MethodPost && (formBoolEnabled(c, "auto_merge", false) || formBoolEnabled(c, "auto_merge_on_goal_achieved", false)) {
+		if path == "/tasks" && c.Request().Method == http.MethodPost && ((c.FormValue("git_auto_action") != "" && c.FormValue("git_auto_action") != "off") || c.FormValue("merge_target_branch") != "" || formBoolEnabled(c, "auto_merge", false) || formBoolEnabled(c, "auto_merge_on_goal_achieved", false)) {
 			return h.projectAccessSvc.Require(ctx, projectID, authz.Manage)
 		}
 		return nil
@@ -148,7 +148,7 @@ func (h *Handler) authorizeTaskResource(c echo.Context) error {
 		permission = authz.Manage
 	case path == "/tasks/:taskId/details/property":
 		switch c.FormValue("field") {
-		case "auto_merge", "auto_merge_on_goal_achieved":
+		case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 			permission = authz.Manage
 		}
 	case path == "/tasks/:taskId" && c.Request().Method == http.MethodPut:
@@ -161,7 +161,7 @@ func (h *Handler) authorizeTaskResource(c echo.Context) error {
 		if full == nil {
 			return authz.ErrDenied
 		}
-		if (c.FormValue("auto_merge_present") != "" && formBoolEnabled(c, "auto_merge", false) != full.AutoMerge) ||
+		if (c.FormValue("git_auto_action") != "" && c.FormValue("git_auto_action") != full.GitAutoAction) || (c.FormValue("git_auto_trigger") != "" && c.FormValue("git_auto_trigger") != full.GitAutoTrigger) || (c.FormValue("auto_merge_present") != "" && formBoolEnabled(c, "auto_merge", false) != full.AutoMerge) ||
 			(c.FormValue("auto_merge_on_goal_achieved_present") != "" && formBoolEnabled(c, "auto_merge_on_goal_achieved", false) != full.AutoMergeOnGoalAchieved) ||
 			(c.FormValue("merge_target_branch") != "" && c.FormValue("merge_target_branch") != full.MergeTargetBranch) {
 			permission = authz.Manage

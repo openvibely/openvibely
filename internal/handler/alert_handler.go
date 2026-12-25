@@ -163,18 +163,22 @@ func (h *Handler) GetAlertDetail(c echo.Context) error {
 	if alert == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "notification not found")
 	}
-	return render(c, http.StatusOK, pages.AlertDetail(*alert))
+	options := h.alertSvc.PublicationReviewOptions(ctx, alert)
+	state := alertCardListState(currentProjectID, alertListFilter(c, h.parseCardPageRequest(c)))
+	return render(c, http.StatusOK, pages.AlertDetailWithState(*alert, state, options))
 }
 
 // alertSummaryFromAlert projects a full alert onto the bounded summary shape the
 // list renders. Body and metadata are intentionally dropped.
 func alertSummaryFromAlert(a *models.Alert) models.AlertSummary {
 	return models.AlertSummary{
+		PageInstanceID:       a.PageInstanceID,
 		ID:                   a.ID,
 		ProjectID:            a.ProjectID,
 		Scope:                a.Scope,
 		TaskID:               a.TaskID,
 		ExecutionID:          a.ExecutionID,
+		IsPublication:        a.Publication != nil,
 		SourceTaskID:         a.SourceTaskID,
 		Type:                 a.Type,
 		Severity:             a.Severity,
@@ -219,17 +223,36 @@ func (h *Handler) renderAlertListRefresh(c echo.Context, projectID string, alert
 	} else {
 		unreadCount, _ = h.alertSvc.CountUnread(ctx, projectID)
 	}
-	// The response already contains the authoritative Alerts list. Refresh only
-	// the navigation badge; broadcasting alertUpdate here would make the newly
-	// swapped list immediately request and swap itself a second time.
-	c.Response().Header().Set("HX-Trigger", "alertBadgeUpdate")
 	return render(c, http.StatusOK, pages.AlertsContentPageWithState(alerts, projectID, unreadCount, hasMore, filter.DecisionState, filter.ProcessingState, alertCardListState(projectID, filter)))
 }
 
 func (h *Handler) setAlertDecision(c echo.Context, state models.AlertDecisionState) error {
 	ctx := c.Request().Context()
 	projectID, _ := h.getCurrentProjectID(c)
-	if err := h.mutateAlert(ctx, alertMutationArgs{ProjectID: projectID, AlertID: c.Param("id"), Operation: "decision", State: state}); err != nil {
+	args := alertMutationArgs{ProjectID: projectID, AlertID: c.Param("id"), Operation: "decision", State: state}
+	if key := c.FormValue("followup_revision"); key != "" && state == models.AlertDecisionApproved {
+		args.Operation = "follow_up"
+		args.Revision = key
+	} else if revision := c.FormValue("publication_revision"); revision != "" {
+		args.Operation = "publication"
+		args.Revision = revision
+		args.PublicationAction = c.FormValue("publication_action")
+		args.Body = c.FormValue("body")
+		args.Subject = c.FormValue("subject")
+		if state != models.AlertDecisionApproved || args.PublicationAction == "" {
+			return echo.NewHTTPError(http.StatusBadRequest, "invalid review")
+		}
+	}
+	if err := h.mutateAlert(ctx, args); err != nil {
+		if args.Operation == "follow_up" {
+			return echo.NewHTTPError(http.StatusConflict, "Follow-up unavailable. Refresh Alerts and check whether the source task is still available and unmerged.")
+		}
+		if args.Operation == "publication" {
+			if args.PublicationAction == "regenerate" {
+				return echo.NewHTTPError(http.StatusConflict, "Could not queue regeneration. Any existing approval may still lead to delivery. Refresh Alerts to check the draft and retry.")
+			}
+			return echo.NewHTTPError(http.StatusConflict, "Publication unavailable or changed. Refresh Alerts and review the current version.")
+		}
 		applog.Infof("[handler] setAlertDecision project=%s alert=%s state=%s error=%v", projectID, c.Param("id"), state, err)
 		return echo.NewHTTPError(http.StatusNotFound, "notification not found or no longer pending")
 	}
@@ -334,20 +357,6 @@ func (h *Handler) GetPendingAlertCount(c echo.Context) error {
 		return err
 	}
 	return c.JSON(http.StatusOK, map[string]int{"count": count})
-}
-
-func (h *Handler) GetUnreadAlertCount(c echo.Context) error {
-	ctx := c.Request().Context()
-
-	projectID, _ := h.getCurrentProjectID(c)
-
-	count, err := h.alertSvc.CountUnread(ctx, projectID)
-	if err != nil {
-		applog.Infof("[handler] GetUnreadAlertCount error: %v", err)
-		return err
-	}
-
-	return render(c, http.StatusOK, pages.AlertBadge(count))
 }
 
 func (h *Handler) DeleteAlertsBulk(c echo.Context) error {

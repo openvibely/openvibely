@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
+	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -32,7 +34,8 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				initial = 1
 			}
 			group := layout.SharedProject{ID: "__repo_1234567890abcdef", Name: "Foo", Members: []layout.SharedMember{{ID: projects[0].ID, Name: "Foo", Machine: "Local"}, {ID: projects[1].ID, Name: "Foo", Machine: "Remote"}}}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var regrouped atomic.Bool
+			page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -47,6 +50,10 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				}
 				ctx := layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{"local-one"}})
 				if r.URL.Path == "/ui/project-catalog" {
+					if !regrouped.Load() {
+						_ = layout.ProjectCatalog(projects, projects[initial].ID).Render(ctx, w)
+						return
+					}
 					_ = layout.ProjectCatalog(projects, "local-one").Render(layout.WithSharedProjects(ctx, []layout.SharedProject{group}), w)
 					return
 				}
@@ -54,7 +61,13 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					w.WriteHeader(204)
 					return
 				}
-				if r.URL.Query().Get("model_options") != "" || r.URL.Query().Get("agent_options") != "" {
+				if r.URL.Query().Get("model_options") != "" {
+					if err := components.ComposerModelOptions(nil, "").Render(ctx, w); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				if r.URL.Query().Get("agent_options") != "" {
 					w.WriteHeader(204)
 					return
 				}
@@ -84,7 +97,13 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				} else {
 					_ = NewTask(projects, &projects[initial], nil, []persistence.AgentTaskUIOption{{ID: "chosen-agent", Name: "Chosen Agent", Enabled: true, SelectableAsPrimary: true}}).Render(ctx, w)
 				}
-			}))
+			})
+			var server *httptest.Server
+			if chat {
+				server = httptest.NewServer(page)
+			} else {
+				server = taskCatalogServer(t, page).Server
+			}
 			defer server.Close()
 			path := "/tasks/new"
 			if chat {
@@ -110,11 +129,11 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					b.waitFor("Agent selected", `document.querySelector('[data-draft-property="agent_definition_id"]').value`, "chosen-agent")
 				}
 				if scenario.dirty {
-					b.evaluate(`document.querySelector('textarea[name="message"]').value='keep this draft';'typed'`)
+					b.evaluate(`document.querySelector('[name="message"]').value='keep this draft';'typed'`)
 				}
 				if scenario.pasted {
-					b.evaluate(`var dt=new DataTransfer();dt.setData('text/plain','keep this pasted draft '.repeat(300));document.querySelector('textarea[name="message"]').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));'pasted'`)
-					b.waitFor("pasted card created with empty message", `String(document.querySelector('[data-pasted-text-cards]').children.length === 1 && document.querySelector('textarea[name="message"]').value === '')`, "true")
+					b.evaluate(`var dt=new DataTransfer();dt.setData('text/plain','keep this pasted draft '.repeat(300));document.querySelector('[name="message"]').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));'pasted'`)
+					b.waitFor("pasted card created with empty message", `String(document.querySelector('[data-pasted-text-cards]').children.length === 1 && document.querySelector('[name="message"]').value === '')`, "true")
 				}
 				attachmentCase := chat && !scenario.remote && scenario.dirty
 				if attachmentCase {
@@ -126,6 +145,7 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				if scenario.pending {
 					b.waitFor("upload pending before regrouping", `String(document.getElementById('shared-chat-form').dataset.destinationAttachmentsPending === 'true' && document.querySelector('#shared-chat-form [name="attachment_session_id"]').value === '')`, "true")
 				}
+				regrouped.Store(true)
 				b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));'sent'`)
 				b.waitFor("picker updated", `String(document.querySelector('[data-project-input]').dataset.destinationScope==='__repo_1234567890abcdef' && !document.querySelector('[data-project-input]').parentElement.hidden)`, "true")
 				b.waitFor("shared picker visible", `String(document.querySelector('[data-project-input]').getClientRects().length > 0)`, "true")
@@ -141,12 +161,12 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				}
 				b.waitFor("destination preserved or defaulted", fmt.Sprintf(`String(document.getElementById(document.querySelector('[data-project-input]').dataset.projectInput).value===%q)`, expected), "true")
 				if scenario.dirty {
-					b.waitFor("text preserved", `document.querySelector('textarea[name="message"]').value`, "keep this draft")
+					b.waitFor("text preserved", `document.querySelector('[name="message"]').value`, "keep this draft")
 				}
 				if scenario.pasted {
 					b.waitFor("pasted card preserved", `String(document.querySelector('[data-pasted-text-cards]').children.length === 1)`, "true")
 					b.evaluate(`document.querySelector('[data-pasted-text-cards] .ov-paste-show').click();'expanded'`)
-					b.waitFor("pasted content preserved", `String(document.querySelector('textarea[name="message"]').value === 'keep this pasted draft '.repeat(300))`, "true")
+					b.waitFor("pasted content preserved", `String(document.querySelector('[name="message"]').value === 'keep this pasted draft '.repeat(300))`, "true")
 				}
 				if scenario.agent {
 					b.waitFor("Agent preserved", `document.querySelector('[data-draft-property="agent_definition_id"]').value`, "chosen-agent")
@@ -157,10 +177,10 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					if chat {
 						b.waitFor("offline destination blocks sending", `String(document.querySelector('form[data-destination-offline="true"]')?.querySelector('[id$="-primary-action"] button[type="submit"]').disabled)`, "true")
 						b.waitFor("offline label", `String(document.querySelector('[data-project-input] .chat-custom-select-label').textContent.includes('Offline'))`, "true")
-						b.waitFor("offline draft preserved", `document.querySelector('textarea[name="message"]').value`, "keep this draft")
+						b.waitFor("offline draft preserved", `document.querySelector('[name="message"]').value`, "keep this draft")
 					} else {
 						b.waitFor("fallback to Local", `document.getElementById("new-task-project").value`, projects[0].ID)
-						b.waitFor("draft preserved", `document.querySelector('textarea[name="message"]').value`, "keep this draft")
+						b.waitFor("draft preserved", `document.querySelector('[name="message"]').value`, "keep this draft")
 					}
 
 					b.evaluate(`window.fetch=window.originalCatalogFetch;window.openVibelySharedProjects.__repo_1234567890abcdef=['local-one','r-1234567890abcdef-remote-one'];window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'reconnected'`)
@@ -177,7 +197,7 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					b.waitFor("attachment restored after reopening", `String(!!document.querySelector('#shared-chat-form[data-attachment-state-key="openvibely-page-attachments-shared-chat-__repo_1234567890abcdef"] [data-pending-attachment-filename="screenshot.png"]'))`, "true")
 				}
 				if !chat {
-					b.waitFor("details updated", `String(!document.querySelector('[data-detail-property="destination_project"]').hidden && document.querySelector('[data-detail-property="destination_project"] span').textContent==='Server:')`, "true")
+					b.waitFor("details updated", `String(!document.querySelector('[data-detail-property="destination_project"]').hidden && document.querySelector('[data-detail-property="destination_project"] span').textContent==='Server')`, "true")
 				}
 			})
 		})

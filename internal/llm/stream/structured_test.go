@@ -37,6 +37,36 @@ func structuredTestWriter(t *testing.T) (*Writer, *teststores.Env, *models.Execu
 	return w, env, exec
 }
 
+func TestStructuredWriterSealsClippedShellPreview(t *testing.T) {
+	w, _, _ := structuredTestWriter(t)
+	// The 320-byte preview ends two bytes into a three-byte bullet.
+	prefix := strings.Repeat("x", 318)
+	preview := TruncateToolSecondary(prefix+"• side port", 320)
+	WriteEvent(w, Event{Type: EventToolUse, ToolName: "shell", Secondary: "$ " + preview}, false)
+	w.flushPeriodicOnce()
+	WriteEvent(w, Event{Type: EventTextDelta, Text: "done"}, false)
+	got, err := w.Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\n[Using tool: shell | $ " + prefix + "…]\ndone"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestStructuredWriterNormalizesInvalidToolMarkers(t *testing.T) {
+	w, _, _ := structuredTestWriter(t)
+	WriteEvent(w, Event{Type: EventToolUse, ToolName: "tool\xff\xfe", Secondary: "arg\xe2\x80"}, false)
+	WriteEvent(w, Event{Type: EventToolResult, ToolName: "tool\xff\xfe", Output: "ok"}, false)
+	got, err := w.Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\n[Using tool: tool\uFFFD | arg\uFFFD]\n[Tool tool\uFFFD done]\nok\n[/Tool]\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestStructuredWriterDurablePartialAndCompletion(t *testing.T) {
 	w, env, exec := structuredTestWriter(t)
 	old := &Writer{}

@@ -2628,9 +2628,53 @@ func (f fakeProjectCloneProvider) CloneProjectRepo(ctx context.Context, projectI
 	return "/tmp/openvibely-test/" + projectID, "https://github.com/acme/widgets", nil
 }
 
+func projectWorkerAdmin(t *testing.T, store persistence.OrganizationStore) context.Context {
+	t.Helper()
+	require.NoError(t, store.InitializeServerAdmin(t.Context(), true))
+	return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
+}
+
+func projectRuntimeWorkers(store persistence.OrganizationStore, limit int) *WorkerService {
+	workers := NewWorkerService(nil, limit, nil)
+	workers.SetRunAuthorization(nil, store, nil, false)
+	return workers
+}
+
+func TestCreateProjectWorkerLimitRequiresServerAdmin(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	// The organization owner has no stored server grant, despite the stale flag.
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner", IsServerAdmin: true})
+	clones := 0
+	opts := CreateGitHubProjectRuntimeOptions{WorkerSvc: projectRuntimeWorkers(env.Organizations, 1), ProjectSvc: NewProjectService(env.Projects), GitHubSvc: fakeProjectCloneProvider{cloneFn: func(ctx context.Context, id, url string) (string, string, error) {
+		clones++
+		return "/repos/" + id, url, nil
+	}}}
+	before, err := env.Projects.List(ctx)
+	require.NoError(t, err)
+	for _, caller := range []context.Context{ctx, owner} {
+		out, err := ExecuteCreateGitHubProjectRuntime(caller, json.RawMessage(`{"name":"Limited","repo_url":"https://github.com/acme/widgets","max_workers":2}`), opts)
+		require.NoError(t, err)
+		var resp createGitHubProjectRuntimeResponse
+		require.NoError(t, json.Unmarshal([]byte(out), &resp))
+		require.False(t, resp.OK)
+		require.Contains(t, resp.Error, "Server admin")
+	}
+	after, err := env.Projects.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, after, len(before))
+	require.Zero(t, clones)
+	out, err := ExecuteCreateGitHubProjectRuntime(owner, json.RawMessage(`{"name":"Ordinary","repo_url":"https://github.com/acme/widgets"}`), opts)
+	require.NoError(t, err)
+	var resp createGitHubProjectRuntimeResponse
+	require.NoError(t, json.Unmarshal([]byte(out), &resp))
+	require.True(t, resp.OK, resp.Error)
+	require.Equal(t, 1, clones)
+}
+
 func TestExecuteCreateGitHubProjectRuntimeCreatesGitHubBackedProject(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	modelRepo := env.LLMConfigs
@@ -2639,6 +2683,7 @@ func TestExecuteCreateGitHubProjectRuntimeCreatesGitHubBackedProject(t *testing.
 
 	var cloneProjectID, cloneRepoURL string
 	out, err := ExecuteCreateGitHubProjectRuntime(ctx, json.RawMessage(fmt.Sprintf(`{"name":" Runtime GitHub Project ","description":"from chat","repo_url":"https://github.com/acme/widgets","default_agent_config_id":%q,"max_workers":3}`, model.ID)), CreateGitHubProjectRuntimeOptions{
+		WorkerSvc:  projectRuntimeWorkers(env.Organizations, 0),
 		ProjectSvc: projectSvc,
 		GitHubSvc: fakeProjectCloneProvider{cloneFn: func(ctx context.Context, projectID, repoURL string) (string, string, error) {
 			cloneProjectID = projectID
@@ -2674,11 +2719,12 @@ func TestExecuteCreateGitHubProjectRuntimeCreatesGitHubBackedProject(t *testing.
 
 func TestExecuteCreateGitHubProjectRuntimeRejectsUnsupportedWorkerLimitsBeforeSideEffects(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	cloneCalls := 0
 	opts := CreateGitHubProjectRuntimeOptions{
+		WorkerSvc:  projectRuntimeWorkers(env.Organizations, 0),
 		ProjectSvc: projectSvc,
 		GitHubSvc: fakeProjectCloneProvider{cloneFn: func(ctx context.Context, projectID, repoURL string) (string, string, error) {
 			cloneCalls++
@@ -2716,12 +2762,13 @@ func TestExecuteCreateGitHubProjectRuntimeRejectsUnsupportedWorkerLimitsBeforeSi
 
 func TestExecuteCreateGitHubProjectRuntimeAllowsWorkerLimitAboveTen(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	cloneCalls := 0
 
 	out, err := ExecuteCreateGitHubProjectRuntime(ctx, json.RawMessage(`{"name":"High Limit Project","repo_url":"https://github.com/acme/high-limit","max_workers":100}`), CreateGitHubProjectRuntimeOptions{
+		WorkerSvc:  projectRuntimeWorkers(env.Organizations, 0),
 		ProjectSvc: projectSvc,
 		GitHubSvc: fakeProjectCloneProvider{cloneFn: func(ctx context.Context, projectID, repoURL string) (string, string, error) {
 			cloneCalls++
@@ -2743,10 +2790,10 @@ func TestExecuteCreateGitHubProjectRuntimeAllowsWorkerLimitAboveTen(t *testing.T
 
 func TestExecuteCreateGitHubProjectRuntimeHonorsFiniteGlobalWorkerLimit(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
-	workerSvc := NewWorkerService(nil, 25, projectRepo)
+	workerSvc := projectRuntimeWorkers(env.Organizations, 25)
 	cloneCalls := 0
 	opts := CreateGitHubProjectRuntimeOptions{
 		ProjectSvc: projectSvc,
@@ -2933,7 +2980,7 @@ func TestSlackTelegramDiscordRuntimesCreateGitHubProject(t *testing.T) {
 
 func TestExecuteUpdateProjectSettingsRuntimeUpdatesAndClearsDefaults(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	llmConfigRepo := env.LLMConfigs
@@ -2948,6 +2995,7 @@ func TestExecuteUpdateProjectSettingsRuntimeUpdatesAndClearsDefaults(t *testing.
 
 	dispatchCalls := 0
 	out, err := ExecuteUpdateProjectSettingsRuntime(ctx, UpdateProjectSettingsRuntimeOptions{
+		WorkerSvc:          projectRuntimeWorkers(env.Organizations, 0),
 		ProjectID:          project.ID,
 		Input:              json.RawMessage(`{"project_id":"` + project.ID + `","project_name":"Runtime Settings Project","new_name":"Renamed Runtime Project","description":"updated","default_model":"runtime model b","max_workers":2}`),
 		ProjectSvc:         projectSvc,
@@ -2977,6 +3025,7 @@ func TestExecuteUpdateProjectSettingsRuntimeUpdatesAndClearsDefaults(t *testing.
 	require.Equal(t, "updated", updated.Description)
 
 	out, err = ExecuteUpdateProjectSettingsRuntime(ctx, UpdateProjectSettingsRuntimeOptions{
+		WorkerSvc:          projectRuntimeWorkers(env.Organizations, 0),
 		ProjectID:          project.ID,
 		Input:              json.RawMessage(`{"clear_default_model":true,"max_workers":0}`),
 		ProjectSvc:         projectSvc,
@@ -3057,7 +3106,7 @@ func TestApplyProjectWorkerLimitUpdateClassifiesDispatchFromEffectiveLimits(t *t
 
 func TestExecuteUpdateProjectSettingsRuntimeRejectsInvalidInputsWithoutPartialUpdate(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	llmConfigRepo := env.LLMConfigs
@@ -3072,6 +3121,7 @@ func TestExecuteUpdateProjectSettingsRuntimeRejectsInvalidInputsWithoutPartialUp
 
 	run := func(input string) updateProjectSettingsRuntimeResponse {
 		out, err := ExecuteUpdateProjectSettingsRuntime(ctx, UpdateProjectSettingsRuntimeOptions{
+			WorkerSvc:     projectRuntimeWorkers(env.Organizations, 0),
 			ProjectID:     project.ID,
 			Input:         json.RawMessage(input),
 			ProjectSvc:    projectSvc,
@@ -3105,12 +3155,38 @@ func TestExecuteUpdateProjectSettingsRuntimeRejectsInvalidInputsWithoutPartialUp
 	}
 }
 
+func TestChannelProjectWorkerLimitDeniedBeforeValidation(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
+	project := &models.Project{Name: "Original"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	update := buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{
+		ProjectID: project.ID, ProjectRepo: env.Projects, ProjectSvc: NewProjectService(env.Projects), WorkerSvc: projectRuntimeWorkers(env.Organizations, 5),
+	})["update_project_settings"]
+	for _, input := range []string{`{"max_workers":100,"new_name":"Rejected"}`, `{"max_workers":2}`, `{"max_workers":0}`, `{"clear_max_workers":true}`} {
+		out, err := update(ctx, json.RawMessage(input))
+		require.NoError(t, err)
+		var resp updateProjectSettingsRuntimeResponse
+		require.NoError(t, json.Unmarshal([]byte(out), &resp))
+		require.False(t, resp.OK)
+		require.Equal(t, "Server admin access is required to set max_workers", resp.Error)
+	}
+	out, err := update(ctx, json.RawMessage(`{"description":"Allowed"}`))
+	require.NoError(t, err)
+	require.Contains(t, out, `"ok":true`)
+	saved, err := env.Projects.GetByID(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Original", saved.Name)
+	require.Equal(t, "Allowed", saved.Description)
+	require.Nil(t, saved.MaxWorkers)
+}
+
 func TestExecuteUpdateProjectSettingsRuntimeRejectsWorkerLimitAboveFiniteGlobal(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
-	workerSvc := NewWorkerService(nil, 10, projectRepo)
+	workerSvc := projectRuntimeWorkers(env.Organizations, 10)
 	currentLimit := 5
 	project := &models.Project{Name: "Finite Update Project", MaxWorkers: &currentLimit}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3170,7 +3246,7 @@ func TestExecuteUpdateProjectSettingsRuntimeRejectsAmbiguousModelName(t *testing
 
 func TestBuildChannelProjectActionHandlersUpdateProjectSettings(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	llmConfigRepo := env.LLMConfigs
@@ -3180,6 +3256,7 @@ func TestBuildChannelProjectActionHandlersUpdateProjectSettings(t *testing.T) {
 	require.NoError(t, llmConfigRepo.Create(ctx, model))
 
 	handlers := buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{
+		WorkerSvc: projectRuntimeWorkers(env.Organizations, 0),
 		ProjectID: project.ID, ProjectRepo: projectRepo, ProjectSvc: projectSvc, LLMConfigRepo: llmConfigRepo,
 	})
 	out, err := handlers["update_project_settings"](ctx, json.RawMessage(`{"default_model_id":"`+model.ID+`","max_workers":1}`))
@@ -3193,10 +3270,10 @@ func TestBuildChannelProjectActionHandlersUpdateProjectSettings(t *testing.T) {
 
 func TestBuildChannelProjectActionHandlersCreateProjectUsesOuterWorkerService(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
-	workerSvc := NewWorkerService(nil, 25, projectRepo)
+	workerSvc := projectRuntimeWorkers(env.Organizations, 25)
 
 	handlers := buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{
 		ProjectRepo: projectRepo,
@@ -3631,7 +3708,10 @@ func TestChannelUtilityCreateAgentRuntimeAndCompactListAgents(t *testing.T) {
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Channel Runtime Agent Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
-	handlers := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{ProjectID: project.ID, AgentRepo: agentRepo, LLMConfigRepo: llmConfigRepo, ProjectRepo: projectRepo})
+	var saved []string
+	tasks := &TaskService{}
+	tasks.SetAgentSavedHook(func(agent *models.Agent) { saved = append(saved, agent.ID) })
+	handlers := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{OnAgentSaved: tasks.notifyAgentSaved, ProjectID: project.ID, AgentRepo: agentRepo, LLMConfigRepo: llmConfigRepo, ProjectRepo: projectRepo})
 
 	createHandler := handlers["create_agent"]
 	require.NotNil(t, createHandler)
@@ -3642,6 +3722,7 @@ func TestChannelUtilityCreateAgentRuntimeAndCompactListAgents(t *testing.T) {
 	stored, err := agentRepo.GetUniqueSelectableByName(ctx, "Channel Reuser")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
+	require.Equal(t, []string{stored.ID}, saved)
 	require.Equal(t, project.ID, stored.ProjectID)
 	require.Equal(t, []string{"Read"}, stored.Tools)
 
@@ -3655,6 +3736,7 @@ func TestChannelUtilityCreateAgentRuntimeAndCompactListAgents(t *testing.T) {
 	require.Equal(t, "Updated from channel.", stored.Description)
 	require.Equal(t, []string{"Read", "Grep"}, stored.Tools)
 	require.False(t, stored.Enabled)
+	require.Equal(t, []string{stored.ID, stored.ID}, saved)
 
 	listOut, err := handlers["list_agents"](ctx, nil)
 	require.NoError(t, err)
@@ -3932,4 +4014,175 @@ func TestBackgroundGoalToolsResolveCallerTask(t *testing.T) {
 	raw, _ := json.Marshal(map[string]string{"task_id": foreign.ID})
 	_, _, bad, err := runtime.Executor(ctx, "get_task_goal", raw)
 	require.True(t, bad || err != nil)
+}
+
+func TestChannelQueuedTurnFinishesBeforeInsert(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	project := &models.Project{Name: "Channel queue"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	agent, err := env.LLMConfigs.GetDefault(ctx)
+	require.NoError(t, err)
+	for _, chat := range []bool{false, true} {
+		t.Run(fmt.Sprintf("chat=%t", chat), func(t *testing.T) {
+			task := &models.Task{ProjectID: project.ID, Title: t.Name(), Prompt: "first", Category: models.CategoryActive, Status: models.StatusRunning, AgentID: &agent.ID}
+			if chat {
+				task.Category = models.CategoryChat
+			}
+			require.NoError(t, env.Tasks.Create(ctx, task))
+			exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "first"}
+			require.NoError(t, env.Executions.Create(ctx, exec))
+			finish := func() *models.ThreadInput {
+				require.NoError(t, env.Executions.Complete(ctx, exec.ID, models.ExecCompleted, "done", "", 0, 0))
+				require.NoError(t, env.Tasks.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				return nil
+			}
+			promoted := make(chan string, 1)
+			promote := func(id string) { promoted <- id }
+			want := task.ID
+			if chat {
+				want = project.ID
+				require.True(t, runChannelChatIngress(ctx, channelChatIngressOptions{
+					ProjectID: project.ID, Message: "next", LLMConfigRepo: env.LLMConfigs, ThreadInputRepo: env.ThreadInputs,
+					FindActiveExecution: env.Executions.FindLatestActiveChatExecution, NewQueuedInput: finish, PromoteQueued: promote,
+				}))
+			} else {
+				result := runChannelTaskThreadSend(ctx, task, channelTaskThreadSendOptions{
+					ProjectID: project.ID, Message: "next", ExecRepo: env.Executions, ThreadInputRepo: env.ThreadInputs,
+					NewQueuedInput: func(*models.Task, string, string) *models.ThreadInput { return finish() }, QueuedTaskThreadPromoter: promote,
+				})
+				require.Contains(t, result, "Queued message")
+			}
+			select {
+			case got := <-promoted:
+				require.Equal(t, want, got)
+			case <-time.After(time.Second):
+				t.Fatal("queue was not checked after insertion")
+			}
+		})
+	}
+}
+
+func TestChannelQueuedTurnChangesBeforeInsert(t *testing.T) {
+	for _, kind := range []string{"task", "chat", "email"} {
+		t.Run(kind, func(t *testing.T) {
+			env := teststores.New(t)
+			ctx := t.Context()
+			project := &models.Project{Name: "Channel queue"}
+			require.NoError(t, env.Projects.Create(ctx, project))
+			agent, err := env.LLMConfigs.GetDefault(ctx)
+			require.NoError(t, err)
+			newTask := func(session string) *models.Task {
+				task := &models.Task{ProjectID: project.ID, Title: t.Name() + session, Prompt: "first", Category: models.CategoryChat, Status: models.StatusRunning, AgentID: &agent.ID}
+				if kind == "task" {
+					task.Category = models.CategoryActive
+				}
+				require.NoError(t, env.Tasks.Create(ctx, task))
+				if session != "" {
+					require.NoError(t, env.EmailTaskContexts.Upsert(ctx, &models.EmailTaskContext{TaskID: task.ID, EmailFrom: "alice@example.com", EmailSessionKey: session}))
+				}
+				return task
+			}
+			start := func(task *models.Task) string {
+				exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "turn"}
+				require.NoError(t, env.Executions.Create(ctx, exec))
+				return exec.ID
+			}
+			session := ""
+			if kind == "email" {
+				session = "email:alice@example.com:root"
+			}
+			task := newTask(session)
+			previous := start(task)
+			var current string
+			switchTurn := func() *models.ThreadInput {
+				require.NoError(t, env.Executions.Complete(ctx, previous, models.ExecCompleted, "done", "", 0, 0))
+				if kind == "email" {
+					task = newTask("email:alice@example.com:other")
+				}
+				current = start(task)
+				return &models.ThreadInput{EmailSessionKey: session}
+			}
+			var pending []models.ThreadInput
+			var notified []models.ThreadInput
+			if kind == "task" {
+				result := runChannelTaskThreadSend(ctx, task, channelTaskThreadSendOptions{
+					ProjectID: project.ID, Message: "next", ExecRepo: env.Executions, ThreadInputRepo: env.ThreadInputs,
+					NewQueuedInput:    func(*models.Task, string, string) *models.ThreadInput { return switchTurn() },
+					OnTaskInputQueued: func(input models.ThreadInput) { notified = append(notified, input) },
+				})
+				require.Contains(t, result, "Queued message")
+				pending, err = env.ThreadInputs.ListPendingForTask(ctx, task.ID)
+			} else {
+				require.True(t, runChannelChatQueuedInput(ctx, channelChatIngressQueueOptions{
+					ProjectID: project.ID, ActiveExecID: previous, AgentID: agent.ID, Message: "next",
+					ThreadInputRepo: env.ThreadInputs, NewThreadInput: switchTurn,
+				}))
+				pending, err = env.ThreadInputs.ListPendingForChat(ctx, project.ID)
+			}
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			require.Equal(t, current, pending[0].RunExecutionID)
+			if kind == "task" {
+				require.Len(t, notified, 1)
+				require.Equal(t, pending[0].ID, notified[0].ID)
+				require.Equal(t, current, notified[0].RunExecutionID)
+			}
+		})
+	}
+}
+
+func TestConcurrentProjectChatAdmission(t *testing.T) {
+	env := teststores.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	project := &models.Project{Name: "Simultaneous sends"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	ready := make(chan struct{}, 2)
+	start := make(chan struct{})
+	runs := make(chan ChannelChatRunRequest, 2)
+	done := make(chan bool, 2)
+	for _, source := range []string{models.TaskOriginEmail, models.TaskOriginTelegram} {
+		go func() {
+			done <- runChannelChatIngress(ctx, channelChatIngressOptions{
+				Source: source, ProjectID: project.ID, Message: source, LLMConfigRepo: env.LLMConfigs,
+				TaskRepo: env.Tasks, ExecRepo: env.Executions, ThreadInputRepo: env.ThreadInputs,
+				FindActiveExecution: env.Executions.FindLatestActiveChatExecution,
+				FirstTurn: channelChatIngressFirstTurnOptions{
+					Task: &models.Task{Title: source},
+					CreateExecution: func(ctx context.Context, e *models.Execution) (bool, error) {
+						ready <- struct{}{}
+						select {
+						case <-start:
+							return false, env.Executions.Create(ctx, e)
+						case <-ctx.Done():
+							return false, ctx.Err()
+						}
+					},
+					ChannelChatRunner: func(_ context.Context, req ChannelChatRunRequest) { runs <- req },
+				},
+			})
+		}()
+	}
+	for range 2 {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal("both senders must reach execution creation")
+		}
+	}
+	close(start)
+	for range 2 {
+		require.True(t, <-done)
+	}
+	require.Len(t, runs, 1)
+	winner := <-runs
+	pending, err := env.ThreadInputs.ListPendingForChat(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, winner.ExecID, pending[0].RunExecutionID)
+	require.NotEqual(t, winner.Message, pending[0].Content)
+	tasks, err := env.Tasks.ListByProject(ctx, project.ID, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
 }

@@ -504,6 +504,11 @@ func TestEditingOutboundTargetPreservesIDAndTestsEditedDraft(t *testing.T) {
 	editForm.Add("target_thread_id", "new-thread")
 	editForm.Add("target_is_home", "false")
 	editForm.Add("target_default_subject", " Updated subject ")
+	threadRec := tc.HTMX().Post("/channels/send-message-explicit-targets").WithForm(editForm).Execute()
+	if threadRec.Header().Get("HX-Trigger") != "outbound-targets-save-error" || !strings.Contains(threadRec.Body.String(), "do not support thread IDs") {
+		t.Fatalf("expected email thread to be rejected, got %s", threadRec.Body.String())
+	}
+	editForm.Set("target_thread_id", "")
 	editRec := tc.HTMX().Post("/channels/send-message-explicit-targets").WithForm(editForm).Execute()
 	if editRec.Code != http.StatusOK || editRec.Header().Get("HX-Trigger") != "outbound-targets-card-refresh" {
 		t.Fatalf("edit save status=%d trigger=%q body=%s", editRec.Code, editRec.Header().Get("HX-Trigger"), editRec.Body.String())
@@ -520,7 +525,7 @@ func TestEditingOutboundTargetPreservesIDAndTestsEditedDraft(t *testing.T) {
 	if edited.ID != target.ID || edited.ProjectID != project.ID {
 		t.Fatalf("editing must preserve the project-scoped target ID, original=%+v edited=%+v", target, edited)
 	}
-	if edited.Name != "renamed client" || edited.TargetID != "edited@example.com" || edited.ThreadID != "new-thread" || edited.DefaultSubject != "Updated subject" || edited.Home {
+	if edited.Name != "renamed client" || edited.TargetID != "edited@example.com" || edited.ThreadID != "" || edited.DefaultSubject != "Updated subject" || edited.Home {
 		t.Fatalf("edited target was not normalized and persisted, got %+v", edited)
 	}
 
@@ -1153,5 +1158,43 @@ func TestOutboundTargetMutationDoesNotAffectAuthorizedUsers(t *testing.T) {
 	remaining, err := targetRepo.ListByProject(context.Background(), project.ID)
 	if err != nil || len(remaining) != 0 {
 		t.Fatalf("expected 0 outbound targets after removal, got %d err=%v", len(remaining), err)
+	}
+}
+
+func TestEditingMigratedOutboundTargetChangesPlatform(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().WithName("Migrated target").Build()
+	target := models.ChannelTarget{ID: persistence.NewID(), ProjectID: project.ID, Platform: "slack", ConnectionID: "legacy:slack", TargetID: "COLD", Name: "alerts"}
+	if err := tc.stores.Fixtures.SeedChannelTarget(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+	repo := tc.stores.ChannelTargets
+	discord := &outboundTargetTestDiscord{}
+	router := service.NewChannelMessageRouter(repo, tc.settingsRepo)
+	router.ConfigureConnections(tc.stores.ChannelConnections, nil, nil)
+	router.SetDiscordService(discord)
+	tc.handler.SetChannelTargetRepo(repo)
+	tc.handler.SetChannelMessageRouter(router)
+	save := func(platform, destination, wantConnection string) {
+		t.Helper()
+		form := url.Values{
+			"project_id": {project.ID}, "target_row_id": {target.ID}, "target_platform": {platform},
+			"target_kind": {"channel"}, "target_name": {target.Name}, "target_target_id": {destination},
+			"target_thread_id": {""}, "target_is_home": {"true"}, "target_default_subject": {""},
+		}
+		rec := tc.HTMX().Post("/channels/send-message-explicit-targets").WithForm(form).Execute()
+		if rec.Header().Get("HX-Trigger") != "outbound-targets-card-refresh" {
+			t.Fatalf("save failed: %s", rec.Body.String())
+		}
+		got, err := repo.FindByName(t.Context(), project.ID, platform, target.Name)
+		if err != nil || got == nil || got.ID != target.ID || got.ConnectionID != wantConnection || !got.Home {
+			t.Fatalf("unexpected saved target: %+v, %v", got, err)
+		}
+	}
+	save("slack", "CNEW", "legacy:slack")
+	save("discord", "1518288288572641398", "")
+	result := router.Send(t.Context(), project.ID, service.SendMessageRequest{Target: "discord:#alerts", Message: "fixture"})
+	if !result.OK || discord.channelID != "1518288288572641398" {
+		t.Fatalf("edited alias failed to reach Discord: %+v", result)
 	}
 }

@@ -7,11 +7,13 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-//go:embed conversation_model_picker.js
-var conversationModelPickerJS string
-
 //go:embed conversation_model_picker.css
 var conversationModelPickerCSS string
+
+// ProviderIconKey identifies the shared brand mark for a provider connection.
+func ProviderIconKey(provider models.LLMProvider, preset string) string {
+	return pickerProvider(models.LLMConfig{Provider: provider, PresetSlug: preset})
+}
 
 func pickerProvider(c models.LLMConfig) string {
 	switch c.Provider {
@@ -79,6 +81,9 @@ func pickerEfforts(c models.LLMConfig) string {
 	return strings.Join(models.ConversationEfforts(c), ",")
 }
 func pickerDefaultEffort(c models.LLMConfig) string {
+	if c.DiscoveryMetadata() != nil {
+		return c.EffectiveEffort()
+	}
 	if models.ValidConversationEffort(c, c.ReasoningEffort) {
 		return c.ReasoningEffort
 	}
@@ -86,4 +91,14 @@ func pickerDefaultEffort(c models.LLMConfig) string {
 		return spec.DefaultReasoningEffort
 	}
 	return ""
+}
+
+func pickerModelName(c models.LLMConfig) string { return c.ModelDisplayName() }
+
+// pickerModelLabel is the model-only heading used inside the composer menu.
+func pickerModelLabel(c models.LLMConfig) string {
+	if label := c.ModelLabel(); label != "" {
+		return label
+	}
+	return c.Name
 }

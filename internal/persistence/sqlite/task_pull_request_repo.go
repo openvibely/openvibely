@@ -94,7 +94,7 @@ func (r *TaskPullRequestRepo) Upsert(ctx context.Context, pr *models.TaskPullReq
 		return err
 	}
 	if r.broadcaster != nil {
-		event := events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: pr.TaskID}
+		event := events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: pr.TaskID}
 		if err := r.db.QueryRowContext(ctx, `SELECT project_id, title, status, category FROM tasks WHERE id = ?`, pr.TaskID).Scan(&event.ProjectID, &event.TaskName, &event.Status, &event.Category); err == nil {
 			r.broadcaster.Publish(event)
 		}
@@ -117,4 +117,19 @@ func (r *TaskPullRequestRepo) SetNeedsRepublish(ctx context.Context, taskID stri
 		return fmt.Errorf("task pull request not found for task %s", taskID)
 	}
 	return nil
+}
+
+func (r *TaskPullRequestRepo) GetPendingHead(ctx context.Context, taskID, repoURL, branch string) (string, error) {
+	var sha string
+	err := r.db.QueryRowContext(ctx, `SELECT head_sha FROM pending_pr_heads WHERE task_id=? AND repo_url=? AND branch=?`, taskID, repoURL, branch).Scan(&sha)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return sha, err
+}
+
+func (r *TaskPullRequestRepo) SavePendingHead(ctx context.Context, taskID, repoURL, branch, sha string) error {
+	_, err := execBoundSQLite(ctx, r.db, `INSERT INTO pending_pr_heads(task_id,repo_url,branch,head_sha) VALUES (?,?,?,?)
+ ON CONFLICT(task_id,repo_url,branch) DO UPDATE SET head_sha=excluded.head_sha`, taskID, repoURL, branch, sha)
+	return err
 }

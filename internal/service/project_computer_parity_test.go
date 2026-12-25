@@ -262,7 +262,7 @@ func TestComputerHandoffKeepsFollowupsQueuedUntilResponse(t *testing.T) {
 	require.False(t, started)
 	require.NotEmpty(t, input.ID)
 	threads := db.ThreadInputs
-	require.Error(t, threads.ClaimQueuedForTaskExecutionWithModel(t.Context(), input.ID, execution, nil, config))
+	require.Error(t, threads.ClaimQueuedForTaskExecutionWithModel(t.Context(), input.ID, execution, task.AgentID, config))
 	pending, err := threads.FindOldestQueuedForTask(t.Context(), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, input.ID, pending.ID)
@@ -278,7 +278,7 @@ func TestComputerHandoffKeepsFollowupsQueuedUntilResponse(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, claimed)
 	require.NoError(t, s.repo.FinishHandoff(t.Context(), p.ID, false))
-	require.NoError(t, threads.ClaimQueuedForTaskExecutionWithModel(t.Context(), input.ID, execution, nil, config))
+	require.NoError(t, threads.ClaimQueuedForTaskExecutionWithModel(t.Context(), input.ID, execution, task.AgentID, config))
 }
 
 func TestComputerChatExportKeepsChatOwnership(t *testing.T) {

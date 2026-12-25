@@ -174,7 +174,7 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 			}
 		}
 		browser.evaluate(`window.openVibelyThemes.apply('vscode-kimbie-dark');'ok'`)
-		for _, id := range []string{"openvibely-dark", "openvibely-light", "vscode-dark-2026", "vscode-light-2026", "github-light", "catppuccin-mocha"} {
+		for _, id := range []string{"openvibely-dark", "openvibely-light", "openvibely-indigo", "vscode-dark-2026", "vscode-light-2026", "github-light", "catppuccin-mocha"} {
 			browser.evaluate(`window.selectOpenVibelyTheme('` + id + `');
                 var selected = document.querySelector('[data-theme-card][aria-pressed="true"]');
                 var other = document.querySelector('[data-theme-card][aria-pressed="false"]');
@@ -184,6 +184,17 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 			browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 430, "y": 180}, nil)
 			browser.waitFor(id+" unselected card is hovered", `String(document.querySelector('#theme-hover-probe').matches(':hover'))`, "true")
 			browser.waitFor(id+" selected picker border", `window.matches('[data-theme-card][aria-pressed="true"]', 'borderTopColor', 'var(--ov-link, var(--ov-link-color))')`, "ok")
+			browser.waitFor(id+" selected Chat and Layout cards match Themes", `(()=>{
+                const accent = getComputedStyle(selected).borderTopColor;
+                for (const section of ['chat', 'layout']) {
+                    const cards = document.querySelectorAll('[data-settings-section="'+section+'"] .card[aria-pressed="true"]');
+                    if (!cards.length) return 'no selection in '+section;
+                    for (const card of cards) {
+                        if (getComputedStyle(card).borderTopColor !== accent) return card.dataset.displayPref || 'board columns';
+                    }
+                }
+                return 'ok';
+            })()`, "ok")
 			browser.waitFor(id+" subdued hover border", `window.matches('#theme-hover-probe', 'borderTopColor', 'oklch(var(--p) / 0.4)')`, "ok")
 			browser.waitFor(id+" selection differs from hover", `String(window.computed('#theme-hover-probe', 'borderTopColor') !== window.computed('[data-theme-card][aria-pressed="true"]', 'borderTopColor'))`, "true")
 			browser.waitFor(id+" exactly one selected card", `String(document.querySelectorAll('[data-theme-card][aria-pressed="true"]').length)`, "1")
@@ -329,7 +340,8 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 			browser.waitFor(themeID+" inactive panel tab", `window.matches('#inspector-tab-schedules', 'color', 'var(--ov-text-muted)')`, "ok")
 		}
 
-		for _, themeID := range []string{"tokyo-night", "github-light", "vscode-kimbie-dark"} {
+		browser.evaluate(`var row=document.createElement('a');row.id='fixture-task-row';row.className='task-list-row';row.textContent='Task';row.style.cssText='position:fixed;left:300px;top:240px;width:120px;z-index:99999';document.body.append(row);'ok'`)
+		for _, themeID := range []string{"openvibely-indigo", "tokyo-night", "github-light", "vscode-kimbie-dark"} {
 			browser.evaluate(`window.openVibelyThemes.apply('` + themeID + `');'ok'`)
 			browser.evaluate(`document.querySelector('.chat-input-recommended-shortcut').style.cssText = 'position:fixed;left:500px;top:150px;z-index:99999';'ok'`)
 			browser.waitFor(themeID+" question text", `window.matches('[data-chat-input-option]', 'color', 'var(--ov-text)')`, "ok")
@@ -340,6 +352,15 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 				browser.waitFor(themeID+" recommended fill", `window.matches('.chat-input-recommended-shortcut', 'backgroundColor', 'var(--ov-button-bg)')`, "ok")
 				browser.waitFor(themeID+" recommended text", `window.matches('.chat-input-recommended-shortcut', 'color', 'var(--ov-button-fg)')`, "ok")
 			}
+			browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 350, "y": 255}, nil)
+			hoverFill := "oklch(var(--bc) / .06)"
+			if themeID == "openvibely-indigo" {
+				hoverFill = "oklch(var(--bc) / .12)"
+			}
+			browser.waitFor(themeID+" task row hover", `window.matches('#fixture-task-row', 'backgroundColor', '`+hoverFill+`')`, "ok")
+			browser.evaluate(`document.getElementById('fixture-task-row').setAttribute('aria-current','page');'ok'`)
+			browser.waitFor(themeID+" selected task retains selection while hovered", `window.matches('#fixture-task-row', 'backgroundColor', 'var(--shell-row-selected)')`, "ok")
+			browser.evaluate(`document.getElementById('fixture-task-row').removeAttribute('aria-current');'ok'`)
 			browser.waitFor(themeID+" detached tab has no connector", `getComputedStyle(document.querySelector('.desktop-project-tab [aria-selected="true"]'), '::before').display`, "none")
 			browser.waitFor(themeID+" titlebar has no baseline", `window.computed('#desktop-project-titlebar', 'boxShadow')`, "none")
 			for _, cardKind := range []string{"search", "task"} {
@@ -347,12 +368,19 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 				browser.evaluate(`var card = document.getElementById('fixture-hover-card'); card.classList.toggle('cursor-pointer', '` + cardKind + `' === 'search'); card.toggleAttribute('data-search-card', '` + cardKind + `' === 'search');'ok'`)
 				browser.waitFor(themeID+cardKind+" idle border", `window.matches('#fixture-hover-card', 'borderTopColor', 'var(--ov-subtle-border)')`, "ok")
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 350, "y": 175}, nil)
-				browser.waitFor(themeID+cardKind+" hover border", `window.matches('#fixture-hover-card', 'borderTopColor', 'var(--ov-link)')`, "ok")
+				hoverBorder := "var(--ov-link)"
+				if themeID == "openvibely-indigo" {
+					hoverBorder = "#7480FF"
+					browser.waitFor("Indigo primary button uses accent", `window.matches('.chat-input-recommended-shortcut', 'backgroundColor', '#7480FF')`, "ok")
+					browser.waitFor("Indigo focus uses accent", `window.matches('[data-chat-input-option]', 'borderTopColor', '#7480FF')`, "ok")
+				}
+				browser.waitFor(themeID+cardKind+" hover border", `window.matches('#fixture-hover-card', 'borderTopColor', '`+hoverBorder+`')`, "ok")
 				browser.waitFor(themeID+cardKind+" stable card fill", `window.matches('#fixture-hover-card', 'backgroundColor', 'var(--ov-surface)')`, "ok")
 			}
 		}
 		browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 290, "y": 140}, nil)
 		browser.evaluate(`window.openVibelyThemes.apply('openvibely-dark');'ok'`)
+		browser.evaluateAwait(`window.ensureFileHighlighting().then(()=>'ready')`)
 		browser.evaluate(`var sample=document.createElement('div'); sample.innerHTML='<pre><code class="hljs"><span id="native-keyword" class="hljs-keyword">const</span><span id="native-string" class="hljs-string">text</span></code></pre>'; document.body.appendChild(sample); 'ok'`)
 		for _, mode := range []string{"dark", "light"} {
 			browser.evaluate(`window.openVibelyThemes.apply('openvibely-` + mode + `'); 'ok'`)

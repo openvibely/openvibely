@@ -77,6 +77,18 @@ func (s *ProjectComputerService) publishStatus(id string, allTasks bool) {
 	// endpoint's editor authorization, unlike ordinary task notifications.
 	s.broadcaster.Publish(events.TaskEvent{Type: events.ComputerStatusChanged, ProjectID: id, TaskID: taskID})
 }
+
+func (s *ProjectComputerService) requestHandoff(ctx context.Context, projectID, kind, url, reason, expected string) error {
+	err := s.changeViewerPermission(projectID, false, func() error {
+		return s.repo.RequestHandoff(ctx, projectID, kind, url, reason, expected)
+	})
+	if err == nil && s.broadcaster != nil {
+		// The handoff transaction creates the alert directly. Keep private details off the feed.
+		s.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: projectID})
+	}
+	return err
+}
+
 func (s *ProjectComputerService) lock(id string) *sync.Mutex {
 	m, _ := s.locks.LoadOrStore(id+":"+s.taskID, &sync.Mutex{})
 	return m.(*sync.Mutex)
@@ -166,6 +178,10 @@ func (s *ProjectComputerService) Start(ctx context.Context, id string) error {
 	return s.start(ctx, id, false)
 }
 func (s *ProjectComputerService) EnsureStarted(ctx context.Context, id string) error {
+	return s.ensureStarted(ctx, id, false)
+}
+
+func (s *ProjectComputerService) ensureStarted(ctx context.Context, id string, fileRead bool) error {
 	if s.taskID != "" {
 		state, err := s.repo.Get(ctx, id)
 		if err != nil {
@@ -184,7 +200,18 @@ func (s *ProjectComputerService) EnsureStarted(ctx context.Context, id string) e
 		// must not wait for unrelated desktops to shut down.
 		return nil
 	}
-	return root.start(ctx, id, true)
+	if !fileRead {
+		return root.start(ctx, id, true)
+	}
+	// Cold reads also need exclusive access before startup. Only the wait for
+	// the locks is bounded here; startup keeps its own readiness deadline.
+	gate, lock := root.lifecycle(id), root.lock(id)
+	if err := lockComputerRead(ctx, gate.TryLock, gate.Unlock, lock); err != nil {
+		return err
+	}
+	defer gate.Unlock()
+	defer lock.Unlock()
+	return root.startUnderLifecycleLock(ctx, id, true, true)
 }
 func (s *ProjectComputerService) start(ctx context.Context, id string, automatic bool) error {
 	gate := s.lifecycle(id)
@@ -195,6 +222,10 @@ func (s *ProjectComputerService) start(ctx context.Context, id string, automatic
 
 // startLocked requires the project lifecycle write lock.
 func (s *ProjectComputerService) startLocked(ctx context.Context, id string, automatic bool) error {
+	return s.startUnderLifecycleLock(ctx, id, automatic, false)
+}
+
+func (s *ProjectComputerService) startUnderLifecycleLock(ctx context.Context, id string, automatic, desktopLocked bool) error {
 	if s.taskID != "" {
 		return errors.New("start the project computer")
 	}
@@ -216,9 +247,11 @@ func (s *ProjectComputerService) startLocked(ctx context.Context, id string, aut
 	} else if busy && !automatic {
 		return persistence.ErrComputerBusy
 	}
-	lock := s.lock(id)
-	lock.Lock()
-	defer lock.Unlock()
+	if !desktopLocked {
+		lock := s.lock(id)
+		lock.Lock()
+		defer lock.Unlock()
+	}
 	if project, err := s.projects.GetByID(ctx, id); err != nil || project == nil {
 		return errors.New("project not found")
 	}
@@ -413,6 +446,84 @@ func (s *ProjectComputerService) ReadyWithProgress(ctx context.Context, id strin
 	return err == nil && s.requireIsolation(data) == nil
 }
 
+const computerReadWait = 30 * time.Second
+
+func isComputerFileRead(name string, input json.RawMessage) bool {
+	if name != "computer_files" {
+		return false
+	}
+	var args struct {
+		Operation string `json:"operation"`
+	}
+	return json.Unmarshal(input, &args) == nil && args.Operation == "read_file"
+}
+
+// Try both locks together so a queued read never holds up lifecycle changes.
+// No background waiter can acquire a lock after the caller has left.
+func lockComputerRead(ctx context.Context, tryGate func() bool, releaseGate func(), desktop *sync.Mutex) error {
+	wait, cancel := context.WithTimeout(ctx, computerReadWait)
+	defer cancel()
+	var retry *time.Ticker
+	for {
+		if wait.Err() != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return fmt.Errorf("computer busy after %s: %w: %w", computerReadWait, persistence.ErrComputerBusy, wait.Err())
+		}
+		if tryGate() {
+			if desktop.TryLock() {
+				return nil
+			}
+			releaseGate()
+		}
+		if retry == nil {
+			retry = time.NewTicker(25 * time.Millisecond)
+			defer retry.Stop()
+		}
+		select {
+		case <-wait.Done():
+		case <-retry.C:
+		}
+	}
+}
+
+func (s *ProjectComputerService) agentConnection(ctx context.Context, projectID string) (ComputerConnection, error) {
+	current, err := s.repo.Get(ctx, projectID)
+	if err != nil {
+		return ComputerConnection{}, err
+	}
+	if current.Held {
+		return ComputerConnection{}, persistence.ErrComputerBusy
+	}
+	return s.Connection(ctx, projectID)
+}
+
+// Reservation and connection share a budget independent of startup and the read.
+func (s *ProjectComputerService) prepareComputerRead(ctx context.Context, projectID, owner string, reserved bool) (ComputerConnection, error) {
+	setup, cancel := context.WithTimeout(ctx, computerReadWait)
+	defer cancel()
+	var conn ComputerConnection
+	err := s.repo.Reserve(setup, projectID, owner)
+	acquired := err == nil && !reserved
+	if err == nil {
+		conn, err = s.agentConnection(setup, projectID)
+	}
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	} else if setup.Err() == context.DeadlineExceeded {
+		err = fmt.Errorf("project computer connection setup timed out after %s: %w", computerReadWait, context.DeadlineExceeded)
+	}
+	if err != nil && acquired {
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		if releaseErr := s.repo.Release(cleanup, projectID, owner); releaseErr != nil {
+			err = errors.Join(err, releaseErr)
+		}
+	}
+	return conn, err
+}
+
 func (s *ProjectComputerService) runtimeTools(ctx context.Context, projectID, owner string) *llmcontracts.RuntimeTools {
 	if s == nil || projectID == "" || owner == "" {
 		return nil
@@ -465,16 +576,23 @@ func (s *ProjectComputerService) runtimeTools(ctx context.Context, projectID, ow
 		if name != "computer" && name != "computer_shell" && name != "computer_files" && name != "release_computer" && name != "project_browser" && name != "request_browser_login" && name != "request_chrome_login" && name != "request_computer_help" && name != "computer_transfer" && name != "computer_chrome_grant" && name != "computer_attachment" {
 			return "", false, false, nil
 		}
+		fileRead := isComputerFileRead(name, input)
 		if name != "release_computer" {
-			if err := s.EnsureStarted(call, projectID); err != nil {
+			if err := s.ensureStarted(call, projectID, fileRead); err != nil {
 				return "", true, true, err
 			}
 		}
 		gate := s.lifecycle(projectID)
-		gate.RLock()
-		defer gate.RUnlock()
 		lock := s.lock(projectID)
-		lock.Lock()
+		if fileRead {
+			if err := lockComputerRead(call, gate.TryRLock, gate.RUnlock, lock); err != nil {
+				return "", true, true, err
+			}
+		} else {
+			gate.RLock()
+			lock.Lock()
+		}
+		defer gate.RUnlock()
 		defer lock.Unlock()
 		if name == "release_computer" {
 			err := s.repo.Release(call, projectID, owner)
@@ -484,8 +602,23 @@ func (s *ProjectComputerService) runtimeTools(ctx context.Context, projectID, ow
 			s.publishStatus(projectID, false)
 			return "Computer released", true, err != nil, err
 		}
-		if err := s.repo.Reserve(call, projectID, owner); err != nil {
-			return "", true, true, err
+		if !fileRead {
+			if err := s.repo.Reserve(call, projectID, owner); err != nil {
+				return "", true, true, err
+			}
+		}
+		operation, cancel := context.WithCancel(call)
+		defer cancel()
+		s.active.Store(projectID+":"+s.taskID, cancel)
+		defer s.active.Delete(projectID + ":" + s.taskID)
+		call = operation
+		var conn ComputerConnection
+		var err error
+		if fileRead {
+			conn, err = s.prepareComputerRead(call, projectID, owner, reserved)
+			if err != nil {
+				return "", true, true, err
+			}
 		}
 		if !reserved {
 			reserved = true
@@ -514,21 +647,11 @@ func (s *ProjectComputerService) runtimeTools(ctx context.Context, projectID, ow
 				}
 			}()
 		})
-		operation, cancel := context.WithCancel(call)
-		defer cancel()
-		s.active.Store(projectID+":"+s.taskID, cancel)
-		defer s.active.Delete(projectID + ":" + s.taskID)
-		current, err := s.repo.Get(operation, projectID)
-		if err != nil {
-			return "", true, true, err
-		}
-		if current.Held {
-			return "", true, true, persistence.ErrComputerBusy
-		}
-		call = operation
-		conn, err := s.Connection(call, projectID)
-		if err != nil {
-			return "", true, true, err
+		if !fileRead {
+			conn, err = s.agentConnection(call, projectID)
+			if err != nil {
+				return "", true, true, err
+			}
 		}
 		if name == "computer_shell" {
 			if err := ctx.Err(); err != nil {
@@ -625,7 +748,7 @@ func (s *ProjectComputerService) runtimeTools(ctx context.Context, projectID, ow
 				if strings.TrimSpace(args.Reason) == "" {
 					return "", true, true, errors.New("describe the help needed")
 				}
-				err := s.changeViewerPermission(projectID, false, func() error { return s.repo.RequestHandoff(call, projectID, name, "", args.Reason, "") })
+				err := s.requestHandoff(call, projectID, name, "", args.Reason, "")
 				return "Computer help requested in Inbox. End this turn; the task resumes after the user responds.", true, err != nil, err
 			}
 			parsed, err := url.Parse(args.URL)
@@ -645,9 +768,7 @@ func (s *ProjectComputerService) runtimeTools(ctx context.Context, projectID, ow
 			if _, err := s.request(call, conn, "POST", "/browser", body); err != nil {
 				return "", true, true, err
 			}
-			err = s.changeViewerPermission(projectID, false, func() error {
-				return s.repo.RequestHandoff(call, projectID, name, args.URL, args.Reason, args.Expected)
-			})
+			err = s.requestHandoff(call, projectID, name, args.URL, args.Reason, args.Expected)
 			return "Private login requested in Inbox. End this turn. Completing the handoff verifies access and resumes this task.", true, err != nil, err
 		}
 		if name == "project_browser" {
@@ -662,6 +783,13 @@ func (s *ProjectComputerService) runtimeTools(ctx context.Context, projectID, ow
 		}
 		if name == "computer_files" {
 			path = "/native-files"
+			if fileRead {
+				out, err := agenttools.RunFileRead(call, func(ctx context.Context) (string, error) {
+					data, err := s.request(ctx, conn, "POST", path, input)
+					return string(data), err
+				})
+				return out, true, err != nil, err
+			}
 		}
 		data, err := s.request(call, conn, "POST", path, input)
 		if err != nil {

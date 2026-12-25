@@ -387,5 +387,6 @@ func limitFileTypes(fts []models.FileTypeCount, max int) []models.FileTypeCount 
 }
 
 script openHistoryTaskDialog(taskID string) {
+	if (window.openVibelyTaskTabs?.openTaskLink?.('/tasks/' + taskID + '?tab=chat')) return;
 	window.openVibelyNavigate('/tasks/' + taskID + '?tab=history', '/tasks/' + taskID)
 }

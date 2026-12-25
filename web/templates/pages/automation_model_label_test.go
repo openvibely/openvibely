@@ -18,7 +18,7 @@ func TestAutomationLiveModelDisplay(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			node := models.AutomationLiveNode{AutomationNode: models.AutomationNode{NodeType: models.AutomationNodeAgentTask, ConfigJSON: `{"model_config_id":"` + tt.id + `"}`}, ModelLabel: tt.label}
 			var shape, details strings.Builder
-			if err := automationLiveNodeShape(node).Render(context.Background(), &shape); err != nil {
+			if err := automationLiveNodeShape(models.AutomationLiveGraph{}, node).Render(context.Background(), &shape); err != nil {
 				t.Fatal(err)
 			}
 			if err := automationLiveDetailsPanel(models.AutomationLiveGraph{Nodes: []models.AutomationLiveNode{node}}, "project").Render(context.Background(), &details); err != nil {
@@ -33,5 +33,46 @@ func TestAutomationLiveModelDisplay(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAutomationLiveInboxModelDisplay(t *testing.T) {
+	for _, role := range []string{"native_implementation", "publish_to_channel"} {
+		t.Run(role, func(t *testing.T) {
+			node := models.AutomationLiveNode{AutomationNode: models.AutomationNode{ID: "inbox", Role: "native_inbox", NodeType: models.AutomationNodeTrigger, ConfigJSON: `{"model_config_id":"default"}`}}
+			graph := models.AutomationLiveGraph{Nodes: []models.AutomationLiveNode{node, {AutomationNode: models.AutomationNode{ID: "next", Role: role}}}, Edges: []models.AutomationLiveEdge{{AutomationEdge: models.AutomationEdge{SourceNodeID: "inbox", TargetNodeID: "next"}}}}
+			var shape, details strings.Builder
+			if err := automationLiveNodeShape(graph, node).Render(context.Background(), &shape); err != nil {
+				t.Fatal(err)
+			}
+			if err := automationLiveDetailsPanel(graph, "project").Render(context.Background(), &details); err != nil {
+				t.Fatal(err)
+			}
+			for name, output := range map[string]string{"graph": shape.String(), "details": details.String()} {
+				if strings.Contains(output, "Project default") != (role == "native_implementation") {
+					t.Errorf("unexpected model visibility in %s: %s", name, output)
+				}
+			}
+		})
+	}
+}
+
+func TestPublicationDestinationLabel(t *testing.T) {
+	for _, tc := range []struct {
+		target models.ChannelTarget
+		want   string
+	}{
+		{models.ChannelTarget{Platform: "telegram", TargetKind: "chat", Name: "  ", TargetID: "123"}, "Telegram · Chat 123"},
+		{models.ChannelTarget{Platform: "email", TargetKind: "email", TargetID: "team@example.org"}, "Email · team@example.org"},
+		{models.ChannelTarget{Platform: "slack", Name: "Announcements", TargetKind: "channel", TargetID: "#general", ThreadID: "123.45"}, "Slack · Announcements · #general · Thread 123.45"},
+	} {
+		if got := publicationDestinationLabel(tc.target); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+	node := models.AutomationLiveNode{AutomationNode: models.AutomationNode{Role: "publish_to_channel", ConfigJSON: `{"destination":"missing-id"}`}}
+	fields := automationLiveCardFields(models.AutomationLiveGraph{}, node)
+	if len(fields) != 1 || fields[0].Value != "Unavailable destination" {
+		t.Fatalf("missing target: %+v", fields)
 	}
 }

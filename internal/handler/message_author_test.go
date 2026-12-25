@@ -62,7 +62,7 @@ func TestMessageAuthorLabelsFollowAuthMode(t *testing.T) {
 			c.Request().Header.Set("HX-Request", "true")
 			c.Set("handler", h)
 			message := templ.Join(
-				components.ChatQueuedInputRow("input", "queued message", "/steer", false, "local"),
+				components.ChatQueuedInputRow("input", "queued message", "/steer", false, "", "local"),
 				components.ChatSteeringInputRow("steering", "steer message", false, "local"),
 				components.ChatBubble("User", "sent message", "local"),
 				components.ChatBubbleWithAttachments("User", "attachment message", nil, "default", "local"),

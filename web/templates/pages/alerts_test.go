@@ -8,8 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 )
+
+func alertDetailForTest(alert models.Alert) templ.Component {
+	return AlertDetailWithState(alert, CardListState{ProjectID: alert.ProjectID}, models.PublicationReviewOptions{})
+}
 
 func TestAlertsContent_SystemUpdateShowsExactDockerDigestAndLiveProgress(t *testing.T) {
 	var buf bytes.Buffer
@@ -106,6 +111,7 @@ func TestAlertsContent_TaskLinkedCardsAreKeyboardAccessible(t *testing.T) {
 	sourceTaskID := "task-source"
 	alerts := []models.AlertSummary{
 		{ID: "alert-direct", ProjectID: "project-1", TaskID: &taskID, Title: "Build failed", Type: models.AlertTaskFailed},
+		{ID: "alert-page", ProjectID: "project-1", TaskID: &taskID, PageInstanceID: "page-1", Title: "Page mention", Type: models.AlertCustom},
 		{ID: "alert-source-only", ProjectID: "project-1", SourceTaskID: &sourceTaskID, Title: "Review requested", Type: models.AlertCustom},
 	}
 
@@ -121,7 +127,7 @@ func TestAlertsContent_TaskLinkedCardsAreKeyboardAccessible(t *testing.T) {
 		`aria-label="Open task for alert Build failed"`,
 		`data-task-id="task-direct"`,
 		`focus:outline-none focus-visible:ring-1 focus-visible:ring-base-content/50 focus-visible:ring-inset`,
-		`onkeydown="if (event.target !== this || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return; event.preventDefault(); openAlertTaskDialog(this.dataset.taskId)"`,
+		`onkeydown="if (event.target !== this || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return; event.preventDefault(); openAlertTaskDialog(this.dataset.taskId, this)"`,
 	} {
 		if !strings.Contains(html, required) {
 			t.Fatalf("task-linked alert markup missing %q", required)
@@ -139,6 +145,12 @@ func TestAlertsContent_TaskLinkedCardsAreKeyboardAccessible(t *testing.T) {
 			t.Fatalf("alert row %q opening tag missing", id)
 		}
 		return html[start : marker+end+1]
+	}
+	pageRow := rowOpeningTag("alert-page")
+	for _, attr := range []string{`aria-label="Open page chat for alert Page mention"`, `data-page-instance-id="page-1"`, `data-project-id="project-1"`, `onkeydown=`, `onclick=`} {
+		if !strings.Contains(pageRow, attr) {
+			t.Fatalf("page mention missing %s", attr)
+		}
 	}
 	if sourceRow := rowOpeningTag("alert-source-only"); strings.Contains(sourceRow, `role="link"`) || strings.Contains(sourceRow, `tabindex="0"`) || strings.Contains(sourceRow, `data-task-id=`) {
 		t.Fatalf("source-only alert gained a direct task navigation target: %s", sourceRow)
@@ -226,7 +238,7 @@ func TestAlertDetail_IncludesBodyAndMetadataForSelectedAlert(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := AlertDetail(alert).Render(context.Background(), &buf); err != nil {
+	if err := alertDetailForTest(alert).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render alert detail: %v", err)
 	}
 	html := buf.String()
@@ -260,7 +272,7 @@ func TestAlertDetail_UsesSharedMarkdownSurfaceWithoutChangingCopySource(t *testi
 	}
 
 	var detail bytes.Buffer
-	if err := AlertDetail(alert).Render(context.Background(), &detail); err != nil {
+	if err := alertDetailForTest(alert).Render(context.Background(), &detail); err != nil {
 		t.Fatalf("render alert detail: %v", err)
 	}
 	detailHTML := detail.String()
@@ -309,7 +321,7 @@ func TestAlertDetail_UsesSharedMarkdownSurfaceWithoutChangingCopySource(t *testi
 func TestAlertDetail_EmptyAlertOmitsCopyControl(t *testing.T) {
 	alert := models.Alert{ID: "empty-body-1", Title: "No body", Message: "Summary only"}
 	var buf bytes.Buffer
-	if err := AlertDetail(alert).Render(context.Background(), &buf); err != nil {
+	if err := alertDetailForTest(alert).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render alert detail: %v", err)
 	}
 	html := buf.String()
@@ -474,5 +486,47 @@ func TestAlertsContent_CardsConformToNarrowViewport(t *testing.T) {
 	}
 	if strings.Contains(html, "overflow-wrap-anywhere") {
 		t.Fatal("alerts should use Tailwind arbitrary overflow-wrap utility, not a non-existent class")
+	}
+}
+
+func TestPublicationReviewRetryAfterInvalidation(t *testing.T) {
+	now := time.Now()
+	attempt := models.PublicationAttempt{ID: "send", Finished: &now, Error: "Channel unavailable", Retryable: true}
+	a := models.Alert{ID: "draft", DecisionState: models.AlertDecisionApproved, ProcessingState: models.AlertProcessingFailed, Claimant: attempt.ID, ProcessingError: attempt.Error, Publication: &models.AlertPublication{Attempts: []models.PublicationAttempt{attempt}}}
+	render := func() string {
+		var buf bytes.Buffer
+		if err := publicationReview(a, *a.Publication, CardListState{}, models.PublicationReviewOptions{CanRecover: a.CanRetryPublication()}).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	if html := render(); !strings.Contains(html, `value="retry"`) || strings.Count(html, attempt.Error) != 1 {
+		t.Fatalf("unexpected retryable failure: %s", html)
+	}
+	a.Claimant = ""
+	a.ProcessingError = "Review invalidated. Create a new proposal."
+	html := render()
+	if strings.Contains(html, `value="retry"`) || !strings.Contains(html, a.ProcessingError) || !strings.Contains(html, attempt.Error) {
+		t.Fatalf("unexpected invalidated review: %s", html)
+	}
+}
+
+func TestPublicationReviewInvalidContentRequiresEdit(t *testing.T) {
+	problem := "X posts are limited to 280 weighted characters."
+	for _, failed := range []bool{false, true} {
+		a := models.Alert{ID: "post", DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed, Publication: &models.AlertPublication{}}
+		if failed {
+			a.DecisionState = models.AlertDecisionApproved
+			a.ProcessingState = models.AlertProcessingFailed
+			a.ProcessingError = "Nothing was sent."
+		}
+		var buf bytes.Buffer
+		if err := AlertDetailWithState(a, CardListState{}, models.PublicationReviewOptions{CanRecover: failed, ContentError: problem}).Render(t.Context(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		html := buf.String()
+		if !strings.Contains(html, problem) || !strings.Contains(html, `value="edit"`) || strings.Contains(html, `value="retry"`) || strings.Contains(html, `value="approve"`) {
+			t.Fatalf("unexpected review controls for oversized post (failed=%v)", failed)
+		}
 	}
 }

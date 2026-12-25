@@ -68,7 +68,7 @@ func (w *WorkerService) checkRunPermission(ctx context.Context, task models.Task
 		}
 	}
 	permission := authz.Edit
-	if task.AutoMerge || task.AutoMergeOnGoalAchieved || task.CreatedVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
+	if task.HasGitAutomation() || task.CreatedVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
 		permission = authz.Manage
 	}
 	if automation, ok := AutomationContextFromContext(ctx); ok && (automation.OriginTask || len(automation.Bindings) > 0) {
@@ -111,6 +111,7 @@ func (w *WorkerService) SubmitAs(ctx context.Context, task models.Task) error {
 	}
 	w.pending[task.ID] = true
 	w.queue = append(w.queue, task)
+	w.capacityChanged()
 	w.mu.Unlock()
 	select {
 	case w.submitted <- task:

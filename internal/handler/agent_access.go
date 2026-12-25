@@ -49,7 +49,7 @@ func (h *Handler) authorizeSharedDefinitionResource(c echo.Context) error {
 		return h.requireCurrentOrgAdmin(c)
 	}
 	protected := false
-	for _, root := range []string{"/agents", "/skills", "/models"} {
+	for _, root := range []string{"/agents", "/skills", "/models", "/providers"} {
 		if path == root || strings.HasPrefix(path, root+"/") {
 			protected = true
 			break
@@ -77,6 +77,9 @@ func (h *Handler) requireCurrentOrgAdmin(c echo.Context) error {
 	if !user.IsOrgAdmin() {
 		return organizationSettingsAccessResponse(c)
 	}
+	if h.hostedServer() {
+		user.IsServerAdmin = false
+	}
 	c.SetRequest(c.Request().WithContext(models.WithPrincipal(ctx, user.Principal)))
 	return nil
 }
@@ -89,16 +92,18 @@ func organizationSettingsAccessResponse(c echo.Context) error {
 	}
 	section := map[string]string{
 		"/models":                "Models",
+		"/providers":             "Providers",
 		"/agents":                "Agents",
 		"/skills":                "Skills",
-		"/workers":               "Workers",
-		"/settings/workers":      "Workers",
 		"/settings/plugin-pages": "Custom Pages",
 	}[c.Path()]
 	if section == "" {
 		return authz.ErrDenied
 	}
-	message := "Organization admin access is required to open " + section + " settings."
+	return settingsPermissionDenied(c, "Organization admin access is required to open "+section+" settings.")
+}
+
+func settingsPermissionDenied(c echo.Context, message string) error {
 	c.Response().Header().Set("X-OpenVibely-Permission-Denied", "true")
 	c.Response().Header().Set("HX-Reswap", "none")
 	setHTMXToast(c, message, "failed")

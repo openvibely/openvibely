@@ -1,6 +1,8 @@
 package components
 
 import "time"
+import "strconv"
+import "github.com/openvibely/openvibely/internal/models"
 import templateui "github.com/openvibely/openvibely/web/templates"
 
 func scheduleDateTimeLabel(value string) string {
@@ -12,7 +14,8 @@ func scheduleDateTimeLabel(value string) string {
 // ScheduleDateTime keeps the existing local run_at form contract in every editor.
 templ ScheduleDateTime(value string) {
  @templateui.MenuStyles()
- <div data-schedule-datetime style="position:relative">
+ {{ _, offset := time.Now().Zone() }}
+ <div data-schedule-datetime data-server-zone={ models.ServerScheduleTimezone() } data-server-offset={ strconv.Itoa(offset) } style="position:relative">
   <input type="text" hidden name="run_at" value={ value }/>
   <input type="text" value={ scheduleDateTimeLabel(value) } data-run-at-picker class="input input-bordered cursor-pointer w-full" required placeholder="Choose date and time" onbeforeinput="event.preventDefault()" aria-label="Run at" aria-haspopup="dialog" aria-expanded="false" autocomplete="off" onclick="window.openScheduleDateTime(this)" onkeydown="if(event.key==='ArrowDown'||event.key==='Enter'||event.key===' '){event.preventDefault();window.openScheduleDateTime(this)}"/>
   <svg class="schedule-datetime-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M16 3v4M8 3v4M3 11h18"></path></svg>
@@ -22,8 +25,8 @@ templ ScheduleDateTime(value string) {
      <div class="schedule-datetime-month">
       <button type="button" class="btn btn-xs btn-ghost" data-today aria-label="Select today">Today</button>
       <div class="flex items-center gap-0">
-       <button type="button" class="btn btn-xs btn-ghost px-1" data-month-step="-1" aria-label="Previous month"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 19l-7-7 7-7"></path></svg></button>
-       <button type="button" class="btn btn-xs btn-ghost px-1" data-month-step="1" aria-label="Next month"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg></button>
+       <button type="button" class="btn btn-xs btn-ghost px-1" data-month-step="-1" aria-label="Previous month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
+       <button type="button" class="btn btn-xs btn-ghost px-1" data-month-step="1" aria-label="Next month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></button>
       </div>
       <span data-month-title aria-live="polite"></span>
      </div>
@@ -65,23 +68,55 @@ templ ScheduleDateTime(value string) {
   let active = null;
   let nextID = 0;
   const pad = n => String(n).padStart(2,'0');
-  const dateValue = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
-  const localValue = d => `${dateValue(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const dateValue = d => `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`;
+  const localValue = d => `${dateValue(d)}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
   const stored = input => input.parentElement.querySelector('[name="run_at"]');
-  function futureMinute() {
+  // The picker edits wall-clock fields. Use UTC accessors so the browser's
+  // DST rules cannot normalize a valid time in another zone.
+  function pickerZone(input) {
+   const zone=input.form?.elements.timezone?.value;
+   return zone==='' ? input.parentElement.dataset.serverZone : zone;
+  }
+  function wallClock(input,instant) {
+   const timeZone=pickerZone(input);
+   // An unnamed server zone has no browser-side DST rules. Use its current
+   // offset for Today and leave entered wall times for the server to validate.
+   if(timeZone==='')return new Date(Number(instant)+Number(input.parentElement.dataset.serverOffset)*1000);
+   const parts=new Intl.DateTimeFormat('en-GB',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(instant);
+   const p=Object.fromEntries(parts.map(part=>[part.type,part.value]));
+   return new Date(Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute));
+  }
+  // A time-only automation starts on the next matching date in its own zone.
+  window.nextScheduleClockTime=(input,clock)=>{
+   const now=Date.now(), next=wallClock(input,now);
+   const [hour,minute]=clock.split(':').map(Number);
+   next.setUTCHours(hour,minute,0,0);
+   // Compare actual instants across offset changes, retaining the requested
+   // clock time for recurring schedules even during a spring-forward gap.
+   const target=next.getTime();
+   let instant=target-(wallClock(input,target).getTime()-target);
+   const difference=target-wallClock(input,instant).getTime();
+   if(difference>0 || (difference<0 && wallClock(input,instant+difference).getTime()===target))instant+=difference;
+   if(instant<=now)next.setUTCDate(next.getUTCDate()+1);
+   return localValue(next);
+  };
+  function futureMinute(input) {
    const now=Date.now();
-   let next=new Date(Math.floor(now/60000)*60000+60000);
-   // The form omits the offset. Skip repeated minutes that parse into the past.
-   while(new Date(localValue(next)).getTime()<=now) next=new Date(next.getTime()+60000);
-   return next;
+   let next=Math.floor(now/60000)*60000+60000;
+   // During a repeated hour the earlier occurrence may have passed.
+   const zone=pickerZone(input);
+   if (zone===undefined || zone===Intl.DateTimeFormat().resolvedOptions().timeZone) {
+    while(new Date(localValue(wallClock(input,next))).getTime()<=now) next+=60000;
+   }
+   return wallClock(input,next);
   }
   function refresh(input) {
    if(!stored(input).value) {
-    const now=futureMinute();
+    const now=futureMinute(input);
     stored(input).value=localValue(now);
    }
-   const value=stored(input).value, date=new Date(value);
-   input.value=value && !Number.isNaN(date.getTime()) ? `${pad(date.getMonth()+1)}/${pad(date.getDate())}/${date.getFullYear()}, ${pad(date.getHours()%12||12)}:${pad(date.getMinutes())} ${date.getHours()<12?'AM':'PM'}` : '';
+   const value=stored(input).value, date=new Date(value+'Z');
+   input.value=value && !Number.isNaN(date.getTime()) ? `${pad(date.getUTCMonth()+1)}/${pad(date.getUTCDate())}/${date.getUTCFullYear()}, ${pad(date.getUTCHours()%12||12)}:${pad(date.getUTCMinutes())} ${date.getUTCHours()<12?'AM':'PM'}` : '';
   }
   window.refreshScheduleDateTimes=root=>root.querySelectorAll('[data-run-at-picker]').forEach(refresh);
   document.addEventListener('reset',event=>queueMicrotask(()=>window.refreshScheduleDateTimes(event.target)));
@@ -95,13 +130,46 @@ templ ScheduleDateTime(value string) {
    const below = rect.bottom+6;
    popup.style.top = `${Math.max(8,below+popup.offsetHeight<=window.innerHeight-8 ? below : rect.top-popup.offsetHeight-6)}px`;
   }
+  // Keep the requested clock reading if Repeat is chosen after Run at.
+  const gapSelections=new WeakMap();
+  document.addEventListener('change',event=>{
+   const field=event.target;
+   if(!field.form || !['repeat_type','timezone'].includes(field.name))return;
+   const input=field.form.querySelector('[data-run-at-picker]');
+   if(!input || !stored(input).value)return;
+   const value=stored(input).value, gap=gapSelections.get(input);
+   const selected=new Date((gap?.adjusted===value ? gap.requested : value)+'Z');
+   if(!Number.isNaN(selected.getTime()))write({input,selected});
+  },true);
+  document.addEventListener('close',event=>{
+   const input=event.target.querySelector?.('[data-run-at-picker]');
+   if(input)gapSelections.delete(input);
+  },true);
   function write(state) {
+   const repeat=state.input.form?.elements.repeat_type?.value;
+   gapSelections.delete(state.input);
+   if(!['daily','weekly','monthly'].includes(repeat)) normalizeGap(state);
    stored(state.input).value = localValue(state.selected);
    refresh(state.input);
    state.input.setCustomValidity('');
    stored(state.input).dispatchEvent(new Event('input',{bubbles:true}));
    state.input.dispatchEvent(new Event('input',{bubbles:true}));
    state.input.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  function normalizeGap(state) {
+   // Resolve spring-forward gaps in the chosen zone. Try the previous
+   // day's offset first, then correct for any transition before this time.
+   const target=state.selected.getTime();
+   const prior=target-86400000;
+   const instant=target-(wallClock(state.input,prior).getTime()-prior);
+   const projected=wallClock(state.input,instant);
+   if(projected.getTime()!==target) {
+    const corrected=wallClock(state.input,instant+target-projected.getTime());
+    if(corrected.getTime()!==target){
+     gapSelections.set(state.input,{requested:localValue(state.selected),adjusted:localValue(projected)});
+     state.selected=projected;
+    }
+   }
   }
   const menus=new WeakMap();
   function menu(input) {
@@ -117,36 +185,36 @@ templ ScheduleDateTime(value string) {
   }
   function calendar(state, focusDate) {
    const {popup,selected,month} = state;
-   const today=new Date();
+   const today=wallClock(state.input,Date.now());
    const todayButton=popup.querySelector('[data-today]');
-   const currentMonth=month.getFullYear()===today.getFullYear() && month.getMonth()===today.getMonth();
+   const currentMonth=month.getUTCFullYear()===today.getUTCFullYear() && month.getUTCMonth()===today.getUTCMonth();
    const todaySelected=currentMonth && dateValue(selected)===dateValue(today);
    if(todaySelected && document.activeElement===todayButton)popup.querySelector('[data-month-step="-1"]').focus({preventScroll:true});
    todayButton.disabled=todaySelected;
-   popup.querySelector('[data-month-title]').textContent=month.toLocaleDateString(undefined,{month:'long',year:'numeric'});
+   popup.querySelector('[data-month-title]').textContent=month.toLocaleDateString(undefined,{timeZone:'UTC',month:'long',year:'numeric'});
    const days=popup.querySelector('.schedule-datetime-days');
    days.replaceChildren();
-   const start=new Date(month.getFullYear(),month.getMonth(),1,12);
-   start.setDate(start.getDate()-start.getDay());
+   const start=new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth(),1,12));
+   start.setUTCDate(start.getUTCDate()-start.getUTCDay());
    for(let i=0;i<42;i++) {
-    const day=new Date(start); day.setDate(start.getDate()+i);
+    const day=new Date(start); day.setUTCDate(start.getUTCDate()+i);
     const button=document.createElement('button'); button.type='button';
-    button.textContent=day.getDate(); button.dataset.date=dateValue(day);
-    button.setAttribute('aria-label',day.toLocaleDateString(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'}));
+    button.textContent=day.getUTCDate(); button.dataset.date=dateValue(day);
+    button.setAttribute('aria-label',day.toLocaleDateString(undefined,{timeZone:'UTC',weekday:'long',year:'numeric',month:'long',day:'numeric'}));
     button.setAttribute('aria-pressed',String(dateValue(day)===dateValue(selected)));
     button.tabIndex=dateValue(day)===dateValue(focusDate||selected)?0:-1;
-    if(day.getMonth()!==month.getMonth())button.dataset.otherMonth='';
+    if(day.getUTCMonth()!==month.getUTCMonth())button.dataset.otherMonth='';
     button.onclick=()=>{
-     state.selected=new Date(day.getFullYear(),day.getMonth(),day.getDate(),selected.getHours(),selected.getMinutes());
-     state.month=new Date(day.getFullYear(),day.getMonth(),1);
+     state.selected=new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate(),selected.getUTCHours(),selected.getUTCMinutes()));
+     state.month=new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),1));
      write(state); calendar(state,day); timeColumns(state,true);
      days.querySelector('[tabindex="0"]').focus();
     };
     button.onkeydown=event=>{
      const offsets={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
      if(!(event.key in offsets))return;
-     event.preventDefault(); const next=new Date(day); next.setDate(next.getDate()+offsets[event.key]);
-     state.month=new Date(next.getFullYear(),next.getMonth(),1); calendar(state,next);
+     event.preventDefault(); const next=new Date(day); next.setUTCDate(next.getUTCDate()+offsets[event.key]);
+     state.month=new Date(Date.UTC(next.getUTCFullYear(),next.getUTCMonth(),1)); calendar(state,next);
      days.querySelector('[tabindex="0"]').focus();
     };
     days.append(button);
@@ -156,7 +224,7 @@ templ ScheduleDateTime(value string) {
   function timeColumns(state, scroll) {
    state.popup.querySelectorAll('[data-time-column]').forEach(column=>{
     const kind=column.dataset.timeColumn;
-    const current=kind==='hour'?(state.selected.getHours()%12||12):kind==='minute'?state.selected.getMinutes():Math.floor(state.selected.getHours()/12);
+    const current=kind==='hour'?(state.selected.getUTCHours()%12||12):kind==='minute'?state.selected.getUTCMinutes():Math.floor(state.selected.getUTCHours()/12);
     const count=kind==='hour'?12:kind==='minute'?60:2;
     const looping=kind!=='period';
     const middle=looping?2:0;
@@ -181,8 +249,14 @@ templ ScheduleDateTime(value string) {
        column.scrollTop=cycleHeight*2+((column.scrollTop%cycleHeight)+cycleHeight)%cycleHeight;
       }
      };
+     // WebKit can miss native wheel scrolling in floating popups.
+     column.onwheel=event=>{
+      if(!looping || event.ctrlKey || event.metaKey || !event.deltaY || Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
+      event.preventDefault();
+      column.scrollTop+=event.deltaY*(event.deltaMode===1?rowHeight:event.deltaMode===2?column.clientHeight:1);
+     };
      column.onkeydown=event=>{
-      const value=kind==='hour'?(state.selected.getHours()%12||12):kind==='minute'?state.selected.getMinutes():Math.floor(state.selected.getHours()/12);
+      const value=kind==='hour'?(state.selected.getUTCHours()%12||12):kind==='minute'?state.selected.getUTCMinutes():Math.floor(state.selected.getUTCHours()/12);
       const index=kind==='hour'?value-1:looping?value:Array.from(column.children).findIndex(option=>Number(option.dataset.value)===value);
       let next=index;
       if(event.key==='ArrowDown')next=looping?(index+1)%count:Math.min(count-1,index+1);
@@ -194,10 +268,15 @@ templ ScheduleDateTime(value string) {
      };
     }
     function choose(value, reveal) {
-     const hour=state.selected.getHours();
-     if(kind==='hour')state.selected.setHours(value%12+(hour>=12?12:0));
-     else if(kind==='minute')state.selected.setMinutes(value);
-     else state.selected.setHours(hour%12+value*12);
+     const hour=state.selected.getUTCHours();
+     if(kind==='hour')state.selected.setUTCHours(value%12+(hour>=12?12:0));
+     else if(kind==='minute') {
+      // The hour may already have been adjusted while choosing the minutes.
+      const gap=gapSelections.get(state.input);
+      if(gap?.adjusted===localValue(state.selected))state.selected=new Date(gap.requested+'Z');
+      state.selected.setUTCMinutes(value);
+     }
+     else state.selected.setUTCHours(hour%12+value*12);
      write(state); calendar(state); timeColumns(state,false); column.focus({preventScroll:true});
      if(reveal) {
       const selected=column.querySelector('[aria-selected="true"]');
@@ -220,10 +299,10 @@ templ ScheduleDateTime(value string) {
    // Native light dismissal queues toggle cleanup; allow reopening before it runs.
    if(active && active.popup===popup && popup.matches(':popover-open'))return;
    if(active)close(active,false);
-   let selected=new Date(stored(input).value);
-   if(!stored(input).value||Number.isNaN(selected.getTime())) { selected=futureMinute(); }
-   selected.setSeconds(0,0);
-   const state={input,popup,selected,month:new Date(selected.getFullYear(),selected.getMonth(),1)};
+   let selected=new Date(stored(input).value+'Z');
+   if(!stored(input).value||Number.isNaN(selected.getTime())) { selected=futureMinute(input); }
+   selected.setUTCSeconds(0,0);
+   const state={input,popup,selected,month:new Date(Date.UTC(selected.getUTCFullYear(),selected.getUTCMonth(),1))};
    active=state;
    if(!popup.id)popup.id=`schedule-datetime-${++nextID}`;
    input.setAttribute('aria-controls',popup.id);
@@ -246,12 +325,12 @@ templ ScheduleDateTime(value string) {
    // Focus the persistent control before replacing the focused calendar day.
    button.focus({preventScroll:true});
    if(button.hasAttribute('data-month-step')) {
-    state.month=new Date(state.month.getFullYear(),state.month.getMonth()+Number(button.dataset.monthStep),1);
+    state.month=new Date(Date.UTC(state.month.getUTCFullYear(),state.month.getUTCMonth()+Number(button.dataset.monthStep),1));
     calendar(state);
    } else if(button.hasAttribute('data-today')) {
-    const today=new Date();
-    state.selected=new Date(today.getFullYear(),today.getMonth(),today.getDate(),state.selected.getHours(),state.selected.getMinutes());
-    state.month=new Date(today.getFullYear(),today.getMonth(),1);
+    const today=wallClock(state.input,Date.now());
+    state.selected=new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),today.getUTCDate(),state.selected.getUTCHours(),state.selected.getUTCMinutes()));
+    state.month=new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),1));
     write(state); calendar(state); timeColumns(state,true);
    }
   });

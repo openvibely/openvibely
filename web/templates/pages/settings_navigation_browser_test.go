@@ -3,6 +3,7 @@ package pages
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 
@@ -18,36 +19,84 @@ import (
 func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var workspaceRequests atomic.Int32
+	var chatFailure atomic.Int32
 	var failWorkspace atomic.Bool
+	var failAppearance atomic.Bool
+	var serverAttempts atomic.Int32
+	var threadDeleted atomic.Bool
+	var delayUpdateCheck atomic.Bool
+	finishUpdateCheck := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
 		var content templ.Component
 		switch r.URL.Path {
+		case "/chat":
+			if status := chatFailure.Swap(0); status != 0 {
+				http.Error(w, "chat unavailable", int(status))
+				return
+			}
+			content = ChatContent(nil, nil, r.URL.Query().Get("project_id"), nil, nil, nil, false, false, 30)
 		case "/tasks/first-thread", "/tasks/second-thread":
+			if threadDeleted.Load() {
+				http.NotFound(w, r)
+				return
+			}
 			content = templ.Raw(`<div id="task-thread-view" data-task-id="` + r.URL.Path[len("/tasks/"):] + `">Thread</div>`)
+		case "/servers":
+			if serverAttempts.Add(1) <= 2 {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			content = templ.Raw(`<div id="servers-container">Servers</div>`)
 		case "/shortcuts":
 			content = ShortcutsContent()
 		case "/themes":
+			if failAppearance.Swap(false) {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			content = ThemesContent(nil)
-		case "/models", "/agents", "/skills", "/channels":
+		case "/settings/account":
+			content = AccountSettingsContent(models.Principal{Username: "alice"}, true)
+		case "/providers", "/agents", "/skills", "/channels", "/organization":
 			content = templ.Raw(`<div id="` + r.URL.Path[1:] + `-container">Configuration</div>`)
+		case "/settings/server":
+			content = ServerAdministrationContent("project", []models.ServerAccount{{UserID: "first", Username: "alice", IsServerAdmin: true, Usable: true}}, "first", true)
 		case "/settings/updates":
-			content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: true, AutomaticUpdatesSupported: true}, true, false, "")
+			if r.Method == http.MethodPost {
+				if r.FormValue("action") == "" {
+					content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: r.FormValue("automatic_updates") == "true", AutomaticUpdatesSupported: true}, true, "")
+					break
+				}
+				if r.FormValue("action") != "check" || r.FormValue("automatic_updates") != "" {
+					t.Error("expected a standalone update check")
+				}
+				if delayUpdateCheck.Load() {
+					select {
+					case <-finishUpdateCheck:
+						content = UpdateCheckResult(nil)
+					case <-r.Context().Done():
+						return
+					}
+				} else {
+					content = UpdateCheckResult(&update.VerifiedRelease{Metadata: update.ReleaseMetadata{Version: "1.2.3"}})
+				}
+				break
+			}
+			content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: true, AutomaticUpdatesSupported: true}, false, "")
 		case "/settings/computer":
 			content = ComputerSettingsContent([]models.Project{{ID: "project", Name: "Project"}}, "project", models.ComputerSettings{Resources: models.DefaultComputerResources(), TimeZone: "UTC", IdleMinutes: 30}, true, false, "")
-		case "/workers/stats/projects":
-			content = ProjectStatsTableBody(5, 1, 1, 0, nil)
 		case "/workers", "/settings/workers":
-			content = WorkerSettingsContent(5, 1, 1, 0, nil, nil)
+			content = WorkerSettingsContent(5, 1, 0, nil, nil)
 		case "/tasks":
 			workspaceRequests.Add(1)
 			if failWorkspace.Load() {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
-			content = templ.Raw(`<div id="settings-workspace"><a id="open-settings" href="/themes" hx-get="/themes" hx-target="#main-content" hx-push-url="true">Settings</a><div id="kanban-board" style="display:block;height:100px;overflow:auto"><div style="height:300px">
+			content = templ.Raw(`<div id="settings-workspace"><form id="draft" data-attachment-state-key="board"><textarea></textarea><input type="file"></form><a id="open-settings" href="/themes" hx-get="/themes" hx-target="#main-content" hx-push-url="true">Settings</a><div id="kanban-board" style="display:block;height:100px;overflow:auto"><div style="height:300px">
 <div class="category-drop-zone" data-category="backlog" style="height:60px;overflow:auto"><div style="height:600px">Backlog</div></div>
 <div class="task-drop-zone category-drop-zone" data-category="active" data-status="running" style="height:60px;overflow:auto"><div style="height:600px">Running</div></div>
 <div class="task-drop-zone category-drop-zone" data-category="active" data-status="pending" style="height:60px;overflow:auto"><div style="height:600px">Queued</div></div>
@@ -67,11 +116,100 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		if projectID == "" {
 			projectID = "first"
 		}
-		if err := layout.Base("Settings", projects, projectID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
+		if err := layout.Base("Settings", projects, projectID).Render(templ.WithChildren(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}), content), w); err != nil {
 			t.Error(err)
 		}
 	}))
 	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "account-menu-project", func(b *composerFocusCDP) {
+		b.waitFor("project selector ready", `String(document.readyState==='complete' && !!window.htmx)`, "true")
+		b.evaluate(`const picker=document.getElementById('project-selector');picker.value='second';picker.dispatchEvent(new Event('change',{bubbles:true}));'switched'`)
+		b.waitFor("second project", `String(location.search==="?project_id=second" && !!document.getElementById("message-input") && !document.querySelector(".htmx-settling,.htmx-swapping"))`, "true")
+		for _, path := range []string{"/settings/account", "/organization"} {
+			b.evaluate(`document.querySelector('#sidebar-user-menu a[href^="` + path + `?"]').click();'opened'`)
+			b.waitFor("avatar link to "+path, `location.pathname+location.search`, path+"?project_id=second")
+			b.waitFor("settings settled", `String(document.documentElement.classList.contains('appearance-settings') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
+			b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+			b.waitFor("Back restores second project", `location.pathname+location.search`, "/chat?project_id=second")
+		}
+	})
+	for _, section := range []string{"layout", "chat"} {
+		t.Run("retry-"+section, func(t *testing.T) {
+			runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-retry-"+section, func(b *composerFocusCDP) {
+				b.waitFor("workspace ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+				want := "/themes?project_id=first#" + section
+				failAppearance.Store(true)
+				block := func(urls ...string) {
+					b.call("Network.setBlockedURLs", map[string]any{"urls": append([]string{}, urls...)}, nil)
+				}
+				b.call("Network.enable", map[string]any{}, nil)
+				if section == "chat" {
+					block("*/themes?*")
+				}
+				b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#` + section + `');document.querySelector('[data-settings-entry]').click();'open'`)
+				retry := func(message string) {
+					b.waitFor("retry available", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-page-load-error] button:enabled'))`, "true")
+					b.waitFor("failure status", `document.querySelector('[data-page-load-error] span').textContent`, message)
+					if b.evaluate(`String(document.querySelector('#appearance-settings-nav [data-settings-back]').offsetWidth > 0)`) != "true" {
+						t.Fatalf("Settings Back hidden after %s", message)
+					}
+					if got := b.evaluate(`location.pathname+location.search+location.hash`); got != want {
+						t.Fatalf("%s destination = %q, want %q", message, got, want)
+					}
+					b.evaluate(`window.lastError=document.querySelector('[data-page-load-error]');lastError.querySelector('button').click();'retry'`)
+					b.waitFor("error replaced", `String(!lastError.isConnected)`, "true")
+				}
+				b.waitFor("first error", `String(!!document.querySelector('[data-page-load-error]'))`, "true")
+				depth := b.evaluate(`String(history.length)`)
+				if section == "chat" {
+					block()
+					retry("Connection failed")
+					retry("HTTP 503")
+				} else {
+					block("*/themes?*")
+					retry("HTTP 503")
+					block()
+					retry("Connection failed")
+				}
+				b.waitFor("settings settled", `String(!!document.getElementById('themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+				if got := b.evaluate(`location.pathname+location.search+location.hash`); got != want {
+					t.Fatalf("retried destination = %q, want %q", got, want)
+				}
+				b.waitFor("selected section", `document.querySelector('[data-settings-section]:not([hidden])').dataset.settingsSection`, section)
+				b.waitFor("no duplicate history", `String(history.length)`, depth)
+			})
+		})
+	}
+	runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id=first", "settings-chat-autosave", func(b *composerFocusCDP) {
+		b.waitFor("chat ready", `String(document.readyState==='complete' && !!document.getElementById('message-input'))`, "true")
+		b.evaluate(`window.draftInput=document.getElementById('message-input');draftInput.value='First draft';draftInput.dispatchEvent(new Event('input',{bubbles:true}));'typed'`)
+		b.waitFor("initial draft saved", `String(localStorage.getItem('chat-draft-first'))`, "First draft")
+		returnToChat := func() {
+			b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+			b.waitFor("chat retained in settings", `String(!!draftInput.closest('#settings-retained-workspace') && !!document.getElementById('agents-container') && !document.querySelector('.htmx-settling'))`, "true")
+			if got := b.evaluate(`window.beforeRefresh=document.getElementById('chat-page-root');document.querySelector('[data-settings-back]').click();String(!!draftInput.offsetWidth && !document.querySelector('#main-content[data-page-loading]'))`); got != "true" {
+				t.Fatal("Chat was hidden while returning from Settings")
+			}
+		}
+		chatFailure.Store(http.StatusServiceUnavailable)
+		b.evaluate(`document.addEventListener('htmx:afterRequest', e => { if (e.detail.xhr.status === 503) window.refreshFailed = true });'watch'`)
+		returnToChat()
+		b.waitFor("temporary Chat failure", `String(!!window.refreshFailed && !document.querySelector('.htmx-swapping,.htmx-settling'))`, "true")
+		if b.evaluate(`String(beforeRefresh.isConnected && !!draftInput.offsetWidth && draftInput.value==='First draft' && !document.querySelector('#main-content[data-page-loading]'))`) != "true" {
+			t.Fatal("Temporary refresh failure displaced the restored Chat or draft")
+		}
+		returnToChat()
+		b.waitFor("chat refresh completed", `String(!beforeRefresh.isConnected && !!document.getElementById('chat-page-root'))`, "true")
+		b.waitFor("same composer on refreshed chat", `String(!document.getElementById('settings-retained-workspace') && document.getElementById('message-input')===draftInput && draftInput.value==='First draft' && !document.querySelector('.htmx-settling'))`, "true")
+		b.evaluate(`draftInput.value='Revised draft';draftInput.dispatchEvent(new Event('input',{bubbles:true}));'edited'`)
+		b.waitFor("edited draft autosaved after Settings", `String(localStorage.getItem('chat-draft-first'))`, "Revised draft")
+		b.reload()
+		b.waitFor("latest draft restored after reload", `String(!window.draftInput && document.readyState==='complete' && document.getElementById('message-input')?.value==='Revised draft')`, "true")
+		b.evaluate(`window.draftInput=document.getElementById('message-input');'ready'`)
+		chatFailure.Store(http.StatusForbidden)
+		returnToChat()
+		b.waitFor("inaccessible Chat replaced", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "HTTP 403")
+	})
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-entry", func(b *composerFocusCDP) {
 		b.waitFor("entry ready", `String(document.readyState === 'complete' && !!document.querySelector('[data-settings-entry]') && !!window.syncAppearanceSettings && !!window.htmx)`, "true")
 		b.evaluate(`history.replaceState(history.state,'','/tasks?project_id=first');localStorage.removeItem('openvibely.lastSettingsSection');window.syncAppearanceSettings();document.querySelector('[data-settings-entry]').click();'open default'`)
@@ -89,14 +227,15 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','https://example.com/invalid');document.querySelector('[data-settings-entry]').click();'invalid saved section'`)
 		b.waitFor("invalid destination falls back", `String(location.pathname==='/agents' && !!document.getElementById('agents-container'))`, "true")
 		b.waitFor("fallback settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping'))`, "true")
-		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/workers"]').click();'workers'`)
+		b.evaluate(`window.openVibelyLive=window.openVibelyLive||{};window.openVibelyLive.workerCapacity=({listeners})=>{window.workerRefresh=listeners.worker_capacity;return {close(){delete window.workerRefresh;}}};document.querySelector('#appearance-settings-nav [data-nav-base="/workers"]').click();'workers'`)
 		b.waitFor("workers remembered", `localStorage.getItem('openvibely.lastSettingsSection')`, "/workers")
 		// Simulate another tab's selection through a separate same-origin document.
 		b.evaluate(`window.otherSettings=document.createElement('iframe');document.body.appendChild(window.otherSettings);window.otherSettings.contentWindow.localStorage.setItem('openvibely.lastSettingsSection','/themes#layout');'other document selects layout'`)
 		b.waitFor("other document remembers layout", `localStorage.getItem('openvibely.lastSettingsSection')`, "/themes#layout")
-		b.evaluate(`window.otherSettings.remove();window.workerRefreshSettled=false;document.addEventListener('htmx:afterSettle',function onStats(e){if(e.detail.elt.id==='project-stats-tbody'){window.workerRefreshSettled=true;document.removeEventListener('htmx:afterSettle',onStats);}});htmx.ajax('GET','/workers/stats/projects',{target:'#project-stats-tbody',swap:'outerHTML'});'refresh worker stats'`)
-		b.waitFor("worker refresh settles", `String(window.workerRefreshSettled)`, "true")
-		b.waitFor("polling preserves other document selection", `localStorage.getItem('openvibely.lastSettingsSection')`, "/themes#layout")
+		b.waitFor("worker subscription", `typeof window.workerRefresh`, "function")
+		b.evaluate(`window.otherSettings.remove();window.workerRefresh({data:document.getElementById('project-stats-tbody').outerHTML.replace('1 / 5 running','2 / 5 running')+document.getElementById('model-stats-tbody').outerHTML});'refresh worker stats'`)
+		b.waitFor("worker refresh settles", `String(document.getElementById('global-row').textContent.includes('2 / 5 running'))`, "true")
+		b.waitFor("live refresh preserves other document selection", `localStorage.getItem('openvibely.lastSettingsSection')`, "/themes#layout")
 		b.evaluate(`document.querySelector('[data-settings-back]').click();'leave workers'`)
 		b.waitFor("left workers", `String(!document.documentElement.classList.contains('appearance-settings'))`, "true")
 		b.evaluate(`document.querySelector('[data-settings-entry]').click();'reopen latest section'`)
@@ -104,6 +243,52 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/workers"]').click();'visit workers again'`)
 		b.waitFor("explicit visit remembers workers again", `localStorage.getItem('openvibely.lastSettingsSection')`, "/workers")
 
+	})
+	const taskURL = "/tasks/first-thread?project_id=first&tab=chat"
+	runComposerFocusCDP(t, chrome, server.URL+taskURL, "settings-task-preview", func(b *composerFocusCDP) {
+		b.waitFor("task ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+		b.evaluate(`window.thread=document.getElementById('task-thread-view');document.querySelector('[data-settings-entry]').click();'settings'`)
+		b.waitFor("task retained", `String(!!thread.closest('#settings-retained-workspace') && !!document.getElementById('agents-container') && !document.querySelector('.htmx-settling'))`, "true")
+		if got := b.evaluate(`document.querySelector('[data-settings-back]').click();String(!!thread.offsetWidth && !document.querySelector('#main-content[data-page-loading]'))`); got != "true" {
+			t.Fatal("task was hidden while returning from Settings")
+		}
+		b.waitFor("task refresh completed", `String(!thread.isConnected && !!document.getElementById('task-thread-view'))`, "true")
+	})
+	runComposerFocusCDP(t, chrome, server.URL+taskURL, "settings-back-after-retry", func(b *composerFocusCDP) {
+		b.waitFor("task ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/servers"]').click();'open servers'`)
+		for range 2 {
+			b.waitFor("settings retry available", `String(!!document.querySelector('[data-page-load-error] button:not(:disabled)') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
+			b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
+		}
+		b.waitFor("settings loaded", `String(!!document.querySelector('#servers-container') && document.documentElement.classList.contains('appearance-settings'))`, "true")
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'back to task'`)
+		b.waitFor("Back restores the original task after retries", `String(!document.querySelector('.htmx-settling,.htmx-swapping') && !!document.querySelector('#task-thread-view[data-task-id="first-thread"]'))+'|'+location.pathname+location.search`, "true|"+taskURL)
+		b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings before deletion'`)
+		b.waitFor("settings retained task", `String(!!document.querySelector('#settings-retained-workspace #task-thread-view') && document.documentElement.classList.contains('appearance-settings'))`, "true")
+		threadDeleted.Store(true)
+		b.evaluate(`window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_deleted',task_id:'first-thread',project_id:'first'}}));'deleted elsewhere'`)
+		b.waitFor("deletion did not interrupt settings", `String(!!document.querySelector('#settings-retained-workspace') && !window.openVibelyNavigationSelectionURL())`, "true")
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'check deleted task'`)
+		b.waitFor("Back opens the project board after deletion", `String(!document.querySelector('#task-thread-view') && !!document.querySelector('#kanban-board'))+'|'+location.pathname+location.search`, "true|/tasks?project_id=first")
+		threadDeleted.Store(false)
+	})
+	runComposerFocusCDP(t, chrome, server.URL+taskURL, "deletion-during-settings-navigation", func(b *composerFocusCDP) {
+		b.waitFor("task ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+		// Deliver the event in the same turn, before the Settings response can swap the task out.
+		threadDeleted.Store(true)
+		defer threadDeleted.Store(false)
+		selection := b.evaluate(`(() => {
+			document.querySelector('#appearance-settings-nav [data-nav-base="/agents"]').click();
+			const pending = window.openVibelyNavigationSelectionURL();
+			window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_deleted',task_id:'first-thread',project_id:'first'}}));
+			return [pending, window.openVibelyNavigationSelectionURL()].map(url => url && new URL(url).pathname).join('|');
+		})()`)
+		if selection != "/agents|/agents" {
+			t.Fatalf("pending destination before and after deletion = %q, want /agents|/agents", selection)
+		}
+		b.waitFor("Settings wins over deletion", `String(location.pathname==='/agents' && !!document.getElementById('agents-container') && !window.openVibelyNavigationSelectionURL())`, "true")
+		b.waitFor("Back skips the task deleted during navigation", `document.querySelector('[data-settings-back]').getAttribute('href')`, "/tasks?project_id=first")
 	})
 	workspaceRequests.Store(0)
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks", "settings-navigation", func(b *composerFocusCDP) {
@@ -114,7 +299,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 			b.waitFor(label, `(document.readyState === 'complete' && document.documentElement && document.getElementById('main-content') && !document.querySelector('#main-content.htmx-settling, #main-content.htmx-swapping, #settings-content.htmx-settling, #settings-content.htmx-swapping')) ? (`+expression+`) : 'loading'`, want)
 		}
 		waitFor("workspace ready", `String(document.readyState === 'complete' && !!window.htmx && !!window.syncAppearanceSettings)`, "true")
-		b.evaluate(`window.streamClosed=false;window._threadEventSources=[{close(){window.streamClosed=true}}];window._taskThreadStreamingActive=true;window.originalWorkspace=document.getElementById('settings-workspace');window.workspaceDraft=document.createElement('textarea');window.workspaceDraft.value='Unsent draft';window.originalWorkspace.appendChild(window.workspaceDraft);document.getElementById('task-list-toggle').click();document.querySelector('[data-category=backlog]').scrollTop=120;document.querySelector('[data-status=running]').scrollTop=180;document.querySelector('[data-status=pending]').scrollTop=240;document.getElementById('kanban-board').scrollTop=80;document.getElementById('open-settings').click();'opened'`)
+		b.evaluate(`const files=new DataTransfer();files.items.add(new File(['example'],'draft.txt'));document.querySelector('#draft input').files=files.files;'attachment selected'`)
+		b.evaluate(`window.streamClosed=false;window._threadEventSources=[{close(){window.streamClosed=true}}];window._taskThreadStreamingActive=true;window.originalWorkspace=document.getElementById('settings-workspace');window.workspaceDraft=document.querySelector('#draft textarea');window.workspaceDraft.value='Unsent draft';document.getElementById('task-list-toggle').click();document.querySelector('[data-category=backlog]').scrollTop=120;document.querySelector('[data-status=running]').scrollTop=180;document.querySelector('[data-status=pending]').scrollTop=240;document.getElementById('kanban-board').scrollTop=80;document.getElementById('open-settings').click();'opened'`)
 		waitFor("themes only", `String(document.documentElement.classList.contains('appearance-settings') && !document.documentElement.classList.contains('task-list-collapsed') && !document.querySelector('[data-settings-section="themes"]').hidden && document.querySelector('[data-settings-section="layout"]').hidden)`, "true")
 		waitFor("title bar controls visible", `String(['#task-list-toggle', '#task-list-header .task-list-brand', '#task-list-search-toggle', '#task-list-new'].every(selector => { const el=document.querySelector(selector); return el && el.getBoundingClientRect().width>0 && getComputedStyle(el).visibility==='visible'; }))`, "true")
 		waitFor("settings rows clear scrollbar", `(function(){var nav=document.getElementById('appearance-settings-nav'),row=nav.querySelector('.settings-back');return String(nav.getBoundingClientRect().right-row.getBoundingClientRect().right>=16 && nav.scrollWidth<=nav.clientWidth)})()`, "true")
@@ -128,30 +314,48 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("layout previews", `String(!document.querySelector('[data-settings-section="layout"]').hidden && document.querySelector('[data-settings-section="themes"]').hidden && !!document.querySelector('[data-settings-section="layout"] .display-preview'))`, "true")
 		b.evaluate(`document.querySelector('[data-settings-link="chat"]').click();'chat'`)
 		waitFor("chat previews", `String(!document.querySelector('[data-settings-section="chat"]').hidden && !!document.querySelector('[data-settings-section="chat"] .display-preview'))`, "true")
-		for _, route := range []string{"models", "shortcuts", "channels", "skills", "agents"} {
+		for _, route := range []string{"providers", "shortcuts", "channels", "skills", "agents"} {
 			b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/` + route + `"] ').click();'configuration'`)
 			waitFor("settings navigation survives "+route, `String(!!document.getElementById('`+route+`-container') && document.documentElement.classList.contains('appearance-settings') && !document.documentElement.classList.contains('task-list-collapsed'))`, "true")
 			waitFor("settings rail selected", `String(document.querySelector('.sidebar-aside [data-settings-entry]').getAttribute('aria-current')==='page')`, "true")
 			if route == "shortcuts" {
 				b.evaluate(`history.back();'back from shortcuts'`)
-				waitFor("models before shortcuts", `String(!!document.getElementById('models-container'))`, "true")
+				waitFor("providers before shortcuts", `String(!!document.getElementById('providers-container'))`, "true")
 				b.evaluate(`history.forward();'forward to shortcuts'`)
 				waitFor("shortcuts restored", `String(!!document.getElementById('shortcuts-container'))`, "true")
 				b.evaluate(`var shortcutSearch=document.querySelector('[data-shortcut-search]');shortcutSearch.value='steer';shortcutSearch.dispatchEvent(new Event('input'));'search restored page'`)
 				waitFor("restored shortcuts search works", `Array.from(document.querySelectorAll('[data-shortcut-row]:not([hidden]) [data-shortcut-action]')).map(el=>el.textContent).join('|')`, "Steer the current turn")
 			}
-			if route == "models" {
+			if route == "providers" {
 				b.evaluate(`history.back();'back within settings'`)
 				waitFor("themes restored by browser back", `String(!!document.getElementById('themes-container'))`, "true")
 				waitFor("workspace survives settings history", `String(window.originalWorkspace.isConnected && document.getElementById('settings-workspace')===window.originalWorkspace)`, "true")
 				b.evaluate(`history.forward();'forward within settings'`)
-				waitFor("models restored by browser forward", `String(!!document.getElementById('models-container') && window.originalWorkspace.isConnected)`, "true")
+				waitFor("providers restored by browser forward", `String(!!document.getElementById('providers-container') && window.originalWorkspace.isConnected)`, "true")
 
 			}
 
 		}
+		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/server"]').click();'server administration'`)
+		waitFor("admin stays in settings", `String(!!document.getElementById('server-admin-content') && document.documentElement.classList.contains('appearance-settings') && document.querySelector('#server-admin-content button').disabled)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/updates"]').click();'app updates'`)
 		waitFor("updates keep settings tree and default enabled", `String(!!document.getElementById('update-settings-content') && document.documentElement.classList.contains('appearance-settings') && document.querySelector('[name="automatic_updates"]').checked)`, "true")
+		waitFor("unchanged preference disables save", `String(document.querySelector('#automatic-updates-form button').disabled)`, "true")
+		b.evaluate(`document.getElementById('automatic-updates').click();document.querySelector('[hx-target="#update-check-result"]').click();'check for updates'`)
+		waitFor("available version", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely 1.2.3 is available.")
+		waitFor("check preserves unsaved preference and allows another check", `String(!document.getElementById('automatic-updates').checked && !document.querySelector('[hx-target="#update-check-result"]').disabled)`, "true")
+		b.evaluate(`document.querySelector('#automatic-updates-form button').click();'save preference'`)
+		waitFor("saved preference", `String(document.querySelector('#automatic-updates-form .settings-footer').textContent.includes('Update settings saved.') && document.querySelector('#automatic-updates-form button').disabled && !document.getElementById('automatic-updates').checked)`, "true")
+		waitFor("save preserves the update result", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely 1.2.3 is available.")
+		delayUpdateCheck.Store(true)
+		b.evaluate(`document.querySelector('[hx-target="#update-check-result"]').click();'check again'`)
+		waitFor("check pending", `document.getElementById('update-check-result').textContent`, "Checking for updates…")
+		b.evaluate(`document.getElementById('automatic-updates').click();'change preference'`)
+		waitFor("editing clears the previous save confirmation", `String(!document.querySelector('#automatic-updates-form .settings-footer').innerText.includes('Update settings saved.') && !document.querySelector('#automatic-updates-form button').disabled)`, "true")
+		b.evaluate(`document.querySelector('#automatic-updates-form button').click();'save during check'`)
+		waitFor("preference saved during check", `String(document.getElementById('automatic-updates').defaultChecked && document.querySelector('#automatic-updates-form button').disabled && document.querySelector('#automatic-updates-form .settings-footer').innerText.includes('Update settings saved.'))`, "true")
+		close(finishUpdateCheck)
+		waitFor("check completes after save", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely is up to date.")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/computer"]').click();'computer settings'`)
 		waitFor("computer keeps settings tree", `String(!!document.getElementById('computer-settings-content') && document.documentElement.classList.contains('appearance-settings') && document.getElementById('appearance-settings-nav').getBoundingClientRect().width > 0 && !document.documentElement.classList.contains('task-list-collapsed'))`, "true")
 		waitFor("computer keeps retained workspace", `String(window.originalWorkspace.isConnected && window.originalWorkspace.closest('#settings-retained-workspace').hidden)`, "true")
@@ -162,9 +366,10 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("layout reachable from configuration", `String(!!document.querySelector('[data-settings-section="layout"]') && !document.querySelector('[data-settings-section="layout"]').hidden)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'workspace'`)
 		waitFor("workspace restored", `String(!!document.getElementById('settings-workspace') && !document.documentElement.classList.contains('appearance-settings') && document.documentElement.classList.contains('task-list-collapsed'))`, "true")
-		waitFor("original workspace and draft restored", `String(document.getElementById('settings-workspace')===window.originalWorkspace && window.workspaceDraft.isConnected && window.workspaceDraft.value==='Updated while Settings is open')`, "true")
-		if n := workspaceRequests.Load(); n != 1 {
-			t.Fatalf("workspace reloaded on return: %d requests", n)
+		waitFor("workspace refreshed and draft restored", `String(document.getElementById('settings-workspace')!==window.originalWorkspace && window.workspaceDraft.isConnected && window.workspaceDraft.value==='Updated while Settings is open')`, "true")
+		waitFor("selected file retained", `document.querySelector('#draft input').files[0]?.name`, "draft.txt")
+		if n := workspaceRequests.Load(); n != 2 {
+			t.Fatalf("expected one fresh request on return: %d requests", n)
 		}
 		waitFor("independent board scroll restored", `JSON.stringify([document.getElementById('kanban-board').scrollTop,document.querySelector('[data-category=backlog]').scrollTop,document.querySelector('[data-status=running]').scrollTop,document.querySelector('[data-status=pending]').scrollTop])`, "[80,120,180,240]")
 		b.evaluate(`document.getElementById('open-settings').click();'settings again'`)
@@ -174,7 +379,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`history.forward();'forward to settings'`)
 		waitFor("browser forward reopens settings", `String(document.documentElement.classList.contains('appearance-settings') && !!document.getElementById('themes-container'))`, "true")
 		b.evaluate(`history.back();'back to retained workspace'`)
-		waitFor("browser back restores same workspace", `String(!document.documentElement.classList.contains('appearance-settings') && document.getElementById('settings-workspace')===window.originalWorkspace)`, "true")
+		waitFor("browser back refreshes workspace", `String(!document.documentElement.classList.contains('appearance-settings') && !!document.getElementById('settings-workspace') && window.workspaceDraft.isConnected)`, "true")
 		b.evaluate(`document.getElementById('open-settings').click();'settings for search'`)
 		waitFor("settings before search", `String(document.documentElement.classList.contains('appearance-settings'))`, "true")
 		b.evaluate(`document.getElementById('task-list-search-toggle').click();var input=document.getElementById('task-list-search-input');input.value='themes';input.dispatchEvent(new Event('input'));'search settings'`)
@@ -182,8 +387,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`document.getElementById('task-list-search-input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));document.querySelector('#appearance-settings-nav [data-settings-back]').click();'back after search'`)
 		waitFor("workspace restored after settings search", `String(!!document.getElementById('settings-workspace') && !document.documentElement.classList.contains('appearance-settings'))`, "true")
 
-		if n := workspaceRequests.Load(); n != 1 {
-			t.Fatalf("workspace reloaded by Back or Search: %d requests", n)
+		if n := workspaceRequests.Load(); n != 5 {
+			t.Fatalf("expected initial load and four returns: %d requests", n)
 		}
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.evaluate(`document.getElementById('open-settings').click();'mobile settings'`)
@@ -202,6 +407,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`htmx.ajax('GET','/tasks?project_id=second',{target:'#main-content',swap:'innerHTML'}).then(()=>history.replaceState(history.state,'','/tasks?project_id=second'));'second tab'`)
 		waitFor("second project workspace", `String(location.search==='?project_id=second' && !document.getElementById('themes-container') && !document.getElementById('settings-retained-workspace'))`, "true")
 		b.evaluate(`window.workspaceNavigation.navigate('/themes?project_id=first',true);'return to first settings'`)
+		// The Back link can still have the first project's URL from its previous visit.
+		waitFor("first settings mounted again", `String(location.search==='?project_id=first' && !!document.getElementById('themes-container'))`, "true")
 		waitFor("first settings return destination", `document.querySelector('#appearance-settings-nav [data-settings-back]').getAttribute('href')`, "/tasks?project_id=first&category=backlog#board")
 		waitFor("second workspace is not retained by first settings", `String(!document.getElementById('settings-retained-workspace'))`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'return to first workspace'`)
@@ -239,6 +446,17 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'back to original thread'`)
 		waitFor("original thread restored", `String(location.pathname==='/tasks/first-thread' && location.search==='?project_id=first' && !!document.getElementById('task-thread-view') && !document.documentElement.classList.contains('appearance-settings'))`, "true")
 
+		b.evaluate(`window.openVibelyNavigate('/tasks?project_id=first');'board'`)
+		waitFor("board loaded", `String(!!document.getElementById('settings-workspace'))`, "true")
+		b.evaluate(`document.getElementById('open-settings').click();'open settings before failure'`)
+		waitFor("settings before failure", `String(!!document.getElementById('settings-retained-workspace'))`, "true")
+		failWorkspace.Store(true)
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'return to unavailable workspace'`)
+		waitFor("failed refresh replaces retained board", `String(!document.getElementById('settings-workspace') && !!document.querySelector('[data-page-load-error] button') && location.pathname==='/tasks')`, "true")
+		failWorkspace.Store(false)
+		b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
+		waitFor("board retry", `String(!!document.getElementById('settings-workspace') && location.search==='?project_id=first')`, "true")
+
 		// Search on a direct Settings link does not need a workspace request.
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		failWorkspace.Store(true)
@@ -253,8 +471,68 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 	})
 }
 
+func TestBrowserFunctional_SettingsBackReloadsWaitingWorkspace(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	const taskURL = "/tasks/waiting?project_id=first&tab=chat"
+	for _, tc := range []struct {
+		kind          string
+		readyOnReturn bool
+	}{{"server", true}, {"server", false}, {"repository", true}, {"repository", false}} {
+		kind := tc.kind
+		name := kind + "-ready"
+		if !tc.readyOnReturn {
+			name = kind + "-waiting"
+		}
+		t.Run(name, func(t *testing.T) {
+			var ready atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				var content templ.Component
+				switch r.URL.Path {
+				case "/tasks/waiting":
+					if ready.Load() {
+						content = templ.Raw(`<div id="connected">Connected</div>`)
+					} else if kind == "repository" {
+						content = layout.RepositoryWaitingContent()
+					} else {
+						content = layout.ServerWaitingContent("Oldmac")
+					}
+				case "/servers":
+					content = templ.Raw(`<div id="servers-container">Servers</div>`)
+				default:
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				if r.Header.Get("HX-Request") != "true" {
+					if err := layout.Base("Waiting", []models.Project{{ID: "first", Name: "First"}}, "first").Render(templ.WithChildren(r.Context(), content), w); err != nil {
+						t.Error(err)
+					}
+				} else if err := content.Render(r.Context(), w); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			runComposerFocusCDP(t, chrome, server.URL+taskURL, "settings-waiting-"+name, func(b *composerFocusCDP) {
+				b.waitFor("waiting workspace", `String(document.readyState==='complete' && !!document.querySelector('[data-`+kind+`-waiting]'))`, "true")
+				b.evaluate(`window.oldWait=document.querySelector('[data-` + kind + `-waiting]');document.querySelector('#appearance-settings-nav [data-nav-base="/servers"]').click();'open settings'`)
+				b.waitFor("settings settled", `String(!!document.querySelector('#servers-container') && document.documentElement.classList.contains('appearance-settings'))`, "true")
+				ready.Store(tc.readyOnReturn)
+				b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));document.querySelector('[data-settings-back]').click();'back'`)
+				if !tc.readyOnReturn {
+					b.waitFor("fresh offline listener", `String(!window.oldWait.isConnected && !!document.querySelector('[data-`+kind+`-waiting]') && !window.openVibelyNavigationSelectionURL())`, "true")
+					ready.Store(true)
+					b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));'reconnected'`)
+				}
+				b.waitFor("original destination ready", `String(!!document.querySelector('#connected'))+'|'+location.pathname+location.search`, "true|"+taskURL)
+			})
+		})
+	}
+}
+
 // Outside clicks dismiss the shared picker before navigation handlers run.
-// A second click navigates, and retained composers remain usable.
+// Opening Settings from the avatar menu must leave retained composers usable.
 func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -263,10 +541,19 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 		}
 		var content templ.Component
 		switch r.URL.Path {
+		case "/tasks/sidebar":
+			content = templ.Raw(`<div id="picker-sidebar-ready"></div>`)
+		case "/conversation/model-options":
+			if err := components.ComposerModelOptions([]models.LLMConfig{
+				{ID: "model", Name: "Test model", Provider: models.ProviderOpenAI, Model: "test"},
+			}, "model").Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
 		case "/agents":
 			content = templ.Raw(`<div id="agents-container">Agents</div>`)
-		case "/models":
-			content = templ.Raw(`<div id="models-container">Models</div>`)
+		case "/providers":
+			content = templ.Raw(`<div id="providers-container">Providers</div>`)
 		case "/chat", "/tasks/picker-thread":
 			content = components.ChatInputForm(components.ChatInputFormConfig{
 				FormID: "picker-form", InputID: "picker-message", TargetID: "messages",
@@ -294,22 +581,33 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+route, "settings-picker", func(b *composerFocusCDP) {
 				b.waitFor("picker ready", `String(document.readyState==='complete' && !!window.ovModelPicker && !!window.workspaceNavigation && !!document.querySelector('.chat-model-select'))`, "true")
 				b.waitFor("shared selector chevron spacing", `String(Array.from(document.querySelectorAll('.chat-model-select,.chat-mode-select')).every(b=>{const label=b.querySelector('.chat-custom-select-label').getBoundingClientRect(),arrow=b.querySelector('svg').getBoundingClientRect(),rect=b.getBoundingClientRect();return Math.abs(arrow.left-label.right-10)<.1&&Math.abs(rect.right-arrow.right-4)<.1}))`, "true")
+				// Let the delayed sidebar fallback finish before counting HTMX requests during dismissal.
+				b.waitFor("sidebar loaded", `String(!!document.querySelector('#task-list-groups #picker-sidebar-ready'))`, "true")
 				b.evaluate(`window.originalPickerButton=document.querySelector('.chat-model-select');window.ovModelPicker.open(window.originalPickerButton);'opened'`)
 				b.waitFor("picker visible", `String(!document.getElementById('conversation-model-picker').hidden)`, "true")
 				b.click(`#conversation-model-picker .ov-mp-provider`)
 				b.waitFor("provider tab active", `String(document.querySelector('#conversation-model-picker .ov-mp-provider')?.getAttribute('aria-selected')==='true')`, "true")
 				b.evaluate(`window.pickerNavigationRequests=0;document.addEventListener('htmx:beforeRequest',()=>window.pickerNavigationRequests++);window.pickerOriginalURL=location.href;'watch navigation'`)
-				b.clickMenuBackdrop(`#sidebar [data-settings-entry]`)
+				b.clickMenuBackdrop(`#sidebar-user-menu-trigger`)
 				b.waitFor("first click only dismisses", `String(document.getElementById('conversation-model-picker').hidden && window.originalPickerButton.getAttribute('aria-expanded')==='false' && location.href===window.pickerOriginalURL && !document.getElementById('settings-retained-workspace') && window.pickerNavigationRequests===0 && !window._sidebarNavigating)`, "true")
-				b.click(`#sidebar [data-settings-entry]`)
+				b.click(`#sidebar-user-menu-trigger`)
+				b.click(`#sidebar-user-menu [data-settings-entry]`)
 				b.waitFor("workspace hidden in settings", `String(!!document.getElementById('agents-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
 				b.waitFor("picker dismissed", `String(document.getElementById('conversation-model-picker').hidden && window.originalPickerButton.getAttribute('aria-expanded')==='false')`, "true")
-				b.evaluate(`window.restoreSettingsWorkspace(false);window.ovModelPicker.open(window.originalPickerButton);'reopened'`)
+				// Restoring starts an asynchronous catalog refresh that disables the picker.
+				b.evaluate(`window.returnToPicker=async()=>{
+                    await new Promise(resolve=>{
+                        document.addEventListener('openvibely:workspace-restored',resolve,{once:true});
+                        document.querySelector('#appearance-settings-nav [data-settings-back]').click();
+                    });
+                    await window.originalPickerButton._ovModelState.catalogReady;
+                };'ready'`)
+				b.evaluateAwait(`(async()=>{await window.returnToPicker();window.ovModelPicker.open(window.originalPickerButton);return 'reopened';})()`)
 				b.waitFor("retained picker usable", `String(window.originalPickerButton.isConnected && !document.getElementById('conversation-model-picker').hidden)`, "true")
 				b.click(`#conversation-model-picker .ov-mp-rail-action`)
-				b.waitFor("manage models gear dismisses picker and navigates to models", `String(document.getElementById('conversation-model-picker').hidden && !!document.getElementById('models-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
-				b.evaluate(`window.restoreSettingsWorkspace(false);window.ovModelPicker.open(window.originalPickerButton);'reopened-after-models'`)
-				b.waitFor("picker reopens after returning from models", `String(window.originalPickerButton.isConnected && !document.getElementById('conversation-model-picker').hidden)`, "true")
+				b.waitFor("manage providers gear dismisses picker and navigates to providers", `String(document.getElementById('conversation-model-picker').hidden && !!document.getElementById('providers-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
+				b.evaluateAwait(`(async()=>{await window.returnToPicker();window.ovModelPicker.open(window.originalPickerButton);return 'reopened-after-providers';})()`)
+				b.waitFor("picker reopens after returning from providers", `String(window.originalPickerButton.isConnected && !document.getElementById('conversation-model-picker').hidden)`, "true")
 				// Every shared menu consumes dismissal before Settings' capture handler.
 				windowClose := `window.ovModelPicker.close(false);`
 				for _, menu := range []struct{ name, open, closed string }{
@@ -321,11 +619,12 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 					b.evaluate(windowClose + menu.open + `;'opened'`)
 					b.waitFor(menu.name+" open", `String(!(`+menu.closed+`))`, "true")
 					b.evaluate(`window.pickerNavigationRequests=0;window.pickerOriginalURL=location.href;'reset'`)
-					b.clickMenuBackdrop(`#sidebar [data-settings-entry]`)
+					b.clickMenuBackdrop(`#sidebar-user-menu-trigger`)
 					b.waitFor(menu.name+" first click only dismisses", `String((`+menu.closed+`) && location.href===window.pickerOriginalURL && window.pickerNavigationRequests===0 && !document.getElementById('settings-retained-workspace'))`, "true")
-					b.click(`#sidebar [data-settings-entry]`)
-					b.waitFor(menu.name+" second click navigates", `String(!!document.getElementById('settings-retained-workspace'))`, "true")
-					b.evaluate(`window.restoreSettingsWorkspace(false);document.getElementById('dismiss-test')?.remove();'restored'`)
+					b.click(`#sidebar-user-menu-trigger`)
+					b.click(`#sidebar-user-menu [data-settings-entry]`)
+					b.waitFor(menu.name+" Settings navigates", `String(!!document.getElementById('settings-retained-workspace'))`, "true")
+					b.evaluateAwait(`(async()=>{await window.returnToPicker();document.getElementById('dismiss-test')?.remove();return 'restored';})()`)
 				}
 
 				// The same lifecycle must work without Settings or HTMX events.
@@ -430,8 +729,6 @@ func TestBrowserFunctional_UnmarkedDropdownsConsumeOutsideClick(t *testing.T) {
 			content = AutomationsContent(nil, "project")
 		case "/fixture/chat":
 			content = ChatContent(nil, nil, "project", nil, nil, nil, false, false, 20)
-		case "/fixture/merge":
-			content = WorktreeInfoPanel(&models.Task{ID: "task", WorktreeBranch: "feature", MergeTargetBranch: "main"}, nil)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -447,14 +744,13 @@ func TestBrowserFunctional_UnmarkedDropdownsConsumeOutsideClick(t *testing.T) {
 		{"automations", "automations", "", `[aria-label="New Automation"]`, `[data-automation-new-menu]`},
 		{"chat", "chat", "", `[aria-controls="chat-actions-menu"]`, `#chat-actions-menu`},
 		{"filters", "skills", "", `[data-card-filters-button]`, `[data-card-filters-popover]`},
-		{"merge", "merge", `document.querySelector('#worktree-info-panel details').open=true`, `#merge-dropdown > [role="button"]`, `#merge-dropdown > ul`},
-		{"user", "skills", `document.getElementById('sidebar-auth-user').classList.remove('hidden');document.getElementById('sidebar-toggle').checked=true`, `#sidebar-user-menu-trigger`, `#sidebar-user-menu`},
+		{"user", "skills", `document.getElementById('sidebar-toggle').checked=true`, `#sidebar-user-menu-trigger`, `#sidebar-user-menu`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+"/fixture/"+tc.route, "dropdown-"+tc.name, func(b *composerFocusCDP) {
 				b.waitFor("page ready", `String(document.readyState==='complete' && typeof handleDropdownToggle==='function')`, "true")
 				if tc.name == "user" {
-					// The user menu belongs to the expanded sidebar, not the icon rail.
+					// Exercise the expanded sidebar on a narrow viewport.
 					b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 					b.waitFor("expanded sidebar layout", `String(!document.documentElement.hasAttribute('data-shell-frame'))`, "true")
 				}
@@ -528,8 +824,8 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 		switch r.URL.Path {
 		case "/agents":
 			content = templ.Raw(`<div id="agents-container">Agents</div>`)
-		case "/models":
-			content = templ.Raw(`<div id="models-container">Models</div>`)
+		case "/providers":
+			content = templ.Raw(`<div id="providers-container">Providers</div>`)
 		case "/ui/model-favorites":
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{}`))
@@ -578,16 +874,16 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 	for _, route := range []string{"/chat?project_id=project", "/tasks/picker-thread?project_id=project", "/chat?project_id=__all_projects__"} {
 		t.Run(route, func(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+route, "settings-model-refresh", func(b *composerFocusCDP) {
-				b.waitFor("composer ready", `String(document.readyState==='complete' && !!window.ovModelPicker && !!window.restoreSettingsWorkspace)`, "true")
+				b.waitFor("composer ready", `String(document.readyState==='complete' && !!window.ovModelPicker && !!window.workspaceNavigation && !!document.querySelector('.chat-model-select'))`, "true")
 				b.evaluate(`window.originalPicker=document.querySelector('.chat-model-select');document.getElementById('picker-message').value='Unsent draft';document.querySelector('[data-settings-entry]').click();'settings'`)
 				b.waitFor("settings retains composer", `String(!!document.getElementById('agents-container') && !!window.originalPicker.closest('#settings-retained-workspace') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
-				b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/models"]').click();'models'`)
-				b.waitFor("models settled", `String(!!document.getElementById('models-container') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
+				b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/providers"]').click();'providers'`)
+				b.waitFor("providers settled", `String(!!document.getElementById('providers-container') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
 				b.waitFor("original model list is retained", `String(!window.originalPicker.parentElement.querySelector('li[data-value="added"]'))`, "true")
 				b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
 				b.waitFor("model catalog refreshed", `String(!document.getElementById('settings-retained-workspace') && !!window.originalPicker.parentElement.querySelector('li[data-value="added"]'))`, "true")
 				b.evaluate(`window.ovModelPicker.open(window.originalPicker);'open models'`)
-				b.waitFor("new model visible in menu", `String(!document.getElementById('conversation-model-picker').hidden && document.querySelector('#conversation-model-picker .ov-mp-list').textContent.includes('Added in Settings'))`, "true")
+				b.waitFor("new model visible in menu", `String(!document.getElementById('conversation-model-picker').hidden && document.querySelector('#conversation-model-picker [data-model="added"] .ov-mp-name')?.textContent==='added')`, "true")
 				b.waitFor("draft and selection preserved", `String(document.querySelector('.chat-model-select')===window.originalPicker && window.originalPicker.dataset.currentValue==='model' && document.getElementById('picker-message').value==='Unsent draft')`, "true")
 				b.evaluate(`document.querySelector('#conversation-model-picker [data-model="added"]').click();'choose added model'`)
 				b.waitFor("new model can be selected", `document.querySelector('#picker-form [name="agent_id"]').value`, "added")
@@ -595,4 +891,269 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestBrowserFunctional_SettingsAutomationDraft(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "first", Name: "First"}
+	const editURL = "/automations/auto1/builder?project_id=first"
+	const listURL = "/automations?project_id=first"
+	var revision atomic.Int32
+	var failSettings atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		var content templ.Component
+		switch r.URL.Path {
+		case "/agents":
+			if failSettings.Swap(false) {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			content = templ.Raw(`<div id="agents-container">Agents</div>`)
+		case "/automations":
+			content = AutomationsContent(nil, project.ID)
+		case "/automations/builder", "/automations/auto1/builder":
+			page := models.AutomationBuilderPage{Source: "blank", UnsavedChanges: r.Method == http.MethodPost, YAML: "schema_version: 1\nname: Original\n"}
+			page.Result.Candidate = models.AutomationDraftCandidate{SchemaVersion: 1, Name: "Original", AutomationType: "custom", AdapterKey: "custom", Nodes: []models.AutomationDraftNode{{Key: "first", Name: "First", Type: models.AutomationNodeAgentTask, Role: "task", Config: map[string]any{"prompt": "Details prompt"}}}}
+			if r.URL.Path == "/automations/auto1/builder" {
+				page.AutomationID = "auto1"
+			}
+			if revision.Load() > 0 {
+				page.Result.Candidate.Name = "Updated on server"
+			}
+			content = AutomationBuilderContent(page, project.ID)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Header.Get("HX-Request") == "true" {
+			if err := content.Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if err := layout.Base("Automations", []models.Project{project}, project.ID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	for _, scenario := range []string{"yaml", "name", "new", "blank", "unchanged", "retry"} {
+		t.Run(scenario, func(t *testing.T) {
+			revision.Store(0)
+			url := editURL
+			if scenario == "new" {
+				url = listURL
+			} else if scenario == "blank" {
+				url = "/automations/builder?project_id=first"
+			}
+			runComposerFocusCDP(t, chrome, server.URL+url, "settings-automation-"+scenario, func(b *composerFocusCDP) {
+				b.waitFor("ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+				if scenario == "new" {
+					b.evaluate(`document.querySelector('[data-automation-new-custom]').click();'new'`)
+				}
+				b.waitFor("builder", `String(!!document.querySelector('#automation-builder')?.hasUnsavedAutomationChanges && !document.querySelector('.htmx-settling'))`, "true")
+				b.evaluate(`window.originalBuilder=document.getElementById('automation-builder');'ready'`)
+				switch scenario {
+				case "yaml", "retry":
+					b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();var field=document.querySelector('[data-automation-yaml-editor]');field.value+='\n# unsaved';field.dispatchEvent(new Event('input',{bubbles:true}));'edited'`)
+				case "name":
+					b.evaluate(`var field=document.querySelector('[data-automation-name]');field.value='Edited name';field.dispatchEvent(new Event('input',{bubbles:true}));'renamed'`)
+				}
+				if got := b.evaluate(`String(originalBuilder.hasUnsavedAutomationChanges())`); got != strconv.FormatBool(scenario != "unchanged" && scenario != "blank") {
+					t.Fatalf("unexpected initial dirty state %s", got)
+				}
+				if scenario == "retry" {
+					failSettings.Store(true)
+					b.call("Network.enable", map[string]any{}, nil)
+					b.call("Network.setBlockedURLs", map[string]any{"urls": []string{"*/agents?*"}}, nil)
+				}
+				b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+				if scenario == "retry" {
+					b.waitFor("connection failure", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "Connection failed")
+					b.call("Network.setBlockedURLs", map[string]any{"urls": []string{}}, nil)
+					for _, message := range []string{"Connection failed", "HTTP 503"} {
+						b.waitFor("ready to retry", `!document.querySelector('.htmx-settling,.htmx-swapping') && document.querySelector('[data-page-load-error] button:enabled') ? document.querySelector('[data-page-load-error] span').textContent : ''`, message)
+						b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
+					}
+				}
+				b.waitFor("Settings", `String(!!document.querySelector('#agents-container')&&!document.querySelector('.htmx-settling'))`, "true")
+				revision.Store(1)
+				if scenario == "name" {
+					b.evaluate(`history.back();'browser back'`)
+				} else {
+					b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+				}
+				b.waitFor("return to automation", `!document.getElementById('settings-retained-workspace')&&!document.querySelector('.htmx-settling,.htmx-swapping') ? location.pathname+location.search : ''`, url)
+				if scenario == "unchanged" {
+					b.waitFor("fresh saved automation", `document.querySelector('[data-automation-name]')?.value`, "Updated on server")
+					return
+				}
+				if got := b.evaluate(`String(originalBuilder===document.getElementById('automation-builder') && originalBuilder.offsetHeight>0)`); got != "true" {
+					t.Fatal("lost unsaved automation on return from Settings")
+				}
+				if scenario == "yaml" || scenario == "retry" {
+					b.waitFor("YAML draft", `String(field.offsetHeight>0 && field.value.endsWith('# unsaved'))`, "true")
+				}
+				if scenario == "name" {
+					b.waitFor("name draft", `field.value`, "Edited name")
+				}
+			})
+		})
+	}
+}
+
+func TestBrowserFunctional_SettingsNewTaskDraft(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "first", Name: "First"}
+	var failSettings atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		var content templ.Component
+		switch r.URL.Path {
+		case "/agents":
+			if failSettings.Swap(false) {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			content = templ.Raw(`<div id="agents-container">Agents</div>`)
+		case "/servers":
+			w.Header().Set("HX-Reswap", "none")
+			http.Error(w, "denied", http.StatusForbidden)
+			return
+		case "/skills":
+			http.NotFound(w, r)
+			return
+		case "/tasks/new":
+			if r.URL.Query().Has("model_options") || r.URL.Query().Has("agent_options") {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			content = NewTaskContent(&project, nil, nil, project)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Header.Get("HX-Request") != "true" {
+			content = NewTask([]models.Project{project}, &project, nil, nil)
+		}
+		if err := content.Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	for _, scenario := range []string{"back", "browser-back", "retry", "denied"} {
+		t.Run(scenario, func(t *testing.T) {
+			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id=first", "settings-new-task-"+scenario, func(b *composerFocusCDP) {
+				b.waitFor("ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+				b.evaluate(`if(!document.querySelector('[data-detail-editor="goal"]').offsetHeight) document.querySelector('#task-details-opener').click();'open'`)
+				b.click(`[data-detail-editor="goal"]`)
+				b.typeText("A draft goal")
+				b.click(`#task-detail-text-editor[open] [type="submit"]`)
+				b.click(`[data-detail-property="category"]`)
+				b.click(`#task-property-picker:popover-open [data-options="category"] [data-value="backlog"]`)
+				b.evaluate(`const files=new DataTransfer();
+					files.items.add(new File(['example'],'draft.txt',{type:'text/plain'}));
+					const file=document.getElementById('task-thread-form-file-input');
+					file.files=files.files;file.dispatchEvent(new Event('change',{bubbles:true}));
+					const msg=document.getElementById('task-message-input');
+					msg.value='draft text';msg.dispatchEvent(new Event('input',{bubbles:true}));'ready'`)
+				// Verify the values Send would submit, including controls outside the form.
+				const draft = `(()=>{const data=new FormData(document.getElementById('task-thread-form'));
+					return JSON.stringify([data.get('category'),data.get('goal'),data.get('message'),document.getElementById('main-content').innerText.includes('draft.txt')])})()`
+				const want = `["backlog","A draft goal","draft text",true]`
+				b.waitFor("draft before Settings", draft, want)
+				failSettings.Store(scenario == "retry")
+				b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+				if scenario == "retry" {
+					b.waitFor("Settings unavailable", `!document.querySelector('.htmx-settling,.htmx-swapping') && document.querySelector('[data-page-load-error] button:enabled') ? document.querySelector('[data-page-load-error] span').textContent : ''`, "HTTP 503")
+					b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
+				}
+				b.waitFor("Settings", `String(!!document.querySelector('#agents-container')&&!document.querySelector('.htmx-settling'))`, "true")
+				if scenario == "denied" {
+					for _, failure := range []struct{ route, status string }{{"/servers", "HTTP 403"}, {"/skills", "HTTP 404"}} {
+						b.click(`#appearance-settings-nav [data-nav-base="` + failure.route + `"]`)
+						b.waitFor("Settings error", `document.querySelector('.htmx-settling,.htmx-swapping') ? '' : document.querySelector('[data-page-load-error] span')?.textContent || ''`, failure.status)
+						if b.evaluate(`String(document.querySelector('#appearance-settings-nav [data-settings-back]').offsetWidth > 0 && !document.querySelector('[data-page-load-error] button'))`) != "true" {
+							t.Fatalf("expected visible Settings Back and no retry after %s", failure.status)
+						}
+					}
+					b.click(`#appearance-settings-nav [data-settings-back]`)
+				} else if scenario == "browser-back" {
+					b.evaluate(`history.back();'back'`)
+				} else {
+					b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+				}
+				b.waitFor("New Task", `String(location.pathname==='/tasks/new' && !document.querySelector('#settings-retained-workspace,.htmx-settling,.htmx-swapping') && !!document.getElementById('task-thread-form'))`, "true")
+				if got := b.evaluate(draft); got != want {
+					t.Fatalf("New Task draft after Settings = %s, want %s", got, want)
+				}
+			})
+		})
+	}
+}
+
+func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var multiple atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/auth/me":
+			w.Header().Set("Content-Type", "application/json")
+			extra := ""
+			if multiple.Load() {
+				extra = `,{"id":"acme","name":"Acme Corp","role":"member"}`
+			}
+			w.Write([]byte(`{"authenticated":true,"username":"alice","org_id":"default","org_name":"My Organization","org_menu":{"memberships":[{"id":"default","name":"My Organization","role":"owner"}` + extra + `]}}`))
+		case "/fixture/account":
+			if err := layout.Base("Account", nil, "").Render(templ.WithChildren(r.Context(), SkillsContent(nil, true)), w); err != nil {
+				t.Error(err)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/fixture/account", "account-org-menu", func(b *composerFocusCDP) {
+		b.waitFor("membership loaded", `String(document.querySelectorAll('#account-org-list .ov-menu-row').length)`, "1")
+		b.evaluate(`window.orgSearch=document.querySelector('#account-org-search');document.querySelector('#sidebar-user-menu-trigger').click();'opened'`)
+		b.waitFor("disabled create action and no search", `String(orgSearch.hidden && document.querySelector('#account-org-create:disabled').getClientRects().length>0)`, "true")
+		multiple.Store(true)
+		b.evaluateAwait(`window.refreshAccount().then(()=>'refreshed')`)
+		b.waitFor("search shown for multiple memberships", `String(orgSearch.getClientRects().length>0)`, "true")
+		b.evaluate(`orgSearch.value=' AcME ';orgSearch.dispatchEvent(new Event('input'));'filtered'`)
+		b.waitFor("matching organization only", `document.querySelector('#account-org-list').innerText.includes('My Organization')?'unfiltered':document.querySelector('#account-org-list .ov-menu-row:not([hidden]) .account-menu-organization')?.textContent`, "Acme Corp")
+		b.evaluate(`orgSearch.value='missing';orgSearch.dispatchEvent(new Event('input'));'filtered'`)
+		b.waitFor("empty results", `String(!document.querySelector('#account-org-empty').hidden)`, "true")
+		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();document.querySelector('#sidebar-user-menu-trigger').click();'reopened'`)
+		b.waitFor("search reset", `String(orgSearch.value==='' && document.querySelectorAll('#account-org-list .ov-menu-row:not([hidden])').length===2)`, "true")
+		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();'closed'`)
+		for _, view := range []struct {
+			width int
+			theme string
+		}{{1280, "dark"}, {900, "light"}} {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": view.width, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
+			b.evaluate(`document.documentElement.dataset.theme='` + view.theme + `';document.getElementById('sidebar-toggle').checked=true;'ready'`)
+			b.waitFor("avatar menu layout", `String(document.documentElement.hasAttribute('data-shell-frame'))`, strconv.FormatBool(view.width > 1024))
+			b.click("#sidebar-user-menu-trigger")
+			b.waitFor("matching action icons in "+view.theme, `String(['[data-settings-entry]', '[data-nav-base="/organization"]'].every(selector=>{
+				const icon=document.querySelector('#sidebar-user-menu '+selector+' svg').getBoundingClientRect();
+				return icon.width===16 && icon.height===16;
+			}))`, "true")
+			b.evaluate(`document.querySelector('#sidebar-user-menu [data-nav-base="/settings/account"]').focus();'focused'`)
+			for _, event := range []string{"keyDown", "keyUp"} {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9}, nil)
+			}
+			b.waitFor("Settings follows Personal account", `String(document.activeElement.matches('[data-settings-entry]'))`, "true")
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape"}, nil)
+			b.waitFor("menu dismissed", `String(!document.querySelector('#sidebar-user-menu').matches(':popover-open'))`, "true")
+		}
+	})
 }

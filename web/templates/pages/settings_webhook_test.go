@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remoteid"
+	templateui "github.com/openvibely/openvibely/web/templates"
 )
 
 func TestSettingsContent_WebhookCardsOmitEditOnlyPayloads(t *testing.T) {
@@ -30,12 +32,12 @@ func TestSettingsContent_WebhookCardsOmitEditOnlyPayloads(t *testing.T) {
 	}}
 
 	out := renderSettingsContentForWebhookTest(t, webhooks)
-	for _, forbidden := range []string{secret, largeSystem, largeTitle, largePrompt, `data-webhook-secret=`, `data-webhook-system=`, `data-webhook-agent-ids=`} {
+	for _, forbidden := range []string{secret, largeSystem, largeTitle, largePrompt, `data-webhook-token=`, `data-webhook-secret=`, `data-webhook-system=`, `data-webhook-agent-ids=`} {
 		if strings.Contains(out, forbidden) {
 			t.Fatalf("initial Settings HTML contained edit-only webhook payload/attribute %q", forbidden[:min(len(forbidden), 64)])
 		}
 	}
-	for _, expected := range []string{`data-webhook-id="wh-1"`, `data-webhook-token="token-1"`, "PagerDuty Alerts", "openWebhookEditModal('wh-1')"} {
+	for _, expected := range []string{`data-webhook-id="wh-1"`, "PagerDuty Alerts", "openWebhookEditModal('wh-1')"} {
 		if !strings.Contains(out, expected) {
 			t.Fatalf("initial Settings HTML missing expected compact webhook content %q", expected)
 		}
@@ -53,19 +55,18 @@ func TestSettingsContent_WebhookEditBlocksSaveUntilDetailsHydrate(t *testing.T) 
 	}})
 
 	for _, expected := range []string{
-		`data-webhook-mode="create"`,
 		`data-webhook-detail-ready="true"`,
-		`onsubmit="return submitWebhookForm(event)"`,
 		`id="webhook_submit_button"`,
-		`function submitWebhookForm(event)`,
-		`form.dataset.webhookMode = 'edit'`,
-		`form.dataset.webhookDetailReady = 'false'`,
-		`setWebhookSubmitState(false, 'Loading Webhook…')`,
-		`if (form && form.dataset.webhookMode === 'edit' && form.dataset.webhookDetailReady !== 'true')`,
-		`form.dataset.webhookDetailReady = 'true'`,
-		`setWebhookSubmitState(true, 'Save Webhook')`,
-		`setWebhookSubmitState(false, 'Load failed')`,
-		`params.agent_ids = selectedWebhookAgentIDs.join(',')`,
+		`id="webhook_git_auto_action" name="git_auto_action"`,
+		`id="webhook_merge_target_branch" name="merge_target_branch"`,
+		`form.dataset.webhookDetailReady=String(enabled)`,
+		`setWebhookEditorState(!id,id?'Loading Webhook…':'Save Webhook')`,
+		`if(form.dataset.webhookDetailReady!=='true') return false`,
+		`if(signal.aborted || detail.id!==id) return`,
+		`section.inert=!enabled`,
+		`field('enabled').disabled=!enabled`,
+		`setWebhookEditorState(true,'Save Webhook')`,
+		`setWebhookEditorState(false,'Load failed')`,
 	} {
 		if !strings.Contains(out, expected) {
 			t.Fatalf("rendered Settings HTML missing webhook edit hydration guard %q", expected)
@@ -161,4 +162,51 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func TestWebhookRemoteURLAvailability(t *testing.T) {
+	remote := remoteid.ID("0123456789abcdef", "project")
+	view := ChannelsSettingsView{CurrentProjectID: models.AllProjectsID}
+	if view.webhookURLUnavailable("local") || !view.webhookURLUnavailable(remote) {
+		t.Fatal("only local projects can use the browser origin")
+	}
+	view.WebhookServerURLs = map[string]string{"0123456789abcdef": "https://remote.example"}
+	if view.webhookURLUnavailable(remote) {
+		t.Fatal("remote project address unavailable in All Projects")
+	}
+	for _, scope := range []string{models.AllProjectsID, models.SharedProjectID("github.com/team/ov")} {
+		view.CurrentProjectID = scope
+		ctx := templateui.WithProjectNames(t.Context(), []models.Project{{ID: "local", Name: "ov · Local"}, {ID: remote, Name: "ov · Cloud"}})
+		var html bytes.Buffer
+		if err := webhookEditor(view).Render(ctx, &html); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(html.String(), `value="`+remote+`" data-webhook-base="https://remote.example">ov · Cloud</option>`) {
+			t.Fatalf("scope %s: connected project added at render time did not receive its server URL", scope)
+		}
+	}
+	view = ChannelsSettingsView{CurrentProjectID: remote}
+	if !view.webhookURLUnavailable(remote) {
+		t.Fatal("missing single-project address allowed local fallback")
+	}
+	view.WebhookBaseURL = "https://remote.example"
+	if view.webhookURLUnavailable(remote) {
+		t.Fatal("single-project address unavailable")
+	}
+}
+
+func TestWebhookEditorRotateSecret(t *testing.T) {
+	out := renderSettingsContentForWebhookTest(t, []models.WebhookEndpoint{{ID: "wh-1", ProjectID: "project-1"}})
+	for _, expected := range []string{
+		`id="webhook_form" hx-disabled-elt="find #webhook_rotate_secret"`,
+		`type="button" id="webhook_rotate_secret"`,
+		`pendingSecret=randomHex(32)`,
+		`event.detail.parameters.replacement_secret=pendingSecret`,
+		`draft=null; pendingSecret=''`,
+		`form.querySelector('#webhook_secret_display').value=pendingSecret`,
+	} {
+		if !strings.Contains(out, expected) {
+			t.Errorf("webhook editor missing rotation control or behavior %q", expected)
+		}
+	}
 }

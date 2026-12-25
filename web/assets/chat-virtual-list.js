@@ -11,15 +11,21 @@
     const hasVisibleArea = messages => messages.isConnected && messages.clientWidth > 0 &&
         messages.clientHeight > 0 && messages.getClientRects().length > 0;
 
-    function estimate(model, width) {
+    function estimate(row, width) {
+        const model = row.model;
         // Hidden panels have no measurable width. Retain the last measurement
         // until reveal instead of expanding measured rows back into estimates.
         if ((model.width === width || width === 0) && model.height > 0) return model.height;
         if (model.kind === 'thinking') return 36;
         if (model.kind === 'using') return 180;
         if (model.kind === 'compaction') return 36;
-        const text = model.segments.map(seg => seg.content || '').join('');
-        const lines = Math.max(text.split('\n').length, Math.ceil(text.length / Math.max(30, width / 8)));
+        // Width changes affect wrapping, not the source length or explicit breaks.
+        if (row.textLength === undefined) {
+            const text = model.segments.map(seg => seg.content || '').join('');
+            row.textLength = text.length;
+            row.lineCount = text.split('\n').length;
+        }
+        const lines = Math.max(row.lineCount, Math.ceil(row.textLength / Math.max(30, width / 8)));
         return Math.max(28, Math.min(20000, lines * 24 + 16));
     }
     // Match the renderer's large-content threshold. Entering the viewport must
@@ -32,15 +38,27 @@
         return row.sourceSize < 64 * 1024;
     }
     function sizePlaceholder(row, height, margins) {
+        const top = margins?.marginTop || '0px', bottom = margins?.marginBottom || '0px';
+        if (row.placeholderHeight === height && row.marginTop === top && row.marginBottom === bottom) return;
+        row.placeholderHeight = height;
+        row.marginTop = top;
+        row.marginBottom = bottom;
         row.placeholder.style.cssText = 'height:' + height + 'px;min-height:' + height +
-            'px;box-sizing:border-box;flex-shrink:0;margin-top:' + (margins?.marginTop || '0px') + ';margin-bottom:' + (margins?.marginBottom || '0px') + ';';
+            'px;box-sizing:border-box;flex-shrink:0;margin-top:' + top + ';margin-bottom:' + bottom + ';';
     }
     // Index DOM order only when membership changes. Search sibling intervals using
     // real layout, so margins, non-row content and delayed heights need no stale
     // prefix-height estimates. Nested virtual owners form their own sibling level.
+    // Text replacements can change layout, but never row membership or order.
+    function changesRowIndex(record) {
+        if (record.target.closest?.('[data-chat-lazy-row]')) return false;
+        for (const node of record.addedNodes) if (node.nodeType === 1) return true;
+        for (const node of record.removedNodes) if (node.nodeType === 1) return true;
+        return false;
+    }
     function indexRows(list) {
         // Explicit hydration can run before the mutation observer's microtask.
-        if (list.observer.takeRecords().some(record => !record.target.closest?.('[data-chat-lazy-row]'))) list.dirty = true;
+        if (list.observer.takeRecords().some(changesRowIndex)) list.dirty = true;
         if (!list.dirty) return;
         collect(list);
         const ordered = Array.from(list.rows.values()).sort((a, b) =>
@@ -78,6 +96,42 @@
         }
         visit(list.index);
         return found;
+    }
+    // Binary-search both boundaries at each level. Comparing every sibling
+    // with a Range is particularly expensive when copying thousands of rows.
+    function* selectedRows(rows, range) {
+        let low = 0, high = rows.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1, node = element(rows[mid]);
+            if (range.comparePoint(node, node.childNodes.length) < 0) low = mid + 1;
+            else high = mid;
+        }
+        const first = low;
+        high = rows.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (range.comparePoint(element(rows[mid]), 0) > 0) high = mid;
+            else low = mid + 1;
+        }
+        for (let i = first; i < low; i++) {
+            const row = rows[i];
+            yield row;
+            if (row.children.length) yield* selectedRows(row.children, range);
+        }
+    }
+    const noPins = new Set();
+    function selectionPins(list, selection) {
+        if (!selection?.rangeCount || selection.isCollapsed) return noPins;
+        const range = selection.getRangeAt(0);
+        if (!range.intersectsNode(list.messages)) return noPins;
+        const pins = new Set();
+        for (const row of selectedRows(list.index, range)) {
+            pins.add(row);
+            // Beyond 51, protect just the actual endpoints below. Never walk
+            // the remainder of a long selection until the user copies it.
+            if (pins.size > 51) return noPins;
+        }
+        return pins;
     }
     function saveAnchor(list, followMovement) {
         const messages = list.messages;
@@ -293,7 +347,7 @@
                 if (list.frame === null) list.frame = requestAnimationFrame(() => refresh(list));
             };
             list.observer = new MutationObserver(records => {
-                if (records.some(record => !record.target.closest?.('[data-chat-lazy-row]'))) list.dirty = true;
+                if (records.some(changesRowIndex)) list.dirty = true;
                 list.schedule();
             });
             list.resize = typeof ResizeObserver === 'function' ? new ResizeObserver(list.schedule) : null;
@@ -370,14 +424,14 @@
         // schedules another pass when the chat area becomes visible again.
         if (!hasVisibleArea(list.messages)) return [];
         compensateLateLayout(list);
-        list.observer.disconnect();
         indexRows(list);
+        list.observer.disconnect();
         const width = list.messages.clientWidth;
         if (list.width !== width) {
             const restore = saveAnchor(list), restored = [];
             list.rows.forEach(row => {
                 if (row.lazy) {
-                    if (!row.node?.isConnected) sizePlaceholder(row, estimate(row.model, width));
+                    if (!row.node?.isConnected) sizePlaceholder(row, estimate(row, width));
                 } else mount(row, restored);
             });
             restoreScroll(restored);
@@ -398,19 +452,32 @@
         const nearby = windowRows(list,
             bounds.top - (movement < 0 || prepareInitialLookahead ? lookahead + buffer : buffer),
             bounds.bottom + (movement > 0 ? lookahead : buffer));
-        const candidates = suspended || list.selecting || list.rows.size < 40 ? Array.from(list.rows.values()) :
-            Array.from(new Set([...list.mounted, ...nearby.keys()]));
+        // Chrome's native Select All reports text endpoints inside the first
+        // and last rows, rather than boundaries on the transcript itself.
+        if (list.selectAll) {
+            const range = selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0);
+            list.selectAll = !!(range && list.index.length && range.intersectsNode(element(list.index[0])) &&
+                range.intersectsNode(element(list.index[list.index.length - 1])));
+        }
+        const showAll = suspended || list.selectAll;
+        const pins = showAll ? noPins : selectionPins(list, selection);
+        const candidates = showAll || list.rows.size < 40 ? Array.from(list.rows.values()) :
+            Array.from(new Set([...list.mounted, ...nearby.keys(), ...pins]));
         candidates.forEach(row => {
             const mounted = !!row.node?.isConnected;
             const el = element(row);
             const rect = nearby.get(row) || el.getBoundingClientRect();
             const protectedRow = mounted && (row.loading || row.node.contains(document.activeElement) ||
-                (selection && !selection.isCollapsed && selection.containsNode(row.node, true)) ||
+                (selection && !selection.isCollapsed && (row.node.contains(selection.anchorNode) || row.node.contains(selection.focusNode))) ||
                 row.node.querySelector('video, audio, iframe, [data-file-html-expanded], [data-chat-input-request-id]'));
-            // Find/selection retain all rows, but must still render newly added
+            // Find/Select All retain all rows, but must still render newly added
             // or updated content instead of freezing it as empty placeholders.
-            const visible = suspended || list.selecting || (!row.lazy && list.rows.size < 40) || protectedRow ||
-                (rect.bottom >= bounds.top - buffer && rect.top <= bounds.bottom + buffer);
+            const inWindow = rect.bottom >= bounds.top - buffer && rect.top <= bounds.bottom + buffer;
+            const visible = showAll || pins.has(row) || (!row.lazy && list.rows.size < 40) || protectedRow || inWindow;
+            // A short selection can span never-visited rows. Don't add those
+            // to the retained scroll cache unless they enter the normal window.
+            if (inWindow && row.selectionOnly) row.selectionOnly = false;
+            else if (!inWindow && !row.node && pins.has(row)) row.selectionOnly = true;
             // Measure the first upward lookahead before revealing a bottom-opened
             // thread. Otherwise the first tiny gesture changes offscreen heights
             // and requires scroll corrections while WebKit is scrolling natively.
@@ -438,6 +505,12 @@
                 changes.push(() => {
                     row.node.replaceWith(row.placeholder);
                     list.mounted.delete(row);
+                    if (row.selectionOnly) {
+                        row.node = null;
+                        row.ready = false;
+                        row.scroll = null;
+                        row.selectionOnly = false;
+                    }
                 });
             }
         });
@@ -590,13 +663,15 @@
             const stablePreviews = Array.from(previews).every(([index, node]) =>
                 owner._chatVirtualRows?.[index]?.node?.contains(node));
             const incrementalMedia = stablePreviews && !owner.querySelector('.chat-svg-preview');
-            const externalChanges = list.observer.takeRecords().some(record => !record.target.closest?.('[data-chat-lazy-row]'));
+            const externalChanges = list.observer.takeRecords().some(changesRowIndex);
             if (externalChanges) list.dirty = true;
             list.observer.disconnect();
             const restore = saveAnchor(list);
             // Live projections retain completed model identities. Update changed rows
             // in place instead of detaching the entire response for every delta.
-            const previous = owner._chatVirtualRows;
+            // A transcript morph can keep the owner and its JS state while
+            // replacing its children. Rebuild rows removed by that swap.
+            const previous = owner.hasAttribute('data-chat-virtual-owner') && owner._chatVirtualRows;
             if (data.incremental && previous && owner._chatVirtualData?.activityMode === data.activityMode && incrementalMedia) {
                 owner._chatVirtualData = data;
                 const rows = previous;
@@ -610,16 +685,19 @@
                             row.ready = false;
                             row.loading = null;
                             row.sourceSize = undefined;
-                            if (!row.node?.isConnected) sizePlaceholder(row, estimate(model, width));
+                            row.textLength = undefined;
+                            row.model = model;
+                            if (!row.node?.isConnected) sizePlaceholder(row, estimate(row, width));
                         }
-                        Object.assign(row, {model, version, render:renderCurrentRow});
+                        row.version = version;
+                        row.render = renderCurrentRow;
                     } else {
                         const placeholder = document.createElement('div');
                         placeholder.setAttribute('data-virtual-chat-row', String(++nextID));
                         placeholder.setAttribute('data-chat-lazy-row', String(index));
                         placeholder.setAttribute('aria-hidden', 'true');
                         row = {lazy:true, owner, model, version, index, render:renderCurrentRow, placeholder, node:null, ready:false};
-                        sizePlaceholder(row, estimate(model, width));
+                        sizePlaceholder(row, estimate(row, width));
                         list.rows.set(placeholder, row);
                         owner.appendChild(placeholder);
                         const preceding = rows[index - 1];
@@ -674,7 +752,7 @@
             const reused = [];
             owner._chatVirtualData = data;
             owner.setAttribute('data-chat-virtual-owner', 'true');
-            const previousRows = owner._chatVirtualRows || [];
+            const previousRows = previous || [];
             owner._chatVirtualRows = data.models.map((model, index) => {
                 const previousRow = previousRows[index];
                 const version = model.segments.length === 1 ? model.segments[0]._version : undefined;
@@ -699,7 +777,7 @@
                     if (document.activeElement === document.body || document.activeElement === active) fold.querySelector('.stream-activity-summary').focus({preventScroll:true});
                     focusedActivityKey = null;
                 };
-                sizePlaceholder(row, estimate(model, width));
+                sizePlaceholder(row, estimate(row, width));
                 if (node && owner.isConnected && (owner.moveBefore || previewNodes.has(node)) && window.OVFileViewer?.commitStream) {
                     const marker = document.createComment('retained row');
                     fragment.appendChild(marker);
@@ -891,6 +969,8 @@
             // Do not clear an existing Find suspension when Select All is used.
             if (event.key.toLowerCase() === 'f') {
                 suspended = Array.from(lists.values()).some(list => hasVisibleArea(list.messages));
+            } else {
+                lists.forEach(list => { if (hasVisibleArea(list.messages)) list.selectAll = true; });
             }
             window.materializeVirtualChatRows(document.body, {visibleOnly:true});
         } else if (event.key === 'Escape') {
@@ -900,14 +980,70 @@
     });
     document.addEventListener('selectionchange', function () {
         const selection = window.getSelection();
+        const range = selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0);
         lists.forEach(list => {
-            const selecting = selection && !selection.isCollapsed &&
-                (list.messages.contains(selection.anchorNode) || list.messages.contains(selection.focusNode));
-            if (!!selecting === !!list.selecting) return;
-            list.selecting = !!selecting;
-            if (selecting) window.materializeVirtualChatRows(list.messages);
-            else list.schedule();
+            const messages = list.messages;
+            const active = range && range.intersectsNode(messages);
+            if (!active && !list.hasSelection && !list.selectAll) return;
+            list.hasSelection = !!active;
+            // Includes context-menu Select All and selections enclosing the
+            // transcript. Do not infer Select All from a long mouse drag.
+            const all = active && range.comparePoint(messages, 0) === 0 &&
+                range.comparePoint(messages, messages.childNodes.length) === 0;
+            if (all && !list.selectAll && hasVisibleArea(messages)) window.materializeVirtualChatRows(messages);
+            if (all || !active) list.selectAll = !!all;
+            list.schedule();
         });
+    });
+    function fillCopyGaps(list, range, temporary) {
+        indexRows(list);
+        const gaps = Array.from(selectedRows(list.index, range)).filter(row => row.placeholder.isConnected);
+        if (!gaps.length) return;
+        batchRowChanges(list, () => {
+            for (const row of gaps) {
+                const fresh = row.lazy && !row.ready;
+                const node = fresh ? document.createElement('div') : row.node;
+                if (fresh) {
+                    node.dataset.chatLazyRow = row.index;
+                    node.style.display = 'flow-root';
+                }
+                row.placeholder.append(node);
+                temporary.push(node);
+                if (fresh) row.render(node, row.model, row.index, true);
+                window.syncToolDisclosures?.(node);
+                // Detached expanded activity rows can contain their own
+                // virtual owners, absent from the connected row index.
+                node.querySelectorAll('[data-chat-virtual-owner]').forEach(owner => {
+                    for (const child of owner._chatVirtualRows || []) {
+                        if (child.placeholder.isConnected) gaps.push(child);
+                    }
+                });
+            }
+        });
+    }
+    document.addEventListener('copy', function (event) {
+        const selection = window.getSelection();
+        if (event.defaultPrevented || !event.clipboardData || !selection?.rangeCount || selection.isCollapsed ||
+            event.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+        const range = selection.getRangeAt(0);
+        // Fill only selected gaps for the synchronous clipboard event. Let the
+        // browser serialize partial endpoints, block separators and white space
+        // in their actual CSS context. Never copy raw segments or hidden output.
+        const temporary = [];
+        try {
+            // The selection can start or end outside the transcript. Rebuild
+            // only the selected rows in each visible transcript it crosses.
+            for (const list of lists.values()) {
+                if (range.intersectsNode(list.messages) && hasVisibleArea(list.messages)) {
+                    fillCopyGaps(list, range, temporary);
+                }
+            }
+            if (!temporary.length) return; // Keep native rich copy for complete selections.
+            event.clipboardData.setData('text/plain', selection.toString());
+            event.preventDefault();
+        } finally {
+            for (const node of temporary) node.remove();
+        }
     });
     window.addEventListener('beforeprint', () => { suspended = true; window.materializeVirtualChatRows(document.body, {synchronousThinking:true}); });
     window.addEventListener('afterprint', () => { suspended = false; lists.forEach(list => list.schedule()); });

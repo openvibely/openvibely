@@ -154,6 +154,7 @@ func TestSlackService_HandleOAuthCallback(t *testing.T) {
 	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingConnectedAt, "2024-01-02T03:04:05Z"))
 	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingOAuthState, "state-123"))
 
+	require.NoError(t, env.Fixtures.SeedMigratedChannelConnection(t.Context(), "slack", "T-old", "U-old"))
 	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/oauth.v2.access", r.URL.Path)
 		_ = r.ParseForm()
@@ -174,6 +175,10 @@ func TestSlackService_HandleOAuthCallback(t *testing.T) {
 	err := svc.HandleOAuthCallback(retrytest.Context(), "code-1", "state-123", "http://localhost:8080/channels/slack/callback")
 	require.NoError(t, err)
 
+	origin, err := env.ChannelConnections.Resolve(t.Context(), "default", "slack", "legacy:slack")
+	require.NoError(t, err)
+	require.Equal(t, "U123", origin.Account)
+	require.Equal(t, "T123", origin.Scope)
 	botToken, _ := settingsRepo.Get(retrytest.Context(), SlackSettingBotToken)
 	tokenSource, _ := settingsRepo.Get(retrytest.Context(), SlackSettingBotTokenSource)
 	botUserID, _ := settingsRepo.Get(retrytest.Context(), SlackSettingBotUserID)
@@ -2014,6 +2019,8 @@ func TestSlackService_SendToTaskUsesSharedRunnerAndQueuesActiveTask(t *testing.T
 
 	task := &models.Task{Title: "Slack task", Prompt: "work", Category: models.CategoryCompleted, Status: models.StatusCompleted, ProjectID: project.ID, AgentID: &agent.ID}
 	require.NoError(t, taskRepo.Create(ctx, task))
+	var notifications []models.ThreadInput
+	taskSvc.SetTaskInputQueuedHook(func(input models.ThreadInput) { notifications = append(notifications, input) })
 	var runnerReq ChannelTaskRunRequest
 	runnerCalled := false
 	svc.SetChannelTaskRunner(func(_ context.Context, req ChannelTaskRunRequest) {
@@ -2046,6 +2053,9 @@ func TestSlackService_SendToTaskUsesSharedRunnerAndQueuesActiveTask(t *testing.T
 	require.Len(t, inputs, 1)
 	require.Equal(t, "do more", inputs[0].Content)
 	require.Equal(t, active.ID, inputs[0].RunExecutionID)
+	require.Len(t, notifications, 1)
+	require.Equal(t, inputs[0].ID, notifications[0].ID)
+	require.Equal(t, active.ID, notifications[0].RunExecutionID)
 	require.Equal(t, models.TaskOriginSlack, inputs[0].Source)
 	require.Equal(t, "C1", inputs[0].SlackChannelID)
 	require.Equal(t, "1710000000.100000", inputs[0].SlackThreadTS)
@@ -2311,6 +2321,7 @@ func TestSlackService_SendOutboundMessage_MissingTokenReturnsCleanError(t *testi
 	res := svc.SendOutboundMessage(context.Background(), "C123", "", "hello")
 	require.False(t, res.OK)
 	require.Contains(t, res.Error, "slack bot token is not configured")
+	require.True(t, res.SafeToRetry)
 }
 
 func TestSlackService_ConnectURLIncludesFilesReadScope(t *testing.T) {
@@ -2485,6 +2496,137 @@ func TestSlackService_EventFilteringPreservesAttachmentAndBlockFileReferences(t 
 	require.Equal(t, slackTestURL("/attachment-shot.png"), received[0].Files[0].URLPrivate)
 	require.Equal(t, "F-BLOCK", received[0].Files[1].ID)
 	require.Equal(t, "block-shot.png", received[0].Files[1].Name)
+}
+
+func TestSlackService_AppMentionBlockURLDoesNotDuplicateUploadedFile(t *testing.T) {
+	env := teststores.New(t)
+	settingsRepo := env.Settings
+	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotUserID, "UBOT"))
+
+	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	var received []slackIncomingMessage
+	svc.processIncomingMessageFn = func(msg slackIncomingMessage) { received = append(received, msg) }
+
+	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+		User:      "U1",
+		Channel:   "C1",
+		Text:      "<@UBOT> compare these screenshots",
+		TimeStamp: "1710000000.200000",
+		Files: []slack.File{
+			{ID: "F1", Name: "one.png", Mimetype: "image/png", URLPrivate: slackTestURL("/one.png")},
+			{ID: "F2", Name: "two.png", Mimetype: "image/png", URLPrivate: slackTestURL("/two.png")},
+			{ID: "F3", Name: "three.png", Mimetype: "image/png", URLPrivate: slackTestURL("/three.png")},
+		},
+		Blocks: slack.Blocks{BlockSet: []slack.Block{
+			slack.NewImageBlockSlackFile(&slack.SlackFileObject{URL: slackTestURL("/one.png")}, "one.png", "b1", nil),
+		}},
+	})
+
+	require.Len(t, received, 1)
+	require.Len(t, received[0].Files, 3)
+	require.Equal(t, "F1", received[0].Files[0].ID)
+	require.Equal(t, "F2", received[0].Files[1].ID)
+	require.Equal(t, "F3", received[0].Files[2].ID)
+}
+
+func TestSlackIncomingFiles_URLReferencesDedupeAgainstUploads(t *testing.T) {
+	upload := func(id, name string, path string) slack.File {
+		return slack.File{ID: id, Name: name, Mimetype: "image/png", URLPrivate: slackTestURL(path), URLPrivateDownload: slackTestURL(path + "?download=1")}
+	}
+	urlBlock := func(url string) slack.Blocks {
+		return slack.Blocks{BlockSet: []slack.Block{
+			slack.NewImageBlockSlackFile(&slack.SlackFileObject{URL: url}, "block.png", "b1", nil),
+		}}
+	}
+	ids := func(files []slackIncomingFile) []string {
+		out := make([]string, 0, len(files))
+		for _, f := range files {
+			out = append(out, f.ID)
+		}
+		return out
+	}
+	threeUploads := []slack.File{
+		upload("F1", "one.png", "/one.png"),
+		upload("F2", "two.png", "/two.png"),
+		upload("F3", "three.png", "/three.png"),
+	}
+
+	t.Run("app mention URLPrivateDownload block", func(t *testing.T) {
+		files := slackIncomingFilesFromAppMention(slackevents.AppMentionEvent{
+			Files:  threeUploads,
+			Blocks: urlBlock(slackTestURL("/three.png?download=1")),
+		})
+		require.Equal(t, []string{"F1", "F2", "F3"}, ids(files))
+	})
+
+	t.Run("message block URLPrivate", func(t *testing.T) {
+		files := slackIncomingFilesFromMessage(&slack.Msg{
+			Files:  threeUploads,
+			Blocks: urlBlock(slackTestURL("/one.png")),
+		})
+		require.Equal(t, []string{"F1", "F2", "F3"}, ids(files))
+	})
+
+	t.Run("attachment ImageURL matches upload", func(t *testing.T) {
+		files := slackIncomingFilesFromMessage(&slack.Msg{
+			Files: threeUploads,
+			Attachments: []slack.Attachment{{
+				Title:    "two.png",
+				ImageURL: slackTestURL("/two.png"),
+			}},
+		})
+		require.Equal(t, []string{"F1", "F2", "F3"}, ids(files))
+	})
+
+	t.Run("block before upload keeps position and gains ID metadata", func(t *testing.T) {
+		files := dedupeSlackIncomingFiles([]slackIncomingFile{
+			{URLPrivate: slackTestURL("/one.png")},
+			{ID: "F1", Name: "one.png", Mimetype: "image/png", URLPrivate: slackTestURL("/one.png")},
+			{ID: "F2", Name: "two.png", URLPrivate: slackTestURL("/two.png")},
+		})
+		require.Len(t, files, 2)
+		require.Equal(t, "F1", files[0].ID)
+		require.Equal(t, "one.png", files[0].Name)
+		require.Equal(t, "image/png", files[0].Mimetype)
+		require.Equal(t, "F2", files[1].ID)
+	})
+
+	t.Run("repeated IDs collapse", func(t *testing.T) {
+		files := dedupeSlackIncomingFiles([]slackIncomingFile{
+			{ID: "F1", Name: "one.png"},
+			{ID: "F1", Name: "one.png"},
+		})
+		require.Equal(t, []string{"F1"}, ids(files))
+	})
+
+	t.Run("distinct IDs sharing a URL stay separate", func(t *testing.T) {
+		files := slackIncomingFilesFromAppMention(slackevents.AppMentionEvent{
+			Files: []slack.File{
+				upload("F1", "one.png", "/shared.png"),
+				upload("F2", "two.png", "/shared.png"),
+			},
+			Blocks: urlBlock(slackTestURL("/shared.png")),
+		})
+		require.Equal(t, []string{"F1", "F2"}, ids(files))
+	})
+
+	t.Run("distinct same-named files stay separate", func(t *testing.T) {
+		files := slackIncomingFilesFromAppMention(slackevents.AppMentionEvent{
+			Files: []slack.File{
+				{ID: "F1", Name: "shot.png", Title: "shot.png", URLPrivate: slackTestURL("/a/shot.png")},
+				{ID: "F2", Name: "shot.png", Title: "shot.png", URLPrivate: slackTestURL("/b/shot.png")},
+			},
+		})
+		require.Equal(t, []string{"F1", "F2"}, ids(files))
+	})
+
+	t.Run("four distinct files are not collapsed", func(t *testing.T) {
+		files := slackIncomingFilesFromAppMention(slackevents.AppMentionEvent{
+			Files:  append(append([]slack.File{}, threeUploads...), upload("F4", "four.png", "/four.png")),
+			Blocks: urlBlock(slackTestURL("/one.png")),
+		})
+		require.Equal(t, []string{"F1", "F2", "F3", "F4"}, ids(files))
+	})
 }
 
 func TestSlackService_EventFilteringIgnoresExternalAttachmentImageURLs(t *testing.T) {
@@ -4062,4 +4204,47 @@ func TestSlackOAuthRevocationDuringExchangePreservesCredentials(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, got, key)
 	}
+}
+
+func TestSlackService_ChatAdmissionDuringAttachmentDownload(t *testing.T) {
+	svc, env, tasks, execs, inputs, _, projectID := newSlackSocketIngressTestService(t)
+	ctx := t.Context()
+	dir := t.TempDir()
+	svc.SetUploadsDir(dir)
+	acks := 0
+	svc.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
+	turn := &models.Execution{Status: models.ExecRunning, PromptSent: "web"}
+	svc.downloadSlackAttachmentsFn = func(context.Context, []slackIncomingFile) (string, []models.Attachment, []models.ChatAttachment, error) {
+		agent, err := env.LLMConfigs.GetDefault(ctx)
+		require.NoError(t, err)
+		task := &models.Task{ProjectID: projectID, Title: "Web", Category: models.CategoryChat, Status: models.StatusRunning, Prompt: "web"}
+		require.NoError(t, tasks.Create(ctx, task))
+		turn.TaskID, turn.AgentConfigID = task.ID, agent.ID
+		require.NoError(t, execs.Create(ctx, turn))
+		path := filepath.Join(t.TempDir(), "note.txt")
+		require.NoError(t, os.WriteFile(path, []byte("note"), 0600))
+		return "", nil, []models.ChatAttachment{{FileName: "note.txt", FilePath: path, MediaType: "text/plain", FileSize: 4}}, nil
+	}
+	event := slackSocketMessageEvent("E-admission", "1710000000.400000")
+	data := event.Data.(slackevents.EventsAPIEvent)
+	message := data.InnerEvent.Data.(slackevents.MessageEvent)
+	message.Message = &slack.Msg{Files: []slack.File{{ID: "F1", Name: "note.txt", Mimetype: "text/plain", URLPrivateDownload: "https://files.slack.com/note.txt"}}}
+	data.InnerEvent.Data = message
+	event.Data = data
+	svc.handleSocketEvent(ctx, nil, event)
+	svc.handleSocketEvent(ctx, nil, event)
+	require.Equal(t, 2, acks)
+	pending, err := inputs.ListPendingForChat(ctx, projectID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, turn.ID, pending[0].RunExecutionID)
+	files, err := filepath.Glob(filepath.Join(dir, "chat", "pending", pending[0].AttachmentSessionID, "*_note.txt"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	content, err := os.ReadFile(files[0])
+	require.NoError(t, err)
+	require.Equal(t, "note", string(content))
+	all, err := tasks.ListByProject(ctx, projectID, "")
+	require.NoError(t, err)
+	require.Len(t, all, 1)
 }

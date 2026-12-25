@@ -16,6 +16,7 @@ import (
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/scheduletest"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/stretchr/testify/require"
@@ -873,10 +874,8 @@ func TestViewSchedule_AutoMergeOptionRendered(t *testing.T) {
 	}
 	modal := body[modalStart:]
 	for _, want := range []string{
-		`type="checkbox" name="auto_merge"`,
-		`Auto-merge to target branch on successful completion`,
-		`type="checkbox" name="auto_merge_on_goal_achieved"`,
-		`Auto-merge to target branch when goal is achieved`,
+		`name="git_auto_action"`, `value="merge"`, `value="create_pr"`,
+		`name="git_auto_trigger"`, `value="goal_achieved"`, `name="merge_target_branch"`,
 	} {
 		if !strings.Contains(modal, want) {
 			t.Fatalf("scheduled task modal missing %q", want)
@@ -964,24 +963,39 @@ func TestCreateScheduledTask_AutoMergeIntent(t *testing.T) {
 					t.Fatalf("expected task detail 200, got %d body=%s", detail.Code, detail.Body.String())
 				}
 				detailBody := detail.Body.String()
-				nameIndex := strings.Index(detailBody, `name="auto_merge"`)
-				if nameIndex < 0 {
-					t.Fatal("task detail missing auto_merge control")
-				}
-				tagStart := strings.LastIndex(detailBody[:nameIndex], "<input")
-				tagEnd := strings.Index(detailBody[tagStart:], ">")
-				if tagStart < 0 || tagEnd < 0 || !strings.Contains(detailBody[tagStart:tagStart+tagEnd], "checked") {
-					t.Fatalf("task detail auto_merge control is not checked: %s", detailBody[tagStart:])
+				if !strings.Contains(detailBody, `data-detail-property="git_auto_action"`) || !strings.Contains(detailBody, `data-value="merge"`) || !strings.Contains(detailBody, `data-property-label>Auto-merge</span>`) {
+					t.Fatal("scheduled merge selection missing in Details")
 				}
 			}
 		})
 	}
 }
 
+func TestCreateScheduledTask_CalendarValidatesStartInSelectedTimezone(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	endpoint := "/tasks?project_id=" + project.ID + "&from=schedule"
+	// The same clock reading is still ahead in UTC but already past in Tokyo.
+	form := url.Values{"title": {"Calendar start"}, "prompt": {"Run later"}, "category": {"scheduled"}, "priority": {"2"},
+		"run_at": {time.Now().UTC().Add(time.Hour).Format("2006-01-02T15:04")}, "timezone": {"Asia/Tokyo"}}
+	for _, repeat := range []string{"once", "daily"} {
+		form.Set("repeat_type", repeat)
+		rec := tc.HTMX().Post(endpoint).WithForm(form).Execute()
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Contains(t, rec.Body.String(), "Run at must be in the future")
+	}
+	tasks, err := tc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	require.NoError(t, err)
+	require.Empty(t, tasks)
+	form.Set("timezone", "UTC")
+	rec := tc.HTMX().Post(endpoint).WithForm(form).Execute()
+	require.Equal(t, http.StatusOK, rec.Code)
+}
+
 func TestCreateScheduledTask_NativeFormRedirectsToProjectSchedule(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
-	runAt := time.Now().Add(-2 * time.Minute).Format("2006-01-02T15:04")
+	runAt := futureScheduleFormTime().Format("2006-01-02T15:04")
 
 	rec := tc.HTTP().Post("/tasks?project_id=" + project.ID + "&from=schedule").WithForm(url.Values{
 		"title":           {"Native Scheduled Task"},
@@ -1473,33 +1487,6 @@ func TestUpdateProjectWorkerLimit_Zero_RemovesLimit(t *testing.T) {
 	}
 }
 
-// ---- GlobalWorkerStats / ProjectWorkerStats / ModelWorkerStats ----
-
-func TestGlobalWorkerStats(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	rec := tc.HTTP().Get("/workers/stats/global").Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-}
-
-func TestProjectWorkerStats(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	tc.CreateProject().Build()
-	rec := tc.HTTP().Get("/workers/stats/projects").Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-}
-
-func TestModelWorkerStats(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	rec := tc.HTTP().Get("/workers/stats/models").Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-}
-
 // ---- Capacity API ----
 
 func TestGetProjectCapacity_NotFound(t *testing.T) {
@@ -1916,6 +1903,94 @@ func TestTaskPanelScheduleEditPreservesNextRun(t *testing.T) {
 	}
 }
 
+func TestTaskPanelPreservesConcurrentScheduleEdits(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	next := futureScheduleFormTime().UTC().Add(47 * time.Second)
+	anchor := next.Add(-24 * time.Hour)
+	// The task picker opened on hourly runs before another editor changed the schedule.
+	schedule := &models.Schedule{TaskID: task.ID, Timezone: "America/Los_Angeles", RunAt: anchor, NextRun: &next, RepeatType: models.RepeatMinutes, RepeatInterval: 3, Enabled: true, ClearContextOnStart: true}
+	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
+	endpoint := "/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel"
+	edit := func(unit, interval string, clear ...string) *models.Schedule {
+		t.Helper()
+		form := url.Values{
+			"original_timezone": {"America/New_York"}, "timezone": {"America/New_York"},
+			"original_run_at": {"2020-01-01T12:00"}, "run_at": {"2020-01-01T12:00"},
+			"original_repeat_type": {"hours"}, "repeat_type": {unit},
+			"original_repeat_interval": {"1"}, "repeat_interval": {interval},
+			"original_clear_context_on_start": {"true"}, "clear_context_on_start": clear,
+		}
+		rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
+		require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+		stored, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		require.Equal(t, "America/Los_Angeles", stored.Timezone)
+		return stored
+	}
+	contextEdit := edit("hours", "1", "false")
+	require.False(t, contextEdit.ClearContextOnStart)
+	require.Equal(t, models.RepeatMinutes, contextEdit.RepeatType)
+	require.Equal(t, 3, contextEdit.RepeatInterval)
+	require.Equal(t, anchor, contextEdit.RunAt)
+	require.Equal(t, next, *contextEdit.NextRun)
+
+	intervalEdit := edit("hours", "5", "false", "true")
+	require.False(t, intervalEdit.ClearContextOnStart)
+	require.Equal(t, models.RepeatHours, intervalEdit.RepeatType)
+	require.Equal(t, 5, intervalEdit.RepeatInterval)
+	require.Equal(t, next, *intervalEdit.NextRun)
+
+	unitEdit := edit("daily", "1", "false", "true")
+	require.Equal(t, models.RepeatDaily, unitEdit.RepeatType)
+	require.Equal(t, 1, unitEdit.RepeatInterval)
+	require.False(t, unitEdit.ClearContextOnStart)
+}
+
+func TestTaskPanelScheduleHiddenSeconds(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	next := futureScheduleFormTime().UTC().Add(47 * time.Second)
+	anchor := next.Add(-24 * time.Hour)
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: anchor, NextRun: &next, RepeatType: models.RepeatSeconds, RepeatInterval: 30, Enabled: true, ClearContextOnStart: true}
+	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
+	endpoint := "/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel"
+	original := ""
+	edit := func(at time.Time, interval string) *models.Schedule {
+		t.Helper()
+		form := url.Values{"original_run_at": {original}, "run_at": {at.Local().Format("2006-01-02T15:04")}, "repeat_type": {"seconds"}, "repeat_interval": {interval}, "clear_context_on_start": {"false"}}
+		rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
+		require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+		stored, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		return stored
+	}
+	unchanged := edit(next, "30")
+	require.Equal(t, anchor, unchanged.RunAt)
+	require.Equal(t, next, *unchanged.NextRun)
+	require.False(t, unchanged.ClearContextOnStart)
+	changed := edit(next, "15")
+	require.Equal(t, next, changed.RunAt)
+	require.Equal(t, next, *changed.NextRun)
+	// The displayed run passed while the editor was open.
+	stale := time.Now().Add(-time.Minute)
+	original = stale.Local().Format("2006-01-02T15:04")
+	advanced := edit(stale, "10")
+	require.Equal(t, next, advanced.RunAt)
+	require.Equal(t, 10, advanced.RepeatInterval)
+	past := tc.HTTP().Put(endpoint).WithForm(url.Values{
+		"original_run_at": {original}, "run_at": {stale.Add(-time.Minute).Local().Format("2006-01-02T15:04")},
+		"repeat_type": {"seconds"}, "repeat_interval": {"10"},
+	}).Execute()
+	require.Equal(t, http.StatusBadRequest, past.Code)
+	moved := edit(next.Add(time.Minute), "15")
+	require.Equal(t, next.Truncate(time.Minute).Add(time.Minute), *moved.NextRun)
+}
+
 func TestConversationScheduleFormsCreateRunnableSchedules(t *testing.T) {
 	for _, repeat := range []string{"once", "daily"} {
 		t.Run(repeat, func(t *testing.T) {
@@ -2037,4 +2112,468 @@ func TestUpdateSchedule_OneTimeRunValidation(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestParseScheduleFormTimezone(t *testing.T) {
+	for _, tc := range []struct{ zone, date, want string }{
+		{"America/New_York", "2026-12-22T09:00", "2026-12-22T14:00:00Z"},
+		{"Asia/Kathmandu", "2026-12-22T00:30", "2026-12-21T18:45:00Z"},
+		{"America/New_York", "2026-03-08T02:30", "2026-03-08T07:30:00Z"},
+		{"Mars/Invalid", "2026-12-22T09:00", ""},
+	} {
+		form := url.Values{"timezone": {tc.zone}, "run_at": {tc.date}}
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
+		got, err := parseScheduleForm(echo.New().NewContext(req, httptest.NewRecorder()), models.RepeatDaily)
+		if tc.want == "" {
+			var httpErr *echo.HTTPError
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, 400, httpErr.Code)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, tc.zone, got.timezone)
+		require.Equal(t, tc.want, got.runAt.Format(time.RFC3339))
+	}
+}
+
+func TestScheduleTimezoneCreateEditAndDrag(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	form := url.Values{"run_at": {"2040-01-02T09:15"}, "repeat_type": {"daily"}, "repeat_interval": {"1"}, "timezone": {"America/New_York"}}
+	rec := tc.HTTP().Post("/tasks/" + task.ID + "/schedule").WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+	require.NoError(t, err)
+	require.Len(t, schedules, 1)
+	sched := schedules[0]
+	require.Equal(t, "America/New_York", sched.Timezone)
+	require.Equal(t, "2040-01-02T14:15:00Z", sched.NextRun.UTC().Format(time.RFC3339))
+	form.Set("original_run_at", form.Get("run_at"))
+	form.Set("original_timezone", form.Get("timezone"))
+	form.Set("timezone", "America/Los_Angeles")
+	endpoint := "/schedules/" + sched.ID
+	rec = tc.HTTP().Put(endpoint).WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	checkRun := func(want string) {
+		t.Helper()
+		saved, err := tc.scheduleRepo.GetByID(context.Background(), sched.ID)
+		require.NoError(t, err)
+		require.Equal(t, "America/Los_Angeles", saved.Timezone)
+		require.Equal(t, want, saved.NextRun.UTC().Format(time.RFC3339))
+	}
+	checkRun("2040-01-02T17:15:00Z")
+	rec = tc.HTTP().Patch(endpoint + "/reschedule").WithForm(url.Values{"calendar_timezone": {"Asia/Tokyo"}, "new_date": {"2040-01-03"}, "hour": {"8"}}).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	checkRun("2040-01-02T23:15:00Z")
+}
+
+func TestRescheduleTask_SpringForwardGap(t *testing.T) {
+	for _, mode := range []string{"single", "group"} {
+		t.Run(mode, func(t *testing.T) {
+			tc := NewStoreTestContext(t)
+			project := tc.CreateProject().Build()
+			zone, err := time.LoadLocation("America/New_York")
+			require.NoError(t, err)
+			create := func(hour int) string {
+				task := tc.CreateTask(project.ID).WithTitle(fmt.Sprintf("DST %d", hour)).Build()
+				start := time.Date(2036, 3, 8, hour, 30, 0, 0, zone).UTC()
+				return tc.CreateSchedule(task.ID).WithRepeatType(models.RepeatOnce).WithRunAt(start).Build().ID
+			}
+			id := create(1)
+			form := url.Values{"calendar_timezone": {zone.String()}, "new_date": {"2036-03-09"}, "hour": {"2"}}
+			ids := []string{id}
+			if mode == "group" {
+				// Moving 02:30 the previous day by one day and one hour must also
+				// land at 03:30, without normalizing the intermediate 02:30.
+				second := create(2)
+				form.Set("schedule_ids", id+","+second)
+				form.Set("source_date", "2036-03-08")
+				form.Set("source_hour", "1")
+				ids = append(ids, second)
+			}
+			rec := tc.HTMX().Patch("/schedules/" + id + "/reschedule?project_id=" + project.ID).WithForm(form).Execute()
+			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+			for _, scheduleID := range ids {
+				saved, err := tc.scheduleRepo.GetByID(context.Background(), scheduleID)
+				require.NoError(t, err)
+				require.Equal(t, "2036-03-09T03:30", saved.RunAt.In(zone).Format("2006-01-02T15:04"))
+				require.NotNil(t, saved.NextRun)
+				require.True(t, saved.NextRun.Equal(saved.RunAt))
+			}
+		})
+	}
+}
+
+func TestRescheduleSelectedOccurrences(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := context.Background()
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	start := time.Date(2036, 1, 7, 12, 15, 0, 0, time.UTC)
+	schedule := tc.CreateSchedule(task.ID).WithRunAt(start).WithRepeatType(models.RepeatHours).WithRepeatInterval(6).Build()
+	at := func(hour int) time.Time { return start.Add(time.Duration(hour) * time.Hour) }
+	drop := func(hours []int, offset int) *httptest.ResponseRecorder {
+		t.Helper()
+		var stamps []int64
+		for _, hour := range hours {
+			stamps = append(stamps, at(hour).Unix())
+		}
+		selection, err := json.Marshal(map[string][]int64{schedule.ID: stamps})
+		require.NoError(t, err)
+		from, to := at(hours[0]), at(hours[0]+offset)
+		rec := tc.HTMX().Patch("/schedules/" + schedule.ID + "/reschedule?project_id=" + project.ID).WithForm(url.Values{
+			"calendar_timezone": {"UTC"}, "source_date": {from.Format(time.DateOnly)}, "source_hour": {from.Format("15")}, "new_date": {to.Format(time.DateOnly)}, "hour": {to.Format("15")}, "occurrences": {string(selection)},
+		}).Execute()
+		return rec
+	}
+	drag := func(hours []int, offset int) *models.Schedule {
+		t.Helper()
+		rec := drop(hours, offset)
+		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+		saved, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		require.Equal(t, start, saved.RunAt)
+		return saved
+	}
+	// An occupied destination rejects the whole selection, even if the first move is valid.
+	saved := drag([]int{24, 30}, 2)
+	conflict := drop([]int{32, 6}, 6)
+	require.Equal(t, http.StatusBadRequest, conflict.Code, conflict.Body.String())
+	unchanged, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
+	require.NoError(t, err)
+	require.Equal(t, saved.OccurrenceMoves, unchanged.OccurrenceMoves)
+	require.Equal(t, start, *saved.NextRun)
+	saved = drag([]int{26}, 1)
+	require.Len(t, saved.OccurrenceMoves, 2)
+	saved = drag([]int{0}, 2)
+	require.Equal(t, at(2), *saved.NextRun)
+	cards, err := tc.taskRepo.ListWithSchedulesByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, cards, 1)
+	require.Equal(t, saved.OccurrenceMoves, cards[0].Schedule.OccurrenceMoves)
+	due, err := tc.scheduleRepo.ListDue(ctx, at(2))
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	cursor := at(2)
+	for _, hour := range []int{6, 12, 18, 27, 32, 36} {
+		next := due[0].ComputeNextRun(cursor)
+		require.NotNil(t, next)
+		require.Equal(t, at(hour), *next)
+		cursor = *next
+	}
+	saved = drag([]int{2}, -2)
+	require.Equal(t, start, *saved.NextRun)
+	require.Len(t, saved.OccurrenceMoves, 2)
+}
+
+func TestRescheduleTask_RejectPastOneTimeDrop(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	create := func(at time.Time) string {
+		task := tc.CreateTask(project.ID).WithTitle(at.String()).Build()
+		return tc.CreateSchedule(task.ID).WithRepeatType(models.RepeatOnce).WithRunAt(at).Build().ID
+	}
+	start := time.Now().UTC().Truncate(time.Hour).Add(48 * time.Hour)
+	later := start.Add(48 * time.Hour)
+	id, other := create(start), create(later)
+	past := start.Add(-72 * time.Hour)
+	form := url.Values{"calendar_timezone": {"UTC"}, "new_date": {past.Format(time.DateOnly)}, "hour": {past.Format("15")}}
+	reject := func(source string) {
+		t.Helper()
+		rec := tc.HTMX().Patch("/schedules/" + source + "/reschedule?project_id=" + project.ID).WithForm(form).Execute()
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "Run at must be in the future")
+		for key, want := range map[string]time.Time{id: start, other: later} {
+			saved, err := tc.scheduleRepo.GetByID(context.Background(), key)
+			require.NoError(t, err)
+			require.True(t, saved.RunAt.Equal(want))
+			require.NotNil(t, saved.NextRun)
+			require.True(t, saved.NextRun.Equal(want))
+		}
+	}
+	reject(id) // Older clients omit the occurrence list.
+	form.Set("source_date", start.Format(time.DateOnly))
+	form.Set("source_hour", start.Format("15"))
+	form.Set("occurrences", fmt.Sprintf(`{"%s":[%d]}`, id, start.Unix()))
+	reject(id)
+	// The dragged card lands tomorrow, but its companion would land yesterday.
+	form.Set("schedule_ids", other+","+id)
+	form.Set("occurrences", fmt.Sprintf(`{"%s":[%d],"%s":[%d]}`, other, later.Unix(), id, start.Unix()))
+	form.Set("source_date", later.Format(time.DateOnly))
+	form.Set("new_date", past.Add(48*time.Hour).Format(time.DateOnly))
+	reject(other)
+}
+
+func TestSchedulePickerFirstRunInDSTGap(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	form := url.Values{"run_at": {"2036-03-09T02:30"}, "repeat_type": {"daily"}, "timezone": {"America/New_York"}}
+	rec := tc.HTTP().Post("/tasks/" + task.ID + "/schedule?from=task-panel").WithForm(form).Execute()
+	require.Less(t, rec.Code, 400, rec.Body.String())
+	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+	require.NoError(t, err)
+	require.Len(t, schedules, 1)
+	s := schedules[0]
+	require.Equal(t, "02:30", s.LocalTime)
+	require.Equal(t, "2036-03-09T07:30:00Z", s.NextRun.UTC().Format(time.RFC3339))
+	require.Equal(t, "2036-03-10T06:30:00Z", s.ComputeNextRun(*s.NextRun).UTC().Format(time.RFC3339))
+	// A deliberate change to 03:30 shares the same first instant but changes the rule.
+	form.Set("original_run_at", form.Get("run_at"))
+	form.Set("run_at", "2036-03-09T03:30")
+	rec = tc.HTTP().Put("/schedules/" + s.ID).WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	edited, err := tc.scheduleRepo.GetByID(context.Background(), s.ID)
+	require.NoError(t, err)
+	require.Empty(t, edited.LocalTime)
+	require.Equal(t, "2036-03-10T07:30:00Z", edited.ComputeNextRun(*edited.NextRun).UTC().Format(time.RFC3339))
+}
+
+func TestRescheduleTask_RejectStaleOneTimeDrop(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	noon := time.Date(2040, 1, 2, 12, 0, 0, 0, time.UTC)
+	create := func(at time.Time) string {
+		task := tc.CreateTask(project.ID).WithTitle(at.String()).Build()
+		return tc.CreateSchedule(task.ID).WithRepeatType(models.RepeatOnce).WithRunAt(at).Build().ID
+	}
+	id, other := create(noon), create(noon.Add(time.Hour))
+	form := url.Values{"calendar_timezone": {"UTC"}, "source_date": {noon.Format(time.DateOnly)}, "source_hour": {"12"}, "new_date": {noon.Format(time.DateOnly)}, "hour": {"14"}, "occurrences": {fmt.Sprintf(`{"%s":[%d]}`, id, noon.Unix())}}
+	drop := func(source string, status int) {
+		t.Helper()
+		rec := tc.HTMX().Patch("/schedules/" + source + "/reschedule?project_id=" + project.ID).WithForm(form).Execute()
+		require.Equal(t, status, rec.Code, rec.Body.String())
+	}
+	drop(id, http.StatusNoContent)
+	// Another tab still shows noon, and tries to drag that card to 3 PM.
+	form.Set("hour", "15")
+	drop(id, http.StatusConflict)
+	// Move a current card first to verify a stale companion rolls back the batch.
+	form.Set("source_hour", "13")
+	form.Set("schedule_ids", other+","+id)
+	form.Set("occurrences", fmt.Sprintf(`{"%s":[%d],"%s":[%d]}`, other, noon.Add(time.Hour).Unix(), id, noon.Unix()))
+	drop(other, http.StatusConflict)
+	for key, want := range map[string]time.Time{id: noon.Add(2 * time.Hour), other: noon.Add(time.Hour)} {
+		saved, err := tc.scheduleRepo.GetByID(context.Background(), key)
+		require.NoError(t, err)
+		require.Equal(t, want, saved.RunAt)
+		require.Equal(t, want, *saved.NextRun)
+	}
+}
+
+func TestScheduleExplicitStartExcludesEarlierPendingMoves(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2040, 1, 9, 9, 0, 0, 0, time.UTC)
+	early := start.AddDate(0, 0, -7).Add(2 * time.Hour)
+	original := start.AddDate(0, 0, 7)
+	for _, repeat := range []models.RepeatType{models.RepeatDaily, models.RepeatWeekly} {
+		t.Run(string(repeat), func(t *testing.T) {
+			tc := NewStoreTestContext(t)
+			project := tc.CreateProject().Build()
+			task := tc.CreateTask(project.ID).Build()
+			anchor := start
+			if repeat == models.RepeatDaily {
+				anchor = start.AddDate(0, 0, -7)
+			}
+			schedule := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: anchor, RepeatType: repeat, RepeatInterval: 1, Enabled: true}
+			repo := tc.scheduleRepo
+			require.NoError(t, repo.Create(ctx, schedule))
+			require.NoError(t, repo.UpdateBatchForProject(ctx, project.ID, []string{schedule.ID}, func(s *models.Schedule) error {
+				return s.MoveOccurrences([]int64{original.Unix()}, func(time.Time) time.Time { return early }, time.Now())
+			}))
+			before, err := repo.GetByID(ctx, schedule.ID)
+			require.NoError(t, err)
+			form := url.Values{"original_run_at": {before.NextRun.UTC().Format("2006-01-02T15:04")}, "run_at": {"2040-01-09T09:00"}, "repeat_type": {"weekly"}, "repeat_interval": {"1"}, "timezone": {"UTC"}, "original_timezone": {"UTC"}, "original_repeat_type": {string(repeat)}, "original_repeat_interval": {"1"}}
+			rec := tc.HTTP().Put("/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel").WithForm(form).Execute()
+			require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+			saved, err := repo.GetByID(ctx, schedule.ID)
+			require.NoError(t, err)
+			require.Equal(t, &start, saved.NextRun)
+			require.Equal(t, &start, saved.ComputeNextRun(early.Add(-time.Hour)))
+			require.Equal(t, &original, saved.ComputeNextRun(start))
+		})
+	}
+}
+
+func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
+	scheduletest.CheckEdits(t, func(t *testing.T, initial models.Schedule) (persistence.ScheduleStore, string, string, func(string, string, models.RepeatType, int)) {
+		ctx := t.Context()
+		tc := NewStoreTestContext(t)
+		project := tc.CreateProject().Build()
+		initial.TaskID = tc.CreateTask(project.ID).Build().ID
+		require.NoError(t, tc.scheduleRepo.Create(ctx, &initial))
+		return tc.scheduleRepo, project.ID, initial.ID, func(clock, zone string, repeat models.RepeatType, interval int) {
+			row, err := tc.scheduleRepo.GetByID(ctx, initial.ID)
+			require.NoError(t, err)
+			original := row.NextRun.UTC().Format("2006-01-02T15:04")
+			form := url.Values{"original_run_at": {original}, "run_at": {original}, "repeat_type": {string(repeat)}, "repeat_interval": {fmt.Sprint(interval)}, "timezone": {zone}, "original_timezone": {initial.Timezone}, "original_repeat_type": {string(initial.RepeatType)}, "original_repeat_interval": {fmt.Sprint(initial.RepeatInterval)}}
+			if clock != "" {
+				form.Set("run_at", initial.RunAt.Format("2006-01-02T")+clock)
+			}
+			rec := tc.HTTP().Put("/schedules/" + initial.ID + "?project_id=" + project.ID + "&from=task-panel").WithForm(form).Execute()
+			require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+		}
+	})
+}
+
+func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
+	ctx := context.Background()
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	eleven := nine.Add(2 * time.Hour)
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	schedule := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
+	repo, projectID, id := tc.scheduleRepo, project.ID, schedule.ID
+	require.NoError(t, repo.UpdateBatchForProject(ctx, projectID, []string{id}, func(s *models.Schedule) error {
+		return s.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return eleven }, time.Now())
+	}))
+	endpoint := "/schedules/" + id + "?project_id=" + projectID + "&from=task-panel"
+	form := url.Values{"original_run_at": {"2040-01-02T11:00"}, "run_at": {"2040-01-02T11:00"}, "repeat_type": {"weekly"}, "repeat_interval": {"1"}, "timezone": {"UTC"}, "original_timezone": {"UTC"}, "original_repeat_type": {"daily"}, "original_repeat_interval": {"1"}}
+	rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	saved, err := repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, models.RepeatWeekly, saved.RepeatType)
+	require.Equal(t, nine, saved.RunAt)
+	require.Equal(t, &eleven, saved.NextRun)
+	require.Equal(t, &eleven, saved.ComputeNextRun(nine.Add(-time.Hour)))
+	following := nine.AddDate(0, 0, 7)
+	require.Equal(t, &following, saved.ComputeNextRun(eleven))
+
+	// Switching to hourly introduces a run before the moved occurrence.
+	form.Set("original_repeat_type", "weekly")
+	form.Set("repeat_type", "hours")
+	rec = tc.HTTP().Put(endpoint).WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	saved, err = repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	ten := nine.Add(time.Hour)
+	require.Equal(t, &ten, saved.NextRun)
+	require.Equal(t, saved.ComputeNextRun(nine.Add(-time.Hour)), saved.NextRun)
+	require.Equal(t, eleven.Unix(), saved.OccurrenceMoves[nine.Unix()])
+	require.Equal(t, &eleven, saved.ComputeNextRun(ten))
+
+	form.Set("run_at", "2040-01-02T12:00")
+	form.Set("original_run_at", "2040-01-02T10:00")
+	form.Set("original_repeat_type", "hours")
+	rec = tc.HTTP().Put(endpoint).WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	saved, err = repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, nine.Add(3*time.Hour), saved.RunAt)
+	require.Empty(t, saved.OccurrenceMoves)
+}
+
+func TestScheduleTimezoneAfterOccurrenceMove(t *testing.T) {
+	t.Run("daily to weekly", func(t *testing.T) {
+		testScheduleTimezoneAfterMove(t, models.RepeatDaily, models.RepeatWeekly, 1, 7*24*time.Hour)
+	})
+	t.Run("daily", func(t *testing.T) {
+		testScheduleTimezoneAfterMove(t, models.RepeatDaily, models.RepeatDaily, 1, 24*time.Hour)
+	})
+	t.Run("six hours", func(t *testing.T) {
+		testScheduleTimezoneAfterMove(t, models.RepeatHours, models.RepeatHours, 6, 6*time.Hour)
+	})
+}
+
+func testScheduleTimezoneAfterMove(t *testing.T, repeat, newRepeat models.RepeatType, interval int, step time.Duration) {
+	ctx := context.Background()
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	eleven := nine.Add(2 * time.Hour)
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	schedule := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: repeat, RepeatInterval: interval, Enabled: true}
+	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
+	repo, projectID, id := tc.scheduleRepo, project.ID, schedule.ID
+	require.NoError(t, repo.UpdateBatchForProject(ctx, projectID, []string{id}, func(s *models.Schedule) error {
+		return s.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return eleven }, time.Now())
+	}))
+	endpoint := "/schedules/" + id + "?project_id=" + projectID + "&from=task-panel"
+	form := url.Values{"original_run_at": {"2040-01-02T11:00"}, "run_at": {"2040-01-02T11:00"}, "repeat_type": {string(newRepeat)}, "repeat_interval": {fmt.Sprint(interval)}, "timezone": {"America/Los_Angeles"}, "original_timezone": {"UTC"}, "original_repeat_type": {string(repeat)}, "original_repeat_interval": {fmt.Sprint(interval)}}
+	rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	saved, err := repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, "America/Los_Angeles", saved.Timezone)
+	require.Equal(t, newRepeat, saved.RepeatType)
+	localNine := nine.Add(8 * time.Hour)
+	localEleven := eleven.Add(8 * time.Hour)
+	require.Equal(t, localNine, saved.RunAt)
+	require.Equal(t, localEleven.Unix(), saved.OccurrenceMoves[localNine.Unix()])
+	require.Equal(t, &localEleven, saved.NextRun)
+	following := localNine.Add(step)
+	require.Equal(t, &following, saved.ComputeNextRun(localEleven))
+}
+
+func TestScheduleDragAfterSavedTimezoneChange(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	today := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
+	tomorrow := today.AddDate(0, 0, 1)
+	now := today.Add(time.Hour)
+	s := models.Schedule{TaskID: task.ID, Timezone: "America/New_York", RunAt: today, NextRun: &tomorrow, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	repo := tc.scheduleRepo
+	require.NoError(t, repo.Create(ctx, &s))
+	s = s.WithCalendarTimezone("America/Los_Angeles", now)
+	require.NoError(t, repo.UpdateForTask(ctx, &s, task.ID))
+	eleven := tomorrow.Add(5 * time.Hour)
+	require.NoError(t, repo.UpdateBatchForProject(ctx, project.ID, []string{s.ID}, func(stored *models.Schedule) error {
+		return stored.MoveOccurrences([]int64{stored.NextRun.Unix()}, func(time.Time) time.Time { return eleven }, now)
+	}))
+	saved, err := repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	require.Equal(t, &eleven, saved.NextRun)
+	require.Equal(t, &eleven, saved.ComputeNextRun(now))
+}
+
+func TestRescheduleTask_UndoGroupedDragPreservesSkip(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	zone, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	start := time.Date(2036, 3, 8, 1, 30, 0, 0, zone).UTC()
+	// The 02:30 drop lands at 03:30 during spring forward. Undo must
+	// restore 01:30 even though subtracting the drag delta gives 02:30.
+	drop := time.Date(2036, 3, 9, 3, 30, 0, 0, zone).UTC()
+	create := func(repeat models.RepeatType) string {
+		task := tc.CreateTask(project.ID).WithTitle(string(repeat)).Build()
+		return tc.CreateSchedule(task.ID).WithRunAt(start).WithRepeatType(repeat).WithRepeatInterval(1).Build().ID
+	}
+	daily, once := create(models.RepeatDaily), create(models.RepeatOnce)
+	_, err = tc.scheduleRepo.ApplyCalendarAction(ctx, project.ID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{{ScheduleID: daily, StartAt: start.Unix(), EndAt: start.Unix() + 1}}}, time.Now())
+	require.NoError(t, err)
+	selection, err := json.Marshal(map[string][]int64{daily: {start.Unix()}, once: {start.Unix()}})
+	require.NoError(t, err)
+	form := url.Values{"source_date": {"2036-03-08"}, "source_hour": {"1"}, "new_date": {"2036-03-09"}, "hour": {"2"}, "calendar_timezone": {zone.String()}, "schedule_ids": {daily + "," + once}, "occurrences": {string(selection)}}
+	move := func() {
+		t.Helper()
+		rec := tc.HTMX().Patch("/schedules/" + daily + "/reschedule?project_id=" + project.ID).WithForm(form).Execute()
+		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	}
+	check := func(at time.Time) {
+		t.Helper()
+		saved, err := tc.scheduleRepo.GetByID(ctx, once)
+		require.NoError(t, err)
+		require.Equal(t, at, saved.RunAt)
+		state, err := tc.scheduleRepo.CalendarState(ctx, project.ID)
+		require.NoError(t, err)
+		require.Equal(t, []models.ScheduleSkip{{ScheduleID: daily, StartAt: at.Unix(), EndAt: at.Unix() + 1}}, state.Skips)
+	}
+	move()
+	check(drop)
+	form.Set("undo", "true")
+	move()
+	check(start)
+	saved, err := tc.scheduleRepo.GetByID(ctx, daily)
+	require.NoError(t, err)
+	require.Empty(t, saved.OccurrenceMoves)
+	require.Equal(t, start, *saved.NextRun)
 }

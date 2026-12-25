@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -16,35 +17,8 @@ import (
 	"github.com/openvibely/openvibely/internal/service"
 )
 
-// Managed endpoints and credentials are configured by OV, never by browser input.
 func configureManagedInference(agent *models.LLMConfig) {
-	agent.PresetSlug = "openvibely"
-	agent.AuthMethod = models.AuthMethodOAuth
-	agent.BaseURL = "https://openvibely.ai/inference/v1"
-	agent.ModelsURL = agent.BaseURL + "/models"
-	agent.Transport = "chat_completions"
-	agent.OAuthAuthorizeURL = "https://openvibely.ai/oauth/authorize"
-	agent.OAuthTokenURL = "https://openvibely.ai/oauth/token"
-	agent.OAuthClientID = "openvibely"
-	agent.OAuthClientSecret = ""
-	agent.OAuthScopes = "inference"
-	agent.APIKey = ""
-	agent.AuthHeaderName = ""
-	agent.AuthHeaderValuePrefix = ""
-	agent.ExtraHeadersJSON = ""
-	agent.ExtraBodyJSON = ""
-	agent.CustomAuthConfigJSON = llmcustomauth.MarshalConfig(llmcustomauth.Config{
-		Enabled: true, PKCE: true, StandardTokenFields: true,
-		TokenRequestFormat: "form", RefreshRequestFormat: "form",
-		RefreshURL: agent.OAuthTokenURL, RefreshIncludeGrantType: true, RefreshIncludeClient: true,
-		AuthorizationMode: "bearer", CallbackParameter: "redirect_uri", LocalCallbackHost: "localhost", LocalCallbackPath: "/callback",
-	})
-	if origin, token := managedinference.WorkspaceCredential(); token != "" {
-		agent.AuthMethod = models.AuthMethodAPIKey
-		agent.BaseURL = origin + "/inference/v1"
-		agent.ModelsURL = agent.BaseURL + "/models"
-		agent.CustomAuthConfigJSON = ""
-	}
+	managedinference.Configure(agent)
 }
 
 // ManagedInferenceAccount returns account metadata using server-held credentials.
@@ -90,6 +64,9 @@ func (h *Handler) managedInferenceBalance(ctx context.Context, agent *models.LLM
 }
 
 func (h *Handler) managedInferenceBalanceWithClient(ctx context.Context, agent *models.LLMConfig, client *http.Client) (map[string]any, error) {
+	if agent != nil && agent.IsManagedGuest() {
+		return map[string]any{"guest": true, "connected": true}, nil
+	}
 	origin, token := managedinference.WorkspaceCredential()
 	workspace := token != ""
 	if !workspace {
@@ -142,6 +119,10 @@ func (h *Handler) managedInferenceBalanceWithClient(ctx context.Context, agent *
 			if err := h.saveManagedAccountID(ctx, agent, accountID); err != nil {
 				return nil, err
 			}
+			email, _ := account["account_email"].(string)
+			if err := h.saveManagedAccountEmail(ctx, agent, email); err != nil {
+				return nil, err
+			}
 		}
 		account["billing_url"] = origin + "/billing/inference"
 		account["base_url"] = origin + "/inference/v1"
@@ -150,6 +131,17 @@ func (h *Handler) managedInferenceBalanceWithClient(ctx context.Context, agent *
 	return nil, echo.NewHTTPError(502, "Unable to load model credit.")
 }
 func (h *Handler) managedAccountUsage(ctx context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
+	if cfg.IsManagedGuest() {
+		status := "Free guest access"
+		if cfg.OAuthNeedsReauth {
+			status = "Guest access revoked. Sign in to continue."
+		} else if p, err := h.llmConfigRepo.GetProviderConnection(ctx, cfg.ProviderConnectionID); err != nil {
+			return nil, err
+		} else if p != nil && p.LastError != "" {
+			status = p.LastError
+		}
+		return &models.AccountUsageResult{Provider: "openvibely", Guest: true, GuestProviderID: cfg.ProviderConnectionID, GuestStatus: status, AccountDisplayName: "Free guest", PlanType: "Free guest", FetchedAt: time.Now()}, nil
+	}
 	raw, err := h.managedInferenceBalance(ctx, &cfg)
 	if err != nil {
 		return nil, err
@@ -178,6 +170,37 @@ func (h *Handler) saveManagedAccountID(ctx context.Context, agent *models.LLMCon
 		}
 	}
 	agent.OAuthAccountID = accountID
+	return nil
+}
+
+func (h *Handler) saveManagedAccountEmail(ctx context.Context, agent *models.LLMConfig, email string) error {
+	email = strings.TrimSpace(email)
+	if agent == nil || agent.PresetSlug != "openvibely" || agent.AuthMethod != models.AuthMethodOAuth || agent.ID == "" || agent.OAuthConnectionID == "" {
+		return nil
+	}
+	principal := managedPrincipalHash(agent.OAuthAccountID)
+	if principal == "" {
+		return nil
+	}
+	connection, err := h.llmConfigRepo.GetOAuthConnectionByID(ctx, agent.OAuthConnectionID)
+	if err != nil || connection == nil {
+		return err
+	}
+	if email == "" {
+		email = connection.ProviderDisplayName
+	}
+	if email == connection.ProviderDisplayName && connection.PrincipalHash == principal && connection.PrincipalVerified {
+		agent.OAuthProviderDisplayName = email
+		return nil
+	}
+	updated, err := h.llmConfigRepo.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, models.ProviderOpenAICompatible, agent.OAuthAccountID, email, principal)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return fmt.Errorf("OpenVibely connection changed while loading account identity")
+	}
+	agent.OAuthProviderDisplayName = email
 	return nil
 }
 

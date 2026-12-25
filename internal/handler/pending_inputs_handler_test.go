@@ -14,10 +14,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/stretchr/testify/require"
@@ -424,8 +427,9 @@ func TestTaskThreadPendingInputs_SteerEndpointUsesTaskID(t *testing.T) {
 		t.Fatalf("create queued: %v", err)
 	}
 
-	rec := tc.HTTP().Get("/tasks/" + task.ID + "/thread/pending-inputs").Execute()
+	rec := tc.HTTP().Get("/tasks/" + task.ID + "/thread/pending-inputs?reconnect=1").Execute()
 	tc.Assert(rec).StatusCode(http.StatusOK)
+	require.Equal(t, exec.ID, rec.Header().Get("X-Active-Turn-ID"))
 	body := rec.Body.String()
 	expectedPath := "/tasks/" + task.ID + "/thread/queued/" + queued.ID + "/steer?expected_turn_id=" + exec.ID
 	if !strings.Contains(body, expectedPath) {
@@ -468,7 +472,7 @@ func TestChatPendingInputs_SharedRowsAndProjectIsolation(t *testing.T) {
 	var expected bytes.Buffer
 	// Match the auth-off context supplied by the HTTP renderer.
 	renderCtx := templateui.WithMessageAuthors(ctx, false)
-	require.NoError(t, components.ChatComposerQueuedInputRows(inputs, func(input models.ThreadInput) string { return "/chat/queued/" + input.ID + "/steer" }).Render(renderCtx, &expected))
+	require.NoError(t, components.ChatComposerQueuedInputRows(inputs, components.ChatQueuedSteerEndpoint).Render(renderCtx, &expected))
 	for i := 0; i < 2; i++ {
 		rec := tc.HTTP().Get("/chat/pending-inputs?project_id=" + project.ID).Execute()
 		tc.Assert(rec).StatusCode(http.StatusOK)
@@ -479,5 +483,204 @@ func TestChatPendingInputs_SharedRowsAndProjectIsolation(t *testing.T) {
 		for _, input := range inputs {
 			require.Equal(t, 1, strings.Count(rec.Body.String(), `id="thread-input-`+input.ID+`"`))
 		}
+	}
+}
+
+func TestQueuedSteerIdleFallback(t *testing.T) {
+	for _, chat := range []bool{false, true} {
+		t.Run(fmt.Sprintf("chat=%t", chat), func(t *testing.T) {
+			h, e, configs := setupTestHandler(t)
+			ctx := t.Context()
+			agent := createAgent(t, configs)
+			project := createProject(t, h, "Idle steer")
+			task := createTask(t, h, project.ID, "Thread", func(task *models.Task) {
+				task.AgentID = &agent.ID
+				task.Status = models.StatusRunning
+				if chat {
+					task.Category = models.CategoryChat
+				}
+			})
+			first := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+			input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, TaskID: task.ID, ProjectID: project.ID, AgentConfigID: agent.ID, RunExecutionID: first.ID, Content: "send this once", Source: models.TaskOriginWeb}
+			if chat {
+				input.Scope = models.ThreadInputScopeChat
+				input.TaskID = ""
+			}
+			oldUploads := uploadsDir
+			uploadsDir = t.TempDir()
+			t.Cleanup(func() { uploadsDir = oldUploads })
+			input.AttachmentSessionID = "00000000000000000000000000000015"
+			pendingDir := filepath.Join(uploadsDir, "chat", "pending", input.AttachmentSessionID)
+			require.NoError(t, os.MkdirAll(pendingDir, 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(pendingDir, "notes.txt"), []byte("saved attachment"), 0644))
+			require.NoError(t, h.threadInputRepo.CreateQueued(ctx, input))
+			require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+			var starts []streamingResponseParams
+			h.startStreamingResponseOverride = func(p streamingResponseParams) error {
+				if p.updateWorkDone != nil {
+					p.updateWorkDone()
+				}
+				starts = append(starts, p)
+				return nil
+			}
+			endpoint := "/tasks/" + task.ID + "/thread/queued/" + input.ID + "/steer?expected_turn_id=" + first.ID
+			if chat {
+				endpoint = components.ChatQueuedSteerEndpoint(*input)
+			}
+			stale := postForm(e, strings.Replace(endpoint, first.ID, "stale", 1), nil)
+			require.Equal(t, http.StatusConflict, stale.Code)
+			require.Empty(t, starts)
+			for range 2 {
+				rec := postForm(e, endpoint, nil)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.Empty(t, rec.Body.String())
+			}
+			require.Len(t, starts, 1)
+			require.Equal(t, input.Content, starts[0].Message)
+			savedPath := filepath.Join(uploadsDir, "chat", starts[0].ExecID, "notes.txt")
+			require.Contains(t, starts[0].AttachmentContext, savedPath)
+			saved, err := os.ReadFile(savedPath)
+			require.NoError(t, err)
+			require.Equal(t, "saved attachment", string(saved))
+			stored, err := h.threadInputRepo.GetByID(ctx, input.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
+			require.Equal(t, starts[0].ExecID, stored.RunExecutionID)
+		})
+	}
+}
+
+func TestQueuedSteerEmailSession(t *testing.T) {
+	for _, state := range []string{"running", "web", "other-email", "idle", "busy", "superseded"} {
+		t.Run(state, func(t *testing.T) {
+			h, e, configs := setupTestHandler(t)
+			ctx := t.Context()
+			agent := createAgent(t, configs)
+			project := createProject(t, h, "Email steering")
+			start := func(title, session string) *models.Execution {
+				task := createTask(t, h, project.ID, title, func(task *models.Task) {
+					task.Category = models.CategoryChat
+					task.Status = models.StatusRunning
+					if session != "" {
+						task.CreatedVia = models.TaskOriginEmail
+					}
+					task.AgentID = &agent.ID
+				})
+				if session != "" {
+					require.NoError(t, h.emailTaskContextRepo.Upsert(ctx, &models.EmailTaskContext{
+						TaskID: task.ID, EmailFrom: "alice@example.com", EmailSessionKey: session,
+					}))
+				}
+				return createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+			}
+			finish := func(exec *models.Execution) {
+				require.NoError(t, h.execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "done", "", 0, 0))
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, exec.TaskID, models.StatusCompleted))
+			}
+			const session = "email:alice@example.com:<first@example.com>"
+			const other = "email:alice@example.com:<other@example.com>"
+			activeSession := session
+			switch state {
+			case "web", "idle":
+				activeSession = ""
+			case "other-email":
+				activeSession = other
+			}
+			first := start("First", activeSession)
+			input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
+				RunExecutionID: first.ID, Content: "reply", Source: models.TaskOriginEmail, EmailSessionKey: session, EmailFrom: "alice@example.com"}
+			require.NoError(t, h.threadInputRepo.CreateQueued(ctx, input))
+			if state == "idle" || state == "busy" || state == "superseded" {
+				finish(first)
+			}
+			if state == "busy" {
+				start("Other", other)
+			}
+			if state == "superseded" {
+				finish(start("Newer", other))
+			}
+			var starts []string
+			h.startStreamingResponseOverride = func(p streamingResponseParams) error {
+				if p.updateWorkDone != nil {
+					p.updateWorkDone()
+				}
+				starts = append(starts, p.ExecID)
+				return nil
+			}
+			rec := postForm(e, components.ChatQueuedSteerEndpoint(*input), nil)
+			stored, err := h.threadInputRepo.GetByID(ctx, input.ID)
+			require.NoError(t, err)
+			switch state {
+			case "running", "web", "other-email":
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.Equal(t, models.ThreadInputModeSteering, stored.InputMode)
+				require.Equal(t, first.ID, stored.TurnID)
+				require.Empty(t, starts)
+			case "idle":
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
+				require.Equal(t, []string{stored.RunExecutionID}, starts)
+				active, err := h.execRepo.FindLatestActiveChatExecution(ctx, project.ID)
+				require.NoError(t, err)
+				require.NotNil(t, active)
+				require.Equal(t, stored.RunExecutionID, active.ID)
+				reply, err := h.emailTaskContextRepo.GetByTaskID(ctx, active.TaskID)
+				require.NoError(t, err)
+				require.NotNil(t, reply)
+				require.Equal(t, session, reply.EmailSessionKey)
+				require.Equal(t, input.EmailFrom, reply.EmailFrom)
+			case "busy", "superseded":
+				require.Equal(t, http.StatusConflict, rec.Code)
+				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+				require.Empty(t, starts)
+			}
+		})
+	}
+}
+
+func TestTaskSteeringQueuesAfterFinalInputCheck(t *testing.T) {
+	ctx := t.Context()
+	h, e, configs, _ := setupTestHandlerWithStores(t)
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Git finalization")
+	task := createTask(t, h, project.ID, "Follow-up", func(task *models.Task) {
+		task.Status = models.StatusRunning
+		task.AgentID = &agent.ID
+		task.GitAutoAction = models.GitCreatePR
+	})
+	run := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) {
+		exec.Status = models.ExecRunning
+		exec.IsFollowup = true
+	})
+	queued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, RunExecutionID: run.ID, Content: "first"}
+	require.NoError(t, h.threadInputRepo.CreateQueued(ctx, queued))
+	ready, err := h.execRepo.SuccessCompletionReadiness(ctx, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, persistence.CompleteSuccessCompleted, ready)
+
+	path := "/tasks/" + task.ID + "/thread/"
+	form := url.Values{"expected_turn_id": {run.ID}, "message": {"second"}, "attachment_session_id": {"late-files"}}
+	for _, endpoint := range []string{"queued/" + queued.ID + "/steer", "steer"} {
+		rec := htmxPost(e, path+endpoint, form)
+		assertCode(t, rec, http.StatusOK)
+		assertContains(t, rec, `data-input-mode="queued"`)
+		assertNotContains(t, rec, "Steering pending")
+	}
+	active, err := h.execRepo.GetByID(ctx, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecRunning, active.Status)
+	outcome, err := h.taskRepo.CompleteExecutionSuccess(ctx, run.ID, "done", 0, 1)
+	require.NoError(t, err)
+	require.Equal(t, persistence.CompleteSuccessCompleted, outcome)
+	inputs, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, inputs, 2)
+	require.Equal(t, queued.ID, inputs[0].ID)
+	require.Equal(t, "second", inputs[1].Content)
+	require.Equal(t, "late-files", inputs[1].AttachmentSessionID)
+	for _, input := range inputs {
+		require.Equal(t, models.ThreadInputModeQueued, input.InputMode)
+		require.Empty(t, input.ExpectedTurnID)
 	}
 }

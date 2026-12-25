@@ -19,6 +19,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/agentlibrary"
 	"github.com/openvibely/openvibely/internal/agentplugins"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -200,7 +201,7 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "setAgentSection('details')") {
 		t.Errorf("expected agents page to default modal to details section")
 	}
-	if !strings.Contains(body, "let activeAgentSection = 'details'") {
+	if !strings.Contains(body, "var activeAgentSection = 'details'") {
 		t.Errorf("expected agents page to track active top-level modal section")
 	}
 	if !strings.Contains(body, "function setAgentSection(sectionName)") {
@@ -212,7 +213,7 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "class=\"flex flex-col h-[78vh]\"") {
 		t.Errorf("expected agents page to include fixed-height modal content container")
 	}
-	if !strings.Contains(body, "id=\"agent_modal\" class=\"modal\" onclose=\"if (typeof syncToastContainerHost === 'function') syncToastContainerHost(); invalidateAgentModalHydration()\"") {
+	if !strings.Contains(body, "id=\"agent_modal\" class=\"modal\" onclose=\"if (typeof syncToastContainerHost === 'function') syncToastContainerHost(); if (!this.open) invalidateAgentModalHydration()\"") {
 		t.Errorf("expected agents modal to resync toast host on close for top-layer stacking")
 	}
 	if !strings.Contains(body, "function getTopMostOpenModal()") {
@@ -266,7 +267,7 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "setPluginCatalogLoading(true)") {
 		t.Errorf("expected agents page to show loading state during plugin state fetch")
 	}
-	if !strings.Contains(body, "let installingPluginIDs = new Set()") {
+	if !strings.Contains(body, "var installingPluginIDs = new Set()") {
 		t.Errorf("expected agents page to track install in-progress plugin ids")
 	}
 	if !strings.Contains(body, "if (installingPluginIDs.has(id) || uninstallingPluginIDs.has(id) || pluginCatalogLoading || hasActivePluginMutation()) return") {
@@ -278,7 +279,7 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "Installing...") {
 		t.Errorf("expected agents page to include install in-progress button text")
 	}
-	if !strings.Contains(body, "let activeAgentID = ''") {
+	if !strings.Contains(body, "var activeAgentID = ''") {
 		t.Errorf("expected agents page to track current agent id for plugin auto-enable")
 	}
 	if !strings.Contains(body, "body.agent_id = currentAgentID") {
@@ -302,16 +303,16 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "id=\"plugin_marketplace_action_status\"") {
 		t.Errorf("expected agents page to include marketplace action status message container")
 	}
-	if !strings.Contains(body, "let addingMarketplace = false") {
+	if !strings.Contains(body, "var addingMarketplace = false") {
 		t.Errorf("expected agents page to track marketplace add in-progress state")
 	}
-	if !strings.Contains(body, "let removingMarketplaceNames = new Set()") {
+	if !strings.Contains(body, "var removingMarketplaceNames = new Set()") {
 		t.Errorf("expected agents page to track per-marketplace remove in-progress state")
 	}
-	if !strings.Contains(body, "let syncingMarketplaceNames = new Set()") {
+	if !strings.Contains(body, "var syncingMarketplaceNames = new Set()") {
 		t.Errorf("expected agents page to track per-marketplace sync in-progress state")
 	}
-	if !strings.Contains(body, "let restoringDefaultMarketplaces = false") {
+	if !strings.Contains(body, "var restoringDefaultMarketplaces = false") {
 		t.Errorf("expected agents page to track marketplace restore defaults in-progress state")
 	}
 	if !strings.Contains(body, "function hasActiveMarketplaceAction()") {
@@ -377,17 +378,11 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "if (uninstallingPluginIDs.has(id) || installingPluginIDs.has(id) || pluginCatalogLoading || hasActivePluginMutation()) return") {
 		t.Errorf("expected agents page to prevent duplicate plugin uninstall clicks")
 	}
-	if !strings.Contains(body, "let pendingUninstalledPluginIDs = new Set()") {
+	if !strings.Contains(body, "var pendingUninstalledPluginIDs = new Set()") {
 		t.Errorf("expected agents page to track pending uninstalls to suppress stale state reinserts")
 	}
 	if !strings.Contains(body, "pluginCatalogLoading = Boolean(isLoading)") {
 		t.Errorf("expected agents page to track plugin catalog loading state")
-	}
-	if !strings.Contains(body, "let pluginStateRequestToken = 0") {
-		t.Errorf("expected agents page to track plugin state request sequencing token")
-	}
-	if !strings.Contains(body, "let pluginStateLoadInFlight = 0") {
-		t.Errorf("expected agents page to track concurrent plugin state load count")
 	}
 	if !strings.Contains(body, "class=\"toggle toggle-sm toggle-primary agent-plugin-checkbox\"") {
 		t.Errorf("expected installed plugin rows to use toggle switch controls")
@@ -425,17 +420,11 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "if (runtimeStatus === 'failed') runtimeDotClass = 'bg-error/90'") {
 		t.Errorf("expected installed plugin rows to map failed runtime status to red indicator")
 	}
-	if !strings.Contains(body, "if (requestToken !== pluginStateRequestToken)") {
-		t.Errorf("expected plugin state loads to ignore stale request responses")
-	}
 	if !strings.Contains(body, "const suppressDiscoveryWarningToast = options && options.suppressDiscoveryWarningToast === true") {
 		t.Errorf("expected plugin state loader to support suppressing discovery warning toasts for action-scoped flows")
 	}
 	if !strings.Contains(body, "if (showToasts && !suppressDiscoveryWarningToast && agentPluginState.error && window.showToast)") {
 		t.Errorf("expected plugin state loader to gate discovery warning toasts by suppression flag")
-	}
-	if !strings.Contains(body, "pluginStateLoadInFlight = Math.max(0, pluginStateLoadInFlight - 1)") {
-		t.Errorf("expected plugin state loads to clear loading state only when all requests complete")
 	}
 	if !strings.Contains(body, "const runtimeErrText = runtimeStatus === 'failed' && runtimeError") {
 		t.Errorf("expected failed runtime status to generate error text for display")
@@ -2060,6 +2049,10 @@ func TestHandler_InstallPlugin_EditAgentAutoEnablesPlugin(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
+	h.broadcaster = events.NewBroadcaster()
+	viewer, err := h.broadcaster.SubscribeTaskView("default")
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(viewer)
 
 	agent := &models.Agent{Name: "agent-a", Description: "a", SystemPrompt: "a", Model: "inherit", Tools: []string{"Read"}}
 	if err := agentRepo.Create(context.Background(), agent); err != nil {
@@ -2119,12 +2112,22 @@ func TestHandler_InstallPlugin_EditAgentAutoEnablesPlugin(t *testing.T) {
 	if updated == nil || len(updated.Plugins) != 1 || updated.Plugins[0] != "playwright@claude-plugins-official" {
 		t.Fatalf("expected plugin enabled for agent, got %#v", updated)
 	}
+	require.Len(t, viewer, 1)
+	require.Equal(t, events.AgentsChanged, (<-viewer).Type)
+
+	// Enabling the same plugin again does not change the agent.
+	require.NoError(t, h.enablePluginForAgent(t.Context(), agent.ID, updated.Plugins[0]))
+	require.Empty(t, viewer)
 }
 
 func TestHandler_InstallPlugin_EditAgentEnableFailureReturnsRetryableError(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
+	h.broadcaster = events.NewBroadcaster()
+	viewer, err := h.broadcaster.SubscribeTaskView("default")
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(viewer)
 
 	agent := &models.Agent{Name: "agent-a", Description: "a", SystemPrompt: "a", Model: "inherit", Tools: []string{"Read"}}
 	if err := agentRepo.Create(context.Background(), agent); err != nil {
@@ -2183,6 +2186,7 @@ func TestHandler_InstallPlugin_EditAgentEnableFailureReturnsRetryableError(t *te
 	if len(updated.Plugins) != 0 {
 		t.Fatalf("expected plugin list unchanged after enable failure, got %v", updated.Plugins)
 	}
+	require.Empty(t, viewer)
 }
 
 func TestHandler_UninstallPlugin_SuccessSuppressesReconcileWarningPayload(t *testing.T) {
@@ -3972,4 +3976,44 @@ func selectableTestAgentsByName(ctx context.Context, repo persistence.AgentStore
 		}
 	}
 	return selected, nil
+}
+
+func TestHandler_HookPolicySurvivesAgentLibrarySync(t *testing.T) {
+	ctx := t.Context()
+	h, _, _, db := setupTestHandlerWithStores(t)
+	project := createProject(t, h, "Hook policy")
+	root := t.TempDir()
+	h.SetAgentSkillRoot(t.TempDir())
+	h.SetAgentRepo(db.Agents)
+	h.SetLifecycleRepo(db.Lifecycle)
+	agent := &models.Agent{Key: "tester", Name: "Tester", Scope: models.AgentScopeProject, ProjectID: project.ID, Enabled: true, SystemPrompt: "Check changes"}
+	require.NoError(t, db.Agents.Create(ctx, agent))
+	const policy = `{"working_directory":"worktree","condition":"changed"}`
+	require.NoError(t, h.reconcileAgentLifecycleHooks(ctx, agent.ID, []hookSavePayload{{When: "after_complete", SkillKey: "check_changes", OutputContract: "activity_summary", Enabled: true, RunPolicyJSON: policy}}))
+	require.NoError(t, h.materializeAgentOnOwner(ctx, agent, root, map[string]bool{}, true))
+	syncer := service.NewAgentLibraryMaintenanceService(db.Tasks, nil, db.Agents)
+	syncer.SetLifecycleRepo(db.Lifecycle)
+	require.NoError(t, syncer.SyncRootDeclarationsForProject(ctx, root, project.ID))
+	hooks, err := db.Lifecycle.HooksByAgent(ctx, agent.ID)
+	require.NoError(t, err)
+	require.Len(t, hooks, 1)
+	got, err := models.ParseHookPolicy(hooks[0].RunPolicyJSON, hooks[0].When)
+	require.NoError(t, err)
+	require.Equal(t, models.HookPolicy{WorkingDirectory: "worktree", Condition: "changed"}, got)
+}
+
+func TestBuildAgentModelOptionsLabels(t *testing.T) {
+	options := buildAgentModelOptions([]models.LLMConfig{
+		{ID: "a", Name: "Review", Model: "example", ProviderConnectionID: "provider", DiscoveredModelJSON: `{"id":"example","name":"Example Pro"}`},
+		{ID: "b", Name: "Local", Model: "local-model"},
+		{ID: "c", Name: "Custom"},
+	})
+	want := []models.AgentModelOption{
+		{Value: "a", Label: "Review (example)", BadgeLabel: "Example Pro"},
+		{Value: "b", Label: "Local (local-model)", BadgeLabel: "local-model"},
+		{Value: "c", Label: "Custom", BadgeLabel: "Custom"},
+	}
+	if !reflect.DeepEqual(options, want) {
+		t.Fatalf("got %+v, want %+v", options, want)
+	}
 }

@@ -3,14 +3,17 @@ package handler
 import (
 	"context"
 	"errors"
+	"net/http"
+	"regexp"
+
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
-	"net/http"
 )
 
 type webhookMutationArgs struct {
 	ProjectID, WebhookID string
+	PathToken, Secret    string
 	WebhookIDs           []string
 	Form                 webhookEndpointForm
 }
@@ -19,29 +22,35 @@ func ownWebhookMutation(h *Handler, ctx context.Context, a webhookMutationArgs) 
 	if h.webhookRepo == nil {
 		return "", "", statusErr(http.StatusServiceUnavailable, "webhook repository not configured")
 	}
+	if a.Form.GitAutoAction != "" && a.Form.GitAutoAction != models.GitOff {
+		return a.ProjectID, authz.Manage, nil
+	}
 	return a.ProjectID, authz.Edit, nil
 }
 
+var webhookCredentialHex = regexp.MustCompile(`^[0-9a-f]+$`)
+
 var actWebhookCreate = defineAction("webhook.create", ownWebhookMutation, func(h *Handler, ctx context.Context, a webhookMutationArgs) (*models.WebhookEndpoint, error) {
 	projectID, form := a.ProjectID, a.Form
-	if err := h.validateWebhookAgentIDs(ctx, projectID, form.AgentIDs); err != nil {
-		return nil, statusErr(http.StatusBadRequest, "invalid webhook agent assignment")
+	if err := h.validateWebhookModel(ctx, form.TaskDefaults.AgentID); err != nil {
+		return nil, err
 	}
 	w := &models.WebhookEndpoint{ProjectID: projectID}
-	applyWebhookEndpointForm(w, form)
+	if a.PathToken != "" || a.Secret != "" {
+		if len(a.PathToken) != 32 || len(a.Secret) != 64 || !webhookCredentialHex.MatchString(a.PathToken) || !webhookCredentialHex.MatchString(a.Secret) {
+			return nil, statusErr(http.StatusBadRequest, "invalid webhook credentials")
+		}
+		w.PathToken, w.Secret = a.PathToken, a.Secret
+	}
+	if err := h.applyWebhookEndpointForm(ctx, w, form); err != nil {
+		return nil, err
+	}
 	if w.Name == "" {
 		w.Name = "New Webhook"
 	}
 
 	if err := h.webhookRepo.Create(ctx, w); err != nil {
 		return nil, statusErr(http.StatusInternalServerError, "failed to create webhook: "+err.Error())
-	}
-
-	// Save agent assignments
-	if len(form.AgentIDs) > 0 {
-		if err := h.webhookRepo.SetEndpointAgents(ctx, w.ID, form.AgentIDs); err != nil {
-			return nil, statusErr(http.StatusInternalServerError, "failed to save webhook agents: "+err.Error())
-		}
 	}
 
 	return w, nil
@@ -58,18 +67,21 @@ var actWebhookUpdate = defineAction("webhook.update", ownWebhookMutation, func(h
 		return nil, statusErr(http.StatusNotFound, "webhook not found")
 	}
 
-	if err := h.validateWebhookAgentIDs(ctx, w.ProjectID, form.AgentIDs); err != nil {
-		return nil, statusErr(http.StatusBadRequest, "invalid webhook agent assignment")
+	if err := h.validateWebhookModel(ctx, form.TaskDefaults.AgentID); err != nil {
+		return nil, err
 	}
-	applyWebhookEndpointForm(w, form)
+	if err := h.applyWebhookEndpointForm(ctx, w, form); err != nil {
+		return nil, err
+	}
 
+	if a.Secret != "" {
+		if len(a.Secret) != 64 || !webhookCredentialHex.MatchString(a.Secret) {
+			return nil, statusErr(http.StatusBadRequest, "invalid webhook secret")
+		}
+		w.Secret, w.ReplaceSecret = a.Secret, true
+	}
 	if err := h.webhookRepo.Update(ctx, w); err != nil {
 		return nil, statusErr(http.StatusInternalServerError, "failed to update webhook")
-	}
-
-	// Update agent assignments
-	if err := h.webhookRepo.SetEndpointAgents(ctx, w.ID, form.AgentIDs); err != nil {
-		return nil, statusErr(http.StatusInternalServerError, "failed to save webhook agents: "+err.Error())
 	}
 
 	return w, nil
@@ -83,9 +95,11 @@ var actWebhookTest = defineAction("webhook.test", ownWebhookMutation, func(h *Ha
 		return nil, statusErr(http.StatusNotFound, "webhook not found")
 	}
 
-	// Create a synthetic test task
+	// Synthetic deliveries must not trigger automatic merges or pull requests.
+	testEndpoint := *endpoint
+	testEndpoint.GitAutoAction = models.GitOff
 	testPayload := `{"event_type":"test","summary":"Test webhook event","source":"openvibely_test"}`
-	task, err := h.createWebhookTaskFromEndpoint(ctx, endpoint, "test", "Test webhook event", testPayload)
+	task, err := h.createWebhookTaskFromEndpoint(ctx, &testEndpoint, "test", "Test webhook event", testPayload)
 	if err != nil {
 		return nil, statusErr(http.StatusInternalServerError, "failed to create test task: "+err.Error())
 	}

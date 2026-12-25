@@ -12,6 +12,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAutomationRepoPublishRegisteredAndQuerySurfaces(t *testing.T) {
@@ -380,9 +381,16 @@ func TestAutomationRepoDeleteGitHubSDLCTriggerOwnershipBoundaries(t *testing.T) 
 		break
 	}
 
+	poster := generatedPoster(t, db, triggerTasks[0])
+	survivorPoster := generatedPoster(t, db, triggerTasks[1])
+	var canceled []string
+	repo.SetThumbnailCanceler(func(ids ...string) { canceled = append(canceled, ids...) })
 	if err := repo.DeleteAutomation(ctx, projectID, definition.Automation.ID); err != nil {
 		t.Fatal(err)
 	}
+	require.ElementsMatch(t, []string{triggerTasks[0].ID, triggerTasks[3].ID, triggerTasks[4].ID}, canceled)
+	require.NoFileExists(t, poster)
+	require.FileExists(t, survivorPoster)
 	assertRowMissing(t, db, "automations", definition.Automation.ID)
 	for _, index := range []int{0, 3, 4} {
 		assertRowMissing(t, db, "tasks", triggerTasks[index].ID)

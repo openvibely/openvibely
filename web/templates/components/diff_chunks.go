@@ -5,28 +5,28 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"github.com/openvibely/openvibely/internal/models"
 )
 
 const diffChunkRows = 200
 
-const (
-	maxDiffFileLines = 50000
-	maxDiffFileBytes = 5 * 1024 * 1024
-)
-
 // DiffFileTooLarge reports files that are listed but never parsed into chunks.
 func DiffFileTooLarge(file DiffFile) bool {
+	if file.TooLarge {
+		return true
+	}
 	lines, bytes := 0, 0
 	for _, hunk := range file.Hunks {
 		lines += len(hunk.Lines)
 		for _, line := range hunk.Lines {
 			bytes += len(line.Content)
 		}
-		if lines > maxDiffFileLines || bytes > maxDiffFileBytes {
+		if lines > gitdiff.MaxFileLines || bytes > gitdiff.MaxFileBytes {
 			return true
 		}
 	}
@@ -67,8 +67,9 @@ func streamedDiffFileRevision(file DiffFile, comments []models.ReviewComment) st
 		Path, OldPath, Status string
 		IsBinary              bool
 		SimilarityIndex       int
+		Adds, Dels            int
 		Comments              []models.ReviewComment
-	}{file.Path, file.OldPath, file.Status, file.IsBinary, file.SimilarityIndex, comments})
+	}{file.Path, file.OldPath, file.Status, file.IsBinary, file.SimilarityIndex, file.TooLargeAdds, file.TooLargeDels, comments})
 	h.Write(header)
 	for _, hunk := range file.Hunks {
 		fmt.Fprintf(h, "\x00h%d:%s", len(hunk.Header), hunk.Header)
@@ -92,6 +93,12 @@ func progressiveDiffMetas(files []DiffFile, comments []models.ReviewComment) []D
 			TooLarge:     tooLarge,
 		})
 	}
+	// Live diffs can append new files after the tracked changes. Keep folder
+	// contents contiguous in both the explorer and the panels, retaining the
+	// original block index for lazy file requests.
+	slices.SortStableFunc(result, func(a, b DiffFileRenderMeta) int {
+		return strings.Compare(a.File.Path, b.File.Path)
+	})
 	return result
 }
 

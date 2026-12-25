@@ -90,7 +90,7 @@ window.addEventListener('DOMContentLoaded',function(){
        assert(rect.width>100 && rect.height>100,path+' has collapsed layout '+JSON.stringify(rect));
        await until(()=>location.pathname===path,path+' URL update');
      }
-     await openVibelyNavigate(%q);
+     await openVibelyNavigateProject(%q);
      await until(()=>document.querySelector('#task-thread-view'),'return to thread');
      await until(()=>document.querySelector('.chat-stream-content')?._renderedRevision,'returned messages rendered');
      await wait(100); // Include HTMX's delayed attribute settling.
@@ -122,7 +122,7 @@ window.addEventListener('DOMContentLoaded',function(){
    const chatRoot=document.getElementById('chat-page-root');
    const livePair=chatRoot.querySelector('[data-execution-pair]');
    assert(livePair,'cached Chat is missing its execution');
-   const draft=chatRoot.querySelector('#chat-form textarea');
+   const draft=chatRoot.querySelector('#chat-form ov-editor');
    draft.value='Keep this draft during question resolution';
    const revision=window._chatInputRevision;
    window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{

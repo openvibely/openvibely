@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -33,6 +34,7 @@ type channelChatAttachmentLinkOptions struct {
 }
 
 type channelChatIngressQueueOptions struct {
+	TaskSvc                 *TaskService
 	Platform                string
 	ProjectID               string
 	ActiveExecID            string
@@ -55,6 +57,8 @@ type channelChatIngressQueueOptions struct {
 }
 
 type channelTaskThreadSendOptions struct {
+	Mode                       TaskDeliveryMode
+	Router                     *ChannelMessageRouter
 	Platform                   string
 	ProjectID                  string
 	TaskID                     string
@@ -69,6 +73,7 @@ type channelTaskThreadSendOptions struct {
 	LLMConfigRepo              persistence.LLMConfigStore
 	ChannelTaskRunner          ChannelTaskRunner
 	RuntimeToolsForTask        func(taskID string) *llmcontracts.RuntimeTools
+	OnTaskInputQueued          func(models.ThreadInput)
 	QueuedTaskThreadPromoter   func(taskID string)
 	CompleteExecution          func(context.Context, string, string, string, string, int, int64)
 	NewQueuedInput             func(*models.Task, string, string) *models.ThreadInput
@@ -87,6 +92,7 @@ type channelTaskThreadSendOptions struct {
 }
 
 type channelChatIngressFirstTurnOptions struct {
+	QueueIfBusy           func(string, []models.ChatAttachment) bool
 	Platform              string
 	ProjectID             string
 	Message               string
@@ -149,6 +155,8 @@ type channelChatIngressDownloadResult struct {
 }
 
 type channelChatIngressOptions struct {
+	Router         *ChannelMessageRouter
+	PromoteQueued  func(projectID string)
 	Platform       string
 	ProjectID      string
 	Message        string
@@ -397,6 +405,10 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 	if strings.TrimSpace(opts.Message) == "" {
 		return "send_to_task requires message."
 	}
+	admissionCtx, err := opts.Router.FollowupContext(ctx, opts.ReplyContext)
+	if err != nil {
+		return formatErr("Error resolving follow-up sender: %v", err)
+	}
 	activeExec, queueBehindFirstTurn, err := findActiveOrStartingChannelTaskTurn(ctx, opts.ExecRepo, task)
 	if err != nil {
 		if opts.ActiveLookupErrorResult != nil {
@@ -443,7 +455,11 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 				queued.Source = opts.Source
 			}
 		}
-		if err := opts.ThreadInputRepo.CreateQueued(ctx, queued); err != nil {
+		if opts.ReplyContext.ConnectionID != "" {
+			queued.ConnectionID = opts.ReplyContext.ConnectionID
+		}
+		queued.BindActiveTurn = true
+		if err := opts.ThreadInputRepo.CreateQueued(admissionCtx, queued); err != nil {
 			if opts.QueueErrorResult != nil {
 				return opts.QueueErrorResult(task, err)
 			}
@@ -454,7 +470,10 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 				opts.OnBindQueuedInputSkipped(ctx, task, queued, err)
 			}
 		}
-		if shouldPromote, promoteErr := shouldPromotePreExecutionChannelTaskInput(ctx, opts.ExecRepo, task, queued); promoteErr != nil {
+		if opts.OnTaskInputQueued != nil {
+			opts.OnTaskInputQueued(*queued)
+		}
+		if shouldPromote, promoteErr := shouldPromoteChannelTaskInput(ctx, opts.ExecRepo, task, queued); promoteErr != nil {
 			if opts.OnPromotionRecheckSkipped != nil {
 				opts.OnPromotionRecheckSkipped(ctx, task, queued, promoteErr)
 			}
@@ -464,7 +483,7 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 		if opts.QueuedResult != nil {
 			return opts.QueuedResult(task)
 		}
-		return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. It will run after the active thread turn finishes.", task.Title, task.ID)
+		return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. It will run after the active thread turn finishes. mode=queue message_id=%s", task.Title, task.ID, queued.ID)
 	}
 	agent, err := selectChannelTaskThreadAgent(ctx, opts.LLMConfigRepo, task, opts.Message)
 	if err != nil {
@@ -492,7 +511,10 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 			queued.Source = opts.Source
 		}
 	}
-	started, err := opts.ExecRepo.CreateDirectTaskFollowupOrQueue(ctx, exec, queued)
+	if opts.ReplyContext.ConnectionID != "" {
+		queued.ConnectionID = opts.ReplyContext.ConnectionID
+	}
+	started, err := opts.ExecRepo.CreateDirectTaskFollowupOrQueue(admissionCtx, exec, queued)
 	if err != nil {
 		if opts.ExecutionCreateErrorResult != nil {
 			return opts.ExecutionCreateErrorResult(task, err)
@@ -500,13 +522,16 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 		return formatErr("Error admitting follow-up execution for %q: %v", task.Title, err)
 	}
 	if !started {
+		if opts.OnTaskInputQueued != nil {
+			opts.OnTaskInputQueued(*queued)
+		}
 		if opts.QueuedTaskThreadPromoter != nil {
 			go opts.QueuedTaskThreadPromoter(task.ID)
 		}
 		if opts.QueuedResult != nil {
 			return opts.QueuedResult(task)
 		}
-		return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. It will run after the active thread turn finishes.", task.Title, task.ID)
+		return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. It will run after the active thread turn finishes. mode=queue message_id=%s", task.Title, task.ID, queued.ID)
 	}
 	priorExecs, _ := opts.ExecRepo.ListByTaskChronological(persistence.WithModelHistory(ctx, agent.Provider), task.ID)
 	priorHistory := priorExecs
@@ -535,10 +560,16 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 		runtimeTools = opts.RuntimeToolsForTask(task.ID)
 	}
 	opts.ChannelTaskRunner(context.WithoutCancel(ctx), ChannelTaskRunRequest{ExecID: exec.ID, TaskID: task.ID, ProjectID: task.ProjectID, Message: opts.Message, Agent: *agent, ChatHistory: priorHistory, SystemContext: systemContext, Surface: opts.Surface, ReplyContext: opts.ReplyContext, RuntimeTools: runtimeTools})
+	if opts.Mode == DeliverySteer {
+		status, message := FollowupStartupStatus(ctx, opts.ExecRepo, exec.ID)
+		if status != "started" {
+			return fmt.Sprintf("Follow-up [TASK_ID:%s] mode=queue execution_id=%s status=%s %s", task.ID, exec.ID, status, message)
+		}
+	}
 	if opts.StartedResult != nil {
 		return opts.StartedResult(task)
 	}
-	return fmt.Sprintf("Sent message to task %q [TASK_ID:%s] and started processing.", task.Title, task.ID)
+	return fmt.Sprintf("Sent message to task %q [TASK_ID:%s] and started processing. mode=queue execution_id=%s", task.Title, task.ID, exec.ID)
 }
 
 func selectChannelTaskThreadAgent(ctx context.Context, repo persistence.LLMConfigStore, task *models.Task, message string) (*models.LLMConfig, error) {
@@ -591,9 +622,13 @@ func bindQueuedChannelTaskInputToActiveExecutionIfAvailable(ctx context.Context,
 	return nil
 }
 
-func shouldPromotePreExecutionChannelTaskInput(ctx context.Context, execRepo persistence.ExecutionStore, task *models.Task, input *models.ThreadInput) (bool, error) {
-	if task == nil || input == nil || input.RunExecutionID != "" {
+func shouldPromoteChannelTaskInput(ctx context.Context, execRepo persistence.ExecutionStore, task *models.Task, input *models.ThreadInput) (bool, error) {
+	if task == nil || input == nil {
 		return false, nil
+	}
+	if input.RunExecutionID != "" {
+		active, err := execRepo.HasActiveTaskThreadExecution(ctx, task.ID, "")
+		return !active, err
 	}
 	starting, err := channelTaskHasStartingFirstTurn(ctx, execRepo, task)
 	if err != nil || starting {
@@ -614,6 +649,14 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 	platform := strings.TrimSpace(opts.Platform)
 	if platform == "" {
 		platform = "channel"
+	}
+	// Singleton adapters stop admitting work for a converted project. An
+	// unavailable managed sender or a revoked assignment is never a fallback.
+	if opts.Router != nil && opts.Router.connections != nil {
+		o, err := opts.Router.connections.Resolve(ctx, opts.ProjectID, platform, "")
+		if err != nil || o.Assignment != 0 {
+			return false
+		}
 	}
 	var activeChatExec *models.Execution
 	if opts.FindActiveExecution != nil {
@@ -676,7 +719,7 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 		return true
 	}
 
-	if activeChatExec != nil {
+	queue := func(activeID string, chatAttachments []models.ChatAttachment) bool {
 		attachmentSessionID := ""
 		if len(chatAttachments) > 0 {
 			if opts.SavePendingAttachments == nil && opts.SavePendingAttachmentsWithContext == nil {
@@ -705,9 +748,10 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 			}
 		}
 		return runChannelChatQueuedInput(ctx, channelChatIngressQueueOptions{
+			TaskSvc:                 opts.TaskSvc,
 			Platform:                platform,
 			ProjectID:               opts.ProjectID,
-			ActiveExecID:            activeChatExec.ID,
+			ActiveExecID:            activeID,
 			AgentID:                 modelSelection.Agent.ID,
 			Message:                 opts.Message,
 			Source:                  opts.Source,
@@ -719,10 +763,28 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 			NewThreadInput:          opts.NewQueuedInput,
 			CreateQueuedInput:       opts.CreateQueuedInput,
 			OnQueueFailure:          opts.OnQueueFailure,
-			OnQueued:                opts.OnQueued,
-			OnDurableHandoff:        opts.OnDurableHandoff,
-			CleanupPendingSession:   opts.CleanupPendingSession,
+			OnQueued: func(ctx context.Context) {
+				// The active turn can finish during attachment staging or persistence.
+				// Check the whole project again before requesting promotion.
+				if opts.PromoteQueued != nil && opts.FindActiveExecution != nil {
+					active, err := opts.FindActiveExecution(ctx, opts.ProjectID)
+					if err != nil {
+						applog.Infof("[%s] rechecking chat after queue insert: %v", platform, err)
+					} else if active == nil {
+						go opts.PromoteQueued(opts.ProjectID)
+					}
+				}
+				if opts.OnQueued != nil {
+					opts.OnQueued(ctx)
+				}
+			},
+			OnDurableHandoff:      opts.OnDurableHandoff,
+			CleanupPendingSession: opts.CleanupPendingSession,
 		})
+	}
+
+	if activeChatExec != nil {
+		return queue(activeChatExec.ID, chatAttachments)
 	}
 
 	agent, err := hydrateSelectedChannelChatAgent(ctx, opts.LLMConfigRepo, modelSelection)
@@ -735,6 +797,7 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 	}
 
 	first := opts.FirstTurn
+	first.QueueIfBusy = queue
 	first.Platform = platform
 	first.ProjectID = opts.ProjectID
 	first.Message = opts.Message
@@ -817,6 +880,7 @@ func runChannelChatQueuedInput(ctx context.Context, opts channelChatIngressQueue
 			queued.Source = opts.Source
 		}
 	}
+	queued.BindActiveTurn = true
 	createQueued := opts.CreateQueuedInput
 	if createQueued == nil {
 		createQueued = func(ctx context.Context, input *models.ThreadInput) (bool, error) {
@@ -844,7 +908,7 @@ func runChannelChatQueuedInput(ctx context.Context, opts channelChatIngressQueue
 		return true
 	}
 	if opts.ChatBroadcaster != nil {
-		opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: queued.ID, Message: opts.Message, Source: opts.Source, Queued: true, HasAttachments: opts.BroadcastHasAttachments || opts.AttachmentSessionID != ""})
+		opts.ChatBroadcaster.Publish(events.ChatEvent{ActorUserID: queued.ActorUserID(), Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: queued.ID, AuthorName: channelEventAuthor(opts.TaskSvc, queued.AuthorName), Message: opts.Message, Source: opts.Source, Queued: true, HasAttachments: opts.BroadcastHasAttachments || opts.AttachmentSessionID != ""})
 	}
 	if opts.OnQueued != nil {
 		opts.OnQueued(ctx)
@@ -887,6 +951,15 @@ func cleanupChannelChatProvisionalTask(ctx context.Context, platform string, tas
 	if err := taskRepo.Delete(cleanupCtx, taskID); err != nil {
 		applog.Infof("[%s] cleanup %s task failed task=%s: %v", platform, reason, taskID, err)
 	}
+}
+
+// Service publishers bypass the HTTP handler's auth-off filter.
+func channelEventAuthor(tasks *TaskService, name string) string {
+	worker := workerFromTaskService(tasks)
+	if worker == nil || worker.runOrganizations == nil || worker.runAuthOff {
+		return ""
+	}
+	return name
 }
 
 func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTurnOptions) (bool, []models.ChatAttachment) {
@@ -932,7 +1005,12 @@ func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTu
 			}
 			linkedAttachments = prepared
 		}
-		alreadyHandedOff, err := opts.CreateDurableFirstTurn(ctx, opts.Task, exec, linkedAttachments)
+		alreadyHandedOff, err := opts.CreateDurableFirstTurn(persistence.WithChatAdmission(ctx, opts.ProjectID), opts.Task, exec, linkedAttachments)
+		var busy *persistence.ChatBusyError
+		if opts.QueueIfBusy != nil && errors.As(err, &busy) {
+			// The receipt transaction rolled back. Reuse the prepared files for the queued handoff.
+			return opts.QueueIfBusy(busy.ActiveID, linkedAttachments), nil
+		}
 		if err != nil {
 			applog.Infof("[%s] create durable first turn failed: %v", platform, err)
 			cleanupChannelChatAttachmentSources(ctx, opts.CleanupAttachmentSources, linkedAttachments)
@@ -976,7 +1054,12 @@ func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTu
 				return false, opts.ExecRepo.Create(ctx, execution)
 			}
 		}
-		alreadyHandedOff, err := createExecution(ctx, exec)
+		alreadyHandedOff, err := createExecution(persistence.WithChatAdmission(ctx, opts.ProjectID), exec)
+		var busy *persistence.ChatBusyError
+		if opts.QueueIfBusy != nil && errors.As(err, &busy) {
+			cleanupChannelChatProvisionalTaskWithOptions(ctx, opts, platform, opts.Task.ID, "busy chat")
+			return opts.QueueIfBusy(busy.ActiveID, opts.Attachments), nil
+		}
 		if err != nil {
 			applog.Infof("[%s] create execution failed: %v", platform, err)
 			cleanupChannelChatAttachmentSources(ctx, opts.CleanupAttachmentSources, opts.Attachments)
@@ -1013,7 +1096,7 @@ func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTu
 				opts.CompleteExecution(ctx, exec.ID, opts.Task.ID, "", msgText, 0, time.Since(opts.Start).Milliseconds())
 			}
 			if opts.ChatBroadcaster != nil {
-				opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: opts.HasAttachments || len(opts.Attachments) > 0})
+				opts.ChatBroadcaster.Publish(events.ChatEvent{ActorUserID: exec.AuthorUserID, Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, AuthorName: channelEventAuthor(opts.TaskSvc, exec.AuthorName), TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: opts.HasAttachments || len(opts.Attachments) > 0})
 			}
 			if opts.OnAttachmentLinkFailure != nil {
 				opts.OnAttachmentLinkFailure(ctx, msgText)
@@ -1027,7 +1110,7 @@ func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTu
 	}
 
 	if opts.ChatBroadcaster != nil {
-		opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: hasLinkedAttachments})
+		opts.ChatBroadcaster.Publish(events.ChatEvent{ActorUserID: exec.AuthorUserID, Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, AuthorName: channelEventAuthor(opts.TaskSvc, exec.AuthorName), TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: hasLinkedAttachments})
 	}
 
 	history := []models.Execution{}

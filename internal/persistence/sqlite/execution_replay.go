@@ -10,8 +10,8 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-// ReadOutputAfter locates a byte cursor from per-item display_bytes (covering
-// index, no payloads) and renders only the items overlapping the requested tail.
+// ReadOutputAfter seeks by cumulative group and stream byte counts. A caught-up
+// subscription checks just the indexed lengths, without visiting item heads.
 // The read transaction keeps status, lengths and items in the same snapshot.
 func (r *ExecutionRepo) ReadOutputAfter(ctx context.Context, id string, offset int) (*persistence.ExecutionReplay, error) {
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -22,8 +22,7 @@ func (r *ExecutionRepo) ReadOutputAfter(ctx context.Context, id string, offset i
 	result := &persistence.ExecutionReplay{}
 	var finalizedBytes, pendingBytes int
 	err = tx.QueryRowContext(ctx, `SELECT status, COALESCE(error_message,''),
- COALESCE((SELECT sum(display_bytes) FROM conversation_items WHERE execution_id=executions.id AND generation=0 AND lane='display' AND is_current=1 AND operation!='remove'),0), COALESCE((SELECT end_offset FROM execution_stream_text WHERE execution_id=executions.id ORDER BY end_offset DESC LIMIT 1),0)
- FROM executions WHERE id=?`, id).Scan(&result.Status, &result.ErrorMessage, &finalizedBytes, &pendingBytes)
+ `+displaySizesSQL+` FROM executions WHERE id=?1`, id).Scan(&result.Status, &result.ErrorMessage, &finalizedBytes, &pendingBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -61,9 +60,45 @@ func (r *ExecutionRepo) ReadOutputAfter(ctx context.Context, id string, offset i
 	return result, tx.Commit()
 }
 
-const displayHeadsCTE = `WITH heads AS (
- SELECT sequence, COALESCE(NULLIF(snapshot_sequence,0),sequence) AS snapshot_sequence, operation, display_bytes, position, item_id, sum(display_bytes) OVER (ORDER BY position, item_id) - display_bytes AS start
- FROM conversation_items WHERE execution_id=? AND generation=0 AND lane='display' AND is_current=1 AND operation!='remove')`
+type replayHead struct {
+	position, sequence, snapshot int64
+	item                         string
+	operation                    models.ConversationOperation
+	local                        int
+}
+
+// Locate the first overlapping item using only lengths within its group. A
+// group can contain several interleaved calls and results. Stop at the first
+// overlap so replay never has to number or sort all heads in the execution.
+func replayHeadAt(ctx context.Context, tx *sql.Tx, id string, offset int) (replayHead, error) {
+	var head replayHead
+	var base int
+	if err := tx.QueryRowContext(ctx, displayGroupAtSQL, id, offset).Scan(&head.position, &head.item, &base); err != nil {
+		return head, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT position,item_id,sequence,COALESCE(NULLIF(snapshot_sequence,0),sequence),operation,display_bytes
+ FROM conversation_items WHERE execution_id=? AND generation=0 AND lane='display' AND is_current=1 AND operation!='remove'
+ AND (position,item_id)>=(?,?) ORDER BY position,item_id`, id, head.position, head.item)
+	if err != nil {
+		return head, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var size int
+		if err := rows.Scan(&head.position, &head.item, &head.sequence, &head.snapshot, &head.operation, &size); err != nil {
+			return head, err
+		}
+		if base+size > offset {
+			head.local = offset - base
+			return head, nil
+		}
+		base += size
+	}
+	if err := rows.Err(); err != nil {
+		return head, err
+	}
+	return head, sql.ErrNoRows
+}
 
 // readDisplayBytesFrom renders output bytes from readStart. Only the item
 // containing readStart is cut; within a suffix-free append chain it seeks to the
@@ -73,16 +108,16 @@ func readDisplayBytesFrom(ctx context.Context, tx *sql.Tx, id string, readStart,
 		return readStreamBytesFrom(ctx, tx, id, readStart-finalizedBytes, nil)
 	}
 	var data []byte
-	var head struct {
-		sequence, snapshot, start int64
-		operation                 models.ConversationOperation
-	}
-	err := tx.QueryRowContext(ctx, displayHeadsCTE+` SELECT sequence, snapshot_sequence, operation, start FROM heads WHERE start<? AND start+display_bytes>? ORDER BY position, item_id LIMIT 1`, id, readStart, readStart).Scan(&head.sequence, &head.snapshot, &head.operation, &head.start)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	if err == nil {
-		local := int64(readStart) - head.start
+	// Positions are nonnegative. A full replay can start directly at the
+	// beginning, with no group or partial-item lookup.
+	pos, item := int64(-1), ""
+	if readStart > 0 {
+		head, err := replayHeadAt(ctx, tx, id, readStart)
+		if err != nil {
+			return nil, err
+		}
+		pos, item = head.position, head.item
+		local := head.local
 		var escape, suffix bool
 		if err := tx.QueryRowContext(ctx, `SELECT json_extract(payload,'$.type')='tool_result' AND COALESCE(json_extract(payload,'$.encoded'),0)=0, COALESCE(json_extract(payload,'$.suffix'),'')!='' FROM conversation_items WHERE sequence=?`, head.snapshot).Scan(&escape, &suffix); err != nil {
 			return nil, err
@@ -107,10 +142,10 @@ func readDisplayBytesFrom(ctx context.Context, tx *sql.Tx, id string, readStart,
 			return nil, err
 		}
 	}
-	rows, err := tx.QueryContext(ctx, displayHeadsCTE+`
- SELECT CAST(`+displayItemTextSQL+` AS BLOB)
- FROM heads JOIN conversation_items head ON head.sequence=heads.sequence JOIN conversation_items base ON base.sequence=COALESCE(NULLIF(head.snapshot_sequence,0),head.sequence)
- WHERE heads.start>=? AND heads.display_bytes>0 ORDER BY heads.position, heads.item_id`, id, readStart)
+	rows, err := tx.QueryContext(ctx, `SELECT CAST(`+displayItemTextSQL+` AS BLOB)
+ FROM conversation_items head JOIN conversation_items base ON base.sequence=COALESCE(NULLIF(head.snapshot_sequence,0),head.sequence)
+ WHERE head.execution_id=? AND head.generation=0 AND head.lane='display' AND head.is_current=1 AND head.operation!='remove'
+ AND (head.position,head.item_id)>(?,?) AND head.display_bytes>0 ORDER BY head.position,head.item_id`, id, pos, item)
 	if err != nil {
 		return nil, err
 	}

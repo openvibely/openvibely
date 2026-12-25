@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/a-h/templ"
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/llm/contextlimits"
@@ -61,53 +60,6 @@ func modelCardListState(projectID string, filter persistence.ModelCardListFilter
 			"kind":        filter.Kind,
 		},
 	}
-}
-
-func (h *Handler) ListModels(c echo.Context) error {
-	c.Response().Header().Set("Cache-Control", "no-store")
-	ctx := c.Request().Context()
-	page := h.parseCardPageRequest(c)
-	ctx = c.Request().Context()
-	filter := modelCardListFilter(c, page)
-	agents, err := h.llmConfigRepo.ListCardsPageFiltered(ctx, page.PageSize+1, page.Offset, filter)
-	if err != nil {
-		applog.Infof("[handler] ListModels error: %v", err)
-		return err
-	}
-	agents, hasMore := finishCardPage(c, agents, page.PageSize)
-
-	// Build per-model worker utilization only for the rendered page.
-	modelWorkerStats := make(map[string]int, len(agents))
-	for _, agent := range agents {
-		modelWorkerStats[agent.ID] = h.workerSvc.ModelRunning(agent.ID)
-	}
-
-	// Model dialogs still need a compact option list for reassigning defaults and
-	// configuring mixtures. This is intentionally separate from the card page and
-	// never hydrates provider credentials or request payloads.
-	modelOptions, err := h.llmConfigRepo.ListModelCardOptions(ctx)
-	if err != nil {
-		applog.Infof("[handler] ListModels model options error: %v", err)
-		return err
-	}
-	oauthConnections, err := h.llmConfigRepo.ListOAuthConnections(ctx, "")
-	if err != nil {
-		applog.Infof("[handler] ListModels OAuth connections error: %v", err)
-		return err
-	}
-
-	currentProjectID, _ := h.getCurrentProjectID(c)
-	listState := modelCardListState(currentProjectID, filter)
-	return h.renderCardBrowserPage(
-		c,
-		currentProjectID,
-		page,
-		hasMore,
-		pages.ModelsContentPageWithOAuthConnectionsAndState(agents, modelOptions, oauthConnections, modelWorkerStats, h.desktopMode, hasMore, listState),
-		func(projects []models.Project, projectID string) templ.Component {
-			return pages.ModelsPageWithOAuthConnectionsAndState(projects, projectID, agents, modelOptions, oauthConnections, modelWorkerStats, h.desktopMode, hasMore, listState)
-		},
-	)
 }
 
 type modelEditDetails struct {
@@ -862,6 +814,20 @@ func keysOfStringSet(values map[string]struct{}) []string {
 	return keys
 }
 
+func (h *Handler) validateModelWorkerLimit(ctx context.Context, limit int) error {
+	if limit <= 0 {
+		return nil
+	}
+	global, err := h.configuredGlobalWorkerLimit(ctx)
+	if err != nil {
+		return errors.New("Could not check the global worker limit. Please try again.")
+	}
+	if global > 0 && limit > global {
+		return fmt.Errorf("Max workers cannot exceed the global worker limit of %d.", global)
+	}
+	return nil
+}
+
 type modelFormMode int
 
 const (
@@ -887,7 +853,7 @@ func validateBrowserRunnableModelSlug(agent *models.LLMConfig) error {
 			return persistence.ErrLLMConfigModelRequired
 		}
 	}
-	if !models.BuiltInModelSupportedForAuth(agent.Provider, agent.Model, agent.AuthMethod) {
+	if !agent.SupportedForConnection() {
 		return fmt.Errorf("model %q is no longer supported; select a supported model", agent.Model)
 	}
 	return nil
@@ -958,6 +924,12 @@ func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, ag
 	if mw, err := strconv.Atoi(c.FormValue("model_max_workers")); err == nil {
 		if mw < 0 {
 			mw = 0
+		}
+		if err := h.validateModelWorkerLimit(ctx, mw); err != nil {
+			if request, ok := c.(echo.Context); ok {
+				setHTMXToast(request, err.Error(), "error")
+			}
+			return err
 		}
 		agent.MaxWorkers = mw
 	}
@@ -1324,7 +1296,9 @@ func (h *Handler) DisconnectModelOAuthConnection(c echo.Context) error {
 	if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || !cfg.SupportsSharedOAuth() {
 		return echo.NewHTTPError(http.StatusBadRequest, "model does not use a shared OAuth account")
 	}
-	disconnected, err := h.llmConfigRepo.DisconnectLinkedOAuthConnection(c.Request().Context(), cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider)
+	applog.Infof("[provider-oauth] disconnect requested config=%s connection=%s revision=%d", cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision)
+	disconnected, err := h.disconnectAccount(c.Request().Context(), cfg)
+	applog.Infof("[provider-oauth] disconnect finished config=%s connection=%s applied=%t failed=%t", cfg.ID, cfg.OAuthConnectionID, disconnected, err != nil)
 	if err != nil {
 		return err
 	}
@@ -1332,41 +1306,9 @@ func (h *Handler) DisconnectModelOAuthConnection(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusConflict, "OAuth account changed; reload and try again")
 	}
 	h.syncAccountUsage()
-	if isHTMX(c) {
-		return h.renderRefreshedModels(c)
+	if strings.Contains(c.Request().Header.Get("Accept"), "application/json") {
+		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
 	}
-	return c.Redirect(http.StatusSeeOther, "/models")
-}
-
-func (h *Handler) SetDefaultModel(c echo.Context) error {
-
-	id := c.Param("id")
-	applog.Infof("[handler] SetDefaultModel id=%s", id)
-
-	agent, err := h.llmConfigRepo.GetByID(c.Request().Context(), id)
-	if err != nil {
-		applog.Infof("[handler] SetDefaultModel fetch error: %v", err)
-		return err
-	}
-	if agent == nil {
-		applog.Infof("[handler] SetDefaultModel not found id=%s", id)
-		return echo.NewHTTPError(http.StatusNotFound, "agent not found")
-	}
-	if !models.BuiltInModelSupportedForAuth(agent.Provider, agent.Model, agent.AuthMethod) {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("%s model %q is no longer supported; select a supported model", agent.Provider, agent.Model))
-	}
-
-	agent.IsDefault = true
-	if err := h.llmConfigRepo.Update(c.Request().Context(), agent); err != nil {
-		applog.Infof("[handler] SetDefaultModel update error: %v", err)
-		return err
-	}
-	applog.Infof("[handler] SetDefaultModel success id=%s", id)
-	if h.workerSvc != nil {
-		h.workerSvc.DispatchNext()
-	}
-
-	// Return updated agents list for HTMX
 	if isHTMX(c) {
 		return h.renderRefreshedModels(c)
 	}
@@ -1435,7 +1377,7 @@ func (h *Handler) DeleteModel(c echo.Context) error {
 				applog.Infof("[handler] DeleteModel rejected: invalid new default id=%s", newDefaultID)
 				return echo.NewHTTPError(http.StatusBadRequest, "Invalid new default model selection.")
 			}
-			if !models.BuiltInModelSupportedForAuth(newDefault.Provider, newDefault.Model, newDefault.AuthMethod) {
+			if !newDefault.SupportedForConnection() {
 				return echo.NewHTTPError(http.StatusBadRequest, "This model is no longer supported. Select a supported model.")
 			}
 			if err := h.llmConfigRepo.TransferDefaultAndDelete(ctx, id, newDefaultID); err != nil {
@@ -1459,6 +1401,7 @@ func (h *Handler) DeleteModel(c echo.Context) error {
 	}
 
 	h.syncAccountUsage()
+	h.broadcastProviderCatalog()
 	if h.workerSvc != nil {
 		h.workerSvc.DispatchNext()
 	}
@@ -1477,30 +1420,7 @@ func (h *Handler) syncAccountUsage() {
 	h.usageAnalyticsSvc.SyncSharedAccountUsage()
 }
 
-func (h *Handler) renderRefreshedModels(c echo.Context) error {
-	ctx := c.Request().Context()
-	page := h.parseCardPageRequest(c)
-	ctx = c.Request().Context()
-	filter := modelCardListFilter(c, page)
-	agents, err := h.llmConfigRepo.ListCardsPageFiltered(ctx, page.PageSize+1, page.Offset, filter)
-	if err != nil {
-		return err
-	}
-	agents, hasMore := finishCardPage(c, agents, page.PageSize)
-	modelOptions, err := h.llmConfigRepo.ListModelCardOptions(ctx)
-	if err != nil {
-		return err
-	}
-	oauthConnections, err := h.llmConfigRepo.ListOAuthConnections(ctx, "")
-	if err != nil {
-		return err
-	}
-	if page.IsFragment {
-		setCardPageResponse(c, hasMore)
-	}
-	projectID, _ := h.getCurrentProjectID(c)
-	return render(c, http.StatusOK, pages.ModelsContentPageWithOAuthConnectionsAndState(agents, modelOptions, oauthConnections, h.buildModelWorkerStats(agents), h.desktopMode, hasMore, modelCardListState(projectID, filter)))
-}
+func (h *Handler) renderRefreshedModels(c echo.Context) error { return h.ListProviders(c) }
 
 // buildModelWorkerStats returns a map of agent config ID -> running worker count.
 func (h *Handler) buildModelWorkerStats(agents []models.LLMConfig) map[string]int {
@@ -1801,6 +1721,13 @@ func (h *Handler) fetchOpenAICompatibleDiscoveryURL(ctx context.Context, client 
 }
 
 func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *models.LLMConfig, client *http.Client, tokenUsed string) error {
+	if agent != nil && agent.IsManagedGuest() {
+		fresh, err := managedinference.EnsureGuest(ctx, h.llmConfigRepo, *agent, client)
+		if err == nil {
+			*agent = fresh
+		}
+		return err
+	}
 	if agent == nil {
 		return fmt.Errorf("custom OAuth token cannot be refreshed")
 	}
@@ -1833,6 +1760,7 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom model configuration not found")
 			}
 			if strings.TrimSpace(current.OAuthRefreshToken) == "" {
+				applog.Infof("[provider-oauth] refresh unavailable config=%s connection=%s revision=%d reason=missing_refresh_token", current.ID, current.OAuthConnectionID, current.OAuthConfigRevision)
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth token cannot be refreshed")
 			}
 			if tokenUsed != "" && current.OAuthAccessToken != "" && current.OAuthAccessToken != tokenUsed {
@@ -1845,9 +1773,7 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 				return llmcustomauth.TokenSet{}, parseErr
 			}
 			safeClient := llmcustomauth.NewHTTPClient(client.Timeout, cfg.AllowPrivateEndpoints)
-			refreshed, refreshErr := llmcustomauth.Refresh(ctx, safeClient, cfg, current.OAuthRefreshToken, llmcustomauth.RefreshOptions{
-				ClientID: current.OAuthClientID, ClientSecret: current.OAuthClientSecret,
-			})
+			refreshed, refreshErr := llmcustomauth.RefreshForConfig(ctx, safeClient, cfg, *current, "handler")
 			if refreshErr != nil {
 				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, h.llmConfigRepo, *current, refreshErr)
 			}
@@ -1858,11 +1784,15 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 			} else {
 				updated, persistErr = h.llmConfigRepo.UpdateCustomOAuthTokensIfRevision(ctx, current.ID, current.OAuthConfigRevision, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
 			}
+			applog.Infof("[provider-oauth] persist refresh source=handler config=%s connection=%s revision=%d applied=%t persistence_failed=%t", current.ID, current.OAuthConnectionID, current.OAuthConfigRevision, updated, persistErr != nil)
 			if persistErr != nil {
 				return llmcustomauth.TokenSet{}, persistErr
 			}
 			if !updated {
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth configuration changed during token refresh")
+			}
+			if err := llmcustomauth.PersistWorkspace(ctx, h.llmConfigRepo, *current, refreshed); err != nil {
+				return llmcustomauth.TokenSet{}, err
 			}
 			return refreshed, nil
 		},
@@ -1874,6 +1804,9 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 		return err
 	}
 	if err := h.saveManagedAccountID(ctx, agent, tokens.AccountID); err != nil {
+		return err
+	}
+	if err := h.saveManagedAccountEmail(ctx, agent, tokens.AccountEmail); err != nil {
 		return err
 	}
 	agent.OAuthAccessToken = tokens.AccessToken
@@ -2158,6 +2091,7 @@ func (h *Handler) deleteModels(ctx context.Context, ids []string, checkOnly bool
 	if err := h.llmConfigRepo.DeleteBulk(ctx, ids); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
+	h.broadcastProviderCatalog()
 	if h.workerSvc != nil {
 		h.workerSvc.DispatchNext()
 	}

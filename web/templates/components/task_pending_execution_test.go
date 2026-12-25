@@ -19,19 +19,26 @@ func TestTaskThreadLiveEventsScript_PreservesStartBeforeTranscriptMount(t *testi
 	if err := TaskThreadLiveEventsScript("task-1").Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
 	}
-	match := regexp.MustCompile(`(?s)<script[^>]*>(.*?)</script>`).FindStringSubmatch(rendered.String())
-	if len(match) != 2 {
+	matches := regexp.MustCompile(`(?s)<script[^>]*>(.*?)</script>`).FindAllStringSubmatch(rendered.String(), -1)
+	if len(matches) == 0 {
 		t.Fatal("missing live events script")
+	}
+	var source bytes.Buffer
+	for _, match := range matches {
+		source.WriteString(match[1])
+		source.WriteByte('\n')
 	}
 	script := `
 const assert = require('node:assert/strict');
-const source = ` + strconv.Quote(match[1]) + `;
+const source = ` + strconv.Quote(source.String()) + `;
 const listeners = () => ({addEventListener(){},removeEventListener(){}});
 global.window = listeners();
-const view = {getAttribute(name){return name==='data-task-id'?'task-1':''},setAttribute(){}};
+const view = {isConnected:true,closest(){return null},getAttribute(name){return name==='data-task-id'?'task-1':''},setAttribute(){},querySelector(selector){return selector==='#task-thread-messages'?transcript:mounted && selector==='[data-exec-id="exec-1"]'?{}:null}};
+global.CSS = {escape(value){return value}};
 let transcript = null, mounted = false;
 global.document = {
   body:listeners(),
+  querySelectorAll(){return []},
   getElementById(id){return id==='task-thread-view'?view:id==='task-thread-messages'?transcript:null},
   querySelector(selector){return mounted && selector==='[data-exec-id="exec-1"]'?{}:null}
 };
@@ -52,7 +59,8 @@ transcript={isConnected:true,hasAttribute(){return false}};
 assert.equal(window._pendingTaskThreadLiveEvents['task-1'],undefined,'consume the saved event after mount');
 assert.equal(requests.length,1);
 assert.equal(requests[0].url,'/tasks/task-1/thread/executions/exec-1/fragment');
-assert.equal(requests[0].options.target,'#task-thread-messages');
+assert.equal(requests[0].options.target,transcript);
+assert.equal(requests[0].options.source,transcript);
 window._taskThreadLiveHandlers['task-1']({detail:started});
 assert.equal(requests.length,1,'duplicate start must not append another fragment');
 `
