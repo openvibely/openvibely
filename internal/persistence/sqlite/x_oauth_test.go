@@ -126,3 +126,44 @@ func TestXWriteAttemptAndContentGuards(t *testing.T) {
 	require.Error(t, s.XReserveWrite(ctx, b, reply))
 	require.Error(t, s.XFinishWrite(ctx, b.ID, "two", ""))
 }
+
+func TestXRotateSharedApp(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
+	project := createThreadInputProject(t, ctx, db).ID
+	s := NewChannelStore(db)
+	connect := func(client, id string) persistence.XGrant {
+		c := channel.Connection{ID: id, Scope: client, Account: id, OwnerID: models.DefaultOrgID, Config: `{}`}
+		require.NoError(t, s.XCommit(ctx, project, persistence.XGrant{C: c, App: []byte("old"), Token: []byte(id), AppCap: 5, Cap: 3, Estimate: 1}, false, false))
+		g, e := s.XLoad(ctx, id)
+		require.NoError(t, e)
+		return g
+	}
+	a, b, other := connect("app", "11"), connect("app", "22"), connect("other", "33")
+	require.Error(t, s.XRotateApp(context.Background(), project, a, []byte("denied")))
+	require.Error(t, s.XRotateApp(ctx, "wrong", a, []byte("denied")))
+	require.NoError(t, s.XReserve(ctx, a, 1))
+	require.NoError(t, s.XPause(ctx, "app", 2000000000))
+	results := make(chan error, 2)
+	for _, g := range []persistence.XGrant{a, b} {
+		go func() { results <- s.XRotateApp(ctx, project, g, []byte("new-"+g.C.ID)) }()
+	}
+	e1, e2 := <-results, <-results
+	if e2 == nil {
+		e1, e2 = e2, e1
+	}
+	require.NoError(t, e1)
+	require.ErrorIs(t, e2, channel.ErrConflict)
+	require.ErrorIs(t, s.XProblem(ctx, a, "reauthorize"), channel.ErrConflict)
+	first, e := s.XLoad(ctx, a.C.ID)
+	require.NoError(t, e)
+	second, e := s.XLoad(ctx, b.C.ID)
+	require.NoError(t, e)
+	require.Equal(t, first.App, second.App)
+	require.NotEqual(t, a.App, first.App)
+	require.EqualValues(t, 1, second.AppUsed)
+	require.EqualValues(t, 2000000000, first.Paused)
+	untouched, e := s.XLoad(ctx, other.C.ID)
+	require.NoError(t, e)
+	require.Equal(t, other, untouched)
+}

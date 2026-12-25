@@ -51,8 +51,23 @@ func testXHTTP(t *testing.T, origin string) {
 	if strings.HasPrefix(origin, "https:") {
 		bearer = "app-bearer"
 	}
-	var polls sync.Map
+	var polls, refreshed sync.Map
+	var rotated atomic.Bool
+	var newStreams atomic.Int32
 	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path == "/2/oauth2/token" && req.FormValue("grant_type") == "refresh_token" {
+			client, secret, ok := req.BasicAuth()
+			if !ok || client != "app" || secret != "replacement-secret" {
+				return 401, "{}"
+			}
+			refreshed.Store(req.FormValue("refresh_token"), true)
+		}
+		if req.URL.Path == "/2/activity/stream" && rotated.Load() {
+			if req.Header.Get("Authorization") != "Bearer replacement-bearer" {
+				return 403, "{}"
+			}
+			newStreams.Add(1)
+		}
 		if req.URL.Path == "/2/activity/stream" && deny.Load() {
 			return 403, "{}"
 		}
@@ -64,7 +79,7 @@ func testXHTTP(t *testing.T, origin string) {
 			polls.Store(account, true)
 			return 200, `{"data":[]}`
 		}
-		if bearer == "" && strings.HasPrefix(req.URL.Path, "/2/activity/") {
+		if bearer == "" && !rotated.Load() && strings.HasPrefix(req.URL.Path, "/2/activity/") {
 			t.Error("unexpected activity request")
 		}
 		return 0, ""
@@ -89,7 +104,7 @@ func testXHTTP(t *testing.T, origin string) {
 			e.HTTPErrorHandler(err, c)
 		}
 		require.Equal(t, status, rec.Code, rec.Body.String())
-		for _, secret := range []string{"private-secret", "access-", "refresh-", "code_verifier"} {
+		for _, secret := range []string{"replacement-secret", "replacement-bearer", "private-secret", "access-", "refresh-", "code_verifier"} {
 			require.NotContains(t, rec.Body.String(), secret)
 		}
 		return rec
@@ -182,6 +197,61 @@ func testXHTTP(t *testing.T, origin string) {
 		require.Eventually(t, func() bool { rows, e := env.Alerts.ListByProject(ctx, p.ID, 10); return e == nil && len(rows) == 0 }, 3*time.Second, 10*time.Millisecond)
 	}
 	id := accounts[0].Connection.ID
+	// Rotate through one account, including when the app started without a bearer.
+	require.NotEmpty(t, accounts[0].AppRevision)
+	require.Equal(t, accounts[0].AppRevision, accounts[1].AppRevision)
+	rotate := func(connection, version, patch string, status int) string {
+		resp := call("accounts"+query, `{"Operation":"rotate_app","Connection":"`+connection+`","Revision":1,"AppRevision":"`+version+`",`+patch+`}`, nil, status)
+		if status != 200 {
+			return ""
+		}
+		var v struct{ AppRevision string }
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &v))
+		require.NotEmpty(t, v.AppRevision)
+		return v.AppRevision
+	}
+	before := make(map[string]persistence.XGrant)
+	for _, v := range accounts {
+		g, e := db.XLoad(ctx, v.Connection.ID)
+		require.NoError(t, e)
+		before[v.Connection.ID] = g
+	}
+	pending := call("oauth/start"+query, `{"Client":"app","Cap":100,"Estimate":1}`, nil, 200)
+	var start struct{ URL string }
+	require.NoError(t, json.Unmarshal(pending.Body.Bytes(), &start))
+	urlForConsent, err := url.Parse(start.URL)
+	require.NoError(t, err)
+	rev := accounts[0].AppRevision
+	rotate(id, rev, `"Secret":""`, 403)
+	rotate(id, rev, `"AppBearer":"invalid token"`, 403)
+	deny.Store(false)
+	api.SetStreamBearer("replacement-bearer")
+	rotated.Store(true)
+	next := rotate(id, rev, `"AppBearer":"replacement-bearer"`, 200)
+	require.NotEqual(t, rev, next)
+	call("oauth/callback?code=33&state="+urlForConsent.Query().Get("state"), "", pending.Result().Cookies()[0], 409)
+	rotate(accounts[1].Connection.ID, rev, `"Secret":"stale"`, 409)
+	require.Eventually(t, func() bool {
+		list, err := h.xAccounts.List(ctx, p.ID)
+		return err == nil && len(list) == 2 && list[0].Streaming && list[1].Streaming && newStreams.Load() == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	final := rotate(accounts[1].Connection.ID, next, `"Secret":"replacement-secret"`, 200)
+	require.NotEqual(t, next, final)
+	for key, old := range before {
+		after, e := db.XLoad(ctx, key)
+		require.NoError(t, e)
+		require.Equal(t, old.Token, after.Token)
+		require.Equal(t, old.C.Revision, after.C.Revision)
+		require.Equal(t, old.AppCap, after.AppCap)
+		require.NotEqual(t, old.App, after.App)
+		require.NotContains(t, string(after.App), "replacement-")
+	}
+	require.NoError(t, h.xAccounts.RefreshGrants(ctx, 3*time.Hour))
+	for _, v := range accounts {
+		_, ok := refreshed.Load("refresh-" + v.Connection.Account)
+		require.True(t, ok)
+	}
+	require.EqualValues(t, 1, newStreams.Load())
 	call("accounts"+query, `{"Operation":"test","Connection":"`+id+`","Revision":1}`, nil, 200)
 	call("accounts"+query, `{"Operation":"disconnect","Connection":"`+id+`","Revision":1}`, nil, 200)
 	call("accounts"+query, `{"Operation":"enable","Connection":"`+id+`","Revision":2}`, nil, 409)

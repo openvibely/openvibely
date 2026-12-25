@@ -35,6 +35,25 @@ func (s *ChannelStore) XApp(ctx context.Context, org, id string) ([]byte, int64,
 	}
 	return b, cap, err
 }
+
+// Compare the shared ciphertext as well as the selected connection revision.
+// Another admin may have rotated this app through a different account.
+func (s *ChannelStore) XRotateApp(ctx context.Context, project string, g persistence.XGrant, sealed []byte) error {
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		c := g.C
+		org, err := xAdmin(ctx, q, project, c.ID)
+		if err != nil {
+			return err
+		}
+		if org != c.OwnerID || len(sealed) == 0 {
+			return channel.ErrUnavailable
+		}
+		return channelChange(q.ExecContext(ctx, `UPDATE x_apps SET sealed=? WHERE client=? AND owner=? AND sealed=?
+ AND EXISTS(SELECT 1 FROM channel_connections c JOIN x_grants g ON g.connection=c.id
+ WHERE c.id=? AND c.revision=? AND c.scope=x_apps.client AND g.client=x_apps.client)`, sealed, c.Scope, org, g.App, c.ID, c.Revision))
+	})
+}
+
 func (s *ChannelStore) XLoad(ctx context.Context, id string) (g persistence.XGrant, err error) {
 	c := &g.C
 	c.ID = id
@@ -143,7 +162,8 @@ func (s *ChannelStore) XPause(ctx context.Context, client string, until int64) e
 }
 func (s *ChannelStore) XProblem(ctx context.Context, g persistence.XGrant, msg string) error {
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET problem=? WHERE connection=? AND version=? AND problem<>'reauthorize'
- AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled AND revision=?)`, msg, g.C.ID, g.Version, g.C.ID, g.C.Revision))
+ AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled AND revision=?)
+ AND EXISTS(SELECT 1 FROM x_apps WHERE client=x_grants.client AND sealed=?)`, msg, g.C.ID, g.Version, g.C.ID, g.C.Revision, g.App))
 }
 
 // A single INSERT serializes competing attempts, content checks and the

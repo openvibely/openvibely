@@ -21,12 +21,19 @@ const Scopes = "tweet.read users.read offline.access tweet.write dm.read dm.writ
 
 type API struct {
 	mu            sync.Mutex
+	streamBearer  string
 	Challenge     map[string]string
 	Writes        []string
 	Refresh       int
 	Streams       chan *io.PipeWriter
 	Subscriptions map[string]map[string]any
 	Hook          func(*http.Request) (int, string)
+}
+
+func (f *API) SetStreamBearer(token string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streamBearer = token
 }
 
 func (f *API) Bind(code, challenge string) {
@@ -78,7 +85,11 @@ func (f *API) RoundTrip(req *http.Request) (*http.Response, error) {
 		raw, _ := json.Marshal(map[string]any{"data": data})
 		return respond(200, string(raw))
 	case "/2/activity/stream":
-		if f.Streams == nil || req.Header.Get("Authorization") != "Bearer app-bearer" {
+		bearer := f.streamBearer
+		if bearer == "" {
+			bearer = "app-bearer"
+		}
+		if f.Streams == nil || req.Header.Get("Authorization") != "Bearer "+bearer {
 			return respond(403, "{}")
 		}
 		reader, writer := io.Pipe()

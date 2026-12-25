@@ -33,6 +33,7 @@ type XStore interface {
 	oauthrefresh.LeaseStore
 	XAdmin(context.Context, string, string) (string, error)
 	XApp(context.Context, string, string) ([]byte, int64, error)
+	XRotateApp(context.Context, string, XGrant, []byte) error
 	XLoad(context.Context, string) (XGrant, error)
 	XCommit(context.Context, string, XGrant, bool, bool) error
 	XSwitch(context.Context, string, string, int64, string) error

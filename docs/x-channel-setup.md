@@ -30,9 +30,31 @@ Send JSON to `POST /channels/x/oauth/start?project_id=PROJECT` from the logged-i
 }
 ```
 
-Omit `Secret` for a public client. Include the app bearer on first registration if the app will stream. Later connections can omit saved secrets. The first registration fixes the app cap and credentials. Follow `url` in the same browser within ten minutes. The [PKCE flow](https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code) checks the session principal, browser cookie, host and single-use state. Restart authorization if the server restarted. The callback verifies the numeric identity with X and returns `connection_id`.
+Omit `Secret` for a public client. Include the app bearer on first registration if the app will stream. Later connections can omit saved secrets. The first registration sets the app cap and initial credentials. Use the rotation operation below to change saved credentials. Follow `url` in the same browser within ten minutes. The [PKCE flow](https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code) checks the session principal, browser cookie, host and single-use state. Restart authorization if the server restarted. The callback verifies the numeric identity with X and returns `connection_id`.
 
 Repeat for each account. For new consent on an existing connection include `Connection` and its current `Revision` plus the complete desired options. A different numeric X identity requires a new connection. Base scopes are `tweet.read`, `users.read` and `offline.access`. Add only the optional scopes needed below. New connections still need project permissions.
+
+## Rotate developer app credentials
+
+An organization administrator with owner or maintainer access to the project can replace a client secret, an app bearer token, or both. **This changes every account using that developer app, including accounts in other projects.** Account grants, permissions, spending limits and usage stay intact.
+
+1. Read `GET /channels/x/accounts?project_id=PROJECT`. Choose an account and verify `Connection.Scope` matches the intended client ID. Copy `Connection.ID`, `Connection.Revision` and `AppRevision`.
+2. Send the following JSON to `POST /channels/x/accounts?project_id=PROJECT`. Include only the credentials you are changing. Omitted fields keep their saved values. Empty strings are rejected.
+
+```json
+{
+  "Operation": "rotate_app",
+  "Connection": "CONNECTION_ID",
+  "Revision": 1,
+  "AppRevision": "CURRENT_APP_REVISION",
+  "Secret": "NEW_CLIENT_SECRET",
+  "AppBearer": "NEW_APP_BEARER_TOKEN"
+}
+```
+
+The response returns the new `AppRevision`. A 409 means the configuration changed. Reload the account list before trying again. Restart any OAuth sign-in that was in progress during rotation.
+
+Saving checks the format locally. X checks the secret on the next OAuth exchange. Adding or replacing the bearer reconnects the shared stream for accounts with mention intake enabled. Check `Streaming`, `Polling` and `Problem` afterward. Normal stream, subscription and fallback requests may incur charges. A different client ID requires a new connection.
 
 ## Enable mentions
 

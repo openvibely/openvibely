@@ -21,6 +21,7 @@ type xRuntime struct {
 	ended        chan error
 	connected    chan struct{}
 	subscription string
+	bearerID     string
 }
 
 func (x *XAccounts) open(ctx context.Context, c channel.Connection) (channel.Runtime, error) {
@@ -144,13 +145,32 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		case <-retry:
 			continue
 		case err := <-r.ended:
+			if err == errXBearerChanged && listening {
+				if joined {
+					_ = r.db.XGap(ctx, r.c)
+				}
+				joined = false
+				retryAt = time.Time{}
+				retry = time.After(0)
+				delay = time.Second
+				continue
+			}
 			if joined {
 				fallback(err)
 			}
 		case <-tick.C:
 			if listening {
-				if _, _, err := r.token(ctx, r.c); err != nil {
+				g, _, err := r.token(ctx, r.c)
+				if err != nil {
 					return err
+				}
+				// A different server sharing the store can rotate the app too.
+				var app xApp
+				if err := r.unseal(appLabel(r.c), g.App, &app); err != nil {
+					return err
+				}
+				if r.bearerID != xDigest(app.Bearer) {
+					r.resetBearer(r.c, r.bearerID)
 				}
 				if joined {
 					delay = time.Second

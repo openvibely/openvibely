@@ -205,6 +205,15 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	if org, err := x.db.XAdmin(ctx, p.project, id); err != nil || org != p.org {
 		return "", channel.ErrUnavailable
 	}
+	// A rotation invalidates consent started with the old app credentials.
+	// Fail before exchanging the code, even when another server rotated it.
+	current, _, err := x.db.XApp(ctx, p.org, c.Scope)
+	if err != nil {
+		return "", err
+	}
+	if current != nil && !bytes.Equal(current, g.App) {
+		return "", channel.ErrConflict
+	}
 	var t xToken
 	if err := x.oauth(ctx, g, "token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {x.redirect}, "code_verifier": {p.verifier}}, &t); err != nil {
 		return "", err
