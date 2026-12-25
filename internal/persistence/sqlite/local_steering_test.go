@@ -29,7 +29,7 @@ func TestCommitLocalSteeringIsAtomicAndSurvivesRequeue(t *testing.T) {
 	require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 	require.NoError(t, repo.CommitLocalSteering(ctx, persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: history}))
 	require.NoError(t, repo.CommitLocalSteering(ctx, persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: history}))
-	requeued, err := repo.RequeuePendingSteeringForExecution(ctx, execution.ID)
+	requeued, err := repo.CloseWorkerSteering(ctx, execution.ID)
 	require.NoError(t, err)
 	require.Empty(t, requeued)
 	replay, err := executions.ReplayMessagesByExecutionIDs(ctx, []string{execution.ID})
