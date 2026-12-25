@@ -101,6 +101,10 @@ func ExecuteXTool(ctx context.Context, r *ChannelMessageRouter, project, name st
 		return "", channel.ErrReview
 	}
 	if !result.OK {
+		if len(result.Thread) > 0 {
+			_, report := result.ThreadReport()
+			return "", errors.New(report)
+		}
 		return "", errors.New("X operation blocked or unconfirmed. Do not retry a write without reconciliation")
 	}
 	if len(result.Data) > 0 {
@@ -272,6 +276,12 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	// gets a fresh identity, even when a caller repeats operation_id.
 	operationID := "attempt/" + rand.Text()
 	result := fail
+	if len(parts) > 1 {
+		result.Thread = make([]channel.PostOutcome, len(parts))
+		for i := range result.Thread {
+			result.Thread[i] = channel.PostSkipped
+		}
+	}
 	for i, text := range parts {
 		w := persistence.XWrite{Project: o.Project, Operation: op, ID: fmt.Sprintf("%s/part/%d", operationID, i)}
 		content := ""
@@ -323,12 +333,18 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			attempted = true
 			return nil
 		})
+		if len(result.Thread) > 0 && attempted {
+			result.Thread[i] = channel.PostUnknown
+			if xRejected(err) {
+				result.Thread[i] = channel.PostRejected
+			}
+		}
 		if err != nil {
 			if attempted && !xRejected(err) {
 				result.Blocked = false
 			} else if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, "") != nil {
 				result.Blocked = false
-			} else if i == 0 {
+			} else if len(result.Thread) == 0 {
 				return xSendFailure(ctx, a, err)
 			}
 			return result
@@ -360,7 +376,11 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			result.Blocked = false
 			return result
 		}
-		result = channel.Result{MessageID: id}
+		result.Blocked = false
+		result.MessageID = id
+		if len(result.Thread) > 0 {
+			result.Thread[i] = channel.PostPublished
+		}
 		if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, id) != nil {
 			return result
 		}
