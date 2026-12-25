@@ -101,7 +101,6 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { top:4px;bottom:4px;background:var(--ov-border-subtle, rgba(166, 173, 187, 0.2)); }
   [data-theme="light"] [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { background:var(--ov-l-border-strong, #CECECE); }
   [data-color-theme][data-theme] .ov-changes-split > .btn:active { transform:none; }
-  /* Keep the hit area fixed between pointer press and release, including the edges. */
   .ov-changes-settings { width:304px;max-width:calc(100vw - 16px);padding:0 16px 12px;overflow:auto;--inspector-label-width:5.25rem;--inspector-col-gap:8px; }
   .ov-changes-settings .inspector-tabs { margin:8px -4px; }
   .ov-changes-settings .inspector-tabs > [role=tab]:focus-visible { outline:1px solid currentColor !important;outline-offset:-3px; }
@@ -109,11 +108,12 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   .ov-changes-settings [data-property-label] { white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
   .ov-changes-settings [data-changes-picker]:disabled .inspector-chevron { visibility:hidden; }
   @media (prefers-reduced-motion:no-preference) {
-   .ov-changes-settings [data-changes-picker][aria-expanded="true"] { animation:button-pop .25s ease-out;transition:background-color 420ms ease-in-out; }
+   .ov-changes-settings [data-changes-picker][aria-expanded="true"] { transition:background-color 420ms ease-in-out; }
+   .ov-changes-settings [data-changes-picker][aria-expanded="true"] > span { animation:changes-picker-pop .25s ease-out; }
+   @keyframes changes-picker-pop { from { scale:.97; } 40% { scale:1.02; } to { scale:1; } }
   }
   @media (prefers-reduced-motion:reduce) {
    .ov-changes-settings [data-changes-picker], .ov-changes-settings .inspector-chevron { transition:none; }
-   .ov-changes-settings [data-changes-picker] { transform:none !important; }
   }
   .ov-changes-options { position:fixed;inset:auto;margin:0;display:flex;flex-direction:column;overflow:hidden;z-index:1; }
   .ov-changes-options .ov-menu-option { width:100%;overflow-wrap:anywhere; }
@@ -333,13 +333,11 @@ templ changesSplitActionScript() {
    if(!nativePopover)options.removeAttribute('popover');
    function positionOptions(){
     if(!active)return;
-    // Anchor to the unscaled row while its press animation is running.
-    const button=active.previousElementSibling,r=button.getBoundingClientRect();
-    const width=button.offsetWidth,bottom=r.bottom+(button.offsetHeight-r.height)/2;
-    options.style.width=width+'px';
-    options.style.left=r.left+(r.width-width)/2+'px';
-    options.style.top=bottom+4+'px';
-    options.style.maxHeight=Math.max(0,Math.min(300,innerHeight-bottom-12))+'px';
+    const r=active.previousElementSibling.getBoundingClientRect();
+    options.style.width=r.width+'px';
+    options.style.left=r.left+'px';
+    options.style.top=r.bottom+4+'px';
+    options.style.maxHeight=Math.max(0,Math.min(300,innerHeight-r.bottom-12))+'px';
    }
    function closeOptions(restore=false){
     if(!active)return;

@@ -714,6 +714,12 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                 :root[data-theme="light"] .ov-provider-icon-light { display: inline; }
                 :root[data-theme="light"] .ov-provider-icon-dark { display: none; }
                 #kanban-board .card[hidden] { display: none !important; }
+				/* Keep the hit target fixed through mouseup. Only the label and icon press in. */
+				.btn:active:is(:hover, :focus) { transform:none; }
+				@media (prefers-reduced-motion:no-preference) {
+					:where(.btn > span, .btn > svg, .btn > img) { transition:scale .2s cubic-bezier(0,0,.2,1); }
+					.btn:active:hover:not(.ov-changes-split > *, #project-selector-trigger) > :is(span, svg, img) { scale:var(--btn-focus-scale, .97); }
+				}
 				/* Disable DaisyUI button-pop animation on initial render.
 				   Without this, HTMX swaps cause all newly-inserted .btn elements
 				   to play the pop animation simultaneously. The :active click

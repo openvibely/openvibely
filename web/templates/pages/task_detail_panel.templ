@@ -16,7 +16,7 @@ templ TaskDetailPanel(taskIDs ...string) {
   @media (prefers-reduced-motion:no-preference) {
    /* The tag picker expands its nested trigger rather than the row itself. */
    [data-workspace-role="task-inspector-body"] .inspector-property-row:is([aria-expanded="true"], :has([aria-expanded="true"])) {
-    transition:background-color 420ms ease-in-out, transform .2s cubic-bezier(0,0,.2,1);
+    transition:background-color 420ms ease-in-out;
    }
   }
   .task-tag-row { cursor:pointer; }
