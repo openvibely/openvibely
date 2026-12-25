@@ -50,11 +50,12 @@ const (
 var errXReceiptActive = errors.New("X mention receipt is actively leased")
 
 type XConnectionStatus struct {
-	Configured bool
-	Connected  bool
-	Running    bool
-	Username   string
-	LastError  string
+	Streaming, Polling bool
+	Configured         bool
+	Connected          bool
+	Running            bool
+	Username           string
+	LastError          string
 }
 type XAPI interface {
 	Me(context.Context) (XUser, error)

@@ -68,3 +68,18 @@ func TestSettingsContentRendersXConfigurationWithoutSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsContentRendersXIntakeModes(t *testing.T) {
+	for _, mode := range []string{"Polling", "Streaming"} {
+		view := defaultChannelsSettingsView("project-1")
+		view.HasXChannel = true
+		view.XStatus = service.XConnectionStatus{Configured: true, Connected: true, Running: true, Polling: mode == "Polling", Streaming: mode == "Streaming"}
+		var buf bytes.Buffer
+		if err := SettingsContent(view).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), `badge badge-success">Connected</span>`) || !strings.Contains(buf.String(), `badge badge-ghost">`+mode+`</span>`) {
+			t.Errorf("missing connected X mode %s", mode)
+		}
+	}
+}

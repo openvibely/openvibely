@@ -49,10 +49,11 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 	if r.opts.Intake {
 		defer func() { _ = r.db.XGap(context.WithoutCancel(ctx), r.c) }()
 	}
-	defer r.setFallback("", time.Time{})
+	defer r.setFallback("", time.Time{}, false)
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	var retryAt time.Time
+	pollHealthy := false
 	var retry, pollTimer <-chan time.Time
 	reason := ""
 	delay := time.Second
@@ -76,7 +77,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			retryAt = time.Time{}
 			retry = nil
 			reason = "App bearer token missing"
-			r.setFallback(reason, retryAt)
+			r.setFallback(reason, retryAt, pollHealthy)
 			return
 		case errors.Is(err, channel.ErrTerminal), errors.Is(err, errXUnauthorized):
 			reason = "X Activity access or subscription unavailable"
@@ -86,7 +87,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		}
 		retryAt = time.Now().Add(wait)
 		retry = time.After(wait)
-		r.setFallback(reason, retryAt)
+		r.setFallback(reason, retryAt, pollHealthy)
 		if errors.Is(err, errXStreamDenied) || errors.Is(err, errXUnauthorized) {
 			r.streamAlert(ctx, xStreamAuth, true)
 		}
@@ -104,7 +105,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			}
 			if xBudgetExhausted(g) {
 				r.leaveStream()
-				r.setFallback("", time.Time{})
+				r.setFallback("", time.Time{}, false)
 				r.streamAlert(ctx, xStreamAuth, false)
 				_ = r.db.XGap(ctx, r.c)
 				if e = r.waitForBudget(ctx, gen, g, tick.C); e != nil {
@@ -112,6 +113,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				}
 				listening, joined = false, false
 				retry, pollTimer = nil, nil
+				pollHealthy = false
 				delay = time.Second
 			}
 			if initial {
@@ -127,10 +129,11 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		if !enabled && listening {
 			r.streamAlert(ctx, xStreamAuth, false)
 			r.leaveStream()
-			r.setFallback("", time.Time{})
+			r.setFallback("", time.Time{}, false)
 			joined = false
 			retry = nil
 			pollTimer = nil
+			pollHealthy = false
 			if g, t, e := r.token(ctx, r.c); e == nil {
 				r.unsubscribe(ctx, g, t, r.c.Revision)
 			}
@@ -149,20 +152,21 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				fallback(e)
 			} else {
 				joined = true
-				r.setFallback("", time.Time{})
+				r.setFallback("", time.Time{}, false)
 			}
 		}
 		listening = enabled
 		if enabled && !joined && pollTimer == nil {
 			err = r.pollMentions(ctx, gen.Lease)
+			pollHealthy = err == nil
 			pollTimer = time.After(time.Minute)
 			if err != nil {
-				r.setFallback(reason+". Mention poll failed", retryAt)
+				r.setFallback(reason+". Mention poll failed", retryAt, false)
 				if errors.Is(err, channel.ErrConflict) {
 					return err
 				}
 			} else {
-				r.setFallback(reason, retryAt)
+				r.setFallback(reason, retryAt, pollHealthy)
 			}
 			// A poll may have spent the last reservation.
 			continue

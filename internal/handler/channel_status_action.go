@@ -314,7 +314,9 @@ func (h *Handler) xProjectStatus(ctx context.Context, projectID string, xStatus 
 				if len(accounts) == 1 {
 					xStatus.Username = a.Connection.DisplayName
 				}
-				if a.Connection.Enabled && a.Health.State == "ready" && (!a.Options.Intake || a.Streaming) {
+				if a.Connection.Enabled && a.Health.State == "ready" && (!a.Options.Intake || a.Streaming || a.PollHealthy) {
+					xStatus.Streaming = xStatus.Streaming || a.Streaming
+					xStatus.Polling = xStatus.Polling || a.PollHealthy
 					xStatus.Connected = true
 					xStatus.Running = true
 				}
