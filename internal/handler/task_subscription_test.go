@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -87,6 +88,10 @@ func TestTaskSubscriptionBreadcrumbInChrome(t *testing.T) {
 	owner := models.Principal{UserID: models.BootstrapUserID}
 	task := &models.Task{ProjectID: p.ID, Title: "Subscribe here", Prompt: "test", Category: models.CategoryActive, Status: models.StatusPending}
 	require.NoError(t, stores.Tasks.Create(models.WithPrincipal(t.Context(), owner), task))
+	for i := range 25 {
+		other := &models.Task{ProjectID: p.ID, Title: fmt.Sprintf("Scrollable task %d", i), Prompt: "test", Category: models.CategoryActive, Status: models.StatusPending}
+		require.NoError(t, stores.Tasks.Create(models.WithPrincipal(t.Context(), owner), other))
+	}
 	result := make(chan string, 1)
 	runner := `<script>(async()=>{
  const wait=(f)=>new Promise((resolve,reject)=>{const end=Date.now()+12000;(function poll(){if(f()&&!document.querySelector('.htmx-settling,.htmx-swapping,.htmx-request'))return resolve();if(Date.now()>end)return reject(Error('timeout'));setTimeout(poll,30)})();});
@@ -96,7 +101,10 @@ func TestTaskSubscriptionBreadcrumbInChrome(t *testing.T) {
  await wait(()=>root.querySelector('[data-task-subscription] button'));
  const button=()=>root.querySelector('[data-task-subscription] button');
  const create=root.querySelector('a[data-searchable-selector-action]');
+ const results=root.querySelector('[data-searchable-selector-results]');
+ if(results.scrollHeight<=results.clientHeight)throw Error('Expected scrollable results');
  const checkRow=()=>{
+   if(root.querySelectorAll('[data-task-subscription]').length!==1)throw Error('Duplicate subscription row');
    const row=button(), rect=el=>el.getBoundingClientRect();
    for(const el of [row,create]) el.setAttribute('data-selector-active','');
    for(const key of ['x','width','height']) {
@@ -107,10 +115,17 @@ func TestTaskSubscriptionBreadcrumbInChrome(t *testing.T) {
    for(const el of [row,create]) el.removeAttribute('data-selector-active');
  };
  checkRow();
+ const before=button().getBoundingClientRect().top;
+ results.scrollTop=results.scrollHeight;
+ if(!results.scrollTop||button().getBoundingClientRect().top!==before)throw Error('Notify me scrolled with tasks');
  if(button().getAttribute('aria-checked')!=='true')throw Error('creator should follow');
  button().click();await wait(()=>button()?.getAttribute('aria-checked')==='false');
  checkRow();
  button().click();await wait(()=>button()?.getAttribute('aria-checked')==='true');
+ const search=root.querySelector('[data-searchable-selector-search]');
+ search.value='Subscribe here';search.dispatchEvent(new Event('input',{bubbles:true}));
+ await wait(()=>results.querySelectorAll('[data-breadcrumb-selector-option]').length===1);
+ checkRow();
  if(!document.querySelector('[data-task-detail-root]')&&!document.querySelector('[data-task-id]'))throw Error('task lost');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  } catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)});}
