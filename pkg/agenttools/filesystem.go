@@ -31,7 +31,8 @@ func (localFileSystem) ReadDir(p string) ([]os.DirEntry, error)  { return os.Rea
 func (localFileSystem) WalkDir(p string, f fs.WalkDirFunc) error { return filepath.WalkDir(p, f) }
 func (localFileSystem) Open(p string) (*os.File, error)          { return os.Open(p) }
 
-// ExecuteFiles is the common file-tool implementation for local and isolated execution.
+// ExecuteFiles runs file tools through a supplied backend. Its ReadFile must
+// reject special files within the backend's own filesystem namespace.
 func ExecuteFiles(ctx context.Context, workDir, name string, input json.RawMessage, filesystem FileSystem) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -41,7 +42,7 @@ func ExecuteFiles(ctx context.Context, workDir, name string, input json.RawMessa
 	}
 	switch name {
 	case "read_file":
-		return readFile(filesystem, workDir, input)
+		return readFile(filesystem.ReadFile, workDir, input)
 	case "write_file":
 		return writeFile(filesystem, workDir, input)
 	case "edit_file":
