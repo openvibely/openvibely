@@ -2979,7 +2979,7 @@ func TestAutomaticGitPublicationForGitHubSDLC(t *testing.T) {
 			require.Equal(t, "release", req.Base)
 			require.True(t, req.Draft)
 			require.Equal(t, "Restore release compatibility", req.Title)
-			require.Contains(t, req.Body, "## Validation\n- Compatibility checks passed.")
+			require.Contains(t, req.Body, "## Validation\n- Test results unavailable.")
 			require.Contains(t, req.Body, "Closes https://github.com/example/runtime/issues/42")
 			return &GitHubPullRequest{Number: 77, URL: "https://github.com/example/runtime/pull/77", State: "open", HeadRef: req.Head, HeadRepoFullName: repo.FullName, HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
 		}}
@@ -3036,7 +3036,7 @@ func TestAutomaticGitPublicationForGitHubSDLC(t *testing.T) {
 	writer := models.LLMConfig{Provider: models.ProviderTest, Model: "test-model", Name: "PR writer"}
 	require.NoError(t, fixture.stores.LLMConfigs.Create(ctx, &writer))
 	llmSvc.llmConfigRepo = fixture.stores.LLMConfigs
-	mock := &testutil.MockLLMCaller{Response: `{"title":"Restore release compatibility","body":"## Summary\n- Restore compatibility.\n\n## Validation\n- Compatibility checks passed."}`}
+	mock := &testutil.MockLLMCaller{Response: `{"title":"Restore release compatibility","body":"## Summary\n- Restore compatibility.\n\n## Validation\n- Test results unavailable."}`}
 	mock.OnCall = func(ctx context.Context, call testutil.MockLLMCall) {
 		lock := repositoryWriterLock(canonicalRepositoryMutationKey(ctx, fixture.project.RepoPath))
 		require.True(t, lock.TryLock())
@@ -3045,7 +3045,8 @@ func TestAutomaticGitPublicationForGitHubSDLC(t *testing.T) {
 		require.NotContains(t, call.Prompt, "implement issue 42")
 		require.NotContains(t, call.Prompt, "Fix issue")
 		require.NotContains(t, call.Prompt, "1 file changed")
-		for _, want := range []string{"Base: release", "Compatibility checks passed.", "file.txt", "+test"} {
+		require.NotContains(t, call.Prompt, "Compatibility checks passed.")
+		for _, want := range []string{"Base: release", "file.txt", "+test"} {
 			require.Contains(t, call.Prompt, want)
 		}
 	}
