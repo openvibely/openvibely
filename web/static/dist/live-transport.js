@@ -1105,6 +1105,9 @@
         computer: function (projectID, taskID, options, handlers) {
             return subscribe(Object.assign({op:'computer', project_id:projectID, task_id:taskID || '', native:!!options?.viewer_id && document.documentElement.dataset.runtime === 'desktop'}, options || {}), handlers);
         },
+        organization: function (handlers) {
+            return subscribe({op: 'organization'}, handlers);
+        },
         accountUsage: function (handlers) {
             return subscribe({op: 'account_usage'}, handlers);
         },
