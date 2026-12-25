@@ -23,7 +23,12 @@ func (r *xRuntime) signalConnected() {
 	}
 }
 
-func (r *xRuntime) streamAlert(ctx context.Context, denied bool) {
+const (
+	xStreamAuth   = "x_stream_auth"
+	xStreamBudget = "x_stream_budget"
+)
+
+func (r *xRuntime) streamAlert(ctx context.Context, source string, active bool) {
 	if r.alerts == nil {
 		return
 	}
@@ -31,15 +36,14 @@ func (r *xRuntime) streamAlert(ctx context.Context, denied bool) {
 	if err != nil || o.Revision != r.c.Revision {
 		return
 	}
-	if err = r.alerts.xStreamAlert(ctx, o.Project, r.c, denied); err != nil && ctx.Err() == nil {
+	if err = r.alerts.xStreamAlert(ctx, o.Project, r.c, source, active); err != nil && ctx.Err() == nil {
 		applog.Infof("[x] failed to update stream alert for connection %s: %v", r.c.ID, err)
 	}
 }
 
-func (s *AlertService) xStreamAlert(ctx context.Context, project string, c channel.Connection, denied bool) error {
-	const source = "x_stream_auth"
+func (s *AlertService) xStreamAlert(ctx context.Context, project string, c channel.Connection, source string, active bool) error {
 	key := source + ":" + c.ID
-	if !denied {
+	if !active {
 		a, err := s.alertRepo.GetByIdempotencyKey(ctx, project, key)
 		if errors.Is(err, persistence.ErrAlertNotFound) {
 			return nil
@@ -59,5 +63,9 @@ func (s *AlertService) xStreamAlert(ctx context.Context, project string, c chann
 	a := &models.Alert{ProjectID: project, Source: source, IdempotencyKey: key, Severity: models.SeverityWarning,
 		Title:   "X denied streaming access for " + name + ". Mention polling may incur charges.",
 		Message: "OpenVibely switched to polling mentions every 60 seconds, subject to rate limits and spending caps. Check the app bearer token and X Activity permissions. Streaming will retry automatically."}
+	if source == xStreamBudget {
+		a.Title = "X charges may continue for " + name + ". Subscription removal failed."
+		a.Message = "The estimated spending cap was reached. Mention polling is paused, but X has not confirmed removal of the mention subscription. OpenVibely will retry automatically."
+	}
 	return s.createOperationalAlert(ctx, a, source, "/alerts")
 }

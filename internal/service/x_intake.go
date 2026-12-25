@@ -18,6 +18,7 @@ type xRuntime struct {
 	c            channel.Connection
 	opts         XOptions
 	inboxReady   chan struct{}
+	budgetCheck  chan struct{}
 	lease        string
 	ended        chan error
 	connected    chan struct{}
@@ -26,7 +27,7 @@ type xRuntime struct {
 }
 
 func (x *XAccounts) open(ctx context.Context, c channel.Connection) (channel.Runtime, error) {
-	r := &xRuntime{XAccounts: x, c: c, inboxReady: make(chan struct{}, 1), ended: make(chan error, 1), connected: make(chan struct{}, 1)}
+	r := &xRuntime{XAccounts: x, c: c, budgetCheck: make(chan struct{}, 1), inboxReady: make(chan struct{}, 1), ended: make(chan error, 1), connected: make(chan struct{}, 1)}
 	if json.Unmarshal([]byte(c.Config), &r.opts) != nil || !xNumeric.MatchString(c.Account) {
 		return nil, channel.ErrTerminal
 	}
@@ -56,6 +57,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 	reason := ""
 	delay := time.Second
 	joined, listening := false, false
+	initial := true
 	fallback := func(err error) {
 		r.leaveStream()
 		joined = false
@@ -86,20 +88,44 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		retry = time.After(wait)
 		r.setFallback(reason, retryAt)
 		if errors.Is(err, errXStreamDenied) || errors.Is(err, errXUnauthorized) {
-			r.streamAlert(ctx, true)
+			r.streamAlert(ctx, xStreamAuth, true)
 		}
 	}
 	for {
 		enabled := false
 		var err error
 		if r.opts.Intake {
+			g, e := r.db.XLoad(ctx, r.c.ID)
+			if e != nil {
+				return e
+			}
+			if g.C.Revision != r.c.Revision || !g.C.Enabled {
+				return channel.ErrConflict
+			}
+			if xBudgetExhausted(g) {
+				r.leaveStream()
+				r.setFallback("", time.Time{})
+				r.streamAlert(ctx, xStreamAuth, false)
+				_ = r.db.XGap(ctx, r.c)
+				if e = r.waitForBudget(ctx, gen, g, tick.C); e != nil {
+					return e
+				}
+				listening, joined = false, false
+				retry, pollTimer = nil, nil
+				delay = time.Second
+			}
+			if initial {
+				// A previous process may have stopped after cleanup or during the pause.
+				r.streamAlert(ctx, xStreamBudget, false)
+				initial = false
+			}
 			enabled, err = r.db.XListening(ctx, r.c.ID)
 		}
 		if err != nil {
 			return err
 		}
 		if !enabled && listening {
-			r.streamAlert(ctx, false)
+			r.streamAlert(ctx, xStreamAuth, false)
 			r.leaveStream()
 			r.setFallback("", time.Time{})
 			joined = false
@@ -138,13 +164,17 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			} else {
 				r.setFallback(reason, retryAt)
 			}
+			// A poll may have spent the last reservation.
+			continue
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-r.budgetCheck:
+			continue
 		case <-r.connected:
 			if joined {
-				r.streamAlert(ctx, false)
+				r.streamAlert(ctx, xStreamAuth, false)
 			}
 		case <-pollTimer:
 			pollTimer = nil
@@ -190,6 +220,10 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				continue
 			}
 			if err := r.processNextMention(ctx); err != nil {
+				// A concurrent reservation can consume the remaining balance.
+				if g, e := r.db.XLoad(ctx, r.c.ID); e == nil && xBudgetExhausted(g) {
+					continue
+				}
 				return err
 			}
 			if !gen.Pulse() {

@@ -104,6 +104,8 @@ OpenVibely stores the file under `uploads/alerts/{alert_id}/` and binds its SHA-
 
 Amounts are micro-US dollars over a rolling 24 hours. `Estimate` is an operator-supplied allowance per API request or received mention. Allow for multiple results, uploads, lookups, reconnects and partial failures. `Cap` applies to one account and `AppCap` to the whole app. Concurrent reservations share the limits. `Used`, `AppUsed` and `Paused` show estimates and the next window change. X can bill stream deliveries before local processing. Estimates cannot guarantee the invoice. Set provider-side limits too.
 
+When there is no room for another estimated charge, OpenVibely stops polling and asks X to remove that account’s mention subscription. Other accounts on the same stream continue while they have budget. An exhausted app budget pauses all its receivers. Removal requests can run at the cap. If X does not confirm removal, a toast and an Alert warn that charges may continue. OpenVibely retries with backoff, including after a restart. It checks the rolling balance every 15 seconds and resumes intake automatically when budget and permissions allow. Mentions during the pause can be missed.
+
 ## Retrying and checking writes
 
 For direct writes, supply a unique `operation_id` of up to 128 bytes. Reuse it only to retry the same operation on the same connection, project and user. Without an ID, each direct invocation is a new action. Scheduled deliveries and approved actions have durable IDs. A confirmed rejection releases the failed step. A successful operation cannot replay under the same ID. Use a new ID for a later intentional action such as adding a bookmark again after removing it.

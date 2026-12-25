@@ -482,6 +482,10 @@ func (f *fixtures) SetProjectDefault(ctx context.Context, id string, value bool)
 	_, err := f.db.ExecContext(ctx, `UPDATE projects SET is_default=? WHERE id=?`, value, id)
 	return err
 }
+func (f *fixtures) ExpireXCosts(ctx context.Context, connection string) error {
+	_, err := f.db.ExecContext(ctx, `UPDATE x_cost SET at=unixepoch()-86401 WHERE connection=?`, connection)
+	return err
+}
 func (f *fixtures) FailXTaskOriginWrites(ctx context.Context) error {
 	_, err := f.db.ExecContext(ctx, `CREATE TRIGGER fail_x_origin BEFORE UPDATE OF created_via ON tasks WHEN NEW.created_via = 'x' BEGIN SELECT RAISE(ABORT, 'forced X origin failure'); END`)
 	return err
