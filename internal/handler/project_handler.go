@@ -429,6 +429,11 @@ func (h *Handler) UpdateProject(c echo.Context) error {
 	knowledge := &models.Project{}
 	applyProjectKnowledgeForm(c, knowledge)
 	form.Knowledge = knowledge.SkillMemoryPermissions
+	if c.FormValue("sync_mode") != "" {
+		s := syncFromForm(c)
+		form.Sync = &s
+		form.ConfirmMirror = c.FormValue("confirm_mirror") == "1"
+	}
 	if c.FormValue("computer_setting_present") == "1" {
 		enabled := c.FormValue("computer_enabled") == "on"
 		form.Computer = &enabled

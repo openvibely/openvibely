@@ -73,17 +73,7 @@ func (h *Handler) changesTaskProject(ctx context.Context, taskID string) (*model
 	return task, project, err
 }
 func localChangesBranches(ctx context.Context, path string) ([]string, error) {
-	output, err := exec.CommandContext(ctx, "git", "-C", path, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/").Output()
-	if err != nil {
-		return nil, fmt.Errorf("listing local branches: %w", err)
-	}
-	branches := []string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
-		if line != "" {
-			branches = append(branches, line)
-		}
-	}
-	return branches, nil
+	return service.LocalChangesBranches(ctx, path)
 }
 func (h *Handler) changesRepositories(ctx context.Context, project *models.Project) ([]changesRepositoryChoice, *service.GitHubRepoRef, error) {
 	if h.githubSvc == nil {
