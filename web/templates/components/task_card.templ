@@ -184,43 +184,6 @@ func swarmStatusText(status models.TaskStatus, category models.TaskCategory) str
 	return strings.ToLower(label)
 }
 
-func SwarmStatusDisplayName(status string) string {
-	switch status {
-	case "needs_integration":
-		return "Needs merge"
-	case "integrating":
-		return "Merging"
-	case "integrated":
-		return "Merged"
-	case "needs_review":
-		return "Needs review"
-	case "reviewing":
-		return "Reviewing"
-	case "reviewed":
-		return "Reviewed"
-	case "planning":
-		return "Planning"
-	case "planned":
-		return "Planned"
-	case "current":
-		return "Current"
-	case "coordinating":
-		return "Coordinating"
-	case "blocked":
-		return "Blocked"
-	case "failed":
-		return "Failed"
-	case "cancelled":
-		return "Cancelled"
-	case "running":
-		return "Running"
-	case "pending", "":
-		return "Pending"
-	default:
-		return strings.TrimSpace(strings.ReplaceAll(status, "_", " "))
-	}
-}
-
 func swarmStatusIndicatorClass(status models.TaskStatus) string {
 	switch status {
 	case models.StatusCompleted:
@@ -365,6 +328,7 @@ templ TaskCard(task models.Task, projectID string, viewingCategory string, llmMo
 		data-task-status={ string(task.Status) }
 		data-task-goal-met={ fmt.Sprintf("%t", task.GoalMet) }
 		data-task-title={ task.Title }
+		data-task-tag={ TagLabel(task.Tag) }
 		data-task-priority={ fmt.Sprintf("%d", task.Priority) }
 		data-task-merge={ string(task.MergeStatus) }
 		data-task-branch={ task.WorktreeBranch }
@@ -506,8 +470,7 @@ templ SwarmDetails(task models.Task) {
 					<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="min-w-0 truncate text-sm font-semibold text-base-content/85 hover:text-primary hover:underline" >{ swarmChildDisplayTitle(child) }</a>
 					<div class="flex items-center gap-3 text-right text-sm font-medium shrink-0">
 						if child.WorktreeBranch != "" && (child.Status == models.StatusRunning || child.Status == models.StatusCompleted || child.Status == models.StatusFailed || child.Status == models.StatusBlocked) {
-							<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=changes&from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Diff</a>
-							<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=thread&from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=thread&from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Logs</a>
+							<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&from=swarm-diff", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=changes&from=swarm-diff", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Diff</a>
 						} else {
 							<span class="text-base-content/55">{ swarmStatusText(child.Status, child.Category) }</span>
 						}

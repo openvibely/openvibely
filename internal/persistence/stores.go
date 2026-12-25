@@ -41,6 +41,10 @@ type AgentStore interface {
 
 // AlertStore persists project alerts and actionable notifications.
 type AlertStore interface {
+	FirstUnavailableMention(ctx context.Context, projectID string, people []models.MentionPerson) (string, error)
+	ListMentionPeople(ctx context.Context, projectID, search string) ([]models.MentionPerson, error)
+	TaskSubscribed(ctx context.Context, taskID string) (bool, error)
+	SetTaskSubscribed(ctx context.Context, taskID string, subscribed bool) error
 	ListOwnerProjectIDs(ctx context.Context, projectID string, ids []string) ([]string, error)
 	GetByIdempotencyKey(ctx context.Context, projectID, key string) (*models.Alert, error)
 	AlertOwnedByAutomation(ctx context.Context, projectID string, alertID string, bindings []models.AutomationBinding) (bool, error)
@@ -512,6 +516,8 @@ type ProjectStore interface {
 	ListSelectorOptions(ctx context.Context) ([]models.Project, error)
 	ListWorkerCapacityProjects(ctx context.Context) ([]models.ProjectWorkerCapacity, error)
 	Update(ctx context.Context, p *models.Project) error
+	UpdateSettings(ctx context.Context, p *models.Project) error // Leaves the worker limit untouched.
+	UpdateWorkerLimit(ctx context.Context, id string, limit *int) error
 }
 
 // ReviewCommentStore persists task review comments.
@@ -528,6 +534,7 @@ type ReviewCommentStore interface {
 
 // ScheduleStore persists task schedules.
 type ScheduleStore interface {
+	AdvanceRecurringIfCurrent(ctx context.Context, schedule models.Schedule, now time.Time) (*time.Time, error)
 	AdvanceSuppressedOccurrence(ctx context.Context, schedule models.Schedule, now time.Time) (bool, error)
 	ApplyCalendarAction(ctx context.Context, projectID string, action models.ScheduleCalendarAction, now time.Time) (models.ScheduleCalendarAction, error)
 	CalendarState(ctx context.Context, projectID string) (models.ScheduleCalendarState, error)
@@ -820,7 +827,6 @@ type ThreadInputStore interface {
 	ReleaseExpiredEditHolds(ctx context.Context) ([]models.ThreadInput, error)
 	RenewEditHold(ctx context.Context, id string, tokens ...string) error
 	RequeuePendingSteering(ctx context.Context, ids []string, runExecutionID string) ([]models.ThreadInput, error)
-	RequeuePendingSteeringForExecution(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error)
 	CloseWorkerSteering(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error)
 	RestorePreparedSteering(ctx context.Context, ids []string, runExecutionID string, expectedTurnID string) error
 	RetireAttachmentSessionIfUnowned(ctx context.Context, sessionID string) (retired bool, err error)

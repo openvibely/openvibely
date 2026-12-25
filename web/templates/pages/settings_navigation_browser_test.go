@@ -56,16 +56,18 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 				return
 			}
 			content = ThemesContent(nil)
-		case "/providers", "/agents", "/skills", "/channels":
+		case "/settings/account":
+			content = AccountSettingsContent(models.Principal{Username: "alice"}, true)
+		case "/providers", "/agents", "/skills", "/channels", "/organization":
 			content = templ.Raw(`<div id="` + r.URL.Path[1:] + `-container">Configuration</div>`)
+		case "/settings/server":
+			content = ServerAdministrationContent("project", []models.ServerAccount{{UserID: "first", Username: "alice", IsServerAdmin: true, Usable: true}}, "first", true)
 		case "/settings/updates":
-			content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: true, AutomaticUpdatesSupported: true}, true, false, "")
+			content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: true, AutomaticUpdatesSupported: true}, false, "")
 		case "/settings/computer":
 			content = ComputerSettingsContent([]models.Project{{ID: "project", Name: "Project"}}, "project", models.ComputerSettings{Resources: models.DefaultComputerResources(), TimeZone: "UTC", IdleMinutes: 30}, true, false, "")
-		case "/workers/stats/projects":
-			content = ProjectStatsTableBody(5, 1, 1, 0, nil)
 		case "/workers", "/settings/workers":
-			content = WorkerSettingsContent(5, 1, 1, 0, nil, nil)
+			content = WorkerSettingsContent(5, 1, 0, nil, nil)
 		case "/tasks":
 			workspaceRequests.Add(1)
 			if failWorkspace.Load() {
@@ -92,11 +94,23 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		if projectID == "" {
 			projectID = "first"
 		}
-		if err := layout.Base("Settings", projects, projectID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
+		if err := layout.Base("Settings", projects, projectID).Render(templ.WithChildren(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}), content), w); err != nil {
 			t.Error(err)
 		}
 	}))
 	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "account-menu-project", func(b *composerFocusCDP) {
+		b.waitFor("project selector ready", `String(document.readyState==='complete' && !!window.htmx)`, "true")
+		b.evaluate(`const picker=document.getElementById('project-selector');picker.value='second';picker.dispatchEvent(new Event('change',{bubbles:true}));'switched'`)
+		b.waitFor("second project", `String(location.search==="?project_id=second" && !!document.getElementById("message-input") && !document.querySelector(".htmx-settling,.htmx-swapping"))`, "true")
+		for _, path := range []string{"/settings/account", "/organization"} {
+			b.evaluate(`document.querySelector('#sidebar-user-menu a[href^="` + path + `?"]').click();'opened'`)
+			b.waitFor("avatar link to "+path, `location.pathname+location.search`, path+"?project_id=second")
+			b.waitFor("settings settled", `String(document.documentElement.classList.contains('appearance-settings') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
+			b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+			b.waitFor("Back restores second project", `location.pathname+location.search`, "/chat?project_id=second")
+		}
+	})
 	for _, section := range []string{"layout", "chat"} {
 		t.Run("retry-"+section, func(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-retry-"+section, func(b *composerFocusCDP) {
@@ -191,14 +205,15 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','https://example.com/invalid');document.querySelector('[data-settings-entry]').click();'invalid saved section'`)
 		b.waitFor("invalid destination falls back", `String(location.pathname==='/agents' && !!document.getElementById('agents-container'))`, "true")
 		b.waitFor("fallback settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping'))`, "true")
-		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/workers"]').click();'workers'`)
+		b.evaluate(`window.openVibelyLive=window.openVibelyLive||{};window.openVibelyLive.workerCapacity=({listeners})=>{window.workerRefresh=listeners.worker_capacity;return {close(){delete window.workerRefresh;}}};document.querySelector('#appearance-settings-nav [data-nav-base="/workers"]').click();'workers'`)
 		b.waitFor("workers remembered", `localStorage.getItem('openvibely.lastSettingsSection')`, "/workers")
 		// Simulate another tab's selection through a separate same-origin document.
 		b.evaluate(`window.otherSettings=document.createElement('iframe');document.body.appendChild(window.otherSettings);window.otherSettings.contentWindow.localStorage.setItem('openvibely.lastSettingsSection','/themes#layout');'other document selects layout'`)
 		b.waitFor("other document remembers layout", `localStorage.getItem('openvibely.lastSettingsSection')`, "/themes#layout")
-		b.evaluate(`window.otherSettings.remove();window.workerRefreshSettled=false;document.addEventListener('htmx:afterSettle',function onStats(e){if(e.detail.elt.id==='project-stats-tbody'){window.workerRefreshSettled=true;document.removeEventListener('htmx:afterSettle',onStats);}});htmx.ajax('GET','/workers/stats/projects',{target:'#project-stats-tbody',swap:'outerHTML'});'refresh worker stats'`)
-		b.waitFor("worker refresh settles", `String(window.workerRefreshSettled)`, "true")
-		b.waitFor("polling preserves other document selection", `localStorage.getItem('openvibely.lastSettingsSection')`, "/themes#layout")
+		b.waitFor("worker subscription", `typeof window.workerRefresh`, "function")
+		b.evaluate(`window.otherSettings.remove();window.workerRefresh({data:document.getElementById('project-stats-tbody').outerHTML.replace('1 / 5 running','2 / 5 running')+document.getElementById('model-stats-tbody').outerHTML});'refresh worker stats'`)
+		b.waitFor("worker refresh settles", `String(document.getElementById('global-row').textContent.includes('2 / 5 running'))`, "true")
+		b.waitFor("live refresh preserves other document selection", `localStorage.getItem('openvibely.lastSettingsSection')`, "/themes#layout")
 		b.evaluate(`document.querySelector('[data-settings-back]').click();'leave workers'`)
 		b.waitFor("left workers", `String(!document.documentElement.classList.contains('appearance-settings'))`, "true")
 		b.evaluate(`document.querySelector('[data-settings-entry]').click();'reopen latest section'`)
@@ -299,6 +314,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 			}
 
 		}
+		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/server"]').click();'server administration'`)
+		waitFor("admin stays in settings", `String(!!document.getElementById('server-admin-content') && document.documentElement.classList.contains('appearance-settings') && document.querySelector('#server-admin-content button').disabled)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/updates"]').click();'app updates'`)
 		waitFor("updates keep settings tree and default enabled", `String(!!document.getElementById('update-settings-content') && document.documentElement.classList.contains('appearance-settings') && document.querySelector('[name="automatic_updates"]').checked)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/computer"]').click();'computer settings'`)
@@ -477,7 +494,7 @@ func TestBrowserFunctional_SettingsBackReloadsWaitingWorkspace(t *testing.T) {
 }
 
 // Outside clicks dismiss the shared picker before navigation handlers run.
-// A second click navigates, and retained composers remain usable.
+// Opening Settings from the avatar menu must leave retained composers usable.
 func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -533,9 +550,10 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 				b.click(`#conversation-model-picker .ov-mp-provider`)
 				b.waitFor("provider tab active", `String(document.querySelector('#conversation-model-picker .ov-mp-provider')?.getAttribute('aria-selected')==='true')`, "true")
 				b.evaluate(`window.pickerNavigationRequests=0;document.addEventListener('htmx:beforeRequest',()=>window.pickerNavigationRequests++);window.pickerOriginalURL=location.href;'watch navigation'`)
-				b.clickMenuBackdrop(`#sidebar [data-settings-entry]`)
+				b.clickMenuBackdrop(`#sidebar-user-menu-trigger`)
 				b.waitFor("first click only dismisses", `String(document.getElementById('conversation-model-picker').hidden && window.originalPickerButton.getAttribute('aria-expanded')==='false' && location.href===window.pickerOriginalURL && !document.getElementById('settings-retained-workspace') && window.pickerNavigationRequests===0 && !window._sidebarNavigating)`, "true")
-				b.click(`#sidebar [data-settings-entry]`)
+				b.click(`#sidebar-user-menu-trigger`)
+				b.click(`#sidebar-user-menu [data-settings-entry]`)
 				b.waitFor("workspace hidden in settings", `String(!!document.getElementById('agents-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
 				b.waitFor("picker dismissed", `String(document.getElementById('conversation-model-picker').hidden && window.originalPickerButton.getAttribute('aria-expanded')==='false')`, "true")
 				// Restoring starts an asynchronous catalog refresh that disables the picker.
@@ -563,10 +581,11 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 					b.evaluate(windowClose + menu.open + `;'opened'`)
 					b.waitFor(menu.name+" open", `String(!(`+menu.closed+`))`, "true")
 					b.evaluate(`window.pickerNavigationRequests=0;window.pickerOriginalURL=location.href;'reset'`)
-					b.clickMenuBackdrop(`#sidebar [data-settings-entry]`)
+					b.clickMenuBackdrop(`#sidebar-user-menu-trigger`)
 					b.waitFor(menu.name+" first click only dismisses", `String((`+menu.closed+`) && location.href===window.pickerOriginalURL && window.pickerNavigationRequests===0 && !document.getElementById('settings-retained-workspace'))`, "true")
-					b.click(`#sidebar [data-settings-entry]`)
-					b.waitFor(menu.name+" second click navigates", `String(!!document.getElementById('settings-retained-workspace'))`, "true")
+					b.click(`#sidebar-user-menu-trigger`)
+					b.click(`#sidebar-user-menu [data-settings-entry]`)
+					b.waitFor(menu.name+" Settings navigates", `String(!!document.getElementById('settings-retained-workspace'))`, "true")
 					b.evaluateAwait(`(async()=>{await window.returnToPicker();document.getElementById('dismiss-test')?.remove();return 'restored';})()`)
 				}
 
@@ -687,13 +706,13 @@ func TestBrowserFunctional_UnmarkedDropdownsConsumeOutsideClick(t *testing.T) {
 		{"automations", "automations", "", `[aria-label="New Automation"]`, `[data-automation-new-menu]`},
 		{"chat", "chat", "", `[aria-controls="chat-actions-menu"]`, `#chat-actions-menu`},
 		{"filters", "skills", "", `[data-card-filters-button]`, `[data-card-filters-popover]`},
-		{"user", "skills", `document.getElementById('sidebar-auth-user').classList.remove('hidden');document.getElementById('sidebar-toggle').checked=true`, `#sidebar-user-menu-trigger`, `#sidebar-user-menu`},
+		{"user", "skills", `document.getElementById('sidebar-toggle').checked=true`, `#sidebar-user-menu-trigger`, `#sidebar-user-menu`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+"/fixture/"+tc.route, "dropdown-"+tc.name, func(b *composerFocusCDP) {
 				b.waitFor("page ready", `String(document.readyState==='complete' && typeof handleDropdownToggle==='function')`, "true")
 				if tc.name == "user" {
-					// The user menu belongs to the expanded sidebar, not the icon rail.
+					// Exercise the expanded sidebar on a narrow viewport.
 					b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 					b.waitFor("expanded sidebar layout", `String(!document.documentElement.hasAttribute('data-shell-frame'))`, "true")
 				}
@@ -1037,4 +1056,66 @@ func TestBrowserFunctional_SettingsNewTaskDraft(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var multiple atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/auth/me":
+			w.Header().Set("Content-Type", "application/json")
+			extra := ""
+			if multiple.Load() {
+				extra = `,{"id":"acme","name":"Acme Corp","role":"member"}`
+			}
+			w.Write([]byte(`{"authenticated":true,"username":"alice","org_id":"default","org_name":"My Organization","org_menu":{"memberships":[{"id":"default","name":"My Organization","role":"owner"}` + extra + `]}}`))
+		case "/fixture/account":
+			if err := layout.Base("Account", nil, "").Render(templ.WithChildren(r.Context(), SkillsContent(nil, true)), w); err != nil {
+				t.Error(err)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/fixture/account", "account-org-menu", func(b *composerFocusCDP) {
+		b.waitFor("membership loaded", `String(document.querySelectorAll('#account-org-list .ov-menu-row').length)`, "1")
+		b.evaluate(`window.orgSearch=document.querySelector('#account-org-search');document.querySelector('#sidebar-user-menu-trigger').click();'opened'`)
+		b.waitFor("disabled create action and no search", `String(orgSearch.hidden && document.querySelector('#account-org-create:disabled').getClientRects().length>0)`, "true")
+		multiple.Store(true)
+		b.evaluateAwait(`window.refreshAccount().then(()=>'refreshed')`)
+		b.waitFor("search shown for multiple memberships", `String(orgSearch.getClientRects().length>0)`, "true")
+		b.evaluate(`orgSearch.value=' AcME ';orgSearch.dispatchEvent(new Event('input'));'filtered'`)
+		b.waitFor("matching organization only", `document.querySelector('#account-org-list').innerText.includes('My Organization')?'unfiltered':document.querySelector('#account-org-list .ov-menu-row:not([hidden]) .account-menu-organization')?.textContent`, "Acme Corp")
+		b.evaluate(`orgSearch.value='missing';orgSearch.dispatchEvent(new Event('input'));'filtered'`)
+		b.waitFor("empty results", `String(!document.querySelector('#account-org-empty').hidden)`, "true")
+		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();document.querySelector('#sidebar-user-menu-trigger').click();'reopened'`)
+		b.waitFor("search reset", `String(orgSearch.value==='' && document.querySelectorAll('#account-org-list .ov-menu-row:not([hidden])').length===2)`, "true")
+		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();'closed'`)
+		for _, view := range []struct {
+			width int
+			theme string
+		}{{1280, "dark"}, {900, "light"}} {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": view.width, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
+			b.evaluate(`document.documentElement.dataset.theme='` + view.theme + `';document.getElementById('sidebar-toggle').checked=true;'ready'`)
+			b.waitFor("avatar menu layout", `String(document.documentElement.hasAttribute('data-shell-frame'))`, strconv.FormatBool(view.width > 1024))
+			b.click("#sidebar-user-menu-trigger")
+			b.waitFor("matching action icons in "+view.theme, `String(['[data-settings-entry]', '[data-nav-base="/organization"]'].every(selector=>{
+				const icon=document.querySelector('#sidebar-user-menu '+selector+' svg').getBoundingClientRect();
+				return icon.width===16 && icon.height===16;
+			}))`, "true")
+			b.evaluate(`document.querySelector('#sidebar-user-menu [data-nav-base="/settings/account"]').focus();'focused'`)
+			for _, event := range []string{"keyDown", "keyUp"} {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9}, nil)
+			}
+			b.waitFor("Settings follows Personal account", `String(document.activeElement.matches('[data-settings-entry]'))`, "true")
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape"}, nil)
+			b.waitFor("menu dismissed", `String(!document.querySelector('#sidebar-user-menu').matches(':popover-open'))`, "true")
+		}
+	})
 }

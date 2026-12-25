@@ -3769,8 +3769,19 @@ const docTemplate = `{
                 "last_run": {
                     "type": "string"
                 },
+                "local_time": {
+                    "type": "string"
+                },
                 "next_run": {
                     "type": "string"
+                },
+                "occurrence_moves": {
+                    "description": "OccurrenceMoves maps original UTC Unix seconds to their replacement instants.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
                 },
                 "repeat_interval": {
                     "type": "integer"
@@ -3782,6 +3793,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "task_id": {
+                    "type": "string"
+                },
+                "timezone": {
                     "type": "string"
                 },
                 "updated_at": {
@@ -4213,6 +4227,12 @@ const docTemplate = `{
                 },
                 "swarm_config": {
                     "type": "string"
+                },
+                "swarm_execution_active": {
+                    "type": "boolean"
+                },
+                "swarm_input_pending": {
+                    "type": "boolean"
                 },
                 "swarm_parent": {
                     "description": "Read-only parent summary for child detail pages",

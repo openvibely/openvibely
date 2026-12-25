@@ -125,6 +125,7 @@ type Handler struct {
 	githubAuthRepo             persistence.GitHubAuthStore
 	githubSvc                  GitHubServiceProvider
 	personalGitHub             *service.GitHubService
+	channelCredentialTransport http.RoundTripper
 	slackSvc                   SlackServiceProvider
 	discordSvc                 DiscordServiceProvider
 	channelMessageRouter       *service.ChannelMessageRouter
@@ -403,6 +404,9 @@ func New(
 		llmSvc.SetMentionRenderer(h.mentionRenderer)
 	}
 
+	if swarmSvc != nil && threadInputRepo != nil {
+		swarmSvc.SetQueuedTaskThreadPromoter(h.PromoteQueuedTaskThreadInput)
+	}
 	return h
 }
 
@@ -678,6 +682,9 @@ func (h *Handler) SetRemote(hub *remote.Hub, executor *remote.Executor) {
 		hub.OnProjects = h.remoteSessions.projectsChanged
 		hub.OnProjectChanges = h.remoteSessions.projectDelta
 	}
+	if executor != nil {
+		executor.RequireServerAdmin = h.requireServerAdmin
+	}
 	h.remoteExecutor = executor
 }
 
@@ -878,6 +885,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/login", h.AuthLogin)
 	e.POST("/logout", h.AuthLogout)
 	e.GET("/auth/me", h.AuthMe)
+	e.GET("/settings/account", h.AccountSettings)
+	e.POST("/settings/account", h.AccountSettings)
 	e.GET("/organization", h.OrganizationPage)
 	e.POST("/organization", h.RenameOrganization)
 	e.POST("/organization/invitations", h.CreateOrgInvitation)
@@ -977,6 +986,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.PATCH("/tasks/batch-category", h.BatchUpdateTaskCategory)
 
 	// Tasks (task-specific, no project in URL)
+	e.POST("/tasks/:taskId/subscription", h.SetTaskSubscription)
 	e.GET("/tasks/:taskId/executions", h.GetTaskExecutions)
 	e.GET("/tasks/:taskId/detail-status", h.GetTaskDetailStatus)
 	e.GET("/tasks/:taskId/detail-actions", h.GetTaskDetailActions)
@@ -1126,6 +1136,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/models/oauth/callback", h.OAuthCallback) // Legacy/fallback
 	e.GET("/models/:id/oauth/status", h.OAuthStatus)
 
+	e.GET("/settings/server", h.ServerAdministration)
+	e.POST("/settings/server", h.ServerAdministration)
 	e.GET("/settings/updates", h.UpdateSettings)
 	e.POST("/settings/updates", h.UpdateSettings)
 	e.GET("/settings/computer", h.ProjectComputerSettings)
@@ -1138,9 +1150,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/workers", h.UpdateWorkerSettings)
 	e.POST("/workers/projects/:projectId/limit", h.UpdateProjectWorkerLimit)
 	// Worker stats polling endpoints
-	e.GET("/workers/stats/global", h.GlobalWorkerStats)
-	e.GET("/workers/stats/projects", h.ProjectWorkerStats)
-	e.GET("/workers/stats/models", h.ModelWorkerStats)
 
 	// Capacity API endpoints
 	e.POST("/api/schedules/:id/toggle", h.APIToggleScheduleEnabled)
@@ -1182,6 +1191,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/channels/email/configure", h.handleEmailConfigure)
 	e.POST("/channels/email/remove", h.handleEmailRemove)
 	e.POST("/channels/email/test", h.handleEmailTest)
+	e.GET("/channels/permissions", h.channelPermissions)
+	e.POST("/channels/permissions", h.channelPermissions)
 	e.GET("/channels/outbound-targets", h.handleOutboundTargetsFragment)
 	e.GET("/channels/outbound-targets/card", h.handleOutboundTargetsCardFragment)
 	e.POST("/channels/outbound-targets/test-draft", h.handleOutboundTargetDraftTest)

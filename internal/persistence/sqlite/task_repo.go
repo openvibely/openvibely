@@ -139,12 +139,14 @@ const chatTaskContextQuery = `WITH RECURSIVE
 
 const worktreeCleanupTaskSelectColumns = `id, project_id, status, worktree_path, worktree_branch, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, merge_target_branch, merge_status`
 
-const swarmChildTaskSelectColumns = `id, project_id, title, category, priority, status, agent_id, model_selection, agent_definition_id, tag, display_order, parent_task_id, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id, created_at, updated_at, completed_at`
+const swarmChildTaskSelectColumns = `id, project_id, title, category, priority, status, agent_id, model_selection, agent_definition_id, tag, display_order, parent_task_id, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id, created_at, updated_at, completed_at,
+ EXISTS(SELECT 1 FROM executions e WHERE e.task_id=tasks.id AND e.status IN ('queued','running')),
+ EXISTS(SELECT 1 FROM thread_inputs i WHERE i.task_id=tasks.id AND i.scope='task_thread' AND i.input_status='pending')`
 
 const scheduleCalendarTaskSelectColumns = `t.id, t.project_id, t.title, t.category, t.status`
 
 const scheduleCalendarQuery = `SELECT ` + scheduleCalendarTaskSelectColumns + `,
-		 s.id, s.task_id, s.run_at, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at,
+		 s.id, s.task_id, s.run_at, COALESCE(s.timezone,''), COALESCE(s.local_time,''), s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at,
 		 COALESCE(automation_node.name, '')
 		 FROM tasks t
 		 LEFT JOIN schedules s ON t.id = s.task_id
@@ -169,6 +171,9 @@ const BoardPromptPreviewCodePoints = models.BoardPromptPreviewCodePoints
 // for their link markup, 128-character IDs and a final label crossing the cutoff.
 const boardMentionReadLimit = BoardPromptPreviewCodePoints + (BoardPromptPreviewCodePoints/2)*(len("[](ov://task/)")+128) + 512
 
+const workerCapacityQueuedColumn = `(t.status = 'running' AND EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'queued' AND e.is_followup = 0 AND e.dispatch_id IS NULL)
+	AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'running')) AS worker_capacity_queued`
+
 var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t.category, t.priority, t.status,
                 CASE WHEN instr(substr(t.prompt, 1, %[1]d), '[') > 0 THEN substr(t.prompt, 1, %[2]d)
                      ELSE substr(t.prompt, 1, %[1]d) END, t.agent_id, t.model_selection, t.agent_definition_id, t.tag, t.display_order, t.parent_task_id, t.chain_config, t.swarm_role, t.swarm_status, t.swarm_config, t.swarm_sequence, t.worktree_path, t.worktree_branch, t.auto_merge, t.auto_merge_on_goal_achieved, t.git_auto_action, t.git_auto_trigger, t.git_auto_run, t.git_auto_error, t.merge_target_branch, t.merge_status, t.base_branch, t.base_commit_sha, t.lineage_depth, t.created_via, t.telegram_chat_id,
@@ -178,8 +183,7 @@ var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t
 					EXISTS(SELECT 1 FROM automation_dispatch_outbox d
 						JOIN automation_task_run_reservations r ON r.dispatch_id = d.id AND r.task_id = d.task_id
 					WHERE d.task_id = t.id AND d.execution_id IS NULL AND d.status IN ('pending', 'processing', 'submitted')) AS automation_capacity_queued,
-					(t.status = 'running' AND EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'queued' AND e.is_followup = 0 AND e.dispatch_id IS NULL)
-						AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'running')) AS worker_capacity_queued,
+					`+workerCapacityQueuedColumn+`,
                 COALESCE((SELECT e.id FROM executions e WHERE e.task_id=t.id ORDER BY e.started_at DESC,e.rowid DESC LIMIT 1),'') AS board_execution_id,
 				t.created_at, t.updated_at, t.completed_at`, BoardPromptPreviewCodePoints, boardMentionReadLimit)
 
@@ -1054,12 +1058,15 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 		return err
 	}
 	if p, ok := models.PrincipalFromContext(ctx); ok {
-		_, err := exec.ExecContext(ctx, `UPDATE tasks SET author_user_id=?, author_name=? WHERE id=?`, p.UserID, p.Username, t.ID)
+		_, err := exec.ExecContext(ctx, `UPDATE tasks SET author_user_id=?, author_name=? WHERE id=?`, p.UserID, messageAuthorName(ctx, exec, p), t.ID)
 		if err != nil {
 			return err
 		}
 		_, err = exec.ExecContext(ctx, `INSERT INTO task_run_identities(task_id,user_id) VALUES(?,?)`, t.ID, p.UserID)
 		if err != nil {
+			return err
+		}
+		if err := notifyTaskMentions(ctx, r.broadcaster, exec, t.ID, "task:"+t.ID, t.Prompt); err != nil {
 			return err
 		}
 		if err := saveTelegramTaskProvenance(ctx, exec, t.ID); err != nil {
@@ -1091,7 +1098,7 @@ func (r *TaskRepo) invalidateBoard(ctx context.Context, id string) {
 	}
 	var project string
 	if err := r.db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=? AND category NOT IN ('chat','page_chat')`, id).Scan(&project); err == nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
 	}
 }
 
@@ -1141,11 +1148,77 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 	default:
 		return fmt.Errorf("unsupported task property %q", field)
 	}
-	_, err := execBoundSQLite(ctx, r.db, query, value, id)
+	var err error
+	base, guarded := persistence.TaskEditBase(ctx, id)
+	if field == "prompt" && (guarded || strings.Contains(value, "](ov://user/")) {
+		err = r.writeMentionedPrompt(ctx, id, value, func(tx sqlExecutor, previous string) error {
+			if guarded && strings.ReplaceAll(previous, "\r\n", "\n") != strings.ReplaceAll(base, "\r\n", "\n") {
+				return persistence.ErrTaskEditConflict
+			}
+			_, err := tx.ExecContext(ctx, query, value, id)
+			return err
+		})
+	} else {
+		_, err = execBoundSQLite(ctx, r.db, query, value, id)
+	}
 	if err == nil {
 		r.invalidateBoard(ctx, id)
 	}
 	return err
+}
+
+// Compare against the committed prompt under the same write lock as the edit.
+// Reuse the original prompt's delivery key so retries cannot repeat a mention.
+func (r *TaskRepo) writeMentionedPrompt(ctx context.Context, id, prompt string, write func(sqlExecutor, string) error) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var previous string
+		if err := tx.QueryRowContext(ctx, "SELECT prompt FROM tasks WHERE id = ?", id).Scan(&previous); err != nil {
+			return err
+		}
+		if err := write(tx, previous); err != nil {
+			return err
+		}
+		return r.notifyPromptEdit(ctx, tx, id, previous, prompt)
+	})
+}
+
+func (r *TaskRepo) notifyPromptEdit(ctx context.Context, tx sqlExecutor, id, previous, prompt string) error {
+	if previous == prompt || !strings.Contains(prompt, "](ov://user/") {
+		return nil
+	}
+	return notifyTaskMentions(ctx, r.broadcaster, tx, id, "task:"+id, prompt, previous)
+}
+
+// Check the snapshot under the SQLite write lock. Only write form fields so
+// changes to execution state and board order survive a concurrent settings edit.
+func (r *TaskRepo) saveTaskSettings(ctx context.Context, t *models.Task, base string) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		current, err := getTaskWithExecutor(ctx, tx, `SELECT `+taskSelectColumns+` FROM tasks WHERE id=?`, t.ID)
+		if err != nil {
+			return err
+		}
+		var goal models.TaskGoal
+		err = tx.QueryRowContext(ctx, `SELECT objective,status FROM task_goals WHERE task_id=?`, t.ID).Scan(&goal.Objective, &goal.Status)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if current == nil || persistence.TaskSettingsFingerprint(current, &goal) != base {
+			return persistence.ErrTaskEditConflict
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET title=?, title_explicitly_set=1, prompt=?, priority=?, tag=?,
+            agent_id=?, model_selection=COALESCE(NULLIF(?,''),model_selection), agent_definition_id=?,
+            auto_merge=?, auto_merge_on_goal_achieved=?, git_auto_action=?, git_auto_trigger=?,
+            merge_target_branch=?, updated_at=datetime('now') WHERE id=?`,
+			t.Title, t.Prompt, t.Priority, t.Tag, t.AgentID, t.ModelSelection, t.AgentDefinitionID,
+			t.AutoMerge, t.AutoMergeOnGoalAchieved, t.GitAutoAction, t.GitAutoTrigger, t.MergeTargetBranch, t.ID)
+		if err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint failed: tasks.project_id, tasks.title") {
+				return persistence.ErrDuplicateTask
+			}
+			return fmt.Errorf("updating task settings: %w", err)
+		}
+		return r.notifyPromptEdit(ctx, tx, t.ID, current.Prompt, t.Prompt)
+	})
 }
 
 func (r *TaskRepo) Update(ctx context.Context, t *models.Task) error {
@@ -1212,6 +1285,12 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 	}
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
 	if !slack {
+		if base, guarded := persistence.TaskEditBase(ctx, t.ID); guarded {
+			return r.saveTaskSettings(ctx, t, base)
+		}
+		if strings.Contains(t.Prompt, "](ov://user/") {
+			return r.writeMentionedPrompt(ctx, t.ID, t.Prompt, func(tx sqlExecutor, _ string) error { return apply(tx.ExecContext) })
+		}
 		return apply(func(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
 			return execBoundSQLite(ctx, r.db, query, args...)
 		})
@@ -1264,7 +1343,7 @@ func (r *TaskRepo) MoveTasksToActiveLane(ctx context.Context, projectID string, 
 	if r.broadcaster != nil {
 		for _, admission := range admissions {
 			task := admission.Task
-			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
+			r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
 		}
 	}
 	return admissions, nil
@@ -1396,6 +1475,7 @@ func (r *TaskRepo) UpdateCategory(ctx context.Context, id string, category model
 
 	if r.broadcaster != nil && task.Category != category {
 		r.broadcaster.Publish(events.TaskEvent{
+			ActorUserID: models.ActorUserID(ctx),
 			Type:        events.TaskCategoryChanged,
 			TaskID:      id,
 			TaskName:    task.Title,
@@ -1446,6 +1526,7 @@ func (r *TaskRepo) MoveCancelledToBacklogIfStillCancelled(ctx context.Context, i
 	}
 	if moved && r.broadcaster != nil && task.Category != models.CategoryBacklog {
 		r.broadcaster.Publish(events.TaskEvent{
+			ActorUserID: models.ActorUserID(ctx),
 			Type:        events.TaskCategoryChanged,
 			TaskID:      id,
 			TaskName:    task.Title,
@@ -1466,12 +1547,13 @@ func (r *TaskRepo) RestoreBoardState(ctx context.Context, task models.Task) erro
 	}
 	if r.broadcaster != nil {
 		r.broadcaster.Publish(events.TaskEvent{
-			Type:      events.TaskBoardUpdated,
-			TaskID:    task.ID,
-			TaskName:  task.Title,
-			ProjectID: task.ProjectID,
-			Category:  string(task.Category),
-			Status:    string(task.Status),
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.TaskBoardUpdated,
+			TaskID:      task.ID,
+			TaskName:    task.Title,
+			ProjectID:   task.ProjectID,
+			Category:    string(task.Category),
+			Status:      string(task.Status),
 		})
 	}
 	return nil
@@ -1617,13 +1699,14 @@ func (r *TaskRepo) updateStatus(ctx context.Context, id string, status models.Ta
 
 	if r.broadcaster != nil && task.Status != status {
 		r.broadcaster.Publish(events.TaskEvent{
-			Type:      events.TaskStatusChanged,
-			TaskID:    id,
-			TaskName:  task.Title,
-			ProjectID: task.ProjectID,
-			Status:    string(status),
-			OldStatus: string(task.Status),
-			Category:  string(task.Category),
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.TaskStatusChanged,
+			TaskID:      id,
+			TaskName:    task.Title,
+			ProjectID:   task.ProjectID,
+			Status:      string(status),
+			OldStatus:   string(task.Status),
+			Category:    string(task.Category),
 		})
 	}
 	return nil
@@ -1694,17 +1777,19 @@ func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, ex
 	if finalized && r.broadcaster != nil {
 		if task.Status != models.StatusCancelled {
 			r.broadcaster.Publish(events.TaskEvent{
-				Type:      events.TaskStatusChanged,
-				TaskID:    task.ID,
-				TaskName:  task.Title,
-				ProjectID: task.ProjectID,
-				Status:    string(models.StatusCancelled),
-				OldStatus: string(task.Status),
-				Category:  string(task.Category),
+				ActorUserID: models.ActorUserID(ctx),
+				Type:        events.TaskStatusChanged,
+				TaskID:      task.ID,
+				TaskName:    task.Title,
+				ProjectID:   task.ProjectID,
+				Status:      string(models.StatusCancelled),
+				OldStatus:   string(task.Status),
+				Category:    string(task.Category),
 			})
 		}
 		if task.Category == models.CategoryActive {
 			r.broadcaster.Publish(events.TaskEvent{
+				ActorUserID: models.ActorUserID(ctx),
 				Type:        events.TaskCategoryChanged,
 				TaskID:      task.ID,
 				TaskName:    task.Title,
@@ -1758,13 +1843,14 @@ func (r *TaskRepo) SetPendingIfNotRunningOrQueued(ctx context.Context, id string
 
 	if updated && r.broadcaster != nil && task.Status != models.StatusPending {
 		r.broadcaster.Publish(events.TaskEvent{
-			Type:      events.TaskStatusChanged,
-			TaskID:    id,
-			TaskName:  task.Title,
-			ProjectID: task.ProjectID,
-			Status:    string(models.StatusPending),
-			OldStatus: string(task.Status),
-			Category:  string(task.Category),
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.TaskStatusChanged,
+			TaskID:      id,
+			TaskName:    task.Title,
+			ProjectID:   task.ProjectID,
+			Status:      string(models.StatusPending),
+			OldStatus:   string(task.Status),
+			Category:    string(task.Category),
 		})
 	}
 
@@ -1822,10 +1908,12 @@ func (r *TaskRepo) SetPendingIfNotRunningOrQueuedForEnabledSchedule(ctx context.
 	return updated, nil
 }
 
+// Pending reviews and merges must run their role prompt before queued messages.
 const taskThreadInputOwnsAdmissionPredicate = `EXISTS (
 	SELECT 1 FROM thread_inputs i
 	WHERE i.scope = 'task_thread' AND i.task_id = tasks.id AND i.input_status = 'pending'
 	  AND EXISTS (SELECT 1 FROM executions history WHERE history.task_id = tasks.id)
+	  AND NOT (tasks.status='pending' AND tasks.swarm_role IN ('reviewer','merger','integrator'))
 )`
 
 // ClaimTask atomically sets status to running only if the task is currently pending.
@@ -1843,6 +1931,19 @@ func (r *TaskRepo) ClaimTask(ctx context.Context, id string) (bool, error) {
 	}
 	if task == nil {
 		return false, fmt.Errorf("task not found: %s", id)
+	}
+
+	if task.Status == models.StatusPending {
+		if err := recheckSwarmDispatch(ctx, tx, task); err != nil {
+			return false, err
+		}
+		if task.Status == models.StatusBlocked {
+			if err := tx.Commit(); err != nil {
+				return false, err
+			}
+			r.publishBlockedSwarmTask(task)
+			return false, nil
+		}
 	}
 
 	result, err := tx.ExecContext(ctx,
@@ -1909,6 +2010,17 @@ func (r *TaskRepo) ClaimTaskForDispatch(ctx context.Context, id string) (*persis
 		if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 			return nil, false, err
 		}
+		return &persistence.TaskDispatchClaim{Task: *task}, false, nil
+	}
+
+	if err := recheckSwarmDispatch(ctx, conn, task); err != nil {
+		return nil, false, err
+	}
+	if task.Status == models.StatusBlocked {
+		if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+			return nil, false, err
+		}
+		r.publishBlockedSwarmTask(task)
 		return &persistence.TaskDispatchClaim{Task: *task}, false, nil
 	}
 
@@ -2003,7 +2115,7 @@ func (r *TaskRepo) ClaimTaskForDispatch(ctx context.Context, id string) (*persis
 	}
 
 	if r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, TaskID: task.ID, TaskName: task.Title,
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskStatusChanged, TaskID: task.ID, TaskName: task.Title,
 			ProjectID: task.ProjectID, Status: string(models.StatusRunning), OldStatus: string(models.StatusPending),
 			Category: string(task.Category)})
 	}
@@ -2192,7 +2304,7 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 		return nil, false, err
 	}
 	if r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
 	}
 	return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, true, nil
 }
@@ -2246,10 +2358,10 @@ type taskDiscoveryRow struct {
 
 const taskDiscoverySelectColumns = `id, title, category, status, priority, updated_at, parent_task_id, swarm_role, worktree_branch, merge_status`
 
-// swarmInspectionSelectColumns is the compact projection used by read-only Chat
-// swarm inspection. It intentionally omits prompt, execution output, chain_config,
+// swarmInspectionSelectColumns is the compact projection used by Workflow and
+// read-only swarm inspection. It intentionally omits prompt, execution output, chain_config,
 // swarm_config, and local worktree paths.
-const swarmInspectionSelectColumns = `id, project_id, title, category, priority, status, updated_at, parent_task_id, swarm_role, swarm_status, swarm_sequence, worktree_branch, merge_status`
+const swarmInspectionSelectColumns = `id, project_id, title, category, priority, status, updated_at, parent_task_id, swarm_role, swarm_status, swarm_sequence, worktree_branch, merge_status, ` + workerCapacityQueuedColumn
 
 func escapeSQLLikePatternLiteral(value string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)
@@ -2373,7 +2485,7 @@ func (r *TaskRepo) GetTaskForSwarmInspection(ctx context.Context, projectID, tas
 	} else {
 		return nil, fmt.Errorf("getting swarm inspection task: task id or title is required")
 	}
-	return r.getOneSwarmInspectionTask(ctx, `SELECT `+swarmInspectionSelectColumns+` FROM tasks WHERE `+where+` LIMIT 1`, args...)
+	return r.getOneSwarmInspectionTask(ctx, `SELECT `+swarmInspectionSelectColumns+` FROM tasks t WHERE `+where+` LIMIT 1`, args...)
 }
 
 // ListSwarmChildrenForInspection returns compact, ordered child summaries for a
@@ -2381,7 +2493,7 @@ func (r *TaskRepo) GetTaskForSwarmInspection(ctx context.Context, projectID, tas
 func (r *TaskRepo) ListSwarmChildrenForInspection(ctx context.Context, projectID, parentTaskID string) ([]models.Task, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+swarmInspectionSelectColumns+`
-		 FROM tasks
+		 FROM tasks t
 		 WHERE project_id = ? AND parent_task_id = ? AND category != 'chat' AND category != 'page_chat'
 		   AND swarm_role IN ('planner','worker','reviewer','merger','integrator')
 		 ORDER BY swarm_sequence ASC,
@@ -2417,7 +2529,7 @@ func (r *TaskRepo) getOneSwarmInspectionTask(ctx context.Context, query string, 
 func scanSwarmInspectionTask(scan func(dest ...any) error) (models.Task, error) {
 	var t models.Task
 	var parentTaskID sql.NullString
-	err := scan(&t.ID, &t.ProjectID, &t.Title, &t.Category, &t.Priority, &t.Status, &t.UpdatedAt, &parentTaskID, &t.SwarmRole, &t.SwarmStatus, &t.SwarmSequence, &t.WorktreeBranch, &t.MergeStatus)
+	err := scan(&t.ID, &t.ProjectID, &t.Title, &t.Category, &t.Priority, &t.Status, &t.UpdatedAt, &parentTaskID, &t.SwarmRole, &t.SwarmStatus, &t.SwarmSequence, &t.WorktreeBranch, &t.MergeStatus, &t.WorkerCapacityQueued)
 	if parentTaskID.Valid {
 		value := parentTaskID.String
 		t.ParentTaskID = &value
@@ -2659,7 +2771,7 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	if rows > 0 {
 		requestDeletionCleanup(r.db)
 		if r.broadcaster != nil {
-			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskDeleted, TaskID: id, ProjectID: deletedProjectID, TaskName: deletedTitle})
+			r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskDeleted, TaskID: id, ProjectID: deletedProjectID, TaskName: deletedTitle})
 			for _, child := range children {
 				r.broadcaster.Publish(child)
 			}
@@ -2691,13 +2803,13 @@ func (r *TaskRepo) detachedChildUpdates(ctx context.Context, tx sqlExecutor, id 
 		return nil, fmt.Errorf("listing children for task deletion: %w", err)
 	}
 	defer rows.Close()
-	return scanChildUpdates(rows)
+	return scanChildUpdates(ctx, rows)
 }
 
-func scanChildUpdates(rows *sql.Rows) ([]events.TaskEvent, error) {
+func scanChildUpdates(ctx context.Context, rows *sql.Rows) ([]events.TaskEvent, error) {
 	var children []events.TaskEvent
 	for rows.Next() {
-		ev := events.TaskEvent{Type: events.TaskProjectionChanged}
+		ev := events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged}
 		if err := rows.Scan(&ev.TaskID, &ev.ProjectID); err != nil {
 			return nil, err
 		}
@@ -2747,7 +2859,7 @@ func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 	}
 	requestDeletionCleanup(r.db)
 	if r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
 		for _, child := range children {
 			r.broadcaster.Publish(child)
 		}
@@ -2818,7 +2930,7 @@ func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTask
 			if err != nil {
 				return err
 			}
-			detached, err = scanChildUpdates(rows)
+			detached, err = scanChildUpdates(ctx, rows)
 			rows.Close()
 			if err != nil {
 				return err
@@ -2831,7 +2943,7 @@ func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTask
 		}
 		defer rows.Close()
 		for rows.Next() {
-			ev := events.TaskEvent{Type: events.TaskDeleted}
+			ev := events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskDeleted}
 			if err := rows.Scan(&ev.TaskID, &ev.ProjectID, &ev.TaskName); err != nil {
 				return err
 			}
@@ -2860,7 +2972,11 @@ func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTask
 // rendering. It intentionally omits Prompt and ChainConfig so repeated status
 // checks do not materialize full child instructions or chaining payloads.
 func (r *TaskRepo) ListSwarmChildren(ctx context.Context, parentTaskID string) ([]models.Task, error) {
-	rows, err := r.db.QueryContext(ctx,
+	return listSwarmChildren(ctx, r.db, parentTaskID)
+}
+
+func listSwarmChildren(ctx context.Context, db sqlExecutor, parentTaskID string) ([]models.Task, error) {
+	rows, err := db.QueryContext(ctx,
 		`SELECT `+swarmChildTaskSelectColumns+`
 				 FROM tasks WHERE parent_task_id = ? AND swarm_role IN ('planner','worker','reviewer','merger','integrator')
 				 ORDER BY swarm_sequence ASC,
@@ -2911,7 +3027,7 @@ func (r *TaskRepo) getOneSwarmChild(ctx context.Context, query string, args ...a
 func scanSwarmChildTask(scan func(dest ...any) error) (models.Task, error) {
 	var t models.Task
 	err := scan(&t.ID, &t.ProjectID, &t.Title, &t.Category,
-		&t.Priority, &t.Status, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt)
+		&t.Priority, &t.Status, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.SwarmExecutionActive, &t.SwarmInputPending)
 	return t, err
 }
 
@@ -3034,13 +3150,15 @@ func (r *TaskRepo) listWithSchedulesByProjectQuery(ctx context.Context, query, p
 	for rows.Next() {
 		var tws persistence.TaskWithSchedule
 		var schedID, schedTaskID sql.NullString
+		var schedTimezone, localTime string
+		var moves occurrenceMoves
 		var schedRunAt, schedCreatedAt, schedUpdatedAt sql.NullTime
 		var schedRepeatType, schedRepeatInterval, schedEnabled, schedClearContext sql.NullString
 		var schedNextRun, schedLastRun sql.NullTime
 
 		if err := rows.Scan(
 			&tws.Task.ID, &tws.Task.ProjectID, &tws.Task.Title, &tws.Task.Category, &tws.Task.Status,
-			&schedID, &schedTaskID, &schedRunAt, &schedRepeatType, &schedRepeatInterval, &schedEnabled, &schedClearContext, &schedNextRun, &schedLastRun, &schedCreatedAt, &schedUpdatedAt,
+			&schedID, &schedTaskID, &schedRunAt, &schedTimezone, &localTime, &moves, &schedRepeatType, &schedRepeatInterval, &schedEnabled, &schedClearContext, &schedNextRun, &schedLastRun, &schedCreatedAt, &schedUpdatedAt,
 			&tws.AutomationScheduleName,
 		); err != nil {
 			return nil, fmt.Errorf("scanning task with schedule: %w", err)
@@ -3056,9 +3174,11 @@ func (r *TaskRepo) listWithSchedulesByProjectQuery(ctx context.Context, query, p
 				fmt.Sscanf(schedRepeatInterval.String, "%d", &repeatInterval)
 			}
 			tws.Schedule = &models.Schedule{
-				ID:                  schedID.String,
-				TaskID:              schedTaskID.String,
-				RunAt:               schedRunAt.Time,
+				ID:       schedID.String,
+				TaskID:   schedTaskID.String,
+				RunAt:    schedRunAt.Time,
+				Timezone: schedTimezone, LocalTime: localTime,
+				OccurrenceMoves:     moves,
 				RepeatType:          models.RepeatType(schedRepeatType.String),
 				RepeatInterval:      repeatInterval,
 				Enabled:             enabled,
@@ -3216,20 +3336,38 @@ func (r *TaskRepo) MoveCompletedActiveToCompleted(ctx context.Context, projectID
 	if projectID == "" {
 		return 0, fmt.Errorf("moving completed active tasks to completed: project id is required")
 	}
-	result, err := execBoundSQLite(ctx, r.db,
-		`UPDATE tasks SET category = 'completed', updated_at = datetime('now'), completed_at = datetime('now')
-		 WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND category = 'active' AND status = 'completed'`, projectID)
+	var moved map[string][]string
+	count := 0
+	err := withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(ctx,
+			`UPDATE tasks SET category = 'completed', updated_at = datetime('now'), completed_at = datetime('now')
+ WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND category = 'active' AND status = 'completed'
+ RETURNING project_id, id`, projectID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		// Each retry must report only its own writes. Never send IDs across project boundaries.
+		count, moved = 0, make(map[string][]string)
+		for rows.Next() {
+			var project, id string
+			if err := rows.Scan(&project, &id); err != nil {
+				return err
+			}
+			count++
+			if r.broadcaster != nil {
+				moved[project] = append(moved[project], id)
+			}
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return 0, fmt.Errorf("moving completed active tasks to completed: %w", err)
 	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("getting rows affected: %w", err)
+	for project, ids := range moved {
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskIDs: ids})
 	}
-	if rows > 0 && r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
-	}
-	return int(rows), nil
+	return count, nil
 }
 
 // ListByCategory returns all tasks in a specific category across all projects.
@@ -3269,7 +3407,7 @@ func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (in
 		return 0, fmt.Errorf("getting rows affected: %w", err)
 	}
 	if rows > 0 && r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: projectID})
 	}
 	return int(rows), nil
 }
@@ -3287,7 +3425,7 @@ func (r *TaskRepo) DeleteAllBacklog(ctx context.Context, projectID string) (int,
 		return 0, fmt.Errorf("getting rows affected: %w", err)
 	}
 	if rows > 0 && r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: projectID})
 	}
 	return int(rows), nil
 }
@@ -3388,12 +3526,13 @@ func (r *TaskRepo) ActivateAllBacklog(ctx context.Context, projectID string) (in
 	if r.broadcaster != nil {
 		for _, task := range activated {
 			r.broadcaster.Publish(events.TaskEvent{
-				Type:      events.TaskCategoryChanged,
-				TaskID:    task.ID,
-				TaskName:  task.Title,
-				ProjectID: task.ProjectID,
-				Category:  string(task.Category),
-				Status:    string(task.Status),
+				ActorUserID: models.ActorUserID(ctx),
+				Type:        events.TaskCategoryChanged,
+				TaskID:      task.ID,
+				TaskName:    task.Title,
+				ProjectID:   task.ProjectID,
+				Category:    string(task.Category),
+				Status:      string(task.Status),
 			})
 		}
 	}
@@ -3436,7 +3575,7 @@ func (r *TaskRepo) PrepareSwarmParentForActiveLane(ctx context.Context, id strin
 		return err
 	}
 	if r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
 	}
 	return nil
 }

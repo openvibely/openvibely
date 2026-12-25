@@ -301,6 +301,9 @@ const telegramIdentityUnavailable = "Telegram sender identity is not linked to a
 // Deny-by-default: if the auth repo is configured, the user must be explicitly listed.
 // If projectID is empty, checks authorization across all projects.
 func (s *TelegramService) checkAuthorization(userID int64, username string, projectID string) bool {
+	if projectID != "" && !s.channelMessageRouter.LegacyAllowed(context.Background(), projectID, "telegram") {
+		return false
+	}
 	if s.requiresVerifiedSender() {
 		_, err := s.senderPrincipalContext(context.Background(), userID)
 		return err == nil
@@ -735,7 +738,9 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 	start := time.Now()
 	var telegramImageAttachments []models.Attachment
 	durablyHandedOff := false
+	ctx = models.WithChannelSenderName(ctx, models.TaskOriginTelegram, message.From.UserName)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		Router:          s.channelMessageRouter,
 		PromoteQueued:   s.queuedTurnPromoter,
 		Platform:        "telegram",
 		ProjectID:       projectID,
@@ -2011,6 +2016,9 @@ func (s *TelegramService) sendMessageToTarget(ctx context.Context, chatID int64,
 }
 
 func (s *TelegramService) SendOutboundMessage(ctx context.Context, chatID int64, threadID int, text string) SendMessageResult {
+	if !s.channelMessageRouter.permitsSingletonSend(ctx, "telegram") {
+		return beforeSendError("channel authorization required")
+	}
 	if chatID == 0 {
 		return SendMessageResult{SafeToRetry: true, Platform: "telegram", Error: "telegram chat id is required"}
 	}
@@ -2197,6 +2205,9 @@ func (s *TelegramService) SendTaskCompletionToChat(ctx context.Context, chatID i
 // SendTaskCompletionNotification sends a task result back to the Telegram user
 // who created it, if send-responses is enabled and the task originated from Telegram.
 func (s *TelegramService) SendTaskCompletionNotification(ctx context.Context, task models.Task, output string, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "telegram") {
+		return
+	}
 	needsHydration := task.CreatedVia != models.TaskOriginTelegram || task.TelegramChatID == 0
 	if needsHydration {
 		if task.ID == "" || s.taskRepo == nil {
@@ -2262,6 +2273,9 @@ func firstInt(values []int) int {
 // originating Telegram chat. Unlike task completion notifications, this is only
 // for chat-category tasks that were promoted from queued channel input.
 func (s *TelegramService) SendChatResponse(ctx context.Context, task models.Task, output string, errMsg string, messageID ...int) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "telegram") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginTelegram || task.Category != models.CategoryChat || task.TelegramChatID == 0 {
 		return
 	}

@@ -212,10 +212,11 @@ window.addEventListener('DOMContentLoaded', function() {
     submittedDraft.value = 'submitted browser draft';
     submittedDraft.dispatchEvent(new Event('input', {bubbles: true}));
     var submittedForm = document.getElementById('chat-form');
+    // The composer captures the draft on the request before clearing an accepted send.
+    var xhr = {status: 200, responseText: '<div>accepted</div>', getResponseHeader: function() { return null; }};
+    submittedForm.dispatchEvent(new CustomEvent('htmx:beforeRequest', {bubbles: true, detail: {elt: submittedForm, xhr: xhr}}));
     submittedForm.dispatchEvent(new CustomEvent('htmx:afterRequest', {bubbles: true, detail: {
-      elt: submittedForm,
-      successful: true,
-      xhr: {responseText: '<div>accepted</div>'}
+      elt: submittedForm, successful: true, xhr: xhr
     }}));
     await wait(600);
     if (submittedDraft.value !== '' || localStorage.getItem('chat-draft-project-browser') !== null) {

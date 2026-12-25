@@ -111,6 +111,7 @@ func (w *WorkerService) SubmitAs(ctx context.Context, task models.Task) error {
 	}
 	w.pending[task.ID] = true
 	w.queue = append(w.queue, task)
+	w.capacityChanged()
 	w.mu.Unlock()
 	select {
 	case w.submitted <- task:

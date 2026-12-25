@@ -197,7 +197,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  dropTarget.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dropFiles}));
  check(received,'outside drop must dismiss popup and reach the composer');
  p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await wait(()=>$('.ov-spark'),'hover after drop');
- $('.ov-spark').click();$('.ov-mini textarea').value='Check this';$('.ov-mini .join button').click();
+ $('.ov-spark').click();$('.ov-mini ov-editor').value='Check this';$('.ov-mini .join button').click();
  check(document.querySelectorAll('.ov-list-toggle').length===2,'list not split immediately');
  await wait(()=>s.base.revision===1,'save list');
  const row=$('.ov-list-toggle');row.click();row.click();check(!s.selected,'deselect');row.click();
@@ -313,16 +313,35 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const explanation=quoted;quoted='';
  await openBlock();
  check($('.ov-mini .join button').textContent==='Explain','forgot split action');
- const instruction=$('.ov-mini textarea');
+ const instruction=$('.ov-mini ov-editor');
+ check(instruction.isContentEditable && instruction.form===form && !$('.ov-mini textarea'),'mini editor missing');
+ instruction.value='See ';
+ $('.ov-mini [data-mention-trigger]').click();
+ await wait(()=>$('#task-mention-dialog[open] [data-searchable-selector-id]'),'mini toolbar picker');
+ $('#task-mention-dialog [data-searchable-selector-id]').click();
+ await wait(()=>instruction.querySelector('[data-task-mention]'),'mini toolbar insertion');
+ check(!input.value,'mini picker changed main draft');
+ instruction.value='See @';
+ instruction.dispatchEvent(new InputEvent('input',{data:'@',bubbles:true}));
+ await wait(()=>$('#task-mention-dialog[open] [data-searchable-selector-id]'),'mini mention search');
+ const result=$('#task-mention-dialog [data-searchable-selector-id]');
+ result.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));result.click();
+ check(instruction.isConnected && instruction.querySelector('[data-task-mention]') && instruction.value.includes('](ov://task/'),'mini mention insertion');
+ check(new FormData(form).getAll('message').length===1 && !input.value,'mini note leaked into main draft');
+ const miniBadge=instruction.querySelector('[data-task-mention]');
+ miniBadge.focus();
+ check(miniBadge.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})) && !quoted && instruction.isConnected,'mini composer intercepted Enter on a mention');
+ instruction.focus();
+ instruction.clear();
  instruction.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true}));
  check(!quoted && instruction.isConnected,'Shift+Enter submitted');
  instruction.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
  check(quoted===explanation && !instruction.isConnected,'empty Explain via Enter');
- await openBlock();choose('Plan');$('.ov-mini textarea').value='check mobile';
+ await openBlock();choose('Plan');$('.ov-mini ov-editor').value='check mobile';
  $('.ov-mini [aria-label="Send message"]').click();
  check(quoted.endsWith('\n\nPlan the implementation. Wait for approval before making changes.\ncheck mobile'),'lost optional instruction');
  const sendQuote=()=>{
-   $('.ov-spark').click();choose('Custom');$('.ov-mini textarea').value='compare';
+   $('.ov-spark').click();choose('Custom');$('.ov-mini ov-editor').value='compare';
    $('.ov-mini [aria-label="Send message"]').click();
  };
  firstLine.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
@@ -347,7 +366,18 @@ func TestTaskChecklistBrowser(t *testing.T) {
  finding.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
  sendQuote();
  check(quoted==='> Quoted context\n> Login\n\ncompare','expanded cell selection '+quoted);
+ table.tBodies[0].insertRow(1).innerHTML='<td>High</td><td>Logout fails</td>';
+ // Let scroll anchoring from the inserted row finish before hovering. Transcript scroll cancels pending hits.
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ table.querySelector('th').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+ await wait(()=>$('.ov-spark'),'table checklist hover');
+ $('.ov-spark').click();choose('Add to checklist');$('.ov-mini [aria-label="Send message"]').click();
+ await wait(()=>!s.busy && s.base.items.length,'save table rows');
+ const rows=s.base.items.map(i=>i.content);
+ check(rows.join('\n')==='High\tLogin fails\nHigh\tLogout fails\nLow\tTypo' && rows.length===3,'expected one item per data row '+JSON.stringify(rows));
  table.remove();
+ document.querySelectorAll('.ov-list-row .btn').forEach(button=>button.click());
+ await wait(()=>!s.busy && !host.firstChild,'cleanup table rows');
  const selectLines=()=>{
    getSelection().setBaseAndExtent(firstLine.firstChild,6,fixture.lastChild.firstChild,3);
    firstLine.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
@@ -369,7 +399,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  text.parentElement.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
  form.dataset.destinationModelsPending='true';
  $('.ov-spark').click();
- const miniSend=$('.ov-mini [aria-label="Send message"]'), action=$('.ov-mini .join button'), draft=$('.ov-mini textarea');
+ const miniSend=$('.ov-mini [aria-label="Send message"]'), action=$('.ov-mini .join button'), draft=$('.ov-mini ov-editor');
  check(!miniSend.disabled && !action.disabled,'saving checklist should not wait for model loading');
  // Each note fits as browser JSON but exceeds the server limit after Go escaping.
  const beforeOversize=requests;
@@ -439,7 +469,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
    selectFirstWord();
    await wait(()=>$('.ov-spark'),'reopen sparkle');$('.ov-spark').click();
  };
- await openAgain();$('.ov-mini textarea').value='Keep this draft';
+ await openAgain();$('.ov-mini ov-editor').value='Keep this draft';
  await wait(()=>$('#sent-dismissed'),'dismissal cancelled send');
  const savedErrorToast=window.showToast;
  let retryQuote=false;
@@ -447,7 +477,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  $('.ov-mini [aria-label="Send message"]').click();
  await wait(()=>retryQuote,'text-only transfer failure notification');
  await openAgain();
- check($('.ov-mini textarea').value==='Keep this draft' && !$('.ov-mini output').textContent && form.elements.attachment_session_id.value==='separate-main','text-only popup mixed drafts');
+ check($('.ov-mini ov-editor').value==='Keep this draft' && !$('.ov-mini output').textContent && form.elements.attachment_session_id.value==='separate-main','text-only popup mixed drafts');
  retryQuote=false;
  pickFiles(transfer.files);settleUpload('failed-transfer');
  await wait(()=>!$('.ov-mini [aria-label="Send message"]').disabled,'transfer upload');
@@ -459,13 +489,13 @@ func TestTaskChecklistBrowser(t *testing.T) {
  check(form.elements.attachment_session_id.value==='separate-main','lost main attachment');
  form.elements.attachment_session_id.value='';
  delete form.dataset.handoffDestination;
- check(input.value==='unrelated main draft' && $('.ov-mini textarea')?.value==='Keep this draft','old send changed a newer draft');
+ check(input.value==='unrelated main draft' && $('.ov-mini ov-editor')?.value==='Keep this draft','old send changed a newer draft');
  pickFiles(transfer.files);const stale=settleUpload;
  pickFiles(transfer.files);stale('stale-upload');await pause(30);
  check($('.ov-mini [aria-label="Send message"]').disabled,'stale response unlocked send');
  settleUpload(null);await wait(()=>!$('.ov-mini [data-attachment-retry]').hidden,'replacement failure');
  [...document.querySelectorAll('.ov-mini button')].find(b=>b.textContent==='Remove files').click();
- check(!$('.ov-mini [aria-label="Send message"]').disabled && $('.ov-mini textarea').value==='Keep this draft','removing failed upload lost draft');
+ check(!$('.ov-mini [aria-label="Send message"]').disabled && $('.ov-mini ov-editor').value==='Keep this draft','removing failed upload lost draft');
  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
  window.fetch=realFetch;input.value='';
  // A task move owns this composer through the request and destination navigation.
@@ -488,7 +518,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  switcher._followingMove=true;
  await hoverBlock();check(!$('.ov-spark'),'hover during navigation');
  switcher._followingMove=false;
- await openAgain();$('.ov-mini textarea').value='Keep this draft';
+ await openAgain();$('.ov-mini ov-editor').value='Keep this draft';
  pickFiles(transfer.files);await wait(()=>!$('.ov-mini .join button').disabled,'sample upload');
  choose('Add to checklist');$('.ov-mini .join button').click();
  await wait(()=>s.base.items.length===1,'save attachment');
@@ -563,7 +593,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
    getSelection().setBaseAndExtent(node.firstChild,0,node.firstChild,5);
    node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
    await wait(()=>$('.ov-spark'),'note hover');$('.ov-spark').click();
-   $('.ov-mini textarea').value=note;$('.ov-mini .join button').click();
+   $('.ov-mini ov-editor').value=note;$('.ov-mini .join button').click();
    await wait(()=>!s.busy,'note save');
  };
  await addNote('desktop');await addNote('mobile');await addNote('mobile');

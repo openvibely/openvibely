@@ -2327,34 +2327,35 @@ func TestHandler_WorkerSettings(t *testing.T) {
 	if c := strings.Count(body, "id=\"project-stats-tbody\""); c != 1 {
 		t.Errorf("expected 1 project-stats-tbody, found %d", c)
 	}
-	assertContains(t, rec, "Worker Capacity &amp; Utilization")
-	assertContains(t, rec, "badge badge-primary badge-sm\">Global")
+	assertContains(t, rec, "Global capacity")
+	assertContains(t, rec, "Global worker limit")
 	assertContains(t, rec, `id="limit-input-global" value="0" min="0"`)
 	assertContains(t, rec, ">∞</span>")
 	assertNotContains(t, rec, "Global Worker Pool")
-	assertContains(t, rec, "if (!window._workerSettingsHandlersBound)")
-	assertContains(t, rec, "window._workerLimitSuppressDirtyRestoreUntil")
-	assertContains(t, rec, "suppressDirtyRestore(2000)")
+	assertContains(t, rec, "Save changes")
+	assertContains(t, rec, "workerCapacity")
+	assertNotContains(t, rec, `hx-trigger="every 3s"`)
 	assertContains(t, rec, "#worker-settings-content .worker-limit-input:focus")
 	assertContains(t, rec, "#worker-settings-content .worker-limit-input:focus-visible")
 	assertNotContains(t, rec, "input-warning")
 	settingsRec := htmxGet(e, "/settings/workers?project_id="+p1.ID)
 	assertCode(t, settingsRec, http.StatusOK)
 	assertContains(t, settingsRec, `id="limit-input-global"`)
-	assertContains(t, settingsRec, "Worker Capacity &amp; Utilization")
+	assertContains(t, settingsRec, "Global capacity")
 }
 
 func TestHandler_WorkerSettingsReportsCapacitySourceFailures(t *testing.T) {
-	_, e, _, db := setupTestHandlerWithStores(t)
+	h, e, _, db := setupTestHandlerWithStores(t)
 	ctx := context.Background()
 	require.NoError(t, db.Fixtures.FailCapacitySources(ctx))
+	snapshot, ok := h.workerCapacitySnapshot(ctx)
+	require.False(t, ok)
+	require.Empty(t, snapshot)
 	req := httptest.NewRequest(http.MethodGet, "/workers", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `id="project-stats-tbody" data-capacity-available="false"`)
-	assert.Contains(t, rec.Body.String(), `id="model-stats-tbody" data-capacity-available="false"`)
 	assert.Contains(t, rec.Body.String(), "Project worker capacity is currently unavailable.")
 	assert.Contains(t, rec.Body.String(), "Model worker capacity is currently unavailable.")
 }
@@ -2369,6 +2370,31 @@ func TestHandler_WorkersPage_DoesNotContainChatRootSelector(t *testing.T) {
 
 	assert.NotContains(t, body, `id="chat-page-root"`, "workers page must not include chat page root")
 	assert.NotContains(t, body, `document.getElementById('chat-page-root')`, "workers page must not include chat page chat-root selectors")
+}
+
+func TestHandler_WorkerLimitJSONSave(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	project := createProject(t, h, "Worker limits")
+	path := "/workers/projects/" + project.ID + "/limit"
+	post := func(url, limit string, code int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, url, strings.NewReader("max_workers="+limit))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
+		req.Header.Set(echo.HeaderAccept, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		assertCode(t, rec, code)
+		if code == http.StatusOK {
+			require.JSONEq(t, `{"saved":true}`, rec.Body.String())
+		}
+	}
+	post("/workers", "4", http.StatusOK)
+	post(path, "3", http.StatusOK)
+	post(path, "5", http.StatusBadRequest)
+	stored, err := h.projectSvc.GetByID(context.Background(), project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored.MaxWorkers)
+	require.Equal(t, 3, *stored.MaxWorkers)
 }
 
 func TestHandler_UpdateWorkerSettings(t *testing.T) {
@@ -2469,7 +2495,7 @@ func TestHandler_UpdateWorkerSettings(t *testing.T) {
 		if n := h.workerSvc.NumWorkers(); n != 3 {
 			t.Errorf("expected worker pool to be resized to 3, got %d", n)
 		}
-		assertContains(t, rec, "Worker Capacity &amp; Utilization")
+		assertContains(t, rec, "Global capacity")
 		assertContains(t, rec, "id=\"global-row\"")
 		maxWorkers, _ := h.workerRepo.GetMaxWorkers(ctx)
 		if maxWorkers != 3 {
@@ -2621,30 +2647,18 @@ func TestHandler_UnlimitedSettingsReconcileDurablePendingTask(t *testing.T) {
 	close(providerRelease)
 }
 
-func TestHandler_GlobalWorkerStats(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	rec := htmxGet(e, "/workers/stats/global")
-	assertCode(t, rec, http.StatusOK)
-	assertContains(t, rec, "Worker Pool Size")
-	assertContains(t, rec, "Tasks Running")
-	assertContains(t, rec, "Queue")
-	assertContains(t, rec, ">∞</span>")
-	assertContains(t, rec, `0 / ∞`)
-	assertContains(t, rec, `hx-get="/workers/stats/global"`)
-}
-
 func TestHandler_ProjectWorkerStats(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	p1 := createProject(t, h, "Test Project 1")
 	p2 := createProject(t, h, "Test Project 2")
 
-	rec := htmxGet(e, "/workers/stats/projects")
+	rec := htmxGet(e, "/workers")
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, "Test Project 1")
 	assertContains(t, rec, "Test Project 2")
-	assertContains(t, rec, `hx-get="/workers/stats/projects"`)
+	assertNotContains(t, rec, `hx-get="/workers"`)
 	assertContains(t, rec, "id=\"global-row\"")
-	assertContains(t, rec, "badge badge-primary badge-sm\">Global")
+	assertContains(t, rec, "Global worker limit")
 	assertContains(t, rec, "id=\"limit-input-global\"")
 	body := rec.Body.String()
 	for _, p := range []*models.Project{p1, p2} {
@@ -2662,7 +2676,7 @@ func TestHandler_ProjectWorkerStats(t *testing.T) {
 	assertContains(t, rec, "id=\"limit-cell-global\"")
 	assertContains(t, rec, "data-project-id")
 	assertContains(t, rec, "worker-limit-input")
-	assertContains(t, rec, "worker-limit-form")
+	assertNotContains(t, rec, "worker-limit-form")
 }
 
 func TestHandler_UpdateProjectWorkerLimit(t *testing.T) {
@@ -3993,7 +4007,7 @@ func TestHandler_ViewSchedule_NewTaskDialogRepeatIntervalControls(t *testing.T) 
 	if !strings.Contains(body, `name="repeat_interval"`) {
 		t.Fatal("expected schedule create dialog to submit repeat_interval")
 	}
-	if !strings.Contains(body, `window.updateScheduleCreateRepeatInterval`) {
+	if !strings.Contains(body, `repeat.onchange=`) {
 		t.Fatal("expected schedule create dialog repeat interval behavior hook")
 	}
 	if !strings.Contains(body, `max="365"`) {
@@ -4005,10 +4019,10 @@ func TestHandler_ViewSchedule_NewTaskDialogRepeatIntervalControls(t *testing.T) 
 	if !strings.Contains(body, `<option value="daily" selected>Daily</option>`) {
 		t.Fatal("expected schedule create dialog default repeat selection to be Daily")
 	}
-	if !strings.Contains(body, `repeatTypeSelect.value = 'daily';`) {
+	if !strings.Contains(body, `form.reset();`) || !strings.Contains(body, `form.refreshScheduleFields();`) {
 		t.Fatal("expected schedule create dialog reset behavior to restore repeat type to Daily")
 	}
-	if !strings.Contains(body, `class="grid grid-cols-1 gap-3 md:grid-cols-2"`) {
+	if !strings.Contains(body, `class="schedule-fields"`) || !strings.Contains(body, `@media(max-width:767px){.schedule-fields{grid-template-columns:1fr}`) {
 		t.Fatal("expected schedule configuration controls to use responsive balanced grid layout")
 	}
 }
@@ -4197,11 +4211,13 @@ func TestHandler_RescheduleTask(t *testing.T) {
 	ctx := context.Background()
 	project := createProject(t, h, "Test Project")
 	task := createTask(t, h, project.ID, "Task to Reschedule", func(tk *models.Task) { tk.Category = models.CategoryScheduled })
-	originalTime := time.Date(2026, 2, 22, 10, 30, 0, 0, time.UTC)
+	year := time.Now().Year() + 1
+	originalTime := time.Date(year, 2, 22, 10, 30, 0, 0, time.Local).UTC()
 	schedule := createSchedule(t, h, task.ID, originalTime)
 
 	form := url.Values{}
-	form.Set("new_date", "2026-02-23")
+	expectedTime := time.Date(year, 2, 23, 14, 30, 0, 0, time.Local)
+	form.Set("new_date", expectedTime.Format(time.DateOnly))
 	form.Set("hour", "14")
 	rec := htmxPatch(e, "/schedules/"+schedule.ID+"/reschedule", form)
 	assertCode(t, rec, http.StatusNoContent)
@@ -4211,7 +4227,6 @@ func TestHandler_RescheduleTask(t *testing.T) {
 		t.Fatalf("fetch schedule: %v", err)
 	}
 
-	expectedTime := time.Date(2026, 2, 23, 14, 30, 0, 0, time.Local)
 	if !updated.RunAt.Equal(expectedTime) {
 		t.Errorf("RunAt: got %v, want %v", updated.RunAt, expectedTime)
 	}
@@ -8421,7 +8436,8 @@ func TestHandler_GetTaskThread_DraftClearLogic_DoesNotTreatPollingGetAsSend(t *t
 	assert.Contains(t, body, "if (!event.detail || event.detail.elt !== form) return;")
 	assert.Contains(t, body, "var submittedText = request._chatSubmittedPayload ? request._chatSubmittedPayload.composerText : submittedMessage;")
 	assert.Contains(t, body, "messageInput && (messageInput.value === submittedText || messageInput.value === submittedMessage)")
-	assert.Contains(t, body, "textarea.closest(':is(#task-thread-view,[data-task-thread-view])')")
+	assert.Contains(t, body, "var composerEditor = event.target;")
+	assert.Contains(t, body, "var view = composerEditor && composerEditor.closest(':is(#task-thread-view,[data-task-thread-view])');")
 	assert.NotContains(t, body, "delete window._taskThreadDrafts[")
 }
 
@@ -8848,7 +8864,8 @@ func TestHandler_GetTaskThreadRendersLatestWindowAndEarlierFragment(t *testing.T
 	}
 }
 
-func TestHandler_RerunSwarmReviewerRejectsActiveRoleExecution(t *testing.T) {
+func setupSwarmRoleTest(t *testing.T) (*Handler, *echo.Echo, *models.Task, *models.LLMConfig) {
+	t.Helper()
 	h, e, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
 	ctx := context.Background()
@@ -8875,6 +8892,185 @@ func TestHandler_RerunSwarmReviewerRejectsActiveRoleExecution(t *testing.T) {
 		ReviewerPrompt: "Review the worker",
 		MergerPrompt:   "Integrate the worker",
 	}))
+	return h, e, parent, agent
+}
+
+func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
+	for _, tc := range []struct {
+		role    models.SwarmRole
+		outcome string
+	}{
+		{models.SwarmRoleReviewer, "completed"},
+		{models.SwarmRoleReviewer, "cancelled"},
+		{models.SwarmRoleReviewer, "cancelled_run"},
+		{models.SwarmRoleReviewer, "failed"},
+		{models.SwarmRoleReviewer, "failed_after_revision"},
+		{models.SwarmRoleMerger, "completed"},
+		{models.SwarmRoleMerger, "cancelled"},
+		{models.SwarmRoleMerger, "cancelled_run"},
+		{models.SwarmRoleMerger, "failed"},
+		{models.SwarmRoleMerger, "failed_after_revision"},
+	} {
+		role := tc.role
+		t.Run(string(role)+"/"+tc.outcome, func(t *testing.T) {
+			revisionFirst := tc.outcome == "failed_after_revision"
+			cancelled := tc.outcome == "cancelled" || tc.outcome == "cancelled_run"
+			h, e, parent, agent := setupSwarmRoleTest(t)
+			ctx := t.Context()
+			child := func(role models.SwarmRole) *models.Task {
+				task, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+				require.NoError(t, err)
+				require.NotNil(t, task)
+				return task
+			}
+			finish := func(task *models.Task) {
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, task.ID))
+			}
+			worker := child(models.SwarmRoleWorker)
+			finish(worker)
+			if role == models.SwarmRoleMerger {
+				finish(child(models.SwarmRoleReviewer))
+			}
+			target := child(role)
+			_, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, target.ID)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			first := &models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "first"}
+			require.NoError(t, h.execRepo.Create(ctx, first))
+			rec := htmxPost(e, "/tasks/"+target.ID+"/thread", url.Values{"message": {"Only say hello."}})
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+			require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "revision"))
+			if revisionFirst {
+				finish(worker)
+				if role == models.SwarmRoleMerger {
+					finish(child(models.SwarmRoleReviewer))
+				}
+			}
+			if cancelled {
+				stop := htmxPost(e, "/tasks/"+target.ID+"/cancel?composer_stop=1&expected_turn_id="+first.ID, url.Values{})
+				require.Equal(t, http.StatusOK, stop.Code, stop.Body.String())
+				require.Equal(t, models.StatusCancelled, child(role).Status)
+			} else if tc.outcome != "completed" {
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecFailed, "", "failed", 0, 0))
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, target.ID, models.StatusFailed))
+				require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, target.ID))
+			} else {
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+				finish(target)
+			}
+			checkDeferred := func() {
+				h.PromoteQueuedTaskThreadInput(target.ID)
+				pending, err := h.threadInputRepo.ListPendingForTask(ctx, target.ID)
+				require.NoError(t, err)
+				require.Len(t, pending, 1)
+				path := "/tasks/" + target.ID + "/thread/queued/" + pending[0].ID + "/steer"
+				response := htmxPost(e, path, url.Values{"expected_turn_id": {first.ID}})
+				require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+				if cancelled {
+					require.Contains(t, response.Body.String(), "Rerun the "+string(role))
+				} else if role == models.SwarmRoleReviewer {
+					require.Contains(t, response.Body.String(), "Message remains queued until workers finish.")
+				} else {
+					require.Contains(t, response.Body.String(), "Message remains queued until workers and the reviewer finish.")
+				}
+				stored, err := h.threadInputRepo.GetByID(ctx, pending[0].ID)
+				require.NoError(t, err)
+				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+				require.False(t, child(role).SwarmExecutionActive)
+			}
+			if cancelled {
+				if tc.outcome == "cancelled_run" {
+					run := htmxPost(e, "/tasks/"+target.ID+"/run", url.Values{})
+					require.Equal(t, http.StatusConflict, run.Code, run.Body.String())
+					require.Equal(t, models.StatusCancelled, child(role).Status)
+				}
+				finish(worker)
+				if role == models.SwarmRoleMerger {
+					finish(child(models.SwarmRoleReviewer))
+				}
+				current, err := h.taskRepo.GetByID(ctx, parent.ID)
+				require.NoError(t, err)
+				require.Equal(t, models.StatusBlocked, current.Status)
+				checkDeferred()
+				require.Equal(t, models.StatusCancelled, child(role).Status)
+				if tc.outcome == "cancelled_run" {
+					run := htmxPost(e, "/tasks/"+target.ID+"/run", url.Values{})
+					require.Equal(t, http.StatusNoContent, run.Code, run.Body.String())
+				} else {
+					rerun := htmxPost(e, "/api/tasks/"+parent.ID+"/swarm/rerun-"+string(role), url.Values{})
+					require.Equal(t, http.StatusOK, rerun.Code, rerun.Body.String())
+				}
+			} else if !revisionFirst {
+				checkDeferred()
+				finish(worker)
+				if role == models.SwarmRoleMerger {
+					checkDeferred()
+					finish(child(models.SwarmRoleReviewer))
+				}
+			}
+			// Even an explicit promotion must wait for the fresh role execution.
+			h.PromoteQueuedTaskThreadInput(target.ID)
+			require.Equal(t, models.StatusPending, child(role).Status)
+			pending, err := h.threadInputRepo.ListPendingForTask(ctx, target.ID)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			claim, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, target.ID)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			cfg, err := models.ParseSwarmConfig(claim.Task.SwarmConfig)
+			require.NoError(t, err)
+			require.Equal(t, 2, cfg.RerunGeneration)
+			fresh := &models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: claim.Task.Prompt}
+			require.NoError(t, h.execRepo.Create(ctx, fresh))
+			require.NoError(t, h.execRepo.Complete(ctx, fresh.ID, models.ExecCompleted, "fresh result", "", 0, 0))
+			finish(target)
+			// Simulate the worker's normal end-of-turn queue drain.
+			h.PromoteQueuedTaskThreadInput(target.ID)
+			require.Eventually(t, func() bool {
+				runs, err := h.execRepo.ListByTaskChronological(ctx, target.ID)
+				return err == nil && len(runs) == 3 && runs[2].IsFollowup && runs[2].PromptSent == "Only say hello." && runs[2].Status == models.ExecCompleted
+			}, 3*time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
+func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
+	h, e, parent, agent := setupSwarmRoleTest(t)
+	ctx := context.Background()
+	checkMessageBlocked := func(t *testing.T, role models.SwarmRole, message string) {
+		t.Helper()
+		child, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+		require.NoError(t, err)
+		form := url.Values{"message": {"check again"}, "agent_id": {agent.ID}}
+		for _, path := range []string{"/api/tasks/" + child.ID + "/swarm/followup", "/tasks/" + child.ID + "/thread"} {
+			response := htmxPost(e, path, form)
+			require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), message)
+		}
+		updated, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+		require.NoError(t, err)
+		require.Equal(t, child, updated)
+	}
+	for _, tc := range []struct{ role, message string }{
+		{"reviewer", "Cannot start reviewer. Workers still have unfinished or queued work."},
+		{"merger", "Cannot start merger. Workers or the reviewer still have unfinished or queued work."},
+	} {
+		t.Run(tc.role+" waits for workers", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+parent.ID+"/swarm/rerun-"+tc.role, nil)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), tc.message)
+			checkMessageBlocked(t, models.SwarmRole(tc.role), tc.message)
+		})
+	}
+
+	worker, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleWorker)
+	require.NoError(t, err)
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
 	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
 	require.NoError(t, err)
 	require.NotNil(t, reviewer)
@@ -8882,11 +9078,44 @@ func TestHandler_RerunSwarmReviewerRejectsActiveRoleExecution(t *testing.T) {
 	exec := &models.Execution{TaskID: reviewer.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "active reviewer run"}
 	require.NoError(t, h.execRepo.Create(ctx, exec))
 
+	checkMessageBlocked(t, models.SwarmRoleMerger, "Cannot start merger")
 	req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+parent.ID+"/swarm/rerun-reviewer", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "already running")
+
+	// Finish the review and let the merger claim its slot before the rerun.
+	require.NoError(t, h.execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "reviewed", "", 0, 0))
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, reviewer.ID, models.StatusCompleted))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, reviewer.ID))
+	merger, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleMerger)
+	require.NoError(t, err)
+	_, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, merger.ID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	before, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	children, err := h.taskRepo.ListSwarmChildren(ctx, parent.ID)
+	require.NoError(t, err)
+
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, req.URL.Path, nil))
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "Wait for the merger to finish before rerunning the reviewer.")
+
+	checkMessageBlocked(t, models.SwarmRoleReviewer, "Wait for the merger to finish")
+	err = h.threadInputRepo.CreateQueued(ctx, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: parent.ProjectID, TaskID: reviewer.ID, AgentConfigID: agent.ID, Content: "queued review"})
+	require.ErrorIs(t, err, persistence.ErrSwarmMergerRunning)
+	pending, err := h.threadInputRepo.ListPendingForTask(ctx, reviewer.ID)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	after, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	updated, err := h.taskRepo.ListSwarmChildren(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, children, updated)
 }
 
 func TestModelsListOmitsEagerEditConfiguration(t *testing.T) {
@@ -9232,6 +9461,120 @@ func TestProjectChatAdmissionAfterEmailStarts(t *testing.T) {
 			tasks, err := h.taskRepo.ListByProject(ctx, project.ID, "")
 			require.NoError(t, err)
 			require.Len(t, tasks, 1)
+		})
+	}
+}
+
+type swarmSlotProbe struct {
+	persistence.ExecutionStore
+	attempt chan error
+}
+
+func (p swarmSlotProbe) MarkRunning(ctx context.Context, id string) error {
+	err := p.ExecutionStore.MarkRunning(ctx, id)
+	select {
+	case p.attempt <- err:
+	default:
+	}
+	return err
+}
+
+func TestSwarmFollowupRechecksAfterCapacityWait(t *testing.T) {
+	for _, role := range []models.SwarmRole{models.SwarmRoleReviewer, models.SwarmRoleMerger} {
+		t.Run(string(role), func(t *testing.T) {
+			h, e, parent, agent := setupSwarmRoleTest(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			child := func(role models.SwarmRole) *models.Task {
+				task, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+				require.NoError(t, err)
+				require.NotNil(t, task)
+				return task
+			}
+			finish := func(task *models.Task) {
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, task.ID))
+			}
+			worker, reviewer := child(models.SwarmRoleWorker), child(models.SwarmRoleReviewer)
+			finish(worker)
+			finish(reviewer)
+			target := child(role)
+			if role == models.SwarmRoleMerger {
+				first := &models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "merge"}
+				require.NoError(t, h.execRepo.Create(ctx, first))
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "first", "", 0, 0))
+				finish(target)
+			}
+			h.workerSvc = service.NewWorkerService(h.llmSvc, 1, h.projectRepo)
+			probe := swarmSlotProbe{h.execRepo, make(chan error, 1)}
+			h.execRepo = probe
+			require.NoError(t, h.workerSvc.AcquireWorkerSlots(ctx, parent.ProjectID, agent.ID))
+			var delayed streamingResponseParams
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error { delayed = params; return nil }
+			rec := htmxPost(e, "/api/tasks/"+target.ID+"/swarm/followup", url.Values{"message": {"again"}, "agent_id": {agent.ID}})
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.NotEmpty(t, delayed.ExecID)
+			delayed.CancellationContext = ctx
+			done := make(chan struct{})
+			go func() { defer close(done); h.processStreamingResponse(delayed) }()
+			dependency := worker
+			if role == models.SwarmRoleMerger {
+				dependency = reviewer
+				_, err := h.swarmSvc.RerunRole(ctx, parent.ID, models.SwarmRoleReviewer)
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "revision"))
+			}
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, dependency.ID, models.StatusRunning))
+			h.workerSvc.ReleaseWorkerSlots(parent.ProjectID, agent.ID)
+			select {
+			case err := <-probe.attempt:
+				require.ErrorIs(t, err, persistence.ErrSwarmNotReady)
+			case <-ctx.Done():
+				t.Fatal("missing readiness check")
+			}
+			// The only slot must be available to the dependency.
+			require.NoError(t, h.workerSvc.AcquireWorkerSlots(ctx, parent.ProjectID, agent.ID))
+			run, err := h.execRepo.GetByID(ctx, delayed.ExecID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecQueued, run.Status)
+
+			// A waiting follow-up cannot make progress after its dependency fails.
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, dependency.ID, models.StatusFailed))
+			require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, dependency.ID))
+			current, err := h.taskRepo.GetByID(ctx, parent.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusFailed, current.Status)
+			if role == models.SwarmRoleMerger {
+				_, err = h.swarmSvc.RerunRole(ctx, parent.ID, models.SwarmRoleReviewer)
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "repair"))
+			}
+			current, err = h.taskRepo.GetByID(ctx, parent.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusRunning, current.Status)
+			finish(dependency)
+			h.workerSvc.ReleaseWorkerSlots(parent.ProjectID, agent.ID)
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("follow-up did not resume")
+			}
+			run, err = h.execRepo.GetByID(ctx, delayed.ExecID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecCompleted, run.Status)
+			if role == models.SwarmRoleReviewer {
+				cfg, err := models.ParseSwarmConfig(child(role).SwarmConfig)
+				require.NoError(t, err)
+				require.Less(t, cfg.ReviewedGeneration, 2)
+				require.Equal(t, 2, cfg.RerunGeneration)
+				require.Equal(t, models.StatusPending, child(role).Status)
+				finish(child(role))
+				cfg, err = models.ParseSwarmConfig(child(role).SwarmConfig)
+				require.NoError(t, err)
+				require.Equal(t, 2, cfg.ReviewedGeneration)
+			}
 		})
 	}
 }

@@ -632,7 +632,6 @@ func skillsFromBundledAgentIndex(indexBody string) []models.SkillConfig {
 
 func lifecycleHookFromAgentDeclaration(agentID string, when models.LifecycleWhen, h agentlibrary.HookDecl) *models.AgentLifecycleHook {
 	permissions, _ := json.Marshal(h.Permissions)
-	runPolicy, _ := json.Marshal(map[string]any{"when": firstNonEmptyString(h.RunPolicy, "always")})
 	var schedule string
 	if cron := firstNonEmptyString(h.ScheduleCron, h.Schedule); cron != "" {
 		b, _ := json.Marshal(map[string]string{"cron": cron})
@@ -656,7 +655,7 @@ func lifecycleHookFromAgentDeclaration(agentID string, when models.LifecycleWhen
 		Blocking:        h.Blocking,
 		Enabled:         enabled,
 		PermissionsJSON: string(permissions),
-		RunPolicyJSON:   string(runPolicy),
+		RunPolicyJSON:   h.RunPolicyJSON(),
 		ScheduleJSON:    schedule,
 		PayloadJSON:     payload,
 	}

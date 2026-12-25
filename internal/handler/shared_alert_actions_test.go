@@ -60,7 +60,8 @@ func TestSharedProjectAlertActionsReachRemoteCopy(t *testing.T) {
 	}
 	requireRead := func(a *models.Alert) {
 		t.Helper()
-		got, err := owner.alertSvc.GetByID(ctx, a.ProjectID, a.ID)
+		reader := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+		got, err := owner.alertSvc.GetByID(reader, a.ProjectID, a.ID)
 		require.NoError(t, err)
 		require.True(t, got.IsRead)
 	}

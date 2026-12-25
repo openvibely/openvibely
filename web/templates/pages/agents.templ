@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"encoding/hex"
 	"encoding/json"
  templateui "github.com/openvibely/openvibely/web/templates"
 	"fmt"
@@ -67,6 +68,21 @@ func agentMCPJSON(mcpServers []models.MCPServerConfig) string {
 func agentPermissionDefaultsJSON(perms models.AgentPermissionDefaults) string {
 	b, _ := json.Marshal(perms)
 	return string(b)
+}
+
+func agentModelLabel(model string, options []models.AgentModelOption) string {
+	for _, option := range options {
+		if option.Value == model && option.BadgeLabel != "" && option.BadgeLabel != model {
+			return option.BadgeLabel
+		}
+	}
+	// Older agents store provider model slugs directly. Only mask unresolved configuration IDs.
+	if len(model) == 32 {
+		if _, err := hex.DecodeString(model); err == nil {
+			return "Unavailable"
+		}
+	}
+	return model
 }
 
 func agentSystemKindValue(agent models.Agent) string {
@@ -168,8 +184,8 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
  } else {
  <span class="badge badge-outline badge-sm">Global</span>
  }
-									if agent.Model != "inherit" {
-										<span class="badge badge-outline badge-sm max-w-full truncate">model: { agent.Model }</span>
+									if agent.Model != "" && agent.Model != "inherit" {
+										<span class="badge badge-outline badge-sm max-w-full truncate">model: { agentModelLabel(agent.Model, modelOptions) }</span>
 									}
 									if len(agent.Tools) > 0 {
 										<span class="badge badge-outline badge-sm">{ fmt.Sprintf("%d tools", len(agent.Tools)) }</span>
@@ -374,6 +390,7 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 									<div id="lifecycle_hooks_protected_banner" class="hidden alert alert-warning text-sm">
 										You can turn lifecycle hooks on or off. Other hook settings are managed by the system.
 									</div>
+									<p class="text-sm opacity-70">Task worktree requires Read repository files and a model that supports runtime tools. Grant Read, Glob, Grep, or worktree_diff under Allowed Tools for the access you need.</p>
 									<div id="lifecycle_hooks_list" class="space-y-2"></div>
 									<button type="button" class="btn btn-outline btn-sm" id="lifecycle_hooks_add_btn" onclick="addLifecycleHookRow()">+ Add Hook</button>
 									<p id="lifecycle_hooks_status" class="hidden text-xs mt-2"></p>
@@ -525,24 +542,26 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				return scoped;
 			}
 
-			let agentPluginState = { marketplaces: [], installed: [], available: [], runtime: [] };
-			let selectedPluginIDs = [];
-			let generatedSkillsState = [];
-					let generatedMCPServersState = [];
-					let agentOwnedSkillsState = { routed_skills: [], can_manage: false, protected: false };
-				let editingAgentSkillOriginalHandle = '';
-				let activeAgentSection = 'details';
-				let activeAgentID = '';
-				let agentModalGeneration = 0;
-				let agentModalHydration = { generation: 0, agentID: '', detailLoaded: true, hooksLoaded: true };
-				var deleteAgentID = '';
-		let installingPluginIDs = new Set();
-		let uninstallingPluginIDs = new Set();
-		let pendingUninstalledPluginIDs = new Set();
-		let addingMarketplace = false;
-		let removingMarketplaceNames = new Set();
-		let syncingMarketplaceNames = new Set();
-		let restoringDefaultMarketplaces = false;
+			// HTMX replays this classic script on each visit. Keep page globals redeclarable
+			// and advance the modal generation so old responses cannot hydrate a new editor.
+			var agentPluginState = { marketplaces: [], installed: [], available: [], runtime: [] };
+			var selectedPluginIDs = [];
+			var generatedSkillsState = [];
+			var generatedMCPServersState = [];
+			var agentOwnedSkillsState = { routed_skills: [], can_manage: false, protected: false };
+			var editingAgentSkillOriginalHandle = '';
+			var activeAgentSection = 'details';
+			var activeAgentID = '';
+			var agentModalGeneration = (window.agentModalGeneration || 0) + 1;
+			var agentModalHydration = { generation: agentModalGeneration, agentID: '', detailLoaded: true, hooksLoaded: true };
+			var deleteAgentID = '';
+			var installingPluginIDs = new Set();
+			var uninstallingPluginIDs = new Set();
+			var pendingUninstalledPluginIDs = new Set();
+			var addingMarketplace = false;
+			var removingMarketplaceNames = new Set();
+			var syncingMarketplaceNames = new Set();
+			var restoringDefaultMarketplaces = false;
 
 				function openDeleteAgentConfirm(button) {
 					if (!button) return;
@@ -609,11 +628,10 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				});
 			}
 
-			let pluginSearchTerm = '';
-			let pluginRenderTimer = null;
-			let pluginCatalogLoading = false;
-			let pluginStateRequestToken = 0;
-			let pluginStateLoadInFlight = 0;
+			var pluginSearchTerm = '';
+			var pluginRenderTimer = null;
+			var pluginCatalogLoading = false;
+			var pluginStateRequest;
 
 		function debouncedRenderPluginCatalog() {
 			if (pluginRenderTimer) {
@@ -764,13 +782,12 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 					};
 				}
 
-		function refreshSelectedPluginsFromDOM() {
-			const ids = [];
-			document.querySelectorAll('.agent-plugin-checkbox:checked').forEach(cb => {
-				const id = String(cb.value || '').trim();
-				if (id) ids.push(id);
-			});
-			selectedPluginIDs = Array.from(new Set(ids)).sort();
+		function updateAgentPluginSelection(checkbox) {
+			// The catalog can be loading or filtered, so only update the changed plugin.
+			const ids = new Set(selectedPluginIDs);
+			if (checkbox.checked) ids.add(checkbox.value);
+			else ids.delete(checkbox.value);
+			selectedPluginIDs = Array.from(ids).sort();
 			renderSelectedPluginCount();
 		}
 
@@ -1068,7 +1085,7 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 											aria-label="Enable ${escapeHtml(item.id)}"
 											${checked}
 											${controlsDisabled ? 'disabled aria-disabled="true"' : ''}
-											onchange="refreshSelectedPluginsFromDOM()"
+											onchange="updateAgentPluginSelection(this)"
 										/>
 										<button
 											type="button"
@@ -1140,14 +1157,15 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 		async function loadPluginState(showToasts, options) {
 			const shouldThrow = options && options.throwOnError === true;
 			const suppressDiscoveryWarningToast = options && options.suppressDiscoveryWarningToast === true;
-			const requestToken = ++pluginStateRequestToken;
-			pluginStateLoadInFlight += 1;
+			pluginStateRequest?.abort();
+			const request = new AbortController();
+			pluginStateRequest = request;
 			setPluginCatalogLoading(true);
 			try {
-				const response = await fetch(withAgentOwner('/agents/plugins/state'));
+				const response = await fetch(withAgentOwner('/agents/plugins/state'), { signal: request.signal });
 				if (!response.ok) throw new Error('Failed to load plugin state');
 				const payload = await response.json();
-				if (requestToken !== pluginStateRequestToken) {
+				if (request.signal.aborted) {
 					return;
 				}
 				agentPluginState = payload;
@@ -1162,7 +1180,7 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 					window.showToast('Plugin discovery warning: ' + String(agentPluginState.error), 'failed');
 				}
 			} catch (err) {
-				if (requestToken !== pluginStateRequestToken) {
+				if (request.signal.aborted) {
 					return;
 				}
 				console.error('loadPluginState', err);
@@ -1175,8 +1193,8 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				setMarketplaceActionStatus('Could not refresh marketplace/plugin state', 'error');
 				if (shouldThrow) throw err;
 			} finally {
-				pluginStateLoadInFlight = Math.max(0, pluginStateLoadInFlight - 1);
-				if (pluginStateLoadInFlight === 0) {
+				if (pluginStateRequest === request) {
+					pluginStateRequest = null;
 					setPluginCatalogLoading(false);
 				}
 			}
@@ -1433,6 +1451,7 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 			}
 
 			function invalidateAgentModalHydration() {
+				pluginStateRequest?.abort();
 				agentModalGeneration += 1;
 				agentModalHydration = { generation: agentModalGeneration, agentID: activeAgentID, detailLoaded: false, hooksLoaded: false };
 				setAgentSaveAvailability();
@@ -1550,7 +1569,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 			button.disabled = true;
 			button.textContent = 'Generating...';
 			try {
-				refreshSelectedPluginsFromDOM();
 				const body = new URLSearchParams();
 				body.set('description', description);
                 body.set('scope', document.getElementById('advanced_scope').value || 'global');
@@ -1597,7 +1615,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				document.getElementById('agent_tools_json').value = JSON.stringify(tools);
 				document.getElementById('agent_tool_config_json').value = JSON.stringify(buildAgentToolConfig());
 
-				refreshSelectedPluginsFromDOM();
 				document.getElementById('agent_plugins_json').value = JSON.stringify(selectedPluginIDs);
 				document.getElementById('agent_skills_json').value = JSON.stringify(generatedSkillsState || []);
 				document.getElementById('agent_mcp_servers_json').value = JSON.stringify(generatedMCPServersState || []);
@@ -1762,8 +1779,8 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 
 			}
 
-			let lifecycleHooksState = [];
-			let lifecycleProtectedAgent = false;
+			var lifecycleHooksState = [];
+			var lifecycleProtectedAgent = false;
 
 			async function loadLifecycleHooksForAgent(agentID, generation) {
 				if (!isCurrentAgentModalLoad(agentID, generation)) return;
@@ -1810,6 +1827,7 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 					const wrap = document.createElement('div');
 				wrap.className = 'border border-base-300 rounded-lg p-3 bg-base-200/30';
 				wrap.dataset.hookIdx = String(idx);
+				const policy = JSON.parse(hook.run_policy_json || '{}') || {};
 				const disabled = lifecycleProtectedAgent ? 'disabled' : '';
 				wrap.innerHTML =
 					'<div class="grid grid-cols-1 md:grid-cols-2 gap-2">' +
@@ -1817,6 +1835,12 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 								'<select class="select select-bordered select-sm" data-hook-field="when" ' + disabled + '>' +
 									lifecycleWhenOptions(hook.when || '') +
 								'</select></label>' +
+						'<label class="form-control"><span class="label-text text-xs">Working directory</span>' +
+							'<select class="select select-bordered select-sm" data-hook-field="working_directory" ' + disabled + '>' +
+							'<option value="project">Project repository</option><option value="worktree">Task worktree (read-only)</option></select></label>' +
+						'<label class="form-control" data-hook-condition><span class="label-text text-xs">Run condition</span>' +
+							'<select class="select select-bordered select-sm" data-hook-field="condition" ' + disabled + '>' +
+							'<option value="always">Always</option><option value="success">Successful execution</option><option value="failure">Failed execution</option><option value="changed">Successful execution with changes</option></select></label>' +
 						'<label class="form-control"><span class="label-text text-xs">Skill key</span>' +
 							'<input type="text" class="input input-bordered input-sm" data-hook-field="skill_key" value="' + escapeHtml(hook.skill_key || '') + '" placeholder="load_project_context" ' + disabled + '/></label>' +
 						'<label class="form-control"><span class="label-text text-xs">Output contract</span>' +
@@ -1831,6 +1855,12 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 					'</div>' +
 					'<label class="form-control mt-2"><span class="label-text text-xs">Prompt override (optional)</span>' +
 						'<textarea class="textarea textarea-bordered textarea-xs" data-hook-field="prompt_override" rows="2" placeholder="" ' + disabled + '>' + escapeHtml(hook.prompt_override || '') + '</textarea></label>';
+				const field = name => wrap.querySelector('[data-hook-field="' + name + '"]');
+				field('working_directory').value = policy.working_directory || 'project';
+				field('condition').value = policy.condition || 'always';
+				const syncCondition = () => wrap.querySelector('[data-hook-condition]').hidden = field('when').value !== 'after_complete';
+				field('when').addEventListener('change', syncCondition);
+				syncCondition();
 				return wrap;
 			}
 
@@ -2002,7 +2032,12 @@ window.renderSkillDependencyDetails?.(document.getElementById('agent_skill_depen
 					const hook = lifecycleHooksState[i] || {};
 					const when = get('when');
 					if (when === 'task_mode') return;
+					const policy = JSON.parse(hook.run_policy_json || '{}') || {};
+					policy.working_directory = get('working_directory');
+					policy.condition = when === 'after_complete' ? get('condition') : 'always';
 					out.push({
+							run_policy_json: lifecycleProtectedAgent ? hook.run_policy_json : JSON.stringify(policy),
+							schedule_json: hook.schedule_json,
 							id: hook.id || '',
 							when: when,
 							skill_key: get('skill_key'),
@@ -2016,12 +2051,14 @@ window.renderSkillDependencyDetails?.(document.getElementById('agent_skill_depen
 
 			function addLifecycleHookRow() {
 				if (lifecycleProtectedAgent) return;
+				lifecycleHooksState = collectLifecycleHooksFromDOM();
 				lifecycleHooksState.push({ when: 'before_run', skill_key: '', blocking: true, enabled: true, output_contract: '' });
 				renderLifecycleHooks();
 			}
 
 			function removeLifecycleHookRow(idx) {
 				if (lifecycleProtectedAgent) return;
+				lifecycleHooksState = collectLifecycleHooksFromDOM();
 				lifecycleHooksState.splice(idx, 1);
 				renderLifecycleHooks();
 			}
@@ -2033,6 +2070,7 @@ window.renderSkillDependencyDetails?.(document.getElementById('agent_skill_depen
 				const modalRoot = document.getElementById('agent_modal');
 				function cleanup() { controller.abort(); }
 				controller.signal.addEventListener('abort', function() {
+				    pluginStateRequest?.abort();
 				    if (window._agentErrorController === controller) delete window._agentErrorController;
 				}, {once: true});
 				document.body.addEventListener('htmx:beforeCleanupElement', function(event) {
@@ -2072,8 +2110,8 @@ window.renderSkillDependencyDetails?.(document.getElementById('agent_skill_depen
 			})();
 			setTimeout(() => {
 				const form = document.getElementById('agent_form');
-				if (form && !window._agentFormSubmitHooked) {
-					window._agentFormSubmitHooked = true;
+				if (form && !form.dataset.agentSubmitHooked) {
+					form.dataset.agentSubmitHooked = 'true';
 					form.addEventListener('submit', (event) => {
 						if (!validateScopedFilesDirectoryInput()) {
 							event.preventDefault();

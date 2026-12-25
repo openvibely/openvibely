@@ -1,0 +1,460 @@
+package channel
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	randv2 "math/rand/v2"
+	"sync"
+	"time"
+)
+
+type Health struct {
+	State                  string
+	Generation             uint64
+	LastSuccess, NextRetry time.Time
+	Retries                int
+}
+type Manager struct {
+	mu         sync.Mutex
+	slots      map[string]*slot
+	factories  map[string]Factory
+	pool       chan struct{}
+	owner      Ownership
+	closed     bool
+	seq        uint64
+	backoff    time.Duration
+	limits     map[string]Limit
+	deliveries chan struct{}
+}
+type slot struct {
+	conn       Connection
+	ctx        context.Context
+	stop       context.CancelFunc
+	done       chan struct{}
+	health     Health
+	runtime    Runtime
+	attemptCtx context.Context
+	inflight   sync.WaitGroup
+	lease      string
+}
+type Generation struct {
+	manager *Manager
+	slot    *slot
+	Lease   string
+	attempt uint64
+}
+
+func (g Generation) Pulse() bool {
+	m, s := g.manager, g.slot
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.slots[s.conn.ID] != s || s.ctx.Err() != nil || s.health.Generation != g.attempt || s.runtime == nil || s.attemptCtx.Err() != nil {
+		return false
+	}
+	s.health.LastSuccess = time.Now()
+	// Opening alone does not prove the listener can process events.
+	s.health.Retries = 0
+	return true
+}
+func NewManager(limit int, owner Ownership) *Manager {
+	return &Manager{limits: map[string]Limit{}, deliveries: make(chan struct{}, max(1, limit)), pool: make(chan struct{}, max(1, limit)), owner: owner, slots: map[string]*slot{}, factories: map[string]Factory{}, backoff: time.Second}
+}
+
+// Limit applies shared provider/app budgets and independent account windows.
+// Callers install the provider-specific limiter before loading any connections.
+type Limit func(context.Context, Connection, string) error
+
+func (m *Manager) SetLimit(provider string, limit Limit) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.limits[provider] = limit
+}
+func (m *Manager) wait(ctx context.Context, c Connection, op string) error {
+	m.mu.Lock()
+	limit := m.limits[c.Provider]
+	m.mu.Unlock()
+	if limit != nil {
+		return limit(ctx, c, op)
+	}
+	return ctx.Err()
+}
+func (g Generation) WaitForPoll(ctx context.Context) error {
+	if err := g.manager.wait(ctx, g.slot.conn, "poll"); err != nil {
+		return err
+	}
+	g.manager.mu.Lock()
+	defer g.manager.mu.Unlock()
+	if g.slot.health.Generation != g.attempt || g.slot.runtime == nil || g.slot.attemptCtx.Err() != nil {
+		return ErrConflict
+	}
+	return ctx.Err()
+}
+func (m *Manager) Register(provider string, f Factory) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.factories[provider] = f
+}
+func (m *Manager) Status(id string, stall time.Duration) Health {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.slots[id]
+	if s == nil {
+		return Health{State: "stopped"}
+	}
+	h := s.health
+	if s.ctx.Err() != nil {
+		h.State = "stopped"
+	} else if h.State == "ready" && stall > 0 && time.Since(h.LastSuccess) > stall {
+		h.State = "stalled"
+	}
+	return h
+}
+func (m *Manager) Stop(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.slots[id]; s != nil {
+		s.stop()
+	}
+}
+
+// Reload replaces the complete desired set. A replacement always waits for
+// the previous listener and its in-flight sends, even across rapid toggles.
+func (m *Manager) Reload(all []Connection) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrUnavailable
+	}
+	seen := map[string]bool{}
+	identities := map[[3]string]bool{}
+	for _, c := range all {
+		// Legacy identities can change in place and belong to singleton listeners.
+		if c.Legacy {
+			continue
+		}
+		key := [3]string{c.Provider, c.Scope, c.Account}
+		if seen[c.ID] || c.ID == "" || c.Enabled && identities[key] {
+			return ErrConflict
+		}
+		seen[c.ID] = true
+		if c.Enabled {
+			identities[key] = true
+		}
+		if old := m.slots[c.ID]; old != nil && (old.conn.Revision > c.Revision || old.conn.Account != c.Account || old.conn.Provider != c.Provider || old.conn.Scope != c.Scope) {
+			return ErrConflict
+		}
+	}
+	for id, s := range m.slots {
+		if !seen[id] {
+			s.stop()
+		}
+	}
+	for _, c := range all {
+		if !c.Legacy {
+			m.start(c, false)
+		}
+	}
+	return nil
+}
+func (m *Manager) Reconnect(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.slots[id]
+	if m.closed || s == nil || !s.conn.Enabled || s.ctx.Err() != nil {
+		return ErrUnavailable
+	}
+	m.start(s.conn, true)
+	return nil
+}
+func (m *Manager) start(c Connection, force bool) {
+	var wait chan struct{}
+	if old := m.slots[c.ID]; old != nil {
+		if old.conn == c && !force && old.ctx.Err() == nil {
+			return
+		}
+		old.stop()
+		wait = old.done
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &slot{conn: c, ctx: ctx, stop: cancel, done: make(chan struct{}), health: Health{State: "starting"}}
+	m.slots[c.ID] = s
+	f := m.factories[c.Provider]
+	go func() {
+		defer close(s.done)
+		if wait != nil {
+			<-wait
+		}
+		if s.ctx.Err() != nil {
+			return
+		}
+		if !c.Enabled || f == nil || c.CredentialRef == "" || c.Account == "" {
+			m.mu.Lock()
+			s.health.State = "disconnected"
+			m.mu.Unlock()
+			return
+		}
+		m.loop(s, f)
+	}()
+}
+func (m *Manager) open(ctx context.Context, c Connection, f Factory) (Runtime, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := m.wait(ctx, c, "open"); err != nil {
+		return nil, err
+	}
+	select {
+	case m.pool <- struct{}{}:
+		defer func() { <-m.pool }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	r, err := f(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	if r == nil {
+		return nil, ErrTerminal
+	}
+	scope, id := r.Identity()
+	if ctx.Err() != nil {
+		r.Close()
+		return nil, ctx.Err()
+	}
+	if id != c.Account || scope != c.Scope {
+		r.Close()
+		return nil, ErrTerminal
+	}
+	return r, nil
+}
+func (m *Manager) Test(ctx context.Context, c Connection) error {
+	m.mu.Lock()
+	f := m.factories[c.Provider]
+	closed := m.closed
+	m.mu.Unlock()
+	if closed || f == nil || c.CredentialRef == "" || c.Account == "" {
+		return ErrUnavailable
+	}
+	r, err := m.open(ctx, c, f)
+	if err != nil {
+		return ErrUnavailable
+	}
+	r.Close()
+	return nil
+}
+func (m *Manager) loop(s *slot, f Factory) {
+	delay := time.Duration(randv2.IntN(50)) * time.Millisecond
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		m.mu.Lock()
+		m.seq++
+		s.health.Generation = m.seq
+		s.health.State = "starting"
+		s.health.NextRetry = time.Time{}
+		m.mu.Unlock()
+		err := m.attempt(s, f)
+		if s.ctx.Err() != nil {
+			return
+		}
+		m.mu.Lock()
+		if errors.Is(err, ErrTerminal) || s.health.Retries >= 7 {
+			s.health.State = "disconnected"
+			m.mu.Unlock()
+			return
+		}
+		base := m.backoff << s.health.Retries
+		delay = base + time.Duration(randv2.Int64N(int64(base)))
+		var retry RetryAfter
+		if errors.As(err, &retry) {
+			delay = max(delay, retry.Delay)
+		}
+		s.health.Retries++
+		s.health.NextRetry = time.Now().Add(delay)
+		s.health.State = "backoff"
+		m.mu.Unlock()
+	}
+}
+func (m *Manager) attempt(s *slot, f Factory) error {
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	token := rand.Text()
+	if m.owner != nil {
+		if err := m.owner.Acquire(ctx, s.conn, token); err != nil {
+			return err
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if m.owner.Renew(ctx, s.conn, token) != nil {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		defer func() {
+			cancel()
+			<-done
+			cleanup, stop := context.WithTimeout(context.Background(), 3*time.Second)
+			defer stop()
+			_ = m.owner.Release(cleanup, s.conn.ID, token)
+		}()
+	}
+	r, err := m.open(ctx, s.conn, f)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	m.mu.Lock()
+	s.runtime = r
+	s.attemptCtx = ctx
+	s.lease = token
+	s.health.State = "ready"
+	s.health.LastSuccess = time.Now()
+	g := Generation{m, s, token, s.health.Generation}
+	m.mu.Unlock()
+	err = r.Run(ctx, g)
+	cancel()
+	m.mu.Lock()
+	s.runtime = nil
+	m.mu.Unlock()
+	s.inflight.Wait()
+	return err
+}
+
+// DiscordDMRecipient uses the same account and lookup as dispatch, without a write.
+func (m *Manager) DiscordDMRecipient(ctx context.Context, o Origin, conversation string) (string, error) {
+	if o.Provider != "discord" || conversation == "" {
+		return "", ErrUnavailable
+	}
+	var recipient string
+	a := Action{Origin: o, Operation: "send", Kind: "channel", Target: conversation}
+	if !m.prepareDelivery(ctx, a, nil, &recipient).OK {
+		return "", ErrUnavailable
+	}
+	return recipient, nil
+}
+
+func (m *Manager) Send(ctx context.Context, a Action, authorize Policy) Result {
+	return m.prepareDelivery(ctx, a, authorize, nil)
+}
+
+func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Policy, lookupOnly *string) Result {
+	fail := Result{SafeToRetry: true}
+	o := a.Origin
+	m.mu.Lock()
+	s := m.slots[o.ConnectionID]
+	if s != nil && s.conn.OwnerKind == "user" && s.conn.OwnerID != o.Principal {
+		m.mu.Unlock()
+		return Result{Blocked: true}
+	}
+	if s == nil || s.ctx.Err() != nil || s.runtime == nil || s.conn.Provider != o.Provider || s.conn.Account != o.Account || s.conn.Scope != o.Scope || s.conn.Revision != o.Revision || !Supports(o.Provider, a.Operation, a.Kind) {
+		m.mu.Unlock()
+		return fail
+	}
+	r, lease, attempt := s.runtime, s.lease, s.attemptCtx
+	s.inflight.Add(1)
+	m.mu.Unlock()
+	defer s.inflight.Done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(attempt, cancel)
+	defer stop()
+	if err := m.wait(ctx, s.conn, a.Operation); err != nil {
+		var retry RetryAfter
+		if errors.As(err, &retry) {
+			fail.RetryAfter = retry.Delay
+		}
+		return fail
+	}
+	select {
+	case m.deliveries <- struct{}{}:
+		defer func() { <-m.deliveries }()
+	case <-ctx.Done():
+		return fail
+	}
+	if m.owner != nil && m.owner.Renew(ctx, s.conn, lease) != nil {
+		return fail
+	}
+	scope, id := r.Identity()
+	if scope != o.Scope || id != o.Account || ctx.Err() != nil || attempt.Err() != nil {
+		return fail
+	}
+	// Verify before final authorization so a slow lookup cannot outlive a grant.
+	if a.discordThreadReply() || (o.Provider == "discord" && a.Operation == "send" && a.Thread != "") {
+		thread, expectedParent := a.Thread, a.Target
+		if a.discordThreadReply() {
+			thread, expectedParent = a.Target, o.AdmissionTarget
+		}
+		resolver, ok := r.(DiscordThreadResolver)
+		if !ok || a.Kind != "channel" || thread == "" || expectedParent == "" {
+			return Result{Blocked: true}
+		}
+		parent, err := resolver.DiscordThreadParent(ctx, thread)
+		if err != nil || parent != expectedParent {
+			return Result{Blocked: true}
+		}
+	} else if o.Provider == "discord" && a.Kind == "channel" {
+		resolver, ok := r.(DiscordDestinationResolver)
+		if !ok || a.Target == "" {
+			return Result{Blocked: true}
+		}
+		recipient, err := resolver.DiscordDMRecipient(ctx, a.Target)
+		if err != nil {
+			return Result{Blocked: true}
+		}
+		if recipient != "" {
+			// Replies and acknowledgements must match their immutable origin.
+			if a.Operation != "send" {
+				return Result{Blocked: true}
+			}
+			a.DiscordConversation = a.Target
+			a.Kind, a.Target = "user", recipient
+		}
+	}
+	if lookupOnly != nil {
+		if a.Kind == "user" {
+			*lookupOnly = a.Target
+		}
+		return Result{OK: ctx.Err() == nil && attempt.Err() == nil}
+	}
+	if authorize == nil || authorize(ctx, a) != nil {
+		return Result{}
+	}
+	if attempt.Err() != nil || ctx.Err() != nil {
+		return fail
+	}
+	return r.Send(ctx, a)
+}
+func (m *Manager) Shutdown(ctx context.Context) error {
+	m.mu.Lock()
+	m.closed = true
+	var pending []chan struct{}
+	for _, s := range m.slots {
+		s.stop()
+		pending = append(pending, s.done)
+	}
+	m.mu.Unlock()
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}

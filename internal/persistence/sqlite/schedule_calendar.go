@@ -45,8 +45,8 @@ func (r *ScheduleRepo) CalendarState(ctx context.Context, projectID string) (mod
 		if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schedule_project_pauses WHERE `+aggregateProjectPredicate(ctx, "project_id", projectID, false)+`) AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.id != ? AND `+aggregateProjectPredicate(ctx, "p.id", projectID, false)+` AND NOT EXISTS(SELECT 1 FROM schedule_project_pauses paused WHERE paused.project_id=p.id))`, projectID).Scan(&state.Paused); err != nil {
 			return state, err
 		}
-		rows, err = r.db.QueryContext(ctx, `SELECT s.id,k.start_at,k.end_at,k.restored,0 FROM schedule_skips k JOIN tasks t ON t.project_id=k.project_id JOIN schedules s ON s.task_id=t.id WHERE (k.schedule_id='' OR k.schedule_id=s.id) AND `+aggregateProjectPredicate(ctx, "t.project_id", projectID, false)+`
- UNION ALL SELECT s.id,p.started_at,253402300799,0,1 FROM schedule_project_pauses p JOIN tasks t ON t.project_id=p.project_id JOIN schedules s ON s.task_id=t.id WHERE `+aggregateProjectPredicate(ctx, "t.project_id", projectID, false))
+		rows, err = r.db.QueryContext(ctx, `SELECT s.id,k.start_at,k.end_at,k.restored,0,k.schedule_id='' FROM schedule_skips k JOIN tasks t ON t.project_id=k.project_id JOIN schedules s ON s.task_id=t.id WHERE (k.schedule_id='' OR k.schedule_id=s.id) AND `+aggregateProjectPredicate(ctx, "t.project_id", projectID, false)+`
+ UNION ALL SELECT s.id,p.started_at,253402300799,0,1,0 FROM schedule_project_pauses p JOIN tasks t ON t.project_id=p.project_id JOIN schedules s ON s.task_id=t.id WHERE `+aggregateProjectPredicate(ctx, "t.project_id", projectID, false))
 		if err != nil {
 			return state, err
 		}
@@ -54,7 +54,7 @@ func (r *ScheduleRepo) CalendarState(ctx context.Context, projectID string) (mod
 		for rows.Next() {
 			var skip models.ScheduleSkip
 			var projectPaused bool
-			if err := rows.Scan(&skip.ScheduleID, &skip.StartAt, &skip.EndAt, &skip.Restored, &projectPaused); err != nil {
+			if err := rows.Scan(&skip.ScheduleID, &skip.StartAt, &skip.EndAt, &skip.Restored, &projectPaused, &skip.ProjectWide); err != nil {
 				return state, err
 			}
 			if projectPaused {
@@ -165,7 +165,7 @@ func applyCalendarAction(ctx context.Context, exec sqlExecutor, projectID string
 		schedules := map[string]models.Schedule{}
 		for id := range ids {
 			var s models.Schedule
-			err := exec.QueryRowContext(ctx, `SELECT s.id, s.run_at, s.repeat_type, s.repeat_interval, s.enabled, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE s.id = ? AND t.project_id = ?`, id, projectID).Scan(&s.ID, &s.RunAt, &s.RepeatType, &s.RepeatInterval, &s.Enabled, &s.NextRun)
+			err := exec.QueryRowContext(ctx, `SELECT s.id, s.run_at, s.timezone, s.local_time, s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE s.id = ? AND t.project_id = ?`, id, projectID).Scan(&s.ID, &s.RunAt, &s.Timezone, &s.LocalTime, (*occurrenceMoves)(&s.OccurrenceMoves), &s.RepeatType, &s.RepeatInterval, &s.Enabled, &s.NextRun)
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrScheduleCalendarSelection
 			}
@@ -254,6 +254,17 @@ func applyCalendarAction(ctx context.Context, exec sqlExecutor, projectID string
 					}
 				}
 				if action.Action == "restore" && restoreProjectSkip {
+					// A single subdaily run is displayed in an hour-wide card.
+					// Restore only that run, leaving the blackout intact around it.
+					s := schedules[requested.ScheduleID]
+					if s.RepeatType.IsSubDaily() {
+						first := s.ComputeNextRun(time.Unix(requested.StartAt, -1))
+						if first != nil && first.Unix() < requested.EndAt {
+							if next := s.ComputeNextRun(*first); next == nil || next.Unix() >= requested.EndAt {
+								requested.StartAt, requested.EndAt = first.Unix(), first.Unix()+1
+							}
+						}
+					}
 					requested.Restored = true
 					if err := change(requested, true); err != nil {
 						return err
@@ -313,14 +324,14 @@ func applyCalendarAction(ctx context.Context, exec sqlExecutor, projectID string
 			}
 			// Reconcile missed starts even when no scheduler tick occurred during
 			// the pause. Keep each schedule's independently enabled/paused state.
-			rows, err := exec.QueryContext(ctx, `SELECT s.id, s.run_at, s.repeat_type, s.repeat_interval, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE t.project_id = ? AND s.enabled = 1 AND s.next_run IS NOT NULL AND s.next_run <= ?`, projectID, now)
+			rows, err := exec.QueryContext(ctx, `SELECT s.id, s.run_at, s.timezone, s.local_time, s.occurrence_moves, s.repeat_type, s.repeat_interval, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE t.project_id = ? AND s.enabled = 1 AND s.next_run IS NOT NULL AND s.next_run <= ?`, projectID, now)
 			if err != nil {
 				return err
 			}
 			var overdue []models.Schedule
 			for rows.Next() {
 				var schedule models.Schedule
-				if err := rows.Scan(&schedule.ID, &schedule.RunAt, &schedule.RepeatType, &schedule.RepeatInterval, &schedule.NextRun); err != nil {
+				if err := rows.Scan(&schedule.ID, &schedule.RunAt, &schedule.Timezone, &schedule.LocalTime, (*occurrenceMoves)(&schedule.OccurrenceMoves), &schedule.RepeatType, &schedule.RepeatInterval, &schedule.NextRun); err != nil {
 					rows.Close()
 					return err
 				}
@@ -358,7 +369,8 @@ func suppressedScheduleOccurrence(ctx context.Context, exec sqlExecutor, schedul
 	var paused bool
 	var end, restoredStart sql.NullInt64
 	err := exec.QueryRowContext(ctx, `SELECT (s.enabled = 0 OR EXISTS(SELECT 1 FROM schedule_project_pauses p WHERE p.project_id = t.project_id)),
- (SELECT MAX(k.end_at) FROM schedule_skips k WHERE k.project_id = t.project_id AND (k.schedule_id = '' OR k.schedule_id = s.id) AND k.restored = 0 AND k.start_at <= ? AND k.end_at > ? AND NOT EXISTS (SELECT 1 FROM schedule_skips restored WHERE restored.project_id = t.project_id AND restored.schedule_id = s.id AND restored.restored = 1 AND restored.start_at <= ? AND restored.end_at > ?))
+ (SELECT MAX(k.end_at) FROM schedule_skips k WHERE k.project_id = t.project_id AND k.restored = 0 AND k.start_at <= ? AND k.end_at > ?
+ AND (k.schedule_id = s.id OR (k.schedule_id = '' AND NOT EXISTS (SELECT 1 FROM schedule_skips restored WHERE restored.project_id = t.project_id AND restored.schedule_id = s.id AND restored.restored = 1 AND restored.start_at <= ? AND restored.end_at > ?))))
  ,(SELECT MIN(restored.start_at) FROM schedule_skips restored WHERE restored.project_id = t.project_id AND restored.schedule_id = s.id AND restored.restored = 1 AND restored.start_at > ?)
  FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE s.id = ?`, occurrence.Unix(), occurrence.Unix(), occurrence.Unix(), occurrence.Unix(), occurrence.Unix(), scheduleID).Scan(&paused, &end, &restoredStart)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -380,6 +392,228 @@ func suppressedScheduleOccurrence(ctx context.Context, exec sqlExecutor, schedul
 	return false, time.Time{}, nil
 }
 
+// MoveOccurrences replaces the move map. Compare by original slot so a second
+// drag, a return to the regular slot, and overlapping runs use the visible source.
+func moveScheduleSkips(ctx context.Context, exec sqlExecutor, project string, before, after models.Schedule) error {
+	moves := make(map[int64]int64)
+	for original, dest := range after.OccurrenceMoves {
+		source, ok := before.OccurrenceMoves[original]
+		if !ok {
+			source = original
+		}
+		if source != dest {
+			moves[source] = dest
+		}
+	}
+	for original, source := range before.OccurrenceMoves {
+		if _, ok := after.OccurrenceMoves[original]; !ok {
+			moves[source] = original
+		}
+	}
+	// One-time and legacy calendar drags update the next run directly.
+	if len(moves) == 0 && before.NextRun != nil && after.NextRun != nil && !before.NextRun.Equal(*after.NextRun) {
+		moves[before.NextRun.Unix()] = after.NextRun.Unix()
+	}
+
+	// Clear both ends before transferring skips. An active run entering a
+	// skipped card's hour must not inherit that card's skip. A grouped drag
+	// can also use the same slot as both a source and a destination.
+	slots := make(map[int64]struct{}, 2*len(moves))
+	for source, dest := range moves {
+		slots[source] = struct{}{}
+		slots[dest] = struct{}{}
+	}
+	var pending []models.ScheduleSkip
+	for slot := range slots {
+		skipped, err := clearScheduleSkipAt(ctx, exec, project, before, slot)
+		if err != nil {
+			return err
+		}
+		dest, moved := moves[slot]
+		if !moved {
+			continue
+		}
+		// Only one-second restores follow an occurrence. Grouped Unskip
+		// belongs to the hour, even when a run moves into or out of it.
+		restored, err := changeScheduleSkip(ctx, exec, project, models.ScheduleSkip{
+			ScheduleID: before.ID, StartAt: slot, EndAt: slot + 1, Restored: true,
+		}, false)
+		if err != nil {
+			return err
+		}
+		if skipped || restored {
+			pending = append(pending, models.ScheduleSkip{ScheduleID: before.ID, StartAt: dest, EndAt: dest + 1, Restored: restored && !skipped})
+		}
+	}
+	for _, skip := range pending {
+		if _, err := changeScheduleSkip(ctx, exec, project, skip, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Clear only the overlapping range, keeping other occurrences in grouped cards.
+func clearScheduleSkipAt(ctx context.Context, exec sqlExecutor, project string, before models.Schedule, start int64) (bool, error) {
+	end := start + 1
+	rows, err := exec.QueryContext(ctx, `DELETE FROM schedule_skips
+            WHERE project_id=? AND schedule_id=? AND restored=0 AND start_at<? AND end_at>?
+            RETURNING start_at,end_at`, project, before.ID, end, start)
+	if err != nil {
+		return false, err
+	}
+	windows, err := readScheduleSkipWindows(rows, before.ID)
+	if err != nil {
+		return false, err
+	}
+
+	// Preserve coverage for other runs in the same card.
+	for _, window := range windows {
+		for _, part := range []models.ScheduleSkip{
+			{ScheduleID: before.ID, StartAt: window.StartAt, EndAt: start},
+			{ScheduleID: before.ID, StartAt: end, EndAt: window.EndAt},
+		} {
+			if part.StartAt >= part.EndAt {
+				continue
+			}
+			next := before.ComputeNextRun(time.Unix(part.StartAt, -1))
+			if next != nil && next.Unix() < part.EndAt {
+				if _, err := changeScheduleSkip(ctx, exec, project, part, true); err != nil {
+					return false, err
+				}
+			}
+		}
+	}
+	return len(windows) > 0, nil
+}
+
+func readScheduleSkipWindows(rows *sql.Rows, id string) ([]models.ScheduleSkip, error) {
+	defer rows.Close()
+	var skips []models.ScheduleSkip
+	for rows.Next() {
+		skip := models.ScheduleSkip{ScheduleID: id}
+		if err := rows.Scan(&skip.StartAt, &skip.EndAt); err != nil {
+			return nil, err
+		}
+		skips = append(skips, skip)
+	}
+	return skips, rows.Err()
+}
+
+// Move only pending schedule-specific skips. Project blackouts and their
+// restore overrides describe absolute windows. Run before updating the row
+// in the same write transaction so dispatch cannot see a half-applied edit.
+func updateScheduleSkips(ctx context.Context, exec sqlExecutor, updated models.Schedule) error {
+	id, zone, repeat, interval := updated.ID, updated.Timezone, updated.RepeatType, updated.RepeatInterval
+	old := models.Schedule{ID: id}
+	var project string
+	err := exec.QueryRowContext(ctx, `SELECT t.project_id,s.timezone,s.run_at,s.local_time,s.repeat_type,s.repeat_interval,s.occurrence_moves
+ FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=?`, id).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// Hour-wide skip records describe the original runs. A start-only
+	// edit can change those slots just as a new interval does.
+	slotsChanged := old.RepeatType.IsSubDaily() && (old.RepeatType != repeat || old.RepeatInterval != interval || !old.RunAt.Equal(updated.RunAt))
+	now := time.Now()
+	// An explicit start can undo a drag even when the rule itself is unchanged.
+	// Match the original slot in the new zone, just like WithExplicitStart.
+	var returned map[int64][]int64
+	if len(old.OccurrenceMoves) > 0 {
+		previous := old
+		if old.Timezone != zone {
+			previous = old.WithRecurringTimezone(zone, now)
+		}
+		for slot, moved := range previous.OccurrenceMoves {
+			if _, kept := updated.OccurrenceMoves[slot]; kept || moved <= now.Unix() {
+				continue
+			}
+			// ComputeNextRun only enumerates recurring slots.
+			run := &updated.RunAt
+			if repeat != models.RepeatOnce {
+				run = updated.ComputeNextRun(time.Unix(slot, -1))
+			}
+			if run != nil && run.Unix() == slot {
+				if returned == nil {
+					returned = make(map[int64][]int64)
+				}
+				returned[moved] = append(returned[moved], slot)
+			}
+		}
+	}
+	if !slotsChanged && old.Timezone == zone && len(returned) == 0 {
+		return nil
+	}
+	loc, err := models.ScheduleLocation(zone)
+	if err != nil {
+		return err
+	}
+	// Only individual skips shift. Grouped Unskip stays open for the
+	// original window, and single-run restores stay at their exact instant.
+	rows, err := exec.QueryContext(ctx, `DELETE FROM schedule_skips
+ WHERE project_id=? AND schedule_id=? AND restored=0 AND end_at>?
+ RETURNING start_at,end_at`, project, id, now.Unix())
+	if err != nil {
+		return err
+	}
+	skips, err := readScheduleSkipWindows(rows, id)
+	if err != nil {
+		return err
+	}
+	// A moved run and a regular slot may shift differently across DST.
+	if old.RepeatType.IsSubDaily() && (slotsChanged || len(old.OccurrenceMoves) > 0) {
+		skips = originalSkippedRuns(old, skips)
+	}
+	for _, skip := range skips {
+		if old.Timezone != zone {
+			delta := old.SkipTimezoneShift(skip, loc, now)
+			skip.StartAt += delta
+			skip.EndAt += delta
+		}
+		if slots := returned[skip.StartAt]; len(slots) > 0 && skip.EndAt == skip.StartAt+1 {
+			for _, slot := range slots {
+				restoredSlot := models.ScheduleSkip{ScheduleID: id, StartAt: slot, EndAt: slot + 1}
+				if _, err := changeScheduleSkip(ctx, exec, project, restoredSlot, true); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if _, err := changeScheduleSkip(ctx, exec, project, skip, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A calendar card covers a whole hour. When timing changes, keep
+// only the runs that belonged to the old rule, including individual moves.
+func originalSkippedRuns(old models.Schedule, windows []models.ScheduleSkip) []models.ScheduleSkip {
+	var runs []models.ScheduleSkip
+	moved := make(map[int64]bool, len(old.OccurrenceMoves))
+	for _, actual := range old.OccurrenceMoves {
+		moved[actual] = true
+	}
+	for _, window := range windows {
+		if window.EndAt-window.StartAt == 1 {
+			runs = append(runs, window)
+			continue
+		}
+		for at := old.ComputeNextRun(time.Unix(window.StartAt, -1)); at != nil && at.Unix() < window.EndAt; at = old.ComputeNextRun(*at) {
+			// Only consecutive regular slots are guaranteed to shift together.
+			if n := len(runs); n > 0 && runs[n-1].EndAt == at.Unix() && !moved[at.Unix()] && !moved[at.Unix()-1] {
+				runs[n-1].EndAt++
+			} else {
+				runs = append(runs, models.ScheduleSkip{ScheduleID: old.ID, StartAt: at.Unix(), EndAt: at.Unix() + 1})
+			}
+		}
+	}
+	return runs
+}
+
 // changeScheduleSkip is shared by user actions and their exact inverse. All
 // callers run inside the same project-validated write transaction.
 func changeScheduleSkip(ctx context.Context, exec sqlExecutor, projectID string, skip models.ScheduleSkip, present bool) (bool, error) {
@@ -395,6 +629,45 @@ func changeScheduleSkip(ctx context.Context, exec sqlExecutor, projectID string,
 	}
 	n, err := result.RowsAffected()
 	return n > 0, err
+}
+
+// A drag can change future runs without changing the occurrence being claimed.
+// Read the recurrence under the same write lock that advances next_run.
+func currentScheduleNextRun(ctx context.Context, exec sqlExecutor, schedule models.Schedule, from time.Time) (*time.Time, error) {
+	var current models.Schedule
+	err := exec.QueryRowContext(ctx, `SELECT run_at, timezone, local_time, occurrence_moves, repeat_type, repeat_interval
+ FROM schedules WHERE id = ? AND task_id = ?`, schedule.ID, schedule.TaskID).Scan(
+		&current.RunAt, &current.Timezone, &current.LocalTime, (*occurrenceMoves)(&current.OccurrenceMoves), &current.RepeatType, &current.RepeatInterval)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil // The guarded update will match no rows.
+	}
+	if err != nil {
+		return nil, err
+	}
+	return current.ComputeNextRun(from), nil
+}
+
+// AdvanceRecurringIfCurrent skips missed runs on resume or while a task is running.
+func (r *ScheduleRepo) AdvanceRecurringIfCurrent(ctx context.Context, schedule models.Schedule, now time.Time) (*time.Time, error) {
+	var advanced *time.Time
+	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		next, err := currentScheduleNextRun(ctx, exec, schedule, now)
+		if err != nil || next == nil {
+			return err
+		}
+		changed, err := updateNextRunIfCurrent(ctx, exec, schedule.ID, schedule.TaskID, schedule.NextRun, next)
+		if changed {
+			advanced = next
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if advanced != nil {
+		r.notifyTask(ctx, schedule.TaskID)
+	}
+	return advanced, nil
 }
 
 // ClaimCalendarOccurrence serializes ordinary dispatch admission with calendar
@@ -439,6 +712,10 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 
 		suppressed, _, err := suppressedScheduleOccurrence(ctx, exec, schedule.ID, *schedule.NextRun)
 		if err != nil || suppressed {
+			return err
+		}
+		next, err = currentScheduleNextRun(ctx, exec, schedule, now)
+		if err != nil {
 			return err
 		}
 		result, err := exec.ExecContext(ctx, `UPDATE schedules SET last_run = ?, next_run = ?, updated_at = datetime('now')
@@ -486,6 +763,9 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 			}
 			execution := models.Execution{TaskID: task.ID, AgentConfigID: agent, Status: models.ExecQueued, PromptSent: task.Prompt, StartsNewContext: schedule.ClearContextOnStart}
 			if err := createExecutionWithExecutor(ctx, exec, &execution); err != nil {
+				return err
+			}
+			if err := copyChannelOrigin(ctx, exec, "schedule", schedule.ID, "execution", execution.ID); err != nil {
 				return err
 			}
 			if err := snapshotSlackExecution(ctx, exec, execution.ID); err != nil {
@@ -548,7 +828,11 @@ func (r *ScheduleRepo) AdvanceSuppressedOccurrence(ctx context.Context, schedule
 		if !until.IsZero() && !until.After(now) {
 			from = until.Add(-time.Nanosecond)
 		}
-		_, err = exec.ExecContext(ctx, `UPDATE schedules SET next_run = ?, updated_at = datetime('now') WHERE id = ? AND task_id = ? AND enabled = 1 AND next_run = ?`, normalizeScheduleNextRun(schedule.ComputeNextRun(from)), schedule.ID, schedule.TaskID, normalizeScheduleTime(*schedule.NextRun))
+		next, err := currentScheduleNextRun(ctx, exec, schedule, from)
+		if err != nil {
+			return err
+		}
+		_, err = exec.ExecContext(ctx, `UPDATE schedules SET next_run = ?, updated_at = datetime('now') WHERE id = ? AND task_id = ? AND enabled = 1 AND next_run = ?`, normalizeScheduleNextRun(next), schedule.ID, schedule.TaskID, normalizeScheduleTime(*schedule.NextRun))
 		return err
 	})
 	return suppressed, err
@@ -603,7 +887,7 @@ func (r *TaskRepo) AdmitScheduledCalendarOccurrence(ctx context.Context, schedul
 	if r.broadcaster != nil {
 		task, err := r.GetByID(ctx, schedule.TaskID)
 		if err == nil && task != nil {
-			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
+			r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
 		}
 	}
 	return true, nil

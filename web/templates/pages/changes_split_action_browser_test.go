@@ -53,6 +53,7 @@ func TestBrowserFunctional_ChangesSplitActionPreferencesAndOneClick(t *testing.T
 		b.waitFor("local action dispatched once", `String(window.actionState?.actions.length===2&&window.actionState.actions[1].merge_type==='squash'&&window.actionState.actions[1].changes_target==='develop')`, "true")
 		b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});'ok'`)
 		b.waitFor("saved action restored after refresh", `String(document.querySelector('[data-changes-split]')!==window.oldSplit&&document.querySelector('[data-changes-primary]').textContent==='Squash merge'&&!document.querySelector('[data-changes-primary]').matches(':disabled,[aria-disabled="true"]'))`, "true")
+		b.evaluate(`window.releasedInside=0;document.querySelector('.ov-changes-split').addEventListener('click',()=>window.releasedInside++);'ok'`)
 		for _, selector := range []string{"[data-changes-primary]", "[data-changes-settings-toggle]"} {
 			raw := b.evaluate(`(()=>{const r=document.querySelector('` + selector + `').getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2});})()`)
 			var point struct {
@@ -64,11 +65,12 @@ func TestBrowserFunctional_ChangesSplitActionPreferencesAndOneClick(t *testing.T
 			}
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
-			b.waitFor("split hit area stays fixed", `(()=>{const root=document.querySelector('.ov-changes-split');return String(getComputedStyle(root).transform==='none'&&Array.from(root.querySelectorAll('.btn')).every(el=>getComputedStyle(el).transform==='none'));})()`, "true")
+			b.waitFor("both halves press together", `(()=>{const root=document.querySelector('.ov-changes-split');return String(new DOMMatrix(getComputedStyle(root).transform).a===0.95&&Array.from(root.querySelectorAll('.btn')).every(el=>getComputedStyle(el).transform==='none'));})()`, "true")
 			// Release outside to avoid performing the action during this visual check.
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1, "buttons": 1}, nil)
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": 1, "y": 1, "button": "left", "buttons": 0, "clickCount": 1}, nil)
 		}
+		b.waitFor("release outside cancels both actions", `String(window.releasedInside)`, "0")
 		b.waitFor("button typography matches view controls", `(()=>{const a=getComputedStyle(document.querySelector('[data-changes-primary]')),v=getComputedStyle(document.querySelector('#diff-btn-inline'));return String(a.fontFamily===v.fontFamily&&a.fontSize===v.fontSize&&a.fontWeight===v.fontWeight&&a.height===v.height);})()`, "true")
 	})
 }
@@ -182,7 +184,7 @@ func TestBrowserFunctional_ChangesSplitActionBranchDropdown(t *testing.T) {
 		b.click(`.ov-changes-options button[value="develop"]`)
 		b.waitFor("selection saved", `String(document.querySelector('[data-changes-primary]').getAttribute('aria-disabled')==='false'&&document.querySelector('[data-changes-branch]').value==='develop')`, "true")
 		b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});'ok'`)
-		b.waitFor("saved selection restored", `String(document.querySelector('[data-changes-split]')!==window.oldSplit&&document.querySelector('#changes-target-branch')?.textContent==='develop')`, "true")
+		b.waitFor("saved selection restored", `String(document.querySelector('[data-changes-split]')!==window.oldSplit&&document.querySelector('#changes-target-branch [data-property-label]')?.textContent==='develop')`, "true")
 		b.click(`[data-changes-settings-toggle]`)
 		b.click(`#changes-target-branch`)
 		b.waitFor("full list restored", `String(document.querySelector('[data-changes-branch]').options.length===2&&!!document.querySelector('.ov-changes-options button[value="main"]'))`, "true")
@@ -303,11 +305,57 @@ func TestBrowserFunctional_ChangesSplitActionLongTargetLabel(t *testing.T) {
 		b.evaluate(`window.applyOpenVibelyTheme('openvibely-dark', false); 'ready'`)
 		b.waitFor("translucent split button divider", `(()=>{const toggle=document.querySelector('[data-changes-settings-toggle]');const divider=getComputedStyle(toggle,'::before');return String(getComputedStyle(toggle).borderLeftWidth==='0px'&&divider.width==='1px'&&divider.backgroundColor==='rgba(17, 20, 24, 0.24)');})()`, "true")
 		b.click(`[data-changes-settings-toggle]`)
+		b.waitFor("long branch fits the row with the full name available", `(()=>{
+		 const value=document.querySelector('#changes-local-branch [data-property-label]');
+		 return String(value.scrollWidth>value.clientWidth&&getComputedStyle(value).textOverflow==='ellipsis'&&(value.title||value.dataset.ovTooltip)===window.longTarget);
+		})()`, "true")
 		b.waitFor("full branch remains selectable", `String(document.querySelector('[data-changes-local-branch]').selectedOptions[0].textContent===window.longTarget)`, "true")
 		b.clickMenuBackdrop(`[data-changes-settings-toggle]`)
 		b.evaluate(`document.addEventListener('htmx:afterRequest',()=>fetch('/fixture-state').then(r=>r.json()).then(s=>window.longTargetActions=s.actions));'ok'`)
 		b.click(`[data-changes-primary]`)
 		b.waitFor("full target dispatched", `String(window.longTargetActions?.length===1&&window.longTargetActions[0].changes_target===window.longTarget&&window.longTargetActions[0].merge_type==='ff')`, "true")
+	})
+}
+
+func TestBrowserFunctional_ChangesSplitActionMotion(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-motion", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
+		b.evaluate(`window.splitButton=document.querySelector('[data-composer-action="false"] .ov-changes-split');
+ splitButton.addEventListener('click',e=>{
+ const btn=e.target.closest('.btn');
+ const pop=splitButton.getAnimations().find(a=>a.animationName==='button-pop');
+ const fade=btn.getAnimations().find(a=>['filter','opacity'].includes(a.transitionProperty));
+ window.motion=[pop?.effect.getTiming().duration||0,fade?.effect.getTiming().duration||0].join();
+ });'ok'`)
+		for _, tc := range []struct{ theme, motion, selector string }{
+			{"openvibely-dark", "reduce", "[data-changes-settings-toggle]"},
+			{"openvibely-dark", "no-preference", "[data-changes-settings-toggle]"},
+			{"github-light", "no-preference", "[data-changes-settings-toggle]"},
+			{"openvibely-light", "no-preference", "[data-changes-primary]"},
+		} {
+			b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": tc.motion}}}, nil)
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}, nil)
+			raw := b.evaluate(`(()=>{window.applyOpenVibelyTheme('` + tc.theme + `',false);window.motion='';window.targetButton=splitButton.querySelector('` + tc.selector + `');const r=targetButton.getBoundingClientRect();return JSON.stringify([r.x+r.width/2,r.y+r.height/2]);})()`)
+			var point [2]float64
+			if err := json.Unmarshal([]byte(raw), &point); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point[0], "y": point[1]}, nil)
+			b.waitFor(tc.theme+" hover", `String((getComputedStyle(targetButton).filter!=='none'||getComputedStyle(targetButton).opacity!=='1')&&!targetButton.getAnimations().length)`, "true")
+			b.click(tc.selector)
+			want := "250,420"
+			if tc.motion == "reduce" {
+				want = "0,0"
+			}
+			b.waitFor(tc.theme+" click motion", `window.motion`, want)
+			if tc.selector == "[data-changes-settings-toggle]" {
+				b.waitFor("solid resting color", `(()=>{const s=getComputedStyle(targetButton);return String(s.opacity==='1'&&s.filter==='none'&&s.backgroundColor!=='rgba(0, 0, 0, 0)'&&s.backgroundColor===getComputedStyle(splitButton.querySelector('[data-changes-primary]')).backgroundColor)})()`, "true")
+				b.clickMenuBackdrop(tc.selector)
+			}
+		}
 	})
 }
 
@@ -331,6 +379,9 @@ func TestBrowserFunctional_ChangesSplitActionRightEdge(t *testing.T) {
 			{"type": "mouseReleased", "x": point.X, "y": point.Y, "button": "left", "buttons": 0, "clickCount": 1},
 		} {
 			b.call("Input.dispatchMouseEvent", event, nil)
+			if event["type"] == "mousePressed" {
+				b.waitFor("held at outer edge", `String(new DOMMatrix(getComputedStyle(document.querySelector('.ov-changes-split')).transform).a===0.95)`, "true")
+			}
 		}
 		b.waitFor("right edge opens menu", `String(document.querySelector('#changes-split-settings').matches(':popover-open'))`, "true")
 	})
@@ -384,12 +435,58 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("ghost appearance", `(()=>{const b=document.querySelector('#composer-changes-action [data-changes-primary]'),t=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(b.classList.contains('btn-ghost')&&getComputedStyle(b).fontSize==='12px'&&getComputedStyle(b).opacity==='0.5'&&getComputedStyle(t,'::before').display==='none'&&t.querySelector('polyline')!==null)})()`, "true")
 		b.waitFor("model-selector spacing and split boundary", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),t=document.querySelector('#composer-changes-action [data-changes-settings-toggle]'),r=document.createRange();r.selectNodeContents(a);const text=r.getBoundingClientRect(),arrow=t.querySelector('svg').getBoundingClientRect(),boundary=t.getBoundingClientRect();return String(Math.abs(arrow.left-text.right-10)<.1&&Math.abs(boundary.left-text.right-6)<.1&&Math.abs((arrow.left+arrow.right-boundary.left-boundary.right)/2)<.1)})()`, "true")
 		b.evaluate(`window.taskWorkspace.openThread();'ok'`)
+		setMotion := func(value string) {
+			b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": value}}}, nil)
+		}
+		pressGit := func(selector string) {
+			t.Helper()
+			raw := b.evaluate(`(()=>{const r=document.querySelector('#composer-changes-action ` + selector + `').getBoundingClientRect();return JSON.stringify([r.x+r.width/2,r.y+r.height/2]);})()`)
+			var point [2]float64
+			if err := json.Unmarshal([]byte(raw), &point); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point[0], "y": point[1]}, nil)
+			b.waitFor("independent hover on "+selector, `(()=>{
+			 const btn=document.querySelector('#composer-changes-action `+selector+`');
+			 const other=btn.parentElement.querySelector('.btn:not(:hover)');
+			 return String(btn.matches(':hover')&&getComputedStyle(btn).opacity==='1'&&getComputedStyle(btn).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(btn).backgroundColor!==getComputedStyle(other).backgroundColor);
+			})()`, "true")
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point[0], "y": point[1], "button": "left", "buttons": 1, "clickCount": 1}, nil)
+			b.waitFor("composer press scales the entire split", `String(new DOMMatrix(getComputedStyle(document.querySelector('#composer-changes-action .ov-changes-split')).transform).a===0.95)`, "true")
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": point[0], "y": point[1], "button": "left", "buttons": 0, "clickCount": 1}, nil)
+		}
+		setMotion("reduce")
+		b.evaluate(`window.gitBounces=[];
+		 document.querySelector('#composer-changes-action .ov-changes-split').addEventListener('click',e=>{
+		  const button=e.target.closest('.btn');
+		  const pop=e.currentTarget.getAnimations().find(a=>a.animationName==='button-pop');
+		  const fade=button.getAnimations().some(a=>a.transitionProperty==='background-color'&&a.effect.getTiming().duration===420&&getComputedStyle(button).transitionTimingFunction.includes('ease-in-out'));
+		  if(pop||fade)window.gitBounces.push(pop?.effect.getTiming().duration===250&&fade?(button.hasAttribute('data-changes-primary')?'primary':'settings'):'unexpected');
+		 });'ok'`)
 		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
+		b.waitFor("reduced motion opens settings without bounce", `String(document.querySelector('#composer-changes-split-settings').matches(':popover-open') && !window.gitBounces.length)`, "true")
+		b.clickMenuBackdrop(`#composer-changes-action [data-changes-settings-toggle]`)
+		setMotion("no-preference")
+		pressGit(`[data-changes-settings-toggle]`)
+		b.waitFor("settings bounces the whole split", `window.gitBounces.join()`, "settings")
+		b.waitFor("settings background fades while the arrow stays visible", `(()=>{
+		 const toggle=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');
+		 return String(toggle.matches('[aria-expanded="true"]')&&getComputedStyle(toggle).opacity==='1'&&
+		  [...toggle.parentElement.querySelectorAll('.btn')].every(b=>getComputedStyle(b).backgroundColor==='rgba(0, 0, 0, 0)'));
+		})()`, "true")
 		b.waitFor("no preference reminder", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
-		b.waitFor("composer popup above trigger", `(()=>{const p=document.querySelector('#composer-changes-split-settings'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(p.matches(':popover-open')&&p.getBoundingClientRect().bottom<=b.getBoundingClientRect().top)})()`, "true")
+		b.evaluate(`window.popupAligned=()=>{
+		 const panel=document.querySelector('#composer-changes-split-settings');
+		 const trigger=document.querySelector('#composer-changes-action .ov-changes-split').getBoundingClientRect();
+		 const popup=panel.getBoundingClientRect();
+		 return panel.matches(':popover-open')&&popup.bottom<=trigger.top&&Math.abs(popup.right-trigger.right)<1;
+		};'ok'`)
+		b.waitFor("composer popup aligns with the right edge of the full Git button", `String(popupAligned())`, "true")
+		b.evaluate(`document.querySelector('#composer-changes-action').closest('form').style.left='calc(100% - 650px)';window.dispatchEvent(new Event('resize'));'ok'`)
+		b.waitFor("composer popup stays aligned near the right viewport edge", `String(popupAligned())`, "true")
 		// The lower fields have less than 140px below them. They must still open down.
 		checkDropdown := func(field string) {
-			b.click("#composer-changes-" + field)
+			b.clickRightEdge("#composer-changes-" + field)
 			b.waitFor(field+" opens below its button", `(()=>{
 			 const panel=document.querySelector('#composer-changes-split-settings');
 			 const button=panel.querySelector('[data-changes-picker][aria-expanded="true"]').getBoundingClientRect();
@@ -397,30 +494,33 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 			 const lower=panel.querySelector('#composer-changes-target-branch[aria-expanded="true"],#composer-changes-merge-method[aria-expanded="true"]');
 			 return String((!lower||innerHeight-button.bottom<140)&&menu.top>=button.bottom&&menu.height>0&&menu.bottom<=innerHeight&&menu.width===button.width);
 			})()`, "true")
-			// The first label click dismisses the list. The next must leave it closed.
-			for click := 1; click <= 2; click++ {
-				b.click(`label[for="composer-changes-` + field + `"]`)
-				if got := b.evaluate(`(()=>{
-			 const panel=document.querySelector('#composer-changes-split-settings');
-			 return String(panel.matches(':popover-open')&&panel.querySelector('.ov-changes-options').hidden&&!panel.querySelector('[data-changes-picker][aria-expanded="true"]'));
-			})()`); got != "true" {
-					t.Fatalf("%s label click %d should leave only settings open", field, click)
-				}
-			}
+			b.waitFor("row highlight fades while options stay open", `(()=>{
+			 const row=document.querySelector('#composer-changes-`+field+`');
+			 return String(row.ariaExpanded==='true'&&getComputedStyle(row).backgroundColor==='rgba(0, 0, 0, 0)'&&getComputedStyle(row).opacity==='1');
+			})()`, "true")
+			b.click("#composer-changes-" + field + " > span:first-child")
+			b.waitFor("clicking the row label closes only its options", `String(document.querySelector('#composer-changes-split-settings:popover-open .ov-changes-options').hidden)`, "true")
 		}
 		checkDropdown("target-repo")
 		checkDropdown("target-branch")
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 5, "y": 5}, nil)
-		b.waitFor("open highlight persists", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(!a.matches(':hover')&&!b.matches(':hover')&&b.getAttribute('aria-expanded')==='true'&&getComputedStyle(b).opacity==='1'&&getComputedStyle(a).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(b).backgroundColor!==getComputedStyle(a).backgroundColor)})()`, "true")
 		b.evaluate(`window.popupTop=()=>document.querySelector('#composer-changes-split-settings').getBoundingClientRect().top;
 		window.prTop=popupTop();
 		window.openVibelyJSON=async(mode,path,options)=>{
 			if(mode==='git_save')window.savedPicker=JSON.parse(options.body).picker_id;
 			return fetch(path,options);
 		};'ok'`)
-		b.click(`#composer-changes-action [data-changes-mode="local"]`)
+		b.evaluate(`document.querySelector('#composer-changes-pr-tab').focus();'ok'`)
+		for _, event := range []string{"keyDown", "keyUp"} {
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": "ArrowRight", "code": "ArrowRight", "windowsVirtualKeyCode": 39}, nil)
+		}
+		b.waitFor("keyboard selects and underlines Local merge", `(()=>{
+		 const tab=document.querySelector('#composer-changes-local-tab');
+		 const style=getComputedStyle(tab);
+		 return String(document.activeElement===tab&&tab.getAttribute('aria-selected')==='true'&&style.borderBottomWidth==='2px'&&style.borderBottomColor===style.color);
+		})()`, "true")
 		b.waitFor("local action enabled", `String(document.querySelector('#composer-changes-action [data-changes-primary]').textContent==='Merge'&&!document.querySelector('#composer-changes-action [data-changes-primary]').disabled&&document.querySelector('#composer-changes-action [data-changes-primary]').getAttribute('aria-busy')==='false')`, "true")
-		b.waitFor("switching to local keeps the popup in place", `String(popupTop()===prTop)`, "true")
+		b.waitFor("switching to local keeps the popup in place", `String(popupTop()===prTop&&popupAligned())`, "true")
 		checkDropdown("local-branch")
 		checkDropdown("merge-method")
 		b.waitFor("hidden toolbar is not synchronized", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Create PR')`, "true")
@@ -435,7 +535,8 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		// A native click only starts the request. Sample the fixture after the
 		// merge response so a slow action cannot leave us checking a stale snapshot.
 		b.evaluate(`document.addEventListener('htmx:afterRequest',event=>{if(event.detail.requestConfig?.path.split('?')[0].endsWith('/worktree/merge'))window.composerMergeCompleted=event.detail.successful;});'ok'`)
-		b.click(`#composer-changes-action [data-changes-primary]`)
+		pressGit(`[data-changes-primary]`)
+		b.waitFor("primary bounces the whole split", `window.gitBounces.join()`, "settings,primary")
 		b.waitFor("composer merge completed", `String(window.composerMergeCompleted===true)`, "true")
 		b.evaluate(`fetch('/fixture-state').then(r=>r.json()).then(s=>window.composerActions=s.actions);'ok'`)
 		b.waitFor("composer dispatches selected merge once", `String(window.composerActions?.length===1&&window.composerActions[0].merge_type==='merge'&&window.composerActions[0].changes_target==='main')`, "true")
@@ -455,7 +556,7 @@ func TestBrowserFunctional_ChangesSplitActionLinkedPRPrecedence(t *testing.T) {
 			b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes?` + query + `',{target:'#changes-content',swap:'innerHTML'});'ok'`)
 			b.waitFor("new settings loaded", `String(document.querySelector('[data-changes-split]')!==window.oldSplit && document.querySelector('[data-changes-settings-toggle]')?.disabled===false)`, "true")
 		}
-		const viewPR = `String(document.querySelector('[data-linked-pr-action]:not([hidden])[aria-disabled="false"]')?.textContent==='View PR #42' && document.querySelector('[data-changes-primary]').hidden && document.querySelector('[data-changes-mode="pr"]').getAttribute('aria-pressed')==='true')`
+		const viewPR = `String(document.querySelector('[data-linked-pr-action]:not([hidden])[aria-disabled="false"]')?.textContent==='View PR #42' && document.querySelector('[data-changes-primary]').hidden && document.querySelector('[data-changes-mode="pr"]').getAttribute('aria-selected')==='true')`
 		const fastForward = `String(document.querySelector('[data-changes-primary]:not([hidden])[aria-disabled="false"]')?.textContent==='Fast-forward')`
 		for _, surface := range []string{"composer_action=1", "composer_action=0"} {
 			for _, state := range []string{"open", "closed", "merged"} {

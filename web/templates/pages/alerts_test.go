@@ -111,6 +111,7 @@ func TestAlertsContent_TaskLinkedCardsAreKeyboardAccessible(t *testing.T) {
 	sourceTaskID := "task-source"
 	alerts := []models.AlertSummary{
 		{ID: "alert-direct", ProjectID: "project-1", TaskID: &taskID, Title: "Build failed", Type: models.AlertTaskFailed},
+		{ID: "alert-page", ProjectID: "project-1", TaskID: &taskID, PageInstanceID: "page-1", Title: "Page mention", Type: models.AlertCustom},
 		{ID: "alert-source-only", ProjectID: "project-1", SourceTaskID: &sourceTaskID, Title: "Review requested", Type: models.AlertCustom},
 	}
 
@@ -126,7 +127,7 @@ func TestAlertsContent_TaskLinkedCardsAreKeyboardAccessible(t *testing.T) {
 		`aria-label="Open task for alert Build failed"`,
 		`data-task-id="task-direct"`,
 		`focus:outline-none focus-visible:ring-1 focus-visible:ring-base-content/50 focus-visible:ring-inset`,
-		`onkeydown="if (event.target !== this || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return; event.preventDefault(); openAlertTaskDialog(this.dataset.taskId)"`,
+		`onkeydown="if (event.target !== this || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return; event.preventDefault(); openAlertTaskDialog(this.dataset.taskId, this)"`,
 	} {
 		if !strings.Contains(html, required) {
 			t.Fatalf("task-linked alert markup missing %q", required)
@@ -144,6 +145,12 @@ func TestAlertsContent_TaskLinkedCardsAreKeyboardAccessible(t *testing.T) {
 			t.Fatalf("alert row %q opening tag missing", id)
 		}
 		return html[start : marker+end+1]
+	}
+	pageRow := rowOpeningTag("alert-page")
+	for _, attr := range []string{`aria-label="Open page chat for alert Page mention"`, `data-page-instance-id="page-1"`, `data-project-id="project-1"`, `onkeydown=`, `onclick=`} {
+		if !strings.Contains(pageRow, attr) {
+			t.Fatalf("page mention missing %s", attr)
+		}
 	}
 	if sourceRow := rowOpeningTag("alert-source-only"); strings.Contains(sourceRow, `role="link"`) || strings.Contains(sourceRow, `tabindex="0"`) || strings.Contains(sourceRow, `data-task-id=`) {
 		t.Fatalf("source-only alert gained a direct task navigation target: %s", sourceRow)

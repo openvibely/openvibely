@@ -153,6 +153,11 @@
         document.addEventListener('task-pane-history', event => {
             const entry = selected(), root = event.detail.root;
             if (!hostElement?.contains(root) || !viewNames.has(event.detail.tab)) return;
+            // Pinned tabs persist the return destination separately from the URL.
+            const origin = host.origin(root.dataset.taskId);
+            if (origin?.get('from') === 'swarm-diff' && !root.querySelector('[data-swarm-diff-return]')) {
+                origin.delete('from');
+            }
             if (rememberSidebarView(root, event.detail.tab)) return;
             if (!entry.tasks?.some(ref => ref.task_id === root.dataset.taskId)) return;
             event.preventDefault();
@@ -569,8 +574,8 @@
             if (selected().kind !== 'project' || selected().project_id !== options.project()) model.openProject(options.project());
             const ref = {task_id:id, project_id:project};
             const shown = show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href}});
-            const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) textarea[name=message]');
-            (input?.mentionEditor || input)?.focus({preventScroll:true});
+            const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) [name=message]');
+            input?.focus({preventScroll:true});
             return shown;
         }
         // Pinned and ordinary rows select the same pane. Only explicit tabs own strip entries.
@@ -871,7 +876,7 @@
             const pickers = Array.from(document.querySelectorAll('[data-task-server-switch]'));
             if (pickers.some(node => node.dataset.taskId === taskID)) return;
             const destination = pickers.find(node => node.dataset.taskId === targetID)?.closest('form');
-            const input = destination?.querySelector('textarea[name="message"]');
+            const input = destination?.querySelector('[name="message"]');
             const drafts = window._taskThreadDrafts;
             const from = 'task-thread-draft-' + taskID, to = 'task-thread-draft-' + targetID;
             if (drafts?.[from] && !(input?.value || drafts[to])) {
@@ -967,7 +972,7 @@
                 }
                 if (!activate(owner.id, taskID)) return false;
                 const slot = Array.from(hostElement.querySelectorAll('[data-task-pane-slot]')).find(el => el.dataset.taskPaneSlot === taskID);
-                const input = slot?.querySelector('textarea[name="message"]');
+                const input = slot?.querySelector('[name="message"]');
                 if (input?.offsetWidth) input.focus({preventScroll:true});
                 return true;
             },

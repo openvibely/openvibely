@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"runtime"
 )
 
@@ -110,7 +109,7 @@ func (m *Manager) ResolveWithInstallPrompt(ctx context.Context, identity SkillId
 		if err != nil {
 			return nil, err
 		}
-		executable := filepath.Join(root, filepath.FromSlash(p.Executable))
+		executable := cachedExecutable(root, p)
 		// Recheck under the cache lock so a concurrent repair is awaited, not mistaken
 		// for a missing package during its brief replacement window.
 		installed, err := installedNow(ctx, root, executable, d.HealthCheck)

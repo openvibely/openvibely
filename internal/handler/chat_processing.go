@@ -60,6 +60,7 @@ var (
 //   - IsTaskFollowup: true = coding agent prompt (executes code); false = orchestration prompt (creates tasks)
 //   - ChatMode: orchestration mode for interactive chat (orchestrate/plan)
 type streamingResponseParams struct {
+	ScheduleTimezone string
 	// CancellationContext binds work to the owning surface lifetime.
 	CancellationContext    context.Context
 	ExecID                 string
@@ -297,14 +298,15 @@ func (h *Handler) buildStreamingResponseActionRuntime(ctx context.Context, param
 
 // startDirectTaskFollowup announces an admitted turn to other open views
 // before the worker can stream. Queued turns are announced on promotion.
-func (h *Handler) startDirectTaskFollowup(task *models.Task, params streamingResponseParams) error {
+func (h *Handler) startDirectTaskFollowup(ctx context.Context, task *models.Task, params streamingResponseParams) error {
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{
-			Type:      events.TaskThreadExecutionStarted,
-			ProjectID: task.ProjectID,
-			TaskID:    task.ID,
-			TaskName:  task.Title,
-			ExecID:    params.ExecID,
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.TaskThreadExecutionStarted,
+			ProjectID:   task.ProjectID,
+			TaskID:      task.ID,
+			TaskName:    task.Title,
+			ExecID:      params.ExecID,
 		})
 	}
 	return h.startStreamingResponse(params)
@@ -475,36 +477,55 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	// orchestrator stays responsive even when all task workers are busy.
 	// Task follow-ups (IsTaskFollowup=true) respect worker limits because they
 	// execute code against active tasks and share resources with task workers.
-	if params.IsTaskFollowup && h.workerSvc != nil {
-		agentConfigID := params.Agent.ID
-
-		// Register DispatchNext FIRST so it runs LAST (Go defers are LIFO).
-		// After this thread follow-up releases project+model slots, the worker
-		// pool needs to check if any queued tasks can now be dispatched.
-		defer h.workerSvc.DispatchNext()
-
-		// Block until all global, project, and model slots are available. The
-		// combined admission keeps a blocked model from holding unrelated
-		// global/project capacity while this follow-up waits.
-		if err := h.workerSvc.AcquireWorkerSlots(waitCtx, params.ProjectID, agentConfigID); err != nil {
-			applog.Infof("[handler] processStreamingResponse exec=%s task=%s cancelled waiting for worker capacity project=%s model=%s: %v",
-				params.ExecID, params.TaskID, params.ProjectID, agentConfigID, err)
-			// Keep completion tracking until finalization and deferred cleanup finish.
-			h.completeWithCancellation(params.ExecID, params.TaskID, "", 0, 0, 0, params.ChannelReply)
-			h.finalizeStreamingTurn(params, "")
-			return
+	if params.IsTaskFollowup {
+		if h.workerSvc != nil {
+			// Dispatch after releasing the slots held by a successful start.
+			defer h.workerSvc.DispatchNext()
 		}
-		defer h.workerSvc.ReleaseWorkerSlots(params.ProjectID, agentConfigID)
-		applog.Infof("[handler] processStreamingResponse exec=%s acquired project + model slots for %s", params.ExecID, agentConfigID)
-		if alreadyCancelledBeforeModel() {
-			completeCancelledBeforeModel()
-			return
-		}
-		if err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID); err != nil {
-			applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running: %v", params.ExecID, err)
-			h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
-			h.finalizeStreamingTurn(params, "")
-			return
+		for {
+			if h.workerSvc != nil {
+				if err := h.workerSvc.AcquireWorkerSlots(waitCtx, params.ProjectID, params.Agent.ID); err != nil {
+					completeCancelledBeforeModel()
+					return
+				}
+			}
+			var progress <-chan struct{}
+			if h.swarmSvc != nil && (params.Task == nil || models.IsSwarmChildRole(params.Task.SwarmRole)) {
+				progress = h.swarmSvc.FollowupProgress()
+			}
+			if alreadyCancelledBeforeModel() || waitCtx.Err() != nil {
+				if h.workerSvc != nil {
+					h.workerSvc.ReleaseWorkerSlots(params.ProjectID, params.Agent.ID)
+				}
+				completeCancelledBeforeModel()
+				return
+			}
+			err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID)
+			if err == nil {
+				if h.workerSvc != nil {
+					defer h.workerSvc.ReleaseWorkerSlots(params.ProjectID, params.Agent.ID)
+				}
+				break
+			}
+			if h.workerSvc != nil {
+				h.workerSvc.ReleaseWorkerSlots(params.ProjectID, params.Agent.ID)
+			}
+			if progress == nil || !(errors.Is(err, persistence.ErrSwarmNotReady) || errors.Is(err, persistence.ErrSwarmMergerRunning)) {
+				applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running: %v", params.ExecID, err)
+				h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
+				h.finalizeStreamingTurn(params, "")
+				return
+			}
+			// Keep the same queued execution, but free capacity for its dependencies.
+			if h.workerSvc != nil {
+				h.workerSvc.DispatchNext()
+			}
+			select {
+			case <-progress:
+			case <-waitCtx.Done():
+				completeCancelledBeforeModel()
+				return
+			}
 		}
 		startRuntimeCancellation()
 
@@ -529,20 +550,8 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		}
 		// The initial start event may precede worker admission. Refresh the
 		// queue after MarkRunning has committed, without remounting the transcript.
-		if h.broadcaster != nil {
+		if h.workerSvc != nil && h.broadcaster != nil {
 			h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionRunning, ProjectID: params.ProjectID, TaskID: params.TaskID, ExecID: params.ExecID})
-		}
-	} else if params.IsTaskFollowup {
-		if err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID); err != nil {
-			applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running without worker service: %v", params.ExecID, err)
-			h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
-			h.finalizeStreamingTurn(params, "")
-			return
-		}
-		if task, err := h.taskRepo.GetByID(preRuntimeCtx(), params.TaskID); err == nil && task != nil && task.Status == models.StatusQueued {
-			if err := h.taskRepo.UpdateStatus(preRuntimeCtx(), params.TaskID, models.StatusRunning); err != nil {
-				applog.Infof("[handler] processStreamingResponse exec=%s task=%s failed to update status to running without worker service: %v", params.ExecID, params.TaskID, err)
-			}
 		}
 	}
 
@@ -708,6 +717,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	applog.Infof("[handler] processStreamingResponse exec=%s task=%s agent=%s model=%s followup=%v history=%d",
 		params.ExecID, params.TaskID, params.Agent.Name, params.Agent.Model, params.IsTaskFollowup, len(params.ChatHistory))
 
+	service.CaptureHookBaseline(ctx, params.WorkDir, params.ExecID)
 	stopDiffBroadcast, diffBroadcastDone := h.startFollowupDiffSnapshotBroadcast(ctx, params.TaskID, params.ExecID, params.WorkDir, params.IsTaskFollowup)
 
 	var result llmcontracts.AgentResult
@@ -1378,6 +1388,7 @@ func (h *Handler) publishThreadInputAppliedEvents(params streamingResponseParams
 	for _, input := range inputs {
 		if h.broadcaster != nil && input.TaskID != "" {
 			h.broadcaster.Publish(events.TaskEvent{
+				ActorUserID:    input.ActorUserID(),
 				Type:           events.TaskThreadInputApplied,
 				ProjectID:      input.ProjectID,
 				TaskID:         input.TaskID,
@@ -1389,6 +1400,7 @@ func (h *Handler) publishThreadInputAppliedEvents(params streamingResponseParams
 		}
 		if h.chatBroadcaster != nil && input.Scope == models.ThreadInputScopeChat {
 			h.publishChatEvent(events.ChatEvent{
+				ActorUserID:    input.ActorUserID(),
 				Type:           events.ChatThreadInputApplied,
 				ProjectID:      input.ProjectID,
 				ExecID:         params.ExecID,
@@ -1423,7 +1435,7 @@ func (h *Handler) requeuePendingSteeringForExecution(ctx context.Context, execID
 	if h.threadInputRepo == nil || execID == "" {
 		return
 	}
-	requeued, err := h.threadInputRepo.RequeuePendingSteeringForExecution(steeringCleanupContext(ctx), execID)
+	requeued, err := h.threadInputRepo.CloseWorkerSteering(steeringCleanupContext(ctx), execID)
 	if err != nil {
 		applog.Infof("[handler] processStreamingResponse exec=%s error requeueing pending steering after failed model call: %v", execID, err)
 		return
@@ -1438,18 +1450,26 @@ func steeringCleanupContext(ctx context.Context) context.Context {
 	return ctx
 }
 
+func (h *Handler) taskInputAuthor(name string) string {
+	if !h.authEnabled() {
+		return ""
+	}
+	if strings.TrimSpace(name) == "" {
+		return "User"
+	}
+	return name
+}
+
 func (h *Handler) publishTaskInputQueued(input models.ThreadInput) {
 	if h.broadcaster != nil && input.TaskID != "" {
-		author := ""
-		if h.authEnabled() {
-			author = input.AuthorName
-			if strings.TrimSpace(author) == "" {
-				author = "User"
-			}
+		kind := events.TaskThreadInputQueued
+		if input.InputMode == models.ThreadInputModeSteering {
+			kind = events.TaskThreadInputSteered
 		}
 		h.broadcaster.Publish(events.TaskEvent{
-			Type:           events.TaskThreadInputQueued,
-			AuthorName:     author,
+			ActorUserID:    input.ActorUserID(),
+			Type:           kind,
+			AuthorName:     h.taskInputAuthor(input.AuthorName),
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
 			ExecID:         input.RunExecutionID,
@@ -1465,6 +1485,7 @@ func (h *Handler) publishThreadInputQueuedEvents(inputs []models.ThreadInput) {
 		h.publishTaskInputQueued(input)
 		if h.chatBroadcaster != nil && input.Scope == models.ThreadInputScopeChat {
 			h.publishChatEvent(events.ChatEvent{
+				ActorUserID:    input.ActorUserID(),
 				Type:           events.ChatNewMessage,
 				ProjectID:      input.ProjectID,
 				ExecID:         input.ID,
@@ -1878,7 +1899,9 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 	}
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           events.ChatNewMessage,
+			AuthorName:     exec.AuthorName,
 			ProjectID:      input.ProjectID,
 			ExecID:         exec.ID,
 			TaskID:         task.ID,
@@ -1894,12 +1917,13 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 		queuedPrincipalID = "user:" + input.AuthorUserID
 	}
 	h.startStreamingResponse(streamingResponseParams{
-		ExecID:      exec.ID,
-		PrincipalID: queuedPrincipalID,
-		TaskID:      task.ID,
-		Message:     input.Content,
-		Agent:       *agent,
-		ChatHistory: history, ProjectID: input.ProjectID,
+		ScheduleTimezone: input.ScheduleTimezone,
+		ExecID:           exec.ID,
+		PrincipalID:      queuedPrincipalID,
+		TaskID:           task.ID,
+		Message:          input.Content,
+		Agent:            *agent,
+		ChatHistory:      history, ProjectID: input.ProjectID,
 		AttachmentContext: attachmentContext,
 		WorkDir:           workDir,
 		ImageAttachments:  imageAttachments,
@@ -2014,7 +2038,8 @@ func (h *Handler) cancelUnstartableQueuedInput(ctx context.Context, input models
 		return
 	}
 	if cancelled, err := h.threadInputRepo.CancelPending(ctx, input.ID); err == nil {
-		h.publishThreadInputCancelledEvent(cancelled)
+		h.publishThreadInputCancelledEvent(cancelled, "")
+		h.recheckSwarmAfterInputCancellation(ctx, cancelled)
 	} else if !errors.Is(err, persistence.ErrInputNotPending) {
 		applog.Infof("[handler] cancelUnstartableQueuedInput input=%s error: %v", input.ID, err)
 	}
@@ -2037,8 +2062,14 @@ func (h *Handler) xRuntimeToolsForThreadInput(taskID string, input models.Thread
 }
 
 func channelReplyFromThreadInput(input models.ThreadInput) service.ChannelReplyContext {
+	source := input.Source
+	if source == models.TaskOriginWeb && input.RetrySourceExecutionID != "" {
+		// Web initiated the retry. Resolve the reply from the saved execution
+		// origin just as we do when the retry starts immediately.
+		source = ""
+	}
 	return service.ChannelReplyContext{
-		Source:           input.Source,
+		Source:           source,
 		TelegramChatID:   input.TelegramChatID,
 		TelegramUserID:   input.TelegramUserID,
 		SlackTeamID:      input.SlackTeamID,
@@ -2054,6 +2085,7 @@ func channelReplyFromThreadInput(input models.ThreadInput) service.ChannelReplyC
 		DiscordThreadID:  input.DiscordThreadID,
 		DiscordMessageID: input.DiscordMessageID,
 		DiscordUserID:    input.DiscordUserID,
+		ConnectionID:     input.ConnectionID,
 		XAccountID:       input.XAccountID,
 		XConversationID:  input.XConversationID,
 		XReplyToTweetID:  input.XReplyToTweetID,
@@ -2179,12 +2211,13 @@ func (h *Handler) retryFailedTaskThreadExecution(ctx context.Context, taskID str
 	}
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{
-			Type:      events.TaskThreadExecutionStarted,
-			ProjectID: task.ProjectID,
-			TaskID:    taskID,
-			TaskName:  task.Title,
-			ExecID:    exec.ID,
-			Message:   failed.PromptSent,
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.TaskThreadExecutionStarted,
+			ProjectID:   task.ProjectID,
+			TaskID:      taskID,
+			TaskName:    task.Title,
+			ExecID:      exec.ID,
+			Message:     failed.PromptSent,
 		})
 	}
 	h.resumeUserStoppedGoalForManualStart(ctx, taskID, models.TaskOriginWeb, "")
@@ -2326,6 +2359,13 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 		if errors.Is(err, persistence.ErrTaskModelChanged) {
 			continue
 		}
+		if errors.Is(err, persistence.ErrSwarmNotReady) || errors.Is(err, persistence.ErrSwarmMergerRunning) {
+			// Only a manual send needs a response. Automatic promotion waits for completion.
+			if guard, ok := persistence.QueueClaimGuardFor(ctx, input.ID); ok && guard.ExpectedTurnID != "" {
+				return queuedSwarmConflict(task.SwarmRole, err)
+			}
+			return nil
+		}
 		if err != nil {
 			if err != persistence.ErrInputNotPending {
 				applog.Infof("[handler] startQueuedTaskThreadInput input=%s claim error: %v", input.ID, err)
@@ -2355,6 +2395,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 	}
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           events.TaskThreadExecutionStarted,
 			ProjectID:      task.ProjectID,
 			TaskID:         input.TaskID,
@@ -2364,6 +2405,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 			PendingInputID: input.ID,
 		})
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           events.TaskThreadInputApplied,
 			ProjectID:      task.ProjectID,
 			TaskID:         input.TaskID,
@@ -2404,6 +2446,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 	}
 
 	h.startStreamingResponse(streamingResponseParams{
+		ScheduleTimezone:       input.ScheduleTimezone,
 		GoalID:                 input.GoalID,
 		PrincipalID:            principalID,
 		ExecID:                 exec.ID,
@@ -2552,7 +2595,7 @@ func (h *Handler) completeTaskSuccess(ctx context.Context, execID, taskID, outpu
 		h.worktreeSvc.ReconcilePendingGit(ctx, taskID)
 	}
 	h.publishExecutionTerminal(execID, models.ExecCompleted, "")
-	h.sendChannelResponse(ctx, task, channelReply, output, "", telegramMessageID)
+	h.sendChannelResponse(ctx, task, channelReply, output, "", telegramMessageID, execID)
 	h.notifySwarmChildTerminal(ctx, taskID)
 	return persistence.CompleteSuccessCompleted, nil
 }
@@ -2603,6 +2646,7 @@ func (h *Handler) blockGitHubSDLCSuccessWithoutPullRequest(ctx context.Context, 
 	if err != nil {
 		return true, fmt.Sprintf("GitHub SDLC pull request publication could not be verified: %v", err)
 	}
+	repoRef.ProjectID = project.ID
 	if err := service.ConfigureGitHubRepoEndpoint(repoRef, h.githubSvc.GlobalAPIEndpoint(ctx)); err != nil {
 		return true, fmt.Sprintf("GitHub SDLC pull request publication could not be verified: %v", err)
 	}
@@ -2636,6 +2680,27 @@ func (h *Handler) blockGitHubSDLCSuccessWithoutPullRequest(ctx context.Context, 
 		return true, fmt.Sprintf("GitHub SDLC implementation linked pull request #%d is not reviewable with the current published task work: %v; rerun after resolving PR publication", pullRequest.PRNumber, err)
 	}
 	return false, ""
+}
+
+// Cancelling the final input leaves no execution to send a completion event.
+func (h *Handler) recheckSwarmAfterInputCancellation(ctx context.Context, input *models.ThreadInput) {
+	if h.swarmSvc == nil || input == nil || input.Scope != models.ThreadInputScopeTask {
+		return
+	}
+	task, err := h.taskRepo.GetByID(ctx, input.TaskID)
+	if err != nil {
+		applog.Infof("[handler] checking cancelled input task=%s: %v", input.TaskID, err)
+		return
+	}
+	if task == nil || task.ParentTaskID == nil || !models.IsSwarmChildRole(task.SwarmRole) {
+		return
+	}
+	if task.Status != models.StatusCompleted && task.Status != models.StatusFailed && task.Status != models.StatusCancelled {
+		return
+	}
+	if err := h.swarmSvc.RecomputeParentStatus(ctx, *task.ParentTaskID); err != nil {
+		applog.Infof("[handler] swarm input cancellation task=%s: %v", task.ID, err)
+	}
 }
 
 func (h *Handler) notifySwarmChildTerminal(ctx context.Context, taskID string) {
@@ -2686,6 +2751,7 @@ func parseCompletionOptions(options ...interface{}) (int, service.ChannelReplyCo
 func (h *Handler) completeWithCancellation(execID, taskID, output string, tokensUsed int, durationMs int64, telegramMessageID int, channelReply ...service.ChannelReplyContext) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	h.requeuePendingSteeringForExecution(ctx, execID)
 	if err := h.execRepo.Complete(ctx, execID, models.ExecCancelled, output, "cancelled", tokensUsed, durationMs); err != nil {
 		applog.Infof("[handler] completeWithCancellation exec=%s error completing cancelled execution: %v", execID, err)
 	} else {
@@ -2710,11 +2776,14 @@ func (h *Handler) completeWithCancellation(execID, taskID, output string, tokens
 		reply = channelReply[0]
 	}
 	h.notifySwarmChildTerminal(ctx, taskID)
-	h.sendChannelResponse(ctx, task, reply, output, "cancelled", telegramMessageID)
+	h.sendChannelResponse(ctx, task, reply, output, "cancelled", telegramMessageID, execID)
 }
 
-func (h *Handler) sendChannelResponse(ctx context.Context, task *models.Task, reply service.ChannelReplyContext, output, errMsg string, telegramMessageID int) {
+func (h *Handler) sendChannelResponse(ctx context.Context, task *models.Task, reply service.ChannelReplyContext, output, errMsg string, telegramMessageID int, execution ...string) {
 	if task == nil {
+		return
+	}
+	if h.channelMessageRouter.ForWork(task.ID, execution...).HandleReply(ctx, task, reply, output, errMsg) {
 		return
 	}
 	if reply.Source == models.TaskOriginTelegram && task.Category != models.CategoryChat && reply.TelegramChatID != 0 {
@@ -2949,6 +3018,7 @@ func (h *Handler) completeWithFailure(_ context.Context, execID, taskID, errorMe
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	h.requeuePendingSteeringForExecution(ctx, execID)
 	if err := h.execRepo.Complete(ctx, execID, models.ExecFailed, "", errorMessage, 0, durationMs); err != nil {
 		applog.Infof("[handler] completeWithFailure exec=%s error completing execution: %v", execID, err)
 	} else {
@@ -2965,7 +3035,7 @@ func (h *Handler) completeWithFailure(_ context.Context, execID, taskID, errorMe
 		applog.Infof("[handler] completeWithFailure task=%s error getting task: %v", taskID, err)
 		return
 	}
-	h.sendChannelResponse(ctx, task, channelReply, "", errorMessage, telegramMessageID)
+	h.sendChannelResponse(ctx, task, channelReply, "", errorMessage, telegramMessageID, execID)
 	if task != nil && (task.Category == models.CategoryActive || task.Category == models.CategoryCompleted) {
 		if err := h.taskRepo.UpdateCategory(ctx, taskID, models.CategoryBacklog); err != nil {
 			applog.Infof("[handler] completeWithFailure task=%s error moving to backlog: %v", taskID, err)
@@ -2990,6 +3060,7 @@ func (h *Handler) completeWithFailureAndOutput(_ context.Context, execID, taskID
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	h.requeuePendingSteeringForExecution(ctx, execID)
 	if err := h.execRepo.Complete(ctx, execID, models.ExecFailed, output, errorMessage, tokensUsed, durationMs); err != nil {
 		applog.Infof("[handler] completeWithFailureAndOutput exec=%s error completing execution: %v", execID, err)
 	} else {
@@ -3006,7 +3077,7 @@ func (h *Handler) completeWithFailureAndOutput(_ context.Context, execID, taskID
 		applog.Infof("[handler] completeWithFailureAndOutput task=%s error getting task: %v", taskID, err)
 		return
 	}
-	h.sendChannelResponse(ctx, task, channelReply, output, errorMessage, telegramMessageID)
+	h.sendChannelResponse(ctx, task, channelReply, output, errorMessage, telegramMessageID, execID)
 	if task != nil && (task.Category == models.CategoryActive || task.Category == models.CategoryCompleted) {
 		if err := h.taskRepo.UpdateCategory(ctx, taskID, models.CategoryBacklog); err != nil {
 			applog.Infof("[handler] completeWithFailureAndOutput task=%s error moving to backlog: %v", taskID, err)
@@ -3604,6 +3675,9 @@ func (h *Handler) executeChatScheduleRequests(ctx context.Context, projectID str
 				applog.Infof("[handler] executeChatScheduleRequests error resolving task: %v", err)
 				return fmt.Sprintf("- Could not find task: %v", err)
 			case actionErr != nil && actionErr.Kind == service.ScheduleActionTimeError:
+				if actionErr.Value == "" {
+					return "- " + err.Error()
+				}
 				applog.Infof("[handler] executeChatScheduleRequests invalid time: %s", req.Time)
 				return fmt.Sprintf("- Invalid time %q for task \"%s\" (expected HH:MM, 00:00-23:59)", req.Time, result.Task.Title)
 			case actionErr != nil && actionErr.Kind == service.ScheduleActionRepeatError:
@@ -3622,12 +3696,8 @@ func (h *Handler) executeChatScheduleRequests(ctx context.Context, projectID str
 			}
 		},
 		formatSuccess: func(req service.ScheduleTaskRequest, result *service.ScheduleActionResult) string {
-			repeatDesc := service.FormatRepeatPattern(result.Schedule.RepeatType, result.Schedule.RepeatInterval)
-			if result.Schedule.RepeatType == models.RepeatWeekly && len(req.Days) > 0 {
-				repeatDesc += " on " + strings.Join(req.Days, ", ")
-			}
 			applog.Infof("[handler] executeChatScheduleRequests scheduled task=%s schedule=%s at %s repeat=%s", result.Task.ID, result.Schedule.ID, req.Time, result.Schedule.RepeatType)
-			return fmt.Sprintf("- Scheduled task \"%s\" [TASK_ID:%s] at %s (%s)", result.Task.Title, result.Task.ID, req.Time, repeatDesc)
+			return "- " + result.CreationMessage(req.Days)
 		},
 	})
 }
@@ -3681,6 +3751,9 @@ func (h *Handler) executeChatModifyScheduleRequests(ctx context.Context, project
 				applog.Infof("[handler] executeChatModifyScheduleRequests error resolving schedule: %v", err)
 				return fmt.Sprintf("- Could not find schedule: %v", err)
 			case actionErr != nil && actionErr.Kind == service.ScheduleActionTimeError:
+				if actionErr.Value == "" {
+					return fmt.Sprintf("- %s", err)
+				}
 				applog.Infof("[handler] executeChatModifyScheduleRequests invalid time: %s", req.Time)
 				return fmt.Sprintf("- Invalid time %q for schedule on task \"%s\" (expected HH:MM, 00:00-23:59)", req.Time, title)
 			case actionErr != nil && actionErr.Kind == service.ScheduleActionRepeatError:
@@ -3873,19 +3946,20 @@ func (h *Handler) executeViewSettings(ctx context.Context) string {
 		}
 	}
 
-	// Global worker settings (from worker_settings table)
-	if h.workerRepo != nil {
-		globalMax, err := h.workerRepo.GetMaxWorkers(ctx)
-		if err != nil {
-			applog.Infof("[handler] executeViewSettings error reading global workers: %v", err)
-			sb.WriteString("- **Global max workers:** error reading\n")
-		} else if globalMax == 0 {
-			sb.WriteString("- **Global max workers:** unlimited\n")
+	if h.requireServerAdmin(ctx) == nil {
+		if h.workerRepo != nil {
+			globalMax, err := h.workerRepo.GetMaxWorkers(ctx)
+			if err != nil {
+				applog.Infof("[handler] executeViewSettings error reading global workers: %v", err)
+				sb.WriteString("- **Global max workers:** error reading\n")
+			} else if globalMax == 0 {
+				sb.WriteString("- **Global max workers:** unlimited\n")
+			} else {
+				sb.WriteString(fmt.Sprintf("- **Global max workers:** %d\n", globalMax))
+			}
 		} else {
-			sb.WriteString(fmt.Sprintf("- **Global max workers:** %d\n", globalMax))
+			sb.WriteString("- **Global max workers:** not configured\n")
 		}
-	} else {
-		sb.WriteString("- **Global max workers:** not configured\n")
 	}
 
 	// Per-project worker limits
@@ -4247,6 +4321,7 @@ func (e *taskFollowupAdmissionError) Unwrap() error {
 }
 
 type taskFollowupAdmissionRequest struct {
+	ScheduleTimezone    string
 	Task                *models.Task
 	Agent               *models.LLMConfig
 	Message             string
@@ -4300,6 +4375,7 @@ func (h *Handler) admitTaskFollowup(ctx context.Context, req taskFollowupAdmissi
 			runExecutionID = activeExec.ID
 		}
 		queued := h.buildTaskFollowupQueuedInput(task, req.Agent.ID, req.Message, req.Source, req.AttachmentSessionID, runExecutionID)
+		queued.ScheduleTimezone = req.ScheduleTimezone
 		if err := h.threadInputRepo.CreateQueued(ctx, queued); err != nil {
 			return nil, &taskFollowupAdmissionError{Op: taskFollowupAdmissionOpQueueCreate, Err: err}
 		}
@@ -4329,6 +4405,7 @@ func (h *Handler) admitTaskFollowup(ctx context.Context, req taskFollowupAdmissi
 		IsFollowup:    true,
 	}
 	queued := h.buildTaskFollowupQueuedInput(task, req.Agent.ID, req.Message, req.Source, req.AttachmentSessionID, "")
+	queued.ScheduleTimezone = req.ScheduleTimezone
 	started, err := h.execRepo.CreateDirectTaskFollowupOrQueue(h.workerSvc.TaskAdmissionContext(ctx), exec, queued)
 	if err != nil {
 		return nil, &taskFollowupAdmissionError{Op: taskFollowupAdmissionOpDirectAdmission, Err: err}
@@ -4372,11 +4449,28 @@ func (h *Handler) buildTaskFollowupQueuedInput(task *models.Task, agentID, messa
 	}
 }
 
+func setTaskInputEmailContext(input *models.ThreadInput, origin string, reply service.ChannelReplyContext) {
+	if origin == models.TaskOriginEmail && strings.TrimSpace(reply.EmailFrom) != "" {
+		input.EmailFrom = reply.EmailFrom
+		input.EmailMessageID = reply.EmailMessageID
+		input.EmailReferences = reply.EmailReferences
+		input.EmailSubject = reply.EmailSubject
+		input.EmailSessionKey = reply.EmailSessionKey
+	}
+}
+
 func (h *Handler) enqueueTaskThreadInput(ctx context.Context, taskID, message, origin, originAgent string, channelReply ...service.ChannelReplyContext) (*models.ThreadInput, error) {
 	return h.enqueueTaskThreadInputConfigured(ctx, taskID, message, origin, originAgent, nil, channelReply...)
 }
 
 func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, message, origin, originAgent string, configure func(*models.ThreadInput), channelReply ...service.ChannelReplyContext) (*models.ThreadInput, error) {
+	return h.enqueueTaskMessage(ctx, taskID, message, origin, originAgent, configure, false, channelReply...)
+}
+
+// Receipt only. Never persist this status on a thread input.
+const taskInputStartupUnknown models.ThreadInputStatus = "unknown"
+
+func (h *Handler) enqueueTaskMessage(ctx context.Context, taskID, message, origin, originAgent string, configure func(*models.ThreadInput), reportStart bool, channelReply ...service.ChannelReplyContext) (*models.ThreadInput, error) {
 	if h.threadInputRepo == nil {
 		return nil, fmt.Errorf("thread input queue is unavailable")
 	}
@@ -4424,6 +4518,7 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 	goalID, _ := ctx.Value(continuationGoalKey{}).(string)
 	reply := firstChannelReply(channelReply)
 	queued := &models.ThreadInput{
+		ConnectionID:   reply.ConnectionID,
 		BindActiveTurn: true,
 		Scope:          models.ThreadInputScopeTask,
 		ProjectID:      task.ProjectID,
@@ -4440,13 +4535,7 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 	if configure != nil {
 		configure(queued)
 	}
-	if origin == models.TaskOriginEmail && strings.TrimSpace(reply.EmailFrom) != "" {
-		queued.EmailFrom = reply.EmailFrom
-		queued.EmailMessageID = reply.EmailMessageID
-		queued.EmailReferences = reply.EmailReferences
-		queued.EmailSubject = reply.EmailSubject
-		queued.EmailSessionKey = reply.EmailSessionKey
-	}
+	setTaskInputEmailContext(queued, origin, reply)
 	automationContext, hasAutomationContext := service.AutomationContextFromContext(ctx)
 	if !hasAutomationContext && origin == models.TaskOriginSystemAgent && originAgent == models.AgentSystemKindGoal && h.automationGraphSvc != nil {
 		derivedContext, contextErr := h.automationGraphSvc.ContextForTask(ctx, task.ProjectID, task.ID)
@@ -4470,7 +4559,9 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 	}
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    queued.ActorUserID(),
 			Type:           events.TaskThreadInputQueued,
+			AuthorName:     h.taskInputAuthor(queued.AuthorName),
 			ProjectID:      task.ProjectID,
 			TaskID:         task.ID,
 			TaskName:       task.Title,
@@ -4492,7 +4583,20 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 	if shouldPromote, promoteErr := h.shouldPromoteQueuedInput(ctx, task, queued); promoteErr != nil {
 		applog.Infof("[handler] enqueueTaskThreadInput task=%s input=%s promotion recheck skipped: %v", task.ID, queued.ID, promoteErr)
 	} else if shouldPromote || (!queueBehindFirstTurn && queued.RunExecutionID == "") {
-		go h.PromoteQueuedTaskThreadInput(task.ID)
+		if reportStart {
+			// Wait only for admission, never for the model. Another input may be first in line.
+			h.PromoteQueuedTaskThreadInput(task.ID)
+			if saved, err := h.threadInputRepo.GetByID(ctx, queued.ID); err == nil && saved != nil {
+				if saved.InputStatus == models.ThreadInputCancelled {
+					return nil, fmt.Errorf("follow-up cancelled before startup")
+				}
+				return saved, nil
+			}
+			// Promotion may have already started the follow-up. Only acceptance is certain.
+			return &models.ThreadInput{ID: queued.ID, InputMode: queued.InputMode, InputStatus: taskInputStartupUnknown}, nil
+		} else {
+			go h.PromoteQueuedTaskThreadInput(task.ID)
+		}
 	}
 	return queued, nil
 }

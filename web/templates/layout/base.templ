@@ -142,7 +142,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					var wide = window.matchMedia('(min-width: 1024px)');
 					function apply() {
 						var prefs = {};
-						try { prefs = { output: localStorage.getItem('openvibely.outputDetail'), surfaces: localStorage.getItem('openvibely.surfaceStyle'), layout: localStorage.getItem('openvibely.layout'), thread: localStorage.getItem('openvibely.threadWidth'), bubbles: localStorage.getItem('openvibely.assistantBubbles'), columns: localStorage.getItem('openvibely.boardColumns'), step: localStorage.getItem('openvibely.surfaceStep'), tabs: localStorage.getItem('openvibely.tabStyle'), chrome: localStorage.getItem('openvibely.chromeStyle'), meters: localStorage.getItem('openvibely.usageMeterStyle') }; } catch (_) {}
+						try { prefs = { output: localStorage.getItem('openvibely.outputDetail'), surfaces: localStorage.getItem('openvibely.surfaceStyle'), layout: localStorage.getItem('openvibely.layout'), thread: localStorage.getItem('openvibely.threadWidth'), promptRail: localStorage.getItem('openvibely.promptRailStyle'), bubbles: localStorage.getItem('openvibely.assistantBubbles'), columns: localStorage.getItem('openvibely.boardColumns'), step: localStorage.getItem('openvibely.surfaceStep'), tabs: localStorage.getItem('openvibely.tabStyle'), chrome: localStorage.getItem('openvibely.chromeStyle'), meters: localStorage.getItem('openvibely.usageMeterStyle') }; } catch (_) {}
 						root.setAttribute('data-output-detail', prefs.output === 'full' ? 'full' : 'compact');
 						root.setAttribute('data-surface-style', prefs.surfaces === 'layered' ? 'layered' : 'default');
 						root.setAttribute('data-layout', prefs.layout === 'unified' ? 'unified' : 'floating');
@@ -151,6 +151,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						root.setAttribute('data-tab-style', prefs.tabs === 'attached' ? 'attached' : 'detached');
 						root.setAttribute('data-chrome-style', prefs.chrome === 'current' ? 'current' : 'new');
 						root.setAttribute('data-thread-width', prefs.thread === 'full' ? 'full' : 'focused');
+						root.setAttribute('data-prompt-rail-style', ['accent-start', 'accent-end'].includes(prefs.promptRail) ? prefs.promptRail : 'default');
 						root.setAttribute('data-assistant-bubbles', prefs.bubbles === 'on' ? 'on' : 'off');
 						root.setAttribute('data-board-columns', ['filled', 'inset', 'tintstrip'].indexOf(prefs.columns) !== -1 ? prefs.columns : 'tint');
 						var active = desktop || wide.matches;
@@ -168,6 +169,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						meters: { key: 'openvibely.usageMeterStyle', attr: 'data-usage-meter-style', values: ['circle-dots', 'logos', 'circle-dots-number', 'fill', 'bars'] },
 						tabs: { key: 'openvibely.tabStyle', attr: 'data-tab-style', values: ['detached', 'attached'] },
 						chrome: { key: 'openvibely.chromeStyle', attr: 'data-chrome-style', values: ['new', 'current'] },
+						promptRail: { key: 'openvibely.promptRailStyle', attr: 'data-prompt-rail-style', values: ['default', 'accent-start', 'accent-end'] },
 						bubbles: { key: 'openvibely.assistantBubbles', attr: 'data-assistant-bubbles', values: ['off', 'on'] },
 						columns: { key: 'openvibely.boardColumns', attr: 'data-board-columns', values: ['tint', 'filled', 'inset', 'tintstrip'] }
 					};
@@ -454,13 +456,13 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				dialog.id = 'pending-input-editor';
 				dialog.className = 'modal';
 				dialog.setAttribute('aria-labelledby', 'pending-input-editor-title');
-				dialog.innerHTML = '<form class="modal-box"><button type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" data-tooltip-disabled data-pending-editor-close aria-label="Close pending message editor"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path></svg></button><h3 id="pending-input-editor-title" class="font-semibold text-lg mb-4 pr-10">Edit pending message</h3><textarea class="textarea textarea-bordered w-full h-48" aria-label="Message" required></textarea><p role="alert" class="text-error text-sm"></p><div class="modal-action"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div></form>';
-				var textarea = dialog.querySelector('textarea');
-				textarea.value = held.content;
+				dialog.innerHTML = '<form class="modal-box"><button type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" data-tooltip-disabled data-pending-editor-close aria-label="Close pending message editor"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path></svg></button><h3 id="pending-input-editor-title" class="font-semibold text-lg mb-4 pr-10">Edit pending message</h3><ov-editor class="textarea textarea-bordered w-full h-48" aria-label="Message" required></ov-editor><p role="alert" class="text-error text-sm"></p><div class="modal-action"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div></form>';
+				var composerEditor = dialog.querySelector('ov-editor');
                 if (window.ovTaskMentions) {
-                    textarea.dataset.mentionProject = row.closest('form')?.querySelector('[name="_project_id"]')?.value || projectID;
-                    window.ovTaskMentions.sync(textarea);
+                    if (row.closest('form')?.querySelector('[data-mention-trigger][data-mention-people]')) composerEditor.dataset.mentionPeople = 'true';
+                    composerEditor.dataset.mentionProject = row.closest('form')?.querySelector('[name="_project_id"]')?.value || projectID;
                 }
+                composerEditor.value = held.content;
 				var saving = false;
 				var outsidePress = false;
 				function outsideEditor(event) {
@@ -532,15 +534,15 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					checkExpiry();
                     if (saving || leaseLost) return;
 					var error = dialog.querySelector('[role="alert"]');
-					if (!textarea.value.trim()) { error.textContent = 'Message cannot be empty'; return; }
-					var content = textarea.value;
+					if (!composerEditor.value.trim()) { error.textContent = 'Message cannot be empty'; return; }
+					var content = composerEditor.value;
 					if (window.ovTaskMentions) {
-						content = window.ovTaskMentions.forDestination(content, textarea.dataset.mentionProject);
+						content = window.ovTaskMentions.forDestination(content, composerEditor.dataset.mentionProject);
 						if (content === null) return;
 					}
 					saving = true;
 					error.textContent = '';
-					dialog.querySelectorAll('button, textarea').forEach(function(el) { el.disabled = true; });
+					dialog.querySelectorAll('button, ov-editor').forEach(function(el) { el.disabled = true; });
 					var save = dialog.querySelector('[type="submit"]');
 					save.textContent = 'Saving…';
                     saveUncertain = true;
@@ -552,7 +554,10 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						var result = response.editorBody;
                         saveUncertain = false;
                         if (await window.openVibelyPermissionErrors?.fetch(response)) return;
-						if (!response.ok) throw new Error(result.message || 'Failed to edit message');
+						if (!response.ok) {
+                            window.ovTaskMentions?.showUnavailablePerson?.(result.message);
+                            throw new Error(result.message || 'Failed to edit message');
+                        }
 						var currentRow = document.getElementById('thread-input-' + inputID);
 						var currentPreview = currentRow && currentRow.querySelector('[data-pending-input-content]');
 						if (response.status !== 204 && currentPreview) {
@@ -565,7 +570,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						error.textContent = err.message || 'Failed to edit message';
 					} finally {
 						saving = false;
-						dialog.querySelectorAll('button, textarea').forEach(function(el) { el.disabled = false; });
+						dialog.querySelectorAll('button, ov-editor').forEach(function(el) { el.disabled = false; });
 						checkExpiry();
                         if (leaseLost) save.disabled = true;
                         save.textContent = 'Save';
@@ -573,7 +578,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				};
 				document.body.appendChild(dialog);
 				dialog.showModal();
-				(textarea.mentionEditor || textarea).focus();
+				composerEditor.focus();
 			};
 			</script>
 			<script src={ static.URL("vendor/idiomorph-ext.min.js") }></script>
@@ -701,16 +706,22 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					window.__ov_applyRuntimeMode && window.__ov_applyRuntimeMode();
 				</script>
 			}
+			@MentionBadgeStyles()
 			<style>
-                [data-task-mention], .ov-preview-mention { display:inline-block; max-width:100%; vertical-align:middle; overflow-wrap:anywhere; color:oklch(var(--p)); background:oklch(var(--p)/.12); border-radius:5px; padding:2px 4px; font-weight:500; cursor:pointer; line-height:1.35; }
-                textarea[data-mention-source] { display:none !important; }
-                .ov-mention-editor { white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:auto; min-height:4.265625rem; max-height:min(11.375rem,35vh); outline:none; }
+                ov-editor { display:block; }
+                .ov-mention-editor { white-space:break-spaces; cursor:text; caret-color:currentColor; overflow-wrap:anywhere; overflow-y:auto; min-height:4.265625rem; max-height:min(11.375rem,35vh); outline:none; }
                 /* OV uses opposite logo fills on light and dark surfaces. */
                 .ov-provider-icon-light { display: none; }
                 .ov-provider-icon-dark { display: inline; }
                 :root[data-theme="light"] .ov-provider-icon-light { display: inline; }
                 :root[data-theme="light"] .ov-provider-icon-dark { display: none; }
                 #kanban-board .card[hidden] { display: none !important; }
+				/* Keep the hit target fixed through mouseup. Only the label and icon press in. */
+				.btn:active:is(:hover, :focus) { transform:none; }
+				@media (prefers-reduced-motion:no-preference) {
+					:where(.btn > span, .btn > svg, .btn > img) { transition:scale .2s cubic-bezier(0,0,.2,1); }
+					.btn:active:hover:not(.ov-changes-split > *, #project-selector-trigger) > :is(span, svg, img) { scale:var(--btn-focus-scale, .97); }
+				}
 				/* Disable DaisyUI button-pop animation on initial render.
 				   Without this, HTMX swaps cause all newly-inserted .btn elements
 				   to play the pop animation simultaneously. The :active click
@@ -1306,7 +1317,12 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					z-index: 1001 !important;
 					overflow-y: auto;
 				}
-				[data-submenu-covered] { visibility: hidden !important; pointer-events: none !important; }
+				[data-submenu-covered],
+				#kanban-board [data-kanban-menu-open] > [data-kanban-menu-content][data-submenu-covered],
+				[data-task-list-context-menu][data-kanban-menu-open] > [data-kanban-menu-content][data-submenu-covered] {
+					visibility: hidden !important;
+					pointer-events: none !important;
+				}
                 /* Chat actions are explicitly state-driven so focus alone never opens the destructive menu. */
 				#chat-page-root [data-chat-actions-dropdown]:not([data-chat-actions-open="true"]) > .dropdown-content {
 						visibility: hidden !important;
@@ -1353,6 +1369,23 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					max-width: none;
 					padding-left: 16px;
 					padding-right: 12px;
+				}
+				/* WebKit paints selection across empty scrollport margins and form padding.
+				   Reset inherited highlights on children, leaving custom theme colors in charge. */
+				html :is([data-chat-transcript], [data-thread-refresh-preview], .chat-input-shadow-gutter, .chat-input-container, .ov-mini)::selection {
+					background-color: transparent;
+				}
+				:where([data-chat-transcript], [data-thread-refresh-preview], .chat-input-shadow-gutter, .chat-input-container, .ov-mini) > *::selection {
+					background-color: Highlight;
+					color: HighlightText;
+				}
+				.chat-input-container, .ov-mini {
+					-webkit-user-select: none;
+					user-select: none;
+				}
+				:is(.chat-input-container, .ov-mini) :is(ov-editor, [data-pending-input-content]) {
+					-webkit-user-select: text;
+					user-select: text;
 				}
 				.ov-task-quote {
                     border-left:2px solid var(--ov-primary,var(--ov-primary-action-color));
@@ -1941,10 +1974,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						border-bottom-right-radius: 6px;
 					}
 					:is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
-					:is(#diff-btn-split,[data-diff-id=diff-btn-split]),
-					#changes-split-settings [data-changes-mode],
-					#composer-changes-split-settings [data-changes-mode],
-					[data-changes-settings] [data-changes-mode] {
+					:is(#diff-btn-split,[data-diff-id=diff-btn-split]) {
 						height: 28px;
 						min-height: 28px;
 						padding: 0 11px;
@@ -1955,51 +1985,33 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease;
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode],
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode],
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode] {
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]) {
 						background: var(--ov-surface-code, #111418) !important;
 						color: rgba(166, 173, 187, 0.72) !important;
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) {
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active) {
 						background: var(--ov-menu-surface, #1D232A) !important;
 						color: #c9d0db !important;
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]).btn-active,
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active,
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode].btn-active,
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode].btn-active,
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode].btn-active {
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active {
 						background: #2f3540 !important;
 						color: #ffffff !important;
 						font-weight: 600;
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode],
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode],
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode] {
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]) {
 						background: var(--ov-l-surface-active, #E8E8E8) !important;
 						color: var(--ov-l-text-muted, #616161) !important;
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) {
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active) {
 						background: var(--ov-l-surface-hover, #F2F2F2) !important;
 						color: var(--ov-l-text, #3B3B3B) !important;
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]).btn-active,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode].btn-active,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode].btn-active,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode].btn-active {
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active {
 						background: var(--ov-l-border-contrast, #CCCCCC) !important;
 						color: var(--ov-l-text-strong, #1F1F1F) !important;
 						font-weight: 600;
@@ -2139,7 +2151,6 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					}
 					:is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):focus-visible,
 					:is(#diff-btn-split,[data-diff-id=diff-btn-split]):focus-visible,
-					[data-changes-settings] [data-changes-mode]:focus-visible,
 					#review-toolbar .ov-review-submit:focus-visible,
 					.ov-changes-action-btn:focus-visible {
 						position: relative;
@@ -2150,7 +2161,6 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):focus-visible,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):focus-visible,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:focus-visible,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:focus-visible,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) .ov-changes-action-btn:focus-visible {
 						outline-color: rgba(31, 31, 31, 0.45);
@@ -2159,7 +2169,6 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					@media (prefers-reduced-motion: reduce) {
 						:is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
 						:is(#diff-btn-split,[data-diff-id=diff-btn-split]),
-						[data-changes-settings] [data-changes-mode],
 						#review-toolbar .ov-review-submit,
 						.ov-changes-action-btn {
 							transition: none;
@@ -3193,8 +3202,8 @@ html[data-color-theme="onyx"] .chat-stream-content { color: color-mix(in srgb, v
 [data-ov-theme-layer="custom"] .card.border-base-300,
 [data-ov-theme-layer="custom"] [data-search-card].border-base-300{border-color:var(--ov-subtle-border)!important}
 /* Picker selection remains stronger than hover in native and custom palettes. */
-html #themes-container [data-theme-card][aria-pressed="true"] { border-color: var(--ov-link, var(--ov-link-color)) !important; }
-html #themes-container [data-theme-card][aria-pressed="false"]:hover { border-color: oklch(var(--p) / 0.4) !important; }
+html #themes-container .card[aria-pressed="true"] { border-color: var(--ov-link, var(--ov-link-color)) !important; }
+html #themes-container .card[aria-pressed="false"]:hover { border-color: oklch(var(--p) / 0.4) !important; }
 [data-ov-theme-layer="custom"] .hover\:border-primary:hover,
 [data-ov-theme-layer="custom"] [class~="hover:border-primary"]:hover,
 [data-ov-theme-layer="custom"] .hover\:border-primary\/40:hover,
@@ -3261,6 +3270,7 @@ box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.45) !important;
 [data-ov-theme-layer="custom"] .input,
 [data-ov-theme-layer="custom"] .textarea,
 [data-ov-theme-layer="custom"] .select { background-color: var(--ov-input-bg); color: var(--ov-text); border-color: var(--ov-input-border); }
+[data-ov-theme-layer="custom"] .schedule-fields :is(.input,.select)[aria-expanded="true"],
 [data-ov-theme-layer="custom"] .input:focus,
 [data-ov-theme-layer="custom"] .textarea:focus,
 [data-ov-theme-layer="custom"] .select:focus,
@@ -3326,7 +3336,8 @@ box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.45) !important;
 --ov-schedule-grid-border: var(--ov-border);
 --ov-schedule-task-hover-bg: var(--ov-selection-bg);
 --ov-schedule-task-border: var(--ov-link);
---ov-schedule-today-bg: var(--ov-hover-bg);
+--ov-schedule-today-bg: color-mix(in srgb, var(--ov-primary) 10%, transparent);
+--ov-schedule-today-cell-bg: color-mix(in srgb, var(--ov-primary) 5%, transparent);
 --ov-schedule-today-border: var(--ov-subtle-border);
 --ov-schedule-drop-valid-bg: var(--ov-selection-bg);
 --ov-schedule-drop-valid-outline: var(--ov-focus);
@@ -3349,25 +3360,13 @@ box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.45) !important;
 }
 [data-ov-theme-layer="custom"] .ov-changes-toolbar-divider { background: var(--ov-subtle-border, var(--ov-border)); }
 [data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
-[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]),
-[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode],
-[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode],
-[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode] { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
+[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]) { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
 [data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
-[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
-[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) { filter: brightness(1.08); }
+[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active) { filter: brightness(1.08); }
 [data-theme="light"][data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
-[data-theme="light"][data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
-[data-theme="light"][data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-[data-theme="light"][data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-[data-theme="light"][data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) { filter: brightness(0.94); }
+[data-theme="light"][data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active) { filter: brightness(0.94); }
 [data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]).btn-active,
-[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active,
-[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode].btn-active,
-[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode].btn-active,
-[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode].btn-active { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; font-weight: 600; }
+[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; font-weight: 600; }
 [data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
 [data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:hover:not(:disabled) { filter: brightness(1.1); }
 [data-theme="light"][data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:hover:not(:disabled) { filter: brightness(0.94); }
@@ -3449,6 +3448,7 @@ border-color: var(--ov-text) !important;
 [data-ov-theme-layer="custom"] #schedule-timeline-container .bg-base-200,
 [data-ov-theme-layer="custom"] #schedule-timeline-container .schedule-time-label { background-color: var(--ov-surface-raised) !important; color: var(--ov-text-muted) !important; }
 [data-ov-theme-layer="custom"] #schedule-content .bg-indigo-900 { background-color: var(--ov-schedule-today-bg) !important; }
+[data-ov-theme-layer="custom"] #schedule-content .bg-indigo-900:where(.bg-opacity-5) { background-color: var(--ov-schedule-today-cell-bg) !important; }
 [data-ov-theme-layer="custom"] #schedule-content .bg-indigo-600 { background-color: var(--ov-schedule-task-bg) !important; }
 [data-ov-theme-layer="custom"] #schedule-content .bg-indigo-600:hover { background-color: var(--ov-schedule-task-hover-bg) !important; }
 [data-ov-theme-layer="custom"] #schedule-content .text-indigo-400 { color: var(--ov-link) !important; }
@@ -3785,9 +3785,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path])[aria-current="page"] { opacity: 1; color: oklch(var(--bc)); background-color: var(--shell-row-selected) !important; }
 				html[data-shell-frame] .sidebar-aside .menu a[aria-current="page"] svg { color: inherit; }
 				html[data-shell-frame] .sidebar-aside .sidebar-footer { justify-content: center; padding: 6px 0 10px; min-height: 0; border: 0; }
-				/* Keep the lowered Settings hit area inset from the viewport edge. */
-				html[data-shell-frame] .sidebar-aside.sidebar-collapsed .sidebar-footer-menu,
-				html[data-shell-frame] body.sidebar-collapsed-pending .sidebar-aside .sidebar-footer-menu { transform: translateY(10px); }
 
 				/* Project tab bar shares the chrome color; tabs are detached pills. */
 				html[data-shell-frame] #desktop-project-titlebar {
@@ -3887,8 +3884,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				/* Paint the side panel divider separately so only the line fades, not the panel contents.
 				   The clip polygon extends slightly past x=0 on the left so the straddling handle and halo are never clipped. */
 				html[data-shell-frame] [data-side-panel] { right: var(--shell-gap); bottom: var(--shell-gap); background-color: var(--shell-page) !important; border-color: var(--shell-divider) !important; border-left-width: 0; padding-left: 1px; }
-				html[data-shell-frame] [data-side-panel]::before { content: ""; position: absolute; inset: 0 auto 0 0; pointer-events: none; border-left: 1px solid; border-left-color: inherit; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
-				/* The passive surface border can match the page. Reveal the divider on panel hover. */
+				html[data-shell-frame] [data-side-panel]::before { content: ""; position: absolute; inset: 0 auto 0 0; pointer-events: none; border-left: 1px solid transparent; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
+				/* Keep the divider hidden at rest in every theme; reveal it on panel hover. */
 				html[data-shell-frame] [data-side-panel]:hover::before { border-left-color: var(--shell-divider); }
 				html[data-shell-frame] [data-side-panel-divider] { left: -4px; width: 9px; }
 				html[data-shell-frame] [data-side-panel-divider]::before { left: 1.5px; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
@@ -3929,7 +3926,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-thread-width="focused"] .chat-bubble-user-msg { align-self: flex-end; max-width: 75%; width: fit-content; padding: 10px 16px !important; border-radius: 18px !important; border: 0 !important; }
 				html[data-thread-width="focused"] .chat-bubble-user-msg::before,
 				html[data-thread-width="focused"] .chat-bubble-user-msg::after { display: none !important; }
-				html[data-thread-width="focused"] :is(.chat-bubble-user-msg, .chat-bubble-assistant-msg) > .text-xs.font-semibold:first-child { display: none; }
+				html[data-thread-width="focused"] :is(.chat-bubble-user-msg, .chat-bubble-assistant-msg) > .text-xs.font-semibold:first-child:not(.chat-message-author) { display: none; }
+				.chat-message-author { overflow-wrap: anywhere; opacity: .75; }
 				html[data-thread-width="focused"] .chat-input-container { border-radius: 22px !important; box-shadow: none !important; }
 				html:is([data-shell-frame], [data-theme-surfaces]) :is(.chat-bubble-user-msg, .chat-bubble-assistant-msg) pre { background-color: var(--shell-code) !important; border-color: transparent !important; }
 				html[data-shell-frame] #main-content .chat-input-shadow-gutter { padding-bottom: 14px; }
@@ -4047,6 +4045,30 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                 const panel = target.closest('[data-menu-submenu-portaled="true"]');
                 return panel ? panel.__openVibelySubmenuDropdown : target.closest('[data-menu-dropdown], [data-kanban-menu-key], .dropdown');
             }
+
+            // Reserve the whole cascade before the pointer enters a submenu row.
+            // Shifting on hover would move the trigger out from under the pointer.
+            function reserveSubmenuSpace(root) {
+                if (!root.querySelector('[data-menu-submenu-panel]')) return;
+                const usable = Math.max(1, document.documentElement.clientWidth - 16);
+                root.style.removeProperty('translate');
+                const rect = root.getBoundingClientRect();
+                let depth = 1;
+                let selector = '[data-menu-submenu-panel] [data-menu-submenu-panel]';
+                while (root.querySelector(selector)) {
+                    depth++;
+                    selector += ' [data-menu-submenu-panel]';
+                }
+                const room = Math.max(0, usable - rect.width);
+                const slots = Math.min(depth, Math.floor(room / 180));
+                const width = slots ? Math.min(224, Math.floor(room / slots)) : Math.min(224, usable);
+                const right = rect.left - 8 <= room / 2;
+                const reserved = slots * width;
+                const left = Math.max(8 + (right ? 0 : reserved), Math.min(rect.left, 8 + room - (right ? reserved : 0)));
+                if (Math.abs(left - rect.left) > 0.5) root.style.translate = (left - rect.left) + 'px';
+                root.__submenuLayout = {right, slots, width};
+            }
+
             function kanbanDropdownForTarget(target) {
                 const dropdown = menuDropdownForTarget(target);
                 return dropdown && dropdown.matches('[data-kanban-menu-key]') ? dropdown : null;
@@ -4085,6 +4107,16 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				});
 			}
 
+            function repositionOpenMenus() {
+                document.querySelectorAll('[data-kanban-menu-open="true"], .dropdown-open, [data-menu-open="true"]').forEach(dropdown => {
+                    const root = dropdown.querySelector(':scope > [data-menu-content], :scope > [data-kanban-menu-content]');
+                    if (root) reserveSubmenuSpace(root);
+                });
+                openMenuSubmenuPanels.forEach(layoutSubmenu);
+            }
+            window.addEventListener('resize', () => requestAnimationFrame(repositionOpenMenus));
+            document.addEventListener('openvibely:shell-frame-change', () => requestAnimationFrame(repositionOpenMenus));
+
 			function positionMenuSubmenu(container) {
 				if (!container || !container.querySelector || returningFromMenuSubmenu) return;
 				const sourcePanel = container.querySelector(':scope > [data-menu-submenu-panel]');
@@ -4106,6 +4138,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					sourcePanel.style.setProperty('display', 'none', 'important');
 					document.body.appendChild(panel);
                     openMenuSubmenuPanels.add(panel);
+                    panel.addEventListener('ov-submenu-content-change', () => {
+                        if (panel.isConnected && panel.getBoundingClientRect().bottom > window.innerHeight - 8) layoutSubmenu(panel);
+                    });
+                    panel.dispatchEvent(new CustomEvent('ov-submenu-open', {bubbles: true}));
                     if (window.htmx) window.htmx.process(panel);
 				}
 				panel.style.setProperty('display', 'block', 'important');
@@ -4118,47 +4154,42 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				panel.style.right = 'auto';
 				panel.style.bottom = 'auto';
 				panel.style.transform = 'none';
-				const visibleTop = 0;
-				const visibleBottom = window.innerHeight;
-				const availableHeight = Math.max(0, visibleBottom - visibleTop - 16);
-				const panelHeight = Math.min(panel.scrollHeight || panel.getBoundingClientRect().height || 0, availableHeight);
-				const containerRect = container.getBoundingClientRect();
-				const menuRect = menu.getBoundingClientRect();
-				const roomLeft = Math.max(0, menuRect.left - 8);
-				const roomRight = Math.max(0, window.innerWidth - menuRect.right - 8);
-				const openRight = roomRight >= roomLeft;
-				const sideRoom = openRight ? roomRight : roomLeft;
-				const replaceParent = !dropdown.querySelector('[data-task-card-menu-trigger]') && (window.innerWidth < 640 || sideRoom < 180);
-                if (replaceParent && !panel.querySelector(':scope > [data-submenu-back]')) {
+                layoutSubmenu(panel);
+            }
+
+            function layoutSubmenu(panel) {
+                const menu = panel.__openVibelySubmenuParent;
+                const container = panel.__openVibelySubmenuSourcePanel.parentElement;
+                if (!menu.__submenuLayout) reserveSubmenuSpace(menu);
+                const {right, slots, width} = menu.__submenuLayout;
+                const replaceParent = slots === 0;
+                panel.__submenuLayout = {right, slots: Math.max(0, slots - 1), width};
+                const previousBack = panel.querySelector(':scope > [data-submenu-back]');
+                if (!replaceParent) {
+                    previousBack?.remove();
+                    menu.removeAttribute('data-submenu-covered');
+                } else if (!previousBack) {
                     const row = document.createElement('li'); row.setAttribute('data-submenu-back', '');
                     const back = document.createElement('button'); back.type = 'button';
-                    back.textContent = '‹ ' + (parentPanel ? 'Filter' : 'Menu');
+                    const parentSource = menu.__openVibelySubmenuSourcePanel;
+                    back.textContent = '‹ ' + (parentSource?.previousElementSibling?.textContent.trim() || 'Menu');
                     back.onclick = function() { backMenuSubmenu(panel); };
                     row.appendChild(back); panel.prepend(row);
                 }
-                const panelWidth = replaceParent ? Math.min(224, window.innerWidth - 16) : Math.min(224, sideRoom);
-				const desiredLeft = openRight ? menuRect.right - 4 : menuRect.left + 4 - panelWidth;
-				const desiredTop = Math.max(visibleTop + 8, Math.min(containerRect.top, visibleBottom - panelHeight - 8));
-				let positionedLeft = Math.max(8, Math.min(desiredLeft, window.innerWidth - panelWidth - 8));
-				panel.style.left = positionedLeft + 'px';
-				panel.style.top = desiredTop + 'px';
-				panel.style.width = panelWidth + 'px';
-				panel.style.maxHeight = availableHeight + 'px';
-				// Root scrollbar gutters and transformed containing blocks can offset
-				// fixed descendants from their CSS left coordinate. Correct against
-				// the rendered edge, since menuRect is also viewport-relative.
-				let positionedRect = panel.getBoundingClientRect();
-				const targetEdge = openRight ? menuRect.right - 4 : menuRect.left + 4;
-				const renderedEdge = openRight ? positionedRect.left : positionedRect.right;
-				positionedLeft += targetEdge - renderedEdge;
-				panel.style.left = positionedLeft + 'px';
-				positionedRect = panel.getBoundingClientRect();
-				if (positionedRect.left < 8) positionedLeft += 8 - positionedRect.left;
-				if (positionedRect.right > window.innerWidth - 8) positionedLeft -= positionedRect.right - (window.innerWidth - 8);
-				panel.style.left = positionedLeft + 'px';
+                const menuRect = menu.getBoundingClientRect();
+                panel.style.width = width + 'px';
+                panel.style.maxHeight = (window.innerHeight - 16) + 'px';
+                const left = replaceParent ? menuRect.left : right ? menuRect.right : menuRect.left - width;
+                const top = replaceParent ? menuRect.top : container.getBoundingClientRect().top;
+                const x = Math.max(8, Math.min(left, document.documentElement.clientWidth - width - 8));
+                const y = Math.max(8, Math.min(top, window.innerHeight - panel.offsetHeight - 8));
+                panel.style.left = x + 'px';
+                panel.style.top = y + 'px';
+                // Account for transformed containing blocks and scrollbar gutters.
+                const rendered = panel.getBoundingClientRect();
+                panel.style.left = (x + (x - rendered.left)) + 'px';
+                panel.style.top = (y + (y - rendered.top)) + 'px';
                 if (replaceParent) {
-                    panel.style.left = Math.max(8, Math.min(menuRect.left, window.innerWidth - panelWidth - 8)) + 'px';
-                    panel.style.top = Math.max(8, Math.min(menuRect.top, window.innerHeight - panel.getBoundingClientRect().height - 8)) + 'px';
                     // Move focus before hiding its current owner. The Back control
                     // does not open another submenu when focused.
                     if (menu.contains(document.activeElement)) {
@@ -4204,6 +4235,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                     isOpen: () => kanban ? dropdown.getAttribute('data-kanban-menu-open') === 'true' : dropdown.getAttribute('data-menu-open') === 'true' || dropdown.classList.contains('dropdown-open'),
                     open: () => {
                         const button = trigger();
+                        dropdown.__menuOpenGeneration = (dropdown.__menuOpenGeneration || 0) + 1;
                         dropdown.removeAttribute('data-menu-dismissed');
                         if (kanban) {
                             window.openVibelyTaskTabs?.prepareTaskMenu(dropdown);
@@ -4217,6 +4249,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         } else {
                             dropdown.setAttribute('data-menu-open', 'true');
                             dropdown.classList.add('dropdown-open');
+                            dropdown.querySelector(':scope > .dropdown-content[popover=manual]')?.showPopover?.();
                             if (dropdown.hasAttribute('data-chat-actions-dropdown')) dropdown.setAttribute('data-chat-actions-open', 'true');
                             requestAnimationFrame(() => positionDropdownForViewport(button));
                         }
@@ -4226,6 +4259,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         closeMenuSubmenus(dropdown, null);
                         dropdown.removeAttribute('data-menu-open');
                         dropdown.removeAttribute('data-chat-actions-open');
+                        dropdown.querySelector(':scope > .dropdown-content[popover=manual]')?.hidePopover?.();
                         dropdown.classList.remove('dropdown-open');
                         dropdown.setAttribute('data-menu-dismissed', '');
                         if (dropdown.contains(document.activeElement)) document.activeElement.blur();
@@ -4241,7 +4275,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
             function dropdownTrigger(target) {
                 const dropdown = target?.closest?.('.dropdown');
                 const trigger = dropdown?.querySelector(':scope > label, :scope > button, :scope > [role="button"]');
-                return trigger?.contains(target) && dropdown.querySelector(':scope > .dropdown-content:not([popover])') ? trigger : null;
+                return trigger?.contains(target) && dropdown.querySelector(':scope > .dropdown-content:not([popover]), :scope > .dropdown-content[popover=manual]') ? trigger : null;
             }
             // Remote text keeps its server's bare IDs; tag a clicked link with the
             // server of the remote item or page it appears in.
@@ -4281,7 +4315,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
             });
             document.addEventListener('click', function(event) {
                 const action = event.target.closest('button:not(:disabled), a[href]');
-                if (!action || !action.closest('[data-menu-content], [data-menu-submenu-portaled], ul.dropdown-content') || action.closest('[data-submenu-back], [data-task-card-merge-options-retry]')) return;
+                if (!action || !action.closest('[data-menu-content], [data-menu-submenu-portaled], ul.dropdown-content') || action.closest('[data-submenu-back], [data-task-card-merge-options-retry], [data-filter-panel]')) return;
                 if (action.parentElement.querySelector(':scope > [data-menu-submenu-panel]')) return;
                 const owner = menuDropdownForTarget(action);
                 if (!owner) return;
@@ -4290,11 +4324,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                     owner.__runTaskTabAction(action.dataset.tabAction);
                     return;
                 }
+                const generation = owner.__menuOpenGeneration;
                 // Let delegated actions finish before removing a portaled submenu.
                 setTimeout(() => {
                     // A context menu can reopen with new items before this deferred
                     // dismissal runs. Do not let the old action close the new menu.
-                    if (action.isConnected && menuDropdownForTarget(action) === owner) dropdownController(owner).close(false);
+                    if (owner.__menuOpenGeneration === generation && action.isConnected && menuDropdownForTarget(action) === owner) dropdownController(owner).close(false);
                 }, 0);
             }, true);
             document.addEventListener('keydown', function(event) {
@@ -4325,6 +4360,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					closeMenuSubmenus(dropdown, container.closest('[data-menu-submenu-portaled="true"]'));
 					return;
 				}
+                // A replacement panel would appear under the stationary pointer
+                // and immediately open another row. Require activation in this case.
+                if (container.parentElement.__submenuLayout?.slots === 0) return;
                 // Row entry is authoritative. Delayed intent heuristics can leave
                 // nested menus waiting on a sibling panel that is no longer active.
                 positionMenuSubmenu(container);
@@ -4336,7 +4374,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				event.preventDefault();
 				positionMenuSubmenu(container);
 				const panel = Array.from(openMenuSubmenuPanels).find(candidate => candidate.__openVibelySubmenuSourcePanel === container.querySelector(':scope > [data-menu-submenu-panel]'));
-				const action = panel && Array.from(panel.querySelectorAll('summary, button:not([disabled]), a[href]')).find(function(item) { return item.getClientRects().length > 0; });
+				if (!panel) return;
+				const action = panel.querySelector(':scope > li > .ov-menu-search input') ||
+					Array.from(panel.querySelectorAll('summary, button:not([disabled]), a[href]')).find(item => item.getClientRects().length > 0);
 				if (action) action.focus({preventScroll: true});
 			}
 
@@ -4351,6 +4391,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                     const x = Number(dropdown.dataset.contextX), y = Number(dropdown.dataset.contextY);
                     content.style.left = Math.max(8, Math.min(x, innerWidth - content.offsetWidth - 8)) + 'px';
                     content.style.top = Math.max(8, Math.min(y, innerHeight - content.offsetHeight - 8)) + 'px';
+                    reserveSubmenuSpace(content);
                     return;
                 }
 				const labelRect = label.getBoundingClientRect();
@@ -4387,6 +4428,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					content.style.removeProperty('left');
 					content.style.removeProperty('top');
 				}
+                reserveSubmenuSpace(content);
 			}
 
 			function finishKanbanMenuPosition(dropdown, label) {
@@ -5324,7 +5366,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                     if (trigger && event.target !== trigger && dropdown.getAttribute('data-kanban-menu-positioning') === 'true') finishKanbanMenuPosition(dropdown, trigger);
                 });
 				document.addEventListener('keydown', function(event) {
-                    if (event.key === 'ArrowLeft') {
+                    if (event.key === 'ArrowLeft' && !event.target.matches('input, textarea')) {
                         const panel = event.target.closest('[data-menu-submenu-portaled="true"]');
                         if (panel) { event.preventDefault(); event.stopPropagation(); backMenuSubmenu(panel); return; }
                     }
@@ -5922,7 +5964,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					setTimeout(syncToastContainerHost, 0);
 				}
 
-				window.showToast = function(title, status, taskId, options) {
+				window.pageMentionURL = function(instance, project) {
+                    return '/p/' + encodeURIComponent(instance) + '?project_id=' + encodeURIComponent(project) + '&chat=open';
+                };
+                window.showToast = function(title, status, taskId, options) {
 					const container = getToastContainer();
 					if (!container) return;
 					options = options || {};
@@ -7686,4 +7731,13 @@ templ AggregateProjectHelpers() {
 			};
 		})();
 	</script>
+}
+
+templ MentionBadgeStyles() {
+    <style>
+        [data-task-mention], [data-user-mention], .ov-preview-mention { display:inline-block; max-width:100%; vertical-align:middle; overflow-wrap:anywhere; color:oklch(var(--p)); background:oklch(var(--p)/.12); border-radius:5px; padding:2px 4px; font-weight:500; line-height:1.35; }
+        [data-task-mention], .ov-preview-mention { cursor:pointer; }
+        /* Keep the badge within the text metrics WebKit uses for caret height. */
+        .ov-mention-editor :is([data-user-mention],[data-task-mention]) { vertical-align:baseline; line-height:1.1; padding:0 2px; margin-inline:2px; border-radius:3px; box-shadow:0 0 0 2px oklch(var(--p)/.12); }
+    </style>
 }

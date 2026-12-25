@@ -36,14 +36,38 @@ func init() {
 	})
 }
 
+func mentionedPeople(parts []taskmention.Part) []models.MentionPerson {
+	var people []models.MentionPerson
+	for _, p := range parts {
+		if p.UserID != "" {
+			people = append(people, models.MentionPerson{UserID: p.UserID, Username: p.Text})
+		}
+	}
+	return people
+}
+
+func unavailablePerson(name string) error {
+	return statusErr(http.StatusBadRequest, "@"+name+" is no longer available in this project. Remove the mention or select another person.")
+}
+
 // During a move the incoming task keeps its ID but has not been imported yet.
 func (h *Handler) resolveTaskMentions(ctx context.Context, projectID, message, incomingID string) (string, error) {
-	if !strings.Contains(message, "](ov://task/") {
+	if !strings.Contains(message, "](ov://") {
 		return message, nil
 	}
 	parts, bad := taskmention.Parse(message)
 	if bad {
 		return "", statusErr(http.StatusBadRequest, "Invalid task reference")
+	}
+	people := mentionedPeople(parts)
+	if len(people) > 0 {
+		name, err := h.alertSvc.FirstUnavailableMention(ctx, projectID, people)
+		if err != nil {
+			return "", err
+		}
+		if name != "" {
+			return "", unavailablePerson(name)
+		}
 	}
 	if _, remote := remoteid.ServerOf(projectID); remote {
 		for _, part := range parts {
@@ -63,7 +87,7 @@ func (h *Handler) resolveTaskMentions(ctx context.Context, projectID, message, i
 	var b strings.Builder
 	for _, p := range parts {
 		if p.ID == "" {
-			b.WriteString(p.Text)
+			b.WriteString(p.Source())
 			continue
 		}
 		key := p.Project + "/" + p.ID
@@ -146,7 +170,7 @@ func (h *Handler) peerWriteMentions(ctx context.Context, source, destination, te
 	var b strings.Builder
 	for _, part := range parts {
 		if part.ID == "" {
-			b.WriteString(part.Text)
+			b.WriteString(part.Source())
 			continue
 		}
 		server, id, remote := remoteid.Split(part.ID)
@@ -207,7 +231,7 @@ func (h *Handler) remapThreadMentions(ctx context.Context, source, destination, 
 		var b strings.Builder
 		for _, part := range parts {
 			if part.ID == "" {
-				b.WriteString(part.Text)
+				b.WriteString(part.Source())
 			} else if target := resolve(part); target != "" {
 				b.WriteString(taskmention.Link(part.Text, target))
 			} else {

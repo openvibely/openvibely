@@ -241,7 +241,7 @@ func (h *Handler) ChatSend(c echo.Context) error {
 	if err != nil || projectID == "" {
 		return echo.NewHTTPError(http.StatusInternalServerError, "no project available")
 	}
-	out, err := actChatSend(h, h.actionCtx(c), chatSendArgs{ProjectID: projectID, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), ChatMode: c.FormValue("chat_mode"), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c)})
+	out, err := actChatSend(h, h.actionCtx(c), chatSendArgs{ScheduleTimezone: c.FormValue("schedule_timezone"), ProjectID: projectID, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), ChatMode: c.FormValue("chat_mode"), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c)})
 	if err != nil {
 		if ok, response := noModelsResponse(c, err); ok {
 			return response
@@ -259,12 +259,13 @@ func (h *Handler) ChatSend(c echo.Context) error {
 }
 
 type chatSendArgs struct {
-	ProjectID string
-	Message   string `remote:"raw"`
-	AgentID   string
-	ChatMode  string
-	SessionID string
-	Effort    effortForm
+	ScheduleTimezone string
+	ProjectID        string
+	Message          string `remote:"raw"`
+	AgentID          string
+	ChatMode         string
+	SessionID        string
+	Effort           effortForm
 }
 
 var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context, a chatSendArgs) (string, authz.Permission, error) {
@@ -319,6 +320,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 			return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "chat input queue is unavailable")
 		}
 		queued := &models.ThreadInput{
+			ScheduleTimezone:    a.ScheduleTimezone,
 			BindActiveTurn:      true,
 			Scope:               models.ThreadInputScopeChat,
 			ProjectID:           projectID,
@@ -341,6 +343,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		}
 		if h.chatBroadcaster != nil {
 			h.publishChatEvent(events.ChatEvent{
+				ActorUserID:    models.ActorUserID(ctx),
 				Type:           events.ChatNewMessage,
 				ProjectID:      projectID,
 				ExecID:         queued.ID,
@@ -417,13 +420,15 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 	// Broadcast new message event so other tabs/clients update in real-time
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
-			Type:      events.ChatNewMessage,
-			ProjectID: projectID,
-			ExecID:    exec.ID,
-			TaskID:    task.ID,
-			Message:   message,
-			Source:    "web",
-			AgentName: agent.Name,
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.ChatNewMessage,
+			AuthorName:  exec.AuthorName,
+			ProjectID:   projectID,
+			ExecID:      exec.ID,
+			TaskID:      task.ID,
+			Message:     message,
+			Source:      "web",
+			AgentName:   agent.Name,
 		})
 	}
 
@@ -455,6 +460,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 	workDir := h.resolveWorkDir(ctx, projectID)
 
 	if err := h.startStreamingResponse(streamingResponseParams{
+		ScheduleTimezone:  a.ScheduleTimezone,
 		ExecID:            exec.ID,
 		TaskID:            task.ID,
 		Message:           message,
@@ -584,6 +590,7 @@ type chatSteerResult struct {
 
 func (h *Handler) publishChatSteering(input *models.ThreadInput, source string) *chatSteerResult {
 	published := h.publishChatEvent(events.ChatEvent{
+		ActorUserID:    input.ActorUserID(),
 		Type:           events.ChatTurnSteered,
 		ProjectID:      input.ProjectID,
 		ExecID:         input.ID, // Older clients identify the pending row by exec_id.
@@ -1255,7 +1262,7 @@ var actClearChat = defineAction("chat.clear", editProject, func(h *Handler, ctx 
 		return struct{}{}, err
 	}
 	if h.chatBroadcaster != nil {
-		event := events.ChatEvent{Type: events.ChatHistoryCleared, ProjectID: projectID}
+		event := events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatHistoryCleared, ProjectID: projectID}
 		if projectID == models.AllProjectsID {
 			// The deleted resources can no longer be used to look up their owner.
 			event.AudienceUserID = principalUserID(ctx)

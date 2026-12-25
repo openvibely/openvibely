@@ -172,6 +172,7 @@ func (h *Handler) GetAlertDetail(c echo.Context) error {
 // list renders. Body and metadata are intentionally dropped.
 func alertSummaryFromAlert(a *models.Alert) models.AlertSummary {
 	return models.AlertSummary{
+		PageInstanceID:       a.PageInstanceID,
 		ID:                   a.ID,
 		ProjectID:            a.ProjectID,
 		Scope:                a.Scope,
@@ -229,7 +230,10 @@ func (h *Handler) setAlertDecision(c echo.Context, state models.AlertDecisionSta
 	ctx := c.Request().Context()
 	projectID, _ := h.getCurrentProjectID(c)
 	args := alertMutationArgs{ProjectID: projectID, AlertID: c.Param("id"), Operation: "decision", State: state}
-	if revision := c.FormValue("publication_revision"); revision != "" {
+	if key := c.FormValue("followup_revision"); key != "" && state == models.AlertDecisionApproved {
+		args.Operation = "follow_up"
+		args.Revision = key
+	} else if revision := c.FormValue("publication_revision"); revision != "" {
 		args.Operation = "publication"
 		args.Revision = revision
 		args.PublicationAction = c.FormValue("publication_action")
@@ -240,6 +244,9 @@ func (h *Handler) setAlertDecision(c echo.Context, state models.AlertDecisionSta
 		}
 	}
 	if err := h.mutateAlert(ctx, args); err != nil {
+		if args.Operation == "follow_up" {
+			return echo.NewHTTPError(http.StatusConflict, "Follow-up unavailable. Refresh Alerts and check whether the source task is still available and unmerged.")
+		}
 		if args.Operation == "publication" {
 			if args.PublicationAction == "regenerate" {
 				return echo.NewHTTPError(http.StatusConflict, "Could not queue regeneration. Any existing approval may still lead to delivery. Refresh Alerts to check the draft and retry.")

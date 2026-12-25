@@ -43,7 +43,6 @@ func watchTaskState(t *testing.T, h *Handler, project string) (*liveTestClient, 
 	server := httptest.NewServer(e)
 	t.Cleanup(server.Close)
 	client := dialLive(t, server.URL)
-	client.conn.SetReadLimit(8 << 20)
 	client.send(t, liveCommand{Op: "live", ID: "view", ProjectID: project, TaskState: true})
 	var seq uint64
 	return client, func() taskPatch {
@@ -98,8 +97,10 @@ func TestLiveTasksPaneInspectorSettings(t *testing.T) {
 
 	task.Prompt = "Revised prompt"
 	task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch = models.GitCreatePR, models.GitGoal, "release"
-	require.NoError(t, tc.taskRepo.Update(t.Context(), task))
+	actor := models.WithUserAction(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}))
+	require.NoError(t, tc.taskRepo.Update(actor, task))
 	fields := client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.Equal(t, models.BootstrapUserID, fields["actor_user_id"])
 	require.Equal(t, task.Prompt, fields["prompt"])
 	require.Equal(t, false, fields["prompt_preview"])
 	require.Equal(t, models.GitCreatePR, fields["git_auto_action"])
@@ -110,6 +111,7 @@ func TestLiveTasksPaneInspectorSettings(t *testing.T) {
 	task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch = models.GitOff, models.GitCompletion, ""
 	require.NoError(t, tc.taskRepo.Update(t.Context(), task))
 	fields = client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.NotContains(t, fields, "actor_user_id")
 	require.Equal(t, "Review @Tab expansion", fields["prompt"])
 	require.Equal(t, true, fields["prompt_preview"])
 	require.Equal(t, models.GitOff, fields["git_auto_action"])
@@ -154,8 +156,10 @@ func TestLiveTasksSnapshotAndMutations(t *testing.T) {
 	require.Equal(t, "Added", added.Tasks[task.ID].Title)
 	before := reads.singles.Load()
 	task.Title = "Renamed"
-	require.NoError(t, repo.Update(ctx, task))
+	actor := models.WithUserAction(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID}))
+	require.NoError(t, repo.Update(actor, task))
 	edit := next()
+	require.Equal(t, models.BootstrapUserID, edit.Tasks[task.ID].ActorUserID)
 	require.Equal(t, before+1, reads.singles.Load())
 	require.Equal(t, int32(1), reads.lists.Load())
 	require.Len(t, edit.Tasks, 1)
@@ -166,11 +170,14 @@ func TestLiveTasksSnapshotAndMutations(t *testing.T) {
 	moved := next()
 	require.Empty(t, moved.Tasks)
 	require.NotEmpty(t, moved.Positions)
-	require.NoError(t, repo.UpdateCategory(ctx, task.ID, models.CategoryActive))
+	// Restoring the same principal for a worker must not inherit a human action.
+	worker := models.WithPrincipal(actor, models.Principal{UserID: models.BootstrapUserID})
+	require.NoError(t, repo.UpdateCategory(worker, task.ID, models.CategoryActive))
 	active := next()
 	require.Empty(t, active.Tasks)
 	require.Equal(t, models.CategoryActive, active.Positions[task.ID].Category)
 	require.Equal(t, "Queued", active.Positions[task.ID].StatusLabel)
+	require.Empty(t, active.Positions[task.ID].ActorUserID)
 	require.NoError(t, repo.Delete(ctx, task.ID))
 	removed := next()
 	require.Equal(t, []string{task.ID}, removed.Removed)
@@ -634,4 +641,95 @@ func TestLiveTasksMentionPreview(t *testing.T) {
 	stored, err := tc.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, task.Prompt, stored.Prompt)
+}
+
+func TestBlockedSwarmGroupingInChrome(t *testing.T) {
+	for _, category := range []models.TaskCategory{models.CategoryActive, models.CategoryBacklog} {
+		t.Run(string(category), func(t *testing.T) {
+			testBlockedSwarmGrouping(t, category)
+		})
+	}
+}
+
+func testBlockedSwarmGrouping(t *testing.T, category models.TaskCategory) {
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+	env.Echo.GET("/events/ws", env.Handler.LiveWebSocket)
+	parent := createTask(t, env.Handler, "default", "Blocked swarm", func(task *models.Task) {
+		task.Category, task.Status, task.SwarmRole = category, models.StatusBlocked, models.SwarmRoleParent
+	})
+	child := createTask(t, env.Handler, "default", "Merger", func(task *models.Task) {
+		task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRoleMerger
+		task.Status, task.Category = models.StatusFailed, models.CategoryCompleted
+	})
+	runTaskModelScenario(t, env.Echo, "/tasks?project_id=default", `
+ const id='`+parent.ID+`', child='`+child.ID+`';
+ await wait(()=>window.openVibelyTasks?.tasks.has(child));
+ const store=window.openVibelyTasks;
+ const check=async group=>{
+   await wait(()=>document.querySelector('[data-task-list-group="'+group+'"] [data-task-list-row="'+id+'"]') &&
+      document.querySelector('[data-kanban-category="'+group.toLowerCase()+'"] [data-task-id="'+id+'"]'));
+   assert(store.tasks.get(id).category==='`+string(category)+`','saved category changed');
+ };
+ await check('Backlog');
+ for (const status of ['pending','queued','running','failed']) {
+   store.accept({scope:store.scope,sequence:store.sequence+1,tasks:{[child]:{...store.tasks.get(child),status}}});
+   await check(status==='failed'?'Backlog':'Active');
+ }
+ `)
+}
+
+func TestLiveTasksMixedActorBatch(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	task := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "Original", models.CategoryBacklog)
+	cmd := liveCommand{TaskState: true, ProjectID: "default", updates: make(chan events.TaskEvent, 2)}
+	frames := 0
+	tc.handler.streamTasks(ctx, cmd, func(frame liveFrame) bool {
+		patch := frame.Data.(taskPatch)
+		frames++
+		if frames == 1 {
+			require.True(t, patch.Snapshot)
+			// Both changes are waiting before the board drains its update queue.
+			task.Title = "Edited"
+			require.NoError(t, tc.taskRepo.Update(ctx, task))
+			for _, id := range []string{"alice", "bob"} {
+				cmd.updates <- events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: "default", TaskID: task.ID, ActorUserID: id}
+			}
+			return true
+		}
+		require.False(t, patch.Snapshot)
+		require.Equal(t, "Edited", patch.Tasks[task.ID].Title)
+		require.Empty(t, patch.Tasks[task.ID].ActorUserID)
+		return false
+	})
+	require.Equal(t, 2, frames)
+}
+
+func TestLiveTasksBulkMoveActor(t *testing.T) {
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+	var ids []string
+	for _, title := range []string{"First", "Second"} {
+		task := createTask(t, env.Handler, "default", title, func(tk *models.Task) { tk.Category = models.CategoryActive; tk.Status = models.StatusCompleted })
+		ids = append(ids, task.ID)
+	}
+	other := createTask(t, env.Handler, "default", "Untouched", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	_, next := watchTaskState(t, env.Handler, "default")
+	next()
+	ctx := models.WithUserAction(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}))
+	n, err := env.Handler.taskSvc.MoveCompletedActiveToCompleted(ctx, "default")
+	require.NoError(t, err)
+	require.Equal(t, len(ids), n)
+	p := next()
+	require.False(t, p.Snapshot)
+	for _, id := range ids {
+		require.Equal(t, models.CategoryCompleted, p.Positions[id].Category)
+		require.Equal(t, models.BootstrapUserID, p.Positions[id].ActorUserID)
+	}
+	require.Empty(t, p.Positions[other.ID].ActorUserID)
+	require.Empty(t, p.Tasks[other.ID].ActorUserID)
 }

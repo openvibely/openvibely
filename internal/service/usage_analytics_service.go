@@ -545,10 +545,10 @@ func usageAnalyticsActionFilterFromInput(projectID string, req usageAnalyticsAct
 	})
 	summary := usageAnalyticsActionFilter{Range: rangeValue, Provider: filter.Provider, GroupBy: filter.GroupBy}
 	if !filter.DateFrom.IsZero() {
-		summary.DateFrom = filter.DateFrom.UTC().Format(time.RFC3339)
+		summary.DateFrom = filter.DateFrom.UTC().Format(time.RFC3339Nano)
 	}
 	if !filter.DateTo.IsZero() {
-		summary.DateTo = filter.DateTo.UTC().Format(time.RFC3339)
+		summary.DateTo = filter.DateTo.UTC().Format(time.RFC3339Nano)
 	}
 	return filter, summary
 }

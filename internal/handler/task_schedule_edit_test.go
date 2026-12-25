@@ -258,7 +258,7 @@ func TestHandler_CreateTask_FromSchedulePage(t *testing.T) {
 	form.Add("prompt", "Do something on schedule")
 	form.Add("category", "scheduled")
 	form.Add("priority", "2")
-	form.Add("run_at", "2026-03-15T10:00")
+	form.Add("run_at", futureScheduleFormTime().Format("2006-01-02T15:04"))
 	form.Add("repeat_type", "daily")
 	form.Add("repeat_interval", "1")
 
@@ -326,7 +326,7 @@ func TestHandler_CreateTask_FromSchedulePage_WithRepeatInterval(t *testing.T) {
 	form.Add("prompt", "Run every 3 hours")
 	form.Add("category", "scheduled")
 	form.Add("priority", "2")
-	form.Add("run_at", "2026-03-15T10:00")
+	form.Add("run_at", futureScheduleFormTime().Format("2006-01-02T15:04"))
 	form.Add("repeat_type", "hours")
 	form.Add("repeat_interval", "3")
 
@@ -378,7 +378,7 @@ func TestHandler_CreateTask_FromSchedulePage_RejectsOversizedInterval(t *testing
 		"prompt":          {"must not persist"},
 		"category":        {"scheduled"},
 		"priority":        {"2"},
-		"run_at":          {"2026-03-15T10:00"},
+		"run_at":          {futureScheduleFormTime().Format("2006-01-02T15:04")},
 		"repeat_type":     {"seconds"},
 		"repeat_interval": {"366"},
 	}
@@ -472,7 +472,7 @@ func TestHandler_CreateTask_FromSchedulePage_RejectsInvalidRepeatTypeWithoutPers
 		"prompt":          {"The task must not be created"},
 		"category":        {"scheduled"},
 		"priority":        {"2"},
-		"run_at":          {"2026-03-15T10:00"},
+		"run_at":          {futureScheduleFormTime().Format("2006-01-02T15:04")},
 		"repeat_type":     {"not-a-repeat"},
 		"repeat_interval": {"1"},
 	}
@@ -508,7 +508,7 @@ func TestHandler_CreateTask_FromSchedulePage_RollsBackTaskWhenScheduleCreationFa
 		"prompt":          {"The task must be rolled back"},
 		"category":        {"scheduled"},
 		"priority":        {"2"},
-		"run_at":          {"2026-03-15T10:00"},
+		"run_at":          {futureScheduleFormTime().Format("2006-01-02T15:04")},
 		"repeat_type":     {"daily"},
 		"repeat_interval": {"1"},
 	}
@@ -541,7 +541,7 @@ func TestHandler_CreateTask_FromSchedulePage_DefaultsRepeatTypeToDailyWhenMissin
 	form.Add("prompt", "Use default repeat type")
 	form.Add("category", "scheduled")
 	form.Add("priority", "2")
-	form.Add("run_at", "2026-03-15T10:00")
+	form.Add("run_at", futureScheduleFormTime().Format("2006-01-02T15:04"))
 	form.Add("repeat_interval", "1")
 	form.Add("clear_context_on_start", "false")
 
@@ -595,7 +595,7 @@ func TestHandler_CreateTask_FromSchedulePage_NotInKanbanBoard(t *testing.T) {
 	form.Add("prompt", "This should not show in kanban")
 	form.Add("category", "scheduled")
 	form.Add("priority", "2")
-	form.Add("run_at", "2026-03-15T10:00")
+	form.Add("run_at", futureScheduleFormTime().Format("2006-01-02T15:04"))
 	form.Add("repeat_type", "once")
 	form.Add("repeat_interval", "1")
 

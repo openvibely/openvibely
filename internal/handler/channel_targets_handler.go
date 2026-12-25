@@ -88,7 +88,7 @@ func (h *Handler) handleOutboundTargetTest(c echo.Context) error {
 			targetRef += ":" + strings.TrimSpace(target.ThreadID)
 		}
 	}
-	result := h.channelMessageRouter.WithAuditContext("web", "test_button").Send(c.Request().Context(), projectID, service.SendMessageRequest{Target: targetRef, Message: "Test message from OpenVibely", Subject: target.DefaultSubject})
+	result := h.channelMessageRouter.WithAuditContext("web", "test_button").Send(c.Request().Context(), projectID, service.SendMessageRequest{ConnectionID: target.ConnectionID, Target: targetRef, Message: "Test message from OpenVibely", Subject: target.DefaultSubject})
 	return outboundTargetTestResultHTML(c, result)
 }
 
@@ -104,6 +104,7 @@ func (h *Handler) handleOutboundTargetDraftTest(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "Project is required")
 	}
 	target := service.ChannelTarget{
+		ConnectionID:   strings.TrimSpace(c.FormValue("target_connection_id")),
 		ProjectID:      projectID,
 		Platform:       strings.TrimSpace(c.FormValue("target_platform")),
 		TargetKind:     strings.TrimSpace(c.FormValue("target_kind")),

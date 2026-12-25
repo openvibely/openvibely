@@ -93,6 +93,7 @@ func (h *Handler) changesRepositories(ctx context.Context, project *models.Proje
 	if err != nil {
 		return nil, nil, err
 	}
+	repo.ProjectID = project.ID
 	if err = service.ConfigureGitHubRepoEndpoint(repo, h.githubSvc.GlobalAPIEndpoint(ctx)); err != nil {
 		return nil, nil, err
 	}
@@ -285,7 +286,7 @@ var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, 
 		} else {
 			prefs.LocalBranch = ""
 		}
-		h.broadcaster.Publish(events.TaskEvent{Type: events.GitActionChanged, ProjectID: project.ID, TaskID: a.TaskID, GitPickerID: a.PickerID, GitPreferences: &prefs})
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.GitActionChanged, ProjectID: project.ID, TaskID: a.TaskID, GitPickerID: a.PickerID, GitPreferences: &prefs})
 	}
 	return struct{}{}, err
 })

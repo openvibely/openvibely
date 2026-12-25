@@ -209,12 +209,12 @@ func (s *AlertStore) localPublications(ctx context.Context, ids ...any) (persist
 	return store, ok
 }
 
-func (s *AlertStore) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string, reservation *persistence.ActiveLaneTaskAdmission) error {
+func (s *AlertStore) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject, recipient string, reservation *persistence.ActiveLaneTaskAdmission) error {
 	store, ok := s.localPublications(ctx, project, id)
 	if !ok {
 		return ErrUnsupported
 	}
-	return store.ReviewPublication(ctx, project, id, revision, op, body, subject, reservation)
+	return store.ReviewPublication(ctx, project, id, revision, op, body, subject, recipient, reservation)
 }
 
 func (s *AlertStore) ReconcileExpiredPublications(ctx context.Context, now time.Time) ([]*models.Alert, error) {

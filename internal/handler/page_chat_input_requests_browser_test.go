@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
@@ -73,7 +74,7 @@ func testPageSideChatQuestion(t *testing.T, analyze bool) {
             toggle.click();
             if (ANALYZE_TEST) {
                 // The empty page conversation must use the owning project's task picker.
-                const input = composer.querySelector('textarea[name=message]');
+                const input = composer.querySelector('[name=message]');
                 input.focus();
                 document.execCommand('insertText', false, '@');
                 const row = await waitFor(() => document.querySelector('#task-mention-dialog[open] [data-selector-active]'), 'page mention picker missing');
@@ -187,7 +188,9 @@ func testPageSideChatQuestion(t *testing.T, analyze bool) {
 			return
 		}
 		recorder := httptest.NewRecorder()
-		env.e.ServeHTTP(recorder, r)
+		// The page mention picker looks up people as well as tasks for the signed-in user.
+		owner := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
+		env.e.ServeHTTP(recorder, r.WithContext(models.WithPrincipal(r.Context(), owner)))
 		for key, values := range recorder.Header() {
 			for _, value := range values {
 				w.Header().Add(key, value)

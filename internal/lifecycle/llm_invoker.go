@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -107,11 +108,43 @@ func (i *LLMHookInvoker) Invoke(ctx context.Context, hook models.AgentLifecycleH
 	if err != nil {
 		return nil, err
 	}
+	if input.Tools != nil {
+		if agentDef == nil {
+			return nil, fmt.Errorf("hook agent unavailable")
+		}
+		ctx = llmcontracts.WithRuntimeTools(ctx, llmcontracts.CompositeRuntimeTools(input.Tools, llmcontracts.RuntimeToolsFromContext(ctx)))
+	}
+	if input.ReadOnlyCheckout {
+		if agentDef == nil {
+			return nil, fmt.Errorf("hook agent unavailable")
+		}
+		// File tools are supplied by the read-only checkout session. Never attach
+		// a second, writable ScopedFiles session or provider-local tools here.
+		copyDef := *agentDef
+		copyDef.ToolConfig = models.AgentToolConfig{SkipDefaultTools: true}
+		copyDef.Plugins = nil
+		copyDef.MCPServers = nil
+		copyDef.Tools = nil
+		for _, tool := range agentDef.Tools {
+			switch tool {
+			case "Read":
+				tool = "read_file"
+			case "Glob":
+				tool = "list_files"
+			case "Grep":
+				tool = "grep_search"
+			case "ScopedFiles", "Write", "Edit", "Bash", "NotebookEdit":
+				continue
+			}
+			copyDef.Tools = append(copyDef.Tools, tool)
+		}
+		agentDef = &copyDef
+	}
 	callCtx := contextWithHookRuntimeTools(ctx, hook, agentDef)
 	callCtx = llmcontracts.WithDirectUsageProject(callCtx, input.ProjectID)
 	callCtx = llmcontracts.WithLifecycleHookCall(callCtx)
 	executionError, _ := input.Extras[ExecutionErrorKey].(string)
-	callCtx = WithHookAgent(callCtx, HookAgent{AgentID: hook.AgentID, SystemKind: systemKindForHookAgent(agentDef), Tools: hookAgentTools(agentDef), TaskID: input.TaskID, TaskRunID: input.TaskRunID, ExecutionError: executionError})
+	callCtx = WithHookAgent(callCtx, HookAgent{ReadOnlyCheckout: input.ReadOnlyCheckout, AgentID: hook.AgentID, SystemKind: systemKindForHookAgent(agentDef), Tools: hookAgentTools(agentDef), TaskID: input.TaskID, TaskRunID: input.TaskRunID, ExecutionError: executionError})
 	if err := validateRequiredLifecycleRuntimeTools(hook, agentDef, llmcontracts.RuntimeToolsFromContext(callCtx)); err != nil {
 		RecordTraceEvent(callCtx, "available_tools_missing", map[string]any{"error": err.Error(), "tools": runtimeToolNamesForTrace(callCtx)})
 		return nil, err
@@ -262,12 +295,13 @@ func sanitizedHookInputForPrompt(input HookInput) HookInput {
 }
 
 type HookAgent struct {
-	AgentID        string
-	SystemKind     string
-	Tools          []string
-	TaskID         string
-	TaskRunID      string
-	ExecutionError string
+	ReadOnlyCheckout bool
+	AgentID          string
+	SystemKind       string
+	Tools            []string
+	TaskID           string
+	TaskRunID        string
+	ExecutionError   string
 }
 
 type hookAgentCtxKey struct{}
@@ -334,17 +368,21 @@ func filterRuntimeToolsForAgent(rt *llmcontracts.RuntimeTools, agentDef *models.
 	if rt == nil || agentDef == nil {
 		return rt
 	}
-	allowed := allowedRuntimeToolNamesForAgent(agentDef)
+	granted := allowedRuntimeToolNamesForAgent(agentDef)
+	allowed := make(map[string]struct{})
 	defs := make([]llmcontracts.RuntimeToolDefinition, 0, len(rt.Definitions))
 	for _, def := range rt.Definitions {
-		if _, ok := allowed[strings.ToLower(strings.TrimSpace(def.Name))]; ok {
+		key := strings.ToLower(strings.TrimSpace(def.Name))
+		if _, ok := granted[key]; ok {
+			allowed[key] = struct{}{}
 			defs = append(defs, def)
 		}
 	}
+	_, scoped := granted[strings.ToLower(models.AgentToolScopedFiles)]
 	return &llmcontracts.RuntimeTools{
 		Definitions:      defs,
 		Executor:         filteredRuntimeToolExecutor(rt.Executor, allowed),
-		Filter:           filteredRuntimeToolFilter(rt.Filter, allowed),
+		Filter:           filteredRuntimeToolFilter(rt.Filter, allowed, scoped),
 		Metadata:         rt.Metadata,
 		SkipDefaultTools: rt.SkipDefaultTools,
 	}
@@ -394,6 +432,8 @@ func isSelectionOnlyRouteHook(hook models.AgentLifecycleHook, agentDef *models.A
 	}
 }
 
+var scopedFileToolNames = []string{"list_files", "read_file", "write_file", "edit_file", "grep_search", "delete_file"}
+
 func allowedRuntimeToolNamesForAgent(agentDef *models.Agent) map[string]struct{} {
 	allowed := make(map[string]struct{}, len(agentDef.Tools))
 	for _, tool := range agentDef.Tools {
@@ -403,7 +443,7 @@ func allowedRuntimeToolNamesForAgent(agentDef *models.Agent) map[string]struct{}
 		}
 		allowed[name] = struct{}{}
 		if strings.EqualFold(name, models.AgentToolScopedFiles) {
-			for _, scopedTool := range []string{"list_files", "read_file", "write_file", "edit_file", "grep_search", "delete_file"} {
+			for _, scopedTool := range scopedFileToolNames {
 				allowed[scopedTool] = struct{}{}
 			}
 		}
@@ -423,10 +463,15 @@ func filteredRuntimeToolExecutor(base llmcontracts.RuntimeToolExecutor, allowed 
 	}
 }
 
-func filteredRuntimeToolFilter(base llmcontracts.RuntimeToolFilter, allowed map[string]struct{}) llmcontracts.RuntimeToolFilter {
+func filteredRuntimeToolFilter(base llmcontracts.RuntimeToolFilter, allowed map[string]struct{}, scoped bool) llmcontracts.RuntimeToolFilter {
 	return func(name string) (bool, bool) {
 		key := strings.ToLower(strings.TrimSpace(name))
 		if _, ok := allowed[key]; !ok {
+			// Direct calls attach ScopedFiles after hook filtering. Let that
+			// session decide access to its own tools when it is present.
+			if scoped && slices.Contains(scopedFileToolNames, key) {
+				return false, false
+			}
 			return false, true
 		}
 		if base != nil {

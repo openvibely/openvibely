@@ -25,10 +25,10 @@ func (h *Handler) SetUpdateWorkTracker(tracker *update.WorkTracker) { h.updateWo
 // @Success 204
 // @Router /api/system/update [get]
 func (h *Handler) SystemUpdate(c echo.Context) error {
-	canManage := h.projectAccessSvc == nil || h.requireCurrentOrgAdmin(c) == nil
+	canManage := h.requireServerAdmin(c.Request().Context()) == nil
 	c.Response().Header().Set("X-OpenVibely-Can-Manage-Updates", strconv.FormatBool(canManage))
 	c.Response().Header().Set("Cache-Control", "no-store")
-	if h.updateCoordinator == nil || !h.updateCoordinator.Visible() {
+	if !canManage || h.updateCoordinator == nil || !h.updateCoordinator.Visible() {
 		return c.NoContent(http.StatusNoContent)
 	}
 	return c.JSON(http.StatusOK, h.updateCoordinator.Snapshot())
@@ -72,11 +72,11 @@ func (h *Handler) CancelSystemUpdate(c echo.Context) error {
 // an outcome even if the request disconnects. An outcome audit failure cannot
 // undo an update that has already been accepted.
 func (h *Handler) auditedSystemUpdate(c echo.Context, operation string, perform func() error) error {
+	if err := h.requireServerAdmin(c.Request().Context()); err != nil {
+		return err
+	}
 	if h.projectAccessSvc == nil {
 		return perform()
-	}
-	if err := h.requireCurrentOrgAdmin(c); err != nil {
-		return err
 	}
 	ctx := remote.WithServer(c.Request().Context(), "")
 	action := "system_update." + operation

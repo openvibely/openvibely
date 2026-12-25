@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type ExecutionRepo struct {
+	broadcaster    *events.Broadcaster
 	db             *sql.DB
 	automationRepo *AutomationRepo
 }
@@ -224,7 +226,7 @@ func (r *ExecutionRepo) GetByIDForProject(ctx context.Context, id, projectID str
 
 func (r *ExecutionRepo) GetLatestCompletedByTask(ctx context.Context, taskID string) (*models.Execution, error) {
 	e, err := scanExecutionRow(r.db.QueryRowContext(ctx,
-		`SELECT `+executionSelectColumns+` FROM executions WHERE task_id = ? AND status = ? ORDER BY completed_at DESC, started_at DESC LIMIT 1`,
+		`SELECT `+executionSelectColumns+` FROM executions WHERE task_id = ? AND status = ? ORDER BY completed_at DESC, started_at DESC, rowid DESC LIMIT 1`,
 		taskID, models.ExecCompleted))
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -246,7 +248,21 @@ func (r *ExecutionRepo) Create(ctx context.Context, e *models.Execution) error {
 	_, discord := models.DiscordIngressIdentityFromContext(ctx)
 	if e.IsFollowup || identified || slack || discord || persistence.ChatAdmissionProject(ctx) != "" {
 		return withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
-			return createIdentifiedExecution(ctx, exec, e)
+			if err := createIdentifiedExecution(ctx, exec, e); err != nil {
+				return err
+			}
+			// Direct page sends bypass the regular task follow-up path. Queued
+			// messages already notify when the thread input is persisted.
+			if identified && e.IsFollowup && strings.Contains(e.PromptSent, "](ov://user/") {
+				var page bool
+				if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM page_conversations WHERE task_id=? AND kind='plugin')`, e.TaskID).Scan(&page); err != nil {
+					return err
+				}
+				if page {
+					return notifyTaskMentions(ctx, r.broadcaster, exec, e.TaskID, "execution:"+e.ID, e.PromptSent)
+				}
+			}
+			return nil
 		})
 	}
 	return withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {
@@ -283,6 +299,8 @@ func createIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.
 		}
 		return createExecutionWithExecutor(ctx, exec, e)
 	}
+	// Restored channel permissions belong to the task, not the new message.
+	authorCtx := ctx
 	if _, captured := models.SlackIngressIdentityFromContext(ctx); !captured {
 		saved, _, err := slackTaskContext(ctx, exec, e.TaskID, actor.UserID)
 		if err != nil {
@@ -299,7 +317,7 @@ func createIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.
 	if err != nil {
 		return err
 	}
-	if err := createExecutionWithExecutor(ctx, exec, e); err != nil {
+	if err := createExecutionWithExecutor(authorCtx, exec, e); err != nil {
 		return err
 	}
 	if _, err := exec.ExecContext(ctx, `INSERT INTO execution_run_identities(execution_id,user_id) VALUES(?,?)`, e.ID, actor.UserID); err != nil {
@@ -450,6 +468,11 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 		if err := requireAutomationExecution(ctx, tx, id); err != nil {
 			return err
 		}
+		if status == models.ExecQueued {
+			if err := checkSwarmFollowup(ctx, tx, taskID, true); err != nil {
+				return err
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE executions SET status=?,started_at=datetime('now'),completed_at=NULL WHERE id=? AND status IN (?,?)`, models.ExecRunning, id, models.ExecQueued, models.ExecRunning)
 		if err != nil {
 			return fmt.Errorf("marking execution running: %w", err)
@@ -489,6 +512,7 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 		return false, err
 	}
 	threadRepo := NewThreadInputRepo(r.db)
+	threadRepo.broadcaster = r.broadcaster
 	started := false
 	err = withImmediateTx(ctx, r.db, func(dbexec sqlExecutor) error {
 		var status models.TaskStatus
@@ -536,6 +560,9 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			input.InputStatus = models.ThreadInputPending
 			return threadRepo.createQueuedWithExecutor(ctx, dbexec, input)
 		}
+		if err := checkSwarmFollowup(ctx, dbexec, e.TaskID, false); err != nil {
+			return err
+		}
 		if _, err := dbexec.ExecContext(ctx, `UPDATE tasks
 			SET status = 'queued', category = 'active',
 				display_order = `+activeBoardTailOrderExpression+`,
@@ -546,12 +573,26 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 		if err := createIdentifiedExecution(ctx, dbexec, e); err != nil {
 			return err
 		}
+		origin, err := followupChannelOrigin(ctx, dbexec, input, projectID, e.TaskID)
+		if err != nil {
+			return err
+		}
+		if origin.ConnectionID != "" {
+			if err := rememberChannel(ctx, dbexec, "execution", e.ID, origin); err != nil {
+				return err
+			}
+		} else if input.ConnectionID != "" && !strings.HasPrefix(input.ConnectionID, "legacy:") {
+			return persistence.ErrProjectDenied
+		}
 		if _, identified := models.PrincipalFromContext(ctx); identified && input.Source == models.TaskOriginSystemAgent && input.OriginAgent == models.AgentSystemKindGoal {
 			if _, err := dbexec.ExecContext(ctx, `UPDATE execution_run_identities SET goal_id=?,goal_continuation=1 WHERE execution_id=?`, input.GoalID, e.ID); err != nil {
 				return err
 			}
 		}
 		started = true
+		if input.Source != models.TaskOriginSystemAgent {
+			return notifyTaskMentions(ctx, r.broadcaster, dbexec, e.TaskID, "execution:"+e.ID, input.Content)
+		}
 		return nil
 	})
 	if err == nil && started {

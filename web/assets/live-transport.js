@@ -60,6 +60,7 @@
             if (entry) send({...entry.command, op:'refresh_tasks'});
         },
         age,
+        renderSwarmWorkflow,
         render(root,field) { return renderTasks(this,root,field); }
     };
     // The shell supplies inert controls. Bind IDs only in trusted template
@@ -200,7 +201,65 @@
         }
         card.querySelector('.card-body').append(details);
     }
-    function taskNodes(field, id, task, scope, lane, children) {
+    // Live patches can change a child without resending the parent. Match
+    // taskstate.swarmIconStatus using the current children in this snapshot.
+    function taskIcon(task, children) {
+        if (task.swarm !== 'swarm_parent' || !children.length ||
+            ['completed','cancelled','failed'].includes(task.status)) return task.icon;
+        if (children.some(([,child]) => child.icon === 'running')) return 'running';
+        if (children.some(([,child]) => ['running','pending','queued'].includes(child.status))) return 'queued';
+        return task.status === 'blocked' ? 'blocked' : task.icon;
+    }
+    // Reconcile only the relationship links. A follow-up editor can be open
+    // while a planner adds children or a sibling changes the parent's state.
+    function renderSwarmWorkflow(section, id) {
+        if (!this.enabled || !this.sequence || this.scope !== section.dataset.swarmWorkflow) return;
+        const task = this.tasks.get(id);
+        if (!task) return;
+        const progress = section.querySelector('[data-swarm-progress]');
+        const parentID = progress ? id : task.parent;
+        const parent = this.tasks.get(parentID);
+        if (!parent || parent.project_id !== task.project_id || parent.swarm !== 'swarm_parent') return;
+        const roles = {swarm_parent:'Swarm parent', planner:'Planner', worker:'Worker', reviewer:'Reviewer', merger:'Merger', integrator:'Merger'};
+        const statuses = {running:'In progress', blocked:'Waiting', queued:'Queued', pending:'Pending'};
+        const children = [];
+        for (const entry of this.tasks) {
+            const child = entry[1];
+            if (child.parent === parentID && Object.hasOwn(roles, child.swarm) && child.project_id === parent.project_id) children.push(entry);
+        }
+        if (progress) {
+            children.sort(swarmOrder);
+            const count = status => children.filter(([,t]) => t.icon === status).length;
+            const workers = children.filter(([,t]) => t.swarm === 'worker').length;
+            const done = children.filter(([,t]) => t.status === 'completed').length;
+            const failed = children.filter(([,t]) => t.status === 'failed').length;
+            const waiting = count('blocked') + count('queued') + count('pending');
+            progress.textContent = `${workers} worker${workers === 1 ? '' : 's'} · ${done}/${children.length} done · ${count('running')} running · ${waiting} waiting` + (failed ? ` · ${failed} failed` : '');
+        }
+        const links = Array.from(section.querySelectorAll('a.inspector-summary'));
+        const targets = progress ? children : [[parentID, parent]];
+        for (const [index, [targetID, target]] of targets.entries()) {
+            const href = '/tasks/' + encodeURIComponent(targetID) + '?project_id=' + encodeURIComponent(this.scope) + '&tab=chaining';
+            let link = links[index];
+            if (link?.getAttribute('href') !== href) {
+                link = section.querySelector('template').content.firstElementChild.cloneNode(true);
+                link.setAttribute('href', href);
+                link.setAttribute('hx-get', href);
+                if (links[index]) links[index].replaceWith(link);
+                else section.append(link);
+                window.htmx?.process(link);
+            }
+            const status = statuses[taskIcon(target, children)] || target.status_label;
+            link.title = target.title;
+            link.querySelector('[data-summary-title]').textContent = target.title;
+            link.querySelector('[data-summary-timing]').textContent = roles[target.swarm] + ' · ' + status;
+        }
+        for (const link of links.slice(targets.length)) link.remove();
+    }
+    function swarmOrder(a,b) {
+        return (a[1].swarm_index || 0)-(b[1].swarm_index || 0) || a[1].created-b[1].created;
+    }
+    function taskNodes(field, id, task, scope, lane, children, iconKey) {
         const row = field === 'row';
         const content = blueprint('task-'+field,id,task.project_id,scope);
         const el = content.firstElementChild;
@@ -214,8 +273,8 @@
             menu.querySelector('li > [hx-delete]').closest('li').before(item);
         }
         const icons = document.getElementById('live-task-icons').content;
-        const icon = icons.querySelector('[data-task-state="'+CSS.escape(task.icon)+'"]').cloneNode(true);
-        if (task.icon === 'queued' && task.status === 'pending') icon.setAttribute('aria-label','Task state: '+task.status_label);
+        const icon = icons.querySelector('[data-task-state="'+CSS.escape(iconKey)+'"]').cloneNode(true);
+        if (iconKey === 'queued' && task.status === 'pending' && task.icon === 'queued') icon.setAttribute('aria-label','Task state: '+task.status_label);
         el.querySelector('[data-task-state-icon]').replaceWith(icon);
         Object.assign(el.dataset,{taskStatus:task.status,taskCategory:task.category});
         const prompt = el.querySelector(row ? '[data-task-list-prompt]' : '[data-task-prompt]');
@@ -232,7 +291,7 @@
             }
             projectBadges(el,task,true,scope);
         } else {
-            Object.assign(el.dataset,{taskTitle:task.title, taskPriority:task.priority, taskGoalMet:!!task.goal_met,
+            Object.assign(el.dataset,{taskTitle:task.title, taskTag:task.tag || '', taskPriority:task.priority, taskGoalMet:!!task.goal_met,
                 taskMerge:task.merge_status, taskBranch:task.worktree_branch, displayOrder:task.order});
             el.querySelector('[data-task-title]').textContent = task.title;
             el.querySelector('[data-kanban-checkbox] input').setAttribute('aria-label','Select '+task.title);
@@ -256,10 +315,15 @@
         if (t.category === 'scheduled') {
             if (row) return t.capacity || t.worker_queued || ['running','queued'].includes(t.status) ? 'active' : 'scheduled';
             if (t.status !== 'running' && !(t.capacity && ['queued','pending'].includes(t.status))) return '';
-        } else if (row || t.category !== 'active') return t.category;
-        if (!['running','pending','queued','blocked'].includes(t.status)) return '';
+        } else if (t.category !== 'active' && t.category !== 'backlog') return t.category;
         const busy = children.some(([,child]) => ['running','pending','queued'].includes(child.status));
+        if (t.category === 'backlog') {
+            if (t.swarm === 'swarm_parent' && t.status !== 'completed' && busy) return row ? 'active' : 'running';
+            return 'backlog';
+        }
         if (t.swarm === 'swarm_parent' && t.status === 'blocked' && !busy) return 'backlog';
+        if (row) return t.category;
+        if (!['running','pending','queued','blocked'].includes(t.status)) return '';
         return !t.worker_queued && (busy || t.status === 'running') ? 'running' : 'pending';
     }
     function compareTasks(sort, a, b) {
@@ -303,7 +367,7 @@
         const slots = old?.slots || new Map();
         const lanes = new Map((row ? ['active','completed','backlog','scheduled'] : ['running','pending','backlog','completed']).map(key=>[key,[]]));
         const children = new Map();
-        if (!row) for (const [id,t] of state.tasks) {
+        for (const [id,t] of state.tasks) {
             if (!t.parent || !t.swarm) continue;
             if (!children.has(t.parent)) children.set(t.parent,[]);
             children.get(t.parent).push([id,t]);
@@ -314,7 +378,8 @@
             const lane = laneOf(t,row,kids);
             if (!lanes.has(lane)) continue;
             visible.add(id);
-            lanes.get(lane).push([id,t,kids]);
+            // Rows only need the derived icon. Avoid rebuilding them on child title edits.
+            lanes.get(lane).push([id,t,row ? [] : kids,taskIcon(t,kids)]);
         }
         // A snapshot or live update can replace the focused title or swarm control.
         const focused = document.activeElement;
@@ -341,18 +406,18 @@
             if (!zone) continue;
             items.sort((a,b)=>compareTasks(state.sorts[lane],a[1],b[1]));
             let cursor = zone.querySelector(row ? '.task-list-row' : '.card[data-task-id]');
-            for (const [id,task,kids] of items) {
-                kids.sort((a,b)=>(a[1].swarm_index || 0)-(b[1].swarm_index || 0) || a[1].created-b[1].created);
+            for (const [id,task,kids,iconKey] of items) {
+                kids.sort(swarmOrder);
                 let slot = slots.get(id);
-                if (!slot || slot.task !== task || slot.lane !== lane || !root.contains(slot.nodes[0]) ||
+                if (!slot || slot.task !== task || slot.iconKey !== iconKey || slot.lane !== lane || !root.contains(slot.nodes[0]) ||
                     kids.length !== slot.kids.length || kids.some((entry,i)=>entry[1] !== slot.kids[i][1])) {
-                    const nodes = taskNodes(field,id,task,state.scope,lane,kids);
+                    const nodes = taskNodes(field,id,task,state.scope,lane,kids,iconKey);
                     if (kids.length && (initiallyExpanded?.has(id) || slot?.nodes[0].querySelector('.card-body > details[open]'))) {
                         nodes[0].querySelector('.card-body > details').open = true;
                     }
                     if (slot && cursor === slot.nodes[0]) cursor = slot.nodes.at(-1).nextElementSibling;
                     slot?.nodes.forEach(node=>node.remove());
-                    slots.set(id,slot={task,lane,kids,nodes});
+                    slots.set(id,slot={task,lane,kids,nodes,iconKey});
                     zone.insertBefore(nodes[0],cursor);
                     if (row) nodes[0].after(nodes[1]);
                     window.htmx?.process(nodes[0]);
@@ -813,7 +878,7 @@
                 // Renew thread access after notification loss so the owner can confirm
                 // a missed deletion. Absence from the project snapshot isn't proof.
                 if (frame.event === 'reconcile') subscriptions.forEach(function (entry, id) {
-                    if (entry.command.op !== 'computer' && !entry.command.task_only && !entry.command.timing) return;
+                    if (entry.command.op !== 'computer' && entry.command.op !== 'worker_capacity' && !entry.command.task_only && !entry.command.timing) return;
                     entry.retry.cancel();
                     send({op:'unsubscribe', id:id});
                     entry.retry.start();
@@ -844,11 +909,11 @@
                     entry.taskRecovery = !!frame.data?.task_recovery;
                     taskState.begin(entry.command.project_id, !!frame.data?.task_state);
                 }
-                // Computer admission precedes its fallible status read. Wait for the snapshot.
-                if (entry.command.op !== 'computer') entry.retry.success();
+                // Wait for the first successful status read before resetting retry backoff.
+                if (entry.command.op !== 'computer' && entry.command.op !== 'worker_capacity') entry.retry.success();
                 notify(entry, 'open', ''); return;
             }
-            if (frame.event === 'computer_status') entry.retry.success();
+            if (frame.event === 'computer_status' || frame.event === 'worker_capacity') entry.retry.success();
             if (frame.event === 'message') {
                 entry.retry.success();
                 var start = frame.start || 0, end = frame.offset || 0;
@@ -1039,6 +1104,12 @@
         },
         computer: function (projectID, taskID, options, handlers) {
             return subscribe(Object.assign({op:'computer', project_id:projectID, task_id:taskID || '', native:!!options?.viewer_id && document.documentElement.dataset.runtime === 'desktop'}, options || {}), handlers);
+        },
+        workerCapacity: function (handlers) {
+            return subscribe({op: 'worker_capacity'}, handlers);
+        },
+        organization: function (handlers) {
+            return subscribe({op: 'organization'}, handlers);
         },
         accountUsage: function (handlers) {
             return subscribe({op: 'account_usage'}, handlers);

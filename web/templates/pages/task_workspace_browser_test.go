@@ -34,7 +34,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 	publishInspector := func(priority int, tag models.TaskTag) {
 		events <- fmt.Sprintf(`{"type":"task_state","scope":"details-project","sequence":%d,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":%d,"tag":%q,"tag_value":%q,"tag_class":%q,"title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`, sequence.Add(1), priority, components.TagLabel(tag), tag, components.TagBadgeClass(tag))
 	}
-	var liveSavedTask atomic.Bool
+	var liveSavedTask, rejectMention, rejectStale atomic.Bool
 	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tasks/sidebar" {
 			w.WriteHeader(http.StatusNoContent)
@@ -84,7 +84,12 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				http.Error(w, "missing project", http.StatusBadRequest)
 				return
 			}
-			component = components.BreadcrumbSelectorResults("Task", "", []models.BreadcrumbSelectorItem{{ID: "t1", Name: "Tab expansion"}}, false, false, project.ID)
+			items := []models.BreadcrumbSelectorItem{{ID: "t1", Name: "Tab expansion"}}
+			if r.FormValue("people") == "1" {
+				component = components.MentionResults([]models.MentionPerson{{UserID: "person1", Username: "alice", DisplayName: "Alice"}}, items, false, project.ID)
+			} else {
+				component = components.BreadcrumbSelectorResults("Task", "", items, false, false, project.ID)
+			}
 		case "/api/tasks/git-branches":
 			fmt.Fprint(w, `["task/example","release"]`)
 			return
@@ -112,6 +117,19 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				task.MergeTargetBranch = r.FormValue("value")
 				component = TaskAutoMergePanel(task)
 			} else if r.FormValue("field") == "prompt" {
+				if rejectStale.Swap(false) {
+					if r.FormValue("original_prompt") != "Updated prompt" {
+						t.Error("missing original prompt")
+					}
+					http.Error(w, "This task changed", http.StatusConflict)
+					return
+				}
+				if rejectMention.Swap(false) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"message":"@alice is no longer available in this project. Remove the mention or select another person."}`)
+					return
+				}
 				task.Prompt = strings.TrimSpace(r.FormValue("value"))
 				component = TaskPromptPanel(task)
 			} else {
@@ -132,7 +150,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		case "/tasks/details-task/goal":
 			component = TaskGoalPanel(task.ID, &models.TaskGoal{Objective: r.FormValue("goal"), Status: models.TaskGoalStatusActive})
 		case "/tasks/details-task/thread":
-			fmt.Fprint(w, `<div style="display:flex;flex-direction:column;flex:1;min-height:0"><form id="task-thread-form" style="margin-top:auto;padding:16px"><textarea name="message">Retained draft</textarea></form></div>`)
+			fmt.Fprint(w, `<div style="display:flex;flex-direction:column;flex:1;min-height:0"><form id="task-thread-form" style="margin-top:auto;padding:16px"><ov-editor name="message">Retained draft</ov-editor></form></div>`)
 			return
 		case "/tasks/details-task/changes/summary":
 			fmt.Fprint(w, `{"files":0}`)
@@ -167,7 +185,17 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		}
 		tagArrow := `.task-tag-row label[for="task-tag-picker-trigger"]`
 		b.waitFor("tag arrow aligns with priority arrow", `String(Math.abs(document.querySelector('.task-tag-row label').getBoundingClientRect().left - document.querySelector('[data-detail-property="priority"] > :last-child').getBoundingClientRect().left) < 1)`, "true")
+		assertPickerFade := func() {
+			t.Helper()
+			b.waitFor("open picker fades its row background", `(()=>{
+			 const row=document.querySelector('[data-detail-property][aria-expanded="true"]')?.closest('.inspector-property-row');
+			 if(!row)return 'false';
+			 const style=getComputedStyle(row);
+			 return String(style.backgroundColor==='rgba(0, 0, 0, 0)' && (matchMedia('(prefers-reduced-motion: reduce)').matches || style.transitionDuration.startsWith('0.42s')));
+			})()`, "true")
+		}
 		b.click(tagArrow)
+		assertPickerFade()
 		b.waitFor("existing draft refreshes tags from other tasks", `String(!!document.querySelector('[data-custom-option][data-value="From Another Task"]'))`, "true")
 		b.evaluate(`document.documentElement.style.setProperty('--bc','0.8 0 0');'ready'`)
 		b.wheel(`[data-custom-option][data-value="From Another Task"]`, 0)
@@ -245,7 +273,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.waitFor("default model label matches composer", `String(document.querySelector('[data-detail-property="agent_id"] [data-property-label]').textContent.trim()==='Initial model' && document.getElementById('task-thread-form-agent-select').textContent.includes('Initial model') && document.getElementById('task-thread-form-agent-id').value==='model-2')`, "true")
 		b.waitFor("property highlight clears panel edges", `(function(){var row=document.querySelector('[data-detail-property="priority"]').getBoundingClientRect(),panel=document.getElementById('task-details-panel').getBoundingClientRect();return String(row.left-panel.left>=12 && panel.right-row.right>=12)})()`, "true")
 		b.waitFor("property highlight inset", `(function(){var row=document.querySelector('[data-detail-property="priority"]'),text=row.firstElementChild;return String(Math.abs(text.getBoundingClientRect().left-row.getBoundingClientRect().left-12)<1 && getComputedStyle(row).paddingRight==='12px')})()`, "true")
-		b.click(`[data-detail-property="priority"]`)
+		b.clickRightEdge(`[data-detail-property="priority"]`)
 		assertMenuConsumesOutsideClick(b, `!document.getElementById('task-property-picker').matches(':popover-open')`)
 		b.click(`[data-detail-property="priority"]`)
 		setSearch("urg")
@@ -326,7 +354,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.waitFor("keyboard focus remains visible", `String(!document.getElementById('task-panel-divider').hasAttribute('data-pointer-focus'))`, "true")
 		b.evaluate(`window.gutterNavigationSettled=false; window.openVibelyNavigate('/tasks/details-task?tab=details').then(function(){window.gutterNavigationSettled=true}); 'started'`)
 		b.waitFor("in-app task navigation settled", `String(window.gutterNavigationSettled)`, "true")
-		b.waitFor("saved details ready", `String(Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form textarea')))`, "true")
+		b.waitFor("saved details ready", `String(Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form ov-editor')))`, "true")
 		assertHeaderActions := func() {
 			b.waitFor("inline header actions present and aligned", `(function(){var view=document.getElementById('task-detail-view'),run=document.querySelector('#task-detail-actions [data-run-url]'),del=view.querySelector('[aria-label="Delete task"]');return String(Boolean(run && del && view.contains(run) && view.contains(del) && Math.abs(run.getBoundingClientRect().right-del.getBoundingClientRect().right)<1))})()`, "true")
 		}
@@ -334,7 +362,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		liveSavedTask.Store(true)
 		b.evaluate(`window.beforeGutterReload=true; 'marked'`)
 		b.reload()
-		b.waitFor("saved details after reload", `String(!window.beforeGutterReload && Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form textarea')))`, "true")
+		b.waitFor("saved details after reload", `String(!window.beforeGutterReload && Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form ov-editor')))`, "true")
 		assertTabGutters()
 		assertHeaderActions()
 		result := b.evaluateAwait(`(async()=>{
@@ -346,10 +374,10 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
  for(let i=0;i<150&&row.dataset.value!==value;i++)await new Promise(r=>setTimeout(r,10));
  if(row.dataset.value!==value)return 'action changed';
  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
- document.querySelector('[data-detail-editor="prompt"]').click();const dialog=document.getElementById('task-detail-text-editor');dialog.querySelector('textarea').value='Keep draft';dialog.querySelector('[type="submit"]').click();
+ document.querySelector('[data-detail-editor="prompt"]').click();const dialog=document.getElementById('task-detail-text-editor');dialog.querySelector('ov-editor').value='Keep draft';dialog.querySelector('[type="submit"]').click();
  for(let i=0;i<100&&dialog.querySelector('[type="submit"]').disabled;i++)await new Promise(r=>setTimeout(r,10));
- const ok=toasts.length===2&&toasts.every(m=>m==='Editor access required')&&dialog.open&&dialog.querySelector('textarea').value==='Keep draft'&&!dialog.querySelector('[data-editor-error]').textContent;
- dialog.close();window.fetch=originalFetch;window.showToast=originalToast;return ok?'ok':JSON.stringify({toasts,open:dialog.open,draft:dialog.querySelector('textarea').value});})()`)
+ const ok=toasts.length===2&&toasts.every(m=>m==='Editor access required')&&dialog.open&&dialog.querySelector('ov-editor').value==='Keep draft'&&!dialog.querySelector('[data-editor-error]').textContent;
+ dialog.close();window.fetch=originalFetch;window.showToast=originalToast;return ok?'ok':JSON.stringify({toasts,open:dialog.open,draft:dialog.querySelector('ov-editor').value});})()`)
 		if result != "ok" {
 			t.Fatal(result)
 		}
@@ -440,6 +468,7 @@ window.fetch=async(url,options)=>{
 		b.waitFor("legacy Edit removed", `String(!document.querySelector('[data-task-detail-edit]'))`, "true")
 		b.evaluate(`window.retainedThread=document.getElementById('task-thread-form'); 'saved'`)
 		b.click(`[data-detail-property="priority"]`)
+		assertPickerFade()
 		b.click(`[data-options="priority"] [data-value="4"]`)
 		b.waitFor("saved priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "4")
 		b.click(`[data-detail-property="tag"]`)
@@ -487,16 +516,29 @@ window.fetch = (url, ...args) => {
 		b.waitFor("reassigned Bug uses red badge", `document.querySelector('[data-tag-badge].badge-error [data-property-label]')?.textContent || ''`, "Bug")
 		b.waitFor("mounted thread preserved", `String(window.retainedThread===document.getElementById('task-thread-form'))`, "true")
 		b.click(`[data-detail-editor="prompt"]`)
-		b.evaluate(`document.querySelector('#task-detail-text-editor textarea').value='Updated prompt'; 'edited'`)
+		b.evaluate(`document.querySelector('#task-detail-text-editor ov-editor').value='Updated prompt'; 'edited'`)
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("prompt saved", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, "Updated prompt")
 		b.click(`[data-detail-editor="prompt"]`)
 		b.typeText(" @")
+		b.waitFor("prompt people search", `String(!!document.querySelector('#task-mention-dialog[open] [data-mention-username="alice"]'))`, "true")
+		b.click(`#task-mention-dialog [data-mention-username="alice"]`)
+		b.waitFor("selected prompt user", `document.querySelector('#task-detail-text-editor [data-user-mention="person1"]')?.textContent`, "alice")
+		b.typeText("@")
 		b.waitFor("prompt task search", `String(!!document.querySelector('#task-mention-dialog[open] [data-searchable-selector-id="t1"]'))`, "true")
 		b.click(`#task-mention-dialog [data-searchable-selector-id="t1"]`)
 		b.typeText("today")
+		const savedPrompt = "Updated prompt [alice](ov://user/person1) [Tab expansion](ov://task/t1) today"
+		rejectMention.Store(true)
 		b.click(`#task-detail-text-editor [type="submit"]`)
-		const savedPrompt = "Updated prompt [Tab expansion](ov://task/t1) today"
+		b.waitFor("unavailable person warning", `document.querySelector('#task-detail-text-editor[open] [data-editor-error]')?.textContent`, "@alice is no longer available in this project. Remove the mention or select another person.")
+		b.waitFor("rejected edit keeps both badges", `document.querySelector('#task-detail-text-editor[open] ov-editor')?.value`, savedPrompt)
+		rejectStale.Store(true)
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		b.waitFor("stale prompt warning", `document.querySelector('#task-detail-text-editor[open] [data-editor-error]')?.textContent.trim()`, "This task changed")
+		b.waitFor("conflict keeps both badges", `document.querySelector('#task-detail-text-editor[open] ov-editor')?.value`, savedPrompt)
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		b.waitFor("full prompt supports and retains people", `String(!!document.querySelector('#task-detail-edit [data-mention-people="true"] [data-user-mention="person1"]'))`, "true")
 		b.waitFor("prompt keeps task ID", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, savedPrompt)
 		b.click(`[data-detail-editor="prompt"]`)
 		b.waitFor("reopened prompt badge", `document.querySelector('#task-detail-text-editor .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "Tab expansion")
@@ -512,7 +554,7 @@ window.fetch = (url, ...args) => {
 		const remotePrompt = savedPrompt + " [Remote task](ov://task/peer/r-1234567890abcdef-t2)"
 		b.waitFor("prompt save qualifies only the remote task", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, remotePrompt)
 		b.waitFor("full edit form uses the same remote ID", `(() => {
- const input=document.querySelector('#task-detail-edit textarea[name="prompt"]');
+ const input=document.querySelector('#task-detail-edit [name="prompt"]');
  const detail={elt:input.form,parameters:{prompt:input.value},verb:'put'};
  const valid=input.form.dispatchEvent(new CustomEvent('htmx:configRequest',{bubbles:true,cancelable:true,detail}));
  return valid ? detail.parameters.prompt.trim() : 'blocked';
@@ -544,7 +586,7 @@ window.fetch = (url, ...args) => {
 
 		for _, field := range []string{"goal", "prompt"} {
 			b.click(`[data-detail-editor="` + field + `"]`)
-			b.evaluate(`document.querySelector('#task-detail-text-editor textarea').value='Discard this edit'; 'edited'`)
+			b.evaluate(`document.querySelector('#task-detail-text-editor ov-editor').value='Discard this edit'; 'edited'`)
 			b.click(`#task-detail-text-editor .modal-backdrop button`)
 			b.waitFor("backdrop dismisses "+field, `String(document.getElementById('task-detail-text-editor').open)`, "false")
 			b.click(`[data-detail-editor="` + field + `"]`)
@@ -552,7 +594,7 @@ window.fetch = (url, ...args) => {
 			if field == "prompt" {
 				want = remotePrompt
 			}
-			b.waitFor("dismiss discarded "+field, `document.querySelector('#task-detail-text-editor textarea').value`, want)
+			b.waitFor("dismiss discarded "+field, `document.querySelector('#task-detail-text-editor ov-editor').value`, want)
 			b.click(`#task-detail-text-editor [data-editor-cancel]`)
 		}
 		b.click(`[data-detail-editor="goal"]`)
@@ -563,7 +605,7 @@ window.fetch = (url, ...args) => {
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("goal restored", `document.querySelector('[data-detail-editor="goal"]').dataset.value`, "Saved goal")
 		b.click(`[data-detail-editor="goal"]`)
-		b.evaluate(`document.querySelector('#task-detail-text-editor textarea').value=''; 'empty'`)
+		b.evaluate(`document.querySelector('#task-detail-text-editor ov-editor').value=''; 'empty'`)
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("empty goal clears", `document.querySelector('[data-detail-editor="goal"]').dataset.value`, "")
 
@@ -638,6 +680,12 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			if r.Method == http.MethodPost {
 				if err := r.ParseForm(); err != nil {
 					t.Error(err)
+				}
+				if r.FormValue("message") == "[alice](ov://user/gone)" {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"message":"@alice is no longer available in this project. Remove the mention or select another person."}`)
+					return
 				}
 				if r.FormValue("message") == "[Gone](ov://task/missing)" {
 					w.Header().Set("Content-Type", "application/json")
@@ -715,7 +763,7 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.evaluate(`window.originalSidebar=document.getElementById('sidebar'); 'saved'`)
 		b.evaluate(`sessionStorage.setItem('openvibely.new-task-composer.draft-project', JSON.stringify({message:'Review [One](ov://task/t1)'})); 'saved'`)
 		b.click(`a[hx-get^="/tasks/new"]`)
-		b.waitFor("new workspace navigation", `location.pathname+':'+String(Boolean(document.querySelector('#task-detail-content textarea[name="message"]')))`, "/tasks/new:true")
+		b.waitFor("new workspace navigation", `location.pathname+':'+String(Boolean(document.querySelector('#task-detail-content [name="message"]')))`, "/tasks/new:true")
 		b.waitFor("no creation dialog", `String(document.querySelector('dialog[open]')===null)`, "true")
 		b.waitFor("initial composer settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping, .htmx-request'))`, "true")
 		for _, choice := range []string{"merge", "create_pr", "off"} {
@@ -766,7 +814,7 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 
 		b.click(`input[name="title"]`)
 		b.typeText("New task draft")
-		b.click(`textarea[name="message"]`)
+		b.click(`[name="message"]`)
 		b.typeText("Implement this feature")
 		b.click("#task-details-opener")
 		b.waitFor("draft inspector", `document.getElementById('task-details-opener').getAttribute('aria-expanded')`, "true")
@@ -782,7 +830,7 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.click(`[data-tab="attachments"]`)
 		b.waitFor("draft attachments", `String(document.getElementById('new-task-files').getClientRects().length>0)`, "true")
 		b.click("#task-details-opener")
-		b.waitFor("draft retained", `document.querySelector('textarea[name="message"]').value`, "Implement this feature")
+		b.waitFor("draft retained", `document.querySelector('[name="message"]').value`, "Implement this feature")
 		b.click("#task-resource-selector-button")
 		b.waitFor("task breadcrumb results", `String(document.querySelector('#task-resource-selector-dialog').textContent.includes('Existing task'))`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
@@ -794,6 +842,10 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("one mention warning", `window.creationErrors.join('|')`, "A mentioned task is unavailable in this project. Remove it or select another task.")
 		b.waitFor("rejected draft retained", `document.getElementById('task-message-input').value`, "[Gone](ov://task/missing)")
+		b.evaluate(`window.creationErrors=[];m.value='[alice](ov://user/gone)';m.dispatchEvent(new Event('input',{bubbles:true}));window.ovTaskMentions.focus(m,m.value.length);'ready'`)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+		b.waitFor("one unavailable person warning", `window.creationErrors.join('|')`, "@alice is no longer available in this project. Remove the mention or select another person.")
+		b.waitFor("rejected person badge retained", `document.getElementById('task-message-input').value`, "[alice](ov://user/gone)")
 		b.evaluate(`m.value='Implement this feature';m.dispatchEvent(new Event('input',{bubbles:true}));m.focus();'ready'`)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("first message navigation", `location.pathname`, "/tasks/created-1")
@@ -1356,7 +1408,7 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodPut {
-			if r.FormValue("original_repeat_type") != "minutes" || r.FormValue("original_repeat_interval") != "30" || r.FormValue("original_clear_context_on_start") != "true" {
+			if r.FormValue("original_timezone") != "America/New_York" || r.FormValue("original_repeat_type") != "minutes" || r.FormValue("original_repeat_interval") != "30" || r.FormValue("original_clear_context_on_start") != "true" {
 				t.Error("schedule update lost the original picker values")
 			}
 			interval.Store(45)
@@ -1376,7 +1428,7 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 		if r.Method == http.MethodDelete {
 			removed.Store(true)
 		}
-		schedules := []models.Schedule{{ID: "saved", TaskID: task.ID, RepeatType: models.RepeatMinutes, RepeatInterval: int(interval.Load()), Enabled: enabled.Load(), ClearContextOnStart: clear.Load(), RunAt: time.Date(2035, 1, 2, 9, 30, 0, 0, time.Local)}}
+		schedules := []models.Schedule{{ID: "saved", TaskID: task.ID, Timezone: "America/New_York", RepeatType: models.RepeatMinutes, RepeatInterval: int(interval.Load()), Enabled: enabled.Load(), ClearContextOnStart: clear.Load(), RunAt: time.Date(2035, 1, 2, 9, 30, 0, 0, time.Local)}}
 		if removed.Load() {
 			schedules = nil
 		}
@@ -1404,10 +1456,37 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 
 		b.click(`[data-schedule-open="task-schedule-saved"]`)
 		b.waitFor("schedule modal open", `String(document.getElementById('task-schedule-saved').open)`, "true")
+		b.evaluate(`(() => {
+			const modal = document.getElementById('task-schedule-saved');
+			modal.dataset.ovThemeLayer = 'custom';
+			modal.style.setProperty('--ov-focus', 'rgb(110, 120, 255)');
+			return 'styled';
+		})()`)
+		checkPickerBorder := func(selector string) {
+			b.waitFor(selector+" highlighted while open", `(() => {
+				const field = document.querySelector('#task-schedule-saved `+selector+`');
+				return String(field.ariaExpanded === 'true' && getComputedStyle(field).borderTopColor === 'rgb(110, 120, 255)');
+			})()`, "true")
+		}
+		b.click(`#task-schedule-saved [data-zone-picker]`)
+		checkPickerBorder("[data-zone-picker]")
+		b.waitFor("timezone menu aligns with both button edges", `(() => {
+			const button = document.querySelector('#task-schedule-saved [data-zone-picker]');
+			const menu = document.getElementById(button.getAttribute('aria-controls'));
+			const a = button.getBoundingClientRect(), b = menu.getBoundingClientRect();
+			return String(b.width > 0 && Math.abs(a.left-b.left)<1 && Math.abs(a.right-b.right)<1);
+		})()`, "true")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
+		b.waitFor("timezone menu closes", `String(!document.querySelector('#task-schedule-saved .inspector-picker:popover-open'))`, "true")
 		b.click(`[data-run-at-picker]`)
+		checkPickerBorder("[data-run-at-picker]")
 		b.waitFor("custom picker in task schedule modal", `String(document.querySelector('.schedule-datetime-popup').matches(':popover-open') && document.querySelectorAll('[data-time-column]').length===3)`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
 		b.waitFor("done keeps task schedule modal open", `String(document.getElementById('task-schedule-saved').open && !document.querySelector('.schedule-datetime-popup').matches(':popover-open'))`, "true")
+		b.click(`#task-schedule-saved [data-repeat-picker]`)
+		checkPickerBorder("[data-repeat-picker]")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
+		b.waitFor("Escape restores keyboard focus", `String(document.activeElement.matches('#task-schedule-saved [data-repeat-picker][aria-expanded="false"]:focus-visible'))`, "true")
 		b.evaluate(`document.querySelector('[data-schedule-editor] [name="repeat_interval"]').value='99'`)
 		b.click(`[data-schedule-cancel]`)
 		b.click(`[data-schedule-open="task-schedule-saved"]`)

@@ -3,6 +3,7 @@ package layout
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/templates/taskstate"
@@ -364,8 +365,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							newUrl = '/analytics?' + nextAnalyticsParams.toString();
 						} else if (currentPath.includes('/alerts')) {
 							newUrl = '/alerts?project_id=' + encodeURIComponent(newProjectId);
-						} else if (currentPath === '/settings/computer') {
- newUrl = '/settings/computer?project_id=' + encodeURIComponent(newProjectId);
+						} else if (['/settings/computer','/settings/updates','/settings/server'].includes(currentPath)) {
+ newUrl = currentPath + '?project_id=' + encodeURIComponent(newProjectId);
  } else if (currentPath.includes('/workers')) {
 							newUrl = (currentPath === '/settings/workers' ? '/settings/workers' : '/workers') + '?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/channels')) {
@@ -775,8 +776,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 								}
 
 									// Show toast notifications for task completion events (current project only).
-									// Skip chat tasks — chat responses appear inline in the chat UI.
-									if (eventType === 'task_status_changed' && projectSelector && data.category !== 'chat') {
+									// Project Chat responds inline. Page chats have no follow toggle and always show status toasts.
+									if (eventType === 'task_status_changed' && projectSelector && data.category !== 'chat' && (data.category === 'page_chat' || data.show_task_toast)) {
 										const currentProjectID = projectSelector.value;
 										if (window.openVibelyProjectInScope(data.project_id, currentProjectID)) {
 											const terminalStatuses = ['completed', 'failed', 'cancelled'];
@@ -846,6 +847,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                     if (window.htmx) htmx.trigger('body', 'alertUpdate');
 								},
 								listeners: {
+                                    'mention_toast': function(event) {
+                                        const mention = JSON.parse(event.data);
+                                        window.showToast?.(mention.alert_title, 'Mention', '', {
+                                            toastKey: 'mention:' + mention.alert_id,
+                                            clickURL: mention.page_instance_id ? window.pageMentionURL(mention.page_instance_id, mention.project_id) : '/tasks/' + encodeURIComponent(mention.task_id) + '?project_id=' + encodeURIComponent(mention.project_id)
+                                        });
+                                    },
                                     'alert_count': function(event) { renderAlertBadge(Number(event.data)); },
                                     'agents_changed': function() { window.refreshLiveAgents?.(); },
                                     'plugin_pages_changed': handleLiveEvent,
@@ -1044,7 +1052,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							var currentPath = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href).pathname;
 							document.querySelectorAll('[data-nav-base], [data-sidebar-path]').forEach(function(link) {
 								var base = link.getAttribute('data-nav-base') || link.getAttribute('data-sidebar-path');
-                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(currentPath));
+                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|workers|settings\/workers|settings\/computer|settings\/updates|settings\/server|settings\/plugin-pages)(\/|$)/.test(currentPath));
 								if (active) link.setAttribute('aria-current', 'page');
 								else link.removeAttribute('aria-current');
 							});
@@ -1388,9 +1396,9 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 
 			@AccountUsageRail()
 
-			<!-- Footer: user info + settings pinned to bottom of sidebar -->
+			<!-- Account and settings menu -->
 		<div class="sidebar-footer border-t border-base-300 p-3 flex items-center justify-between gap-2">
-			<div id="sidebar-auth-user" class="hidden min-w-0 flex-1 flex items-center self-center sidebar-hide-collapsed mr-auto">
+			<div id="sidebar-auth-user" data-account-pending class="min-w-0 flex-1 flex items-center self-center mr-auto">
 				<div class="dropdown dropdown-top w-full">
 					<button
 						id="sidebar-user-menu-trigger"
@@ -1399,40 +1407,72 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						aria-haspopup="menu"
 						aria-label="Open user menu"
 					>
-						<div class="avatar placeholder">
-							<div class="bg-base-300 text-base-content rounded-full w-6 flex items-center justify-center">
+						<div class="avatar placeholder relative">
+							<div class="account-avatar">
 								<span id="sidebar-auth-avatar" class="text-xs font-semibold leading-none">U</span>
-							</div>
-						</div>
-						<div id="sidebar-auth-name" class="min-w-0 text-xs font-medium truncate leading-none">User</div>
+                            </div>
+                            <span id="sidebar-org-badge" hidden></span>
+                        </div>
+                        <div id="sidebar-auth-name" class="min-w-0 text-xs font-medium truncate leading-none">User</div>
 					</button>
-					<ul id="sidebar-user-menu" tabindex="0" class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content menu w-44 z-[120]" role="menu" aria-label="User menu">
-						<li role="none">
-							<form method="POST" action="/logout" class="w-full" role="none">
-									<button id="sidebar-logout-label" type="submit" class="ov-menu-option w-full" role="menuitem">Logout</button>
-							</form>
-						</li>
+					<ul id="sidebar-user-menu" popover="manual" tabindex="0" class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content z-[120]" role="menu" aria-label="User menu">
+                        <li role="none" class="account-menu-profile">
+                            <span class="account-avatar" id="account-menu-avatar" aria-hidden="true"></span>
+                            <div class="min-w-0">
+                                <strong id="account-menu-name" class="block truncate"></strong>
+                                <div id="account-menu-username" class="text-xs opacity-60 truncate"></div>
+                            </div>
+                        </li>
+                        <li role="none" id="account-menu-membership" hidden>
+                            <input id="account-org-search" type="search" placeholder="Search organizations" aria-label="Search organizations" autocomplete="off" hidden/>
+                            <template id="account-org-template">
+                                <div class="ov-menu-row">
+                                    <span class="account-menu-mark" aria-hidden="true"></span>
+                                    <span class="account-menu-organization truncate"></span>
+                                    <span class="account-menu-role"></span>
+                                </div>
+                            </template>
+                            <div id="account-org-list"></div>
+                            <div id="account-org-empty" role="status" hidden>No matching organizations</div>
+                        </li>
+                        <li role="none">
+                            <a role="menuitem" data-nav-base="/settings/account" href={ templ.SafeURL("/settings/account?project_id="+url.QueryEscape(currentProjectID)) } hx-get={ "/settings/account?project_id="+url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
+                                <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="7" r="4"></circle><path d="M4 21v-2a6 6 0 016-6h4a6 6 0 016 6v2"></path></svg>
+                                Personal account
+                            </a>
+                        </li>
+                        <li role="none">
+                            <a role="menuitem" data-settings-entry data-nav-base="/settings" href={ templ.SafeURL("/agents?project_id="+url.QueryEscape(currentProjectID)) } hx-get={ "/agents?project_id="+url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"></path>
+                                    <path d="m9.5 3-.6 2.2-1.5.9-2.2-.6-2.5 4.3 1.6 1.6v1.8l-1.6 1.6 2.5 4.3 2.2-.6 1.5.9.6 2.2h5l.6-2.2 1.5-.9 2.2.6 2.5-4.3-1.6-1.6v-1.8l1.6-1.6-2.5-4.3-2.2.6-1.5-.9-.6-2.2Z"></path>
+                                </svg>
+                                Settings
+                            </a>
+                        </li>
+                        <li role="none" class="account-menu-section">
+                            <button id="account-org-create" type="button" class="w-full" role="menuitem" disabled>
+                                <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+                                Create organization
+                            </button>
+                        </li>
+                        <li role="none">
+                            <a role="menuitem" data-nav-base="/organization" href={ templ.SafeURL("/organization?project_id="+url.QueryEscape(currentProjectID)) } hx-get={ "/organization?project_id="+url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5" y="3" width="14" height="18" rx="2"></rect>
+                                    <path d="M9 7h1m4 0h1M9 11h1m4 0h1M10 21v-5h4v5"></path>
+                                </svg>
+                                Manage organization
+                            </a>
+                        </li>
+                        <li role="none" class="account-menu-section account-menu-logout">
+                            <form method="POST" action="/logout" class="w-full" role="none">
+                                <button id="sidebar-logout-label" type="submit" class="ov-menu-option w-full" role="menuitem">Logout</button>
+                            </form>
+                        </li>
 					</ul>
 				</div>
 			</div>
-			<ul class="menu menu-sm p-0 sidebar-footer-menu">
-				<li>
-					<a
-						data-settings-entry
-						data-nav-base="/settings"
-						href={ templ.SafeURL(fmt.Sprintf("/agents?project_id=%s", currentProjectID)) }
-						hx-get={ fmt.Sprintf("/agents?project_id=%s", currentProjectID) }
-						hx-target="#main-content"
-						hx-push-url="true"
-					>
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-							<path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"></path>
-							<path d="m9.5 3-.6 2.2-1.5.9-2.2-.6-2.5 4.3 1.6 1.6v1.8l-1.6 1.6 2.5 4.3 2.2-.6 1.5.9.6 2.2h5l.6-2.2 1.5-.9 2.2.6 2.5-4.3-1.6-1.6v-1.8l1.6-1.6-2.5-4.3-2.2.6-1.5-.9-.6-2.2Z"></path>
-						</svg>
-						<span class="sidebar-text">Settings</span>
-					</a>
-				</li>
-			</ul>
 		</div>
 		<style>
             /* Section labels do not participate in menu hover/active states. */
@@ -1470,7 +1510,30 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				min-height: 3.25rem;
 				align-items: center;
 			}
-			.sidebar-user-trigger {
+			#sidebar-user-menu { margin:0;position:fixed;inset:auto auto 56px 8px;width:min(320px,calc(100vw - 68px)); max-height:calc(100dvh - 64px); }
+            #sidebar-user-menu .account-menu-profile {display:flex;align-items:center;gap:10px;padding:12px 16px;margin:-6px -6px 6px;border-bottom:1px solid oklch(var(--b3))}
+            #account-menu-avatar {flex:none;width:29px;height:29px;font-size:11px}
+            #account-menu-membership {margin:0 -6px 6px;padding:0 6px 6px;border-bottom:1px solid oklch(var(--b3))}
+            #account-org-search {display:block;box-sizing:border-box;width:calc(100% + 12px);margin:-6px -6px 6px;padding:12px;border:0;border-bottom:1px solid var(--ov-border-subtle);background:transparent;color:inherit;font:inherit}
+            #account-org-search:focus {outline:none;border-color:oklch(var(--p))}
+            #account-org-empty {padding:10px;opacity:.65}
+            #account-org-list {max-height:30dvh;overflow-y:auto}
+            #account-menu-membership .ov-menu-row {gap:8px;padding:7px 10px}
+            .account-menu-mark {display:grid;place-items:center;flex:none;width:26px;height:26px;background:oklch(var(--p));color:oklch(var(--pc));font-size:11px;font-weight:650;border-radius:8px}
+            .account-menu-role {margin-left:auto;border-radius:12px;padding:0 8px;font-size:12px;background:oklch(var(--b2))}
+            #sidebar-auth-user[data-account-pending] #sidebar-user-menu > li:not(:has([data-settings-entry])) {display:none}
+            .account-menu-section {margin:6px -6px 0;padding:6px 6px 0;border-top:1px solid oklch(var(--b3))}
+            .account-menu-logout:has([hidden]) {display:none}
+            #sidebar-logout-label::before {content:'';width:16px;height:16px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' stroke-linejoin='round' stroke-linecap='round' fill='none'%3E%3Cpath d='M10 3H4v18h6M10 12h11m-5-5 5 5-5 5'/%3E%3C/svg%3E") center/contain no-repeat}
+            .account-avatar { display:grid;place-items:center;overflow:hidden;border-radius:50%;width:28px;height:28px;background:#d4c4fb;color:#31294a;font-weight:600; }
+            #sidebar-auth-avatar:has(img) {width:100%;height:100%}
+            .account-avatar img { width:100%;height:100%;object-fit:cover; }
+            #sidebar-org-badge { position:absolute;right:-5px;bottom:-3px;min-width:16px;padding:0 2px;line-height:16px;border-radius:5px;font-size:8px;font-weight:700;background:oklch(var(--p));color:oklch(var(--pc));box-shadow:0 0 0 2px var(--shell-chrome,oklch(var(--b1))); }
+            .sidebar-collapsed #sidebar-auth-user { flex:none;width:36px;margin:0; }
+            .sidebar-collapsed #sidebar-auth-name {display:none}
+            .sidebar-collapsed #sidebar-user-menu-trigger { justify-content:center;padding:0!important;min-height:36px!important; }
+            .sidebar-collapsed #sidebar-user-menu {position:fixed;left:var(--rail-width,56px);bottom:12px;top:auto;text-align:left;}
+            .sidebar-user-trigger {
 				height: 24px !important;
 				min-height: 24px !important;
 				max-height: 24px !important;
@@ -1500,27 +1563,110 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 
 			<script>
 				(function() {
-					fetch('/auth/me', { credentials: 'same-origin' })						.then(function(resp) {
+					let revision = 0;
+                    const search = document.getElementById('account-org-search');
+                    const list = document.getElementById('account-org-list');
+                    function filterOrganizations() {
+                        const query = search.value.trim().toLowerCase();
+                        for (const row of list.children) {
+                            row.hidden = !row.dataset.name.includes(query);
+                        }
+                        document.getElementById('account-org-empty').hidden = !!list.querySelector(':not([hidden]).ov-menu-row');
+                    }
+                    if (search) {
+                        search.addEventListener('input', filterOrganizations);
+                        search.closest('[popover]').addEventListener('beforetoggle', event => {
+                            if (event.newState !== 'open' || search.hidden) return;
+                            search.value = '';
+                            filterOrganizations();
+                            list.scrollTop = 0;
+                        });
+                    }
+                    function renderOrganizations(data) {
+                        const menu = data.org_menu || {};
+                        const memberships = menu.memberships || (data.org_name ? [{id:data.org_id, name:data.org_name, role:data.role}] : []);
+                        document.getElementById('account-menu-membership').hidden = !memberships.length;
+                        search.hidden = memberships.length < 2;
+                        search.value = '';
+                        const template = document.getElementById('account-org-template');
+                        list.replaceChildren();
+                        for (const membership of memberships) {
+                            const row = template.content.firstElementChild.cloneNode(true);
+                            row.toggleAttribute('data-picker-active', membership.id === data.org_id);
+                            row.dataset.name = membership.name.toLowerCase();
+                            row.querySelector('.account-menu-mark').textContent = window.accountInitials(membership.name);
+                            const name = row.querySelector('.account-menu-organization');
+                            name.title = name.textContent = membership.name;
+                            row.querySelector('.account-menu-role').textContent = membership.role || '';
+                            list.append(row);
+                        }
+                        filterOrganizations();
+                        const create = document.getElementById('account-org-create');
+                        const path = menu.create_path || '';
+                        create.disabled = !/^\/[a-zA-Z0-9_-][a-zA-Z0-9_/-]*$/.test(path);
+                        create.onclick = create.disabled ? null : () => window.location.assign(path);
+                    }
+                    window.refreshAccount = function() {
+                        const request = ++revision;
+                        return fetch('/auth/me', { credentials: 'same-origin' })
+                        .then(function(resp) {
 							if (!resp.ok) return null;
 							return resp.json();
 						})
 						.then(function(data) {
-							if (!data || !data.authenticated || !data.username) return;
-							var user = document.getElementById('sidebar-auth-user');
+							if (request !== revision || !data || !data.username || (!data.authenticated && !data.org_name)) return;
+                            const id = document.documentElement.dataset.preferenceUserId;
+                            if (id && data.user_id && data.user_id !== id) return;
+							window.currentAccount = data;
+                            document.dispatchEvent(new Event('accountReady'));
+                            var user = document.getElementById('sidebar-auth-user');
 							var userCollapsed = document.getElementById('sidebar-auth-user-collapsed');
 							var name = document.getElementById('sidebar-auth-name');
 							var avatar = document.getElementById('sidebar-auth-avatar');
 							var avatarCollapsed = document.getElementById('sidebar-auth-avatar-collapsed');
 							var logoutLabel = document.getElementById('sidebar-logout-label');
-							if (user) user.classList.remove('hidden');
+							if (user) user.removeAttribute('data-account-pending');
 							if (userCollapsed) userCollapsed.classList.remove('hidden');
 							if (name) name.textContent = data.display || data.username;
-							var initial = ((data.display || data.username || 'U').trim().charAt(0) || 'U').toUpperCase();
+							var initial = window.accountInitials(data.display || data.username, data.username);
 							if (avatar) avatar.textContent = initial;
 							if (avatarCollapsed) avatarCollapsed.textContent = initial;
-							if (logoutLabel && data.auth_source === 'hosted_sso') logoutLabel.textContent = 'Log out of this workspace';
+							if (logoutLabel) logoutLabel.hidden = !data.authenticated;
+                            const badge = document.getElementById('sidebar-org-badge');
+                            if (badge) {
+                                const display = data.display || data.username;
+                                const label = display === data.username ? display : display + ' (' + data.username + ')';
+                                const org = [data.org_name, data.role].filter(Boolean).join(' · ');
+                                badge.hidden = !data.org_name;
+                                badge.textContent = window.accountInitials(data.org_name || '');
+                                window.paintAccountAvatar(document.getElementById('account-menu-avatar'),display,data.photo,data.username);
+                                document.getElementById('account-menu-name').textContent = display;
+                                document.getElementById('account-menu-username').textContent = display === data.username ? '' : data.username;
+                                renderOrganizations(data);
+                                const button = document.getElementById('sidebar-user-menu-trigger');
+                                button.title = [label,org].filter(Boolean).join(' · ');
+                                button.setAttribute('aria-label','Open user menu, ' + button.title);
+                                window.paintAccountAvatar(avatar,display,data.photo,data.username);
+                            }
+                            if (logoutLabel && data.auth_source === 'hosted_sso') logoutLabel.textContent = 'Log out of this workspace';
 						})
-						.catch(function() {});
+						 .catch(function() {});
+                    };
+                    window.accountInitials = function(value, username) {
+                        if (value === username) return (Array.from(value.trim())[0] || 'U').toUpperCase();
+                        const parts = value.trim().split(/\s+/);
+                        return ((Array.from(parts[0])[0] || 'U') + (parts.length > 1 ? Array.from(parts[parts.length-1])[0] : '')).toUpperCase();
+                    };
+                    window.paintAccountAvatar = function(el,display,photo,username) {
+                        el.textContent = window.accountInitials(display, username);
+                        if (!photo) return;
+                        const image = new Image();
+                        image.alt = '';
+                        image.src = 'data:image/jpeg;base64,' + photo;
+                        el.replaceChildren(image);
+                    };
+                    document.addEventListener('accountChanged',window.refreshAccount);
+                    window.refreshAccount();
 				})();
 
 				(function() {
