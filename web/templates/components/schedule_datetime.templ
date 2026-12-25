@@ -86,6 +86,20 @@ templ ScheduleDateTime(value string) {
    const p=Object.fromEntries(parts.map(part=>[part.type,part.value]));
    return new Date(Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute));
   }
+  // A time-only automation starts on the next matching date in its own zone.
+  window.nextScheduleClockTime=(input,clock)=>{
+   const now=Date.now(), next=wallClock(input,now);
+   const [hour,minute]=clock.split(':').map(Number);
+   next.setUTCHours(hour,minute,0,0);
+   // Compare actual instants across offset changes, retaining the requested
+   // clock time for recurring schedules even during a spring-forward gap.
+   const target=next.getTime();
+   let instant=target-(wallClock(input,target).getTime()-target);
+   const difference=target-wallClock(input,instant).getTime();
+   if(difference>0 || (difference<0 && wallClock(input,instant+difference).getTime()===target))instant+=difference;
+   if(instant<=now)next.setUTCDate(next.getUTCDate()+1);
+   return localValue(next);
+  };
   function futureMinute(input) {
    const now=Date.now();
    let next=Math.floor(now/60000)*60000+60000;
