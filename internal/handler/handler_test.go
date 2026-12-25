@@ -8887,16 +8887,19 @@ func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
 	}{
 		{models.SwarmRoleReviewer, "completed"},
 		{models.SwarmRoleReviewer, "cancelled"},
+		{models.SwarmRoleReviewer, "cancelled_run"},
 		{models.SwarmRoleReviewer, "failed"},
 		{models.SwarmRoleReviewer, "failed_after_revision"},
 		{models.SwarmRoleMerger, "completed"},
 		{models.SwarmRoleMerger, "cancelled"},
+		{models.SwarmRoleMerger, "cancelled_run"},
 		{models.SwarmRoleMerger, "failed"},
 		{models.SwarmRoleMerger, "failed_after_revision"},
 	} {
 		role := tc.role
 		t.Run(string(role)+"/"+tc.outcome, func(t *testing.T) {
 			revisionFirst := tc.outcome == "failed_after_revision"
+			cancelled := tc.outcome == "cancelled" || tc.outcome == "cancelled_run"
 			h, e, parent, agent := setupSwarmRoleTest(t)
 			ctx := t.Context()
 			child := func(role models.SwarmRole) *models.Task {
@@ -8930,7 +8933,7 @@ func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
 					finish(child(models.SwarmRoleReviewer))
 				}
 			}
-			if tc.outcome == "cancelled" {
+			if cancelled {
 				stop := htmxPost(e, "/tasks/"+target.ID+"/cancel?composer_stop=1&expected_turn_id="+first.ID, url.Values{})
 				require.Equal(t, http.StatusOK, stop.Code, stop.Body.String())
 				require.Equal(t, models.StatusCancelled, child(role).Status)
@@ -8950,7 +8953,7 @@ func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
 				path := "/tasks/" + target.ID + "/thread/queued/" + pending[0].ID + "/steer"
 				response := htmxPost(e, path, url.Values{"expected_turn_id": {first.ID}})
 				require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
-				if tc.outcome == "cancelled" {
+				if cancelled {
 					require.Contains(t, response.Body.String(), "Rerun the "+string(role))
 				} else if role == models.SwarmRoleReviewer {
 					require.Contains(t, response.Body.String(), "Message remains queued until workers finish.")
@@ -8962,7 +8965,12 @@ func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
 				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 				require.False(t, child(role).SwarmExecutionActive)
 			}
-			if tc.outcome == "cancelled" {
+			if cancelled {
+				if tc.outcome == "cancelled_run" {
+					run := htmxPost(e, "/tasks/"+target.ID+"/run", url.Values{})
+					require.Equal(t, http.StatusConflict, run.Code, run.Body.String())
+					require.Equal(t, models.StatusCancelled, child(role).Status)
+				}
 				finish(worker)
 				if role == models.SwarmRoleMerger {
 					finish(child(models.SwarmRoleReviewer))
@@ -8972,8 +8980,13 @@ func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
 				require.Equal(t, models.StatusBlocked, current.Status)
 				checkDeferred()
 				require.Equal(t, models.StatusCancelled, child(role).Status)
-				rerun := htmxPost(e, "/api/tasks/"+parent.ID+"/swarm/rerun-"+string(role), url.Values{})
-				require.Equal(t, http.StatusOK, rerun.Code, rerun.Body.String())
+				if tc.outcome == "cancelled_run" {
+					run := htmxPost(e, "/tasks/"+target.ID+"/run", url.Values{})
+					require.Equal(t, http.StatusNoContent, run.Code, run.Body.String())
+				} else {
+					rerun := htmxPost(e, "/api/tasks/"+parent.ID+"/swarm/rerun-"+string(role), url.Values{})
+					require.Equal(t, http.StatusOK, rerun.Code, rerun.Body.String())
+				}
 			} else if !revisionFirst {
 				checkDeferred()
 				finish(worker)
