@@ -100,7 +100,7 @@ func BenchmarkReadRegularFile65MiB(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(size)
 	for b.Loop() {
-		data, err := ReadRegularFile(path)
+		data, err := ReadRegularFile(b.Context(), path)
 		if err != nil {
 			b.Fatal(err)
 		}
