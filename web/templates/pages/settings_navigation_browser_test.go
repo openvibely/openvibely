@@ -63,6 +63,13 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		case "/settings/server":
 			content = ServerAdministrationContent("project", []models.ServerAccount{{UserID: "first", Username: "alice", IsServerAdmin: true, Usable: true}}, "first", true)
 		case "/settings/updates":
+			if r.Method == http.MethodPost {
+				if r.FormValue("action") != "check" || r.FormValue("automatic_updates") != "" {
+					t.Error("expected a standalone update check")
+				}
+				content = UpdateCheckResult(&update.VerifiedRelease{Metadata: update.ReleaseMetadata{Version: "1.2.3"}})
+				break
+			}
 			content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: true, AutomaticUpdatesSupported: true}, false, "")
 		case "/settings/computer":
 			content = ComputerSettingsContent([]models.Project{{ID: "project", Name: "Project"}}, "project", models.ComputerSettings{Resources: models.DefaultComputerResources(), TimeZone: "UTC", IdleMinutes: 30}, true, false, "")
@@ -318,6 +325,9 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("admin stays in settings", `String(!!document.getElementById('server-admin-content') && document.documentElement.classList.contains('appearance-settings') && document.querySelector('#server-admin-content button').disabled)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/updates"]').click();'app updates'`)
 		waitFor("updates keep settings tree and default enabled", `String(!!document.getElementById('update-settings-content') && document.documentElement.classList.contains('appearance-settings') && document.querySelector('[name="automatic_updates"]').checked)`, "true")
+		b.evaluate(`document.getElementById('automatic-updates').click();document.querySelector('[hx-target="#update-check-result"]').click();'check for updates'`)
+		waitFor("available version", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely 1.2.3 is available.")
+		waitFor("check preserves unsaved preference and allows another check", `String(!document.getElementById('automatic-updates').checked && !document.querySelector('[hx-target="#update-check-result"]').disabled)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/computer"]').click();'computer settings'`)
 		waitFor("computer keeps settings tree", `String(!!document.getElementById('computer-settings-content') && document.documentElement.classList.contains('appearance-settings') && document.getElementById('appearance-settings-nav').getBoundingClientRect().width > 0 && !document.documentElement.classList.contains('task-list-collapsed'))`, "true")
 		waitFor("computer keeps retained workspace", `String(window.originalWorkspace.isConnected && window.originalWorkspace.closest('#settings-retained-workspace').hidden)`, "true")

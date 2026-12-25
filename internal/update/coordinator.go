@@ -67,6 +67,7 @@ type ManagedUpdateState struct {
 }
 
 var (
+	ErrUpdateBusy            = errors.New("update or check already in progress")
 	ErrUpdateCancelled       = errors.New("update cancelled")
 	ErrUpdateRolledBack      = errors.New("update rolled back")
 	ErrUpdateRecoveryPending = errors.New("update recovery pending")
@@ -118,6 +119,7 @@ type Coordinator struct {
 	packagedUpdateOutcomeReadHook   func()
 	packagedUpdateRecoveryLeaseHook func()
 	recoveryOnce                    sync.Once
+	checkMu                         sync.Mutex
 	checksOnce                      sync.Once
 	checksCancel                    context.CancelFunc
 	checksWG                        sync.WaitGroup
@@ -480,19 +482,46 @@ func (c *Coordinator) Snapshot() CoordinatorSnapshot {
 	}
 	return snapshot
 }
+
+type checkMode int
+
+const (
+	checkIfDue checkMode = iota
+	checkBackground
+	checkOnDemand
+)
+
 func (c *Coordinator) Check(ctx context.Context) error {
-	return c.check(ctx, false)
+	return c.check(ctx, checkIfDue)
 }
 
-func (c *Coordinator) check(ctx context.Context, background bool) error {
+// CheckNow refreshes release metadata without staging or accepting an update.
+func (c *Coordinator) CheckNow(ctx context.Context) error {
+	if c.client == nil || c.current.Distribution == "source" {
+		return errors.New("update checks unavailable")
+	}
+	return c.check(ctx, checkOnDemand)
+}
+
+func (c *Coordinator) check(ctx context.Context, mode checkMode) error {
+	// Only one check may read and replace the client's persisted state at a time.
+	if !c.checkMu.TryLock() {
+		return ErrUpdateBusy
+	}
+	defer c.checkMu.Unlock()
+	background := mode == checkBackground
+	force := mode == checkOnDemand
 	snapshot := c.Snapshot()
-	if !c.Visible() && !(background && snapshot.AutomaticUpdates && snapshot.AutomaticUpdatesSupported) {
+	if !force && !c.Visible() && !(background && snapshot.AutomaticUpdates && snapshot.AutomaticUpdatesSupported) {
 		_, _, err := c.client.CheckIfDue(ctx, c.current)
 		return err
 	}
 	c.mu.Lock()
-	if isTransitionState(c.state) || c.accepted {
+	if isTransitionState(c.state) || c.accepted || (force && isTransitionState(snapshot.State)) {
 		c.mu.Unlock()
+		if force {
+			return ErrUpdateBusy
+		}
 		return nil
 	}
 	previousState, previousError := c.state, c.lastError
@@ -503,7 +532,7 @@ func (c *Coordinator) check(ctx context.Context, background bool) error {
 		return err
 	}
 	c.mu.Unlock()
-	release, checked, err := c.client.CheckIfDue(ctx, c.current)
+	release, checked, err := c.client.check(ctx, c.current, force)
 	if err != nil {
 		c.mu.Lock()
 		if c.state == StateChecking {
@@ -532,7 +561,7 @@ func (c *Coordinator) check(ctx context.Context, background bool) error {
 		c.staged = nil
 		c.lastError = ""
 	}
-	skipAttempted := background && c.release != nil && c.autoAttemptedVersion == c.release.Metadata.Version
+	skipAttempted := (background || force) && c.release != nil && c.autoAttemptedVersion == c.release.Metadata.Version
 	if skipAttempted && sameRelease {
 		c.state, c.lastError = previousState, previousError
 	} else if c.release != nil {
@@ -544,7 +573,7 @@ func (c *Coordinator) check(ctx context.Context, background bool) error {
 		c.mu.Unlock()
 		return err
 	}
-	shouldStage := !skipAttempted && c.release != nil && c.installer != nil && !c.manual && (c.current.Distribution == "binary" || c.current.Distribution == "desktop" || c.current.Distribution == "docker")
+	shouldStage := !force && !skipAttempted && c.release != nil && c.installer != nil && !c.manual && (c.current.Distribution == "binary" || c.current.Distribution == "desktop" || c.current.Distribution == "docker")
 	c.mu.Unlock()
 	if shouldStage {
 		return c.Stage(ctx)
@@ -1771,7 +1800,7 @@ func (c *Coordinator) automaticUpdatesSupportedLocked() bool {
 }
 
 func (c *Coordinator) checkAndAutoUpdate(ctx context.Context) error {
-	if err := c.check(ctx, true); err != nil {
+	if err := c.check(ctx, checkBackground); err != nil {
 		return err
 	}
 	return c.accept(ctx, 10*time.Minute, true)

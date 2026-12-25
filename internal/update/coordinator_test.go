@@ -3,6 +3,7 @@ package update
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -3089,5 +3090,40 @@ func TestCoordinatorManualReinstallWaitsForPackagedUpdateHelper(t *testing.T) {
 	}
 	if got := drain.Status(); got.State == DrainStateIdle {
 		t.Fatalf("drain was cleared while helper was alive: %#v", got)
+	}
+}
+
+func TestCoordinatorCheckNowRefreshesWithoutInstalling(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := Target{ID: "linux-amd64", Kind: "executable", OS: "linux", Arch: "amd64", URL: "https://example.test/app", Size: 3, SHA256: strings.Repeat("0", 64)}
+	response := signedCheckResponse(t, private, ReleaseMetadata{SchemaVersion: 1, Version: "2.0.0", Channel: "stable", ExpiresAt: time.Now().Add(time.Hour), Targets: []Target{target}})
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	defer server.Close()
+	client := NewClient(ClientConfig{ServiceURL: server.URL, Channel: "stable", StatePath: filepath.Join(t.TempDir(), "state.json"), PublicKeys: map[string]ed25519.PublicKey{"release": public}})
+	if err := client.saveState(persistedClientState{LastSuccessfulCheck: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	current := CurrentBuild{Build: buildinfo.Build{Version: "1.0.0", OS: "linux", Arch: "amd64"}, Distribution: "binary"}
+	installer := &countingInstaller{}
+	c := NewCoordinator(client, current, "stable", nil, installer, false, "", nil)
+	if err := c.CheckNow(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s := c.Snapshot(); s.State != StateAvailable || s.Release == nil || s.Release.Metadata.Version != "2.0.0" || s.Staged || installer.stages.Load() != 0 || installer.applies.Load() != 0 {
+		t.Fatalf("expected only a verified offer, got %+v", s)
+	}
+	if _, checked, err := client.CheckIfDue(t.Context(), current); err != nil || checked || calls.Load() != 1 {
+		t.Fatalf("scheduled check ignored cooldown: checked=%v calls=%d err=%v", checked, calls.Load(), err)
+	}
+	c.state = StateApplying
+	if err := c.CheckNow(t.Context()); !errors.Is(err, ErrUpdateBusy) || calls.Load() != 1 || c.state != StateApplying {
+		t.Fatalf("check interfered with an active update: state=%s calls=%d err=%v", c.state, calls.Load(), err)
 	}
 }
