@@ -91,3 +91,57 @@ func TestXServiceUnavailableRetryAfter(t *testing.T) {
 	}
 	require.NoError(t, x.checkRate(ctx, g, "GET /users/me"))
 }
+
+func TestXInitialOAuthRateScope(t *testing.T) {
+	for _, scope := range []string{"user", "", "app"} {
+		t.Run("scope_"+scope, func(t *testing.T) {
+			ctx, x, api, g, token := setupXRefresh(t, time.Hour)
+			g.C.Account = ""
+			g.C.Revision = 0
+			calls := 0
+			api.Hook = func(req *http.Request) (int, string) {
+				require.Equal(t, "/2/users/me", req.URL.Path)
+				calls++
+				if calls == 1 {
+					return 429, `{"limit_scope":"` + scope + `","retry_after":60}`
+				}
+				return 200, `{"data":{"id":"22","username":"Support"}}`
+			}
+			var retry channel.RetryAfter
+			_, err := x.me(ctx, g, token)
+			require.ErrorAs(t, err, &retry)
+			require.InDelta(t, 60, retry.Delay.Seconds(), 1.1)
+			g.C.ID = "other"
+			token.Access = "access-22"
+			me, err := x.me(ctx, g, token)
+			if scope == "app" {
+				require.ErrorAs(t, err, &retry)
+				require.Equal(t, 1, calls)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, "22", me.ID)
+				require.Equal(t, 2, calls)
+			}
+		})
+	}
+}
+
+func TestXInitialOAuthRateHeaders(t *testing.T) {
+	ctx, x, _, g, _ := setupXRefresh(t, time.Hour)
+	g.C.Account = ""
+	const endpoint = "GET /users/me"
+	now := time.Now().Unix()
+	res := &http.Response{StatusCode: 200, Header: http.Header{}}
+	res.Header.Set("x-user-limit-24hour-remaining", "0")
+	res.Header.Set("x-user-limit-24hour-reset", strconv.FormatInt(now+600, 10))
+	res.Header.Set("x-rate-limit-remaining", "0")
+	res.Header.Set("x-rate-limit-reset", strconv.FormatInt(now+300, 10))
+	require.NoError(t, x.recordRate(ctx, g, endpoint, res))
+	require.NoError(t, x.checkRate(ctx, g, endpoint))
+	res.Header.Set("x-app-limit-24hour-remaining", "0")
+	res.Header.Set("x-app-limit-24hour-reset", strconv.FormatInt(now+60, 10))
+	require.NoError(t, x.recordRate(ctx, g, endpoint, res))
+	limits, err := x.db.XLimits(ctx, g.C.Scope, "22")
+	require.NoError(t, err)
+	require.Equal(t, now+60, limits[endpoint])
+}

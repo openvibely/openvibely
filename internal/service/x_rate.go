@@ -57,12 +57,20 @@ func (x *XAccounts) recordRate(ctx context.Context, g persistence.XGrant, endpoi
 		return nil
 	}
 	var latest int64
-	save := func(account string, until int64) {
+	save := func(appWide bool, until int64) {
 		if until <= now.Unix() {
 			until = now.Unix() + 900
 		}
 		if until > latest {
 			latest = until
+		}
+		// SQLite uses an empty account for shared limits. During the first
+		// /users/me lookup we can return the delay but have no user ID to save it under.
+		account := g.C.Account
+		if appWide {
+			account = ""
+		} else if account == "" {
+			return
 		}
 		if err := x.db.XLimit(ctx, g.C.Scope, account, endpoint, until); err != nil {
 			applog.Infof("[x] failed to save rate limit for %s: %v", endpoint, err)
@@ -72,10 +80,10 @@ func (x *XAccounts) recordRate(ctx context.Context, g persistence.XGrant, endpoi
 	appEmpty := h.Get("x-app-limit-24hour-remaining") == "0"
 	userEmpty := h.Get("x-user-limit-24hour-remaining") == "0"
 	if appEmpty {
-		save("", number("x-app-limit-24hour-reset"))
+		save(true, number("x-app-limit-24hour-reset"))
 	}
 	if userEmpty {
-		save(g.C.Account, number("x-user-limit-24hour-reset"))
+		save(false, number("x-user-limit-24hour-reset"))
 	}
 	if deferred || limited || h.Get("x-rate-limit-remaining") == "0" {
 		var detail struct {
@@ -86,10 +94,7 @@ func (x *XAccounts) recordRate(ctx context.Context, g persistence.XGrant, endpoi
 		if limited {
 			_ = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&detail)
 		}
-		account := g.C.Account
-		if endpoint == xStreamEndpoint || detail.Scope == "app" || (limited && detail.Scope == "" && appEmpty && !userEmpty) {
-			account = ""
-		}
+		appWide := endpoint == xStreamEndpoint || detail.Scope == "app" || (limited && detail.Scope == "" && appEmpty && !userEmpty)
 		until := detail.Reset
 		if until == 0 && (limited || h.Get("x-rate-limit-remaining") == "0") {
 			until = number("x-rate-limit-reset")
@@ -105,7 +110,7 @@ func (x *XAccounts) recordRate(ctx context.Context, g persistence.XGrant, endpoi
 		if until == 0 && latest != 0 {
 			until = latest
 		}
-		save(account, until)
+		save(appWide, until)
 	}
 	if deferred {
 		// The server delay applies to subsequent requests, but a failed write
