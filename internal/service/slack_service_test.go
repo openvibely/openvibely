@@ -2594,6 +2594,17 @@ func TestSlackIncomingFiles_URLReferencesDedupeAgainstUploads(t *testing.T) {
 		require.Equal(t, []string{"F1"}, ids(files))
 	})
 
+	t.Run("distinct IDs sharing a URL stay separate", func(t *testing.T) {
+		files := slackIncomingFilesFromAppMention(slackevents.AppMentionEvent{
+			Files: []slack.File{
+				upload("F1", "one.png", "/shared.png"),
+				upload("F2", "two.png", "/shared.png"),
+			},
+			Blocks: urlBlock(slackTestURL("/shared.png")),
+		})
+		require.Equal(t, []string{"F1", "F2"}, ids(files))
+	})
+
 	t.Run("distinct same-named files stay separate", func(t *testing.T) {
 		files := slackIncomingFilesFromAppMention(slackevents.AppMentionEvent{
 			Files: []slack.File{

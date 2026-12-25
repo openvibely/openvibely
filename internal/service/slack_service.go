@@ -1148,9 +1148,8 @@ func dedupeSlackIncomingFiles(files []slackIncomingFile) []slackIncomingFile {
 			out = append(out, f)
 			continue
 		}
-		// A file is a duplicate when its ID or any of its private URLs was
-		// already kept. A duplicate fills in any metadata the kept entry lacks,
-		// so a URL-only block reference upgrades an earlier entry in place.
+		// Match by ID first. A shared URL can link a URL-only reference to
+		// an upload, but must never merge two distinct file IDs.
 		pos := -1
 		if id != "" {
 			if p, ok := seenIDs[id]; ok {
@@ -1162,6 +1161,10 @@ func dedupeSlackIncomingFiles(files []slackIncomingFile) []slackIncomingFile {
 				break
 			}
 			if p, ok := seenURLs[u]; ok {
+				existingID := strings.TrimSpace(out[p].ID)
+				if id != "" && existingID != "" && id != existingID {
+					continue
+				}
 				pos = p
 			}
 		}
