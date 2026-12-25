@@ -163,7 +163,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 			case "question":
 				err = owners[1].persistChatInputRequest(r.Context(), question)
 			case "resolved":
-				err = owners[1].persistChatInputRequestResolution(r.Context(), question.ID, projects[1].ID, nil)
+				err = owners[1].persistChatInputRequestResolution(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), question.ID, projects[1].ID, nil)
 			case "approval":
 				err = owners[1].persistChatInputRequest(r.Context(), approval)
 			}

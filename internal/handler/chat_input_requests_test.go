@@ -219,16 +219,20 @@ func TestChatInputRequestAnswerRejectsInvalidCrossProjectAndDuplicate(t *testing
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Owner").Build()
 	other := tc.CreateProject().WithName("Other").Build()
-	pending, err := tc.handler.chatInputRequests.create(project.ID, "exec-2", []chatInputRequestQuestion{{ID: "create", Question: "Create it?", Options: []chatInputRequestOption{{Label: "Yes", Description: "Create it"}, {Label: "No", Description: "Skip it"}}}})
+	task := createTask(t, tc.handler, project.ID, "Questions")
+	run := createExec(t, tc.handler, task.ID, createAgent(t, tc.llmConfigRepo).ID)
+	pending, err := tc.handler.chatInputRequests.create(project.ID, run.ID, []chatInputRequestQuestion{{ID: "create", Question: "Create it?", Options: []chatInputRequestOption{{Label: "Yes", Description: "Create it"}, {Label: "No", Description: "Skip it"}}}})
 	require.NoError(t, err)
+	require.NoError(t, tc.handler.persistChatInputRequest(targetOwnerContext(t), pending))
 
 	postInputRequestJSON(t, tc, "/chat/input-requests/"+pending.ID+"/answer", `{"project_id":"`+project.ID+`","answers":[{"question_id":"create","label":"Maybe"}]}`, http.StatusBadRequest)
 	postInputRequestJSON(t, tc, "/chat/input-requests/"+pending.ID+"/answer", `{"project_id":"`+other.ID+`","answers":[{"question_id":"create","label":"Yes"}]}`, http.StatusForbidden)
 	postInputRequestJSON(t, tc, "/chat/input-requests/"+pending.ID+"/answer", `{"project_id":"`+project.ID+`","answers":[{"question_id":"create","label":"Yes"}]}`, http.StatusOK)
 	postInputRequestJSON(t, tc, "/chat/input-requests/"+pending.ID+"/answer", `{"project_id":"`+project.ID+`","answers":[{"question_id":"create","label":"No"}]}`, http.StatusConflict)
 
-	custom, err := tc.handler.chatInputRequests.create(project.ID, "exec-custom", []chatInputRequestQuestion{{ID: "fallback", Question: "Which fallback?", Options: []chatInputRequestOption{{Label: "Provider-aware", Description: "Use provider fallback"}, {Label: "Shared", Description: "Use shared fallback"}}}})
+	custom, err := tc.handler.chatInputRequests.create(project.ID, run.ID, []chatInputRequestQuestion{{ID: "fallback", Question: "Which fallback?", Options: []chatInputRequestOption{{Label: "Provider-aware", Description: "Use provider fallback"}, {Label: "Shared", Description: "Use shared fallback"}}}})
 	require.NoError(t, err)
+	require.NoError(t, tc.handler.persistChatInputRequest(targetOwnerContext(t), custom))
 	postInputRequestJSON(t, tc, "/chat/input-requests/"+custom.ID+"/answer", `{"project_id":"`+project.ID+`","answers":[{"question_id":"fallback","label":"Shared","custom_answer":"A custom fallback"}]}`, http.StatusBadRequest)
 	postInputRequestJSON(t, tc, "/chat/input-requests/"+custom.ID+"/answer", `{"project_id":"`+project.ID+`","answers":[{"question_id":"fallback","custom_answer":"Use the deployment-configured fallback"}]}`, http.StatusOK)
 	requests := tc.handler.chatInputRequests.listProject(project.ID)
@@ -244,10 +248,13 @@ func TestChatInputRequestAnswerRejectsInvalidCrossProjectAndDuplicate(t *testing
 func TestChatInputRequestsRendersPendingAndOmitsCompletedRequests(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Input request state").Build()
-	pending, err := tc.handler.chatInputRequests.create(project.ID, "exec-state", []chatInputRequestQuestion{{
+	task := createTask(t, tc.handler, project.ID, "Questions")
+	run := createExec(t, tc.handler, task.ID, createAgent(t, tc.llmConfigRepo).ID)
+	pending, err := tc.handler.chatInputRequests.create(project.ID, run.ID, []chatInputRequestQuestion{{
 		ID: "create", Question: "Create it?", Options: []chatInputRequestOption{{Label: "Yes", Description: "Create it"}, {Label: "No", Description: "Skip it"}},
 	}})
 	require.NoError(t, err)
+	require.NoError(t, tc.handler.persistChatInputRequest(targetOwnerContext(t), pending))
 
 	rec := tc.HTTP().Get("/chat/input-requests?project_id=" + project.ID).Execute()
 	require.Equal(t, http.StatusOK, rec.Code)

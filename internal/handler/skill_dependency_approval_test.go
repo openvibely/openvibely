@@ -733,7 +733,7 @@ func TestInstallationCommittedAnswerRecoveredWithoutHTTPDelivery(t *testing.T) {
 					t.Fatal(err)
 				}
 				answer, _ := json.Marshal([]chatInputRequestAnswer{{QuestionID: "install", Label: label}})
-				if _, err = h.chatInputRequestRepo.Resolve(ctx, question.ID, project.ID, string(answer)); err != nil {
+				if _, err = h.chatInputRequestRepo.Resolve(owner, question.ID, project.ID, string(answer)); err != nil {
 					t.Fatal(err)
 				}
 				// Crash immediately after commit, before broker notification or promotion.

@@ -2995,3 +2995,59 @@ func TestInstallationContinuationWaitsOnlyForSameWorkspaceChat(t *testing.T) {
 	require.NotNil(t, claim(), "other users and organizations must not block this chat")
 	require.Nil(t, claim(), "the answer can only be claimed once")
 }
+
+func TestChatQuestionWritesRequireConversationEdit(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+		INSERT INTO org_memberships VALUES('second','local-owner','owner');
+		INSERT INTO users(id,username) VALUES('bob','bob');
+		INSERT INTO org_memberships VALUES('default','bob','member');
+		INSERT INTO project_members VALUES('default','bob','viewer');
+		INSERT INTO tasks(id,title,project_id,category,chat_org_id,chat_owner_user_id) VALUES
+		('private','Private','__all_projects__','chat','default','local-owner'),
+		('shared','Shared','default','chat','default','');
+		INSERT INTO executions(id,task_id,status) VALUES ('private','private','completed'),('shared','shared','completed')`)
+	require.NoError(t, err)
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	denied := []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "second"),
+		models.WithPrincipal(t.Context(), models.Principal{UserID: "bob"}),
+		models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})}
+	repo := NewChatInputRequestRepo(db)
+	for id, project := range map[string]string{"private": models.AllProjectsID, "shared": "default"} {
+		t.Run(id, func(t *testing.T) {
+			q := persistence.ChatInputRequestRecord{ID: id, ProjectID: project, ExecutionID: id, ExpiresAt: time.Now().Add(time.Hour), QuestionsJSON: `{"kind":"skill_installation","questions":[],"installation":{}}`}
+			require.NoError(t, repo.Create(owner, q))
+			const answer = `[{"question_id":"install","label":"Install dependencies"}]`
+			for _, c := range denied {
+				got, err := repo.Resolve(c, id, project, answer)
+				require.Error(t, err)
+				require.Nil(t, got)
+			}
+			pending, err := repo.Get(owner, id)
+			require.NoError(t, err)
+			require.Equal(t, persistence.ChatInputRequestPending, pending.Status)
+			_, err = repo.Resolve(owner, id, project, answer)
+			require.NoError(t, err)
+			for _, c := range denied {
+				for _, resume := range []bool{false, true} {
+					got, err := repo.ClaimInstallationAnswer(c, id, project, resume)
+					require.Error(t, err)
+					require.Nil(t, got)
+				}
+			}
+			claimed, err := repo.ClaimInstallationAnswer(owner, id, project, true)
+			require.NoError(t, err)
+			require.NotNil(t, claimed)
+			_, meta, err := claimed.DecodeQuestions()
+			require.NoError(t, err)
+			run := meta.ContinuationExecutionID
+			require.NoError(t, repo.SaveInstallationContinuationResult(owner, id, run, "saved"))
+			for _, c := range denied {
+				require.Error(t, repo.SaveInstallationContinuationResult(c, id, run, "replacement"))
+			}
+			var result string
+			require.NoError(t, db.QueryRow(`SELECT json_extract(questions_json,'$.installation.result') FROM chat_input_requests WHERE id=?`, id).Scan(&result))
+			require.Equal(t, "saved", result)
+		})
+	}
+}

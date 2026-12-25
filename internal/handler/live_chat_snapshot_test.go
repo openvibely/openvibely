@@ -107,7 +107,7 @@ func TestLiveWebSocketTaskQuestions(t *testing.T) {
 	cmd := liveCommand{Op: "task_snapshot", ID: "allowed", Mode: "questions", ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID}
 	client.send(t, cmd)
 	require.Contains(t, client.next(t, cmd.ID, "done").Data.(map[string]any)["html"], question.ID)
-	require.NoError(t, tc.handler.persistChatInputRequestResolution(t.Context(), question.ID, task.ProjectID, nil))
+	require.NoError(t, tc.handler.persistChatInputRequestResolution(targetOwnerContext(t), question.ID, task.ProjectID, nil))
 	cmd.ID = "resolved"
 	client.send(t, cmd)
 	require.Empty(t, client.next(t, cmd.ID, "done").Data.(map[string]any)["html"])

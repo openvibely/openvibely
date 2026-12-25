@@ -87,7 +87,7 @@ func TestExecutionInputSnapshotLiveAndReconnect(t *testing.T) {
 	frame = client.next(t, "live", "message")
 	require.Equal(t, 5, frame.Start)
 	require.Equal(t, 6, frame.Offset)
-	require.NoError(t, h.persistChatInputRequestResolution(t.Context(), q.ID, "default", nil))
+	require.NoError(t, h.persistChatInputRequestResolution(targetOwnerContext(t), q.ID, "default", nil))
 	require.Equal(t, "", client.next(t, "live", "input_snapshot").Data)
 	client.conn.CloseNow()
 	approval, err := h.chatInputRequests.create("default", ex.ID, q.Questions, &persistence.ChatInstallationRequest{Manifest: []byte(`{"platform":"test","dependencies":[{"name":"sample"}]}`)})
@@ -137,7 +137,7 @@ func TestExecutionInputSnapshotInChrome(t *testing.T) {
 			}
 		case "/resolve":
 			for _, item := range []*chatInputRequest{q, approval} {
-				if err := h.persistChatInputRequestResolution(r.Context(), item.ID, project.ID, nil); err != nil {
+				if err := h.persistChatInputRequestResolution(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), item.ID, project.ID, nil); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
 				}
@@ -222,7 +222,7 @@ func TestExecutionInputSnapshotRemote(t *testing.T) {
 	for _, s := range []string{cmd.ProjectID, cmd.ExecID, remoteid.ID(sid, q.ID), "Remote choice"} {
 		require.Contains(t, frame.Data, s)
 	}
-	require.NoError(t, owner.persistChatInputRequestResolution(t.Context(), q.ID, project.ID, nil))
+	require.NoError(t, owner.persistChatInputRequestResolution(targetOwnerContext(t), q.ID, project.ID, nil))
 	require.Equal(t, "", client.next(t, cmd.ID, "input_snapshot").Data)
 }
 
