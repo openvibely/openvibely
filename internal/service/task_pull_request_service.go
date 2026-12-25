@@ -334,6 +334,21 @@ func branchPublicationMessage(repo *GitHubRepoRef, branch string, err error) str
 	return fmt.Sprintf("Could not %s %q in %q.", operation, branch, repo.Owner+"/"+repo.Name)
 }
 
+// manualPRLocalBase keeps the draft and snapshot on the same local history.
+// An upstream PR target may not have a matching branch in this checkout.
+func manualPRLocalBase(ctx context.Context, task *models.Task, target string) string {
+	fallback := strings.TrimSpace(task.MergeTargetBranch)
+	if target == "" || task.WorktreePath == "" {
+		return fallback
+	}
+	if fallback != "" && target != fallback {
+		if _, err := defaultRunGit(ctx, task.WorktreePath, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+target); err != nil {
+			return fallback
+		}
+	}
+	return target
+}
+
 func (s *TaskPullRequestService) openForTask(ctx context.Context, project *models.Project, task *models.Task, opts OpenTaskPullRequestOptions) (*OpenTaskPullRequestResult, error) {
 	if task == nil {
 		return nil, fmt.Errorf("task is required")
@@ -557,6 +572,10 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		return nil, errRemotePRChanged
 	}
 	sameRepo := strings.EqualFold(repoRef.FullName, headRepo.FullName)
+	localBase := task.MergeTargetBranch
+	if !opts.automatic && sameRepo {
+		localBase = manualPRLocalBase(ctx, task, createReq.Base)
+	}
 	publishResult, err := s.github.PublishBranch(ctx, headRepo, GitHubPublishBranchRequest{
 		RepoPath:             project.RepoPath,
 		WorktreePath:         task.WorktreePath,
@@ -567,7 +586,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		RequireNewBranch:     opts.automatic && existingPR == nil && expectedHead == "",
 		PreserveLocalHistory: !sameRepo || task.WorktreePath != "",
 		AllowSnapshot:        sameRepo,
-		LocalBaseBranch:      task.MergeTargetBranch,
+		LocalBaseBranch:      localBase,
 		CommitMessage:        commitMessage,
 		CommitterName:        "OpenVibely Bot",
 		CommitterEmail:       "bot@openvibely.ai",
