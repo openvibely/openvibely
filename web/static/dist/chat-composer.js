@@ -2288,7 +2288,7 @@
 				var finalTranscript = '';
 				var startPos = 0;
 				var existingText = '';
-				var initialValue = '';
+				var voiceSession = null;
 				var prefix = '';
 				var suffix = '';
 
@@ -2405,7 +2405,8 @@
 					finalTranscript = '';
 					startPos = messageInput.selectionStart ?? messageInput.value.length;
 					existingText = messageInput.value;
-					initialValue = messageInput.value;
+					var session = { draft: null };
+					voiceSession = session;
 					manualStop = false;
 
 					// Insert at cursor position or append
@@ -2416,12 +2417,15 @@
 					}
 
 					recognition.onstart = function() {
+						if (voiceSession !== session) return;
 						console.log('[STT] Recognition started');
 						// Start audio analysis for silence detection
 						startAudioAnalysis();
 					};
 
 					recognition.onresult = function(event) {
+						if (voiceSession !== session) return;
+						if (!isRecording && messageInput.value !== (session.draft ?? existingText)) return;
 						var interimTranscript = '';
 						for (var i = event.resultIndex; i < event.results.length; i++) {
 							var transcript = event.results[i][0].transcript;
@@ -2431,13 +2435,23 @@
 								interimTranscript += transcript;
 							}
 						}
-						// Show interim + final results in the editor
-						messageInput.value = prefix + finalTranscript + interimTranscript + suffix;
+						var speech = finalTranscript + interimTranscript;
+						if (!speech.trim()) {
+							if (session.draft !== null && messageInput.value === session.draft) {
+								messageInput.value = existingText;
+								messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+							}
+							session.draft = null;
+							return;
+						}
+						messageInput.value = prefix + speech + suffix;
+						session.draft = messageInput.value;
 						// Trigger input event for draft persistence
 						messageInput.dispatchEvent(new Event('input', { bubbles: true }));
 					};
 
 					recognition.onerror = function(event) {
+						if (voiceSession !== session) return;
 						if (event.error !== 'no-speech' && event.error !== 'aborted') {
 							console.error('Speech recognition error:', event.error);
 							reportSpeechError(event.error);
@@ -2446,6 +2460,7 @@
 					};
 
 					recognition.onend = function() {
+						if (voiceSession !== session) return;
 						console.log('[STT] Recognition ended, manualStop=' + manualStop);
 						// If continuous mode, restart unless manually stopped
 						if (isRecording && !manualStop) {
@@ -2596,15 +2611,17 @@
 				}
 
 				function autoSubmitVoiceFeedback() {
-					// Stop listening first
-					stopListening();
+					var session = voiceSession;
+					stopListening(true);
 
-					// Wait a moment for final transcript to be processed
+					// Only send an unchanged draft with speech from this recording.
 					setTimeout(function() {
-						// Submit the feedback if there's text
-							if (messageInput.value.trim()) {
-								safeSubmit();
-							}					}, 500);
+						if (!session || voiceSession !== session) return;
+						voiceSession = null;
+						if (session.draft === messageInput.value && messageInput.value.trim()) {
+							safeSubmit();
+						}
+					}, 500);
 				}
 
 				function resetRecordingUI() {
@@ -2621,7 +2638,8 @@
 					if (stopIcon) stopIcon.classList.add('hidden');
 				}
 
-				function stopListening() {
+				function stopListening(allowFinalResult) {
+					if (allowFinalResult !== true) voiceSession = null;
 					resetRecordingUI();
 					if (recognition) {
 						try { recognition.stop(); } catch (e) { /* ignore */ }
@@ -2636,7 +2654,7 @@
 						if (recognition?.finish) {
 							resetRecordingUI();
 							recognition.finish();
-						} else stopListening();
+						} else stopListening(true);
 					} else {
 						if (recognition) stopListening();
 						try {
@@ -2651,6 +2669,7 @@
 
 				// Discard pending results when the draft is submitted.
 				form.addEventListener('submit', function() {
+					voiceSession = null;
 					if (recognition) {
 						manualStop = true;
 						stopListening();

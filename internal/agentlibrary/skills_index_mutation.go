@@ -107,22 +107,12 @@ func updateAlwaysUseList(current []string, handle string, add bool) []string {
 // stripSkillsIndexFrontmatter returns the SKILLS.md body without the leading
 // frontmatter block. If no frontmatter is present, returns content unchanged.
 func stripSkillsIndexFrontmatter(content string) string {
-	if !strings.HasPrefix(content, "---") {
+	_, body, ok := SplitFrontmatter(content)
+	if !ok {
 		return content
 	}
-	rest := strings.TrimPrefix(content, "---")
-	rest = strings.TrimPrefix(rest, "\r")
-	rest = strings.TrimPrefix(rest, "\n")
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
-		return content
-	}
-	body := rest[end+len("\n---"):]
-	// Strip the CRLF/LF separator that follows the closing ---; any number of
-	// blank lines between the frontmatter and body are normalized away so that
-	// renderSkillsIndexContent can reliably add back exactly one blank line.
-	body = strings.TrimLeft(body, "\r\n")
-	return body
+	// The renderer adds its own blank line between the header and body.
+	return strings.TrimLeft(body, "\r\n")
 }
 
 // renderSkillsIndexContent assembles the final SKILLS.md file from meta + body.
