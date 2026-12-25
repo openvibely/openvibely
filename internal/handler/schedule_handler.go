@@ -334,7 +334,8 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 	cadenceOnly := false
 	original := c.FormValue("original_run_at")
 	submitted := c.FormValue("run_at")
-	changed := formValues.timezone != schedule.Timezone || original != "" && original != submitted
+	explicitStart := original != "" && original != submitted
+	changed := formValues.timezone != schedule.Timezone || explicitStart
 	if original == "" && schedule.NextRun != nil {
 		original = schedule.NextRun.In(schedule.Location()).Format("2006-01-02T15:04")
 	}
@@ -365,6 +366,7 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 	}
 
 	result, err := actModifySchedule(h, c.Request().Context(), service.ModifyAbsoluteScheduleRequest{
+		ExplicitStart:              explicitStart,
 		SettingsOnly:               settingsOnly,
 		CadenceOnly:                cadenceOnly,
 		TimezoneWithUnchangedStart: formValues.timezone != schedule.Timezone && submitted == original && formValues.repeatType != models.RepeatOnce,

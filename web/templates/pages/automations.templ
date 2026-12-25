@@ -1145,7 +1145,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.NextRunExact != "" {
 										data-next-run-exact={ base.NextRunExact }
 									}
-									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.RunAt == automationDraftStringConfig(node, "run_at") {
+									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && !base.StartEdited && base.RunAt == automationDraftStringConfig(node, "run_at") {
 										data-next-run={ base.NextRun }
 									}
 								>

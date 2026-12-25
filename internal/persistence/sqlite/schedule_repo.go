@@ -387,15 +387,22 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 
 // The timing update triggers clear exceptions for the old series. Restore
 // compatible moves in the same transaction as the new rule.
-func restoreScheduleMoves(ctx context.Context, exec sqlExecutor, id string, moves map[int64]int64) error {
-	if len(moves) == 0 {
+func restoreScheduleMoves(ctx context.Context, exec sqlExecutor, id string, start time.Time, moves map[int64]int64) error {
+	if moves == nil {
 		return nil
 	}
 	encoded, err := json.Marshal(moves)
 	if err != nil {
 		return err
 	}
-	_, err = exec.ExecContext(ctx, `UPDATE schedules SET occurrence_moves = ? WHERE id = ? AND occurrence_moves = '{}'`, string(encoded), id)
+	// Selecting the original start of a moved run can leave every rule field
+	// unchanged. In that case the trigger did not fire. Remove only the start
+	// exception so a concurrent drag of another run survives.
+	_, moved := moves[start.Unix()]
+	_, err = exec.ExecContext(ctx, `UPDATE schedules SET occurrence_moves = CASE
+		WHEN occurrence_moves = '{}' THEN ? ELSE json_remove(occurrence_moves, ?) END
+		WHERE id = ? AND (occurrence_moves = '{}' OR (next_run = run_at AND NOT ?))`,
+		string(encoded), fmt.Sprintf(`$."%d"`, start.Unix()), id, moved)
 	return err
 }
 
@@ -427,7 +434,7 @@ func (r *ScheduleRepo) UpdateForTask(ctx context.Context, s *models.Schedule, ta
 		if rowsAffected == 0 {
 			return persistence.ErrNotFound
 		}
-		return restoreScheduleMoves(ctx, exec, s.ID, s.OccurrenceMoves)
+		return restoreScheduleMoves(ctx, exec, s.ID, s.RunAt, s.OccurrenceMoves)
 	})
 	if err == nil {
 		r.notifyTask(ctx, taskID)

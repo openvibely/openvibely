@@ -2086,6 +2086,44 @@ func TestAutomationScheduleStaleTimezone(t *testing.T) {
 	}
 }
 
+func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
+	ctx := context.Background()
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	eleven := nine.Add(2 * time.Hour)
+	h := newAutomationSaveStoreHarness(t, "Schedule cadence")
+	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
+	config := candidate.Nodes[0].Config
+	config["run_at"], config["timezone"] = "2040-01-02T09:00", "UTC"
+	config["repeat_type"], config["repeat_interval"] = "daily", 1
+	request := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate}
+	first, err := h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	request.AutomationID = first.Definition.Automation.ID
+	repo, projectID, id := h.scheduleRepo, h.project.ID, automationResourceID(t, first.Definition, "schedule", "schedule")
+	require.NoError(t, repo.UpdateBatchForProject(ctx, projectID, []string{id}, func(s *models.Schedule) error {
+		return s.MoveOccurrences([]int64{nine.Unix(), nine.AddDate(0, 0, 7).Unix()}, func(slot time.Time) time.Time { return slot.Add(2 * time.Hour) }, time.Now())
+	}))
+	opened, err := h.drafts.LoadCurrentCandidate(ctx, projectID, request.AutomationID)
+	require.NoError(t, err)
+	request.Candidate = opened.Candidate
+	config = automationDraftNodeByKey(t, request.Candidate, "schedule").Config
+	base := request.Candidate.ScheduleBaseline["schedule"]
+	base.StartEdited = true
+	request.Candidate.ScheduleBaseline["schedule"] = base
+	config["run_at"] = "2040-01-02T09:00"
+	config["repeat_type"] = "weekly"
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	saved, err := repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, models.RepeatWeekly, saved.RepeatType)
+	require.Equal(t, nine, saved.RunAt)
+	require.Equal(t, &nine, saved.NextRun)
+	require.NotContains(t, saved.OccurrenceMoves, nine.Unix())
+	following := eleven.AddDate(0, 0, 7)
+	require.Equal(t, &following, saved.ComputeNextRun(nine))
+}
+
 func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
 	ctx := context.Background()
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)

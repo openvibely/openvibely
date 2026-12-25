@@ -489,7 +489,7 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 				if affected, _ := result.RowsAffected(); affected != 1 {
 					return nil, nil, fmt.Errorf("schedule for node %q no longer targets the task bound to that same node", write.NodeKey)
 				}
-				if err := restoreScheduleMoves(ctx, conn, scheduleID, write.OccurrenceMoves); err != nil {
+				if err := restoreScheduleMoves(ctx, conn, scheduleID, write.RunAt, write.OccurrenceMoves); err != nil {
 					return nil, nil, err
 				}
 			}

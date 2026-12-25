@@ -310,6 +310,11 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click(`[data-schedule-save]`)
 		b.evaluate(`Date.now=window.realNow; 'restored'`)
 		b.waitFor("elapsed run allows interval edit without changing start", `String(!document.querySelector('#automation-schedule-editor').open && document.querySelector('[name="node_first_repeat_interval"]').value==='5' && document.querySelector('[name="node_first_run_at"]').value==='2020-01-02T09:00')`, "true")
+		b.waitFor("repeat edit leaves the start untouched", `String(!JSON.parse(document.querySelector('[name=schedule_baseline]').value).first.StartEdited)`, "true")
+		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.evaluate(`document.querySelector('#automation-schedule-editor [name=run_at]').value='2040-04-05T09:00';'edited'`)
+		b.click(`[data-schedule-save]`)
+		b.waitFor("explicit time choice recorded for save", `String(Array.from(document.querySelectorAll('[name=schedule_baseline]')).every(el=>JSON.parse(el.value).first.StartEdited))`, "true")
 
 	})
 }

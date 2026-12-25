@@ -130,6 +130,11 @@ templ automationInspectorScript() {
     // Keep the original anchor for interval edits so Save can use the latest linked run.
     var timingChanged=minute!==start || (source.dataset.nextRun && form.elements.timezone.value!==fields.timezone.value);
     setField(fields.timezone,form.elements.timezone.value);
+    // Selecting the original time of a moved run can leave run_at unchanged.
+    if(minute!==start)root.querySelectorAll('[name=schedule_baseline]').forEach(function(field){
+     var baseline=JSON.parse(field.value||'{}'), base=baseline&&baseline[nodeKey(section)];
+     if(base){base.StartEdited=true;field.value=JSON.stringify(baseline);}
+    });
     if(timingChanged)delete source.dataset.nextRun;
     setField(fields.run_at,timingChanged?form.elements.run_at.value:original);
     setField(fields.repeat_type,repeat);

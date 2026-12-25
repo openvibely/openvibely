@@ -223,6 +223,20 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 	return s.WithMatchingMoves(moves, now)
 }
 
+// WithExplicitStart restores the selected start while retaining later moves
+// that still belong to the edited series.
+func (s Schedule) WithExplicitStart(previous Schedule, now time.Time) Schedule {
+	if previous.Timezone != s.Timezone && previous.RepeatType != RepeatOnce {
+		previous = previous.WithRecurringTimezone(s.Timezone, now)
+	}
+	s = s.WithMatchingMoves(previous.OccurrenceMoves, now)
+	if actual, ok := s.OccurrenceMoves[s.RunAt.Unix()]; ok && actual > now.Unix() {
+		delete(s.OccurrenceMoves, s.RunAt.Unix())
+		s.NextRun = s.ComputeNextRun(now)
+	}
+	return s
+}
+
 // WithMatchingMoves keeps moves whose original slots belong to the new rule.
 // The caller supplies the moves in the schedule's timezone.
 func (s Schedule) WithMatchingMoves(moves map[int64]int64, now time.Time) Schedule {
