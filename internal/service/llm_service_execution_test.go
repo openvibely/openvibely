@@ -1834,7 +1834,7 @@ func TestLLMService_ExecuteTaskWithAgent_SteeringFilesArePublishedOnlyOnDelivery
 			require.Len(t, replay[req.ExecID], 1)
 			require.Contains(t, replay[req.ExecID][0].TranscriptJSON, "checkpoint 2")
 			// Recovery uses persisted applied status, not the callback's lifetime.
-			requeued, err := threadInputRepo.RequeuePendingSteeringForExecution(ctx, req.ExecID)
+			requeued, err := threadInputRepo.CloseWorkerSteering(ctx, req.ExecID)
 			require.NoError(t, err)
 			require.Empty(t, requeued)
 
