@@ -59,7 +59,33 @@ func canShowMergeProblem(task models.Task) bool {
 	}
 }
 
+// Swarm parents can stay blocked while their children execute. Only change
+// the displayed state, keeping the stored status for actions and scheduling.
+func swarmIconStatus(task models.Task) models.TaskStatus {
+	if task.SwarmRole != models.SwarmRoleParent || models.IsTerminalStatus(task.Status) {
+		return task.Status
+	}
+	status := task.Status
+	for _, child := range task.SwarmChildren {
+		switch child.Status {
+		case models.StatusRunning:
+			if !child.WorkerCapacityQueued {
+				return models.StatusRunning
+			}
+			status = models.StatusQueued
+		case models.StatusPending, models.StatusQueued:
+			status = models.StatusQueued
+		}
+	}
+	// New backlog swarms are saved as blocked before a planner exists.
+	if status == models.StatusBlocked && task.Category == models.CategoryBacklog && task.SwarmStatus == "planning" && len(task.SwarmChildren) == 0 {
+		return models.StatusPending
+	}
+	return status
+}
+
 func Display(task models.Task) State {
+	task.Status = swarmIconStatus(task)
 	if task.Status == models.StatusRunning && task.WorkerCapacityQueued {
 		return State{Key: "queued", Label: "Queued", TextClass: "text-info"}
 	}
@@ -132,7 +158,7 @@ func Icon(task models.Task) templ.Component {
 			var templ_7745c5c3_Var2 string
 			templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression(state.Key).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/taskstate/taskstate.templ`, Line: 101, Col: 29}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/taskstate/taskstate.templ`, Line: 127, Col: 29}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var2)
 			if templ_7745c5c3_Err != nil {
@@ -163,7 +189,7 @@ func Icon(task models.Task) templ.Component {
 			var templ_7745c5c3_Var5 string
 			templ_7745c5c3_Var5, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Task state: " + state.Label).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/taskstate/taskstate.templ`, Line: 105, Col: 43}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/taskstate/taskstate.templ`, Line: 131, Col: 43}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var5)
 			if templ_7745c5c3_Err != nil {
