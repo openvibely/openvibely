@@ -101,8 +101,8 @@ func ValidateRepositorySync(ctx context.Context, p *models.Project, s models.Rep
 }
 
 type syncRecord struct {
-	Path, Remote, Branch string
-	At                   int64
+	Fingerprint, Remote, Branch string
+	At                          int64
 }
 
 func (ws *WorktreeService) RepositorySyncOptions(ctx context.Context, p *models.Project) (RepositorySyncOptions, error) {
@@ -117,7 +117,7 @@ func (ws *WorktreeService) RepositorySyncOptions(ctx context.Context, p *models.
 	if ws.settingsRepo != nil {
 		raw, _ := ws.settingsRepo.Get(ctx, "repository_sync.last."+p.ID)
 		var r syncRecord
-		if json.Unmarshal([]byte(raw), &r) == nil && r.Path == p.RepoPath && r.Remote == o.Settings.Remote && r.Branch == o.Settings.Branch {
+		if json.Unmarshal([]byte(raw), &r) == nil && r.Fingerprint == p.RepositorySyncFingerprint() && r.Remote == o.Settings.Remote && r.Branch == o.Settings.Branch {
 			o.LastSync = r.At
 		}
 	}
@@ -167,7 +167,7 @@ func (ws *WorktreeService) syncRepositoryLocked(ctx context.Context, p *models.P
 	}
 	at := time.Now().Unix()
 	if ws.settingsRepo != nil {
-		data, _ := json.Marshal(syncRecord{dir, s.Remote, s.Branch, at})
+		data, _ := json.Marshal(syncRecord{Fingerprint: p.RepositorySyncFingerprint(), Remote: s.Remote, Branch: s.Branch, At: at})
 		if err := ws.settingsRepo.Set(ctx, "repository_sync.last."+p.ID, string(data)); err != nil {
 			return at, errors.New("Repository synced, but the timestamp could not be saved.")
 		}
