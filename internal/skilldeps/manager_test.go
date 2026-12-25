@@ -1,14 +1,20 @@
 package skilldeps
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -207,5 +213,114 @@ func TestCancellationPreservesCachedExecutable(t *testing.T) {
 	cached, err := manager.Resolve(context.Background(), []Dependency{dep})
 	if err != nil || cached[0].Status != "cached" {
 		t.Fatalf("offline cache after cancellation: %v %v", cached, err)
+	}
+}
+
+func TestPackageReadyDataSurvivesInstallAndReuse(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a shell executable")
+	}
+	for _, format := range []string{"zip", "tar.gz"} {
+		t.Run(format, func(t *testing.T) {
+			const version = "dataset-v1"
+			name := ".ready"
+			if format == "tar.gz" {
+				name += "/version"
+			}
+			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then exit 0; fi\ncat \"$(dirname \"$0\")/" + name + "\"\n"
+			files := map[string]string{"tool": script, name: version}
+			var data bytes.Buffer
+			if format == "zip" {
+				w := zip.NewWriter(&data)
+				for path, body := range files {
+					f, err := w.Create(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := io.WriteString(f, body); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				gz := gzip.NewWriter(&data)
+				w := tar.NewWriter(gz)
+				for path, body := range files {
+					if err := w.WriteHeader(&tar.Header{Name: path, Mode: 0644, Size: int64(len(body))}); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := io.WriteString(w, body); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := gz.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var downloads atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { downloads.Add(1); w.Write(data.Bytes()) }))
+			defer server.Close()
+			m := &Manager{CacheDir: t.TempDir(), Platform: runtime.GOOS + "/" + runtime.GOARCH, Client: server.Client()}
+			pkg := Package{URL: server.URL, SHA256: fmt.Sprintf("%x", sha256.Sum256(data.Bytes())), Format: format, Executable: "tool"}
+			d := Dependency{Name: "tool", Version: "1.0.0", HealthCheck: []string{"--version"}, Packages: map[string]Package{m.Platform: pkg}}
+			deps := []Dependency{d}
+			ctx := context.Background()
+			check := func(r []Result, err error, status string) {
+				t.Helper()
+				if err != nil || len(r) != 1 || r[0].Status != status {
+					t.Fatalf("want %s: %+v %v", status, r, err)
+				}
+				tool := r[0].Executable
+				b, err := os.ReadFile(filepath.Join(filepath.Dir(tool), name))
+				if err != nil || string(b) != version {
+					t.Errorf("data after %s: %q %v", status, b, err)
+				}
+				out, err := exec.CommandContext(ctx, tool).Output()
+				if err != nil || string(out) != version {
+					t.Errorf("output after %s: %q %v", status, out, err)
+				}
+			}
+			r, err := m.Resolve(ctx, deps)
+			check(r, err, "installed")
+			r, err = m.Resolve(ctx, deps)
+			check(r, err, "cached")
+			r, err = m.ResolveWithInstallPrompt(ctx, testSkill(), deps, nil)
+			check(r, err, "cached")
+			if downloads.Load() != 1 {
+				t.Fatalf("downloads: %d", downloads.Load())
+			}
+		})
+	}
+}
+
+func TestLegacyMarkerDoesNotProvePackageDataIntact(t *testing.T) {
+	m, d, downloads := installationFixture(t)
+	p := d.Packages[m.Platform]
+	manifest, err := json.Marshal(struct {
+		Package Package
+		Check   []string
+	}{p, d.HealthCheck})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(m.CacheDir, d.Name, d.Version, m.Platform, fmt.Sprintf("%x", sha256.Sum256(manifest)))
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(p.Executable)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	script := []byte("#!/bin/sh\nexit 0\n")
+	if err := os.WriteFile(filepath.Join(root, p.Executable), script, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".ready"), []byte(fmt.Sprintf("%x", sha256.Sum256(script))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.ResolveWithInstallPrompt(context.Background(), testSkill(), []Dependency{d}, nil)
+	if !errors.Is(err, ErrApprovalRequired) || downloads.Load() != 0 {
+		t.Fatalf("legacy cache accepted or downloaded without approval: %v", err)
 	}
 }

@@ -2558,6 +2558,7 @@ func TestPublishBranchParentsBaseWhenRemoteTaskBranchIsBehind(t *testing.T) {
 }
 
 func TestPublishBranchNoOpsWhenDesiredTreeMatchesRemoteTaskBranch(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
 	ctx := context.Background()
@@ -2573,6 +2574,8 @@ func TestPublishBranchNoOpsWhenDesiredTreeMatchesRemoteTaskBranch(t *testing.T) 
 		t.Fatalf("write tracked file: %v", err)
 	}
 
+	runGitTest(t, repoDir, "checkout", "-b", "task/api-publish")
+	runGitTest(t, repoDir, "commit", "-am", "Already published")
 	remoteBaseSHA := "1111111111111111111111111111111111111111"
 	remoteBranchSHA := "2222222222222222222222222222222222222222"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2604,13 +2607,20 @@ func TestPublishBranchNoOpsWhenDesiredTreeMatchesRemoteTaskBranch(t *testing.T) 
 
 	svc := NewGitHubService(settingsRepo, "", "", "", "")
 	svc.apiBaseURL = server.URL
-	if _, err := svc.PublishBranch(ctx, &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubPublishBranchRequest{
-		RepoPath:      repoDir,
-		Branch:        "task/api-publish",
-		BaseBranch:    "main",
-		CommitMessage: "Do not duplicate published tree",
-	}); err != nil {
+	result, err := svc.PublishBranch(ctx, &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubPublishBranchRequest{
+		WorktreePath:         repoDir,
+		PreserveLocalHistory: true,
+		AllowSnapshot:        true,
+		ExpectedHeadSHA:      remoteBranchSHA,
+		Branch:               "task/api-publish",
+		BaseBranch:           "main",
+		CommitMessage:        "Do not duplicate published tree",
+	})
+	if err != nil {
 		t.Fatalf("PublishBranch returned error: %v", err)
+	}
+	if result.HeadSHA != remoteBranchSHA || result.CreatedCommit {
+		t.Fatalf("expected unchanged legacy branch, got %+v", result)
 	}
 }
 
@@ -2756,6 +2766,16 @@ func TestPublishBranchCreatesRemoteBranchAtBaseWhenNoChangesAndBranchAbsent(t *t
 	}
 	if !sawCreateRef {
 		t.Fatal("expected branch ref creation")
+	}
+	sawCreateRef = false
+	req := GitHubPublishBranchRequest{RepoPath: repoDir, Branch: "task/api-publish", BaseBranch: "main", CommitMessage: "Publish follow-up", ExpectedHeadSHA: strings.Repeat("a", 40)}
+	repo := &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}
+	if _, err := svc.PublishBranch(ctx, repo, req); !errors.Is(err, errRemotePRChanged) {
+		t.Fatalf("missing open PR branch should fail: %v", err)
+	}
+	req.AllowMissingBranch = true
+	if _, err := svc.PublishBranch(ctx, repo, req); err != nil || !sawCreateRef {
+		t.Fatalf("expected deleted branch to be recreated: %v", err)
 	}
 }
 

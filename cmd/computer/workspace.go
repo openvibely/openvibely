@@ -227,12 +227,18 @@ func (w workspaceFS) Open(path string) (*os.File, error) {
 	return openWorkspaceFile(w.root, p, os.O_RDONLY, false)
 }
 func (w workspaceFS) ReadFile(path string) ([]byte, error) {
+	return w.ReadFileContext(context.Background(), path)
+}
+func (w workspaceFS) ReadFileContext(ctx context.Context, path string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f, err := w.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, transferLimit+1))
+	data, err := io.ReadAll(agenttools.ReaderWithContext(ctx, io.LimitReader(f, transferLimit+1)))
 	if len(data) > transferLimit {
 		return nil, fmt.Errorf("choose a regular file up to 25 MB")
 	}
