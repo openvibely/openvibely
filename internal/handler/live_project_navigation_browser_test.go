@@ -337,12 +337,19 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
 	project := createProject(t, h, "Swarm")
 	parent := createTask(t, h, project.ID, "Swarm", func(task *models.Task) {
 		task.SwarmRole = models.SwarmRoleParent
+		task.Status = models.StatusBlocked
 		task.Category = models.CategoryBacklog
 	})
 	worker := createTask(t, h, project.ID, "Worker", func(task *models.Task) {
 		task.SwarmRole = models.SwarmRoleWorker
 		task.ParentTaskID = &parent.ID
 		task.Category = models.CategoryBacklog
+	})
+	createTask(t, h, project.ID, "Reviewer", func(task *models.Task) {
+		task.SwarmRole = models.SwarmRoleReviewer
+		task.SwarmSequence = 900
+		task.ParentTaskID = &parent.ID
+		task.Status = models.StatusBlocked
 	})
 	app.POST("/test/worker", func(c echo.Context) error {
 		ctx := c.Request().Context()
@@ -363,7 +370,17 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
    throw Error('missing swarm update: '+text);
  }
  try {
+   function checkIcons(expected) {
+     const selectors=['#kanban-board .card'];
+     // The sidebar loads with the first live snapshot.
+     if(window.openVibelyTasks?.sequence) selectors.push('#task-list-groups .task-list-row');
+     for (const selector of selectors) {
+       const icon=document.querySelector(selector+' [data-task-state-icon]');
+       if(icon?.dataset.taskState!==expected) throw Error(selector+' expected '+expected+', got '+icon?.dataset.taskState);
+     }
+   }
    const initial=details();
+   checkIcons('queued');
    function checkFocus(stage,selector='summary') {
      if(document.activeElement!==details().querySelector(selector)) throw Error(stage+' lost focus on '+selector);
    }
@@ -373,6 +390,7 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
    if(!initial.open || window.openVibelyTasks?.sequence) throw Error('expected expanded server-rendered list');
    await fetch('/test/allow-snapshot',{method:'POST'});
    await waitFor('Worker');
+   checkIcons('queued');
    if(initial.isConnected || !details().open) throw Error('initial snapshot collapsed the list');
    checkFocus('snapshot');
    await fetch('/test/worker?title=Renamed',{method:'POST'});
@@ -380,7 +398,8 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
    if(!details().open) throw Error('worker rename collapsed the list');
    checkFocus('rename');
    await fetch('/test/worker',{method:'POST'});
-   await waitFor('1 running');
+   await waitFor('1 running · 1 blocked');
+   checkIcons('running');
    if(!details().open) throw Error('worker start collapsed the list');
    checkFocus('start');
    details().querySelector('summary').click();
