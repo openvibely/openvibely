@@ -2437,6 +2437,10 @@
 						}
 						var speech = finalTranscript + interimTranscript;
 						if (!speech.trim()) {
+							if (session.draft !== null && messageInput.value === session.draft) {
+								messageInput.value = existingText;
+								messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+							}
 							session.draft = null;
 							return;
 						}
