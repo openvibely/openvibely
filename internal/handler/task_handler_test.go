@@ -1404,3 +1404,26 @@ func TestHandler_SwarmChildDetailLoadsOnlySameProjectParentSummary(t *testing.T)
 	require.NotContains(t, crossResponse.Body.String(), "Foreign Secret Title")
 	assertContains(t, crossResponse, ">"+foreignParent.ID+"</span>")
 }
+
+func TestHandler_SwarmWorkflowInitialWorkerCapacity(t *testing.T) {
+	h, e, _, _ := setupTestHandlerWithStores(t)
+	parent := createTask(t, h, "default", "Release", func(task *models.Task) {
+		task.SwarmRole, task.Status = models.SwarmRoleParent, models.StatusBlocked
+	})
+	for _, status := range []models.ExecutionStatus{models.ExecQueued, models.ExecRunning} {
+		worker := createTask(t, h, parent.ProjectID, string(status), func(task *models.Task) {
+			task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRoleWorker
+			task.Category, task.Status = models.CategoryActive, models.StatusRunning
+		})
+		require.NoError(t, h.execRepo.Create(t.Context(), &models.Execution{TaskID: worker.ID, Status: status}))
+		if status == models.ExecQueued {
+			child := htmxGet(e, "/tasks/"+worker.ID+"?project_id=default&tab=chaining")
+			assertContains(t, child, "Swarm parent · Queued")
+		}
+	}
+	response := htmxGet(e, "/tasks/"+parent.ID+"?project_id=default&tab=chaining")
+	assertCode(t, response, http.StatusOK)
+	assertContains(t, response, "2 workers · 0/2 done · 1 running · 1 waiting")
+	assertContains(t, response, "Worker · Queued")
+	assertContains(t, response, "Worker · In progress")
+}
