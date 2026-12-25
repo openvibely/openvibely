@@ -594,6 +594,11 @@ func (r *ExecutionRepo) SetAgentConfigIfEmpty(ctx context.Context, id, agentConf
 	return nil
 }
 
+func reasoningAccessPredicate(ctx context.Context, edit bool) string {
+	return `EXISTS (SELECT 1 FROM tasks t WHERE t.id=executions.task_id AND ` +
+		scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", edit) + `)`
+}
+
 func (r *ExecutionRepo) ReplaceReasoningReplay(ctx context.Context, id, reasoningContent string, messages []models.ExecutionReplayMessage) error {
 	tx, cleanup, err := beginImmediateTx(ctx, r.db)
 	if err != nil {
@@ -601,9 +606,15 @@ func (r *ExecutionRepo) ReplaceReasoningReplay(ctx context.Context, id, reasonin
 	}
 	defer cleanup()
 
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE executions SET reasoning_content = ? WHERE id = ?`, reasoningContent, id); err != nil {
+	result, err := tx.ExecContext(ctx,
+		`UPDATE executions SET reasoning_content = ? WHERE id = ? AND `+reasoningAccessPredicate(ctx, true), reasoningContent, id)
+	if err != nil {
 		return fmt.Errorf("updating execution reasoning content: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return persistence.ErrProjectDenied
 	}
 	if err := replaceExecutionReplayMessages(ctx, tx, id, messages); err != nil {
 		return err
@@ -622,7 +633,7 @@ func (r *ExecutionRepo) ReasoningContentByIDs(ctx context.Context, ids []string)
 	}
 
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, COALESCE(reasoning_content, '') FROM executions WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+		`SELECT id, COALESCE(reasoning_content, '') FROM executions WHERE id IN (`+strings.Join(placeholders, ",")+`) AND `+reasoningAccessPredicate(ctx, false), args...)
 	if err != nil {
 		return nil, fmt.Errorf("loading execution reasoning content: %w", err)
 	}

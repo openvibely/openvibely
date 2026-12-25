@@ -28,7 +28,7 @@ func TestChatReplayHistorySharedAcrossProviders(t *testing.T) {
 	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderOllama} {
 		for _, mode := range []string{"complete", "checkpoint-covered", "checkpoint-outside-window", "reset", "deleted"} {
 			t.Run(string(provider)+"/"+mode, func(t *testing.T) {
-				ctx := context.Background()
+				ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 				stores := teststores.New(t).Stores
 				config := models.LLMConfig{ID: "config", Provider: provider, Model: "fixture", ContextWindow: 100000000, ProviderContextWindow: 100000000}
 				var history []models.Execution

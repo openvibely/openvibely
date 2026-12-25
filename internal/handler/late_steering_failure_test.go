@@ -51,7 +51,7 @@ func TestLateSteeringCommitSurvivesModelFailureCleanup(t *testing.T) {
 
 func TestLateSteeringPreparationPropagatesCheckpointFailure(t *testing.T) {
 	h, _, configs, env := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agent := createAgent(t, configs)
 	agent.Provider = models.ProviderOpenAI
 	project := createProject(t, h, "Preparation failure")

@@ -17,7 +17,7 @@ import (
 )
 
 func TestResponsesRecorderAfterSteeringSavesOnlyCurrentContext(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "recorder", Category: models.CategoryChat, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))

@@ -12,15 +12,30 @@ import (
 // which is visible only to current organization administrators. Server recovery
 // without a principal may enumerate work, but restores the saved actor to run it.
 func workspaceChatPredicate(ctx context.Context, projectColumn, ownerColumn string) string {
-	p, ok := models.PrincipalFromContext(ctx)
-	if !ok {
+	if _, ok := models.PrincipalFromContext(ctx); !ok {
 		return "1=1"
 	}
-	orgColumn := strings.TrimSuffix(ownerColumn, "chat_owner_user_id") + "chat_org_id"
-	org := memberOrgSQL(ctx)
-	user := textLiteral(p.UserID)
-	return "((" + accessibleProjectPredicate(ctx, projectColumn, false) + " AND " + projectColumn + "!='__all_projects__') OR (" + projectColumn + "='__all_projects__' AND " + orgColumn + "=" + org + " AND (" + ownerColumn + "=" + user + " OR (" + ownerColumn + "='' AND EXISTS (SELECT 1 FROM org_memberships m WHERE m.user_id=" + user + " AND m.org_id=" + org + " AND m.role IN ('owner','admin'))))))"
+	return scopedChatTaskPredicate(ctx, projectColumn, ownerColumn, false)
 }
+
+// Project tasks use project grants. Personal workspace chats use their saved
+// owner and organization because they have no real project membership.
+func scopedChatTaskPredicate(ctx context.Context, projectColumn, ownerColumn string, edit bool) string {
+	project := accessibleProjectPredicate(ctx, projectColumn, edit)
+	if persistence.ServerMaintenance(ctx) {
+		return project
+	}
+	orgColumn := strings.TrimSuffix(ownerColumn, "chat_owner_user_id") + "chat_org_id"
+	org := readOrgSQL(ctx)
+	personal := orgColumn + "=" + org
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		user := textLiteral(p.UserID)
+		legacy := ownerColumn + "='' AND EXISTS (SELECT 1 FROM org_memberships m WHERE m.user_id=" + user + " AND m.org_id=" + org + " AND m.role IN ('owner','admin'))"
+		personal += " AND (" + ownerColumn + "=" + user + " OR (" + legacy + "))"
+	}
+	return "((" + project + " AND " + projectColumn + "!='__all_projects__') OR (" + projectColumn + "='__all_projects__' AND " + personal + "))"
+}
+
 func workspaceExecutionPredicate(ctx context.Context) string {
 	return "EXISTS (SELECT 1 FROM tasks chat_task WHERE chat_task.id=e.task_id AND " + workspaceChatPredicate(ctx, "chat_task.project_id", "chat_task.chat_owner_user_id") + ")"
 }

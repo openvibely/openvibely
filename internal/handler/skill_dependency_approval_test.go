@@ -819,7 +819,7 @@ func seedPendingInstallationTranscript(t *testing.T, h *Handler, execution, ques
 		t.Fatal(err)
 	}
 	transcript, _ := json.Marshal([]any{map[string]any{"role": "user", "content": "original request"}, map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"id": "original-call", "type": "function", "function": map[string]any{"name": "skill_view", "arguments": string(meta.ToolArguments)}}}}, map[string]any{"role": "tool", "tool_call_id": "original-call", "content": contracts.PendingSkillInputPrefix + question}})
-	if err := h.execRepo.ReplaceReasoningReplay(context.Background(), execution, "", []models.ExecutionReplayMessage{{TranscriptJSON: string(transcript)}}); err != nil {
+	if err := h.execRepo.ReplaceReasoningReplay(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), execution, "", []models.ExecutionReplayMessage{{TranscriptJSON: string(transcript)}}); err != nil {
 		t.Fatal(err)
 	}
 }

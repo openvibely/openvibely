@@ -18,6 +18,7 @@ import (
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	llmprompt "github.com/openvibely/openvibely/internal/llm/prompt"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
 	"github.com/stretchr/testify/require"
@@ -917,7 +918,7 @@ func TestOAuthInferenceUsesOnlyConfiguredAccessTokenHeader(t *testing.T) {
 }
 
 func TestPrepareClientHistoryUsesSuppliedReasoning(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
 	agentRepo := storeEnv.Stores.LLMConfigs
@@ -964,7 +965,7 @@ func TestPrepareClientHistoryUsesSuppliedReasoning(t *testing.T) {
 }
 
 func TestPrepareClientHistoryPreservesSteeringMessageBoundaries(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
 	agentRepo := storeEnv.Stores.LLMConfigs
@@ -1030,7 +1031,7 @@ func TestPrepareClientHistoryPreservesSteeringMessageBoundaries(t *testing.T) {
 }
 
 func TestPrepareClientHistoryPreservesToolTranscript(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
 	agentRepo := storeEnv.Stores.LLMConfigs
@@ -1086,7 +1087,7 @@ func TestPrepareClientHistoryPreservesToolTranscript(t *testing.T) {
 }
 
 func TestPersistReasoningContentClearsStaleReasoning(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
 	agentRepo := storeEnv.Stores.LLMConfigs
@@ -1269,7 +1270,7 @@ func TestCompatibleOutputBudgetsSentToServer(t *testing.T) {
 }
 
 func TestNonKimiAdapterPersistsReplay(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
 	agentRepo := storeEnv.Stores.LLMConfigs

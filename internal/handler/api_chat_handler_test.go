@@ -1823,7 +1823,7 @@ func setAPIChatStatusHeavyExecutionFields(ctx context.Context, db *teststores.En
 	largeReasoning := strings.Repeat("large reasoning content ", 8192)
 	largeDiff := strings.Repeat("large diff output ", 8192)
 	execs := db.Executions
-	if err := execs.ReplaceReasoningReplay(ctx, execID, largeReasoning, nil); err != nil {
+	if err := execs.ReplaceReasoningReplay(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execID, largeReasoning, nil); err != nil {
 		return err
 	}
 	return execs.UpdateDiffOutput(ctx, execID, largeDiff)
