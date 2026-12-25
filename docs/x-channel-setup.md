@@ -74,7 +74,7 @@ OpenVibely saves streamed mentions in an encrypted SQLite inbox for each receivi
 
 Polling reads up to eight pages per pass, oldest posts processed first. High volume, outages, protected posts and implicit replies can leave gaps. No personal session is used.
 
-Inspect `Streaming`, `Polling`, `Problem`, `StreamRetryAt`, `Paused` and `LastGap` in `GET /channels/x/accounts?project_id=PROJECT`. `Polling` indicates fallback mode. Check `Problem` for failed reads and `Paused` for spending or rate limits. `StreamRetryAt` and `LastGap` are Unix timestamps for the next stream attempt and the last possible interruption. A missing app bearer leaves the account in polling mode with no stream retry scheduled.
+Inspect `Streaming`, `Polling`, `Problem`, `StreamRetryAt`, `Paused`, `RateLimits` and `LastGap` in `GET /channels/x/accounts?project_id=PROJECT`. `Polling` indicates fallback mode. Check `Problem` for failed reads and `Paused` for the next spending window change. `RateLimits` maps each throttled HTTP method and endpoint to its Unix reset time. An app-level limit applies to that endpoint across accounts sharing the app. A user limit applies only to that account. A stream limit allows polling and outbound posts. Limits survive restart and expire automatically. When X supplies no scope, OpenVibely treats bearer streaming as app-wide and authenticated user requests as account-specific. If X gives no retry time, the default wait is 15 minutes. `StreamRetryAt` and `LastGap` are Unix timestamps for the next stream attempt and the last possible interruption. A missing app bearer leaves the account in polling mode with no stream retry scheduled.
 
 ## Actions and approvals
 

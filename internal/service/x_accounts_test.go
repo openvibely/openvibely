@@ -313,7 +313,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.True(t, send(second, "still works").OK)
 	raw, _ := json.Marshal(g)
 	require.NotContains(t, string(raw), "access-")
-	require.NoError(t, db.XPause(ctx, "app", time.Now().Unix()+60))
+	require.NoError(t, db.XLimit(ctx, "app", "", "POST /tweets", time.Now().Unix()+60))
 	require.False(t, send(second, "limited").OK)
 }
 
@@ -360,8 +360,9 @@ func TestXStreamDeniedOrThrottled(t *testing.T) {
 				var retry channel.RetryAfter
 				require.ErrorAs(t, err, &retry)
 				require.Positive(t, retry.Delay)
-				require.Greater(t, status[0].Paused, time.Now().Unix())
-				require.Error(t, db.XReserve(ctx, g, 1))
+				require.Greater(t, status[0].RateLimits[xStreamEndpoint], time.Now().Unix())
+				require.Zero(t, status[0].Paused)
+				require.NoError(t, db.XReserve(ctx, g, 1))
 			}
 		})
 	}

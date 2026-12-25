@@ -59,9 +59,9 @@ func (s *ChannelStore) XLoad(ctx context.Context, id string) (g persistence.XGra
 	c.ID = id
 	c.Provider = "x"
 	c.OwnerKind = "organization"
-	err = s.db.QueryRowContext(ctx, `SELECT c.owner_id,c.scope,c.account,c.display_name,c.config,c.enabled,c.revision,a.sealed,g.sealed,g.version,a.cap,g.cap,g.estimate,g.problem,g.subscription,g.last_gap,a.paused,
+	err = s.db.QueryRowContext(ctx, `SELECT c.owner_id,c.scope,c.account,c.display_name,c.config,c.enabled,c.revision,a.sealed,g.sealed,g.version,a.cap,g.cap,g.estimate,g.problem,g.subscription,g.last_gap,
  coalesce((SELECT sum(amount) FROM x_cost WHERE connection=c.id AND at>unixepoch()-86400),0) AS account_usage,coalesce((SELECT sum(amount) FROM x_cost WHERE client=a.client AND at>unixepoch()-86400),0) AS app_usage
- FROM channel_connections c JOIN x_grants g ON g.connection=c.id JOIN x_apps a ON a.client=g.client AND a.owner=c.owner_id WHERE c.id=? AND c.provider='x' AND a.client=c.scope`, id).Scan(&c.OwnerID, &c.Scope, &c.Account, &c.DisplayName, &c.Config, &c.Enabled, &c.Revision, &g.App, &g.Token, &g.Version, &g.AppCap, &g.Cap, &g.Estimate, &g.Problem, &g.Subscription, &g.LastGap, &g.Paused, &g.Used, &g.AppUsed)
+ FROM channel_connections c JOIN x_grants g ON g.connection=c.id JOIN x_apps a ON a.client=g.client AND a.owner=c.owner_id WHERE c.id=? AND c.provider='x' AND a.client=c.scope`, id).Scan(&c.OwnerID, &c.Scope, &c.Account, &c.DisplayName, &c.Config, &c.Enabled, &c.Revision, &g.App, &g.Token, &g.Version, &g.AppCap, &g.Cap, &g.Estimate, &g.Problem, &g.Subscription, &g.LastGap, &g.Used, &g.AppUsed)
 	return
 }
 func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistence.XGrant, def, migrate bool) error {
@@ -154,12 +154,33 @@ func (s *ChannelStore) XReserve(ctx context.Context, g persistence.XGrant, cost 
 			return err
 		}
 		return channelChange(q.ExecContext(ctx, `INSERT INTO x_cost(client,connection,amount) SELECT ?1,?2,?3 WHERE
- coalesce((SELECT sum(amount) FROM x_cost WHERE client=?1),0)<=?4-?3 AND coalesce((SELECT sum(amount) FROM x_cost WHERE connection=?2),0)<=?5-?3 AND NOT EXISTS(SELECT 1 FROM x_apps WHERE client=?1 AND (paused>unixepoch() OR owner<>?6 OR cap<>?4)) AND (?7=0 OR EXISTS(SELECT 1 FROM channel_connections WHERE id=?2 AND enabled AND revision=?7))`, g.C.Scope, g.C.ID, cost, g.AppCap, g.Cap, g.C.OwnerID, g.C.Revision))
+ coalesce((SELECT sum(amount) FROM x_cost WHERE client=?1),0)<=?4-?3 AND coalesce((SELECT sum(amount) FROM x_cost WHERE connection=?2),0)<=?5-?3 AND NOT EXISTS(SELECT 1 FROM x_apps WHERE client=?1 AND (owner<>?6 OR cap<>?4)) AND (?7=0 OR EXISTS(SELECT 1 FROM channel_connections WHERE id=?2 AND enabled AND revision=?7))`, g.C.Scope, g.C.ID, cost, g.AppCap, g.Cap, g.C.OwnerID, g.C.Revision))
 	})
 }
-func (s *ChannelStore) XPause(ctx context.Context, client string, until int64) error {
-	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_apps SET paused=max(paused,?) WHERE client=?`, until, client))
+func (s *ChannelStore) XLimit(ctx context.Context, client, account, endpoint string, until int64) error {
+	return channelChange(execBoundSQLite(ctx, s.db, `INSERT INTO x_rate_limits(client,account,endpoint,until) VALUES(?,?,?,?)
+ ON CONFLICT(client,account,endpoint) DO UPDATE SET until=max(until,excluded.until)`, client, account, endpoint, until))
 }
+
+// Return the later reset when both the user and app have exhausted a bucket.
+func (s *ChannelStore) XLimits(ctx context.Context, client, account string) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT endpoint,max(until) FROM x_rate_limits WHERE client=? AND account IN ('',?) AND until>unixepoch() GROUP BY endpoint`, client, account)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	limits := make(map[string]int64)
+	for rows.Next() {
+		var endpoint string
+		var until int64
+		if err := rows.Scan(&endpoint, &until); err != nil {
+			return nil, err
+		}
+		limits[endpoint] = until
+	}
+	return limits, rows.Err()
+}
+
 func (s *ChannelStore) XProblem(ctx context.Context, g persistence.XGrant, msg string) error {
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET problem=? WHERE connection=? AND version=? AND problem<>'reauthorize'
  AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled AND revision=?)
@@ -284,9 +305,9 @@ func (s *ChannelStore) XResumeAt(ctx context.Context, g persistence.XGrant) (int
         sum(amount) FILTER (WHERE connection=?2) AS used,
         min(at) FILTER (WHERE connection=?2) AS first
  FROM x_cost WHERE client=?1 AND at>unixepoch()-86400
- ) SELECT max(paused,CASE WHEN app_used>?3-?4 THEN app_first+86400 ELSE 0 END,
+ ) SELECT max(CASE WHEN app_used>?3-?4 THEN app_first+86400 ELSE 0 END,
  CASE WHEN used>?5-?4 THEN first+86400 ELSE 0 END)
- FROM x_apps,usage WHERE client=?1`, g.C.Scope, g.C.ID, g.AppCap, g.Estimate, g.Cap).Scan(&at)
+ FROM usage`, g.C.Scope, g.C.ID, g.AppCap, g.Estimate, g.Cap).Scan(&at)
 	return at, err
 }
 

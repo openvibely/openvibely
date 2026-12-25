@@ -9,10 +9,10 @@ import (
 
 // Only ciphertext crosses the storage boundary. Amounts are micro-USD.
 type XGrant struct {
-	C                                                              channel.Connection
-	App, Token                                                     []byte `json:"-"`
-	Version, AppCap, Cap, Estimate, Used, AppUsed, LastGap, Paused int64
-	Problem, Subscription                                          string
+	C                                                      channel.Connection
+	App, Token                                             []byte `json:"-"`
+	Version, AppCap, Cap, Estimate, Used, AppUsed, LastGap int64
+	Problem, Subscription                                  string
 }
 
 // XWrite identifies one delivery step separately from its duplicate-content guard.
@@ -51,7 +51,8 @@ type XStore interface {
 	XResumeAt(context.Context, XGrant) (int64, error)
 	XSubscription(context.Context, channel.Connection, string) error
 	XGap(context.Context, channel.Connection) error
-	XPause(context.Context, string, int64) error
+	XLimit(context.Context, string, string, string, int64) error
+	XLimits(context.Context, string, string) (map[string]int64, error)
 	XProblem(context.Context, XGrant, string) error
 	XReserveWrite(context.Context, channel.Connection, XWrite) error
 	XFinishWrite(context.Context, string, string, string) error

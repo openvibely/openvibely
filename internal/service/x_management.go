@@ -20,6 +20,7 @@ type XStatus struct {
 	Problem                                               string
 	Streaming, Polling                                    bool
 	StreamRetryAt                                         int64
+	RateLimits                                            map[string]int64
 }
 
 func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error) {
@@ -44,7 +45,11 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 		if err != nil {
 			return nil, err
 		}
-		v := XStatus{AppRevision: xDigest(string(g.App)), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Paused: g.Paused, Problem: g.Problem}
+		v := XStatus{AppRevision: xDigest(string(g.App)), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Problem: g.Problem}
+		v.RateLimits, err = x.db.XLimits(ctx, c.Scope, c.Account)
+		if err != nil {
+			return nil, err
+		}
 		if json.Unmarshal([]byte(g.C.Config), &v.Options) != nil {
 			return nil, channel.ErrUnavailable
 		}
@@ -63,7 +68,7 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 		x.mu.Unlock()
 		if v.Problem == "" || v.Problem == errXBudget.Error() {
 			v.Problem = ""
-			if g.Paused > time.Now().Unix() || xBudgetExhausted(g) {
+			if xBudgetExhausted(g) {
 				v.Problem = errXBudget.Error()
 				v.Paused, _ = x.db.XResumeAt(ctx, g)
 			}
