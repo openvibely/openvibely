@@ -324,10 +324,10 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		t.MergeTargetBranch = req.Base
 	}
 	if existing != nil {
-		if !IsOpenPullRequestState(existing.PRState) || (opts.Base != "" && existing.BaseBranch != "" && opts.Base != existing.BaseBranch) {
+		if existing.PRNumber <= 0 || (opts.Base != "" && existing.BaseBranch != "" && opts.Base != existing.BaseBranch) {
 			return errors.New("Check the linked PR state and target branch.")
 		}
-		opts.RequireExistingOpenPR = existing.PRNumber
+		opts.followupPR = existing.PRNumber
 		opts.expectedHeadSHA = strings.TrimSpace(existing.PublishedHeadSHA)
 		if opts.expectedHeadSHA == "" {
 			return errors.New("Cannot verify the last published PR commit. Review the remote branch before publishing.")
@@ -350,20 +350,24 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if err != nil {
 		return errors.New("Check that the target branch exists locally.")
 	}
-	if existing == nil {
-		if len(strings.TrimSpace(string(stat))) == 0 {
+	hasChanges := strings.TrimSpace(string(stat)) != ""
+	prepareDraft := func() error {
+		if !hasChanges {
 			if issue != nil {
 				return errors.New("No changes to publish for the linked GitHub issue.")
 			}
 			return nil
 		}
-		if draft.base == "" {
-			if s.githubIssueRuntime == nil {
-				return errors.New("Connect GitHub to create a pull request.")
-			}
-			*draft = prepareAutomaticPR(ctx, t, opts.Base, string(stat), issue != nil)
-			return nil
+		if s.githubIssueRuntime == nil {
+			return errors.New("Connect GitHub to create a pull request.")
 		}
+		*draft = prepareAutomaticPR(ctx, t, opts.Base, string(stat), issue != nil)
+		return nil
+	}
+	if (existing == nil && draft.base == "") || (draft.base != "" && !hasChanges) {
+		return prepareDraft()
+	}
+	if draft.base != "" {
 		opts.Title, opts.Body = draft.Title, draft.Body
 		if issue != nil {
 			opts.Body += fmt.Sprintf("\n\nCloses #%d", req.IssueNumber)
@@ -386,6 +390,9 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		return errors.New("Task or publication settings changed.")
 	}
 	result, err := NewTaskPullRequestService(runtime.GitHub, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
+	if errors.Is(err, errReplacementDraftNeeded) {
+		return prepareDraft()
+	}
 	if errors.Is(err, errRemoteBranchExists) {
 		return errRemoteBranchExists
 	}

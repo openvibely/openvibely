@@ -2757,6 +2757,16 @@ func TestPublishBranchCreatesRemoteBranchAtBaseWhenNoChangesAndBranchAbsent(t *t
 	if !sawCreateRef {
 		t.Fatal("expected branch ref creation")
 	}
+	sawCreateRef = false
+	req := GitHubPublishBranchRequest{RepoPath: repoDir, Branch: "task/api-publish", BaseBranch: "main", CommitMessage: "Publish follow-up", ExpectedHeadSHA: strings.Repeat("a", 40)}
+	repo := &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}
+	if _, err := svc.PublishBranch(ctx, repo, req); !errors.Is(err, errRemotePRChanged) {
+		t.Fatalf("missing open PR branch should fail: %v", err)
+	}
+	req.AllowMissingBranch = true
+	if _, err := svc.PublishBranch(ctx, repo, req); err != nil || !sawCreateRef {
+		t.Fatalf("expected deleted branch to be recreated: %v", err)
+	}
 }
 
 func TestPublishBranchNoChangesConcurrentBranchCreationSucceeds(t *testing.T) {
