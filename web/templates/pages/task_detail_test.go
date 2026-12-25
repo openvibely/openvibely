@@ -345,7 +345,7 @@ func TestTaskDetailContent_TabsRemainScrollableOnMobile(t *testing.T) {
 	if !strings.Contains(output, `aria-label="Task details" class="inspector-tabs"`) {
 		t.Fatal("expected inspector tabs to scroll horizontally")
 	}
-	for _, label := range []string{"Details", "Schedule", "Chaining", "Files", "Lifecycle"} {
+	for _, label := range []string{"Details", "Schedule", "Workflow", "Files", "Lifecycle"} {
 		if !strings.Contains(output, ">"+label+"</button>") {
 			t.Fatalf("expected %s tab to remain rendered", label)
 		}
@@ -1159,16 +1159,17 @@ func TestSwarmLinksPreserveWorkspaceInHref(t *testing.T) {
 		ctx := layout.WithWorkspaceProject(context.Background(), scope)
 		for _, task := range []*models.Task{&parent, &child} {
 			var out bytes.Buffer
-			if err := SwarmContextPanel(task).Render(ctx, &out); err != nil {
+			if err := SwarmWorkflowSection(task).Render(ctx, &out); err != nil {
 				t.Fatal(err)
 			}
-			targets := []string{"/tasks/parent?project_id=" + scope}
+			target := parentID
 			if task.ID == parentID {
-				targets = []string{"/tasks/child?project_id=" + scope, "/tasks/child?tab=changes&amp;project_id=" + scope}
+				target = child.ID
 			}
-			for _, target := range targets {
-				if !strings.Contains(out.String(), `href="`+target+`"`) {
-					t.Fatalf("missing standalone link %s: %s", target, out.String())
+			href := "/tasks/" + target + "?project_id=" + scope + "&amp;tab=chaining"
+			for _, attr := range []string{"href", "hx-get"} {
+				if !strings.Contains(out.String(), attr+`="`+href+`"`) {
+					t.Fatalf("missing %s link %s: %s", attr, href, out.String())
 				}
 			}
 		}
@@ -1179,25 +1180,51 @@ func TestSwarmChildShowsParentTitleAndStatus(t *testing.T) {
 	// The parent summary is decoded from its JSON shape so this test exercises the
 	// read-only swarm_parent contract that the detail loader fills in.
 	const childJSON = `{"id":"child","project_id":"owner","title":"Child","swarm_role":"worker","parent_task_id":"parent",` +
-		`"swarm_parent":{"id":"parent","project_id":"owner","title":"Release Planning","status":"running","category":"active","swarm_role":"parent","swarm_status":"planning"}}`
+		`"swarm_parent":{"id":"parent","project_id":"owner","title":"Release Planning","status":"running","category":"active","swarm_role":"swarm_parent","swarm_status":"planning"}}`
 	var child models.Task
 	if err := json.Unmarshal([]byte(childJSON), &child); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := SwarmContextPanel(&child).Render(context.Background(), &out); err != nil {
+	if err := SwarmWorkflowSection(&child).Render(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), ">Release Planning</a>") {
-		t.Fatalf("expected parent title as link text: %s", out.String())
+	for _, want := range []string{`class="inspector-summary"`, ">Release Planning</span>", "Swarm parent · In progress", `class="inspector-chevron"`} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %s in parent link: %s", want, out.String())
+		}
 	}
-	if strings.Contains(out.String(), ">parent</a>") {
-		t.Fatalf("parent ID should not be link text when summary is loaded: %s", out.String())
-	}
-	if !strings.Contains(out.String(), components.StatusLabelForTask(models.StatusRunning, models.CategoryActive)) {
-		t.Fatalf("expected parent task status in swarm context: %s", out.String())
-	}
-	if !strings.Contains(out.String(), components.SwarmStatusDisplayName("planning")) {
-		t.Fatalf("expected parent swarm status in swarm context: %s", out.String())
+}
+
+func TestSwarmWorkflowPlacement(t *testing.T) {
+	task := &models.Task{ID: "parent", ProjectID: "project", Title: "Release"}
+	for _, swarm := range []bool{false, true} {
+		if swarm {
+			task.SwarmRole = models.SwarmRoleParent
+			task.SwarmChildren = []models.Task{
+				{ID: "a", Title: "Plan", SwarmRole: models.SwarmRolePlanner, Status: models.StatusCompleted},
+				{ID: "b", Title: "Build", SwarmRole: models.SwarmRoleWorker, Status: models.StatusRunning},
+				{ID: "c", Title: "Merge", SwarmRole: models.SwarmRoleMerger, Status: models.StatusBlocked},
+			}
+		}
+		var buf bytes.Buffer
+		if err := TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chaining", nil).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		before, workflow, ok := strings.Cut(buf.String(), `id="tab-chaining"`)
+		if !ok || strings.Contains(before, `data-swarm-workflow=`) || strings.Contains(before, "Swarm Overview") {
+			t.Fatal("unexpected swarm placement")
+		}
+		section, _, ok := strings.Cut(workflow, `id="task-chain-panel"`)
+		if !ok || strings.Contains(section, `data-swarm-workflow=`) != swarm {
+			t.Fatal("expected swarm before follow-up only for swarm tasks")
+		}
+		if swarm {
+			for _, want := range []string{"1 worker · 1/3 done · 1 running · 1 waiting", "Planner · Completed", "Worker · In progress", "Merger · Waiting"} {
+				if !strings.Contains(section, want) {
+					t.Errorf("missing %s", want)
+				}
+			}
+		}
 	}
 }
