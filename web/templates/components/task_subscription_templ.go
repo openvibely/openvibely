@@ -31,7 +31,7 @@ func TaskSubscription(taskID string, subscribed bool) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div data-task-subscription class=\"ov-menu-create-row\" data-searchable-selector-divider><form hx-post=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div data-task-subscription class=\"ov-menu-create-row\" data-searchable-selector-divider data-searchable-selector-fixed-action><form hx-post=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
