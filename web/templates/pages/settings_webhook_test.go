@@ -194,3 +194,19 @@ func TestWebhookRemoteURLAvailability(t *testing.T) {
 		t.Fatal("single-project address unavailable")
 	}
 }
+
+func TestWebhookEditorRotateSecret(t *testing.T) {
+	out := renderSettingsContentForWebhookTest(t, []models.WebhookEndpoint{{ID: "wh-1", ProjectID: "project-1"}})
+	for _, expected := range []string{
+		`id="webhook_form" hx-disabled-elt="find #webhook_rotate_secret"`,
+		`type="button" id="webhook_rotate_secret"`,
+		`pendingSecret=randomHex(32)`,
+		`event.detail.parameters.replacement_secret=pendingSecret`,
+		`draft=null; pendingSecret=''`,
+		`form.querySelector('#webhook_secret_display').value=pendingSecret`,
+	} {
+		if !strings.Contains(out, expected) {
+			t.Errorf("webhook editor missing rotation control or behavior %q", expected)
+		}
+	}
+}

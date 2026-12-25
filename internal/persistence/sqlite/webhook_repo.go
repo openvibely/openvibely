@@ -254,10 +254,10 @@ func (r *WebhookRepo) Update(ctx context.Context, w *models.WebhookEndpoint) err
 	_, err = execBoundSQLite(ctx, r.db,
 		`UPDATE webhook_endpoints SET name = ?, enabled = ?, system_instructions = ?,
 		 title_template = ?, prompt_template = ?, default_priority = ?, git_auto_action = ?, merge_target_branch = ?, task_defaults = ?, agent_definition_id = ?,
-		 updated_at = datetime('now')
+		 secret = CASE WHEN ? THEN ? ELSE secret END, updated_at = datetime('now')
 		 WHERE `+managedProjectPredicate(ctx, "project_id")+` AND id = ?`,
 		w.Name, enabled, w.SystemInstructions,
-		w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID, w.ID)
+		w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID, w.ReplaceSecret, w.Secret, w.ID)
 	if err != nil {
 		return fmt.Errorf("updating webhook endpoint: %w", err)
 	}
