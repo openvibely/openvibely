@@ -63,7 +63,7 @@ type OpenTaskPullRequestOptions struct {
 	// RequireExistingOpenPR limits automatic updates to this PR number.
 	// It must never create or adopt a replacement when the PR was closed.
 	RequireExistingOpenPR int
-	followupPR            int // Auto PR may replace this PR only after GitHub confirms closure.
+	followupPR            int // Allow replacement only after GitHub confirms closure.
 	// An automatic retry can discover a published PR before its local record was saved.
 	automatic bool
 }
@@ -409,7 +409,10 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if existingPR.BaseBranch != "" {
 			opts.Base = existingPR.BaseBranch
 		}
-		if needsDraft {
+		// Fork follow-ups use the same live source and branch checks as Auto PR.
+		if !opts.automatic && opts.RequireExistingOpenPR == 0 && !strings.EqualFold(repoRef.FullName, headRepo.FullName) {
+			opts.followupPR = existingPR.PRNumber
+		} else if needsDraft {
 			live, err := s.github.GetPullRequest(ctx, repoRef, existingPR.PRNumber)
 			if err != nil {
 				return nil, fmt.Errorf("checking linked pull request #%d: %w", existingPR.PRNumber, err)
@@ -485,7 +488,10 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		}
 		if replacing {
 			// Return before pushing so the caller can generate outside the repository lock.
-			if opts.Body == "" {
+			if needsDraft {
+				return nil, &manualPRDraftNeeded{base: opts.Base}
+			}
+			if opts.automatic && opts.Body == "" {
 				return nil, errReplacementDraftNeeded
 			}
 		} else {
@@ -577,7 +583,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		return nil, publicationError("GitHub did not return a commit ID for the published branch.", fmt.Errorf("publishing branch did not return a remote head sha"))
 	}
 	// A legacy API publication can have the same tree under a different local SHA.
-	if replacing && !existingPR.NeedsRepublish && strings.EqualFold(publishedHeadSHA, existingPR.PublishedHeadSHA) {
+	if opts.automatic && replacing && !existingPR.NeedsRepublish && strings.EqualFold(publishedHeadSHA, existingPR.PublishedHeadSHA) {
 		return nil, errPublicationUnchanged
 	}
 	if expectedHead != publishedHeadSHA {
