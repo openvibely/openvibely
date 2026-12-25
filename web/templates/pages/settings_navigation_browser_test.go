@@ -495,7 +495,7 @@ func TestBrowserFunctional_SettingsBackReloadsWaitingWorkspace(t *testing.T) {
 }
 
 // Outside clicks dismiss the shared picker before navigation handlers run.
-// A second click navigates, and retained composers remain usable.
+// Opening Settings from the avatar menu must leave retained composers usable.
 func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -551,9 +551,10 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 				b.click(`#conversation-model-picker .ov-mp-provider`)
 				b.waitFor("provider tab active", `String(document.querySelector('#conversation-model-picker .ov-mp-provider')?.getAttribute('aria-selected')==='true')`, "true")
 				b.evaluate(`window.pickerNavigationRequests=0;document.addEventListener('htmx:beforeRequest',()=>window.pickerNavigationRequests++);window.pickerOriginalURL=location.href;'watch navigation'`)
-				b.clickMenuBackdrop(`#sidebar [data-settings-entry]`)
+				b.clickMenuBackdrop(`#sidebar-user-menu-trigger`)
 				b.waitFor("first click only dismisses", `String(document.getElementById('conversation-model-picker').hidden && window.originalPickerButton.getAttribute('aria-expanded')==='false' && location.href===window.pickerOriginalURL && !document.getElementById('settings-retained-workspace') && window.pickerNavigationRequests===0 && !window._sidebarNavigating)`, "true")
-				b.click(`#sidebar [data-settings-entry]`)
+				b.click(`#sidebar-user-menu-trigger`)
+				b.click(`#sidebar-user-menu [data-settings-entry]`)
 				b.waitFor("workspace hidden in settings", `String(!!document.getElementById('agents-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
 				b.waitFor("picker dismissed", `String(document.getElementById('conversation-model-picker').hidden && window.originalPickerButton.getAttribute('aria-expanded')==='false')`, "true")
 				// Restoring starts an asynchronous catalog refresh that disables the picker.
@@ -581,10 +582,11 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 					b.evaluate(windowClose + menu.open + `;'opened'`)
 					b.waitFor(menu.name+" open", `String(!(`+menu.closed+`))`, "true")
 					b.evaluate(`window.pickerNavigationRequests=0;window.pickerOriginalURL=location.href;'reset'`)
-					b.clickMenuBackdrop(`#sidebar [data-settings-entry]`)
+					b.clickMenuBackdrop(`#sidebar-user-menu-trigger`)
 					b.waitFor(menu.name+" first click only dismisses", `String((`+menu.closed+`) && location.href===window.pickerOriginalURL && window.pickerNavigationRequests===0 && !document.getElementById('settings-retained-workspace'))`, "true")
-					b.click(`#sidebar [data-settings-entry]`)
-					b.waitFor(menu.name+" second click navigates", `String(!!document.getElementById('settings-retained-workspace'))`, "true")
+					b.click(`#sidebar-user-menu-trigger`)
+					b.click(`#sidebar-user-menu [data-settings-entry]`)
+					b.waitFor(menu.name+" Settings navigates", `String(!!document.getElementById('settings-retained-workspace'))`, "true")
 					b.evaluateAwait(`(async()=>{await window.returnToPicker();document.getElementById('dismiss-test')?.remove();return 'restored';})()`)
 				}
 
@@ -705,13 +707,13 @@ func TestBrowserFunctional_UnmarkedDropdownsConsumeOutsideClick(t *testing.T) {
 		{"automations", "automations", "", `[aria-label="New Automation"]`, `[data-automation-new-menu]`},
 		{"chat", "chat", "", `[aria-controls="chat-actions-menu"]`, `#chat-actions-menu`},
 		{"filters", "skills", "", `[data-card-filters-button]`, `[data-card-filters-popover]`},
-		{"user", "skills", `document.getElementById('sidebar-auth-user').classList.remove('hidden');document.getElementById('sidebar-toggle').checked=true`, `#sidebar-user-menu-trigger`, `#sidebar-user-menu`},
+		{"user", "skills", `document.getElementById('sidebar-toggle').checked=true`, `#sidebar-user-menu-trigger`, `#sidebar-user-menu`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+"/fixture/"+tc.route, "dropdown-"+tc.name, func(b *composerFocusCDP) {
 				b.waitFor("page ready", `String(document.readyState==='complete' && typeof handleDropdownToggle==='function')`, "true")
 				if tc.name == "user" {
-					// The user menu belongs to the expanded sidebar, not the icon rail.
+					// Exercise the expanded sidebar on a narrow viewport.
 					b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 					b.waitFor("expanded sidebar layout", `String(!document.documentElement.hasAttribute('data-shell-frame'))`, "true")
 				}
@@ -1094,5 +1096,27 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 		b.waitFor("empty results", `String(!document.querySelector('#account-org-empty').hidden)`, "true")
 		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();document.querySelector('#sidebar-user-menu-trigger').click();'reopened'`)
 		b.waitFor("search reset", `String(orgSearch.value==='' && document.querySelectorAll('#account-org-list .ov-menu-row:not([hidden])').length===2)`, "true")
+		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();'closed'`)
+		for _, view := range []struct {
+			width int
+			theme string
+		}{{1280, "dark"}, {900, "light"}} {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": view.width, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
+			b.evaluate(`document.documentElement.dataset.theme='` + view.theme + `';document.getElementById('sidebar-toggle').checked=true;'ready'`)
+			b.waitFor("avatar menu layout", `String(document.documentElement.hasAttribute('data-shell-frame'))`, strconv.FormatBool(view.width > 1024))
+			b.click("#sidebar-user-menu-trigger")
+			b.waitFor("matching action icons in "+view.theme, `String(['[data-settings-entry]', '[data-nav-base="/organization"]'].every(selector=>{
+				const icon=document.querySelector('#sidebar-user-menu '+selector+' svg').getBoundingClientRect();
+				return icon.width===16 && icon.height===16;
+			}))`, "true")
+			b.evaluate(`document.querySelector('#sidebar-user-menu [data-nav-base="/settings/account"]').focus();'focused'`)
+			for _, event := range []string{"keyDown", "keyUp"} {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9}, nil)
+			}
+			b.waitFor("Settings follows Personal account", `String(document.activeElement.matches('[data-settings-entry]'))`, "true")
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape"}, nil)
+			b.waitFor("menu dismissed", `String(!document.querySelector('#sidebar-user-menu').matches(':popover-open'))`, "true")
+		}
 	})
 }
