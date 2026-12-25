@@ -1369,11 +1369,26 @@ func taskSettingsUpdate(before, t *models.Task) (string, []any) {
 	if before.MergeTargetBranch != t.MergeTargetBranch {
 		add("merge_target_branch", t.MergeTargetBranch)
 	}
+	// SQLite evaluates SET expressions against the original row. Reuse the bound
+	// value for each changed field and the live column for the untouched one.
+	action, trigger := "git_auto_action", "git_auto_trigger"
+	if before.GitAutoAction != t.GitAutoAction {
+		add(action, t.GitAutoAction)
+		action = fmt.Sprintf("?%d", len(args))
+	}
+	if before.GitAutoTrigger != t.GitAutoTrigger {
+		add(trigger, t.GitAutoTrigger)
+		trigger = fmt.Sprintf("?%d", len(args))
+	}
 	if before.GitAutoAction != t.GitAutoAction || before.GitAutoTrigger != t.GitAutoTrigger || before.AutoMerge != t.AutoMerge || before.AutoMergeOnGoalAchieved != t.AutoMergeOnGoalAchieved {
-		add("git_auto_action", t.GitAutoAction)
-		add("git_auto_trigger", t.GitAutoTrigger)
-		add("auto_merge", t.AutoMerge)
-		add("auto_merge_on_goal_achieved", t.AutoMergeOnGoalAchieved)
+		if t.AutoMerge && t.AutoMergeOnGoalAchieved {
+			// Legacy edit_task requests can explicitly enable both merge flags.
+			set = append(set, "auto_merge=("+action+"='merge')", "auto_merge_on_goal_achieved=("+action+"='merge')")
+		} else {
+			set = append(set,
+				fmt.Sprintf("auto_merge=(%s='merge' AND %s='completion')", action, trigger),
+				fmt.Sprintf("auto_merge_on_goal_achieved=(%s='merge' AND %s='goal_achieved')", action, trigger))
+		}
 	}
 	return "UPDATE tasks SET " + strings.Join(set, ",") + " WHERE id=? AND project_id=?", append(args, t.ID, t.ProjectID)
 }

@@ -112,3 +112,41 @@ func TestSwarmGitAutomationRequiresMerger(t *testing.T) {
 	parent.SwarmConfig = `{"generation":1,"merger_enabled":true}`
 	require.NoError(t, tasks.Update(ctx, &parent))
 }
+
+func TestTaskSettingsPreserveConcurrentGitEdits(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewTaskRepo(db, nil)
+	for _, tc := range []struct{ name, initial, field, value, wantAction string }{
+		{"trigger edit keeps automation disabled", models.GitMerge, "git_auto_action", models.GitOff, models.GitOff},
+		{"action edit keeps goal trigger", models.GitOff, "git_auto_trigger", models.GitGoal, models.GitMerge},
+		{"action and trigger change together", models.GitOff, "", "", models.GitMerge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &models.Task{ProjectID: "default", Title: tc.name, Category: models.CategoryBacklog, Status: models.StatusPending, GitAutoAction: tc.initial}
+			require.NoError(t, repo.Create(ctx, task))
+			before, err := repo.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			edit := *before
+			edit.Tag = "feature"
+			edit.GitAutoAction = models.GitMerge
+			edit.GitAutoTrigger = models.GitGoal
+			if tc.field == "git_auto_trigger" {
+				edit.GitAutoTrigger = before.GitAutoTrigger
+			}
+			require.NoError(t, edit.NormalizeGitSettings())
+			if tc.field != "" {
+				require.NoError(t, repo.UpdateDetailProperty(ctx, task.ID, tc.field, tc.value))
+			}
+			require.NoError(t, repo.UpdateTaskSettings(ctx, before, &edit))
+			var action, trigger, tag string
+			var onCompletion, onGoal bool
+			require.NoError(t, db.QueryRow(`SELECT git_auto_action,git_auto_trigger,auto_merge,auto_merge_on_goal_achieved,tag FROM tasks WHERE id=?`, task.ID).Scan(&action, &trigger, &onCompletion, &onGoal, &tag))
+			require.Equal(t, tc.wantAction, action)
+			require.Equal(t, models.GitGoal, trigger)
+			require.False(t, onCompletion)
+			require.Equal(t, tc.wantAction == models.GitMerge, onGoal)
+			require.Equal(t, "feature", tag)
+		})
+	}
+}
