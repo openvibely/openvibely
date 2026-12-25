@@ -1,9 +1,12 @@
 package components
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/llm/gitdiff"
@@ -41,6 +44,59 @@ func TestParseDiffOutput_CapturedPathsPreserveWhitespace(t *testing.T) {
 				runGit("add", "--", name)
 				check() // Native Git headers can include a tab delimiter.
 			})
+		}
+	}
+}
+
+func TestParseDiffOutput_MnemonicPrefixRoundtripRendersStandardPath(t *testing.T) {
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+	runGit("config", "diff.mnemonicPrefix", "true")
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "src", "file.txt"), []byte("old\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "--", "src/file.txt")
+	runGit("-c", "commit.gpgsign=false", "commit", "-qm", "initial")
+	if err := os.WriteFile(filepath.Join(dir, "src", "file.txt"), []byte("new\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	diff := gitdiff.Capture(dir)
+	files := ParseDiffOutput(diff)
+	if len(files) != 1 {
+		t.Fatalf("got %d files, want 1; diff %q", len(files), diff)
+	}
+	if files[0].Path != "src/file.txt" || files[0].OldPath != "src/file.txt" {
+		t.Errorf("paths = (%q, %q), want (src/file.txt, src/file.txt)", files[0].OldPath, files[0].Path)
+	}
+
+	for _, view := range []string{"inline", "split"} {
+		var buf bytes.Buffer
+		if err := DiffChunk(files, 0, view, "task", nil, 0, "").Render(context.Background(), &buf); err != nil {
+			t.Fatalf("render %s: %v", view, err)
+		}
+		html := buf.String()
+		if !strings.Contains(html, ">src/file.txt<") {
+			t.Errorf("%s heading missing src/file.txt", view)
+		}
+		if !strings.Contains(html, `data-copy-path="src/file.txt"`) {
+			t.Errorf("%s data-copy-path missing src/file.txt", view)
+		}
+		if strings.Contains(html, "w/src/file.txt") || strings.Contains(html, "c/src/file.txt") {
+			t.Errorf("%s render contains mnemonic prefix", view)
 		}
 	}
 }
