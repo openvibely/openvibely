@@ -13,7 +13,7 @@ import (
 
 func TestProjectRepo_DeleteWithCleanupManifestRollsBackBeforeDeleteFailure(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Atomic project deletion"}
 	if err := projectRepo.Create(ctx, project); err != nil {

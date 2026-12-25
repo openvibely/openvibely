@@ -28,7 +28,8 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	require.NoError(t, db.Organizations.InitializeServerAdmin(t.Context(), true))
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
 
 	// Setup broadcaster
 
@@ -108,7 +109,7 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 
 	// Test 1: Get the edit dialog
 	t.Run("GetEditDialog", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/projects/"+project.ID+"/edit", nil).WithContext(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}))
+		req := httptest.NewRequest(http.MethodGet, "/projects/"+project.ID+"/edit", nil).WithContext(ctx)
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
 		c.SetParamNames("id")
@@ -181,7 +182,7 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 		form.Set("default_agent_config_id", config2.ID) // Set Sonnet as default
 		form.Set("max_workers", "5")                    // Set max workers to 5
 
-		req := httptest.NewRequest(http.MethodPut, "/projects/"+project.ID, strings.NewReader(form.Encode()))
+		req := httptest.NewRequest(http.MethodPut, "/projects/"+project.ID, strings.NewReader(form.Encode())).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("HX-Request", "true") // Simulate HTMX request
 		rec := httptest.NewRecorder()
@@ -234,7 +235,7 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 		form.Set("repo_path", "/tmp/updated")
 		form.Set("max_workers", "") // Explicitly clear the worker limit.
 
-		req := httptest.NewRequest(http.MethodPut, "/projects/"+project.ID, strings.NewReader(form.Encode()))
+		req := httptest.NewRequest(http.MethodPut, "/projects/"+project.ID, strings.NewReader(form.Encode())).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
@@ -269,7 +270,7 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 		form.Set("repo_path", "/tmp/updated")
 		form.Set("max_workers", "0") // 0 should clear the limit
 
-		req := httptest.NewRequest(http.MethodPut, "/projects/"+project.ID, strings.NewReader(form.Encode()))
+		req := httptest.NewRequest(http.MethodPut, "/projects/"+project.ID, strings.NewReader(form.Encode())).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()

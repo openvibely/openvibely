@@ -3048,7 +3048,7 @@ func TestExecuteUpdateProjectSettingsRuntimeUpdatesAndClearsDefaults(t *testing.
 
 func TestExecuteUpdateProjectSettingsRuntimeTreatsZeroProjectLimitAsInherited(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	zero := 0
@@ -3212,7 +3212,7 @@ func TestExecuteUpdateProjectSettingsRuntimeRejectsWorkerLimitAboveFiniteGlobal(
 
 func TestExecuteUpdateProjectSettingsRuntimeRejectsAmbiguousModelName(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	llmConfigRepo := env.LLMConfigs

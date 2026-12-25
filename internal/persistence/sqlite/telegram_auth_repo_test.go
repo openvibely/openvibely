@@ -604,7 +604,7 @@ func TestTelegramAuthRepo_ProjectDeletionPreservesGlobalSender(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTelegramAuthRepo(db)
 	projectRepo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	project := &models.Project{Name: "Cascade Test"}
 	if err := projectRepo.Create(ctx, project); err != nil {

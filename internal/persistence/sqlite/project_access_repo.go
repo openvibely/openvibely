@@ -226,8 +226,15 @@ func (r *ProjectAccessRepo) Audit(ctx context.Context, id string) ([]models.Proj
 func requireProjectMutation(ctx context.Context, tx sqlExecutor, projectID string, ownerOnly bool) error {
 	principal, ok := models.PrincipalFromContext(ctx)
 	if !ok {
-		return nil
-	} // Internal maintenance; user requests always carry a principal.
+		if persistence.ServerMaintenance(ctx) {
+			return nil
+		}
+		org, scoped := persistence.MaintenanceOrg(ctx)
+		if !scoped || org == "" {
+			return persistence.ErrProjectDenied
+		}
+		return requireProjectOrg(ctx, tx, projectID, org)
+	}
 	role, err := projectRole(ctx, tx, principal.UserID, projectID)
 	if err != nil {
 		return err
@@ -236,4 +243,15 @@ func requireProjectMutation(ctx context.Context, tx sqlExecutor, projectID strin
 		return nil
 	}
 	return persistence.ErrProjectDenied
+}
+
+func requireProjectOrg(ctx context.Context, tx sqlExecutor, projectID, org string) error {
+	var owned bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_organizations WHERE project_id=? AND org_id=?)`, projectID, org).Scan(&owned); err != nil {
+		return err
+	}
+	if !owned {
+		return persistence.ErrProjectDenied
+	}
+	return nil
 }

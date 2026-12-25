@@ -99,7 +99,7 @@ func TestTelegramUserProjectRepo_CascadeOnProjectDelete(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTelegramUserProjectRepo(db)
 	projectRepo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	project := &models.Project{Name: "Cascade Test"}
 	require.NoError(t, projectRepo.Create(ctx, project))

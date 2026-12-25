@@ -488,3 +488,47 @@ func TestTaskWriteScope(t *testing.T) {
 	require.ErrorIs(t, repo.Delete(wrong, chat.ID), persistence.ErrProjectDenied)
 	require.NoError(t, repo.Delete(org, chat.ID))
 }
+
+func TestProjectMutationScope(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('owner','owner');
+ INSERT INTO org_memberships VALUES('second','owner','owner'),('second','local-owner','member')`)
+	require.NoError(t, err)
+	repo := NewProjectRepo(db)
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: "owner", OrgID: "second"})
+	project := &models.Project{Name: "Original", RepoPath: "/original"}
+	require.NoError(t, repo.Create(owner, project))
+	org := persistence.WithMaintenanceOrg(t.Context(), "second")
+	server := persistence.WithServerMaintenance(t.Context())
+	wrong := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	member := models.WithPrincipal(org, models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	limit := 3
+	for name, ctx := range map[string]context.Context{
+		"missing": t.Context(), "foreign": wrong, "empty": persistence.WithMaintenanceOrg(t.Context(), ""),
+		"nested": persistence.WithServerMaintenance(wrong), "member": member,
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := *project
+			changed.Name, changed.RepoPath = name, "/changed"
+			require.ErrorIs(t, repo.UpdateSettings(ctx, &changed), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.Update(ctx, &changed), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.UpdateWorkerLimit(ctx, project.ID, &limit), persistence.ErrProjectDenied)
+			_, deleted, err := repo.DeleteWithCleanupManifest(ctx, project.ID, func(persistence.TaskDeletionManifest) error {
+				t.Fatal("unauthorized deletion reached cleanup")
+				return nil
+			})
+			require.ErrorIs(t, err, persistence.ErrProjectDenied)
+			require.False(t, deleted)
+		})
+	}
+	saved, err := repo.GetByID(org, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Original", saved.Name)
+	require.Equal(t, "/original", saved.RepoPath)
+	require.Nil(t, saved.MaxWorkers)
+	saved.Name = "Updated"
+	require.NoError(t, repo.UpdateSettings(org, saved))
+	require.NoError(t, repo.UpdateWorkerLimit(server, project.ID, &limit))
+	require.NoError(t, repo.Delete(org, project.ID))
+}

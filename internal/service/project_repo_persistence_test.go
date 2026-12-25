@@ -18,7 +18,7 @@ import (
 
 func TestProjectService_DeleteRollsBackTasksWhenRelationalDeleteFails(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
 	attachmentRepo := db.Attachments
@@ -74,7 +74,7 @@ func TestProjectService_DeleteRollsBackTasksWhenRelationalDeleteFails(t *testing
 
 func TestProjectService_DeleteRollbackDoesNotCancelOrMoveRunningTaskWorktree(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
@@ -140,7 +140,7 @@ func TestProjectService_DeleteRollbackDoesNotCancelOrMoveRunningTaskWorktree(t *
 
 func TestProjectService_DeleteCleansLocalTaskWorktreeAndMutationHistory(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
 	projectSvc := NewProjectService(projectRepo)
@@ -224,7 +224,7 @@ func TestProjectService_DeleteCleansLocalTaskWorktreeAndMutationHistory(t *testi
 
 func TestProjectService_DeleteCleansManagedCloneAndPreservesUserOwnedGitHubCheckout(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	projectSvc := NewProjectService(projectRepo)
@@ -310,7 +310,7 @@ func TestProjectService_DeleteCleansManagedCloneAndPreservesUserOwnedGitHubCheck
 
 func TestProjectService_DeleteFilesystemStagingFailurePreservesRelationalData(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments

@@ -580,7 +580,7 @@ func TestTelegramService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *te
 
 func TestProjectService_FailedDeletePreservesRegisteredChannelCache(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Delete failure target"}
 	require.NoError(t, projectRepo.Create(ctx, project))

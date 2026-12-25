@@ -606,7 +606,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 
 func TestTaskMoveRejectsRunningAndReleasesFailedSnapshot(t *testing.T) {
 	h, _ := setupHubHandler(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	project := createProject(t, h, "Move validation")
 	setRepoURL(t, h, project.ID, "https://github.com/acme/validate.git")
 	task := createTask(t, h, project.ID, "Running transfer", func(task *models.Task) { task.Status = models.StatusRunning })
@@ -638,7 +638,7 @@ func TestTaskMoveRejectsRunningAndReleasesFailedSnapshot(t *testing.T) {
 
 func TestTaskMoveRejectsInvalidSourceCheckout(t *testing.T) {
 	h, _ := setupHubHandler(t)
-	ctx := t.Context()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	source, other := moveTestRepo(t)
 	project := createProject(t, h, "Source validation")
 	project.RepoPath, project.RepoURL = source, "https://github.com/acme/task-move.git"
@@ -671,7 +671,7 @@ func TestTaskMoveRejectsInvalidSourceCheckout(t *testing.T) {
 
 func TestTaskMoveRejectsSourceBranchMismatch(t *testing.T) {
 	h, _ := setupHubHandler(t)
-	ctx := t.Context()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	source, _ := moveTestRepo(t)
 	project := createProject(t, h, "Source branch validation")
 	project.RepoPath, project.RepoURL = source, "https://github.com/acme/task-move.git"
@@ -1252,7 +1252,7 @@ func TestTaskMoveDeleteInterruptedSource(t *testing.T) {
 	uploadsDir = t.TempDir()
 	t.Cleanup(func() { uploadsDir = previous })
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	project := createProject(t, h, "Interrupted switch")
 	task := createTask(t, h, project.ID, "Delete interrupted source", func(task *models.Task) {
 		task.Status = models.StatusCompleted

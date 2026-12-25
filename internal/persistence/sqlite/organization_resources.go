@@ -97,12 +97,8 @@ func authorizeTaskWrite(ctx context.Context, db sqlExecutor, t *models.Task, exi
 			return persistence.ErrProjectDenied
 		}
 		if !existing && t.ProjectID != models.AllProjectsID {
-			var owned bool
-			if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_organizations WHERE project_id=? AND org_id=?)`, t.ProjectID, org).Scan(&owned); err != nil {
+			if err := requireProjectOrg(ctx, db, t.ProjectID, org); err != nil {
 				return err
-			}
-			if !owned {
-				return persistence.ErrProjectDenied
 			}
 		}
 	}
