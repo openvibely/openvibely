@@ -59,7 +59,7 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 	if deferred && (t.Status != models.StatusCompleted || t.GitAutoRun != e.ID) {
 		return nil
 	}
-	if models.IsSwarmChildRole(t.SwarmRole) || t.Category == models.CategoryChat {
+	if t.HoldSharedGit() || models.IsSwarmChildRole(t.SwarmRole) || t.Category == models.CategoryChat {
 		return nil
 	}
 	var issue *persistence.AutomationGitHubIssueTaskProvenance

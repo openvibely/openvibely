@@ -102,6 +102,7 @@ func IsSwarmChildRole(role SwarmRole) bool {
 }
 
 type SwarmConfig struct {
+	WorkerBatchFailed                bool     `json:"worker_batch_failed,omitempty"`
 	Mode                             string   `json:"mode,omitempty"`
 	DefaultWorkerIsolation           string   `json:"default_worker_isolation,omitempty"`
 	MaxWorkers                       int      `json:"max_workers,omitempty"`
@@ -342,6 +343,16 @@ const DynamicSwarm = "dynamic"
 // Dynamic leads and workers select models like ordinary conversations.
 func (t Task) UsesStandardTaskModel() bool {
 	return t.SwarmRole == SwarmRoleNone || t.SwarmStatus == DynamicSwarm
+}
+
+// Hold automatic Git actions for an incomplete shared batch. Invalid state
+// must never authorize a commit of a potentially unfinished checkout.
+func (t Task) HoldSharedGit() bool {
+	if t.SwarmRole != SwarmRoleParent || t.SwarmStatus != DynamicSwarm {
+		return false
+	}
+	cfg, err := ParseSwarmConfig(t.SwarmConfig)
+	return err != nil || cfg.WorkerBatchFailed
 }
 
 func (t Task) SharedWorker() bool {

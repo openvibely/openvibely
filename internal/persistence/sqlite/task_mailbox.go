@@ -35,43 +35,29 @@ func (r taskMailbox) PostTaskMail(ctx context.Context, project, to, from, body s
 	return id, err
 }
 
-// Peek without reading bodies for wait_for_task. A model boundary consumes the
-// ordered batch atomically, leaving any later arrivals for the next request.
-func (r taskMailbox) TaskMail(ctx context.Context, task string, consume bool) ([]persistence.TaskMail, error) {
-	var items []persistence.TaskMail
-	read := func(tx sqlExecutor) error {
-		query := `SELECT id,sender,kind,'' FROM task_mailbox WHERE recipient=? ORDER BY id`
-		if consume {
-			query = `SELECT id,sender,kind,body FROM task_mailbox WHERE recipient=? ORDER BY id LIMIT 64`
-		}
-		rows, err := tx.QueryContext(ctx, query, task)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var m persistence.TaskMail
-			if err := rows.Scan(&m.ID, &m.Sender, &m.Kind, &m.Body); err != nil {
-				return err
-			}
-			items = append(items, m)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if consume && len(items) > 0 {
-			_, err = tx.ExecContext(ctx, `DELETE FROM task_mailbox WHERE recipient=? AND id<=?`, task, items[len(items)-1].ID)
-		}
-		return err
+// wait_for_task only needs notifications. Model input reads a bounded batch.
+func (r taskMailbox) TaskMail(ctx context.Context, task string, after int64, bodies bool) ([]persistence.TaskMail, error) {
+	query := `SELECT id,sender,kind,'' FROM task_mailbox WHERE recipient=? AND id>? ORDER BY id`
+	if bodies {
+		query = `SELECT id,sender,kind,body FROM task_mailbox WHERE recipient=? AND id>? ORDER BY id LIMIT 64`
 	}
-	if !consume {
-		err := read(r.db)
-		return items, err
-	}
-	var pending bool
-	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_mailbox WHERE recipient=?)`, task).Scan(&pending); err != nil || !pending {
+	rows, err := r.db.QueryContext(ctx, query, task, after)
+	if err != nil {
 		return nil, err
 	}
-	err := withImmediateTx(ctx, r.db, read)
-	return items, err
+	defer rows.Close()
+	var items []persistence.TaskMail
+	for rows.Next() {
+		var m persistence.TaskMail
+		if err := rows.Scan(&m.ID, &m.Sender, &m.Kind, &m.Body); err != nil {
+			return nil, err
+		}
+		items = append(items, m)
+	}
+	return items, rows.Err()
+}
+
+func (r taskMailbox) AcknowledgeTaskMail(ctx context.Context, task string, through int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM task_mailbox WHERE recipient=? AND id<=?`, task, through)
+	return err
 }

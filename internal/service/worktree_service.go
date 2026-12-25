@@ -3106,6 +3106,9 @@ func (ws *WorktreeService) autoMergeTask(ctx context.Context, taskID string, tri
 			return errAutomaticMergeNotNeeded
 		}
 	}
+	if current.HoldSharedGit() {
+		return errAutomaticMergeNotNeeded
+	}
 	if trigger.executionID != "" && current.GitAutoRun != "" && current.GitAutoRun != trigger.executionID {
 		return errAutomaticMergeNotNeeded
 	}
@@ -3254,6 +3257,10 @@ func (ws *WorktreeService) FinalizeTaskOutputChanges(ctx context.Context, task *
 	if task == nil || task.WorktreePath == "" || repoDir == "" {
 		return result
 	}
+	if task.HoldSharedGit() {
+		result.DiffOutput = SharedWorktreeDiff(task, repoDir)
+		return result
+	}
 	if err := ws.WithRepositoryMutation(repoDir, func() error {
 		result = ws.finalizeTaskOutputChangesUnlocked(ctx, task, execModel, repoDir, opts)
 		return result.CommitError
@@ -3262,6 +3269,15 @@ func (ws *WorktreeService) FinalizeTaskOutputChanges(ctx context.Context, task *
 		result.CommitError = err
 	}
 	return result
+}
+
+// SharedWorktreeDiff includes unfinished edits without committing them.
+func SharedWorktreeDiff(lead *models.Task, repoDir string) string {
+	target := lead.MergeTargetBranch
+	if target == "" {
+		target = GetDefaultBranch(repoDir)
+	}
+	return GetWorktreeDiffWithUncommitted(repoDir, lead.WorktreeBranch, target, lead.WorktreePath)
 }
 
 func (ws *WorktreeService) finalizeTaskOutputChangesUnlocked(ctx context.Context, task *models.Task, execModel *models.Execution, repoDir string, opts WorktreeTaskOutputFinalizationOptions) WorktreeTaskOutputFinalizationResult {

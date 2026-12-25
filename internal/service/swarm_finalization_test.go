@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -50,7 +51,7 @@ func testSharedFinalization(t *testing.T, action, trigger string) {
 		require.NoError(t, env.Tasks.UpdateStatus(ctx, workers[i].ID, models.StatusCompleted))
 	}
 	svc := &LLMService{taskRepo: env.Tasks}
-	unlock, err := svc.LockSharedFinalization(ctx, lead)
+	unlock, err := svc.LockSharedFinalization(ctx, &lead)
 	require.NoError(t, err)
 	release := sync.OnceFunc(unlock)
 	defer release()
@@ -145,4 +146,122 @@ func TestTaskMailboxWakeAndConsume(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, text, `"event":"failed"`)
 	require.Contains(t, text, worker.ID)
+}
+
+func TestDynamicSwarmMixedOutcomes(t *testing.T) {
+	for _, bad := range []models.TaskStatus{models.StatusFailed, models.StatusCancelled} {
+		for _, first := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s-first=%t", bad, first), func(t *testing.T) {
+				ctx := t.Context()
+				env := teststores.New(t)
+				project := models.Project{Name: "mixed", RepoPath: createTestGitRepo(t)}
+				require.NoError(t, env.Projects.Create(ctx, &project))
+				lead := models.Task{ProjectID: project.ID, Title: "Lead", Prompt: "test", Status: models.StatusRunning, Priority: 2, Category: models.CategoryActive, GitAutoAction: models.GitMerge, MergeTargetBranch: "main"}
+				require.NoError(t, env.Tasks.Create(ctx, &lead))
+				ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+				swarm := NewSwarmService(nil, env.Tasks, env.Executions, nil)
+				swarm.SetGitService(ws)
+				dir, _, err := ws.SetupWorktree(ctx, &lead, project.RepoPath)
+				require.NoError(t, err)
+				run := models.Execution{TaskID: lead.ID, Status: models.ExecRunning}
+				require.NoError(t, env.Executions.Create(ctx, &run))
+				var workers [2]models.Task
+				for i := range workers {
+					w := &workers[i]
+					*w = models.Task{ProjectID: project.ID, Title: fmt.Sprint(i), Prompt: "work", Status: models.StatusRunning, Priority: 2, Category: models.CategoryActive, SwarmRole: models.SwarmRoleWorker, ParentTaskID: &lead.ID, SwarmStatus: models.DynamicSwarm}
+					require.NoError(t, env.Tasks.Create(ctx, w))
+					require.NoError(t, env.Tasks.UpdateStatus(ctx, w.ID, models.StatusCompleted))
+				}
+				require.NoError(t, env.Executions.Complete(ctx, run.ID, models.ExecCompleted, "done", "", 0, 0))
+				require.NoError(t, env.Tasks.UpdateStatus(ctx, lead.ID, models.StatusCompleted))
+				for _, w := range workers {
+					require.NoError(t, env.Tasks.UpdateStatus(ctx, w.ID, models.StatusRunning))
+				}
+				before := gitRevParseTest(t, dir, "HEAD")
+				file := filepath.Join(dir, "unfinished.txt")
+				require.NoError(t, os.WriteFile(file, []byte("unfinished\n"), 0644))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "successful.txt"), []byte("ready\n"), 0644))
+				finish := func(index int, status models.TaskStatus) {
+					require.NoError(t, env.Tasks.UpdateStatus(ctx, workers[index].ID, status))
+					require.NoError(t, swarm.OnChildCompleted(ctx, workers[index].ID))
+				}
+				if first {
+					finish(0, bad)
+					finish(1, models.StatusCompleted)
+				} else {
+					finish(1, models.StatusCompleted)
+					finish(0, bad)
+				}
+				require.Equal(t, before, gitRevParseTest(t, dir, "HEAD"))
+				require.Equal(t, before, gitRevParseTest(t, project.RepoPath, "HEAD"))
+				saved, err := env.Executions.GetByID(ctx, run.ID)
+				require.NoError(t, err)
+				require.Contains(t, saved.DiffOutput, "unfinished.txt")
+				require.Contains(t, saved.DiffOutput, "successful.txt")
+				require.NoError(t, env.Tasks.UpdateStatus(ctx, workers[0].ID, models.StatusRunning))
+				require.NoError(t, os.WriteFile(file, []byte("repaired\n"), 0644))
+				finish(0, models.StatusCompleted)
+				require.Equal(t, "repaired", runGitTest(t, project.RepoPath, "show", "HEAD:unfinished.txt"))
+				require.Equal(t, "ready", runGitTest(t, project.RepoPath, "show", "HEAD:successful.txt"))
+			})
+		}
+	}
+}
+
+func TestTaskMailboxProviderRetry(t *testing.T) {
+	ctx := t.Context()
+	env := teststores.New(t)
+	svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
+	task := models.Task{ProjectID: "default", Title: "Mailbox", Prompt: "check", Status: models.StatusPending, Category: models.CategoryActive, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, &task))
+	post := func(text string) {
+		_, err := PostTaskMessage(ctx, env.Tasks, task.ProjectID, task.ID, "", text)
+		require.NoError(t, err)
+	}
+	agent := ensureDefaultAgent(t, env.LLMConfigs)
+	agent.Provider = "mail-test"
+	svc.routing = nil
+	calls := 0
+	svc.providerAdapters = map[models.LLMProvider]ProviderAdapter{agent.Provider: providerAdapterFunc(func(req llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
+		calls++
+		switch calls {
+		case 1:
+			require.Contains(t, req.Message, "first mail")
+			return llmcontracts.AgentResult{}, fmt.Errorf("provider offline")
+		case 2:
+			require.Contains(t, req.Message, "first mail")
+			post("tool mail")
+			text, err := llmcontracts.SteeringCallbackFromContext(req.Ctx)(req.Ctx)
+			require.NoError(t, err)
+			require.Contains(t, text, "tool mail")
+			require.NotContains(t, text, "first mail")
+			return llmcontracts.AgentResult{}, fmt.Errorf("tool request failed")
+		case 3:
+			require.NotContains(t, req.Message, "first mail")
+			require.Contains(t, req.Message, "tool mail")
+			post("later mail")
+		}
+		return llmcontracts.AgentResult{Output: "done"}, nil
+	})}
+	post("first mail")
+	for i := 0; i < 3; i++ {
+		_, err := svc.ExecuteTaskWithAgent(ctx, task, *agent)
+		if i < 2 {
+			require.Error(t, err)
+			require.NoError(t, env.Tasks.UpdateCategory(ctx, task.ID, models.CategoryActive))
+			require.NoError(t, env.Tasks.UpdateStatus(ctx, task.ID, models.StatusPending))
+		} else {
+			require.NoError(t, err)
+		}
+	}
+	require.Equal(t, 3, calls)
+	cancelCtx, cancel := context.WithCancel(ctx)
+	request, _, err := svc.WithTaskMailbox(cancelCtx, task.ID, "cancelled")
+	require.NoError(t, err)
+	cancel()
+	require.ErrorIs(t, AcknowledgeTaskMail(request), context.Canceled)
+	_, prompt, err := svc.WithTaskMailbox(ctx, task.ID, "next")
+	require.NoError(t, err)
+	require.Contains(t, prompt, "later mail")
+	require.NotContains(t, prompt, "tool mail")
 }

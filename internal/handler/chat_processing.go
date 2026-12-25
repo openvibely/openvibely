@@ -1030,6 +1030,9 @@ modelLoop:
 			params.ExecID, historyForModel(params.ChatHistory, render), systemContext,
 			params.WorkDir, agentDef, params.IsTaskFollowup,
 		)
+		if err == nil && params.IsTaskFollowup && requestCtx.Err() == nil {
+			err = service.AcknowledgeTaskMail(requestCtx)
+		}
 		firstModelCall = false
 		steeringCallbackParams = nil
 		attemptSteering = preparedSteeringBatch{}
@@ -2742,7 +2745,7 @@ func (h *Handler) completeTaskSuccess(ctx context.Context, execID, taskID, outpu
 		return readiness, err
 	}
 	if task != nil && h.llmSvc != nil && task.SwarmStatus == models.DynamicSwarm && task.SwarmRole == models.SwarmRoleParent {
-		unlock, err := h.llmSvc.LockSharedFinalization(ctx, *task)
+		unlock, err := h.llmSvc.LockSharedFinalization(ctx, task)
 		if err != nil {
 			return readiness, err
 		}
@@ -3184,6 +3187,9 @@ func (h *Handler) captureTaskDiffOutput(ctx context.Context, task *models.Task, 
 		project, _ := h.projectRepo.GetByID(ctx, task.ProjectID)
 		repoDir, worktreeBranch, targetBranch, worktreeDiff := resolveTaskChangesWorktreeRefs(task, project, workDir)
 		if worktreeDiff {
+			if task.HoldSharedGit() {
+				return service.SharedWorktreeDiff(task, repoDir), nil
+			}
 			commitCtx := service.WorktreeCommitMessageContext{
 				Phase:     service.WorktreeCommitPhaseFollowup,
 				TaskTitle: task.Title,

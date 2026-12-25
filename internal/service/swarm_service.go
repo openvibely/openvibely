@@ -746,7 +746,8 @@ func (s *SwarmService) OnChildCompleted(ctx context.Context, childTaskID string)
 		return err
 	}
 	if child.SharedWorker() {
-		if child.Status == models.StatusCompleted {
+		switch child.Status {
+		case models.StatusCompleted, models.StatusFailed, models.StatusCancelled:
 			return s.finalizeIdleLead(ctx, child)
 		}
 		return nil

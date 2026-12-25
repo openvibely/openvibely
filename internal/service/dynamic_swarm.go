@@ -335,7 +335,7 @@ func (s *LLMService) waitForTask(ctx context.Context, t models.Task, input json.
 		}
 		if notified != nil {
 			if box := persistence.MailboxFor(s.taskRepo); box != nil {
-				items, err := box.TaskMail(ctx, t.ID, false)
+				items, err := box.TaskMail(ctx, t.ID, pendingMailID(ctx), false)
 				if err != nil {
 					return false, err
 				}
@@ -375,24 +375,25 @@ func (s *LLMService) waitForTask(ctx context.Context, t models.Task, input json.
 
 // LockSharedFinalization waits without holding the admission gate. A worker
 // may start while we reacquire an execution slot, so check again under the gate.
-func (s *LLMService) LockSharedFinalization(ctx context.Context, t models.Task) (func(), error) {
+func (s *LLMService) LockSharedFinalization(ctx context.Context, t *models.Task) (func(), error) {
 	w, stop := s.watchTaskEvents(t.ProjectID, "")
 	defer stop()
-	idle := func() (bool, error) { return sharedWorkersIdle(ctx, s.taskRepo, &t) }
+	idle := func() (bool, error) { return sharedWorkersIdle(ctx, s.taskRepo, t) }
 	for {
 		if err := whileWaiting(ctx, time.Time{}, w, idle); err != nil {
 			return nil, err
 		}
 		unlock := persistence.LockTaskLifecycle(t.ID)
-		current, err := s.taskRepo.GetByID(ctx, t.ID)
-		if err == nil && (current == nil || current.Status == models.StatusCancelled) {
-			err = context.Canceled
-		}
-		if err == nil {
-			var ok bool
-			ok, err = idle()
-			if ok && err == nil {
+		ok, err := idle()
+		if ok && err == nil {
+			current, loadErr := s.taskRepo.GetByID(ctx, t.ID)
+			if loadErr == nil && current != nil && current.Status != models.StatusCancelled {
+				t.SwarmConfig = current.SwarmConfig
 				return unlock, nil
+			}
+			err = loadErr
+			if err == nil {
+				err = context.Canceled
 			}
 		}
 		unlock()

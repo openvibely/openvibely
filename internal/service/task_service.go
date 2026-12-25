@@ -781,6 +781,10 @@ func (s *TaskService) UpdateCategory(ctx context.Context, id string, category mo
 			return err
 		}
 		if s.swarmSvc != nil && models.IsSwarmChildRole(previousTask.SwarmRole) {
+			// Release the child gate before taking the parent gate in finalization.
+			if previousTask.SharedWorker() {
+				release()
+			}
 			if err := s.swarmSvc.OnChildCompleted(ctx, id); err != nil {
 				applog.Infof("[task-svc] UpdateCategory error notifying swarm child cancellation id=%s: %v", id, err)
 				return err

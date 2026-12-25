@@ -8,8 +8,8 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-// A follow-up can outlive the lead's execution. The last successful worker
-// finalizes the shared checkout under the lead's identity without another turn.
+// A follow-up can outlive the lead. Refresh the combined diff when all workers
+// stop, and only commit a successful batch under the lead's identity.
 func (s *SwarmService) finalizeIdleLead(ctx context.Context, child *models.Task) error {
 	ws := s.gitService
 	if ws == nil || ws.projectRepo == nil || s.execRepo == nil {
@@ -18,12 +18,13 @@ func (s *SwarmService) finalizeIdleLead(ctx context.Context, child *models.Task)
 	id := *child.ParentTaskID
 	unlock := persistence.LockTaskLifecycle(id)
 	defer unlock()
-	lead, err := s.taskRepo.GetByID(ctx, id)
-	if err != nil || lead == nil || lead.ProjectID != child.ProjectID || lead.Status != models.StatusCompleted || lead.SwarmStatus != models.DynamicSwarm || lead.SwarmRole != models.SwarmRoleParent || lead.WorktreePath == "" || lead.WorktreeBranch == "" {
+	idle, err := sharedWorkersIdle(ctx, s.taskRepo, &models.Task{ID: id, ProjectID: child.ProjectID})
+	if err != nil || !idle {
 		return err
 	}
-	idle, err := sharedWorkersIdle(ctx, s.taskRepo, lead)
-	if err != nil || !idle {
+	// Read the outcome after observing the last terminal transition.
+	lead, err := s.taskRepo.GetByID(ctx, id)
+	if err != nil || lead == nil || lead.ProjectID != child.ProjectID || lead.Status != models.StatusCompleted || lead.SwarmStatus != models.DynamicSwarm || lead.SwarmRole != models.SwarmRoleParent || lead.WorktreePath == "" || lead.WorktreeBranch == "" {
 		return err
 	}
 	project, err := ws.projectRepo.GetByID(ctx, lead.ProjectID)
@@ -52,6 +53,9 @@ func (s *SwarmService) finalizeIdleLead(ctx context.Context, child *models.Task)
 	}
 	if ws.llmSvc != nil {
 		PublishDiffSnapshotIfChanged(ctx, nil, ws.llmSvc.fileChangeBroadcaster, &DiffSnapshotState{}, id, exec.ID, result.DiffOutput, true)
+	}
+	if lead.HoldSharedGit() {
+		return nil
 	}
 	if err = s.taskRepo.UpdateMergeStatus(ctx, id, models.MergeStatusPending); err != nil {
 		return err

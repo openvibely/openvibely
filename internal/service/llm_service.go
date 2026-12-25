@@ -1690,6 +1690,9 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	var result llmcontracts.AgentResult
 	if err == nil {
 		result, err = s.callLLMDetailed(callCtx, prompt, attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
+		if err == nil && callCtx.Err() == nil {
+			err = AcknowledgeTaskMail(callCtx)
+		}
 	}
 	if unsubscribeSteeringWakeup != nil {
 		unsubscribeSteeringWakeup()
@@ -1902,7 +1905,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		current, e := s.taskRepo.GetByID(finalizeCtx, task.ID)
 		if e == nil && current != nil && current.SwarmStatus == models.DynamicSwarm {
 			task.SwarmRole, task.SwarmStatus = current.SwarmRole, current.SwarmStatus
-			releaseGit, e = s.LockSharedFinalization(ctx, *current)
+			releaseGit, e = s.LockSharedFinalization(ctx, &task)
 			if e == nil {
 				releaseGit = sync.OnceFunc(releaseGit)
 				defer releaseGit()

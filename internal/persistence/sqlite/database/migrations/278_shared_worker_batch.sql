@@ -1,0 +1,32 @@
+-- +goose Up
+-- Record the outcome in the same transaction as the worker status. Completion
+-- callbacks can arrive late or in either order, including after a restart.
+-- +goose StatementBegin
+CREATE TRIGGER shared_worker_batch_failure AFTER UPDATE OF status ON tasks
+WHEN NEW.swarm_status='dynamic' AND NEW.swarm_role='worker'
+ AND NEW.status IN ('failed','cancelled') AND OLD.status<>NEW.status
+BEGIN
+ UPDATE tasks SET swarm_config=json_set(COALESCE(NULLIF(swarm_config,''),'{}'),'$.worker_batch_failed',json('true'))
+ WHERE id=NEW.parent_task_id AND project_id=NEW.project_id AND swarm_status='dynamic' AND swarm_role='swarm_parent';
+END;
+-- +goose StatementEnd
+
+-- Clear only when the first participant starts after the workers went idle.
+-- +goose StatementBegin
+CREATE TRIGGER shared_worker_batch_start AFTER UPDATE OF status,category ON tasks
+WHEN NEW.swarm_status='dynamic' AND NEW.swarm_role IN ('worker','swarm_parent')
+ AND (NEW.status IN ('running','queued') OR (NEW.status='pending' AND NEW.category='active'))
+ AND NOT (OLD.status IN ('running','queued') OR (OLD.status='pending' AND OLD.category='active'))
+BEGIN
+ UPDATE tasks SET swarm_config=json_remove(swarm_config,'$.worker_batch_failed')
+ WHERE id=CASE WHEN NEW.swarm_role='worker' THEN NEW.parent_task_id ELSE NEW.id END
+ AND project_id=NEW.project_id AND swarm_status='dynamic' AND swarm_role='swarm_parent'
+ AND json_extract(NULLIF(swarm_config,''),'$.worker_batch_failed')=1
+ AND NOT EXISTS (SELECT 1 FROM tasks w WHERE w.parent_task_id=tasks.id AND w.id<>NEW.id
+   AND (w.status IN ('running','queued') OR (w.status='pending' AND w.category='active')));
+END;
+-- +goose StatementEnd
+
+-- +goose Down
+DROP TRIGGER shared_worker_batch_start;
+DROP TRIGGER shared_worker_batch_failure;

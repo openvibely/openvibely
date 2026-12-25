@@ -524,6 +524,11 @@ func runChannelCancelTaskAction(ctx context.Context, opts channelTaskActionHandl
 		if cancelErr != nil {
 			return "", cancelErr
 		}
+		if task.SharedWorker() && swarmSvc != nil {
+			if err := swarmSvc.OnChildCompleted(ctx, task.ID); err != nil {
+				applog.Infof("[channel-runtime] refresh cancelled worker task=%s: %v", task.ID, err)
+			}
+		}
 	} else {
 		return "", fmt.Errorf("task service not configured")
 	}

@@ -16,7 +16,8 @@ type TaskMail struct {
 // Mailboxes belong to the server executing the task. They are not remote task actions.
 type TaskMailbox interface {
 	PostTaskMail(context.Context, string, string, string, string) (int64, error)
-	TaskMail(context.Context, string, bool) ([]TaskMail, error)
+	TaskMail(context.Context, string, int64, bool) ([]TaskMail, error)
+	AcknowledgeTaskMail(context.Context, string, int64) error
 	TaskEvents() *events.Broadcaster
 }
 
