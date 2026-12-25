@@ -702,9 +702,9 @@ Use this imported skill.
 	if !strings.Contains(string(index), "## imported_skill") || !strings.Contains(string(index), "imported_skill/SKILL.md") {
 		t.Fatalf("index missing imported skill:\n%s", index)
 	}
-	catalog, err := agentskills.BuildCatalog("test", root, "")
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "test", root, "")
 	if err != nil {
-		t.Fatalf("BuildCatalog: %v", err)
+		t.Fatalf("BuildCatalogContext: %v", err)
 	}
 	if _, ok := catalog.Lookup("imported_skill"); !ok {
 		t.Fatalf("imported skill not loadable from catalog")

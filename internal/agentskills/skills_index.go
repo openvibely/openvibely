@@ -1,9 +1,10 @@
 package agentskills
 
 import (
-	"os"
+	"context"
 	"strings"
 
+	"github.com/openvibely/openvibely/pkg/agenttools"
 	"gopkg.in/yaml.v3"
 )
 
@@ -63,7 +64,7 @@ func ParseSkillsIndexMeta(content string) SkillsIndexMeta {
 // ReadSkillsIndexMeta reads SKILLS.md at path and returns its frontmatter
 // metadata. Missing or unreadable files return a zero SkillsIndexMeta.
 func ReadSkillsIndexMeta(path string) SkillsIndexMeta {
-	data, err := os.ReadFile(path)
+	data, err := agenttools.RunFileRead(context.Background(), func(ctx context.Context) ([]byte, error) { return agenttools.ReadRegularFile(ctx, path) })
 	if err != nil {
 		return SkillsIndexMeta{}
 	}

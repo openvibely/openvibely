@@ -104,7 +104,7 @@ func TestSyncTo_DisablesSDLCAutomationBootstrapSkills(t *testing.T) {
 		}
 	}
 
-	runtimeCatalog, err := agentskills.BuildCatalog("runtime", root, "")
+	runtimeCatalog, err := agentskills.BuildCatalogContext(t.Context(), "runtime", root, "")
 	if err != nil {
 		t.Fatalf("build synced runtime catalog: %v", err)
 	}
@@ -303,9 +303,9 @@ func TestSyncTo_InstallsDisabledGitHubBootstrapAsGlobalStandaloneSkill(t *testin
 		t.Fatalf("SyncTo: %v", err)
 	}
 
-	runtimeCatalog, err := agentskills.BuildCatalog("test-turn", globalRoot, projectRoot)
+	runtimeCatalog, err := agentskills.BuildCatalogContext(t.Context(), "test-turn", globalRoot, projectRoot)
 	if err != nil {
-		t.Fatalf("BuildCatalog: %v", err)
+		t.Fatalf("BuildCatalogContext: %v", err)
 	}
 	if _, ok := runtimeCatalog.Lookup("openvibely_github_autonomous_sdlc_bootstrap"); ok {
 		t.Fatal("disabled bundled GitHub bootstrap skill must not be in runtime catalog")
@@ -394,9 +394,9 @@ func TestSyncTo_InstallsSystemHookSkillsButKeepsDisabledStandaloneSkillsOutOfRou
 		t.Fatalf("SyncTo: %v", err)
 	}
 
-	cat, err := agentskills.BuildCatalog("test-turn", root, "")
+	cat, err := agentskills.BuildCatalogContext(t.Context(), "test-turn", root, "")
 	if err != nil {
-		t.Fatalf("BuildCatalog: %v", err)
+		t.Fatalf("BuildCatalogContext: %v", err)
 	}
 	for _, entry := range cat.Entries() {
 		if !strings.HasPrefix(entry.Handle, "document_") {
@@ -418,9 +418,9 @@ func TestSyncTo_InstallsSystemHookSkillsButKeepsDisabledStandaloneSkillsOutOfRou
 		t.Fatalf("expected disabled GitHub and native bootstrap skills in management catalog, got: %+v", managementCatalog.Entries())
 	}
 
-	block := agentskills.RenderAvailableSkillsMarkdown(root, "")
+	block := agentskills.RenderAvailableSkillsMarkdownContext(t.Context(), root, "")
 	if strings.Contains(block, "openvibely_github_autonomous_sdlc_bootstrap") || strings.Contains(block, "openvibely_native_autonomous_sdlc_bootstrap") || strings.Contains(block, "skill_curator/route_task") {
-		t.Fatalf("RenderAvailableSkillsMarkdown must omit disabled standalone and lifecycle hook skills:\n%s", block)
+		t.Fatalf("RenderAvailableSkillsMarkdownContext must omit disabled standalone and lifecycle hook skills:\n%s", block)
 	}
 
 	// Sanity: agent-owned SKILL.md bodies are present so lifecycle hooks can read them.

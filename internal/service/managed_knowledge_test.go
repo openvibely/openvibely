@@ -611,3 +611,59 @@ func TestManagedToolGuardSkipsIrrelevantReadsButKeepsLiveRevocation(t *testing.T
 	require.True(t, excluded)
 	require.Equal(t, before+1, repo.reads)
 }
+
+func TestCancelledSkillCatalogDoesNotReplaceNextTurn(t *testing.T) {
+	root := t.TempDir()
+	writeLifecycleStandaloneSkill(t, root, "demo", "instructions")
+	worker := &WorkerService{globalSkillRoot: root}
+	task := models.Task{ID: "test"}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.Empty(t, worker.cachedKnowledgeSkills(ctx, task).index)
+	require.Contains(t, worker.cachedKnowledgeSkills(t.Context(), task).index, "demo")
+}
+
+func TestFailedMemoryIndexRefreshCanRetry(t *testing.T) {
+	stores := teststores.New(t).Stores
+	project := createChatMemoryProject(t, t.Context(), stores.Projects)
+	worker := NewWorkerService(nil, 0, stores.Projects)
+	task := models.Task{ID: "test", ProjectID: project.ID}
+	path := filepath.Join(project.RepoPath, ".openvibely", "memories", "MEMORIES.md")
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Mkdir(path, 0700))
+	require.Empty(t, worker.cachedKnowledgeMemories(t.Context(), task))
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.WriteFile(path, []byte("restored"), 0600))
+	require.Equal(t, "restored", worker.cachedKnowledgeMemories(t.Context(), task))
+}
+
+func TestSkillViewCatalogTimeoutCanRetry(t *testing.T) {
+	root := t.TempDir()
+	writeLifecycleStandaloneSkill(t, root, "demo", "Demo instructions")
+	worker := &WorkerService{globalSkillRoot: root}
+	task := models.Task{ID: "test"}
+	ctx := t.Context()
+	initial := worker.buildTaskSkillRuntimeTools(ctx, task, worker.cachedKnowledgeCatalog(ctx, task))
+	attempts := 0
+	readers := refreshingSkillReaders(initial, func(callCtx context.Context) (*llmcontracts.RuntimeTools, error) {
+		attempts++
+		if attempts == 1 {
+			// Expire only the cache lookup, leaving the tool caller able to retry.
+			lookup, cancel := context.WithDeadline(callCtx, time.Now().Add(-time.Second))
+			defer cancel()
+			_, err := worker.loadCachedKnowledgeSkills(lookup, task)
+			return nil, err
+		}
+		return initial, nil
+	})
+	input := json.RawMessage(`{"handle":"demo"}`)
+	out, handled, failed, err := readers.Executor(ctx, "skill_view", input)
+	require.NoError(t, err)
+	require.True(t, handled && failed)
+	require.Contains(t, out, "timed out")
+	out, handled, failed, err = readers.Executor(ctx, "skill_view", input)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.False(t, failed, out)
+	require.Contains(t, out, "Demo instructions")
+}

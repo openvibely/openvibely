@@ -24,6 +24,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 	var failAppearance atomic.Bool
 	var serverAttempts atomic.Int32
 	var threadDeleted atomic.Bool
+	var delayUpdateCheck atomic.Bool
+	finishUpdateCheck := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -63,6 +65,26 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		case "/settings/server":
 			content = ServerAdministrationContent("project", []models.ServerAccount{{UserID: "first", Username: "alice", IsServerAdmin: true, Usable: true}}, "first", true)
 		case "/settings/updates":
+			if r.Method == http.MethodPost {
+				if r.FormValue("action") == "" {
+					content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: r.FormValue("automatic_updates") == "true", AutomaticUpdatesSupported: true}, true, "")
+					break
+				}
+				if r.FormValue("action") != "check" || r.FormValue("automatic_updates") != "" {
+					t.Error("expected a standalone update check")
+				}
+				if delayUpdateCheck.Load() {
+					select {
+					case <-finishUpdateCheck:
+						content = UpdateCheckResult(nil)
+					case <-r.Context().Done():
+						return
+					}
+				} else {
+					content = UpdateCheckResult(&update.VerifiedRelease{Metadata: update.ReleaseMetadata{Version: "1.2.3"}})
+				}
+				break
+			}
 			content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: true, AutomaticUpdatesSupported: true}, false, "")
 		case "/settings/computer":
 			content = ComputerSettingsContent([]models.Project{{ID: "project", Name: "Project"}}, "project", models.ComputerSettings{Resources: models.DefaultComputerResources(), TimeZone: "UTC", IdleMinutes: 30}, true, false, "")
@@ -318,6 +340,22 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("admin stays in settings", `String(!!document.getElementById('server-admin-content') && document.documentElement.classList.contains('appearance-settings') && document.querySelector('#server-admin-content button').disabled)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/updates"]').click();'app updates'`)
 		waitFor("updates keep settings tree and default enabled", `String(!!document.getElementById('update-settings-content') && document.documentElement.classList.contains('appearance-settings') && document.querySelector('[name="automatic_updates"]').checked)`, "true")
+		waitFor("unchanged preference disables save", `String(document.querySelector('#automatic-updates-form button').disabled)`, "true")
+		b.evaluate(`document.getElementById('automatic-updates').click();document.querySelector('[hx-target="#update-check-result"]').click();'check for updates'`)
+		waitFor("available version", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely 1.2.3 is available.")
+		waitFor("check preserves unsaved preference and allows another check", `String(!document.getElementById('automatic-updates').checked && !document.querySelector('[hx-target="#update-check-result"]').disabled)`, "true")
+		b.evaluate(`document.querySelector('#automatic-updates-form button').click();'save preference'`)
+		waitFor("saved preference", `String(document.querySelector('#automatic-updates-form .settings-footer').textContent.includes('Update settings saved.') && document.querySelector('#automatic-updates-form button').disabled && !document.getElementById('automatic-updates').checked)`, "true")
+		waitFor("save preserves the update result", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely 1.2.3 is available.")
+		delayUpdateCheck.Store(true)
+		b.evaluate(`document.querySelector('[hx-target="#update-check-result"]').click();'check again'`)
+		waitFor("check pending", `document.getElementById('update-check-result').textContent`, "Checking for updates…")
+		b.evaluate(`document.getElementById('automatic-updates').click();'change preference'`)
+		waitFor("editing clears the previous save confirmation", `String(!document.querySelector('#automatic-updates-form .settings-footer').innerText.includes('Update settings saved.') && !document.querySelector('#automatic-updates-form button').disabled)`, "true")
+		b.evaluate(`document.querySelector('#automatic-updates-form button').click();'save during check'`)
+		waitFor("preference saved during check", `String(document.getElementById('automatic-updates').defaultChecked && document.querySelector('#automatic-updates-form button').disabled && document.querySelector('#automatic-updates-form .settings-footer').innerText.includes('Update settings saved.'))`, "true")
+		close(finishUpdateCheck)
+		waitFor("check completes after save", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely is up to date.")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/computer"]').click();'computer settings'`)
 		waitFor("computer keeps settings tree", `String(!!document.getElementById('computer-settings-content') && document.documentElement.classList.contains('appearance-settings') && document.getElementById('appearance-settings-nav').getBoundingClientRect().width > 0 && !document.documentElement.classList.contains('task-list-collapsed'))`, "true")
 		waitFor("computer keeps retained workspace", `String(window.originalWorkspace.isConnected && window.originalWorkspace.closest('#settings-retained-workspace').hidden)`, "true")

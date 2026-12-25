@@ -103,7 +103,7 @@ func TestPaperworksLocalExecutionIntegration(t *testing.T) {
 	if err := SyncTo(root); err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := agentskills.BuildCatalog("paperworks", root, "")
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "paperworks", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestDocumentReferencesAvailableThroughSkillView(t *testing.T) {
 	if err := SyncTo(root); err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := agentskills.BuildCatalog("document-references", root, "")
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "document-references", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestDocumentReferencesAvailableThroughSkillView(t *testing.T) {
 // Runtime loading remains selective; only the integration tests load every recipe.
 func documentSkillText(t *testing.T, root, handle string) []byte {
 	t.Helper()
-	catalog, err := agentskills.BuildCatalog("document-recipes", root, "")
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "document-recipes", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
