@@ -1321,7 +1321,9 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				if ev.Type == events.AlertCreated || strings.HasPrefix(string(ev.Type), "task_") {
 					cmd.signalBadge()
 				}
-				if cmd.updates != nil && ev.TaskID != "" && (!cmd.paneInspector() || cmd.TaskID == ev.TaskID) && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
+				single := ev.TaskID != "" && (!cmd.paneInspector() || cmd.TaskID == ev.TaskID)
+				bulk := ev.Type == events.TaskProjectionChanged && len(ev.TaskIDs) > 0
+				if cmd.updates != nil && (single || bulk) && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
 					select {
 					case cmd.updates <- ev:
 						if ev.Type == events.TaskMerged && cmd.TaskState {
