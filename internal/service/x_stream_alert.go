@@ -65,7 +65,7 @@ func (s *AlertService) xStreamAlert(ctx context.Context, project string, c chann
 		Message: "OpenVibely switched to polling mentions every 60 seconds, subject to rate limits and spending caps. Check the app bearer token and X Activity permissions. Streaming will retry automatically."}
 	if source == xStreamBudget {
 		a.Title = "X charges may continue for " + name + ". Subscription removal failed."
-		a.Message = "The estimated spending cap was reached. Mention polling is paused, but X has not confirmed removal of the mention subscription. OpenVibely will retry automatically."
+		a.Message = "Mention intake is paused, but X has not confirmed removal of the mention subscription. OpenVibely will retry automatically."
 	}
 	return s.createOperationalAlert(ctx, a, source, "/alerts")
 }
