@@ -390,3 +390,11 @@ func (s *OrganizationStore) ManagedRemoteOrganizations(ctx context.Context) ([]s
 	}
 	return inventory.ManagedRemoteOrganizations(ctx)
 }
+
+func (s *ProjectStore) WorktreeRepositories(ctx context.Context) (map[string][]string, error) {
+	local, ok := s.local.(persistence.WorktreeInventory)
+	if !ok {
+		return nil, persistence.ErrOrgDenied
+	}
+	return local.WorktreeRepositories(ctx)
+}

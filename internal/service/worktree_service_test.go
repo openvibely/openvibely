@@ -4888,7 +4888,7 @@ func TestAutomaticConflictRecoveryRevalidatesAfterApplicationStaging(t *testing.
 
 func TestGoalAutoMergeIntegratesDirtyAlreadyReachableWorktreeBeforeReconciliation(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
@@ -5534,7 +5534,7 @@ func TestCleanupOrphanedWorktrees(t *testing.T) {
 	}
 
 	// Run orphaned worktree cleanup
-	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(ctx)
+	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		t.Fatalf("CleanupOrphanedWorktrees failed: %v", err)
 	}
@@ -5599,7 +5599,7 @@ func TestCleanupOrphanedWorktrees_SkipsWhenTaskStillExists(t *testing.T) {
 		t.Fatalf("failed to clear worktree info: %v", err)
 	}
 
-	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(ctx)
+	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		t.Fatalf("CleanupOrphanedWorktrees failed: %v", err)
 	}
@@ -5679,7 +5679,7 @@ func TestCleanupOrphanedWorktrees_SkipsFollowupWhenTaskStillExistsWithStaleMetad
 		t.Fatalf("failed to clear worktree info: %v", err)
 	}
 
-	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(ctx)
+	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		t.Fatalf("CleanupOrphanedWorktrees failed: %v", err)
 	}
@@ -5759,7 +5759,7 @@ func TestCleanupOrphanedWorktrees_SkipsDirtyOrUnmergedOrphanedWorktrees(t *testi
 		t.Fatalf("delete dirty task: %v", err)
 	}
 
-	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(ctx)
+	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		t.Fatalf("CleanupOrphanedWorktrees failed: %v", err)
 	}
@@ -5908,7 +5908,7 @@ func TestCleanupOrphanedWorktreesRequiresOVPath(t *testing.T) {
 	}
 	followup := filepath.Join(root, name+"_followup_1781070494882330000")
 	runGitTest(t, repo, "worktree", "add", "-b", "followup", followup, "HEAD")
-	count, err := ws.CleanupOrphanedWorktrees(ctx)
+	count, err := ws.CleanupOrphanedWorktrees(persistence.WithServerMaintenance(ctx))
 	if err != nil || count != 1 {
 		t.Fatalf("expected only the follow-up to be removed, got %d, err %v", count, err)
 	}

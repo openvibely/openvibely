@@ -88,3 +88,9 @@ type ProjectWorkerLimitReader interface {
 type SystemAgentCleaner interface {
 	DeleteLegacySystemAgent(ctx context.Context, currentID, legacyID string) error
 }
+
+// WorktreeInventory is local-only. Each project contributes one path, including
+// duplicates so cleanup can recognize repositories shared between projects.
+type WorktreeInventory interface {
+	WorktreeRepositories(context.Context) (map[string][]string, error)
+}

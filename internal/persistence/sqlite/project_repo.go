@@ -615,3 +615,23 @@ func (r *ProjectRepo) ProjectWorkerLimit(ctx context.Context, id string) (int, e
 	err := r.db.QueryRowContext(ctx, projectReadScope(ctx)+`SELECT COALESCE(max_workers,0) FROM projects WHERE id=?`, id).Scan(&limit)
 	return limit, err
 }
+
+func (r *ProjectRepo) WorktreeRepositories(ctx context.Context) (map[string][]string, error) {
+	if !persistence.ServerMaintenance(ctx) {
+		return nil, persistence.ErrOrgDenied
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT o.org_id,p.repo_path FROM project_organizations o JOIN projects p ON p.id=o.project_id WHERE p.id<>?`, models.AllProjectsID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	repos := map[string][]string{}
+	for rows.Next() {
+		var org, path string
+		if err := rows.Scan(&org, &path); err != nil {
+			return nil, err
+		}
+		repos[org] = append(repos[org], path)
+	}
+	return repos, rows.Err()
+}

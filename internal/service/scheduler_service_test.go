@@ -1797,3 +1797,51 @@ func TestSchedulerConversationSchedulesAreAdmitted(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduledWorktreeCleanupUsesOwningOrganization(t *testing.T) {
+	for _, keep := range []string{models.DefaultOrgID, "second"} {
+		t.Run("retain-"+keep, func(t *testing.T) {
+			env := teststores.New(t)
+			require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+			ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+			scheduler := NewSchedulerService(env.Schedules, env.Tasks, nil)
+			scheduler.SetWorktreeService(ws)
+			paths := map[string]string{}
+			shared := createTestGitRepo(t)
+			var protected string
+			for _, org := range []string{models.DefaultOrgID, "second"} {
+				ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org})
+				policy := "after_merge"
+				if keep == org {
+					policy = "keep"
+				}
+				require.NoError(t, env.Settings.Set(ctx, "worktree_cleanup", policy))
+				create := func(repo string) string {
+					project := &models.Project{Name: org + repo, RepoPath: repo}
+					require.NoError(t, env.Projects.Create(ctx, project))
+					task := &models.Task{ProjectID: project.ID, Title: "Already merged", Category: models.CategoryActive, Status: models.StatusPending, MergeTargetBranch: GetDefaultBranch(repo)}
+					require.NoError(t, env.Tasks.Create(ctx, task))
+					path, _, err := ws.SetupWorktree(ctx, task, repo)
+					require.NoError(t, err)
+					require.NoError(t, env.Tasks.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+					return path
+				}
+				paths[org] = create(createTestGitRepo(t))
+				if org == keep {
+					protected = create(shared)
+				} else {
+					require.NoError(t, env.Projects.Create(ctx, &models.Project{Name: "Shared repository", RepoPath: shared}))
+				}
+			}
+			scheduler.checkWorktreeCleanup(t.Context())
+			for org, path := range paths {
+				if org == keep {
+					require.DirExists(t, path)
+				} else {
+					require.NoDirExists(t, path)
+				}
+			}
+			require.DirExists(t, protected, "another project's worktree is not an orphan")
+		})
+	}
+}
