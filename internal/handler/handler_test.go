@@ -8849,7 +8849,8 @@ func TestHandler_GetTaskThreadRendersLatestWindowAndEarlierFragment(t *testing.T
 	}
 }
 
-func TestHandler_RerunSwarmReviewerRejectsActiveRoleExecution(t *testing.T) {
+func setupSwarmRoleTest(t *testing.T) (*Handler, *echo.Echo, *models.Task, *models.LLMConfig) {
+	t.Helper()
 	h, e, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
 	ctx := context.Background()
@@ -8876,6 +8877,185 @@ func TestHandler_RerunSwarmReviewerRejectsActiveRoleExecution(t *testing.T) {
 		ReviewerPrompt: "Review the worker",
 		MergerPrompt:   "Integrate the worker",
 	}))
+	return h, e, parent, agent
+}
+
+func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
+	for _, tc := range []struct {
+		role    models.SwarmRole
+		outcome string
+	}{
+		{models.SwarmRoleReviewer, "completed"},
+		{models.SwarmRoleReviewer, "cancelled"},
+		{models.SwarmRoleReviewer, "cancelled_run"},
+		{models.SwarmRoleReviewer, "failed"},
+		{models.SwarmRoleReviewer, "failed_after_revision"},
+		{models.SwarmRoleMerger, "completed"},
+		{models.SwarmRoleMerger, "cancelled"},
+		{models.SwarmRoleMerger, "cancelled_run"},
+		{models.SwarmRoleMerger, "failed"},
+		{models.SwarmRoleMerger, "failed_after_revision"},
+	} {
+		role := tc.role
+		t.Run(string(role)+"/"+tc.outcome, func(t *testing.T) {
+			revisionFirst := tc.outcome == "failed_after_revision"
+			cancelled := tc.outcome == "cancelled" || tc.outcome == "cancelled_run"
+			h, e, parent, agent := setupSwarmRoleTest(t)
+			ctx := t.Context()
+			child := func(role models.SwarmRole) *models.Task {
+				task, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+				require.NoError(t, err)
+				require.NotNil(t, task)
+				return task
+			}
+			finish := func(task *models.Task) {
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, task.ID))
+			}
+			worker := child(models.SwarmRoleWorker)
+			finish(worker)
+			if role == models.SwarmRoleMerger {
+				finish(child(models.SwarmRoleReviewer))
+			}
+			target := child(role)
+			_, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, target.ID)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			first := &models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "first"}
+			require.NoError(t, h.execRepo.Create(ctx, first))
+			rec := htmxPost(e, "/tasks/"+target.ID+"/thread", url.Values{"message": {"Only say hello."}})
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+			require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "revision"))
+			if revisionFirst {
+				finish(worker)
+				if role == models.SwarmRoleMerger {
+					finish(child(models.SwarmRoleReviewer))
+				}
+			}
+			if cancelled {
+				stop := htmxPost(e, "/tasks/"+target.ID+"/cancel?composer_stop=1&expected_turn_id="+first.ID, url.Values{})
+				require.Equal(t, http.StatusOK, stop.Code, stop.Body.String())
+				require.Equal(t, models.StatusCancelled, child(role).Status)
+			} else if tc.outcome != "completed" {
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecFailed, "", "failed", 0, 0))
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, target.ID, models.StatusFailed))
+				require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, target.ID))
+			} else {
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+				finish(target)
+			}
+			checkDeferred := func() {
+				h.PromoteQueuedTaskThreadInput(target.ID)
+				pending, err := h.threadInputRepo.ListPendingForTask(ctx, target.ID)
+				require.NoError(t, err)
+				require.Len(t, pending, 1)
+				path := "/tasks/" + target.ID + "/thread/queued/" + pending[0].ID + "/steer"
+				response := htmxPost(e, path, url.Values{"expected_turn_id": {first.ID}})
+				require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+				if cancelled {
+					require.Contains(t, response.Body.String(), "Rerun the "+string(role))
+				} else if role == models.SwarmRoleReviewer {
+					require.Contains(t, response.Body.String(), "Message remains queued until workers finish.")
+				} else {
+					require.Contains(t, response.Body.String(), "Message remains queued until workers and the reviewer finish.")
+				}
+				stored, err := h.threadInputRepo.GetByID(ctx, pending[0].ID)
+				require.NoError(t, err)
+				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+				require.False(t, child(role).SwarmExecutionActive)
+			}
+			if cancelled {
+				if tc.outcome == "cancelled_run" {
+					run := htmxPost(e, "/tasks/"+target.ID+"/run", url.Values{})
+					require.Equal(t, http.StatusConflict, run.Code, run.Body.String())
+					require.Equal(t, models.StatusCancelled, child(role).Status)
+				}
+				finish(worker)
+				if role == models.SwarmRoleMerger {
+					finish(child(models.SwarmRoleReviewer))
+				}
+				current, err := h.taskRepo.GetByID(ctx, parent.ID)
+				require.NoError(t, err)
+				require.Equal(t, models.StatusBlocked, current.Status)
+				checkDeferred()
+				require.Equal(t, models.StatusCancelled, child(role).Status)
+				if tc.outcome == "cancelled_run" {
+					run := htmxPost(e, "/tasks/"+target.ID+"/run", url.Values{})
+					require.Equal(t, http.StatusNoContent, run.Code, run.Body.String())
+				} else {
+					rerun := htmxPost(e, "/api/tasks/"+parent.ID+"/swarm/rerun-"+string(role), url.Values{})
+					require.Equal(t, http.StatusOK, rerun.Code, rerun.Body.String())
+				}
+			} else if !revisionFirst {
+				checkDeferred()
+				finish(worker)
+				if role == models.SwarmRoleMerger {
+					checkDeferred()
+					finish(child(models.SwarmRoleReviewer))
+				}
+			}
+			// Even an explicit promotion must wait for the fresh role execution.
+			h.PromoteQueuedTaskThreadInput(target.ID)
+			require.Equal(t, models.StatusPending, child(role).Status)
+			pending, err := h.threadInputRepo.ListPendingForTask(ctx, target.ID)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			claim, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, target.ID)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			cfg, err := models.ParseSwarmConfig(claim.Task.SwarmConfig)
+			require.NoError(t, err)
+			require.Equal(t, 2, cfg.RerunGeneration)
+			fresh := &models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: claim.Task.Prompt}
+			require.NoError(t, h.execRepo.Create(ctx, fresh))
+			require.NoError(t, h.execRepo.Complete(ctx, fresh.ID, models.ExecCompleted, "fresh result", "", 0, 0))
+			finish(target)
+			// Simulate the worker's normal end-of-turn queue drain.
+			h.PromoteQueuedTaskThreadInput(target.ID)
+			require.Eventually(t, func() bool {
+				runs, err := h.execRepo.ListByTaskChronological(ctx, target.ID)
+				return err == nil && len(runs) == 3 && runs[2].IsFollowup && runs[2].PromptSent == "Only say hello." && runs[2].Status == models.ExecCompleted
+			}, 3*time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
+func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
+	h, e, parent, agent := setupSwarmRoleTest(t)
+	ctx := context.Background()
+	checkMessageBlocked := func(t *testing.T, role models.SwarmRole, message string) {
+		t.Helper()
+		child, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+		require.NoError(t, err)
+		form := url.Values{"message": {"check again"}, "agent_id": {agent.ID}}
+		for _, path := range []string{"/api/tasks/" + child.ID + "/swarm/followup", "/tasks/" + child.ID + "/thread"} {
+			response := htmxPost(e, path, form)
+			require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), message)
+		}
+		updated, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+		require.NoError(t, err)
+		require.Equal(t, child, updated)
+	}
+	for _, tc := range []struct{ role, message string }{
+		{"reviewer", "Cannot start reviewer. Workers still have unfinished or queued work."},
+		{"merger", "Cannot start merger. Workers or the reviewer still have unfinished or queued work."},
+	} {
+		t.Run(tc.role+" waits for workers", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+parent.ID+"/swarm/rerun-"+tc.role, nil)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), tc.message)
+			checkMessageBlocked(t, models.SwarmRole(tc.role), tc.message)
+		})
+	}
+
+	worker, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleWorker)
+	require.NoError(t, err)
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
 	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
 	require.NoError(t, err)
 	require.NotNil(t, reviewer)
@@ -8883,11 +9063,44 @@ func TestHandler_RerunSwarmReviewerRejectsActiveRoleExecution(t *testing.T) {
 	exec := &models.Execution{TaskID: reviewer.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "active reviewer run"}
 	require.NoError(t, h.execRepo.Create(ctx, exec))
 
+	checkMessageBlocked(t, models.SwarmRoleMerger, "Cannot start merger")
 	req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+parent.ID+"/swarm/rerun-reviewer", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "already running")
+
+	// Finish the review and let the merger claim its slot before the rerun.
+	require.NoError(t, h.execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "reviewed", "", 0, 0))
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, reviewer.ID, models.StatusCompleted))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, reviewer.ID))
+	merger, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleMerger)
+	require.NoError(t, err)
+	_, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, merger.ID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	before, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	children, err := h.taskRepo.ListSwarmChildren(ctx, parent.ID)
+	require.NoError(t, err)
+
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, req.URL.Path, nil))
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "Wait for the merger to finish before rerunning the reviewer.")
+
+	checkMessageBlocked(t, models.SwarmRoleReviewer, "Wait for the merger to finish")
+	err = h.threadInputRepo.CreateQueued(ctx, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: parent.ProjectID, TaskID: reviewer.ID, AgentConfigID: agent.ID, Content: "queued review"})
+	require.ErrorIs(t, err, persistence.ErrSwarmMergerRunning)
+	pending, err := h.threadInputRepo.ListPendingForTask(ctx, reviewer.ID)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	after, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	updated, err := h.taskRepo.ListSwarmChildren(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, children, updated)
 }
 
 func TestModelsListOmitsEagerEditConfiguration(t *testing.T) {
@@ -9233,6 +9446,120 @@ func TestProjectChatAdmissionAfterEmailStarts(t *testing.T) {
 			tasks, err := h.taskRepo.ListByProject(ctx, project.ID, "")
 			require.NoError(t, err)
 			require.Len(t, tasks, 1)
+		})
+	}
+}
+
+type swarmSlotProbe struct {
+	persistence.ExecutionStore
+	attempt chan error
+}
+
+func (p swarmSlotProbe) MarkRunning(ctx context.Context, id string) error {
+	err := p.ExecutionStore.MarkRunning(ctx, id)
+	select {
+	case p.attempt <- err:
+	default:
+	}
+	return err
+}
+
+func TestSwarmFollowupRechecksAfterCapacityWait(t *testing.T) {
+	for _, role := range []models.SwarmRole{models.SwarmRoleReviewer, models.SwarmRoleMerger} {
+		t.Run(string(role), func(t *testing.T) {
+			h, e, parent, agent := setupSwarmRoleTest(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			child := func(role models.SwarmRole) *models.Task {
+				task, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+				require.NoError(t, err)
+				require.NotNil(t, task)
+				return task
+			}
+			finish := func(task *models.Task) {
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, task.ID))
+			}
+			worker, reviewer := child(models.SwarmRoleWorker), child(models.SwarmRoleReviewer)
+			finish(worker)
+			finish(reviewer)
+			target := child(role)
+			if role == models.SwarmRoleMerger {
+				first := &models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "merge"}
+				require.NoError(t, h.execRepo.Create(ctx, first))
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "first", "", 0, 0))
+				finish(target)
+			}
+			h.workerSvc = service.NewWorkerService(h.llmSvc, 1, h.projectRepo)
+			probe := swarmSlotProbe{h.execRepo, make(chan error, 1)}
+			h.execRepo = probe
+			require.NoError(t, h.workerSvc.AcquireWorkerSlots(ctx, parent.ProjectID, agent.ID))
+			var delayed streamingResponseParams
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error { delayed = params; return nil }
+			rec := htmxPost(e, "/api/tasks/"+target.ID+"/swarm/followup", url.Values{"message": {"again"}, "agent_id": {agent.ID}})
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.NotEmpty(t, delayed.ExecID)
+			delayed.CancellationContext = ctx
+			done := make(chan struct{})
+			go func() { defer close(done); h.processStreamingResponse(delayed) }()
+			dependency := worker
+			if role == models.SwarmRoleMerger {
+				dependency = reviewer
+				_, err := h.swarmSvc.RerunRole(ctx, parent.ID, models.SwarmRoleReviewer)
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "revision"))
+			}
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, dependency.ID, models.StatusRunning))
+			h.workerSvc.ReleaseWorkerSlots(parent.ProjectID, agent.ID)
+			select {
+			case err := <-probe.attempt:
+				require.ErrorIs(t, err, persistence.ErrSwarmNotReady)
+			case <-ctx.Done():
+				t.Fatal("missing readiness check")
+			}
+			// The only slot must be available to the dependency.
+			require.NoError(t, h.workerSvc.AcquireWorkerSlots(ctx, parent.ProjectID, agent.ID))
+			run, err := h.execRepo.GetByID(ctx, delayed.ExecID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecQueued, run.Status)
+
+			// A waiting follow-up cannot make progress after its dependency fails.
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, dependency.ID, models.StatusFailed))
+			require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, dependency.ID))
+			current, err := h.taskRepo.GetByID(ctx, parent.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusFailed, current.Status)
+			if role == models.SwarmRoleMerger {
+				_, err = h.swarmSvc.RerunRole(ctx, parent.ID, models.SwarmRoleReviewer)
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "repair"))
+			}
+			current, err = h.taskRepo.GetByID(ctx, parent.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusRunning, current.Status)
+			finish(dependency)
+			h.workerSvc.ReleaseWorkerSlots(parent.ProjectID, agent.ID)
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("follow-up did not resume")
+			}
+			run, err = h.execRepo.GetByID(ctx, delayed.ExecID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecCompleted, run.Status)
+			if role == models.SwarmRoleReviewer {
+				cfg, err := models.ParseSwarmConfig(child(role).SwarmConfig)
+				require.NoError(t, err)
+				require.Less(t, cfg.ReviewedGeneration, 2)
+				require.Equal(t, 2, cfg.RerunGeneration)
+				require.Equal(t, models.StatusPending, child(role).Status)
+				finish(child(role))
+				cfg, err = models.ParseSwarmConfig(child(role).SwarmConfig)
+				require.NoError(t, err)
+				require.Equal(t, 2, cfg.ReviewedGeneration)
+			}
 		})
 	}
 }

@@ -608,6 +608,8 @@ func TestHandler_SwarmParentStopRejectsDelayedReviewerFollowup(t *testing.T) {
 	parent := &models.Task{ProjectID: project.ID, Title: "Parent", Prompt: "parent", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1}`}
 	require.NoError(t, h.taskRepo.Create(ctx, parent))
 	parentID := parent.ID
+	worker := &models.Task{ProjectID: parent.ProjectID, Title: "Worker", Prompt: "work", Category: models.CategoryCompleted, Status: models.StatusCompleted, ParentTaskID: &parentID, SwarmRole: models.SwarmRoleWorker, SwarmConfig: `{"required":true,"rerun_generation":1,"completed_generation":1}`}
+	require.NoError(t, h.taskRepo.Create(ctx, worker))
 	reviewer := &models.Task{ProjectID: project.ID, Title: "Reviewer", Prompt: "review", Category: models.CategoryCompleted, Status: models.StatusCompleted, ParentTaskID: &parentID, SwarmRole: models.SwarmRoleReviewer, SwarmConfig: `{"rerun_generation":1}`}
 	require.NoError(t, h.taskRepo.Create(ctx, reviewer))
 	button := htmxGet(e, "/tasks/"+parent.ID+"/thread/composer-action")
