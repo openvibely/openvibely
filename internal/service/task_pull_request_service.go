@@ -45,6 +45,7 @@ type OpenTaskPullRequestOptions struct {
 	TargetRepoURL           string
 	Title                   string
 	Body                    string
+	BodyForCreationOnly     bool // Generated drafts must never replace an existing PR description.
 	Base                    string
 	Draft                   bool
 	DiffSummary             string
@@ -718,7 +719,7 @@ func qualifyIssueClosingReferences(body string, opts OpenTaskPullRequestOptions)
 }
 
 func reusedPullRequestBody(existingBody, defaultBody string, previousIssueNumber *int, opts OpenTaskPullRequestOptions) (string, bool) {
-	if opts.automatic {
+	if opts.automatic || opts.BodyForCreationOnly {
 		return "", false
 	}
 	if body := strings.TrimSpace(opts.Body); body != "" {
