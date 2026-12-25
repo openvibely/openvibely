@@ -8881,8 +8881,20 @@ func setupSwarmRoleTest(t *testing.T) (*Handler, *echo.Echo, *models.Task, *mode
 }
 
 func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
-	for _, role := range []models.SwarmRole{models.SwarmRoleReviewer, models.SwarmRoleMerger} {
-		t.Run(string(role), func(t *testing.T) {
+	for _, tc := range []struct {
+		role    models.SwarmRole
+		outcome string
+	}{
+		{models.SwarmRoleReviewer, "completed"},
+		{models.SwarmRoleReviewer, "failed"},
+		{models.SwarmRoleReviewer, "failed_after_revision"},
+		{models.SwarmRoleMerger, "completed"},
+		{models.SwarmRoleMerger, "failed"},
+		{models.SwarmRoleMerger, "failed_after_revision"},
+	} {
+		role := tc.role
+		t.Run(string(role)+"/"+tc.outcome, func(t *testing.T) {
+			revisionFirst := tc.outcome == "failed_after_revision"
 			h, e, parent, agent := setupSwarmRoleTest(t)
 			ctx := t.Context()
 			child := func(role models.SwarmRole) *models.Task {
@@ -8910,8 +8922,20 @@ func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusRunning))
 			require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "revision"))
-			require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
-			finish(target)
+			if revisionFirst {
+				finish(worker)
+				if role == models.SwarmRoleMerger {
+					finish(child(models.SwarmRoleReviewer))
+				}
+			}
+			if tc.outcome != "completed" {
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecFailed, "", "failed", 0, 0))
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, target.ID, models.StatusFailed))
+				require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, target.ID))
+			} else {
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+				finish(target)
+			}
 			checkDeferred := func() {
 				h.PromoteQueuedTaskThreadInput(target.ID)
 				pending, err := h.threadInputRepo.ListPendingForTask(ctx, target.ID)
@@ -8930,11 +8954,13 @@ func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
 				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 				require.False(t, child(role).SwarmExecutionActive)
 			}
-			checkDeferred()
-			finish(worker)
-			if role == models.SwarmRoleMerger {
+			if !revisionFirst {
 				checkDeferred()
-				finish(child(models.SwarmRoleReviewer))
+				finish(worker)
+				if role == models.SwarmRoleMerger {
+					checkDeferred()
+					finish(child(models.SwarmRoleReviewer))
+				}
 			}
 			// Even an explicit promotion must wait for the fresh role execution.
 			h.PromoteQueuedTaskThreadInput(target.ID)
