@@ -67,6 +67,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	original, err := db.XLoad(ctx, first)
 	require.NoError(t, err)
 	require.Equal(t, "11", original.C.Account)
+	var initialConfig xAccountConfig
+	require.NoError(t, json.Unmarshal([]byte(original.C.Config), &initialConfig))
+	require.NotZero(t, initialConfig.ConnectedAt)
 	require.EqualValues(t, 1, original.C.Revision)
 	require.NoError(t, manager.Shutdown(ctx))
 	for _, id := range []string{first, second} {
@@ -625,6 +628,11 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, queued, 6)
 	require.Equal(t, "during reauthorization", queued[5].Content)
+	renewed, err := db.XLoad(ctx, first)
+	require.NoError(t, err)
+	var renewedConfig xAccountConfig
+	require.NoError(t, json.Unmarshal([]byte(renewed.C.Config), &renewedConfig))
+	require.Equal(t, initialConfig.ConnectedAt, renewedConfig.ConnectedAt)
 	require.Equal(t, first, queued[5].ConnectionID)
 	event("11", first, "106")
 	require.Empty(t, api.Streams)
@@ -805,11 +813,11 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 		if req.URL.Path != "/2/users/11/mentions" {
 			return 0, ""
 		}
-		if req.URL.Query().Get("since_id") != "179" {
+		if req.URL.Query().Get("since_id") != "180" {
 			return 200, `{"data":[]}`
 		}
 		recoveryPolls.Add(1)
-		return 200, fmt.Sprintf(`{"data":[{"id":"181","author_id":"77","conversation_id":"99","text":"during downtime","created_at":%q}]}`, time.Now().UTC().Add(-time.Minute).Format(time.RFC3339))
+		return 200, fmt.Sprintf(`{"data":[{"id":"181","author_id":"77","conversation_id":"99","text":"during downtime","created_at":%q}]}`, time.Now().UTC().Add(-30*time.Minute).Format(time.RFC3339))
 	}
 	delivered := make(chan string, 1)
 	start := func() (*XAccounts, *channel.Manager) {
@@ -857,7 +865,7 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 		if id == 100 || id == 101 {
 			note = fmt.Sprintf(`,"note_tweet":{"text":%q}`, longStream)
 		}
-		_, err := fmt.Fprintf(w, `{"data":{"created_at":%q,"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-receiver","payload":{"id":"%d","author_id":"%d","conversation_id":"99","text":"private mention %d"%s}}}`+"\n", time.Now().UTC().Format(time.RFC3339), id, author, id, note)
+		_, err := fmt.Fprintf(w, `{"data":{"created_at":%q,"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-receiver","payload":{"id":"%d","author_id":"%d","conversation_id":"99","text":"private mention %d"%s}}}`+"\n", time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), id, author, id, note)
 		require.NoError(t, err)
 	}
 	write(99, 88) // no Run as binding
@@ -876,8 +884,8 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "99", first.ID)
 	require.NotContains(t, string(first.Sealed), "private mention")
-	// Simulate a previously valid command that aged out during downtime.
-	require.NoError(t, r.stageMention(ctx, xActivity{Created: time.Now().Add(-6 * time.Minute), Payload: XTweet{ID: "180", AuthorID: "77", ConversationID: "99", Text: "expired command"}}))
+	// Simulate a command queued before a long outage.
+	require.NoError(t, r.stageMention(ctx, xActivity{Created: time.Now().Add(-6 * time.Minute), Payload: XTweet{ID: "180", AuthorID: "77", ConversationID: "99", Text: "delayed command"}}))
 	cursor, _, err := db.Checkpoint(ctx, c.ID)
 	require.NoError(t, err)
 	require.Empty(t, cursor)
@@ -893,7 +901,7 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	restarted, next := start()
 	defer next.Shutdown(ctx)
 	require.NoError(t, restarted.router.ReloadConnections(ctx))
-	require.Eventually(t, func() bool { cursor, _, err := db.Checkpoint(ctx, c.ID); return err == nil && cursor == "179" }, 30*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { cursor, _, err := db.Checkpoint(ctx, c.ID); return err == nil && cursor == "180" }, 30*time.Second, 20*time.Millisecond)
 	select {
 	case message := <-delivered:
 		require.Equal(t, longStream, message)
@@ -906,13 +914,13 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	require.Eventually(t, func() bool { v, e := db.XNextMention(ctx, c.ID, current.lease); return e == nil && v.Seq == 0 }, 3*time.Second, 10*time.Millisecond)
 	cursor, _, err = db.Checkpoint(ctx, c.ID)
 	require.NoError(t, err)
-	require.Equal(t, "179", cursor)
+	require.Equal(t, "180", cursor)
 	tasks, err := env.Tasks.ListByProject(ctx, project.ID, string(models.CategoryChat))
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 	queued, err := env.ThreadInputs.ListPendingForChat(ctx, project.ID)
 	require.NoError(t, err)
-	require.Len(t, queued, 79)
+	require.Len(t, queued, 80)
 	require.Equal(t, longStream, queued[0].Content)
 	require.Equal(t, "private mention 102", queued[1].Content)
 	for i, input := range queued {
@@ -945,9 +953,9 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	}, 3*time.Second, 10*time.Millisecond)
 	queued, err = env.ThreadInputs.ListPendingForChat(ctx, project.ID)
 	require.NoError(t, err)
-	require.Len(t, queued, 81)
-	require.Equal(t, "during downtime", queued[79].Content)
-	require.Equal(t, "182", queued[80].XReplyToTweetID)
+	require.Len(t, queued, 82)
+	require.Equal(t, "during downtime", queued[80].Content)
+	require.Equal(t, "182", queued[81].XReplyToTweetID)
 	require.EqualValues(t, 1, recoveryPolls.Load())
 }
 
@@ -1012,7 +1020,7 @@ func TestXPollPagination(t *testing.T) {
 				if page < 9 {
 					next = fmt.Sprintf("page%d", page+1)
 				}
-				return 200, fmt.Sprintf(`{"data":[{"id":"%d","author_id":"77","conversation_id":"99","text":"hello","created_at":%q}],"meta":{"next_token":%q}}`, 110-page, time.Now().UTC().Format(time.RFC3339), next)
+				return 200, fmt.Sprintf(`{"data":[{"id":"%d","author_id":"77","conversation_id":"99","text":"hello","created_at":%q}],"meta":{"next_token":%q}}`, 110-page, time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), next)
 			}
 			err = r.pollMentions(ctx, "poll")
 			if mode != "complete" {
@@ -1143,6 +1151,30 @@ func TestXRecoveryAfterInterruptedPagination(t *testing.T) {
 	require.Len(t, queued, 2, "three mentions including the first chat turn")
 }
 
+func TestXPollInitialConnectionBoundary(t *testing.T) {
+	ctx, r, api, g := setupXPoll(t)
+	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	r.opts.ConnectedAt = start
+	calls := 0
+	api.Hook = func(req *http.Request) (int, string) {
+		calls++
+		require.Equal(t, start.Format(time.RFC3339), req.URL.Query().Get("start_time"))
+		if calls == 1 {
+			return 200, `{"data":[]}`
+		}
+		return 200, fmt.Sprintf(`{"data":[{"id":"105","author_id":"88","text":"delayed","created_at":%q}]}`, start.Add(time.Minute).Format(time.RFC3339))
+	}
+	require.False(t, r.validMentionTime(start.Add(-time.Second)))
+	require.False(t, r.validMentionTime(time.Time{}))
+	require.False(t, r.validMentionTime(time.Now().Add(2*time.Minute)))
+	require.True(t, r.validMentionTime(start))
+	require.NoError(t, r.pollMentions(ctx, "poll"))
+	require.NoError(t, r.pollMentions(ctx, "poll"))
+	cursor, _, err := r.db.Checkpoint(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, "105", cursor)
+}
+
 func TestXPollRejectedMentionCheckpoint(t *testing.T) {
 	ctx, r, api, g := setupXPoll(t)
 	db := r.db
@@ -1161,15 +1193,19 @@ func TestXPollRejectedMentionCheckpoint(t *testing.T) {
 	before, err := db.XLoad(ctx, g.C.ID)
 	require.NoError(t, err)
 	require.NoError(t, r.pollMentions(ctx, "poll"))
-	require.Equal(t, []string{"", "", "105"}, cursors)
+	require.Equal(t, []string{"", "105"}, cursors)
 	after, err := db.XLoad(ctx, g.C.ID)
 	require.NoError(t, err)
 	require.Equal(t, before.Used+g.Estimate, after.Used, "only the next API read is charged")
 }
 
 func TestXGapRecoveryStops(t *testing.T) {
-	for _, err := range []error{nil, channel.ErrTerminal, channel.RetryAfter{Delay: 6 * time.Minute}} {
-		g := xGapRecovery{cursor: "103", expires: time.Now().Add(5 * time.Minute), delay: time.Second}
+	for _, err := range []error{nil, channel.ErrTerminal} {
+		g := xGapRecovery{cursor: "103", active: true, delay: time.Second}
+		g.schedule(channel.RetryAfter{Delay: 6 * time.Minute})
+		require.NotNil(t, g.retry)
+		require.True(t, g.active)
+		require.Equal(t, "103", g.cursor)
 		g.schedule(err)
 		require.Zero(t, g)
 	}

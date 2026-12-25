@@ -28,9 +28,9 @@ type XUnconfirmed struct {
 }
 
 type XMention struct {
-	Seq, Assignment, Expires int64
-	ID, Project              string
-	Sealed                   []byte
+	Seq, Assignment int64
+	ID, Project     string
+	Sealed          []byte
 }
 
 type XStore interface {

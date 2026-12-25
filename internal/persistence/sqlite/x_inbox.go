@@ -31,6 +31,7 @@ func (s *ChannelStore) XAdvanceCheckpoint(ctx context.Context, c channel.Connect
 }
 
 // Bind the event to the current sole receiving project and live listener.
+// The legacy NOT NULL expires column is written as zero and ignored on read.
 // Stream replay and polling share the same per-connection receipt key.
 func (s *ChannelStore) XStageMention(ctx context.Context, c channel.Connection, lease string, m persistence.XMention) (bool, error) {
 	result, err := execBoundSQLite(ctx, s.db, `INSERT INTO x_mention_inbox(connection_id,event_id,project_id,assignment,expires,sealed)
@@ -40,7 +41,7 @@ func (s *ChannelStore) XStageMention(ctx context.Context, c channel.Connection, 
  AND r.lease=?8 AND r.lease<>'' AND r.expires>unixepoch() AND a.active
  AND NOT EXISTS(SELECT 1 FROM channel_assignments b WHERE b.connection_id=c.id AND b.active AND b.project_id<>a.project_id)
  AND NOT EXISTS(SELECT 1 FROM channel_receipts WHERE connection_id=c.id AND kind='mention' AND event_id=?1)
- ON CONFLICT(connection_id,event_id) DO NOTHING`, m.ID, m.Expires, m.Sealed, c.ID, c.Revision, c.Account, c.Scope, lease)
+ ON CONFLICT(connection_id,event_id) DO NOTHING`, m.ID, 0, m.Sealed, c.ID, c.Revision, c.Account, c.Scope, lease)
 	if err != nil {
 		return false, err
 	}
@@ -50,8 +51,8 @@ func (s *ChannelStore) XStageMention(ctx context.Context, c channel.Connection, 
 
 func (s *ChannelStore) XNextMention(ctx context.Context, id, lease string) (persistence.XMention, error) {
 	var m persistence.XMention
-	err := s.db.QueryRowContext(ctx, `SELECT seq,event_id,project_id,assignment,i.expires,sealed FROM x_mention_inbox i
- JOIN channel_runtime r USING(connection_id) WHERE i.connection_id=? AND r.lease=? AND r.lease<>'' AND r.expires>unixepoch() ORDER BY seq LIMIT 1`, id, lease).Scan(&m.Seq, &m.ID, &m.Project, &m.Assignment, &m.Expires, &m.Sealed)
+	err := s.db.QueryRowContext(ctx, `SELECT seq,event_id,project_id,assignment,sealed FROM x_mention_inbox i
+ JOIN channel_runtime r USING(connection_id) WHERE i.connection_id=? AND r.lease=? AND r.lease<>'' AND r.expires>unixepoch() ORDER BY seq LIMIT 1`, id, lease).Scan(&m.Seq, &m.ID, &m.Project, &m.Assignment, &m.Sealed)
 	if err == sql.ErrNoRows {
 		return persistence.XMention{}, nil
 	}
@@ -59,7 +60,7 @@ func (s *ChannelStore) XNextMention(ctx context.Context, id, lease string) (pers
 }
 
 // Authorized handoffs remove their row in the receipt transaction. Discard
-// rejected and expired events by sequence so a stale reader cannot erase a replay.
+// rejected events by sequence so a stale reader cannot erase a replay.
 func (s *ChannelStore) XDiscardMention(ctx context.Context, id, lease string, seq int64) error {
 	_, err := execBoundSQLite(ctx, s.db, `DELETE FROM x_mention_inbox WHERE connection_id=? AND seq=? AND EXISTS(
  SELECT 1 FROM channel_runtime WHERE connection_id=? AND lease=? AND expires>unixepoch())`, id, seq, id, lease)

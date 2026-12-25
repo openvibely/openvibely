@@ -187,7 +187,7 @@ func TestXMentionInboxTransaction(t *testing.T) {
 	g, err := s.XLoad(ctx, c.ID)
 	require.NoError(t, err)
 	require.NoError(t, s.Acquire(ctx, g.C, "live"))
-	m := persistence.XMention{ID: "101", Sealed: []byte("sealed"), Expires: 2000000000000}
+	m := persistence.XMention{ID: "101", Sealed: []byte("sealed")}
 	stage := func(lease string, want bool) {
 		t.Helper()
 		added, err := s.XStageMention(ctx, g.C, lease, m)

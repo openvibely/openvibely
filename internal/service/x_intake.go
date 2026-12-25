@@ -16,7 +16,7 @@ import (
 type xRuntime struct {
 	*XAccounts
 	c           channel.Connection
-	opts        XOptions
+	opts        xAccountConfig
 	inboxReady  chan struct{}
 	budgetCheck chan struct{}
 	lease       string
@@ -152,7 +152,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		}
 		listening = true
 		if !joined && pollTimer == nil {
-			if time.Now().Before(recovery.expires) {
+			if recovery.active {
 				err = r.pollMentionsFrom(ctx, gen.Lease, &recovery.cursor)
 			} else {
 				err = r.pollMentions(ctx, gen.Lease)
@@ -189,20 +189,18 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				r.streamAlert(ctx, xStreamAuth, false)
 				if catchUp {
 					catchUp, pollHealthy, pollTimer = false, false, nil
-					if !time.Now().Before(recovery.expires) {
-						// Without a checkpoint, pollMentionsFrom uses the freshness window.
-						recovery.cursor, _, _ = r.db.Checkpoint(ctx, r.c.ID)
+					if !recovery.active {
+						recovery.cursor, _, err = r.db.Checkpoint(ctx, r.c.ID)
+						if err != nil {
+							return err
+						}
+						recovery.active = true
 					}
-					recovery.expires = time.Now().Add(5 * time.Minute)
 					recovery.delay = time.Second
 					recovery.retry = time.After(0)
 				}
 			}
 		case <-recovery.retry:
-			if !time.Now().Before(recovery.expires) {
-				recovery = xGapRecovery{}
-				continue
-			}
 			err = r.pollMentionsFrom(ctx, gen.Lease, &recovery.cursor)
 			if errors.Is(err, channel.ErrConflict) {
 				return err
@@ -274,7 +272,7 @@ func (r *xRuntime) wakeInbox() {
 }
 
 func (r *xRuntime) stageMention(ctx context.Context, a xActivity) error {
-	m := persistence.XMention{ID: a.Payload.ID, Expires: a.Created.Add(5 * time.Minute).UnixMilli()}
+	m := persistence.XMention{ID: a.Payload.ID}
 	m.Sealed = r.seal(grantLabel(r.c)+"/mention/"+m.ID, a.Payload)
 	staged, err := r.db.XStageMention(ctx, r.c, r.lease, m)
 	if staged {
@@ -289,14 +287,12 @@ func (r *xRuntime) processNextMention(ctx context.Context) error {
 	if err != nil || m.Seq == 0 {
 		return err
 	}
-	if time.Now().UnixMilli() <= m.Expires {
-		var t XTweet
-		if r.unseal(grantLabel(r.c)+"/mention/"+m.ID, m.Sealed, &t) != nil || t.ID != m.ID {
-			return channel.ErrTerminal
-		}
-		if err := r.acceptMention(ctx, r.lease, t, m); err != nil {
-			return err
-		}
+	var t XTweet
+	if r.unseal(grantLabel(r.c)+"/mention/"+m.ID, m.Sealed, &t) != nil || t.ID != m.ID {
+		return channel.ErrTerminal
+	}
+	if err := r.acceptMention(ctx, r.lease, t, m); err != nil {
+		return err
 	}
 	if err := r.db.XDiscardMention(ctx, r.c.ID, r.lease, m.Seq); err != nil {
 		return err

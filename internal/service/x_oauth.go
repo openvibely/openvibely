@@ -32,6 +32,12 @@ var errXBudget = errors.New("X estimated spending cap reached")
 var errXTransport = errors.New("X request unconfirmed")
 
 type XOptions = channel.XOptions
+
+// The account's initial intake boundary is server-owned, outside editable options.
+type xAccountConfig struct {
+	XOptions
+	ConnectedAt time.Time
+}
 type XConnect struct {
 	Client, Secret, AppBearer, Connection string
 	Revision, AppCap, Cap, Estimate       int64
@@ -249,7 +255,15 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	}
 	c.Account = me.ID
 	c.DisplayName = me.Username
-	raw, _ := json.Marshal(p.options)
+	config := xAccountConfig{}
+	if c.Revision != 0 && json.Unmarshal([]byte(c.Config), &config) != nil {
+		return "", channel.ErrInvalidPolicy
+	}
+	if c.Revision == 0 && !p.migrate {
+		config.ConnectedAt = time.Now().UTC().Truncate(time.Second)
+	}
+	config.XOptions = p.options
+	raw, _ := json.Marshal(config)
 	c.Config = string(raw)
 	g.Token = x.seal(grantLabel(*c), t)
 	if !x.base.startAllowed() {
