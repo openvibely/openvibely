@@ -3127,3 +3127,40 @@ func TestCoordinatorCheckNowRefreshesWithoutInstalling(t *testing.T) {
 		t.Fatalf("check interfered with an active update: state=%s calls=%d err=%v", c.state, calls.Load(), err)
 	}
 }
+
+func TestCoordinatorCheckNowRenewsStagedDockerRelease(t *testing.T) {
+	now := time.Now().UTC()
+	target := Target{ID: "linux-amd64", Kind: "oci", OS: "linux", Arch: "amd64", ImageRef: "example.test/ov@sha256:" + strings.Repeat("a", 64)}
+	original := cachedReleaseFixture(now, target, "container")
+	renewed := original.Metadata
+	renewed.SchemaVersion = 1
+	renewed.ExpiresAt = now.Add(24 * time.Hour)
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := signedCheckResponse(t, private, renewed)
+	response.Action = "container"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	defer server.Close()
+	client := NewClient(ClientConfig{
+		ServiceURL: server.URL, Channel: "stable", StatePath: filepath.Join(t.TempDir(), "state.json"),
+		PublicKeys: map[string]ed25519.PublicKey{"release": public}, Now: func() time.Time { return now },
+	})
+	current := CurrentBuild{Build: buildinfo.Build{Version: "0.5.0", OS: "linux", Arch: "amd64"}, Distribution: buildinfo.DistributionDocker}
+	c := NewCoordinator(client, current, "stable", nil, &DockerAgentInstaller{}, false, "", nil)
+	c.release, c.staged, c.state = original, *original, StateAvailable
+	if err := c.CheckNow(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	now = original.Metadata.ExpiresAt.Add(time.Minute)
+	staged, ok := c.staged.(VerifiedRelease)
+	if !ok {
+		t.Fatal("manual check discarded the matching Docker stage")
+	}
+	if err := client.ValidateForInstall(staged, current); err != nil {
+		t.Fatalf("Docker stage failed installation validation after renewal: %v", err)
+	}
+}
