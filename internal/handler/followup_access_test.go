@@ -414,7 +414,13 @@ func TestRevokedDuringStreamingClosesExecution(t *testing.T) {
 			require.NoError(t, tc.stores.Executions.Create(actor, exec))
 			caller := testutil.NewMockLLMCaller()
 			caller.Response = "late result"
+			owner := targetOwnerContext(t)
+			next := models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: task.ProjectID, AgentConfigID: model.ID, Content: "authorized message", Source: models.TaskOriginWeb}
 			caller.OnCall = func(run context.Context, _ testutil.MockLLMCall) {
+				if caller.CallCount() != 1 {
+					return
+				}
+				require.NoError(t, tc.stores.ThreadInputs.CreateQueued(owner, &next))
 				require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "viewer"))
 				if wait {
 					select {
@@ -427,8 +433,15 @@ func TestRevokedDuringStreamingClosesExecution(t *testing.T) {
 			}
 			h.llmSvc.SetLLMCaller(caller)
 			h.processStreamingResponse(streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PrincipalID: "user:" + user.UserID, Agent: *model, Message: "hello"})
-			require.Equal(t, 1, caller.CallCount())
-			owner := targetOwnerContext(t)
+			require.Eventually(t, func() bool {
+				input, err := tc.stores.ThreadInputs.GetByID(owner, next.ID)
+				if err != nil || input == nil || input.InputStatus != models.ThreadInputApplied {
+					return false
+				}
+				run, err := h.execRepo.GetByID(owner, input.RunExecutionID)
+				return err == nil && run != nil && run.Status == models.ExecCompleted && run.AuthorUserID == models.BootstrapUserID && run.PromptSent == next.Content
+			}, 3*time.Second, 10*time.Millisecond)
+			require.Equal(t, 2, caller.CallCount())
 			stored, err := tc.stores.Executions.GetByID(owner, exec.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.ExecCancelled, stored.Status)

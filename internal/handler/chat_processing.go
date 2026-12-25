@@ -349,7 +349,13 @@ func (h *Handler) cancelUnauthorizedTurn(params streamingResponseParams, expecte
 	}
 	if changed {
 		h.publishExecutionTerminal(params.ExecID, models.ExecCancelled, "Execution authorization denied")
-		params.suppressQueuedTurnPromotion = true
+		// A shared project chat can have another sender waiting. The dispatcher
+		// restores and authorizes that sender independently of the cancelled run.
+		sharedChat := params.ProjectID != "" && params.ProjectID != models.AllProjectsID &&
+			!params.IsTaskFollowup && !params.TaskScopedChat && params.PageConversation == nil
+		if !sharedChat {
+			params.suppressQueuedTurnPromotion = true
+		}
 		h.finalizeStreamingTurn(params, "")
 	}
 }
