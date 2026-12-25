@@ -449,7 +449,7 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 			if timezoneChanged && original.RepeatType != models.RepeatOnce {
 				schedule.OccurrenceMoves = original.WithRecurringTimezone(schedule.Timezone, now).OccurrenceMoves
 			}
-			schedule.RunAt = nextScheduleActionWeekday(now.In(loc), target, hour, minute, schedule.OccurrenceMoves).UTC()
+			schedule.RunAt = nextScheduleActionWeekday(now.In(loc), oldLocal, target, hour, minute, schedule.OccurrenceMoves).UTC()
 			changes = append(changes, "days→"+req.Days[0])
 		} else if convertingToOnce && req.Time == "" {
 			schedule.RunAt = models.ResolveScheduleWallTime(oldLocal, loc).UTC()
@@ -834,9 +834,15 @@ func (r *ScheduleActionResult) CreationMessage(days []string) string {
 		r.Task.Title, r.Task.ID, r.Schedule.WallAnchor().Format("15:04"), repeat, when.Format("2006-01-02 15:04:05 MST"), zone)
 }
 
-func nextScheduleActionWeekday(now time.Time, target time.Weekday, hour, minute int, moves map[int64]int64) time.Time {
-	offset := int(target-now.Weekday()+7) % 7
-	wall := time.Date(now.Year(), now.Month(), now.Day()+offset, hour, minute, 0, 0, time.UTC)
+func nextScheduleActionWeekday(now, start time.Time, target time.Weekday, hour, minute int, moves map[int64]int64) time.Time {
+	// Compare calendar dates so a timezone edit preserves the original start day.
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	first := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
+	if first.After(day) {
+		day = first
+	}
+	offset := int(target-day.Weekday()+7) % 7
+	wall := time.Date(day.Year(), day.Month(), day.Day()+offset, hour, minute, 0, 0, time.UTC)
 	next := models.ResolveScheduleWallTime(wall, now.Location())
 	// Today's original slot may have passed while its moved run is still pending.
 	if moved, ok := moves[next.Unix()]; ok && moved > now.Unix() {
