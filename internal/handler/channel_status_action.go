@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -306,7 +307,7 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 func (h *Handler) xProjectStatus(ctx context.Context, projectID string, xStatus service.XConnectionStatus) (service.XConnectionStatus, bool) {
 	responses := false
 	if h.xAccounts != nil {
-		if accounts, err := h.xAccounts.List(h.projectRuntimePrincipalContext(ctx), projectID); err == nil && len(accounts) > 0 {
+		if accounts, err := h.xConfiguredAccounts(ctx, projectID); err == nil && len(accounts) > 0 {
 			xStatus = service.XConnectionStatus{Configured: true}
 			var problems []string
 			for _, a := range accounts {
@@ -314,7 +315,7 @@ func (h *Handler) xProjectStatus(ctx context.Context, projectID string, xStatus 
 				if len(accounts) == 1 {
 					xStatus.Username = a.Connection.DisplayName
 				}
-				if a.Connection.Enabled && a.Health.State == "ready" && (!a.Options.Intake || a.Streaming || a.PollHealthy) {
+				if xAccountConnected(a) {
 					xStatus.Streaming = xStatus.Streaming || a.Streaming
 					xStatus.Polling = xStatus.Polling || a.PollHealthy
 					xStatus.Connected = true
@@ -328,4 +329,14 @@ func (h *Handler) xProjectStatus(ctx context.Context, projectID string, xStatus 
 		}
 	}
 	return xStatus, responses
+}
+
+func xAccountConnected(a service.XStatus) bool {
+	return a.Connection.Enabled && a.Health.State == "ready" && (!a.Options.Intake || a.Streaming || a.PollHealthy)
+}
+
+// Keep disconnected records in the management API for reauthorization only.
+func (h *Handler) xConfiguredAccounts(ctx context.Context, project string) ([]service.XStatus, error) {
+	accounts, err := h.xAccounts.List(h.projectRuntimePrincipalContext(ctx), project)
+	return slices.DeleteFunc(accounts, func(a service.XStatus) bool { return a.Problem == "disconnected" }), err
 }

@@ -53,7 +53,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 	s.SetRepositories(env.XAuth, nil, nil, nil, nil)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
-	var deny atomic.Bool
+	var deny, failRevoke atomic.Bool
 	deny.Store(true)
 	live := events.NewBroadcaster()
 	sub, err := live.SubscribeProject(p.ID)
@@ -63,10 +63,19 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	if strings.HasPrefix(origin, "https:") {
 		bearer = "app-bearer"
 	}
-	var polls, refreshed sync.Map
+	var polls, refreshed, unsubscribed, revoked sync.Map
 	var rotated atomic.Bool
 	var newStreams atomic.Int32
 	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path == "/2/oauth2/revoke" {
+			revoked.Store(req.FormValue("token"), true)
+			if failRevoke.Load() {
+				return 503, `{}`
+			}
+		}
+		if req.Method == "DELETE" && strings.HasPrefix(req.URL.Path, "/2/activity/subscriptions/") {
+			unsubscribed.Store(strings.TrimPrefix(req.URL.Path, "/2/activity/subscriptions/"), true)
+		}
 		if req.URL.Path == "/2/oauth2/token" && req.FormValue("grant_type") == "refresh_token" {
 			client, secret, ok := req.BasicAuth()
 			if !ok || client != "app" || secret != "replacement-secret" {
@@ -296,11 +305,64 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}
 	require.EqualValues(t, 1, newStreams.Load())
 	call("accounts"+query, `{"Operation":"test","Connection":"`+id+`","Revision":1}`, nil, 200)
-	call("accounts"+query, `{"Operation":"disconnect","Connection":"`+id+`","Revision":1}`, nil, 200)
+	if failure == "GET /2/activity/stream" {
+		renderCards := func() string {
+			req := httptest.NewRequest("GET", "/channels"+query, nil).WithContext(ctx)
+			req.Header.Set("HX-Request", "true")
+			rec := httptest.NewRecorder()
+			require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
+			return rec.Body.String()
+		}
+		selection := "channel:x:1:" + id
+		other := "channel:x:1:" + accounts[1].Connection.ID
+		cards := renderCards()
+		require.True(t, strings.Contains(cards, `data-card-select-id="`+selection+`"`) && strings.Contains(cards, `data-card-select-id="`+other+`"`))
+		require.True(t, strings.Contains(cards, "selection="+url.QueryEscape(selection)))
+		require.False(t, strings.Contains(cards, `data-card-select-id="channel:x"`))
+		bulk := func(ids ...string) error {
+			body, _ := json.Marshal(map[string][]string{"ids": ids})
+			req := httptest.NewRequest("DELETE", "/channels/bulk"+query, strings.NewReader(string(body))).WithContext(ctx)
+			return h.handleChannelsBulkDelete(e.NewContext(req, httptest.NewRecorder()))
+		}
+		require.Error(t, bulk(selection, "channel:x:2:"+accounts[1].Connection.ID))
+		require.True(t, strings.Contains(renderCards(), selection))
+		if bearer == "" {
+			require.NoError(t, bulk(selection))
+		} else {
+			req := httptest.NewRequest("POST", "/channels/x/remove"+query+"&selection="+url.QueryEscape(selection), nil).WithContext(ctx)
+			req.Header.Set("HX-Request", "true")
+			require.NoError(t, h.handleXRemove(e.NewContext(req, httptest.NewRecorder())))
+		}
+		cards = renderCards()
+		require.False(t, strings.Contains(cards, selection))
+		require.True(t, strings.Contains(cards, other))
+		remaining, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
+		require.Equal(t, accounts[1].Connection.DisplayName, remaining.Username)
+		_, ok := revoked.Load("refresh-" + accounts[0].Connection.Account)
+		require.True(t, ok)
+		_, ok = unsubscribed.Load(accounts[0].Connection.Account)
+		require.True(t, ok)
+		_, ok = revoked.Load("refresh-" + accounts[1].Connection.Account)
+		require.False(t, ok)
+		_, ok = unsubscribed.Load(accounts[1].Connection.Account)
+		require.False(t, ok)
+	} else {
+		call("accounts"+query, `{"Operation":"disconnect","Connection":"`+id+`","Revision":1}`, nil, 200)
+	}
 	call("accounts"+query, `{"Operation":"enable","Connection":"`+id+`","Revision":2}`, nil, 409)
 	other := accounts[1].Connection.ID
 	require.Eventually(t, func() bool { return m.Status(other, time.Hour).State == "ready" }, time.Second*3, time.Millisecond*10)
 	o, err := db.Resolve(ctx, p.ID, "x", "")
 	require.NoError(t, err)
 	require.Equal(t, other, o.ConnectionID)
+	if failure == "GET /2/activity/stream" && bearer != "" {
+		failRevoke.Store(true)
+		req := httptest.NewRequest("POST", "/channels/x/remove"+query+"&selection=channel:x:1:"+other, nil).WithContext(ctx)
+		err := h.handleXRemove(e.NewContext(req, httptest.NewRecorder()))
+		require.ErrorContains(t, err, "disconnected locally")
+		grant, err := db.XLoad(ctx, other)
+		require.NoError(t, err)
+		require.Empty(t, grant.Token)
+		require.False(t, grant.C.Enabled)
+	}
 }

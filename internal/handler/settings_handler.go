@@ -158,7 +158,12 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	providers := make(map[string]bool)
 	settingResets := make(map[string]string)
 	webhookIDs := make([]string, 0, len(ids))
+	var xSelections []string
 	for _, id := range ids {
+		if strings.HasPrefix(id, "channel:x:") {
+			xSelections = append(xSelections, id)
+			continue
+		}
 		if strings.HasPrefix(id, "channel:") {
 			provider := strings.TrimPrefix(id, "channel:")
 			resets, ok := channelBulkProviderResets(provider)
@@ -174,11 +179,18 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 		webhookIDs = append(webhookIDs, id)
 	}
 
+	xOps, err := h.selectedXAccounts(ctx, projectID, xSelections)
+	if err != nil {
+		return err
+	}
+	if len(providers) == 0 && len(webhookIDs) == 0 {
+		return h.disconnectXAccounts(ctx, projectID, xOps)
+	}
 	if len(providers) == 0 {
 		if err := h.runCardBulk(ctx, "webhooks", "delete", projectID, webhookIDs); err != nil {
 			return err
 		}
-		return nil
+		return h.disconnectXAccounts(ctx, projectID, xOps)
 	}
 	var localWebhooks, remoteWebhooks []string
 	for _, id := range webhookIDs {
@@ -236,7 +248,7 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 		}
 	}
 
-	return nil
+	return h.disconnectXAccounts(ctx, projectID, xOps)
 }
 
 // handleChannels renders the channels (integrations) page
@@ -388,7 +400,19 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	} else {
 		xStatus.Configured = xHasConsumerKey && xHasConsumerSecret && xHasAccessToken && xHasAccessTokenSecret
 	}
-	xStatus, _ = h.xProjectStatus(ctx, resolvedProjectID, xStatus)
+	var xCards []pages.XAccountCard
+	if h.xAccounts != nil {
+		accounts, _ := h.xConfiguredAccounts(ctx, resolvedProjectID)
+		for _, a := range accounts {
+			xCards = append(xCards, pages.XAccountCard{
+				Selection: pages.XAccountSelection(a.Connection.ID, a.Connection.Revision),
+				Status: service.XConnectionStatus{
+					Configured: true, Connected: xAccountConnected(a), Username: a.Connection.DisplayName,
+					Streaming: a.Streaming, Polling: a.PollHealthy, LastError: a.Problem,
+				},
+			})
+		}
+	}
 	emailStatus := service.EmailConnectionStatus{Provider: service.EmailProviderCustom, IMAPPort: 993, SMTPPort: 587}
 	emailPasswordValue := ""
 	emailHasPassword := false
@@ -495,7 +519,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		slackHasClientID || slackHasClientSecret || slackHasAppToken || slackHasBotToken || slackHasOAuthBotToken
 	hasEmailChannel := emailStatus.Configured || emailStatus.Running || strings.TrimSpace(emailStatus.Address) != "" || strings.TrimSpace(emailStatus.IMAPHost) != "" || strings.TrimSpace(emailStatus.SMTPHost) != "" || emailHasPassword
 	hasDiscordChannel := discordStatus.Configured || discordStatus.Connected || strings.TrimSpace(discordBotToken) != ""
-	hasXChannel := xStatus.Configured || xStatus.Connected || xHasConsumerKey || xHasConsumerSecret || xHasAccessToken || xHasAccessTokenSecret
+	hasXChannel := len(xCards) > 0 || xStatus.Configured || xStatus.Connected || xHasConsumerKey || xHasConsumerSecret || xHasAccessToken || xHasAccessTokenSecret
 
 	var channelTargets []models.ChannelTarget
 	sendMessageExplicitTargets := false
@@ -550,6 +574,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		DiscordAuthorizedUsers: discordAuthorizedUsers,
 		XAuthorizedUsers:       xAuthorizedUsers,
 		XStatus:                xStatus,
+		XAccounts:              xCards,
 		XHasConsumerKey:        xHasConsumerKey,
 		XHasConsumerSecret:     xHasConsumerSecret,
 		XHasAccessToken:        xHasAccessToken,

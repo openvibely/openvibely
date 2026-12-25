@@ -15,6 +15,7 @@ type ChannelsSettingsView struct {
 	DiscordAuthorizedUsers []models.DiscordAuthorizedUser
 	XAuthorizedUsers       []models.XAuthorizedUser
 	XStatus                service.XConnectionStatus
+	XAccounts              []XAccountCard
 	XHasConsumerKey        bool
 	XHasConsumerSecret     bool
 	XHasAccessToken        bool
