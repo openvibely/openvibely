@@ -672,6 +672,16 @@ func (s *ProjectComputerService) runtimeTools(ctx context.Context, projectID, ow
 		}
 		if name == "computer_files" {
 			path = "/native-files"
+			var args struct {
+				Operation string `json:"operation"`
+			}
+			if json.Unmarshal(input, &args) == nil && args.Operation == "read_file" {
+				out, err := agenttools.RunFileRead(call, func(ctx context.Context) (string, error) {
+					data, err := s.request(ctx, conn, "POST", path, input)
+					return string(data), err
+				})
+				return out, true, err != nil, err
+			}
 		}
 		data, err := s.request(call, conn, "POST", path, input)
 		if err != nil {

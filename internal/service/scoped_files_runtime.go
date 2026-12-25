@@ -223,6 +223,17 @@ var scopedFileDefinitions = []llmcontracts.RuntimeToolDefinition{
 
 func (s *scopedFilesToolSession) execute(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "read_file" {
+		out, err := agenttools.RunFileRead(ctx, func(ctx context.Context) (string, error) {
+			out, _, _, err := s.executeScoped(ctx, name, input)
+			return out, err
+		})
+		return out, true, err != nil, err
+	}
+	return s.executeScoped(ctx, name, input)
+}
+
+func (s *scopedFilesToolSession) executeScoped(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
 	if name == "read_file" || name == "write_file" || name == "edit_file" || name == "delete_file" {
 		var params struct {
 			FilePath string `json:"file_path"`
@@ -258,7 +269,7 @@ func (s *scopedFilesToolSession) executeUnchecked(ctx context.Context, name stri
 		out, err := s.listFiles(input)
 		return out, true, err != nil, err
 	case "read_file":
-		out, err := s.readFile(input)
+		out, err := s.readFile(ctx, input)
 		return out, true, err != nil, err
 	case "write_file":
 		out, err := s.writeFile(input)
@@ -451,7 +462,7 @@ func (s *scopedFilesToolSession) listFiles(input json.RawMessage) (string, error
 	return strings.Join(out, "\n"), nil
 }
 
-func (s *scopedFilesToolSession) readFile(input json.RawMessage) (string, error) {
+func (s *scopedFilesToolSession) readFile(ctx context.Context, input json.RawMessage) (string, error) {
 	var params struct {
 		FilePath string `json:"file_path"`
 		Offset   int    `json:"offset"`
@@ -464,7 +475,7 @@ func (s *scopedFilesToolSession) readFile(input json.RawMessage) (string, error)
 	if err != nil {
 		return "", err
 	}
-	data, err := agenttools.ReadRegularFile(abs)
+	data, err := agenttools.ReadRegularFile(ctx, abs)
 	if err != nil {
 		return "", err
 	}
