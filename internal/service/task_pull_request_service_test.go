@@ -1656,7 +1656,8 @@ func TestAutomaticPRInterruptedExistingUpdate(t *testing.T) {
 	require.NoError(t, db.Projects.Create(ctx, project))
 	task := &models.Task{ProjectID: project.ID, Title: "Update", Category: models.CategoryActive, Status: models.StatusRunning, WorktreeBranch: "task/update"}
 	require.NoError(t, db.Tasks.Create(ctx, task))
-	remote := strings.Repeat("a", 40)
+	original := strings.Repeat("a", 40)
+	remote := original
 	require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42, PRState: "open", PublishedHeadSHA: remote, NeedsRepublish: true}))
 	interrupted, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -1674,25 +1675,29 @@ func TestAutomaticPRInterruptedExistingUpdate(t *testing.T) {
 		},
 	}
 	publish := func(run context.Context) error {
-		record, err := db.TaskPullRequests.GetByTaskID(run, task.ID)
-		require.NoError(t, err)
-		_, err = NewTaskPullRequestService(provider, db.TaskPullRequests).OpenForAutomationTask(run, project, task, OpenTaskPullRequestOptions{automatic: true, RequireExistingOpenPR: 42, expectedHeadSHA: record.PublishedHeadSHA})
+		_, err := NewTaskPullRequestService(provider, db.TaskPullRequests).OpenForAutomationTask(run, project, task, OpenTaskPullRequestOptions{automatic: true, RequireExistingOpenPR: 42})
 		return err
 	}
 	require.ErrorIs(t, publish(interrupted), context.Canceled)
 	saved, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)
 	require.NoError(t, err)
-	require.Equal(t, remote, saved.PublishedHeadSHA)
+	require.Equal(t, original, saved.PublishedHeadSHA)
+	pending, err := db.TaskPullRequests.GetPendingHead(ctx, task.ID, project.RepoURL, task.WorktreeBranch)
+	require.NoError(t, err)
+	require.Equal(t, remote, pending)
 	require.True(t, saved.NeedsRepublish)
 	remote = strings.Repeat("c", 40)
 	require.ErrorIs(t, publish(ctx), errRemotePRChanged)
 	require.Equal(t, 1, pushes)
-	remote = saved.PublishedHeadSHA
+	remote = pending
 	require.NoError(t, publish(ctx))
+	pending, err = db.TaskPullRequests.GetPendingHead(ctx, task.ID, project.RepoURL, task.WorktreeBranch)
+	require.NoError(t, err)
+	require.Empty(t, pending)
 }
 
 func TestManualPullRequestRetryAfterSuccessfulPush(t *testing.T) {
-	for _, step := range []string{"fetch", "search", "create"} {
+	for _, step := range []string{"fetch", "search", "create", "manual-to-auto", "auto-to-manual"} {
 		t.Run(step, func(t *testing.T) {
 			ctx := t.Context()
 			db := teststores.New(t).Stores
@@ -1719,7 +1724,7 @@ func TestManualPullRequestRetryAfterSuccessfulPush(t *testing.T) {
 					if fail && step == "fetch" {
 						return nil, interrupted
 					}
-					return &GitHubPullRequest{Number: 22, State: "closed"}, nil
+					return &GitHubPullRequest{Number: 22, State: "closed", HeadRef: task.WorktreeBranch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: original}, nil
 				},
 				findPRFn: func(context.Context, *GitHubRepoRef, string) (*GitHubPullRequest, error) {
 					if fail && step == "search" {
@@ -1729,13 +1734,16 @@ func TestManualPullRequestRetryAfterSuccessfulPush(t *testing.T) {
 				},
 				createPRFn: func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
 					creates++
-					if fail && step == "create" {
+					if fail {
 						return nil, interrupted
 					}
 					return &GitHubPullRequest{Number: 33, URL: project.RepoURL + "/pull/33", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: published}, nil
 				},
 			}, db.TaskPullRequests)
 			open := func() (*OpenTaskPullRequestResult, error) {
+				if (fail && step == "auto-to-manual") || (!fail && step == "manual-to-auto") {
+					return svc.OpenForAutomationTask(ctx, project, task, OpenTaskPullRequestOptions{automatic: true, followupPR: 22, Body: "Replacement draft"})
+				}
 				return svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{})
 			}
 			_, err := open()
