@@ -1171,8 +1171,14 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 		return err
 	}
 	var err error
-	if field == "prompt" && strings.Contains(value, "](ov://user/") {
-		err = r.writeMentionedPrompt(ctx, id, value, write)
+	base, guarded := persistence.TaskEditBase(ctx, id)
+	if field == "prompt" && (guarded || strings.Contains(value, "](ov://user/")) {
+		err = r.writeMentionedPrompt(ctx, id, value, func(tx sqlExecutor, previous string) error {
+			if guarded && strings.ReplaceAll(previous, "\r\n", "\n") != strings.ReplaceAll(base, "\r\n", "\n") {
+				return persistence.ErrTaskEditConflict
+			}
+			return write(tx)
+		})
 	} else {
 		err = withImmediateTx(ctx, r.db, write)
 	}
@@ -1184,19 +1190,58 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 
 // Compare against the committed prompt under the same write lock as the edit.
 // Reuse the original prompt's delivery key so retries cannot repeat a mention.
-func (r *TaskRepo) writeMentionedPrompt(ctx context.Context, id, prompt string, write func(sqlExecutor) error) error {
+func (r *TaskRepo) writeMentionedPrompt(ctx context.Context, id, prompt string, write func(sqlExecutor, string) error) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var previous string
 		if err := tx.QueryRowContext(ctx, "SELECT prompt FROM tasks WHERE id = ?", id).Scan(&previous); err != nil {
 			return err
 		}
-		if err := write(tx); err != nil {
+		if err := write(tx, previous); err != nil {
 			return err
 		}
-		if previous == prompt {
-			return nil
+		return r.notifyPromptEdit(ctx, tx, id, previous, prompt)
+	})
+}
+
+func (r *TaskRepo) notifyPromptEdit(ctx context.Context, tx sqlExecutor, id, previous, prompt string) error {
+	if previous == prompt || !strings.Contains(prompt, "](ov://user/") {
+		return nil
+	}
+	return notifyTaskMentions(ctx, r.broadcaster, tx, id, "task:"+id, prompt, previous)
+}
+
+// Check the snapshot under the SQLite write lock. Only write form fields so
+// changes to execution state and board order survive a concurrent settings edit.
+func (r *TaskRepo) saveTaskSettings(ctx context.Context, t *models.Task, base string) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := authorizeTaskWrite(ctx, tx, t, true); err != nil {
+			return err
 		}
-		return notifyTaskMentions(ctx, r.broadcaster, tx, id, "task:"+id, prompt, previous)
+		current, err := getTaskWithExecutor(ctx, tx, `SELECT `+taskSelectColumns+` FROM tasks WHERE id=?`, t.ID)
+		if err != nil {
+			return err
+		}
+		var goal models.TaskGoal
+		err = tx.QueryRowContext(ctx, `SELECT objective,status FROM task_goals WHERE task_id=?`, t.ID).Scan(&goal.Objective, &goal.Status)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if current == nil || persistence.TaskSettingsFingerprint(current, &goal) != base {
+			return persistence.ErrTaskEditConflict
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET title=?, title_explicitly_set=1, prompt=?, priority=?, tag=?,
+            agent_id=?, model_selection=COALESCE(NULLIF(?,''),model_selection), agent_definition_id=?,
+            auto_merge=?, auto_merge_on_goal_achieved=?, git_auto_action=?, git_auto_trigger=?,
+            merge_target_branch=?, updated_at=datetime('now') WHERE id=?`,
+			t.Title, t.Prompt, t.Priority, t.Tag, t.AgentID, t.ModelSelection, t.AgentDefinitionID,
+			t.AutoMerge, t.AutoMergeOnGoalAchieved, t.GitAutoAction, t.GitAutoTrigger, t.MergeTargetBranch, t.ID)
+		if err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint failed: tasks.project_id, tasks.title") {
+				return persistence.ErrDuplicateTask
+			}
+			return fmt.Errorf("updating task settings: %w", err)
+		}
+		return r.notifyPromptEdit(ctx, tx, t.ID, current.Prompt, t.Prompt)
 	})
 }
 
@@ -1264,6 +1309,9 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 	}
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
 	if !slack {
+		if base, guarded := persistence.TaskEditBase(ctx, t.ID); guarded {
+			return r.saveTaskSettings(ctx, t, base)
+		}
 		write := func(tx sqlExecutor) error {
 			if err := authorizeTaskWrite(ctx, tx, t, true); err != nil {
 				return err
@@ -1271,7 +1319,7 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 			return apply(tx.ExecContext)
 		}
 		if strings.Contains(t.Prompt, "](ov://user/") {
-			return r.writeMentionedPrompt(ctx, t.ID, t.Prompt, write)
+			return r.writeMentionedPrompt(ctx, t.ID, t.Prompt, func(tx sqlExecutor, _ string) error { return write(tx) })
 		}
 		if _, identified := models.PrincipalFromContext(ctx); identified {
 			return withImmediateTx(ctx, r.db, write)
