@@ -19,11 +19,12 @@ type xRuntime struct {
 	opts         XOptions
 	incoming     chan XTweet
 	ended        chan error
+	connected    chan struct{}
 	subscription string
 }
 
 func (x *XAccounts) open(ctx context.Context, c channel.Connection) (channel.Runtime, error) {
-	r := &xRuntime{XAccounts: x, c: c, incoming: make(chan XTweet, 64), ended: make(chan error, 1)}
+	r := &xRuntime{XAccounts: x, c: c, incoming: make(chan XTweet, 64), ended: make(chan error, 1), connected: make(chan struct{}, 1)}
 	if json.Unmarshal([]byte(c.Config), &r.opts) != nil || !xNumeric.MatchString(c.Account) {
 		return nil, channel.ErrTerminal
 	}
@@ -81,6 +82,9 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		retryAt = time.Now().Add(wait)
 		retry = time.After(wait)
 		r.setFallback(reason, retryAt)
+		if errors.Is(err, errXStreamDenied) || errors.Is(err, errXUnauthorized) {
+			r.streamAlert(ctx, true)
+		}
 	}
 	for {
 		enabled := false
@@ -92,6 +96,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			return err
 		}
 		if !enabled && listening {
+			r.streamAlert(ctx, false)
 			r.leaveStream()
 			r.setFallback("", time.Time{})
 			joined = false
@@ -130,6 +135,10 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-r.connected:
+			if joined {
+				r.streamAlert(ctx, false)
+			}
 		case <-pollTimer:
 			pollTimer = nil
 		case <-retry:

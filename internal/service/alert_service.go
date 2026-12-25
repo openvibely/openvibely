@@ -391,6 +391,10 @@ func (s *AlertService) MarkProcessing(ctx context.Context, projectID, id, claima
 // CreateAccountUsageAlert emits an operational notification once, including on
 // retries after a monitor restart. Monitoring serializes writers with its lease.
 func (s *AlertService) CreateAccountUsageAlert(ctx context.Context, a *models.Alert, link string) error {
+	return s.createOperationalAlert(ctx, a, "account_usage", link)
+}
+
+func (s *AlertService) createOperationalAlert(ctx context.Context, a *models.Alert, source, link string) error {
 	existing, err := s.alertRepo.GetByIdempotencyKey(ctx, a.ProjectID, a.IdempotencyKey)
 	if err != nil && !errors.Is(err, persistence.ErrAlertNotFound) {
 		return err
@@ -402,7 +406,7 @@ func (s *AlertService) CreateAccountUsageAlert(ctx context.Context, a *models.Al
 		return err
 	}
 	if s.broadcaster != nil {
-		s.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: a.ProjectID, AlertID: a.ID, AlertSource: "account_usage", AlertTitle: a.Title, AlertSeverity: string(a.Severity), AlertURL: link})
+		s.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: a.ProjectID, AlertID: a.ID, AlertSource: source, AlertTitle: a.Title, AlertSeverity: string(a.Severity), AlertURL: link})
 	}
 	return nil
 }

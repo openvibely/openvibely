@@ -274,7 +274,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 }
 
 func TestXStreamDeniedOrThrottled(t *testing.T) {
-	for _, code := range []int{403, 429} {
+	for _, code := range []int{401, 403, 429} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			env := teststores.New(t)
 			ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
@@ -309,7 +309,8 @@ func TestXStreamDeniedOrThrottled(t *testing.T) {
 			require.Len(t, status, 1)
 			require.False(t, status[0].Streaming)
 			require.NotEmpty(t, status[0].Problem)
-			if code == 403 {
+			if code == 401 || code == 403 {
+				require.ErrorIs(t, err, errXStreamDenied)
 				require.ErrorIs(t, err, channel.ErrTerminal)
 			} else {
 				var retry channel.RetryAfter

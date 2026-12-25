@@ -881,6 +881,11 @@ for (const [severity, expectedClass, expectedLabel] of [
  assert.equal(options.clickURL, '/analytics?view=usage');
  assert.deepEqual(style(status), {alertClass:expectedClass, statusLabel:expectedLabel});
 }
+const alerts = [];
+const target = {showToast(...args){alerts.push(args);}};
+dispatch({alert_source:'x_stream_auth', alert_title:'X access denied', alert_id:'a1', project_id:'p&1'},target);
+dispatch({alert_id:'a1',project_id:'p&1'},target);
+assert.deepEqual(alerts, [['X access denied','warning','',{toastKey:'x-stream:a1',clickURL:'/alerts?project_id=p%261'}]]);
 assert.deepEqual(style('cancelled'), {alertClass:'alert-warning', statusLabel:'Cancelled'});
 assert.deepEqual(style('completed'), {alertClass:'alert-success', statusLabel:'Completed'});
 assert.deepEqual(style('failed'), {alertClass:'alert-error', statusLabel:'Failed'});

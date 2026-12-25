@@ -3,15 +3,18 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
@@ -37,13 +40,22 @@ func testXHTTP(t *testing.T, origin string) {
 	s := service.NewXService(service.XCredentials{}, env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil)
 	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 	s.SetRepositories(env.XAuth, nil, nil, nil, nil)
-	api := new(xfixture.API)
+	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
+	var deny atomic.Bool
+	deny.Store(true)
+	live := events.NewBroadcaster()
+	sub, err := live.SubscribeProject(p.ID)
+	require.NoError(t, err)
+	defer live.Unsubscribe(sub)
 	bearer := ""
 	if strings.HasPrefix(origin, "https:") {
 		bearer = "app-bearer"
-	} // fixture denies streaming with 403
+	}
 	var polls sync.Map
 	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path == "/2/activity/stream" && deny.Load() {
+			return 403, "{}"
+		}
 		if strings.HasSuffix(req.URL.Path, "/mentions") {
 			account := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer access-")
 			if req.URL.Path != "/2/users/"+account+"/mentions" || req.URL.Query().Get("start_time") == "" {
@@ -58,6 +70,7 @@ func testXHTTP(t *testing.T, origin string) {
 		return 0, ""
 	}
 	h.SetXAccounts(service.NewXAccounts(db, s, xfixture.Key, origin+"/channels/x/oauth/callback", api))
+	h.xAccounts.SetAlertService(service.NewAlertService(env.Alerts, live))
 	call := func(path, body string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		method := "GET"
@@ -104,7 +117,7 @@ func testXHTTP(t *testing.T, origin string) {
 	var accounts []service.XStatus
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	require.Len(t, accounts, 2)
-	_, err := db.Resolve(ctx, p.ID, "x", "")
+	_, err = db.Resolve(ctx, p.ID, "x", "")
 	require.Error(t, err)
 	change := channel.Changes{Provider: "x"}
 	snap, err := db.Permissions(ctx, p.ID, []channel.Changes{change}, false)
@@ -131,6 +144,37 @@ func testXHTTP(t *testing.T, origin string) {
 		require.Contains(t, api.Writes, c.Account+":first "+c.Account)
 		require.Contains(t, api.Writes, c.Account+":last "+c.Account)
 		call("action"+query, `{"operation":"like","connection_id":"`+c.ID+`"}`, nil, 403)
+	}
+	alerts, err := env.Alerts.ListByProject(ctx, p.ID, 10)
+	require.NoError(t, err)
+	if bearer == "" {
+		require.Empty(t, alerts)
+		require.Empty(t, sub)
+	} else {
+		require.Len(t, alerts, 2)
+		for range 2 {
+			select {
+			case ev := <-sub:
+				require.Equal(t, events.AlertCreated, ev.Type)
+				require.Equal(t, "x_stream_auth", ev.AlertSource)
+				require.Equal(t, "warning", ev.AlertSeverity)
+				require.Contains(t, ev.AlertTitle, "polling")
+			case <-time.After(time.Second):
+				t.Fatal("missing stream toast")
+			}
+		}
+		// A repeated denial must keep the same alerts without another toast.
+		for _, v := range accounts {
+			polls.Delete(v.Connection.Account)
+			require.NoError(t, m.Reconnect(v.Connection.ID))
+			require.Eventually(t, func() bool { _, ok := polls.Load(v.Connection.Account); return ok }, 3*time.Second, 10*time.Millisecond)
+		}
+		require.Empty(t, sub)
+		deny.Store(false)
+		for _, v := range accounts {
+			require.NoError(t, m.Reconnect(v.Connection.ID))
+		}
+		require.Eventually(t, func() bool { rows, e := env.Alerts.ListByProject(ctx, p.ID, 10); return e == nil && len(rows) == 0 }, 3*time.Second, 10*time.Millisecond)
 	}
 	id := accounts[0].Connection.ID
 	call("accounts"+query, `{"Operation":"test","Connection":"`+id+`","Revision":1}`, nil, 200)
