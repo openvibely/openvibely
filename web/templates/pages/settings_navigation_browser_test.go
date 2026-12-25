@@ -181,7 +181,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.waitFor("same composer on refreshed chat", `String(!document.getElementById('settings-retained-workspace') && document.getElementById('message-input')===draftInput && draftInput.value==='First draft' && !document.querySelector('.htmx-settling'))`, "true")
 		b.evaluate(`draftInput.value='Revised draft';draftInput.dispatchEvent(new Event('input',{bubbles:true}));'edited'`)
 		b.waitFor("edited draft autosaved after Settings", `String(localStorage.getItem('chat-draft-first'))`, "Revised draft")
-		b.evaluate(`location.reload();'reload'`)
+		b.reload()
 		b.waitFor("latest draft restored after reload", `String(!window.draftInput && document.readyState==='complete' && document.getElementById('message-input')?.value==='Revised draft')`, "true")
 		b.evaluate(`window.draftInput=document.getElementById('message-input');'ready'`)
 		chatFailure.Store(http.StatusForbidden)

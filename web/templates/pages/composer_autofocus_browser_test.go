@@ -314,10 +314,15 @@ func (c *composerFocusCDP) reload() {
 	c.t.Helper()
 	loads := c.loads
 	c.call("Page.reload", map[string]any{}, nil)
+	c.waitForPageLoad(loads)
+}
+
+func (c *composerFocusCDP) waitForPageLoad(loads int) {
+	c.t.Helper()
 	for c.loads == loads {
 		_, message, err := c.conn.Read(c.ctx)
 		if err != nil {
-			c.t.Fatalf("wait for reload load event: %v", err)
+			c.t.Fatalf("wait for page load event: %v", err)
 		}
 		c.captureEvent(message)
 	}
