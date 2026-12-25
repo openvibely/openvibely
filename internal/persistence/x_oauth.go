@@ -7,6 +7,8 @@ import (
 	"github.com/openvibely/openvibely/internal/oauthrefresh"
 )
 
+const XCleanupRejected = "X rejected subscription removal"
+
 // Only ciphertext crosses the storage boundary. Amounts are micro-USD.
 type XGrant struct {
 	C                                                      channel.Connection

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -49,10 +50,12 @@ func (x *XAccounts) checkRate(ctx context.Context, g persistence.XGrant, endpoin
 func (x *XAccounts) recordRate(ctx context.Context, g persistence.XGrant, endpoint string, res *http.Response) error {
 	h := res.Header
 	limited := res.StatusCode == http.StatusTooManyRequests
-	if !limited && h.Get("x-rate-limit-remaining") != "0" && h.Get("x-app-limit-24hour-remaining") != "0" && h.Get("x-user-limit-24hour-remaining") != "0" {
+	now := time.Now()
+	wait := httpretry.RetryAfter(h, now)
+	deferred := wait > 0 && httpretry.IsRetryableStatus(res.StatusCode)
+	if !deferred && !limited && h.Get("x-rate-limit-remaining") != "0" && h.Get("x-app-limit-24hour-remaining") != "0" && h.Get("x-user-limit-24hour-remaining") != "0" {
 		return nil
 	}
-	now := time.Now()
 	var latest int64
 	save := func(account string, until int64) {
 		if until <= now.Unix() {
@@ -74,7 +77,7 @@ func (x *XAccounts) recordRate(ctx context.Context, g persistence.XGrant, endpoi
 	if userEmpty {
 		save(g.C.Account, number("x-user-limit-24hour-reset"))
 	}
-	if limited || h.Get("x-rate-limit-remaining") == "0" {
+	if deferred || limited || h.Get("x-rate-limit-remaining") == "0" {
 		var detail struct {
 			Scope string `json:"limit_scope"`
 			Reset int64  `json:"reset"`
@@ -88,12 +91,14 @@ func (x *XAccounts) recordRate(ctx context.Context, g persistence.XGrant, endpoi
 			account = ""
 		}
 		until := detail.Reset
-		if until == 0 {
+		if until == 0 && (limited || h.Get("x-rate-limit-remaining") == "0") {
 			until = number("x-rate-limit-reset")
 		}
-		if wait := httpretry.RetryAfter(h, now); wait > 0 {
+		if wait > 0 {
 			// Persist whole seconds without rounding a server deadline down.
-			until = now.Add(wait).Add(time.Second - 1).Unix()
+			if deadline := now.Add(wait).Add(time.Second - 1).Unix(); deadline > until {
+				until = deadline
+			}
 		} else if detail.Retry > 0 && detail.Retry <= 86400*7 {
 			until = now.Unix() + detail.Retry + 1
 		}
@@ -101,6 +106,11 @@ func (x *XAccounts) recordRate(ctx context.Context, g persistence.XGrant, endpoi
 			until = latest
 		}
 		save(account, until)
+	}
+	if deferred {
+		// The server delay applies to subsequent requests, but a failed write
+		// is still unconfirmed. Only a 429 is a confirmed rate rejection.
+		return httpretry.NewResponseError(res, errXTransport)
 	}
 	if limited {
 		return channel.RetryAfter{Delay: time.Until(time.Unix(latest, 0))}
@@ -114,27 +124,42 @@ func xRetryPolicy() httpretry.Policy {
 	p := httpretry.DefaultPolicy()
 	p.UnlimitedRetries = true
 	p.LocalBackoffCap = time.Minute
+	p.MaxBackoff = math.MaxInt64 // Honor server waits longer than the default two minutes.
 	p.RetryableError = func(err error) bool {
 		var limit channel.RetryAfter
-		return errors.Is(err, errXTransport) || errors.Is(err, channel.ErrRefreshPending) || errors.As(err, &limit)
+		return errors.Is(err, errXSubscriptionNotFound) || errors.Is(err, errXTransport) ||
+			errors.Is(err, channel.ErrRefreshPending) || errors.As(err, &limit)
 	}
 	return p
 }
 
-// Stream reconnects and outstanding cleanup remain scheduled until the
-// account lifecycle stops them. A provider reset overrides local backoff.
-func xRetryWait(attempt int, err error) time.Duration {
-	return xRateWait(xRetryPolicy().Backoff(attempt, nil), err)
+// An unauthorized removal must return through the credential check before
+// the next attempt. A mention read has already retried with a fresh token.
+func xRemovalWait(attempt int, err error) (time.Duration, bool) {
+	if errors.Is(err, errXUnauthorized) {
+		err = errors.Join(channel.ErrRefreshPending, err)
+	}
+	return xRetryWait(attempt, err)
 }
 
-func xRateWait(delay time.Duration, err error) time.Duration {
-	// Keep the one-minute ceiling even after jitter.
+// Cap local jitter only. The provider's wait is always a minimum.
+func xRetryWait(attempt int, err error) (time.Duration, bool) {
+	delay, retry := xRetryPolicy().RetryDelay(attempt, err)
+	if !retry {
+		return 0, false
+	}
+	var response *httpretry.ResponseError
 	if delay > time.Minute {
 		delay = time.Minute
+		if errors.As(err, &response) {
+			if wait := httpretry.RetryAfter(response.Header); wait > delay {
+				delay = wait
+			}
+		}
 	}
 	var limit channel.RetryAfter
 	if errors.As(err, &limit) && limit.Delay > delay {
-		return limit.Delay
+		delay = limit.Delay
 	}
-	return delay
+	return delay, true
 }

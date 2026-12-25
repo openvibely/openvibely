@@ -52,6 +52,7 @@ func (r *xRuntime) intakeAllowed(ctx context.Context, g persistence.XGrant) (boo
 func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g persistence.XGrant, tick <-chan time.Time) error {
 	attempt := 0
 	var retryAt time.Time
+	var stoppedApp string
 	if g.Subscription == "" {
 		r.streamAlert(ctx, xStreamBudget, false)
 	}
@@ -59,7 +60,7 @@ func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g 
 		if g.C.Revision != r.c.Revision || !g.C.Enabled {
 			return channel.ErrConflict
 		}
-		if g.Subscription != "" && !time.Now().Before(retryAt) {
+		if g.Subscription != "" && stoppedApp != xDigest(string(g.App)) && !time.Now().Before(retryAt) {
 			current, t, err := r.token(ctx, r.c)
 			if err == nil {
 				err = r.unsubscribe(ctx, current, t, r.c.Revision)
@@ -69,8 +70,13 @@ func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g 
 				r.streamAlert(ctx, xStreamBudget, false)
 			} else {
 				r.streamAlert(ctx, xStreamBudget, true)
-				retryAt = time.Now().Add(xRetryWait(attempt, err))
-				attempt++
+				if delay, ok := xRemovalWait(attempt, err); ok {
+					retryAt = time.Now().Add(delay)
+					attempt++
+				} else {
+					// Heartbeats still check for permission, budget or app changes.
+					stoppedApp = xDigest(string(g.App))
+				}
 			}
 		}
 		var retry <-chan time.Time

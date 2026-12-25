@@ -173,6 +173,9 @@ func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant
 	client.Timeout = 0
 	res, err := client.Do(req)
 	if err != nil {
+		if streamCtx.Err() == nil && !httpretry.IsRetryableNetworkError(err) {
+			failure = channel.ErrTerminal
+		}
 		return
 	}
 	defer res.Body.Close()

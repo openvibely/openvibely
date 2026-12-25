@@ -50,9 +50,13 @@ func (s *ChannelStore) XRotateApp(ctx context.Context, project string, g persist
 		if org != c.OwnerID || len(sealed) == 0 {
 			return channel.ErrUnavailable
 		}
-		return channelChange(q.ExecContext(ctx, `UPDATE x_apps SET sealed=? WHERE client=? AND owner=? AND sealed=?
+		if err := channelChange(q.ExecContext(ctx, `UPDATE x_apps SET sealed=? WHERE client=? AND owner=? AND sealed=?
  AND EXISTS(SELECT 1 FROM channel_connections c JOIN x_grants g ON g.connection=c.id
- WHERE c.id=? AND c.revision=? AND c.scope=x_apps.client AND g.client=x_apps.client)`, sealed, c.Scope, org, g.App, c.ID, c.Revision))
+ WHERE c.id=? AND c.revision=? AND c.scope=x_apps.client AND g.client=x_apps.client)`, sealed, c.Scope, org, g.App, c.ID, c.Revision)); err != nil {
+			return err
+		}
+		_, err = q.ExecContext(ctx, `UPDATE x_grants SET problem='' WHERE client=? AND problem=?`, c.Scope, persistence.XCleanupRejected)
+		return err
 	})
 }
 
@@ -154,6 +158,9 @@ func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int6
 			return err
 		}
 		if op == "enable" || op == "disable" {
+			if _, err := q.ExecContext(ctx, `UPDATE x_grants SET problem='' WHERE connection=? AND problem=?`, id, persistence.XCleanupRejected); err != nil {
+				return err
+			}
 			return preserveXVerification(ctx, q, id, rev)
 		}
 		if op == "disconnect" {
@@ -433,7 +440,7 @@ func (s *ChannelStore) ReleaseOAuthRefreshLease(ctx context.Context, id, owner s
 func (s *ChannelStore) XPendingRemovals(ctx context.Context) ([]channel.Origin, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT c.id,c.revision,coalesce((SELECT min(project_id) FROM channel_assignments WHERE connection_id=c.id AND active),'')
  FROM x_grants g JOIN channel_connections c ON c.id=g.connection
- WHERE NOT c.enabled AND g.subscription<>'' AND length(g.sealed)>0 AND g.problem<>'reauthorize'`)
+ WHERE NOT c.enabled AND g.subscription<>'' AND length(g.sealed)>0 AND g.problem NOT IN ('reauthorize',?)`, persistence.XCleanupRejected)
 	if err != nil {
 		return nil, err
 	}

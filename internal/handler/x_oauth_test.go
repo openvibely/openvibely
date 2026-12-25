@@ -36,6 +36,11 @@ func TestXFailedPollingStatusHTTP(t *testing.T) {
 func TestXStreamThrottleHTTP(t *testing.T) {
 	testXHTTP(t, "https://ov.example.org", "throttle")
 }
+func TestXPermanentStreamRejectionHTTP(t *testing.T) {
+	for _, endpoint := range []string{"GET /2/activity/stream", "GET /2/activity/subscriptions", "POST /2/activity/subscriptions"} {
+		t.Run(endpoint, func(t *testing.T) { testXHTTP(t, "https://ov.example.org", "400 "+endpoint) })
+	}
+}
 func TestXSubscriptionDeniedHTTP(t *testing.T) {
 	for _, method := range []string{"GET", "POST"} {
 		t.Run(method, func(t *testing.T) { testXHTTP(t, "https://ov.example.org", method+" /2/activity/subscriptions") })
@@ -104,6 +109,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		if deny.Load() {
 			if throttle && req.URL.Path == "/2/activity/stream" {
 				return 429, `{"limit_scope":"app","retry_after":90}`
+			}
+			if "400 "+req.Method+" "+req.URL.Path == failure {
+				return 400, "{}"
 			}
 			if req.Method+" "+req.URL.Path == failure {
 				return 403, "{}"
@@ -272,7 +280,15 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.True(t, v.Polling)
 		require.True(t, v.PollHealthy)
 		require.False(t, v.Streaming)
+		if strings.HasPrefix(failure, "400 ") {
+			require.Zero(t, v.StreamRetryAt)
+			require.Contains(t, v.Problem, "rejected")
+			continue
+		}
 		require.Equal(t, bearer != "", v.StreamRetryAt > 0)
+		if !throttle && bearer != "" {
+			require.Greater(t, v.StreamRetryAt, time.Now().Add(14*time.Minute).Unix())
+		}
 		c := v.Connection
 		require.Eventually(t, func() bool { return m.Status(c.ID, time.Hour).State == "ready" }, 3*time.Second, 10*time.Millisecond)
 		call("action"+query, `{"operation":"thread","operation_id":"launch","parts":["first `+c.Account+`","last `+c.Account+`"],"connection_id":"`+c.ID+`"}`, nil, 200)
@@ -287,6 +303,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.Contains(t, upload.Body.String(), "Media upload failed. Post was not sent.")
 		require.Len(t, api.Writes, before+2)
 		call("action"+query, `{"operation":"like","connection_id":"`+c.ID+`"}`, nil, 403)
+	}
+	if strings.HasPrefix(failure, "400 ") {
+		return
 	}
 	alerts, err := env.Alerts.ListByProject(ctx, p.ID, 10)
 	require.NoError(t, err)

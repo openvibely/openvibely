@@ -64,7 +64,7 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 			v.Polling = true
 			v.PollHealthy = f.healthy && !xBudgetExhausted(g) && g.Problem != "reauthorize"
 			// No bearer is a supported polling configuration.
-			if !v.PollHealthy || !f.retry.IsZero() {
+			if !v.PollHealthy || !f.retry.IsZero() || f.runtime.bearerID != xDigest("") {
 				fallbackReason = f.reason
 			}
 			if !f.retry.IsZero() {
@@ -173,7 +173,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 				if g.Subscription != "" {
 					g.C.Revision++
 					g.C.Enabled = false
-					cleaned = x.removeDisabledSubscription(ctx, project, g, xRemovalRetry{revision: g.C.Revision}).IsZero()
+					_, cleaned = x.removeDisabledSubscription(ctx, project, g, xRemovalRetry{revision: g.C.Revision})
 					if !cleaned {
 						select {
 						case x.cleanupWake <- struct{}{}:
