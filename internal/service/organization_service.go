@@ -35,6 +35,7 @@ type OrganizationService struct {
 	dummyHash      []byte
 	mu             sync.Mutex
 	changes        accessHub
+	joins          accessHub
 	attempts       map[string]orgLoginWindow
 	trustedProxies []netip.Prefix
 }
@@ -382,7 +383,12 @@ func (s *OrganizationService) Accept(ctx context.Context, token, username, passw
 	}
 	// Keep the verified hash even if the store reloaded a newer one after joining.
 	joined.PasswordHash = user.PasswordHash
+	s.joins.notify(AccessChange{OrgID: joined.OrgID})
 	return joined, nil
+}
+
+func (s *OrganizationService) WatchJoins(orgID string) *AccessWatch {
+	return s.joins.watchOrg("", orgID)
 }
 
 func (s *OrganizationService) WatchMembership(userID, orgID string) *AccessWatch {

@@ -308,13 +308,15 @@ func (r *OrganizationRepo) RevokeInvitation(ctx context.Context, actor, id strin
 		if err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE org_invitations SET revoked=1 WHERE id=? AND org_id=? AND (?='owner' OR created_by=?)`, id, activeOrg(ctx), role, actor)
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
-		if err == nil && n == 0 {
+		// Acceptance and revocation share the same write lock. Never mark a used link revoked.
+		var used bool
+		err = tx.QueryRowContext(ctx, `UPDATE org_invitations SET revoked=CASE WHEN used=0 THEN 1 ELSE revoked END
+            WHERE id=? AND org_id=? AND (?='owner' OR created_by=?) RETURNING used`, id, activeOrg(ctx), role, actor).Scan(&used)
+		if errors.Is(err, sql.ErrNoRows) {
 			return persistence.ErrNotFound
+		}
+		if used {
+			return persistence.ErrInvitationAccepted
 		}
 		return err
 	})

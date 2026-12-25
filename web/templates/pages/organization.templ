@@ -97,6 +97,46 @@ templ OrganizationContent(content templ.Component) {
                     event.detail.parameters.inline = '1';
                     if (event.target === settings) event.detail.parameters.roles = JSON.stringify(edits());
                 });
+                // Reconcile after subscription (including reconnect) and each join.
+                // Keep edited controls, unrelated requests and unused copy links intact.
+                let refresh;
+                async function syncJoins() {
+                    refresh?.abort();
+                    const request = refresh = new AbortController();
+                    try {
+                        const response = await fetch('/organization', {
+                            headers: {'HX-Request':'true'}, cache:'no-store', signal:request.signal
+                        });
+                        if (!response.ok) return;
+                        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+                        if (!root.isConnected || request.signal.aborted || page.querySelector('[name="org_id"]')?.value !== settings.elements.org_id.value) return;
+                        for (const row of page.querySelectorAll('[data-used="true"]')) {
+                            const current = root.querySelector('[data-invitation="'+CSS.escape(row.dataset.invitation)+'"]');
+                            if (!current || current.dataset.used === 'true') continue;
+                            if (current.previousElementSibling?.id === 'organization-invite-link') current.previousElementSibling.remove();
+                            current.replaceWith(row);
+                        }
+                        const members = root.querySelector('#org-members');
+                        for (const row of page.querySelectorAll('#org-members [data-user]')) {
+                            if (members.querySelector('[data-user="'+CSS.escape(row.dataset.user)+'"]')) continue;
+                            members.append(row);
+                            htmx.process(row);
+                        }
+                        updateOwners();
+                    } catch (err) {
+                        if (!request.signal.aborted) console.error('Organization refresh failed',err);
+                    } finally {
+                        if (refresh === request) refresh = null;
+                    }
+                }
+                if (root.querySelector('#org-invitations')) {
+                    const live = window.openVibelyLive?.organization?.({onopen:syncJoins, listeners:{invitation_accepted:syncJoins}});
+                    root.addEventListener('htmx:beforeCleanupElement', event => {
+                        if (event.target !== root) return;
+                        live?.close();
+                        refresh?.abort();
+                    });
+                }
                 function revoke(row) {
                     if (row.previousElementSibling?.id === 'organization-invite-link') row.previousElementSibling.remove();
                     row.querySelector('.muted').textContent = 'Revoked';
@@ -134,8 +174,9 @@ templ OrganizationContent(content templ.Component) {
                         if (xhr.status === 204) {
                             const name = settings.elements.name;
                             name.value = settings.elements.original_name.value = name.value.trim();
-                            for (const field of root.querySelectorAll('select[data-member]:enabled')) {
-                                if (field.value === field.dataset.original) continue;
+                            // A member added during this request wasn't in the submitted draft.
+                            for (const field of controls) {
+                                if (!field.isConnected || !field.dataset.member || field.value === field.dataset.original) continue;
                                 field.dataset.original = field.value;
                                 updateInvites(field.dataset.member, field.value);
                             }
@@ -147,10 +188,14 @@ templ OrganizationContent(content templ.Component) {
                 root.addEventListener('htmx:afterRequest', event => {
                     const form = event.target;
                     if (event.detail.xhr.status !== 204) return;
-                    if (form.matches('[data-revoke]')) revoke(form.closest('[data-issuer]'));
+                    if (form.matches('[data-revoke]')) {
+                        if (event.detail.xhr.getResponseHeader('X-Invitation-Status') === 'accepted') syncJoins();
+                        else revoke(form.closest('[data-issuer]'));
+                    }
                     if (form.matches('[data-remove]')) {
                         updateInvites(form.querySelector('select').dataset.member);
                         form.closest('.setting-row').remove();
+                        if (refresh) syncJoins();
                         updateOwners();
                         feedback();
                     }
