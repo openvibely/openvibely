@@ -7,6 +7,7 @@ import (
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -126,4 +127,36 @@ func TestTelegramMappedIngressPersistsSenderIdentity(t *testing.T) {
 	})
 	require.True(t, svc.handleChatMessageWithDurableHandoff(owner, &tgbotapi.Message{From: &tgbotapi.User{ID: 71}, Chat: &tgbotapi.Chat{ID: 71}, Text: "hello"}, nil))
 	require.True(t, called)
+}
+
+func TestTelegramAuthorizationWithChannelRouter(t *testing.T) {
+	for _, authOff := range []bool{false, true} {
+		t.Run(map[bool]string{false: "mapped", true: "auth-off"}[authOff], func(t *testing.T) {
+			env := teststores.New(t)
+			owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+			worker := NewWorkerService(nil, 1, env.Projects)
+			worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, authOff)
+			router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			router.ConfigureConnections(env.ChannelConnections, nil, env.ChannelConnections.Authorize)
+			router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), authOff)
+			svc := &TelegramService{workerSvc: worker, telegramAuthRepo: env.TelegramAuth}
+			svc.SetChannelMessageRouter(router)
+			row := &models.TelegramAuthorizedUser{TelegramUserID: 123}
+			if !authOff {
+				row.ApplicationUserID = discordTestMember(t, env, "telegram-member")
+			}
+			require.NoError(t, env.TelegramAuth.Create(owner, row))
+			require.True(t, svc.checkAuthorization(123, "", "default"))
+			require.False(t, svc.checkAuthorization(456, "", "default"))
+			if !authOff {
+				require.NoError(t, env.ProjectAccess.SetMember(owner, models.BootstrapUserID, "default", row.ApplicationUserID, ""))
+				require.False(t, svc.checkAuthorization(123, "", "default"))
+				return
+			}
+			bot := channel.Connection{ID: "managed-bot", Provider: "telegram", Scope: "bot", Account: "123", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "fixture"}
+			require.NoError(t, env.ChannelConnections.Save(owner, bot, 0))
+			require.NoError(t, env.ChannelConnections.Assign(owner, "default", bot.ID, true, true, 0))
+			require.False(t, svc.checkAuthorization(123, "", "default"), "managed assignments must block the legacy bot")
+		})
+	}
 }

@@ -301,19 +301,20 @@ const telegramIdentityUnavailable = "Telegram sender identity is not linked to a
 // Deny-by-default: if the auth repo is configured, the user must be explicitly listed.
 // If projectID is empty, checks authorization across all projects.
 func (s *TelegramService) checkAuthorization(userID int64, username string, projectID string) bool {
-	if projectID != "" && !s.channelMessageRouter.LegacyAllowed(context.Background(), projectID, "telegram") {
+	ctx, err := s.senderPrincipalContext(context.Background(), userID)
+	if err != nil {
+		return false
+	}
+	if projectID != "" && !s.channelMessageRouter.LegacyAllowed(ctx, projectID, "telegram") {
 		return false
 	}
 	if s.requiresVerifiedSender() {
-		_, err := s.senderPrincipalContext(context.Background(), userID)
-		return err == nil
+		return true
 	}
 	if s.telegramAuthRepo == nil {
 		applog.Infof("[telegram] auth check: no auth repo configured, allowing user %d (%s)", userID, username)
 		return true // No auth repo configured, allow all
 	}
-
-	ctx := context.Background()
 
 	authorized, err := s.telegramAuthRepo.IsAuthorizedAnywhere(ctx, userID, username)
 	if err != nil {
