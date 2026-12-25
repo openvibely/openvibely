@@ -1919,18 +1919,30 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					}
 				</div>
 				<div id={ config.FormID + "-action-cluster" } class="flex items-center gap-2 flex-shrink-0">
-                    if threadProjectID(ctx) == "" && (config.TaskID != "" || config.ProjectInputID == "new-task-project") {
-                        <button type="button" data-mention-trigger class="btn btn-ghost btn-sm rounded-full min-h-0 h-8 w-8 p-0 text-lg opacity-75 hover:opacity-100" aria-label="Mention a person or link a task" title="Mention a person or link a task">{ "@" }</button>
+                    {{ toolbarButtonClass := "btn btn-ghost btn-sm rounded-full min-h-0 h-8 w-8 p-0 flex-shrink-0 opacity-50 hover:opacity-100 hover:bg-base-300" }}
+                    if config.ProjectID != "" || config.ProjectInputID != "" {
+                        <button type="button" data-mention-trigger class={ toolbarButtonClass }
+                            if config.TaskID != "" || config.ProjectInputID == "new-task-project" {
+                                data-mention-people="true" aria-label="Mention a person or link a task" title="Mention a person or link a task"
+                            } else {
+                                aria-label="Link a task" title="Link a task"
+                            }
+                        >
+                            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="4"></circle>
+                                <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"></path>
+                            </svg>
+                        </button>
                     }
 					<!-- Attachment button -->
-					<label for={ chatFileInputID(config.FormID) } class="btn btn-ghost btn-sm rounded-full min-h-0 h-8 w-8 p-0 flex-shrink-0 opacity-50 hover:opacity-100 hover:bg-base-300" data-tooltip-disabled aria-label="Attach files">
+					<label for={ chatFileInputID(config.FormID) } class={ toolbarButtonClass } data-tooltip-disabled aria-label="Attach files">
 						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"></path>
 						</svg>
 					</label>
 					<input type="file" id={ chatFileInputID(config.FormID) } multiple class="hidden"/>
 					<!-- Speech-to-text microphone button -->
-					<button type="button" id={ config.FormID + "-mic-btn" } class="btn btn-ghost btn-sm rounded-full min-h-0 h-8 w-8 p-0 flex-shrink-0 opacity-50 hover:opacity-100 hover:bg-base-300 stt-btn" title="Speech to text" aria-label="Start speech to text">
+					<button type="button" id={ config.FormID + "-mic-btn" } class={ toolbarButtonClass, "stt-btn" } title="Speech to text" aria-label="Start speech to text">
 						<!-- Mic icon (shown when not recording) -->
 						<svg class="stt-mic-icon h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"></path>
