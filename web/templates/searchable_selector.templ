@@ -480,6 +480,14 @@ templ searchableSelectorScript() {
 			});
 			listen(document, 'htmx:afterSwap', function(event) {
 				var root = rootFor(event.detail && event.detail.target); if (!root) return;
+				// Actions returned with search results belong beside Create, outside the scroller.
+				var target = event.detail.target;
+				if (target.matches('[data-searchable-selector-results]')) {
+					var previous = target.previousElementSibling;
+					if (previous?.matches('[data-searchable-selector-fixed-action]')) previous.remove();
+					var action = target.querySelector(':scope > [data-searchable-selector-fixed-action]');
+					if (action) target.before(action);
+				}
 				var status = root.querySelector('[data-searchable-selector-status]');
 				reconcileHighlight(root, false);
 				if (status && !root.hasAttribute('data-searchable-selector-local')) status.textContent = root.querySelector('[data-searchable-selector-empty]') ? 'No results.' : 'Search results updated.';
