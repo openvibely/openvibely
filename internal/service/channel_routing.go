@@ -140,6 +140,9 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 			if err != nil {
 				return SendMessageResult{Error: "Scheduled delivery recorded. Check delivery status before resending."}
 			}
+			if result.PendingReview {
+				return SendMessageResult{Queued: true, Error: channel.ErrReview.Error()}
+			}
 			if !deliveryRetryDue(time.Now(), result).IsZero() {
 				return SendMessageResult{Queued: true}
 			}
@@ -299,6 +302,9 @@ func (r *ChannelMessageRouter) deliverJobResult(ctx context.Context, id string, 
 	if err != nil {
 		return channel.Result{}, err
 	}
+	if a.DeliveryReview != "" {
+		ctx = persistence.WithChannelReview(ctx, a.DeliveryReview)
+	}
 	work, cancel := context.WithCancelCause(persistence.WithDeliveryClaim(ctx, id, claim))
 	done := make(chan struct{})
 	go func() {
@@ -333,6 +339,10 @@ func (r *ChannelMessageRouter) deliverJobResult(ctx context.Context, id string, 
 	if err := context.Cause(work); err != nil {
 		// Do not commit after ownership loss. Recovery quarantines abandoned sends.
 		return result, err
+	}
+	if result.PendingReview && a.Origin.Provider == "x" && a.Operation == "send" && a.Kind == "account" && a.Target == "me" {
+		// Authorize already released this claim when it created the Alert.
+		return result, nil
 	}
 	return result, r.connections.Finish(work, id, claim, result, deliveryRetryDue(time.Now(), result))
 }
@@ -469,6 +479,14 @@ func (r *ChannelMessageRouter) ReviewChannelAction(ctx context.Context, project,
 	review, handled, err := r.connections.Review(ctx, project, id, state)
 	if err != nil || !handled || state != "approved" {
 		return handled, err
+	}
+	if review.DeliveryID != "" {
+		// Approval already made the job due. A background worker may claim it first.
+		err := r.DeliverJob(ctx, review.DeliveryID)
+		if errors.Is(err, channel.ErrUnavailable) {
+			err = nil
+		}
+		return true, err
 	}
 	ctx = persistence.WithChannelReview(ctx, id)
 	var result channel.Result

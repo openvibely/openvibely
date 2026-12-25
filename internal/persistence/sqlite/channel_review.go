@@ -160,6 +160,17 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 		if err != nil {
 			return err
 		}
+		if delivery, token := persistence.DeliveryClaim(ctx); delivery != "" && o.Provider == "x" && a.Operation == "send" && a.Kind == "account" && a.Target == "me" {
+			// Park the job atomically with its Alert. Waiting for a decision isn't a send attempt.
+			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET review_id=?,state='queued',
+				due=(SELECT expires FROM channel_reviews WHERE alert_id=?),attempts=attempts-1,claim='',expires=0
+				WHERE id=? AND state='sending' AND claim=? AND review_id=''`, id, id, delivery, token)); err != nil {
+				return err
+			}
+			if err := syncDeliveryAudit(ctx, q, delivery); err != nil {
+				return err
+			}
+		}
 		pendingID = id
 		if media.Data != nil {
 			return s.saveAlertFile(ctx, q, id, media)
@@ -219,7 +230,18 @@ func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (r
 		if err := channelChange(q.ExecContext(ctx, `UPDATE alerts SET decision_state=?,decided_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND decision_state='pending'`, state, id)); err != nil {
 			return err
 		}
-		return channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=?,reviewer=? WHERE alert_id=? AND outcome='pending'`, state, p.UserID, id))
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=?,reviewer=? WHERE alert_id=? AND outcome='pending'`, state, p.UserID, id)); err != nil {
+			return err
+		}
+		err = q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state=CASE WHEN ?='approved' THEN 'queued' ELSE 'blocked' END,due=unixepoch()
+			WHERE review_id=? AND state='queued' RETURNING id`, state, id).Scan(&review.DeliveryID)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return syncDeliveryAudit(ctx, q, review.DeliveryID)
 	})
 	if err == nil && handled && state != "approved" && len(review.Media) > 0 {
 		s.releaseAlertFile(ctx, id)

@@ -253,7 +253,7 @@ func syncDeliveryAudit(ctx context.Context, q sqlExecutor, id string) error {
 	_, err := q.ExecContext(ctx, `UPDATE channel_message_sends AS s SET
 		success = (d.state='sent'),
 		error = CASE d.state
-			WHEN 'queued' THEN 'Queued for delivery'
+			WHEN 'queued' THEN CASE WHEN EXISTS (SELECT 1 FROM channel_reviews WHERE alert_id=d.review_id AND outcome='pending') THEN 'Awaiting approval in Alerts' ELSE 'Queued for delivery' END
 			WHEN 'retry' THEN 'Queued for automatic retry'
 			WHEN 'sending' THEN 'Delivery in progress'
 			WHEN 'blocked' THEN 'Delivery blocked. No further retries.'
