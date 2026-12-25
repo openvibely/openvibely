@@ -3330,20 +3330,38 @@ func (r *TaskRepo) MoveCompletedActiveToCompleted(ctx context.Context, projectID
 	if projectID == "" {
 		return 0, fmt.Errorf("moving completed active tasks to completed: project id is required")
 	}
-	result, err := execBoundSQLite(ctx, r.db,
-		`UPDATE tasks SET category = 'completed', updated_at = datetime('now'), completed_at = datetime('now')
-		 WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND category = 'active' AND status = 'completed'`, projectID)
+	var moved map[string][]string
+	count := 0
+	err := withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(ctx,
+			`UPDATE tasks SET category = 'completed', updated_at = datetime('now'), completed_at = datetime('now')
+ WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND category = 'active' AND status = 'completed'
+ RETURNING project_id, id`, projectID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		// Each retry must report only its own writes. Never send IDs across project boundaries.
+		count, moved = 0, make(map[string][]string)
+		for rows.Next() {
+			var project, id string
+			if err := rows.Scan(&project, &id); err != nil {
+				return err
+			}
+			count++
+			if r.broadcaster != nil {
+				moved[project] = append(moved[project], id)
+			}
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return 0, fmt.Errorf("moving completed active tasks to completed: %w", err)
 	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("getting rows affected: %w", err)
+	for project, ids := range moved {
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskIDs: ids})
 	}
-	if rows > 0 && r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: projectID})
-	}
-	return int(rows), nil
+	return count, nil
 }
 
 // ListByCategory returns all tasks in a specific category across all projects.

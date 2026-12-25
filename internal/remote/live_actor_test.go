@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,4 +30,10 @@ func TestLiveEventActorSurvivesRemoteForwarding(t *testing.T) {
 		require.Equal(t, c.userID, task.RemoteUserID)
 		require.Equal(t, c.userID, chat.RemoteUserID)
 	}
+	const id = "abcdef1234567890abcdef1234567890"
+	data, err := json.Marshal(events.TaskEvent{Type: events.TaskProjectionChanged, ActorUserID: user, TaskIDs: []string{id}})
+	require.NoError(t, err)
+	c.publish(Frame{Event: string(events.TaskProjectionChanged), Data: data})
+	require.Equal(t, []string{remoteid.ID(c.serverID, id)}, task.TaskIDs)
+	require.Equal(t, user, task.ActorUserID)
 }

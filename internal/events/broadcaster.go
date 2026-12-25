@@ -99,6 +99,7 @@ type TaskEvent struct {
 	DependencyName      string        `json:"dependency_name,omitempty"`
 	Type                TaskEventType `json:"type"`
 	TaskID              string        `json:"task_id"`
+	TaskIDs             []string      `json:"task_ids,omitempty"` // Bulk projection changes within this project.
 	TaskMoved           bool          `json:"task_moved,omitempty"`
 	TaskName            string        `json:"task_name,omitempty"`
 	ProjectID           string        `json:"project_id,omitempty"`

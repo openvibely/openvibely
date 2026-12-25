@@ -708,3 +708,29 @@ func TestLiveTasksMixedActorBatch(t *testing.T) {
 	})
 	require.Equal(t, 2, frames)
 }
+
+func TestLiveTasksBulkMoveActor(t *testing.T) {
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+	var ids []string
+	for _, title := range []string{"First", "Second"} {
+		task := createTask(t, env.Handler, "default", title, func(tk *models.Task) { tk.Category = models.CategoryActive; tk.Status = models.StatusCompleted })
+		ids = append(ids, task.ID)
+	}
+	other := createTask(t, env.Handler, "default", "Untouched", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	_, next := watchTaskState(t, env.Handler, "default")
+	next()
+	ctx := models.WithUserAction(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}))
+	n, err := env.Handler.taskSvc.MoveCompletedActiveToCompleted(ctx, "default")
+	require.NoError(t, err)
+	require.Equal(t, len(ids), n)
+	p := next()
+	require.False(t, p.Snapshot)
+	for _, id := range ids {
+		require.Equal(t, models.CategoryCompleted, p.Positions[id].Category)
+		require.Equal(t, models.BootstrapUserID, p.Positions[id].ActorUserID)
+	}
+	require.Empty(t, p.Positions[other.ID].ActorUserID)
+	require.Empty(t, p.Tasks[other.ID].ActorUserID)
+}
