@@ -143,6 +143,74 @@ func TestAutomaticGitPublication(t *testing.T) {
 	}
 }
 
+func TestAutomaticGitPublicationAfterClosedPR(t *testing.T) {
+	for _, state := range []string{"closed", "merged", "open"} {
+		t.Run("recorded_"+state, func(t *testing.T) {
+			ctx := t.Context()
+			db := teststores.New(t).Stores
+			p := &models.Project{Name: "Follow-up", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
+			require.NoError(t, db.Projects.Create(ctx, p))
+			task := &models.Task{ProjectID: p.ID, Title: "Follow-up", Category: models.CategoryActive, Status: models.StatusRunning, GitAutoAction: models.GitCreatePR, GitAutoTrigger: models.GitCompletion, MergeTargetBranch: "main"}
+			require.NoError(t, db.Tasks.Create(ctx, task))
+			ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+			dir, branch, err := ws.SetupWorktree(ctx, task, p.RepoPath)
+			require.NoError(t, err)
+			old := gitRevParseTest(t, dir, "HEAD")
+			require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 1, PRURL: p.RepoURL + "/pull/1", PRState: state, BaseBranch: "main", PublishedHeadSHA: old}))
+			writeAndCommitTestFile(t, dir, "report.txt", "new", "Add report")
+			head := gitRevParseTest(t, dir, "HEAD")
+			remote := old
+			pushes, creates := 0, 0
+			github := &fakeGitHubIssueRuntimeProvider{
+				getPullRequestFn: func(_ context.Context, _ *GitHubRepoRef, n int) (*GitHubPullRequest, error) {
+					require.Equal(t, 1, n)
+					return &GitHubPullRequest{Number: n, State: "closed", Merged: state == "merged", HeadRef: branch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: old, BaseRef: "main"}, nil
+				},
+				publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+					pushes++
+					require.True(t, req.AllowMissingBranch)
+					require.Equal(t, remote, req.ExpectedHeadSHA)
+					remote = head
+					return &GitHubPublishBranchResult{HeadSHA: head}, nil
+				},
+				createPRFn: func(_ context.Context, _ *GitHubRepoRef, req GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+					creates++
+					require.Equal(t, "Add report", req.Title)
+					require.Contains(t, req.Body, "report.txt")
+					if state == "open" && creates == 1 {
+						return nil, errors.New("interrupted after push")
+					}
+					return &GitHubPullRequest{Number: 2, URL: p.RepoURL + "/pull/2", State: "open", HeadRef: branch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: head}, nil
+				},
+			}
+			ws.SetLLMService(&LLMService{execRepo: db.Executions, githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
+			run := func() error {
+				require.NoError(t, db.Tasks.UpdateStatus(ctx, task.ID, models.StatusRunning))
+				e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "follow-up"}
+				require.NoError(t, db.Executions.Create(ctx, e))
+				if err := ws.FinalizeGit(ctx, task.ID, e, nil); err != nil {
+					require.NoError(t, db.Executions.Complete(ctx, e.ID, models.ExecFailed, "", err.Error(), 0, 1))
+					require.NoError(t, db.Tasks.UpdateStatus(ctx, task.ID, models.StatusFailed))
+					return err
+				}
+				_, err := db.Tasks.CompleteExecutionSuccess(ctx, e.ID, "done", 0, 1)
+				return err
+			}
+			if state == "open" {
+				require.Error(t, run())
+				require.Equal(t, 1, creates)
+			}
+			require.NoError(t, run())
+			record, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, 2, record.PRNumber)
+			require.Equal(t, "open", record.PRState)
+			require.False(t, record.NeedsRepublish)
+			require.Equal(t, creates, pushes)
+		})
+	}
+}
+
 func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
 	ctx := t.Context()
 	db := teststores.New(t).Stores
