@@ -401,7 +401,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("composer popup stays aligned near the right viewport edge", `String(popupAligned())`, "true")
 		// The lower fields have less than 140px below them. They must still open down.
 		checkDropdown := func(field string) {
-			b.click("#composer-changes-" + field)
+			b.clickRightEdge("#composer-changes-" + field)
 			b.waitFor(field+" opens below its button", `(()=>{
 			 const panel=document.querySelector('#composer-changes-split-settings');
 			 const button=panel.querySelector('[data-changes-picker][aria-expanded="true"]').getBoundingClientRect();
