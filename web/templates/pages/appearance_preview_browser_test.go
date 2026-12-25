@@ -262,6 +262,54 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
 	})
 }
 
+func TestBrowserFunctional_PromptRailPreference(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err := Themes([]models.Project{{ID: "project", Name: "Project"}}, "project", nil).Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"#chat", "prompt-rail-pref", func(b *composerFocusCDP) {
+		b.waitFor("preference ready", `String(!!window.selectOpenVibelyDisplay && document.readyState==='complete')`, "true")
+		b.waitFor("default rail", `openVibelyDisplay.get('promptRail')`, "default")
+		b.evaluate(`var railProbe=document.createElement('div');railProbe.className='ov-prompt-navigation';railProbe.innerHTML='<button class="ov-prompt-marker" data-hovered></button>';document.body.append(railProbe);'ready'`)
+		for _, theme := range []string{"openvibely-indigo", "openvibely-midnight", "openvibely-light"} {
+			b.evaluate(`applyOpenVibelyTheme('` + theme + `', false); 'applied'`)
+			b.waitFor("rail styles match independent previews", `(()=>{
+                const cards=[...document.querySelectorAll('[data-display-pref="promptRail"]')];
+                const gradient=el=>getComputedStyle(el.querySelector('[data-hovered]'),'::before').backgroundImage;
+                const previews=cards.map(gradient);
+                if(cards.length!==3 || previews[0]!=='none' || new Set(previews).size!==3)return JSON.stringify(previews);
+                if(!cards.every(card=>card.offsetWidth>0))return 'hidden cards';
+                const accent=getComputedStyle(document.documentElement).getPropertyValue('--ov-primary').trim();
+                if(accent) {
+                    railProbe.style.color=accent;
+                    const color=getComputedStyle(railProbe).color;
+                    railProbe.style.color='';
+                    if(!previews[1].includes(color) || !previews[2].includes(color))return 'missing accent '+color;
+                }
+                for(const [i,card] of cards.entries()) {
+                    card.click();
+                    if(card.getAttribute('aria-pressed')!=='true' || cards.filter(c=>c.matches('[aria-pressed=true]')).length!==1)return 'selection';
+                    if(gradient(railProbe)!==previews[i])return gradient(railProbe)+' expected '+previews[i];
+                    if(cards.some((c,j)=>gradient(c)!==previews[j]))return 'preview changed';
+                }
+                return 'true';
+            })()`, "true")
+		}
+		b.call("Page.navigate", map[string]any{"url": server.URL + "?reload=1#chat"}, nil)
+		b.waitFor("rail style survives reload", `String(location.search.includes('reload=1') && document.readyState==='complete' && openVibelyDisplay.get('promptRail')==='accent-end' && !!document.querySelector('[data-display-pref="promptRail"][data-display-option="accent-end"][aria-pressed=true]'))`, "true")
+	})
+}
+
 func TestBrowserFunctional_ToolOutputPreference(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
