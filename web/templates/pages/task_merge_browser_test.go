@@ -788,12 +788,16 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					const ff = `document.querySelector('#composer-changes-action [data-changes-primary]')`
 					for _, status := range []string{"409", "204"} {
 						b.waitFor("composer merge available", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-disabled="false"]'))`, "true")
-						b.evaluate(ff + `.click();'ok'`)
+						b.evaluate(`window.clickedMerge = ` + ff + `; window.clickedMerge.click(); 'ok'`)
 
 						if status == "409" {
 							checkPendingMerge()
 						}
 						b.waitFor("worktree merge response", `String(window.mergeHTTP)`, status)
+						if status == "409" {
+							// The 409 unlocks the old button before the composer refresh replaces it.
+							b.waitFor("composer action replaced after conflict", `String(!window.clickedMerge.isConnected)`, "true")
+						}
 					}
 					checkComposerLocked()
 
