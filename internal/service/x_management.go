@@ -136,7 +136,16 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 	case "reconnect":
 		return nil, x.router.manager.Reconnect(id)
 	case "enable", "disable", "disconnect":
+		// XSwitch clears the grant on disconnect. Refresh beforehand, then
+		// reload under the lock so cleanup and revocation use the latest tokens.
+		// Enabled refresh takes the lock itself. Disabled cleanup requires it held.
+		if in.Operation == "disconnect" && g.C.Enabled && g.Subscription != "" {
+			_, _, _ = x.token(ctx, g.C)
+		}
 		defer x.lock(id)()
+		if in.Operation == "disconnect" && !g.C.Enabled && g.Subscription != "" {
+			_, _ = x.refreshCredential(ctx, g.C, "", time.Minute, true)
+		}
 		g, err = x.db.XLoad(ctx, id)
 		if err != nil || g.C.Revision != in.Revision {
 			return nil, channel.ErrConflict
@@ -179,7 +188,8 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 			if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
 				return nil, channel.ErrTerminal
 			}
-			cleaned := x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil
+			// A failed refresh must not prevent local removal or best-effort revocation.
+			cleaned := g.Subscription == "" || (t.Until > time.Now().Unix() && x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil)
 			if cleaned && x.alerts != nil {
 				_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
 			}
