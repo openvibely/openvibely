@@ -12,7 +12,7 @@ import (
 type xRemovalRetry struct {
 	revision     int64
 	next         time.Time
-	delay        time.Duration
+	attempt      int
 	unauthorized bool
 }
 
@@ -48,7 +48,7 @@ func (x *XAccounts) RunDisabledCleanup(ctx context.Context) {
 }
 
 func (x *XAccounts) retryDisabledCleanup(ctx context.Context, o channel.Origin) time.Time {
-	retry := xRemovalRetry{revision: o.Revision, delay: time.Second}
+	retry := xRemovalRetry{revision: o.Revision}
 	if v, ok := x.cleanupRetries.Load(o.ConnectionID); ok && v.(xRemovalRetry).revision == o.Revision {
 		retry = v.(xRemovalRetry)
 	}
@@ -86,7 +86,8 @@ func (x *XAccounts) removeDisabledSubscription(ctx context.Context, project stri
 		x.cleanupRetries.Delete(g.C.ID)
 		return time.Time{}
 	}
-	retry.next, retry.delay = xRetryBackoff(retry.delay, err)
+	retry.next = time.Now().Add(xRetryWait(retry.attempt, err))
+	retry.attempt++
 	x.cleanupRetries.Store(g.C.ID, retry)
 	return retry.next
 }

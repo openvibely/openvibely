@@ -173,7 +173,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 				if g.Subscription != "" {
 					g.C.Revision++
 					g.C.Enabled = false
-					cleaned = x.removeDisabledSubscription(ctx, project, g, xRemovalRetry{revision: g.C.Revision, delay: time.Second}).IsZero()
+					cleaned = x.removeDisabledSubscription(ctx, project, g, xRemovalRetry{revision: g.C.Revision}).IsZero()
 					if !cleaned {
 						select {
 						case x.cleanupWake <- struct{}{}:

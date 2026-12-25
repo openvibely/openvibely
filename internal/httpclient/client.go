@@ -23,6 +23,8 @@ const (
 	GitHubTimeout          = 20 * time.Second
 	OAuthTimeout           = 30 * time.Second
 	XTimeout               = OAuthTimeout
+	XStreamIdleTimeout     = 90 * time.Second
+	XWriteTimeout          = 10 * time.Minute
 	UsageTimeout           = 5 * time.Second
 	MessagingTimeout       = 20 * time.Second
 	MessagingPollTimeout   = 90 * time.Second

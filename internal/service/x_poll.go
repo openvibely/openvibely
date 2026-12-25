@@ -51,10 +51,10 @@ func (r *xRuntime) pollMentions(ctx context.Context, lease string) error {
 // A stream event can advance the live checkpoint while recovery backs off.
 // Keep the earlier cursor until the missed interval is covered.
 type xGapRecovery struct {
-	cursor string
-	active bool
-	delay  time.Duration
-	retry  <-chan time.Time
+	cursor  string
+	active  bool
+	attempt int
+	retry   <-chan time.Time
 }
 
 // Pin the first request before live handoffs resume. A failure before the
@@ -76,13 +76,13 @@ func (r *xRuntime) pinRecovery(ctx context.Context, lease string) (string, error
 }
 
 func (g *xGapRecovery) schedule(err error) {
-	next, delay := xRetryBackoff(g.delay, err)
-	if err == nil || errors.Is(err, channel.ErrTerminal) {
+	delay, retry := xRetryPolicy().RetryDelay(g.attempt, err)
+	if !retry {
 		*g = xGapRecovery{}
 		return
 	}
-	g.delay = delay
-	g.retry = time.After(time.Until(next))
+	g.attempt++
+	g.retry = time.After(xRateWait(delay, err))
 }
 
 func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryCursor *string) error {

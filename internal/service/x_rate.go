@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
@@ -89,14 +91,11 @@ func (x *XAccounts) recordRate(ctx context.Context, g persistence.XGrant, endpoi
 		if until == 0 {
 			until = number("x-rate-limit-reset")
 		}
-		retry := number("Retry-After")
-		if retry == 0 {
-			retry = detail.Retry
-		}
-		if retry > 0 && retry <= 86400*7 {
-			until = now.Unix() + retry + 1
-		} else if date, err := http.ParseTime(h.Get("Retry-After")); err == nil {
-			until = date.Unix()
+		if wait := httpretry.RetryAfter(h, now); wait > 0 {
+			// Persist whole seconds without rounding a server deadline down.
+			until = now.Add(wait).Add(time.Second - 1).Unix()
+		} else if detail.Retry > 0 && detail.Retry <= 86400*7 {
+			until = now.Unix() + detail.Retry + 1
 		}
 		if until == 0 && latest != 0 {
 			until = latest
@@ -107,4 +106,35 @@ func (x *XAccounts) recordRate(ctx context.Context, g persistence.XGrant, endpoi
 		return channel.RetryAfter{Delay: time.Until(time.Unix(latest, 0))}
 	}
 	return nil
+}
+
+// X schedules attempts alongside live stream events. Each attempt must go
+// back through the permission, rate limit and spending checks.
+func xRetryPolicy() httpretry.Policy {
+	p := httpretry.DefaultPolicy()
+	p.UnlimitedRetries = true
+	p.LocalBackoffCap = time.Minute
+	p.RetryableError = func(err error) bool {
+		var limit channel.RetryAfter
+		return errors.Is(err, errXTransport) || errors.Is(err, channel.ErrRefreshPending) || errors.As(err, &limit)
+	}
+	return p
+}
+
+// Stream reconnects and outstanding cleanup remain scheduled until the
+// account lifecycle stops them. A provider reset overrides local backoff.
+func xRetryWait(attempt int, err error) time.Duration {
+	return xRateWait(xRetryPolicy().Backoff(attempt, nil), err)
+}
+
+func xRateWait(delay time.Duration, err error) time.Duration {
+	// Keep the one-minute ceiling even after jitter.
+	if delay > time.Minute {
+		delay = time.Minute
+	}
+	var limit channel.RetryAfter
+	if errors.As(err, &limit) && limit.Delay > delay {
+		return limit.Delay
+	}
+	return delay
 }

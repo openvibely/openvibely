@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -51,7 +50,7 @@ func (r *xRuntime) intakeAllowed(ctx context.Context, g persistence.XGrant) (boo
 // Keep the lease alive without polling X. The stored subscription ID survives
 // a restart and is cleared only after X confirms removal.
 func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g persistence.XGrant, tick <-chan time.Time) error {
-	delay := time.Second
+	attempt := 0
 	var retryAt time.Time
 	if g.Subscription == "" {
 		r.streamAlert(ctx, xStreamBudget, false)
@@ -70,7 +69,8 @@ func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g 
 				r.streamAlert(ctx, xStreamBudget, false)
 			} else {
 				r.streamAlert(ctx, xStreamBudget, true)
-				retryAt, delay = xRetryBackoff(delay, err)
+				retryAt = time.Now().Add(xRetryWait(attempt, err))
+				attempt++
 			}
 		}
 		var retry <-chan time.Time
@@ -104,17 +104,4 @@ func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g 
 			return nil
 		}
 	}
-}
-
-func xRetryBackoff(delay time.Duration, err error) (time.Time, time.Duration) {
-	wait := delay
-	var limit channel.RetryAfter
-	if errors.As(err, &limit) && limit.Delay > wait {
-		wait = limit.Delay
-	}
-	delay *= 2
-	if delay > time.Minute {
-		delay = time.Minute
-	}
-	return time.Now().Add(wait), delay
 }
