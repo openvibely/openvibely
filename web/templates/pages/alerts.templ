@@ -737,7 +737,7 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 						}
 					</div>
 					if alert.Message != "" {
-						<p class="text-sm opacity-60 mt-1 break-words [overflow-wrap:anywhere]">{ alert.Message }</p>
+						<p class={ "text-sm opacity-60 mt-1 break-words [overflow-wrap:anywhere]", templ.KV("whitespace-pre-wrap", alert.Type == "channel_review") }>{ alert.Message }</p>
 					}
 					<details
 						class="mt-3 rounded-box bg-base-200/50 p-3"

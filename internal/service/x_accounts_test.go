@@ -94,6 +94,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
 	longPoll := strings.Repeat("Review this release. ", 17) + "Do not publish. Draft only."
 	var rejectUpload, losePostResponse atomic.Bool
+	var threadFailure, threadCalls atomic.Int32
 	var allowPoll, rejectNext, throttleNext, privateFollow, failRemoval atomic.Bool
 	var removals atomic.Int32
 	polls := make(chan string, 8)
@@ -109,6 +110,12 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		}
 		if req.URL.Path == "/2/media/upload/81/finalize" && rejectUpload.Swap(false) {
 			return 400, `{}`
+		}
+		if req.URL.Path == "/2/tweets" && threadFailure.Load() != 0 && threadCalls.Add(1) == 2 {
+			if threadFailure.Load() == 403 {
+				return 403, "{}"
+			}
+			return 201, `{"data":`
 		}
 		if req.URL.Path == "/2/tweets" && losePostResponse.Swap(false) {
 			return 201, `{"data":`
@@ -337,7 +344,11 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		before := len(api.Writes)
 		require.True(t, router.sendBound(ctx, reply, nil).PendingReview)
 		require.Len(t, api.Writes, before)
-		approve()
+		if text == "Sorry, Saturday" {
+			approve()
+		} else {
+			approveWithMessage("X thread — 2 of 2 tweets published\nTweet 1 — Published\nTweet 2 — Published")
+		}
 	}
 	require.Equal(t, []string{"11:Sorry, Saturday", "11:" + long, "11:Draft only."}, api.Writes[9:])
 	require.Equal(t, []string{a.Parent, a.Parent, "901"}, api.ReplyParents[2:])
@@ -355,9 +366,30 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	snap, err = router.Permissions(ctx, p.ID, []channel.Changes{mediaChange}, false)
 	require.NoError(t, err)
 	mediaChange.Version = snap[0].Version
-	mediaChange.Edits = []channel.Edit{{IDs: []string{""}, Field: "actions.media", Op: "mode", Mode: "ask"}}
+	mediaChange.Edits = []channel.Edit{
+		{IDs: []string{""}, Field: "actions.media", Op: "mode", Mode: "ask"},
+		{IDs: []string{""}, Field: "actions.thread", Op: "mode", Mode: "ask"},
+	}
 	_, err = router.Permissions(ctx, p.ID, []channel.Changes{mediaChange}, true)
 	require.NoError(t, err)
+	for _, tc := range []struct {
+		code    int32
+		message string
+	}{
+		{403, "X thread — 1 of 3 tweets published\nTweet 1 — Published\nTweet 2 — Rejected by X\nTweet 3 — Not attempted"},
+		{201, "X thread — 1 of 3 tweets confirmed\nTweet 1 — Published\nTweet 2 — Delivery unknown\nTweet 3 — Not attempted"},
+	} {
+		threadCalls.Store(0)
+		threadFailure.Store(tc.code)
+		before := len(api.Writes)
+		thread := XAction{Connection: first, Operation: "thread", Parts: []string{"Release", "Details", "Download"}}
+		require.True(t, router.XAction(ctx, p.ID, thread).PendingReview)
+		approveWithMessage(tc.message)
+		require.NoError(t, router.RunDeliveryPass(ctx))
+		require.EqualValues(t, 2, threadCalls.Load())
+		require.Equal(t, []string{"11:Release"}, api.Writes[before:])
+		threadFailure.Store(0)
+	}
 	image := XAction{Connection: first, Operation: "media", Text: "approved image", Media: "iVBORw0KGgo="}
 	rejectUpload.Store(true)
 	beforeUpload := len(api.Writes)

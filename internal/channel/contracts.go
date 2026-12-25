@@ -5,6 +5,7 @@ package channel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -56,7 +57,17 @@ func (a Action) discordThreadReply() bool {
 
 const MediaUploadFailureMessage = "Media upload failed. Post was not sent."
 
+type PostOutcome string
+
+const (
+	PostPublished PostOutcome = "Published"
+	PostRejected  PostOutcome = "Rejected by X"
+	PostUnknown   PostOutcome = "Delivery unknown"
+	PostSkipped   PostOutcome = "Not attempted"
+)
+
 type Result struct {
+	Thread            []PostOutcome `json:",omitempty"`
 	OK, SafeToRetry   bool
 	PendingReview     bool
 	MediaUploadFailed bool   `json:",omitempty"`
@@ -66,6 +77,37 @@ type Result struct {
 	MessageID         string
 	RetryAfter        time.Duration // Provider delay for confirmed retryable failures.
 }
+
+// ThreadReport keeps confirmed progress visible even when a later response is lost.
+func (r Result) ThreadReport() (state, message string) {
+	published := 0
+	uncertain := false
+	var lines strings.Builder
+	for i, outcome := range r.Thread {
+		switch outcome {
+		case PostPublished:
+			published++
+		case PostUnknown:
+			uncertain = true
+		}
+		fmt.Fprintf(&lines, "\nTweet %d — %s", i+1, outcome)
+	}
+	state = "blocked"
+	switch {
+	case uncertain:
+		state = "unknown"
+	case published == len(r.Thread):
+		state = "sent"
+	case published > 0:
+		state = "partial"
+	}
+	summary := fmt.Sprintf("X thread — %d of %d tweets published", published, len(r.Thread))
+	if uncertain {
+		summary = fmt.Sprintf("X thread — %d of %d tweets confirmed", published, len(r.Thread))
+	}
+	return state, summary + lines.String()
+}
+
 type Policy func(context.Context, Action) error
 
 type Capability struct {

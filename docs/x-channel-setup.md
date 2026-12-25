@@ -116,7 +116,7 @@ When there is no room for another estimated charge, OpenVibely stops polling and
 
 Each direct write is a new request. Reusing `operation_id` can publish twice. Scheduled deliveries and approvals still use their own queue and review controls. A confirmed rejection releases the failed step.
 
-If a request times out or X returns an ambiguous response, matching writes on that X account stay blocked even with another ID. Check X before taking further action. Partial threads do not automatically roll back or resume.
+If a request times out or X returns an ambiguous response, matching writes on that X account stay blocked even with another ID. Check X before taking further action. After you approve a thread or a long reply, the same Alert lists each tweet as published, rejected by X, delivery unknown, or not attempted. Posting stops at the first failure. Partial threads do not automatically roll back or resume.
 
 Organization administrators can use `POST /channels/x/accounts?project_id=PROJECT` to reconcile new writes. Active writes have a ten-minute deadline. After 15 minutes, use `{"Operation":"uncertain","Connection":"ID","Revision":1}` with the current revision to list up to 100 unresolved attempts for that project and connection. Match the operation, Unix timestamp and fingerprint to the request. If unsure, leave the attempt blocked.
 
