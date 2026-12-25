@@ -462,15 +462,30 @@ func TestTaskWriteScope(t *testing.T) {
 	executions := NewExecutionRepo(db)
 	run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
 	require.NoError(t, executions.Create(actor, run))
+	model := &models.LLMConfig{Name: "Second model", Provider: models.ProviderAnthropic, Model: "test"}
+	require.NoError(t, NewLLMConfigRepo(db).Create(org, model))
+	foreign := &models.LLMConfig{Name: "Other model", Provider: models.ProviderAnthropic, Model: "test"}
+	require.NoError(t, NewLLMConfigRepo(db).Create(wrong, foreign))
+	require.NoError(t, executions.UpdateDiffOutput(actor, run.ID, "saved diff"))
+	denyMetadata := func(t *testing.T, ctx context.Context) {
+		t.Helper()
+		require.ErrorIs(t, executions.SetAgentConfigIfEmpty(ctx, run.ID, model.ID), persistence.ErrProjectDenied)
+		require.ErrorIs(t, executions.UpdateDiffOutput(ctx, run.ID, "foreign diff"), persistence.ErrProjectDenied)
+		require.ErrorIs(t, executions.InvalidateDiffOutput(ctx, run.ID), persistence.ErrProjectDenied)
+		require.ErrorIs(t, executions.UpsertSwarmParentResult(ctx, task.ID, run.ID, "foreign", "foreign diff", 10), persistence.ErrProjectDenied)
+	}
+
 	require.NoError(t, repo.UpdateDetailProperty(actor, task.ID, "prompt", "saved"))
 	_, err = db.Exec(`UPDATE project_members SET role='viewer' WHERE project_id='p2'`)
 	require.NoError(t, err)
+	denyMetadata(t, actor)
 	require.ErrorIs(t, repo.ClearWorktreeInfo(actor, task.ID), persistence.ErrProjectDenied)
 	require.ErrorIs(t, repo.UpdateMergeStatus(actor, task.ID, models.MergeStatusMerged), persistence.ErrProjectDenied)
 	_, err = db.Exec(`DELETE FROM project_members WHERE project_id='p2'`)
 	require.NoError(t, err)
 	for name, ctx := range map[string]context.Context{"missing": t.Context(), "foreign": wrong, "revoked": actor} {
 		t.Run(name, func(t *testing.T) {
+			denyMetadata(t, ctx)
 			readiness, err := executions.SuccessCompletionReadiness(ctx, run.ID)
 			require.NoError(t, err)
 			require.Equal(t, persistence.CompleteSuccessAlreadyTerminal, readiness)
@@ -498,9 +513,18 @@ func TestTaskWriteScope(t *testing.T) {
 			require.ErrorIs(t, repo.Create(ctx, &changed), persistence.ErrProjectDenied)
 		})
 	}
+	require.ErrorIs(t, executions.SetAgentConfigIfEmpty(org, run.ID, foreign.ID), persistence.ErrProjectDenied)
+	require.ErrorIs(t, executions.SetAgentConfigIfEmpty(server, run.ID, foreign.ID), persistence.ErrProjectDenied)
+	var diff string
+	var invalidated bool
+	require.NoError(t, db.QueryRow(`SELECT diff_output, diff_output_invalidated FROM executions WHERE id=? AND agent_config_id IS NULL`, run.ID).Scan(&diff, &invalidated))
+	require.Equal(t, "saved diff", diff)
+	require.False(t, invalidated)
+	require.NoError(t, executions.SetAgentConfigIfEmpty(org, run.ID, model.ID))
 	stored, err := executions.GetByID(org, run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
+	require.Equal(t, model.ID, stored.AgentConfigID)
 	require.Equal(t, models.ExecRunning, stored.Status)
 	require.Empty(t, stored.Output)
 	require.Empty(t, stored.ErrorMessage)

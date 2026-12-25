@@ -78,7 +78,7 @@ func TestPlannerFollowupServiceTierUsesSentValueOnlyForMatchingRun(t *testing.T)
 
 func requireFullSwarmTestTask(t testing.TB, repo persistence.TaskStore, id string) *models.Task {
 	t.Helper()
-	task, err := repo.GetByID(context.Background(), id)
+	task, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), id)
 	require.NoError(t, err)
 	require.NotNil(t, task)
 	return task
@@ -1628,24 +1628,25 @@ func TestSwarmServiceInvalidPlannerExecutionBlocksParent(t *testing.T) {
 }
 
 func TestSwarmServiceMergerCompletionPersistsParentResult(t *testing.T) {
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	env := teststores.New(t)
 	repo := env.Tasks
 	execRepo := env.Executions
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, execRepo, nil)
-	parent, err := svc.CreateSwarmTask(context.Background(), CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
+	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Build export", Prompt: "Build export", MaxWorkers: 1, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	planner, _ := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRolePlanner)
+	planner, _ := repo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
 	if planner == nil {
 		t.Fatal("planner missing")
 	}
 	output := PlannerOutput{Workers: []PlannerWorker{{Title: "Worker", Prompt: "Do work", WorkerKind: "backend", Ownership: []string{"internal/service"}, Isolation: "worktree", Required: true}}, ReviewerPrompt: "Review", MergerPrompt: "Integrate"}
-	if err := svc.ApplyPlannerOutput(context.Background(), planner.ID, output); err != nil {
+	if err := svc.ApplyPlannerOutput(ctx, planner.ID, output); err != nil {
 		t.Fatal(err)
 	}
-	children, err := repo.ListSwarmChildren(context.Background(), parent.ID)
+	children, err := repo.ListSwarmChildren(ctx, parent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1655,68 +1656,68 @@ func TestSwarmServiceMergerCompletionPersistsParentResult(t *testing.T) {
 		case models.SwarmRoleWorker:
 			cfg.CompletedGeneration = 1
 			child.SwarmConfig, _ = cfg.JSON()
-			if err := repo.UpdateSwarmFields(context.Background(), child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
+			if err := repo.UpdateSwarmFields(ctx, child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.UpdateStatus(context.Background(), child.ID, models.StatusCompleted); err != nil {
+			if err := repo.UpdateStatus(ctx, child.ID, models.StatusCompleted); err != nil {
 				t.Fatal(err)
 			}
 		case models.SwarmRoleReviewer:
 			cfg.ReviewedGeneration = 1
 			child.SwarmConfig, _ = cfg.JSON()
-			if err := repo.UpdateSwarmFields(context.Background(), child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
+			if err := repo.UpdateSwarmFields(ctx, child.ID, child.SwarmRole, child.SwarmStatus, child.SwarmConfig, child.SwarmSequence); err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.UpdateStatus(context.Background(), child.ID, models.StatusCompleted); err != nil {
+			if err := repo.UpdateStatus(ctx, child.ID, models.StatusCompleted); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	merger, _ := repo.FindSwarmChildByRole(context.Background(), parent.ID, models.SwarmRoleMerger)
+	merger, _ := repo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleMerger)
 	if merger == nil {
 		t.Fatal("merger missing")
 	}
 	exec := &models.Execution{TaskID: merger.ID, Status: models.ExecRunning, PromptSent: requireFullSwarmTestTask(t, repo, merger.ID).Prompt}
-	if err := execRepo.Create(context.Background(), exec); err != nil {
+	if err := execRepo.Create(ctx, exec); err != nil {
 		t.Fatal(err)
 	}
-	if err := execRepo.UpdateDiffOutput(context.Background(), exec.ID, "diff --git a/final.go b/final.go"); err != nil {
+	if err := execRepo.UpdateDiffOutput(ctx, exec.ID, "diff --git a/final.go b/final.go"); err != nil {
 		t.Fatal(err)
 	}
-	if err := execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "Final integrated summary", "", 12, 34); err != nil {
+	if err := execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "Final integrated summary", "", 12, 34); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.UpdateStatus(context.Background(), merger.ID, models.StatusCompleted); err != nil {
+	if err := repo.UpdateStatus(ctx, merger.ID, models.StatusCompleted); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.OnChildCompleted(context.Background(), merger.ID); err != nil {
+	if err := svc.OnChildCompleted(ctx, merger.ID); err != nil {
 		t.Fatal(err)
 	}
-	updatedParent, err := repo.GetByID(context.Background(), parent.ID)
+	updatedParent, err := repo.GetByID(ctx, parent.ID)
 	if err != nil || updatedParent == nil {
 		t.Fatalf("get parent: %v", err)
 	}
 	if updatedParent.Status != models.StatusCompleted || updatedParent.Category != models.CategoryCompleted || updatedParent.MergeStatus != models.MergeStatusPending {
 		t.Fatalf("parent not finalized with pending merge: status=%s category=%s merge=%s", updatedParent.Status, updatedParent.Category, updatedParent.MergeStatus)
 	}
-	parentExecs, err := execRepo.ListByTask(context.Background(), parent.ID)
+	parentExecs, err := execRepo.ListByTask(ctx, parent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(parentExecs) != 1 || parentExecs[0].Output != "Final integrated summary" || parentExecs[0].DiffOutput != "" {
 		t.Fatalf("parent execution summary not stored through light list: %#v", parentExecs)
 	}
-	parentExec, err := execRepo.GetByID(context.Background(), parentExecs[0].ID)
+	parentExec, err := execRepo.GetByID(ctx, parentExecs[0].ID)
 	if err != nil || parentExec == nil {
 		t.Fatalf("get parent execution: %v", err)
 	}
 	if parentExec.Output != "Final integrated summary" || parentExec.DiffOutput != "diff --git a/final.go b/final.go" {
 		t.Fatalf("parent result execution mismatch: output=%q diff=%q", parentExec.Output, parentExec.DiffOutput)
 	}
-	if err := svc.OnChildCompleted(context.Background(), merger.ID); err != nil {
+	if err := svc.OnChildCompleted(ctx, merger.ID); err != nil {
 		t.Fatal(err)
 	}
-	parentExecs, err = execRepo.ListByTask(context.Background(), parent.ID)
+	parentExecs, err = execRepo.ListByTask(ctx, parent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

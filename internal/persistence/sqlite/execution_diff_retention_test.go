@@ -126,7 +126,7 @@ func TestSwarmParentDiffRetention(t *testing.T) {
 func TestExecutionDiffInvalidation(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), "default")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('t','default','T'),('other','default','Other');
  INSERT INTO executions(id,task_id,started_at) VALUES ('old','t','2026-01-01'),('final','t','2026-01-02'),('other','other','2026-01-01')`)
 	require.NoError(t, err)

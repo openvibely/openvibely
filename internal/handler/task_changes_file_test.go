@@ -477,7 +477,7 @@ func TestCaptureTaskDiffOutput_UsesCurrentWorktreeLineageWhenMetadataIsStale(t *
 	h, _, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	repoDir := t.TempDir()
 	runGit := func(dir string, args ...string) {
 		t.Helper()

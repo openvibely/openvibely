@@ -608,12 +608,32 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 }
 
 func (r *ExecutionRepo) SetAgentConfigIfEmpty(ctx context.Context, id, agentConfigID string) error {
-	_, err := execBoundSQLite(ctx, r.db, `UPDATE executions SET agent_config_id = NULLIF(?, '')
-		WHERE id = ? AND (agent_config_id IS NULL OR agent_config_id = '')`, agentConfigID, id)
-	if err != nil {
-		return fmt.Errorf("updating execution agent config: %w", err)
-	}
-	return nil
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
+		}
+		// Even server maintenance must use a model owned by the execution's organization.
+		if agentConfigID != "" {
+			var owned bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+				LEFT JOIN project_organizations p ON p.project_id=t.project_id
+				JOIN agent_configs a ON a.org_id=CASE WHEN t.project_id='__all_projects__' THEN t.chat_org_id ELSE p.org_id END
+				WHERE e.id=? AND a.id=?)`, id, agentConfigID).Scan(&owned)
+			if err != nil {
+				return err
+			}
+			if !owned {
+				return persistence.ErrProjectDenied
+			}
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE executions SET agent_config_id = NULLIF(?, '')
+			WHERE id = ? AND (agent_config_id IS NULL OR agent_config_id = '')`, agentConfigID, id)
+		if err != nil {
+			return fmt.Errorf("updating execution agent config: %w", err)
+		}
+		return nil
+	})
 }
 
 func executionAccessPredicate(ctx context.Context, edit bool) string {
@@ -1438,6 +1458,13 @@ func (r *ExecutionRepo) UpdateDiffOutput(ctx context.Context, id string, diffOut
 		return nil
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			// A late snapshot can arrive after the task was deleted.
+			if err == sql.ErrNoRows {
+				return nil
+			}
+			return err
+		}
 		return saveLatestDiffOutput(ctx, tx, id, diffOutput)
 	})
 }
@@ -1447,6 +1474,9 @@ func (r *ExecutionRepo) UpdateDiffOutput(ctx context.Context, id string, diffOut
 // A later execution may save new changes normally.
 func (r *ExecutionRepo) InvalidateDiffOutput(ctx context.Context, id string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, `UPDATE executions SET diff_output_invalidated = 1
 			WHERE id = ? AND NOT EXISTS (
 				SELECT 1 FROM executions newer WHERE newer.task_id = executions.task_id
@@ -1499,6 +1529,9 @@ func saveLatestDiffOutput(ctx context.Context, tx sqlExecutor, id, diffOutput st
 func (r *ExecutionRepo) UpsertSwarmParentResult(ctx context.Context, parentTaskID, mergerExecutionID, output, diffOutput string, durationMs int64) error {
 	prompt := "Swarm merger final result from execution " + mergerExecutionID
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, parentTaskID, false); err != nil {
+			return err
+		}
 		var id string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM executions WHERE task_id=? AND prompt_sent=? AND status=? ORDER BY rowid DESC LIMIT 1`, parentTaskID, prompt, models.ExecCompleted).Scan(&id)
 		if err == sql.ErrNoRows {

@@ -7694,7 +7694,7 @@ func TestProcessStreamingResponse_TaskFollowupRateLimitFailurePreservesHistory(t
 func TestProcessStreamingResponse_TaskFollowupBroadcastsRealtimeDiffSnapshots(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	fileChangeBroadcaster := events.NewFileChangeBroadcaster()
 	h.SetFileChangeBroadcaster(fileChangeBroadcaster)
@@ -7740,14 +7740,15 @@ func TestProcessStreamingResponse_TaskFollowupBroadcastsRealtimeDiffSnapshots(t 
 	}
 
 	h.processStreamingResponse(streamingResponseParams{
-		ExecID:         followupExec.ID,
-		TaskID:         task.ID,
-		Message:        "Apply follow-up",
-		Agent:          *agent,
-		ProjectID:      project.ID,
-		SystemContext:  "continue work",
-		WorkDir:        wtPath,
-		IsTaskFollowup: true,
+		CancellationContext: ctx,
+		ExecID:              followupExec.ID,
+		TaskID:              task.ID,
+		Message:             "Apply follow-up",
+		Agent:               *agent,
+		ProjectID:           project.ID,
+		SystemContext:       "continue work",
+		WorkDir:             wtPath,
+		IsTaskFollowup:      true,
 	})
 
 	timeout := time.After(2 * time.Second)
