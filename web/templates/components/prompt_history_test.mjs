@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 const source = await readFile(new URL('../../assets/prompt-navigation.js', import.meta.url), 'utf8');
 const history = await readFile(new URL('../../assets/prompt-history.js', import.meta.url), 'utf8');
 const css = await readFile(new URL('../../assets/prompt-navigation.css', import.meta.url), 'utf8');
+const composerCSS = await readFile(new URL('./conversation_model_picker.css', import.meta.url), 'utf8');
 const navigation = await readFile(new URL('../../assets/thread-navigation.js', import.meta.url), 'utf8');
 const scrollHelpers = process.argv[3] ? await readFile(process.argv[3], 'utf8') : '';
 const renderer = await readFile(new URL('../../assets/conversation-renderer.js', import.meta.url), 'utf8');
@@ -65,7 +66,7 @@ const server = createServer((req, res) => {
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     const id=url.searchParams.get('surface') || 'chat-messages';
-    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="${id.includes("--") ? "task-thread-view--example" : "task-thread-view"}" data-task-thread-view data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-project-id="${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),prompts:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.lastToast='';window.showToast=message=>window.lastToast=message;
+    res.end(`<style>${css}${composerCSS}.ov-prompt-navigation{line-height:1.5;--ov-text:#eef0ff;--ov-text-muted:#979db5}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="${id.includes("--") ? "task-thread-view--example" : "task-thread-view"}" data-task-thread-view data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-project-id="${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),prompts:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.lastToast='';window.showToast=message=>window.lastToast=message;
 // This fixture isolates history rendering; the transport has separate socket tests.
 window.openVibelyLive={promptNavigation:async(scope,mode,anchor,signal)=>{
 if(scope.task_id!=='example')throw Error('Prompt history lost task owner');
@@ -198,16 +199,28 @@ try {
             assert.equal(await evaluate(`!!document.querySelector('[data-prompt-history]')`),false,'missing prompt keeps live view');
         }
         await new Promise(r=>setTimeout(r,100));
+        const motion = surface === 'chat-messages' ? 'no-preference' : 'reduce';
+        await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:motion}]}, sessionId);
         const sweep = indices => evaluate(`(() => {
             const markers = document.querySelectorAll('.ov-prompt-marker');
             return ${JSON.stringify(indices)}.map(i => {
                 markers[i].dispatchEvent(new PointerEvent('pointerover', {bubbles:true,pointerType:'mouse',clientX:10,clientY:50}));
                 const box = document.querySelector('.ov-prompt-preview');
-                return [box.hidden, box.querySelector('.ov-prompt-preview-title').textContent, box.querySelector('.ov-prompt-preview-excerpt').textContent];
+                const loading = box.querySelector('.ov-prompt-preview-loading');
+                if (loading.offsetHeight) {
+                    const bars = [...loading.children].map(bar => Math.round(100*bar.getBoundingClientRect().width/loading.getBoundingClientRect().width));
+                    const style = getComputedStyle(loading.firstElementChild);
+                    return [box.hidden, bars, style.height, style.animationName, style.backgroundImage.includes('gradient'), loading.offsetHeight];
+                }
+                return [box.hidden, box.querySelector('.ov-prompt-preview-title').innerText, box.querySelector('.ov-prompt-preview-excerpt').innerText];
             });
         })()`);
-        assert.deepEqual(await sweep([12,13,14]), Array(3).fill([false, 'Prompt', 'Loading preview…']));
+        const skeleton = [false, [50,100,80,60], '12px', motion==='reduce' ? 'none' : 'ov-model-shimmer', true, 84];
+        assert.deepEqual(await sweep([12,13,14]), Array(3).fill(skeleton));
+        await send('Emulation.setEmulatedMedia', {features:[]}, sessionId);
         await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent==='Response 14'`);
+        const visibleExcerpt = () => evaluate(`document.querySelector('.ov-prompt-preview').innerText`);
+        assert.match(await visibleExcerpt(), /Response 14/, 'loaded text replaces shimmer');
         const previewRequests = () => requests.filter(x=>x.mode==='preview' && x.anchor>=12 && x.anchor<=16).map(x=>x.anchor);
         assert.deepEqual(previewRequests(), [14], 'only the settled marker fetches a preview');
         assert.deepEqual((await sweep([15,14]))[1], [false, 'Prompt 14', 'Response 14'], 'cached preview appears immediately');
@@ -222,8 +235,10 @@ try {
         assert.deepEqual(previewRequests(), [14,16], 'moving into the preview resumes the fetch');
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[19].dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))`);
         await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent.includes('unavailable')`);
+        assert.match(await visibleExcerpt(), /unavailable/, 'failed request replaces shimmer with retry text');
         await evaluate(`document.querySelector('[data-prompt-navigation]').dispatchEvent(new PointerEvent('pointerleave'));document.querySelectorAll('.ov-prompt-marker')[19].dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))`);
         await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent==='Response 19'`);
+        assert.match(await visibleExcerpt(), /Response 19/, 'retry displays the response');
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[20].focus()`);
         await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent==='Response 20'`);
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[21].focus();document.querySelectorAll('.ov-prompt-marker')[20].focus()`);
