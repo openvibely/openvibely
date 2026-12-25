@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
 var newXAPIClientForSettings = func(credentials service.XCredentials) service.XAPI {
@@ -148,7 +149,67 @@ func (h *Handler) handleXTest(c echo.Context) error {
 	_, err := svc.TestConnection(c.Request().Context())
 	return renderStandardChannelConnectionTestFeedback(c, "X", true, err, channelConnectionTestFeedbackOptions{})
 }
+
+// Resolve every selection before changing any account. Manage rechecks the
+// project administrator, active assignment and revision at disconnect time.
+func (h *Handler) selectedXAccounts(ctx context.Context, project string, selections []string) ([]service.XManage, error) {
+	if len(selections) == 0 {
+		return nil, nil
+	}
+	if h.xAccounts == nil || h.localServicesAllowed != nil && !h.localServicesAllowed() {
+		return nil, echo.NewHTTPError(503, "X OAuth unavailable")
+	}
+	accounts, err := h.xConfiguredAccounts(ctx, project)
+	if err != nil {
+		return nil, echo.NewHTTPError(403, "X account access denied")
+	}
+	available := make(map[string]service.XManage)
+	for _, a := range accounts {
+		c := a.Connection
+		available[pages.XAccountSelection(c.ID, c.Revision)] = service.XManage{Operation: "disconnect", Connection: c.ID, Revision: c.Revision}
+	}
+	var out []service.XManage
+	for _, key := range selections {
+		op, ok := available[key]
+		if !ok {
+			return nil, echo.NewHTTPError(409, "X account changed or unavailable. Refresh Channels.")
+		}
+		out = append(out, op)
+		delete(available, key)
+	}
+	return out, nil
+}
+
+func (h *Handler) disconnectXAccounts(ctx context.Context, project string, ops []service.XManage) error {
+	var incomplete bool
+	for _, op := range ops {
+		result, err := h.xAccounts.Manage(h.projectRuntimePrincipalContext(ctx), project, op)
+		if err != nil {
+			return echo.NewHTTPError(409, "Could not complete X account removal. Refresh Channels.").SetInternal(err)
+		}
+		state, _ := result.(map[string]bool)
+		if !state["unsubscribed"] || !state["revoked"] {
+			incomplete = true
+		}
+	}
+	if incomplete {
+		return echo.NewHTTPError(502, "X accounts disconnected locally. Verify subscription removal and revoke app access on X.")
+	}
+	return nil
+}
+
 func (h *Handler) handleXRemove(c echo.Context) error {
+	if c.QueryParams().Has("selection") {
+		ctx, project := c.Request().Context(), c.QueryParam("project_id")
+		ops, err := h.selectedXAccounts(ctx, project, []string{c.QueryParam("selection")})
+		if err != nil {
+			return err
+		}
+		if err = h.disconnectXAccounts(ctx, project, ops); err != nil {
+			return err
+		}
+		return returnToChannels(c)
+	}
 	if handled, err := h.removeRemoteChannel(c, "x"); handled {
 		return err
 	}

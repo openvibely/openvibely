@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"net/url"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"sort"
 	"strings"
@@ -46,7 +47,17 @@ func channelCardMatchesFilters(view ChannelsSettingsView, channelType string, co
 	}
 }
 
+type XAccountCard struct {
+	Selection string
+	Status service.XConnectionStatus
+}
+
+func XAccountSelection(id string, revision int64) string {
+	return fmt.Sprintf("channel:x:%d:%s", revision, id)
+}
+
 type channelSettingsCard struct {
+	X XAccountCard
 	Kind    string
 	Name    string
 	Webhook models.WebhookEndpoint
@@ -69,12 +80,15 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 	}
 	// Outbound targets gate all outbound sends, so they stay first in every sort order.
 	pinned := len(cards)
+	for _, account := range view.XAccounts {
+		cards = append(cards, channelSettingsCard{Kind: "x", Name: "X @" + account.Status.Username, X: account})
+	}
 	for _, fixed := range []struct {
 		kind    string
 		name    string
 		present bool
 	}{
-		{kind: "x", name: "X (formerly Twitter)", present: view.HasXChannel},
+		{kind: "x", name: "X (formerly Twitter)", present: view.HasXChannel && (len(view.XAccounts) == 0 || view.XStatus.Configured || view.XHasConsumerKey || view.XHasConsumerSecret || view.XHasAccessToken || view.XHasAccessTokenSecret)},
 		{kind: "github", name: "GitHub", present: view.HasGitHubChannel},
 		{kind: "slack", name: "Slack", present: view.HasSlackChannel},
 		{kind: "telegram", name: "Telegram Bot", present: view.HasTelegramChannel},
@@ -82,7 +96,7 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 		{kind: "email", name: "Email", present: view.HasEmailChannel},
 	} {
 		if fixed.present {
-			cards = append(cards, channelSettingsCard{Kind: fixed.kind, Name: fixed.name})
+			cards = append(cards, channelSettingsCard{Kind: fixed.kind, Name: fixed.name, X: XAccountCard{Selection: "channel:x", Status: view.XStatus}})
 		}
 	}
 	for _, webhook := range view.Webhooks {
@@ -338,36 +352,40 @@ templ settingsContent(view ChannelsSettingsView) {
 							@OutboundTargetsCard(view.CurrentProjectID, outboundTargetProjectSummary(view.ChannelTargets), view.SendMessageExplicitTargets)
 						}
 						if card.Kind == "x" {
-					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name="X (formerly Twitter)" data-card-select-id="channel:x" data-card-select-eligible="true" data-search-card data-search-text="X formerly Twitter mentions posts" onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal()" hidden?={ !channelCardMatchesFilters(view, "x", view.XStatus.Configured, view.XStatus.Connected, "X formerly Twitter mentions posts") }>
+					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } if card.X.Selection == "channel:x" { onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal()" } hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
 						<div class="card-body p-5">
 							<div class="flex items-start justify-between gap-3">
 								<div><h3 class="card-title">X (formerly Twitter)</h3><p class="text-sm opacity-60">Receive authorized mentions and post replies using X API v2.</p></div>
 								@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for X (formerly Twitter)", WrapperClass: "dropdown dropdown-end", MenuClass: "z-10 w-32", StopPropagation: true}) {
+										if card.X.Selection != "channel:x" {
+										<li><button type="button" class="text-error" data-channel-delete-name={ card.Name } data-channel-delete-method="POST" data-channel-delete-url={ "/channels/x/remove?project_id=" + url.QueryEscape(view.CurrentProjectID) + "&selection=" + url.QueryEscape(card.X.Selection) } onclick="openDeleteChannelConfirmFromButton(this)">Delete</button></li>
+									} else {
 										<li><button type="button" onclick="openXConfigModal()">Edit</button></li>
 										<li><button type="button" class="text-error" onclick="openDeleteChannelConfirm('X (formerly Twitter)', '/channels/x/remove', 'POST')">Delete</button></li>
+									}
 									}
 							</div>
 							<div class="mt-3 flex gap-2">
 								<span class="badge badge-sm badge-outline">Global</span>
-							if view.XStatus.Connected {
+							if card.X.Status.Connected {
 								<span class="badge badge-success">Connected</span>
-								if view.XStatus.Streaming {
+								if card.X.Status.Streaming {
 									<span class="badge badge-ghost">Streaming</span>
 								}
-								if view.XStatus.Polling {
+								if card.X.Status.Polling {
 									<span class="badge badge-ghost">Polling</span>
 								}
-							} else if view.XStatus.Configured {
+							} else if card.X.Status.Configured {
 								<span class="badge badge-warning">Configured, offline</span>
 							} else {
 								<span class="badge badge-ghost">Not configured</span>
 							}
-							if view.XStatus.Username != "" {
-								<span class="badge badge-ghost">{ "@" + view.XStatus.Username }</span>
+							if card.X.Status.Username != "" {
+								<span class="badge badge-ghost">{ "@" + card.X.Status.Username }</span>
 							}
 						</div>
-						if view.XStatus.LastError != "" {
-							<p class="text-xs text-warning mt-2">{ view.XStatus.LastError }</p>
+						if card.X.Status.LastError != "" {
+							<p class="text-xs text-warning mt-2">{ card.X.Status.LastError }</p>
 						}
 						</div>
 					</div>
