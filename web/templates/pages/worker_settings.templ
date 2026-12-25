@@ -221,6 +221,11 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 					saving = false;
 					inputs().forEach(f => f.disabled = false);
 					update();
+					// HTTP acknowledgments and live snapshots can arrive out of order.
+					// Renew once per batch so even a partial save gets a fresh baseline.
+					live?.close();
+					live = null;
+					visibility();
 				}
 			});
 			update();

@@ -129,9 +129,13 @@ func TestBrowserFunctional_WorkerSettingsManyRowsScrollInMainContentAfterLiveRef
 		return buf.String()
 	}
 	runner := `<script>
-let workerListener, closed = 0;
+let workerListener, nextSnapshot, closed = 0;
 window.openVibelyLive = {workerCapacity({listeners}) {
     workerListener = listeners.worker_capacity;
+    if(nextSnapshot) {
+        workerListener({data:nextSnapshot});
+        nextSnapshot=null;
+    }
     return {close(){closed++;workerListener=null;}};
 }};
 window.addEventListener('DOMContentLoaded', function() {
@@ -220,8 +224,16 @@ window.addEventListener('DOMContentLoaded', function() {
     if(firstProjectInput.value!=='29' || globalInput.value!=='30') fail('pending limits replaced during save');
     await waitFor(()=>!save.disabled && globalInput.defaultValue==='30','partial save');
     if(firstProjectInput.value!=='29' || firstProjectInput.defaultValue!=='25') fail('failed save lost draft');
+    // Another admin writes 24 after our 29, before our HTTP response arrives.
+    snapshot.querySelector('#limit-input-global').defaultValue='30';
+    snapshot.querySelector('#limit-input-project-00').defaultValue='24';
+    snapshot.querySelector('#project-row-project-00 [data-unit=running]').textContent='0 / 24';
+    nextSnapshot=snapshot.outerHTML+document.getElementById('model-stats-tbody').outerHTML;
     save.click();
-    await waitFor(()=>save.disabled && !globalInput.disabled && firstProjectInput.defaultValue==='29','retry');
+    workerListener({data:nextSnapshot});
+    if(firstProjectInput.value!=='29') fail('in-flight value overwritten');
+    await waitFor(()=>!globalInput.disabled,'retry');
+    if(!save.disabled || firstProjectInput.value!=='24' || firstProjectInput.defaultValue!=='24') fail('late save response hid newer limit');
     var refreshedHeight = assertWorkerTableLayout('after live row expansion', initialHeight);
     var afterScrollHeight = document.getElementById('main-content').scrollHeight;
     if (afterScrollHeight <= beforeScrollHeight + refreshedHeight * 20) fail('main scroll height did not grow with added rows');
@@ -232,8 +244,12 @@ window.addEventListener('DOMContentLoaded', function() {
     if(save.disabled || firstProjectInput.dataset.unlimited!=='true') fail('clearing project cap');
     save.click();
     await waitFor(()=>firstProjectInput.defaultValue==='0' && save.disabled,'cleared cap saved');
+    // A later update following a successful response must also win.
+    workerListener({data:snapshot.outerHTML+document.getElementById('model-stats-tbody').outerHTML});
+    if(firstProjectInput.value!=='24' || !save.disabled) fail('post-save live limit ignored');
+    const beforeLeave=closed;
     htmx.swap('#main-content', '<div>Other settings</div>', {swapStyle:'innerHTML'});
-    if(workerListener || closed!==2) fail('leaving page did not unsubscribe');
+    if(workerListener || closed!==beforeLeave+1) fail('leaving page did not unsubscribe');
     await report('pass', '');
   })().catch(function(error) { report('fail', String(error && error.stack || error)); });
 });
