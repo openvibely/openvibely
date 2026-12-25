@@ -11,9 +11,12 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-type XAuthRepo struct{ db *sql.DB }
+type XAuthRepo struct {
+	db       *sql.DB
+	channels *ChannelStore
+}
 
-func NewXAuthRepo(db *sql.DB) *XAuthRepo { return &XAuthRepo{db: db} }
+func NewXAuthRepo(db *sql.DB) *XAuthRepo { return &XAuthRepo{db: db, channels: NewChannelStore(db)} }
 
 func (r *XAuthRepo) ListByProject(ctx context.Context, projectID string) ([]models.XAuthorizedUser, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT id, project_id, x_user_id, username, added_at, application_user_id, verified_by FROM x_authorized_users WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` ORDER BY username, x_user_id`, strings.TrimSpace(projectID))
@@ -114,7 +117,7 @@ func (r *XAuthRepo) Create(ctx context.Context, u *models.XAuthorizedUser) error
 }
 
 func (r *XAuthRepo) Delete(ctx context.Context, projectID, id string) error {
-	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+	return r.channels.withReviewTx(ctx, func(tx sqlExecutor, files *staleFiles) error {
 		actor, identified := models.PrincipalFromContext(ctx)
 		if identified {
 			if _, err := orgActor(ctx, tx, actor.UserID); err != nil {
@@ -132,6 +135,9 @@ func (r *XAuthRepo) Delete(ctx context.Context, projectID, id string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM channel_verified_members
 			WHERE project_id=? AND field='inbound.sender' AND native_id=?
 			AND connection_id IN (SELECT id FROM channel_connections WHERE provider='x')`, strings.TrimSpace(projectID), sender); err != nil {
+			return err
+		}
+		if err := files.recheckX(ctx, tx, strings.TrimSpace(projectID), "", 0, 0); err != nil {
 			return err
 		}
 		if identified {

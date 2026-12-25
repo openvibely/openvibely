@@ -604,7 +604,8 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	deliveryState(rejected.DeliveryID, "blocked")
 	require.NoError(t, router.RunDeliveryPass(ctx))
 	require.Len(t, api.Writes, beforeReview+1, "no replay of the lost response or rejected schedule")
-	setSendMode("allow")
+	renewalPost := scheduled("pending during OAuth renewal")
+	deliveryState(renewalPost.DeliveryID, "queued")
 	// Hold subscription lookup while the other account keeps the shared stream live.
 	link, err = x.Begin(ctx, p.ID, "browser", XConnect{Client: "app", Connection: first, Revision: 1, Cap: 200, Estimate: 1, XOptions: XOptions{Intake: true, AutomationConsent: true, Scopes: []string{"tweet.write"}}})
 	require.NoError(t, err)
@@ -634,6 +635,10 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(renewed.C.Config), &renewedConfig))
 	require.Equal(t, initialConfig.ConnectedAt, renewedConfig.ConnectedAt)
 	require.Equal(t, first, queued[5].ConnectionID)
+	approve()
+	deliveryState(renewalPost.DeliveryID, "sent")
+	require.Equal(t, []string{"11:pending during OAuth renewal"}, api.Writes[beforeReview+1:])
+	setSendMode("allow")
 	event("11", first, "106")
 	require.Empty(t, api.Streams)
 	// Reauthorize account 11 for posting only. Account 22 keeps the same stream.
