@@ -194,6 +194,11 @@ func TestXMentionInboxTransaction(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, added)
 	}
+	// A failed insert must roll back the whole page, including its cursor.
+	require.Error(t, s.XStagePoll(ctx, g.C, "live", "x-poll:bad", []persistence.XMention{m, {ID: "102"}}))
+	_, saved, err := s.Checkpoint(ctx, c.ID)
+	require.NoError(t, err)
+	require.Empty(t, saved)
 	stage("obsolete", false)
 	stage("live", true)
 	stage("live", false)

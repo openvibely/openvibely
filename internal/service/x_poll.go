@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 var errXNoBearer = errors.New("app bearer token missing")
@@ -44,8 +45,10 @@ const xPollPrefix = "x-poll:"
 // when there was no since_id. Stream handoffs can advance the live cursor.
 type xPollState struct {
 	Since, Start, Token, Newest string
-	// An incomplete query can still return older IDs. Skip only exact matches.
-	Handled map[string]bool `json:",omitempty"`
+	// Handled also includes staged IDs so overlapping pages enqueue each ID once.
+	Handled  map[string]bool `json:",omitempty"`
+	Pending  []string        `json:",omitempty"`
+	Complete bool            `json:",omitempty"`
 }
 
 func (r *xRuntime) pollMentions(ctx context.Context, lease string) error {
@@ -105,13 +108,19 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryC
 			return err
 		}
 	}
-	if err := r.pollMentionBatch(ctx, lease, &state, saved != ""); err != nil {
+	resuming := state.Token != "" || state.Complete
+	if err := r.drainPoll(ctx, lease, &state); err != nil {
 		return err
+	}
+	if !state.Complete {
+		if err := r.pollMentionBatch(ctx, lease, &state, saved != ""); err != nil {
+			return err
+		}
 	}
 	// A continuation only fetches older mentions. During reconnect, also
 	// cover arrivals since its first page, even if the live cursor moved on.
-	if recoveryCursor != nil && state.Token != "" {
-		state = xPollState{Since: state.Newest}
+	if recoveryCursor != nil && resuming {
+		state = xPollState{Since: state.Newest, Newest: state.Newest}
 		if err := r.savePollState(ctx, lease, &state); err != nil {
 			return err
 		}
@@ -181,7 +190,9 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 		XTweet
 		Created time.Time `json:"created_at"`
 	}
-	var batch []mention
+	if state.Handled == nil {
+		state.Handled = make(map[string]bool)
+	}
 	check := func() error {
 		enabled, err := r.db.XListening(ctx, r.c.ID)
 		if err != nil {
@@ -237,14 +248,39 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 				retryToken, partial = token, true
 			}
 		}
-		batch = append(batch, result.Data...)
-		token = result.Meta.Next
-		if token == "" {
-			break
+		var page []persistence.XMention
+		for _, m := range result.Data {
+			if !xNumeric.MatchString(m.ID) || !r.validMentionTime(m.Created) || state.Handled[m.ID] {
+				continue
+			}
+			state.Handled[m.ID] = true
+			state.Pending = append(state.Pending, m.ID)
+			if xTweetIDLess(state.Newest, m.ID) {
+				state.Newest = m.ID
+			}
+			page = append(page, persistence.XMention{ID: m.ID, Sealed: r.seal(grantLabel(r.c)+"/mention/"+m.ID, m.XTweet)})
 		}
-		if seen[token] {
+		token = result.Meta.Next
+		if token != "" && seen[token] {
 			token = ""
 			pageErr = errXInvalidPage
+		}
+		state.Token = token
+		if partial {
+			state.Token = retryToken
+		}
+		state.Complete = token == "" && !partial && pageErr == nil
+		if len(state.Pending) > 0 || state.Token != "" {
+			data, err := json.Marshal(state)
+			if err != nil {
+				return err
+			}
+			if err := r.db.XStagePoll(ctx, r.c, lease, xPollPrefix+string(data), page); err != nil {
+				return err
+			}
+			saved = true
+		}
+		if token == "" {
 			break
 		}
 		seen[token] = true
@@ -255,60 +291,33 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 			pageErr = channel.ErrUnavailable
 		}
 	}
-	// Pin the original query before any partial handoff advances the live ID.
-	// Save the continuation only once every fetched post has been handled.
-	if pageErr != nil && len(batch) > 0 {
+	if err := r.drainPoll(ctx, lease, state); err != nil {
+		return err
+	}
+	if pageErr != nil && (saved || token != "") {
+		state.Token = token
 		if err := r.savePollState(ctx, lease, state); err != nil {
 			return err
 		}
 	}
-	// Restarting an expired continuation can return overlapping pages.
-	sort.Slice(batch, func(i, j int) bool { return xTweetIDLess(batch[i].ID, batch[j].ID) })
-	keepQuery := pageErr != nil || state.Token != "" || len(state.Handled) != 0
-	if keepQuery && state.Handled == nil {
-		state.Handled = make(map[string]bool)
-	}
-	var previous string
-	for i, m := range batch {
-		if !xNumeric.MatchString(m.ID) || !r.validMentionTime(m.Created) {
-			continue
-		}
-		if previous == m.ID || state.Handled[m.ID] {
-			continue
-		}
-		previous = m.ID
-		if err := r.acceptStream(ctx, lease, m.XTweet); err != nil {
-			// A page token is tied to its original query. Persist the exact
-			// handled IDs on interruption without rewriting the set per item.
-			if keepQuery && len(state.Handled) > 0 {
-				if saveErr := r.savePollState(ctx, lease, state); saveErr != nil {
-					return saveErr
-				}
-			}
+	return pageErr
+}
+
+// Pending contains IDs only. Receipts and rejected mentions remove their inbox
+// rows, so resuming after a budget pause skips them without another reservation.
+func (r *xRuntime) drainPoll(ctx context.Context, lease string, state *xPollState) error {
+	sort.Slice(state.Pending, func(i, j int) bool { return xTweetIDLess(state.Pending[i], state.Pending[j]) })
+	for _, id := range state.Pending {
+		m, err := r.db.XPollMention(ctx, r.c.ID, lease, id)
+		if err != nil {
 			return err
 		}
-		if xTweetIDLess(state.Newest, m.ID) {
-			state.Newest = m.ID
-		}
-		if keepQuery {
-			state.Handled[m.ID] = true
-		} else if i+1 < len(batch) {
-			// Oldest first, with no unresolved pages. Even a rejected sender
-			// is finished. Keep this position independent of newer live events.
-			progress := xPollState{Since: m.ID, Newest: m.ID}
-			if err := r.savePollState(ctx, lease, &progress); err != nil {
+		if m.Seq != 0 {
+			if err := r.consumeMention(ctx, lease, m); err != nil {
 				return err
 			}
 		}
 	}
-	if pageErr != nil {
-		if len(batch) > 0 || saved || token != "" {
-			state.Token = token
-			if err := r.savePollState(ctx, lease, state); err != nil {
-				return err
-			}
-		}
-		return pageErr
-	}
+	state.Pending = nil
 	return nil
 }
