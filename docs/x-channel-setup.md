@@ -6,7 +6,7 @@ You supply and fund an [X developer app](https://developer.x.com/). Check [curre
 
 1. Enable OAuth 2.0 user authentication in the developer console. Register the exact callback URL, including the port. Set `OV_X_REDIRECT_URI` on the OpenVibely server to that URL. Use `https://your-host/channels/x/oauth/callback` for web access or a fixed loopback address such as `http://127.0.0.1:9111/channels/x/oauth/callback` on desktop. Use the same origin and browser throughout. Preserve the original Host header at a reverse proxy and exclude callback query strings and request bodies from logs.
 2. Set `OV_X_GRANT_KEY` to a persistent base64-encoded 32-byte random key, for example from `openssl rand -base64 32`. Store it separately from database backups. Losing or replacing the key makes the encrypted app credentials and grants unreadable. Restart the server with both variables available.
-3. As an organization administrator with project access, use the authenticated server endpoints below. The existing Channels form still configures legacy OAuth 1.0a. These OAuth 2.0 endpoints require the local SQLite service. Keep credentials out of chat, tasks and URLs.
+3. As an organization administrator with project access, use the authenticated server endpoints below. After sign-in, manage authorized senders in Channels. These OAuth 2.0 endpoints require the local SQLite service. Keep credentials out of chat, tasks and URLs.
 
 ## Token renewal
 
@@ -154,6 +154,6 @@ If a subscription remains, disconnect refreshes expired access before attempting
 
 ## Legacy migration
 
-Existing OAuth 1.0a credentials support original outbound posts. For a single-project default-organization installation, include `Migrate: true` in a fresh OAuth 2.0 authorization for the **same numeric account**. The server preserves historical tasks and cursor data, imports identifiable completed receipts and rebinds compatible `me` aliases. Shared or mismatched installations require explicit account and target setup. Check aliases, schedules, pending work and sender permissions after migration. The old tokens are never converted. Retire them in X once verified.
+X requires OAuth 2.0 for both sending and receiving. Legacy OAuth 1.0a credentials are no longer used. For a single-project default-organization installation, include `Migrate: true` in a fresh OAuth 2.0 authorization for the **same numeric account**. The server preserves historical tasks and cursor data, imports identifiable completed receipts and rebinds compatible `me` aliases. Shared or mismatched installations require explicit account and target setup. Check aliases, schedules, pending work and sender permissions after migration. The old tokens are never converted. Retire them in X once verified.
 
 See [personal accounts without developer credentials](x-personal-account-feasibility.md) for the separate access question.

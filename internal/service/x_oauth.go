@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/oauthrefresh"
@@ -93,7 +94,8 @@ func NewXAccounts(db persistence.XStore, s *XService, key, redirect string, tran
 	}
 	block, _ := aes.NewCipher(raw)
 	aead, _ := cipher.NewGCMWithRandomNonce(block)
-	x := &XAccounts{cleanupWake: make(chan struct{}, 1), db: db, base: s, router: s.channelMessageRouter, vault: aead, redirect: redirect, client: NewXAPIClient(XCredentials{}).client, slots: make(chan struct{}, 8), pending: map[string]xConsent{}, streams: map[string]*xStream{}}
+	x := &XAccounts{cleanupWake: make(chan struct{}, 1), db: db, base: s, router: s.channelMessageRouter, vault: aead, redirect: redirect, client: httpclient.New(httpclient.XTimeout), slots: make(chan struct{}, 8), pending: map[string]xConsent{}, streams: map[string]*xStream{}}
+	x.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if transport != nil {
 		x.client.Transport = transport
 	}
@@ -306,9 +308,6 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	}
 	if c.Revision != 0 {
 		x.reconnectAlert(context.WithoutCancel(ctx), *c, false)
-	}
-	if p.migrate {
-		x.base.Stop()
 	}
 	return c.ID, x.router.ReloadConnections(ctx)
 }

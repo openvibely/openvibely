@@ -107,14 +107,11 @@ func TestTruncateXPostReference(t *testing.T) {
 		})
 	}
 }
+func truncateXPost(v string) string { return xPostPrefix(strings.TrimSpace(v), "…") }
 func TestXReplyLongURLsFormatting(t *testing.T) {
-	ctx, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 	text := longXReply(4096)
 	want := referenceTruncateXPost(text)
-	svc.SendReply(ctx, "tweet", text, "")
-	require.Equal(t, []string{"tweet|" + want}, api.posted)
+	require.Equal(t, want, truncateXPost(text))
 	require.LessOrEqual(t, xWeightedPostLength(want), 280)
 }
 

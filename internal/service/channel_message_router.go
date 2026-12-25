@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -62,10 +61,6 @@ type outboundTelegramSender interface {
 	SendOutboundMessage(ctx context.Context, chatID int64, threadID int, text string) SendMessageResult
 }
 
-type outboundXSender interface {
-	SendOutboundMessage(ctx context.Context, targetID, threadID, text string) SendMessageResult
-}
-
 type outboundEmailSender interface {
 	SendOutboundMessage(ctx context.Context, to, subject, body string) SendMessageResult
 }
@@ -90,11 +85,6 @@ type outboundTelegramAuthorizedUserStore interface {
 	IsAuthorized(ctx context.Context, projectID string, telegramUserID int64, username string) (bool, error)
 }
 
-type outboundXState struct {
-	mu     sync.RWMutex
-	sender outboundXSender
-}
-
 type ChannelMessageRouter struct {
 	issueStore      persistence.AutomationStore
 	xAccount        string
@@ -103,7 +93,6 @@ type ChannelMessageRouter struct {
 	connections     persistence.ChannelStore
 	manager         *channel.Manager
 	policy          channel.Policy
-	xState          *outboundXState
 	slack           outboundSlackSender
 	telegram        outboundTelegramSender
 	email           outboundEmailSender
@@ -135,15 +124,14 @@ type ChannelTarget struct {
 }
 
 type SendMessageRequest struct {
-	OperationID     string `json:"operation_id,omitempty"`
-	expectedAccount string
-	ConnectionID    string `json:"connection_id,omitempty"`
-	Action          string `json:"action"`
-	Target          string `json:"target"`
-	Message         string `json:"message"`
-	Subject         string `json:"subject,omitempty"`
-	Limit           int    `json:"limit,omitempty"`
-	Offset          int    `json:"offset,omitempty"`
+	OperationID  string `json:"operation_id,omitempty"`
+	ConnectionID string `json:"connection_id,omitempty"`
+	Action       string `json:"action"`
+	Target       string `json:"target"`
+	Message      string `json:"message"`
+	Subject      string `json:"subject,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+	Offset       int    `json:"offset,omitempty"`
 }
 
 type ChannelTargetListPage struct {
@@ -171,21 +159,13 @@ type SendMessageResult struct {
 }
 
 func NewChannelMessageRouter(targets channelTargetStore, settings persistence.SettingsStore) *ChannelMessageRouter {
-	return &ChannelMessageRouter{targets: targets, settings: settings, newID: persistence.NewID, xState: &outboundXState{}}
+	return &ChannelMessageRouter{targets: targets, settings: settings, newID: persistence.NewID}
 }
 
 func (r *ChannelMessageRouter) SetSlackService(svc outboundSlackSender)       { r.slack = svc }
 func (r *ChannelMessageRouter) SetTelegramService(svc outboundTelegramSender) { r.telegram = svc }
 func (r *ChannelMessageRouter) SetEmailService(svc outboundEmailSender)       { r.email = svc }
 func (r *ChannelMessageRouter) SetDiscordService(svc outboundDiscordSender)   { r.discord = svc }
-func (r *ChannelMessageRouter) SetXService(svc outboundXSender) {
-	if r.xState == nil {
-		r.xState = &outboundXState{}
-	}
-	r.xState.mu.Lock()
-	r.xState.sender = svc
-	r.xState.mu.Unlock()
-}
 func (r *ChannelMessageRouter) SetSlackAuthStore(store outboundAuthorizedUserStore) {
 	r.slackAuth = store
 }
@@ -608,28 +588,7 @@ func (r *ChannelMessageRouter) dispatch(ctx context.Context, req SendMessageRequ
 		}
 		return r.discord.SendOutboundMessage(ctx, target.TargetID, target.ThreadID, req.Message)
 	case "x":
-		if r.xState == nil {
-			return beforeSendError("X channel is not configured")
-		}
-		r.xState.mu.RLock()
-		xSender := r.xState.sender
-		r.xState.mu.RUnlock()
-		if xSender == nil {
-			return beforeSendError("X channel is not configured")
-		}
-		if req.expectedAccount != "" {
-			svc, ok := xSender.(*XService)
-			if !ok {
-				return beforeSendError("unverified X sender")
-			}
-			svc.mu.RLock()
-			matches := svc.me.ID == req.expectedAccount
-			svc.mu.RUnlock()
-			if !matches {
-				return beforeSendError("X sender changed")
-			}
-		}
-		return xSender.SendOutboundMessage(ctx, target.TargetID, target.ThreadID, req.Message)
+		return beforeSendError("X requires a connected OAuth 2.0 account")
 	default:
 		return beforeSendError("unknown platform")
 	}

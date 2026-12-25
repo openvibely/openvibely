@@ -1104,7 +1104,7 @@ func TestPublicationAndImplementationInboxIsolation(t *testing.T) {
 	require.Equal(t, work.ID, items[0].ID)
 }
 
-func TestPublicationXAccountChanges(t *testing.T) {
+func TestPublicationXRequiresManagedAccount(t *testing.T) {
 	ctx := t.Context()
 	h := newAutomationSaveStoreHarness(t, "X approvals")
 	project := h.project.ID
@@ -1126,6 +1126,7 @@ func TestPublicationXAccountChanges(t *testing.T) {
 	t.Run("oversized draft and previously approved post", func(t *testing.T) {
 		a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: strings.Repeat("x", 281)})
 		require.NoError(t, err)
+		require.Equal(t, "X OAuth 2.0 connection required", a.Publication.Account)
 		rev := a.Publication.Revision
 		require.ErrorContains(t, svc.ReviewPublication(human, project, a.ID, rev, "approve", "", ""), "280 weighted characters")
 		// Simulate an approval saved before the service checked post length.
@@ -1133,8 +1134,6 @@ func TestPublicationXAccountChanges(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, store.ReviewPublication(human, project, a.ID, rev, "approve", "", "", "", nil))
 		router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
-		mock := &publicationMock{}
-		router.SetXService(mock)
 		run := func() { require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox"))) }
 		run()
 		failed, err := svc.GetByID(ctx, project, a.ID)
@@ -1153,33 +1152,12 @@ func TestPublicationXAccountChanges(t *testing.T) {
 		require.Equal(t, failed.Publication.Attempts, edited.Publication.Attempts)
 		require.Error(t, svc.ReviewPublication(human, project, a.ID, rev, "approve", "", ""))
 		run()
-		require.Empty(t, mock.calls)
 		require.NoError(t, svc.ReviewPublication(human, project, a.ID, edited.Publication.Revision, "approve", "", ""))
 		run()
-		require.Equal(t, []string{"me||" + valid}, mock.calls)
+		blocked, err := svc.GetByID(ctx, project, a.ID)
+		require.NoError(t, err)
+		require.Contains(t, blocked.ProcessingError, "Nothing was sent")
 	})
-	for _, key := range []string{XSettingConfigurationID, XSettingAccountID, XSettingAccessToken, XSettingAccessTokenSecret, XSettingConsumerKey, XSettingConsumerSecret} {
-		t.Run(key, func(t *testing.T) {
-			require.NoError(t, h.stores.Settings.SetMany(ctx, map[string]string{XSettingAccountID: "account", XSettingConfigurationID: "generation", XSettingAccessToken: "token", XSettingAccessTokenSecret: "secret", XSettingConsumerKey: "key", XSettingConsumerSecret: "consumer-secret"}))
-			a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: "Reviewed text"})
-			require.NoError(t, err)
-			require.NoError(t, svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, "approve", "", ""))
-			require.NoError(t, h.stores.Settings.Set(ctx, key, "changed"))
-			router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
-			mock := &publicationMock{}
-			router.SetXService(mock)
-			require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox")))
-			current, err := svc.GetByID(ctx, project, a.ID)
-			require.NoError(t, err)
-			if key == XSettingConfigurationID {
-				require.Equal(t, []string{"me||Reviewed text"}, mock.calls)
-				require.Equal(t, models.AlertProcessingCompleted, current.ProcessingState)
-			} else {
-				require.Empty(t, mock.calls)
-				require.Contains(t, current.ProcessingError, "Review invalidated")
-			}
-		})
-	}
 }
 
 func TestPublicationChainedDraftDispatch(t *testing.T) {

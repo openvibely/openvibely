@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"github.com/openvibely/openvibely/internal/pageplugins"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -11,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/openvibely/openvibely/internal/pageplugins"
 
 	"github.com/labstack/echo/v4"
 	desktopicons "github.com/openvibely/openvibely/assets/desktop/icons"
@@ -96,10 +97,7 @@ type Handler struct {
 	liveSubscriptionCount      atomic.Int64
 	liveLimits                 livelimits.Limits
 	telegramService            *service.TelegramService
-	xService                   *service.XService
 	xAccounts                  *service.XAccounts
-	xServiceMu                 sync.RWMutex
-	xConfigMu                  sync.Mutex
 	emailService               EmailServiceProvider
 	telegramAuthRepo           persistence.TelegramAuthStore
 	telegramUserProjectRepo    persistence.TelegramUserProjectStore
@@ -610,47 +608,6 @@ func (h *Handler) SetDiscordService(svc DiscordServiceProvider) {
 func (h *Handler) SetXRepositories(auth persistence.XAuthStore, contexts persistence.XTaskContextStore) {
 	h.xAuthRepo = auth
 	h.xTaskContextRepo = contexts
-}
-
-func (h *Handler) SetXService(svc *service.XService) {
-	h.xServiceMu.Lock()
-	h.xService = svc
-	h.xServiceMu.Unlock()
-	if h.llmSvc != nil {
-		h.llmSvc.SetXService(svc)
-	}
-}
-
-func (h *Handler) getXService() *service.XService {
-	h.xServiceMu.RLock()
-	defer h.xServiceMu.RUnlock()
-	return h.xService
-}
-
-func (h *Handler) swapXService(svc *service.XService) *service.XService {
-	h.xServiceMu.Lock()
-	old := h.xService
-	h.xService = svc
-	h.xServiceMu.Unlock()
-	if h.llmSvc != nil {
-		h.llmSvc.SetXService(svc)
-	}
-	return old
-}
-
-// StopXService stops whichever dynamically configured X service is currently
-// active. Server shutdown must not retain only the startup instance because the
-// Channels settings flow can replace it at runtime.
-func (h *Handler) StopXService() {
-	h.xConfigMu.Lock()
-	defer h.xConfigMu.Unlock()
-	old := h.swapXService(nil)
-	if h.channelMessageRouter != nil {
-		h.channelMessageRouter.SetXService(nil)
-	}
-	if old != nil {
-		old.Stop()
-	}
 }
 
 func (h *Handler) SetChannelMessageRouter(router *service.ChannelMessageRouter) {
@@ -1187,8 +1144,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/channels/x/accounts", h.xAccountsAPI)
 	e.POST("/channels/x/accounts", h.xAccountsAPI)
 	e.POST("/channels/x/action", h.xAccountsAPI)
-	e.POST("/channels/x/configure", h.handleXConfigure)
-	e.POST("/channels/x/test", h.handleXTest)
 	e.POST("/channels/x/remove", h.handleXRemove)
 	e.POST("/channels/x/authorized-users", h.AddXAuthorizedUser)
 	e.DELETE("/channels/x/authorized-users/:id", h.RemoveXAuthorizedUser)

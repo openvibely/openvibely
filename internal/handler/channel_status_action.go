@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -155,14 +154,7 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 				input.Discord = status
 			}
 		}
-		if xService := h.getXService(); xService != nil {
-			input.X = xService.Status()
-		}
-		var responses bool
-		input.X, responses = h.xProjectStatus(ctx, projectID, input.X)
-		if h.xAccounts != nil && settings != nil {
-			settings[service.XSettingSendResponses] = strconv.FormatBool(responses)
-		}
+		input.X = h.xProjectStatus(ctx, projectID)
 		if h.emailService != nil {
 			input.Email = h.emailService.GetConnectionStatus(ctx)
 			input.EmailStatusProvided = true
@@ -304,14 +296,14 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 	return resp
 }
 
-func (h *Handler) xProjectStatus(ctx context.Context, projectID string, xStatus service.XConnectionStatus) (service.XConnectionStatus, bool) {
-	responses := false
+func (h *Handler) xProjectStatus(ctx context.Context, projectID string) service.XConnectionStatus {
+	var xStatus service.XConnectionStatus
 	if h.xAccounts != nil {
 		if accounts, err := h.xConfiguredAccounts(ctx, projectID); err == nil && len(accounts) > 0 {
 			xStatus = service.XConnectionStatus{Configured: true}
 			var problems []string
 			for _, a := range accounts {
-				responses = responses || a.Connection.Enabled && a.Options.Responses
+				xStatus.SendResponses = xStatus.SendResponses || a.Connection.Enabled && a.Options.Responses
 				if len(accounts) == 1 {
 					xStatus.Username = a.Connection.DisplayName
 				}
@@ -328,7 +320,7 @@ func (h *Handler) xProjectStatus(ctx context.Context, projectID string, xStatus 
 			xStatus.LastError = strings.Join(problems, " · ")
 		}
 	}
-	return xStatus, responses
+	return xStatus
 }
 
 func xAccountConnected(a service.XStatus) bool {

@@ -170,11 +170,6 @@ func LoadChannelStatusSettings(ctx context.Context, settingsRepo persistence.Set
 		TelegramSettingRichMessagesV2,
 		DiscordSettingBotToken,
 		DiscordSettingSendResponses,
-		XSettingConsumerKey,
-		XSettingConsumerSecret,
-		XSettingAccessToken,
-		XSettingAccessTokenSecret,
-		XSettingSendResponses,
 		EmailSettingProvider,
 		EmailSettingAddress,
 		EmailSettingPassword,
@@ -277,16 +272,14 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 		out.ConfiguredChannels = append(out.ConfiguredChannels, "discord")
 	}
 
-	xConfigured := get(XSettingConsumerKey) != "" && get(XSettingConsumerSecret) != "" && get(XSettingAccessToken) != "" && get(XSettingAccessTokenSecret) != ""
 	xStatus := input.X
-	xStatus.Configured = xStatus.Configured || xConfigured
 	out.X = ChannelStatusX{
 		Configured:          xStatus.Configured,
 		Connected:           xStatus.Connected,
 		Running:             xStatus.Running,
 		Status:              channelStatusConnected(xStatus.Configured, xStatus.Connected),
 		Username:            strings.TrimSpace(xStatus.Username),
-		SendResponses:       !isFalse(XSettingSendResponses),
+		SendResponses:       xStatus.SendResponses,
 		AuthorizedUserCount: input.AuthorizationCounts.XUsers,
 		LastError:           channelStatusSafeSingleLine(xStatus.LastError),
 	}

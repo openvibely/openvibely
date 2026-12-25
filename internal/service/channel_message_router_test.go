@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -738,25 +737,15 @@ func TestChannelMessageRouter_AuditRowIncludesTargetKind(t *testing.T) {
 	require.True(t, sawUser, "expected user DM send audit row")
 }
 
-type fakeXOutbound struct{ target, thread, text string }
-
-func (f *fakeXOutbound) SendOutboundMessage(_ context.Context, target, thread, text string) SendMessageResult {
-	f.target, f.thread, f.text = target, thread, text
-	return SendMessageResult{OK: true, Platform: "x", Target: "x:" + target, MessageID: "tweet-1"}
-}
-
-func TestChannelMessageRouterXUsesSavedAccountTargetAndAudit(t *testing.T) {
+func TestChannelMessageRouterXRequiresOAuth2AndAuditsFailure(t *testing.T) {
 	ctx, storeEnv, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
-	sender := &fakeXOutbound{}
-	router.SetXService(sender)
 	target, err := NormalizeOutboundChannelTarget(models.ChannelTarget{ID: "x-home", ProjectID: project.ID, Platform: "x", TargetID: "me", Home: true})
 	require.NoError(t, err)
 	require.Equal(t, "account", target.TargetKind)
 	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, target))
 	result := router.Send(ctx, project.ID, SendMessageRequest{Target: "x", Message: "release update"})
-	require.True(t, result.OK)
-	require.Equal(t, "me", sender.target)
-	require.Equal(t, "release update", sender.text)
+	require.False(t, result.OK)
+	require.Contains(t, result.Error, "OAuth 2.0")
 	sends, err := storeEnv.Fixtures.ChannelMessageSends(ctx, project.ID)
 	require.NoError(t, err)
 	require.Len(t, sends, 1)
@@ -779,7 +768,6 @@ func TestOutboundRetrySafety(t *testing.T) {
 	require.False(t, discord.SendOutboundMessage(ctx, "channel", "", "text").SafeToRetry)
 	require.True(t, new(TelegramService).SendOutboundMessage(ctx, 0, 0, "text").SafeToRetry)
 	require.True(t, new(TelegramService).SendOutboundMessage(ctx, 123, 0, "text").SafeToRetry)
-	require.True(t, new(XService).SendOutboundMessage(ctx, "me", "", strings.Repeat("a", 281)).SafeToRetry)
 }
 
 func TestChannelMessageRouterRejectsUnsupportedThreads(t *testing.T) {

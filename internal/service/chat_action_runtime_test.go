@@ -1899,10 +1899,10 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 		TelegramSettingRichMessagesV2: "false",
 		DiscordSettingBotToken:        "DISCORD-BOT-TOKEN-MUST-NOT-LEAK",
 		DiscordSettingSendResponses:   "false",
-		XSettingConsumerKey:           "X-CONSUMER-KEY-MUST-NOT-LEAK",
-		XSettingConsumerSecret:        "X-CONSUMER-SECRET-MUST-NOT-LEAK",
-		XSettingAccessToken:           "X-ACCESS-TOKEN-MUST-NOT-LEAK",
-		XSettingAccessTokenSecret:     "X-ACCESS-TOKEN-SECRET-MUST-NOT-LEAK",
+		"x_consumer_key":              "X-CONSUMER-KEY-MUST-NOT-LEAK",
+		"x_consumer_secret":           "X-CONSUMER-SECRET-MUST-NOT-LEAK",
+		"x_access_token":              "X-ACCESS-TOKEN-MUST-NOT-LEAK",
+		"x_access_token_secret":       "X-ACCESS-TOKEN-SECRET-MUST-NOT-LEAK",
 		EmailSettingProvider:          EmailProviderCustom,
 		EmailSettingAddress:           "bot@example.com",
 		EmailSettingPassword:          "EMAIL-PASSWORD-MUST-NOT-LEAK",
@@ -2025,8 +2025,8 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 				require.NotContains(t, out, secret)
 			}
 			require.NoError(t, json.Unmarshal([]byte(out), &result))
-			require.Equal(t, 6, result.ConfiguredChannelCount)
-			require.Equal(t, []string{"slack", "telegram", "discord", "x", "email", "webhooks"}, result.ConfiguredChannels)
+			require.Equal(t, 5, result.ConfiguredChannelCount)
+			require.Equal(t, []string{"slack", "telegram", "discord", "email", "webhooks"}, result.ConfiguredChannels)
 			require.False(t, result.NoneConfigured)
 			require.True(t, result.Slack.Configured)
 			require.Equal(t, tc.wantSlackConnected, result.Slack.Connected)
@@ -2056,8 +2056,8 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 				require.Empty(t, result.Discord.LastError)
 			}
 			require.False(t, result.Discord.SendResponses)
-			require.True(t, result.X.Configured)
-			require.Equal(t, "configured_not_connected", result.X.Status)
+			require.False(t, result.X.Configured, "legacy credentials cannot enable X")
+			require.Equal(t, "not_configured", result.X.Status)
 			require.True(t, result.Email.Configured)
 			require.True(t, result.Email.Running)
 			require.Equal(t, "running", result.Email.Status)
