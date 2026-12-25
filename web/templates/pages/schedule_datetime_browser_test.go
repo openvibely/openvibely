@@ -137,6 +137,32 @@ func TestBrowserFunctional_ScheduleDateTimePicker(t *testing.T) {
 		b.waitFor("DST date normalizes stored time", `document.querySelector('[name="run_at"]').value`, "2036-03-09T03:30")
 		b.waitFor("DST date synchronizes time columns", `document.querySelector('[data-time-column="hour"] [aria-selected="true"]').textContent + ':' + document.querySelector('[data-time-column="minute"] [aria-selected="true"]').textContent + document.querySelector('[data-time-column="period"] [aria-selected="true"]').textContent`, "03:30AM")
 		b.waitFor("DST date synchronizes displayed value", `document.querySelector('[data-run-at-picker]').value`, "03/09/2036, 03:30 AM")
+		b.evaluate(`document.querySelector('[data-time-column="minute"] [data-cycle="2"][data-value="45"]').click(); 'minute'`)
+		b.waitFor("one-time minute selection stays adjusted", `document.querySelector('[name="run_at"]').value`, "2036-03-09T03:45")
+		b.clickMenuBackdrop(`#outside`)
+		b.evaluate(`document.getElementById('schedule').insertAdjacentHTML('beforeend','<input type="hidden" name="repeat_type" value="daily">'); document.querySelector('[name="repeat_type"]').dispatchEvent(new Event('change',{bubbles:true})); 'daily'`)
+		b.waitFor("switching to daily restores requested clock", `document.querySelector('[name="run_at"]').value`, "2036-03-09T02:45")
+		b.click(`[data-run-at-picker]`)
+		b.click(`[data-date="2036-03-09"]`)
+		b.waitFor("recurring clock stays at 02:45", `document.querySelector('[data-run-at-picker]').value`, "03/09/2036, 02:45 AM")
+		b.clickMenuBackdrop(`#outside`)
+		b.evaluate(`var repeat=document.querySelector('[name="repeat_type"]'); repeat.value='hours'; repeat.dispatchEvent(new Event('change',{bubbles:true})); 'hours'`)
+		b.waitFor("fixed intervals use actual first instant", `document.querySelector('[name="run_at"]').value`, "2036-03-09T03:45")
+		b.evaluate(`document.getElementById('schedule').insertAdjacentHTML('beforeend','<input type="hidden" name="timezone" value="UTC">'); document.querySelector('[name="run_at"]').value='2036-03-08T02:30'; window.refreshScheduleDateTimes(document); 'configured'`)
+		b.click(`[data-run-at-picker]`)
+		b.click(`[data-date="2036-03-09"]`)
+		b.waitFor("UTC selection ignores browser DST gap", `document.querySelector('[name="run_at"]').value`, "2036-03-09T02:30")
+		for _, zone := range []string{"UTC", "", "America/New_York"} {
+			b.clickMenuBackdrop(`#outside`)
+			b.evaluate(fmt.Sprintf(`document.querySelector('[name="timezone"]').value=''; document.querySelector('[data-schedule-datetime]').dataset.serverZone=%q; document.querySelector('[name="run_at"]').value='2036-03-08T02:30'; window.refreshScheduleDateTimes(document); 'configured'`, zone))
+			b.click(`[data-run-at-picker]`)
+			b.click(`[data-date="2036-03-09"]`)
+			want := "2036-03-09T02:30"
+			if zone == "America/New_York" {
+				want = "2036-03-09T03:30"
+			}
+			b.waitFor("server-local DST in "+zone, `document.querySelector('[name="run_at"]').value`, want)
+		}
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 360, "height": 640, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("popup fits narrow viewport", `(function(){var r=document.querySelector('.schedule-datetime-popup').getBoundingClientRect(); return String(r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight)})()`, "true")
 		for i := 0; i < 6; i++ {
@@ -158,12 +184,18 @@ func TestBrowserFunctional_SchedulePageDateTimePicker(t *testing.T) {
 		if static.ServeAsset(w, r) {
 			return
 		}
+		if r.URL.Path == "/tasks" && r.Method == http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"message":"Run at must be in the future. Check the date and AM/PM."}`)
+			return
+		}
 		if r.URL.Path != "/schedule" {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := Schedule([]models.Project{project}, &project, nil, 0, nil, nil).Render(r.Context(), w); err != nil {
+		if err := Schedule([]models.Project{project}, &project, nil, 0, nil, nil).Render(WithScheduleToday(r.Context(), r.URL.Query().Get("calendar_today"), r.URL.Query().Get("calendar_timezone")), w); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -183,11 +215,13 @@ func TestBrowserFunctional_SchedulePageDateTimePicker(t *testing.T) {
 		b.clickMenuBackdrop(`#sched-repeat-type-select`)
 		b.waitFor("first repeat click only dismisses picker", `String(!window.pickerClosedBeforeRepeat && !document.querySelector('.schedule-datetime-popup').matches(':popover-open') && document.activeElement.id!=='sched-repeat-type-select' && document.getElementById('new_scheduled_task_modal').open)`, "true")
 		b.click(`#sched-repeat-type-select`)
-		b.waitFor("second repeat click reaches native select", `String(window.pickerClosedBeforeRepeat && document.activeElement.id==='sched-repeat-type-select')`, "true")
+		b.waitFor("second repeat click opens repeat menu", `String(window.pickerClosedBeforeRepeat && document.querySelector('#sched-repeat-menu').matches(':popover-open') && document.activeElement.dataset.value==='daily')`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape"}, nil)
 		b.click(`#sched-task-title-input`)
 		b.waitFor("local date and time ready to submit", `String(document.querySelector('[data-run-at-picker]').checkValidity() && document.getElementById('new_scheduled_task_modal').open)`, "true")
+		b.evaluate(`(()=>{const f=document.querySelector('#new_scheduled_task_modal form'); f.elements.title.value='Keep title'; f.elements.prompt.value='Keep prompt'; f.requestSubmit(); return 'submitted'})()`)
+		b.waitFor("past start error preserves calendar draft", `String(document.querySelector('#new_scheduled_task_modal').open && document.querySelector('#new_scheduled_task_modal [data-schedule-error]').textContent.startsWith('Run at must be in the future') && document.querySelector('#sched-task-title-input').value==='Keep title')`, "true")
 		b.evaluate(`document.getElementById('new_scheduled_task_modal').close();openNewScheduledTaskModal();'reset'`)
 		b.waitFor("new schedule defaults to future minute", `String(new Date(document.querySelector('[name="run_at"]').value).getTime()>Date.now() && !!document.querySelector('.schedule-datetime-icon'))`, "true")
 		b.call("Emulation.setTimezoneOverride", map[string]any{"timezoneId": "America/New_York"}, nil)

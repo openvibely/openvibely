@@ -534,6 +534,7 @@ type ReviewCommentStore interface {
 
 // ScheduleStore persists task schedules.
 type ScheduleStore interface {
+	AdvanceRecurringIfCurrent(ctx context.Context, schedule models.Schedule, now time.Time) (*time.Time, error)
 	AdvanceSuppressedOccurrence(ctx context.Context, schedule models.Schedule, now time.Time) (bool, error)
 	ApplyCalendarAction(ctx context.Context, projectID string, action models.ScheduleCalendarAction, now time.Time) (models.ScheduleCalendarAction, error)
 	CalendarState(ctx context.Context, projectID string) (models.ScheduleCalendarState, error)

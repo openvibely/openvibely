@@ -1797,3 +1797,38 @@ func TestSchedulerConversationSchedulesAreAdmitted(t *testing.T) {
 		}
 	}
 }
+
+func TestSchedulerService_MovedOccurrenceDispatchesOnceAndKeepsCadence(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	workers := newTestWorkerService(t)
+	svc := NewSchedulerService(env.Schedules, env.Tasks, workers)
+	task := &models.Task{ProjectID: "default", Title: "Moved run", Prompt: "test", Category: models.CategoryScheduled, Status: models.StatusPending}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	noon := time.Date(2036, 1, 7, 12, 0, 0, 0, time.UTC)
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: noon, RepeatType: models.RepeatHours, RepeatInterval: 6, Enabled: true}
+	require.NoError(t, env.Schedules.Create(ctx, schedule))
+	clock := noon.Add(-time.Hour)
+	svc.now = func() time.Time { return clock }
+	require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, task.ProjectID, []string{schedule.ID}, func(row *models.Schedule) error {
+		return row.MoveOccurrences([]int64{noon.Unix()}, func(at time.Time) time.Time { return at.Add(2 * time.Hour) }, clock)
+	}))
+	clock = noon
+	svc.checkDueTasks(ctx)
+	select {
+	case <-workers.Submitted():
+		t.Fatal("ran in original slot")
+	default:
+	}
+	clock = noon.Add(2 * time.Hour)
+	svc.checkDueTasks(ctx)
+	select {
+	case submitted := <-workers.Submitted():
+		require.Equal(t, task.ID, submitted.ID)
+	case <-time.After(time.Second):
+		t.Fatal("missing moved run")
+	}
+	saved, err := env.Schedules.GetByID(ctx, schedule.ID)
+	require.NoError(t, err)
+	require.Equal(t, noon.Add(6*time.Hour), *saved.NextRun)
+}

@@ -1288,7 +1288,7 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 			allowed = map[string]bool{"prompt": true, "goal": true, "category": true, "priority": true, "agent_ref": true, "model_config_id": true}
 		}
 	case models.AutomationNodeTrigger:
-		allowed = map[string]bool{"prompt": true, "goal": true, "category": true, "priority": true, "agent_ref": true, "model_config_id": true, "run_at": true, "repeat_type": true, "repeat_interval": true, "enabled": true, "clear_context_on_start": true}
+		allowed = map[string]bool{"prompt": true, "goal": true, "category": true, "priority": true, "agent_ref": true, "model_config_id": true, "timezone": true, "run_at": true, "repeat_type": true, "repeat_interval": true, "enabled": true, "clear_context_on_start": true}
 	case models.AutomationNodeAction:
 		switch node.Role {
 		case "publish_to_channel":
@@ -1397,6 +1397,12 @@ func automationRunAtLayout(value string) string {
 
 func validateAutomationScheduleConfig(node models.AutomationDraftNode) []models.AutomationValidationIssue {
 	var issues []models.AutomationValidationIssue
+	if raw, present := node.Config["timezone"]; present {
+		zone, ok := raw.(string)
+		if _, err := models.ScheduleLocation(zone); !ok || err != nil {
+			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "timezone", Message: "Choose a valid IANA timezone."})
+		}
+	}
 	runAt, _ := node.Config["run_at"].(string)
 	if _, err := time.Parse(automationRunAtLayout(runAt), runAt); err != nil {
 		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "run_at", Message: "Trigger time must use HH:MM or YYYY-MM-DDTHH:MM local time."})
@@ -1500,7 +1506,7 @@ func validateAutomationNodeConfig(adapter AutomationAdapter, canonical Automatio
 		allowed["model_config_id"] = true
 	}
 	if canonical.AllowedResources["schedule"] {
-		for _, key := range []string{"target_node_key", "run_at", "repeat_type", "repeat_interval", "enabled", "clear_context_on_start"} {
+		for _, key := range []string{"target_node_key", "timezone", "run_at", "repeat_type", "repeat_interval", "enabled", "clear_context_on_start"} {
 			allowed[key] = true
 		}
 	}
@@ -1904,6 +1910,9 @@ func hydrateAutomationSchedules(candidate *models.AutomationDraftCandidate, base
 		}
 		if node.Config == nil {
 			node.Config = map[string]any{}
+		}
+		if base.Timezone != "" {
+			node.Config["timezone"] = base.Timezone
 		}
 		node.Config["run_at"] = base.RunAt
 		node.Config["repeat_type"] = string(base.RepeatType)
