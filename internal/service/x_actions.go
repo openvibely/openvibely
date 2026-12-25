@@ -299,8 +299,9 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			if op == "media" {
 				media, err := r.upload(ctx, g, t, a, o.Project, check)
 				if err != nil {
+					// Only the upload may be uncertain. No public post was attempted.
 					_ = r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, "")
-					return channel.Result{}
+					return channel.Result{Blocked: true, MediaUploadFailed: true}
 				}
 				payload["media"] = map[string][]string{"media_ids": {media}}
 			}

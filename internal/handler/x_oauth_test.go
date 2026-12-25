@@ -70,6 +70,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	var rotated atomic.Bool
 	var newStreams atomic.Int32
 	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path == "/2/media/upload/initialize" {
+			return 400, `{}`
+		}
 		if req.URL.Path == "/2/oauth2/revoke" {
 			revoked.Store(req.FormValue("token"), true)
 			if failRevoke.Load() {
@@ -157,7 +160,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		if existing != "" {
 			options += `,"Connection":"` + existing + `","Revision":1`
 		}
-		rec := call("oauth/start"+query, `{"Client":"app",`+options+`,"AppBearer":"`+bearer+`","Secret":"private-secret","AppCap":1000,"Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["tweet.write"]}`, nil, 200)
+		rec := call("oauth/start"+query, `{"Client":"app",`+options+`,"AppBearer":"`+bearer+`","Secret":"private-secret","AppCap":1000,"Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["tweet.write","media"]}`, nil, 200)
 		var start struct{ URL string }
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &start))
 		u, err := url.Parse(start.URL)
@@ -229,7 +232,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	snap, err := db.Permissions(ctx, p.ID, []channel.Changes{change}, false)
 	require.NoError(t, err)
 	change.Version = snap[0].Version
-	for field, mode := range map[string]string{"inbound.sender": "all", "inbound.account": "all", "actions.send": "allow", "actions.thread": "allow", "outbound.account": "all"} {
+	for field, mode := range map[string]string{"inbound.sender": "all", "inbound.account": "all", "actions.send": "allow", "actions.thread": "allow", "actions.media": "allow", "outbound.account": "all"} {
 		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: field, Op: "mode", Mode: mode})
 	}
 	_, err = db.Permissions(ctx, p.ID, []channel.Changes{change}, true)
@@ -266,6 +269,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.Len(t, api.Writes, before+2)
 		require.JSONEq(t, "[]", call("accounts"+query, `{"Operation":"uncertain","Connection":"`+c.ID+`","Revision":1}`, nil, 200).Body.String())
 		call("accounts"+query, `{"Operation":"reconcile","Connection":"`+c.ID+`","Revision":1,"Attempt":"unknown","Outcome":"not_sent"}`, nil, 409)
+		upload := call("action"+query, `{"operation":"media","connection_id":"`+c.ID+`","text":"photo","media":"iVBORw0KGgo="}`, nil, http.StatusBadGateway)
+		require.Contains(t, upload.Body.String(), "Media upload failed. Post was not sent.")
+		require.Len(t, api.Writes, before+2)
 		call("action"+query, `{"operation":"like","connection_id":"`+c.ID+`"}`, nil, 403)
 	}
 	alerts, err := env.Alerts.ListByProject(ctx, p.ID, 10)
