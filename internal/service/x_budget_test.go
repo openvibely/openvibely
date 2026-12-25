@@ -266,6 +266,52 @@ func TestXIntakeAccountAllowlist(t *testing.T) {
 	}
 }
 
+func TestXPausedIntakeRefreshesRejectedLookup(t *testing.T) {
+	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
+	require.NoError(t, x.db.XReserve(ctx, g, g.Cap))
+	require.NoError(t, x.db.XSubscription(ctx, g.C, xSubscriptionPending))
+	g, err := x.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	var rejected, refreshes, deletes atomic.Int32
+	api.Hook = func(req *http.Request) (int, string) {
+		switch req.URL.Path {
+		case "/2/oauth2/token":
+			refreshes.Add(1)
+			return 0, ""
+		case "/2/activity/subscriptions":
+			if req.Header.Get("Authorization") == "Bearer old" {
+				rejected.Add(1)
+				return 401, "{}"
+			}
+			if req.Header.Get("Authorization") != "Bearer access-11" || req.Method != http.MethodGet {
+				t.Error("expected a lookup with the refreshed token")
+			}
+			return 200, `{"data":[{"subscription_id":"11","event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-idle"}]}`
+		case "/2/activity/subscriptions/11":
+			if req.Method != http.MethodDelete || req.Header.Get("Authorization") != "Bearer access-11" {
+				t.Error("expected removal with the refreshed token")
+			}
+			deletes.Add(1)
+			return 200, `{"data":{"deleted":true}}`
+		default:
+			t.Errorf("unexpected request %s", req.URL.Path)
+			return 400, "{}"
+		}
+	}
+	r := &xRuntime{XAccounts: x, c: g.C, opts: xAccountConfig{Intake: true}}
+	run, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); _ = r.waitForIntake(run, channel.Generation{}, g, nil) }()
+	defer func() { cancel(); <-done }()
+	require.Eventually(t, func() bool {
+		current, err := x.db.XLoad(ctx, g.C.ID)
+		return err == nil && current.Subscription == "" && current.Used == current.Cap
+	}, 4*time.Second, 20*time.Millisecond)
+	require.EqualValues(t, 1, rejected.Load())
+	require.EqualValues(t, 1, refreshes.Load())
+	require.EqualValues(t, 1, deletes.Load())
+}
+
 func TestXPausedIntakeStopsRejectedRemoval(t *testing.T) {
 	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
 	o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
