@@ -975,6 +975,7 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	if err := authorizeTaskWrite(ctx, exec, t, false); err != nil {
 		return err
 	}
+	guard, guardArgs := taskAgentGuard(ctx, t.AgentDefinitionID, t.ProjectID)
 	if err := prepareFirstPlannerParent(ctx, exec, *t); err != nil {
 		return err
 	}
@@ -1046,12 +1047,18 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	} else if t.ModelSelection != models.TaskModelAuto {
 		t.ModelSelection = models.TaskModelDefault
 	}
-	err = exec.QueryRowContext(ctx,
-		`INSERT INTO tasks (id, project_id, title, category, priority, status, prompt, agent_id, model_selection, agent_definition_id, tag, display_order, parent_task_id, chain_config, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id)
-			 VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 RETURNING id, created_at, updated_at, completed_at`,
-		id, t.ProjectID, t.Title, t.Category, t.Priority, t.Status, t.Prompt, t.AgentID, t.ModelSelection, t.AgentDefinitionID, t.Tag, displayOrder, t.ParentTaskID, t.ChainConfig, t.SwarmRole, t.SwarmStatus, defaultJSON(t.SwarmConfig), t.SwarmSequence, t.WorktreePath, t.WorktreeBranch, autoMerge, autoMergeOnGoalAchieved, t.GitAutoAction, t.GitAutoTrigger, t.MergeTargetBranch, t.MergeStatus, t.BaseBranch, t.BaseCommitSHA, t.LineageDepth, t.CreatedVia, t.TelegramChatID).
+	query := `INSERT INTO tasks (id, project_id, title, category, priority, status, prompt, agent_id, model_selection, agent_definition_id, tag, display_order, parent_task_id, chain_config, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id)
+		SELECT COALESCE(NULLIF(?, ''), lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
+	args := []any{id, t.ProjectID, t.Title, t.Category, t.Priority, t.Status, t.Prompt, t.AgentID, t.ModelSelection, t.AgentDefinitionID, t.Tag, displayOrder, t.ParentTaskID, t.ChainConfig, t.SwarmRole, t.SwarmStatus, defaultJSON(t.SwarmConfig), t.SwarmSequence, t.WorktreePath, t.WorktreeBranch, autoMerge, autoMergeOnGoalAchieved, t.GitAutoAction, t.GitAutoTrigger, t.MergeTargetBranch, t.MergeStatus, t.BaseBranch, t.BaseCommitSHA, t.LineageDepth, t.CreatedVia, t.TelegramChatID}
+	if guard != "" {
+		query += ` WHERE ` + guard
+		args = append(args, guardArgs...)
+	}
+	err = exec.QueryRowContext(ctx, query+` RETURNING id, created_at, updated_at, completed_at`, args...).
 		Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt)
+	if err == sql.ErrNoRows && guard != "" {
+		return persistence.ErrProjectDenied
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: tasks.project_id, tasks.title") {
 			return persistence.ErrDuplicateTask

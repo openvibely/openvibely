@@ -283,3 +283,46 @@ func execAutomationGraphTestSQL(ctx context.Context, db *sql.DB, query string, a
 	_, err := db.ExecContext(ctx, query, args...)
 	return err
 }
+
+func TestSaveCurrentGraphEnforcesTaskAgentScope(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	project := automationGraphTestProject(t, db, "Agent scope")
+	other := automationGraphTestProject(t, db, "Other project")
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second')`)
+	require.NoError(t, err)
+	createAgent := func(ctx context.Context, key, projectID string) string {
+		t.Helper()
+		a := &models.Agent{Name: key, Key: key, ProjectID: projectID, Model: "inherit", Enabled: true, SelectableAsPrimary: true}
+		require.NoError(t, NewAgentRepo(db).Create(ctx, a))
+		return a.ID
+	}
+	local := createAgent(ctx, "localagent", project.ID)
+	foreign := []string{createAgent(ctx, "otherproject", other.ID), createAgent(persistence.WithMaintenanceOrg(t.Context(), "second"), "otherorg", "")}
+	repo := NewAutomationRepo(db)
+	in := persistence.AutomationSaveWrite{ProjectID: project.ID, AutomationID: persistence.NewID(), GraphID: persistence.NewID(),
+		Candidate: models.AutomationDraftCandidate{SchemaVersion: 1, Name: "Agent scope", AutomationType: "custom", AdapterKey: "custom",
+			Nodes: []models.AutomationDraftNode{{Key: "task", Name: "Task", Type: models.AutomationNodeAgentTask, Role: "task", Config: map[string]any{"prompt": "Review"}}}},
+		Tasks: []persistence.AutomationSaveTask{{NodeKey: "task", Title: "Review", Prompt: "Review", Category: models.CategoryActive, Priority: 2}},
+	}
+	save := func(agentID string) (*models.AutomationDefinition, error) {
+		in.Tasks[0].AgentDefinitionID = &agentID
+		def, _, err := repo.SaveCurrentGraph(ctx, in)
+		return def, err
+	}
+	for _, id := range foreign {
+		_, err := save(id)
+		require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	}
+	first, err := save(local)
+	require.NoError(t, err)
+	in.GraphID = persistence.NewID()
+	in.ExpectedCurrentGraphID = first.Version.ID
+	in.Tasks[0].ExistingTaskID = automationGraphResourceID(t, first, "task", "task")
+	for _, id := range foreign {
+		_, err := save(id)
+		require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	}
+	_, err = save(createAgent(ctx, "globalagent", ""))
+	require.NoError(t, err)
+}

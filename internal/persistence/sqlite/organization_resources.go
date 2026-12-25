@@ -104,6 +104,14 @@ func checkModelDeletion(ctx context.Context, tx sqlExecutor, id string) error {
 	return nil
 }
 
+// taskAgentGuard restricts a task's agent to its organization and project.
+func taskAgentGuard(ctx context.Context, agentID *string, projectID string) (string, []any) {
+	if agentID == nil || *agentID == "" || persistence.ServerMaintenance(ctx) {
+		return "", nil
+	}
+	return `EXISTS (` + agentScope(ctx) + `SELECT 1 FROM agents WHERE id=? AND (project_id IS NULL OR project_id='' OR project_id=?))`, []any{*agentID, projectID}
+}
+
 func authorizeTaskWrite(ctx context.Context, db sqlExecutor, t *models.Task, existing bool) error {
 	if persistence.ServerMaintenance(ctx) {
 		return nil
@@ -141,13 +149,17 @@ func authorizeTaskWrite(ctx context.Context, db sqlExecutor, t *models.Task, exi
 	if err := requireOwnedModel(ctx, db, t.AgentID); err != nil {
 		return err
 	}
-	if t.AgentDefinitionID != nil && *t.AgentDefinitionID != "" {
-		var valid bool
-		if err := db.QueryRowContext(ctx, agentScope(ctx)+`SELECT EXISTS(SELECT 1 FROM agents WHERE id=? AND (project_id IS NULL OR project_id='' OR project_id=?))`, *t.AgentDefinitionID, t.ProjectID).Scan(&valid); err != nil {
-			return err
-		}
-		if !valid {
-			return persistence.ErrProjectDenied
+	// New tasks enforce the same guard in INSERT ... SELECT.
+	if existing {
+		guard, args := taskAgentGuard(ctx, t.AgentDefinitionID, t.ProjectID)
+		if guard != "" {
+			var valid bool
+			if err := db.QueryRowContext(ctx, `SELECT `+guard, args...).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return persistence.ErrProjectDenied
+			}
 		}
 	}
 	if t.ParentTaskID != nil && *t.ParentTaskID != "" {

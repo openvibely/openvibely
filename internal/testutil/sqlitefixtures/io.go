@@ -151,7 +151,9 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 
 		if strings.HasPrefix(q, "insert ") || strings.HasPrefix(q, "update ") || strings.HasPrefix(q, "delete ") {
 			stats.MutationRequests++
-			if strings.Contains(q, "agents") || strings.Contains(q, "agent_lifecycle_hooks") {
+			if strings.Contains(q, "select 1 from agents where id=? and (project_id") {
+				stats.AgentOwnershipChecks++
+			} else if strings.Contains(q, "agents") || strings.Contains(q, "agent_lifecycle_hooks") {
 				stats.AgentDeclarationMutationRequests++
 			}
 		}
@@ -175,7 +177,7 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 				stats.ScheduleReads++
 			}
 			if strings.Contains(q, "from agents") {
-				if strings.HasPrefix(q, "select exists(select 1 from agents where id=? and (project_id") {
+				if strings.Contains(q, "select 1 from agents where id=? and (project_id") {
 					stats.AgentOwnershipChecks++
 				} else {
 					stats.AgentReads++
