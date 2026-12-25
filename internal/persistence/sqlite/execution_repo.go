@@ -1574,7 +1574,7 @@ func (r *ExecutionRepo) UpsertSwarmParentResult(ctx context.Context, parentTaskI
 // This avoids loading all execution rows just to find the preserved diff.
 func (r *ExecutionRepo) GetLatestNonEmptyDiffOutput(ctx context.Context, taskID string) (string, error) {
 	var diffOutput string
-	err := r.db.QueryRowContext(ctx,
+	err := r.db.QueryRowContext(ctx, executionReadScope(ctx)+
 		`SELECT diff_output FROM executions WHERE task_id = ? AND diff_output != '' ORDER BY started_at DESC, rowid DESC LIMIT 1`,
 		taskID).Scan(&diffOutput)
 	if err == sql.ErrNoRows {

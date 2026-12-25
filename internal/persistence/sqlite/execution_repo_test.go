@@ -1511,3 +1511,29 @@ func TestCancelQueuedOrdinaryRequiresTaskEdit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{run.ID}, ids)
 }
+
+func TestLatestSavedDiffRequiresTaskReadAccess(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewExecutionRepo(db)
+	ctx := t.Context()
+	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('viewer','viewer');
+		INSERT INTO org_memberships VALUES('default','viewer','member');
+		INSERT INTO project_members VALUES('default','viewer','viewer');
+		INSERT INTO tasks(id,project_id,title) VALUES('t','default','Private changes');
+		INSERT INTO executions(id,task_id,prompt_sent,diff_output) VALUES('run','t','test','saved diff')`)
+	require.NoError(t, err)
+	check := func(c context.Context, want string) {
+		t.Helper()
+		got, err := repo.GetLatestNonEmptyDiffOutput(c, "t")
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	check(ctx, "")
+	check(persistence.WithMaintenanceOrg(ctx, "other"), "")
+	check(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "saved diff")
+	viewer := models.WithPrincipal(ctx, models.Principal{UserID: "viewer", OrgID: models.DefaultOrgID})
+	check(viewer, "saved diff")
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='viewer'`)
+	require.NoError(t, err)
+	check(viewer, "")
+}
