@@ -86,7 +86,7 @@ func (x *XAccounts) removeDisabledSubscription(ctx context.Context, project stri
 		x.cleanupRetries.Delete(g.C.ID)
 		return time.Time{}
 	}
-	retry.next, retry.delay = xRemovalBackoff(retry.delay, err)
+	retry.next, retry.delay = xRetryBackoff(retry.delay, err)
 	x.cleanupRetries.Store(g.C.ID, retry)
 	return retry.next
 }
