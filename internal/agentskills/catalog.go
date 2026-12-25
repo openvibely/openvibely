@@ -19,6 +19,7 @@ package agentskills
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -27,6 +28,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/openvibely/openvibely/pkg/agenttools"
 	"gopkg.in/yaml.v3"
 )
 
@@ -56,7 +58,7 @@ func SkillsIndexPath(root string) string {
 }
 
 // AgentSkillsIndexPath is "<root>/agents/<agent>/SKILLS.md" for agent-owned
-// implementation skills. It is intentionally not used by BuildCatalog.
+// implementation skills. It is intentionally not used by BuildCatalogContext.
 func AgentSkillsIndexPath(root, agent string) string {
 	return filepath.Join(root, AgentRootsDir, agent, SkillsIndexFile)
 }
@@ -263,7 +265,7 @@ func (c *Catalog) Filter(turnID string, handles []string) *Catalog {
 	return newCatalog(turnID, entries, c.agentOwned)
 }
 
-// BuildCatalog enumerates standalone skill handles authorized in this turn by
+// BuildCatalogContext enumerates standalone skill handles authorized in this turn by
 // reading <root>/skills/SKILLS.md in each root. The SKILL.md files themselves
 // must exist on disk for an indexed handle to be loadable. Disabled skills
 // (skill.enabled: false in frontmatter) are excluded from the runtime catalog.
@@ -271,28 +273,34 @@ func (c *Catalog) Filter(turnID string, handles []string) *Catalog {
 // Project entries override global entries for the same handle. Missing SKILLS.md
 // is treated as "no standalone skills at this scope"; skill mutations maintain
 // a minimal top-level SKILLS.md link index.
-func BuildCatalog(turnID, globalRoot, projectRoot string) (*Catalog, error) {
-	return buildCatalog(turnID, globalRoot, projectRoot, false)
+func BuildCatalogContext(ctx context.Context, turnID, globalRoot, projectRoot string) (*Catalog, error) {
+	return buildCatalog(ctx, turnID, globalRoot, projectRoot, false)
 }
 
 // BuildCatalogAll enumerates all indexed standalone skills including disabled
 // ones. Use this for management UIs that need to display and act on disabled
-// skills; use BuildCatalog for runtime/task-execution catalogs.
+// skills; use BuildCatalogContext for runtime/task-execution catalogs.
 func BuildCatalogAll(turnID, globalRoot, projectRoot string) (*Catalog, error) {
-	return buildCatalog(turnID, globalRoot, projectRoot, true)
+	return buildCatalog(context.Background(), turnID, globalRoot, projectRoot, true)
 }
 
-func buildCatalog(turnID, globalRoot, projectRoot string, includeDisabled bool) (*Catalog, error) {
+func buildCatalog(ctx context.Context, turnID, globalRoot, projectRoot string, includeDisabled bool) (*Catalog, error) {
+	return agenttools.RunFileRead(ctx, func(ctx context.Context) (*Catalog, error) {
+		return loadCatalog(ctx, turnID, globalRoot, projectRoot, includeDisabled)
+	})
+}
+
+func loadCatalog(ctx context.Context, turnID, globalRoot, projectRoot string, includeDisabled bool) (*Catalog, error) {
 	var entries []Entry
 	if globalRoot != "" {
-		got, err := loadStandaloneSkills(globalRoot, SourceGlobal, true)
+		got, err := loadStandaloneSkills(ctx, globalRoot, SourceGlobal)
 		if err != nil {
 			return nil, fmt.Errorf("read global skill index: %w", err)
 		}
 		entries = append(entries, got...)
 	}
 	if projectRoot != "" {
-		got, err := loadStandaloneSkills(projectRoot, SourceProject, true)
+		got, err := loadStandaloneSkills(ctx, projectRoot, SourceProject)
 		if err != nil {
 			return nil, fmt.Errorf("read project skill index: %w", err)
 		}
@@ -301,7 +309,7 @@ func buildCatalog(turnID, globalRoot, projectRoot string, includeDisabled bool) 
 
 	entries = mergeCatalogEntries(entries)
 	if !includeDisabled {
-		entries = enabledCatalogEntries(entries)
+		entries = enabledCatalogEntries(ctx, entries)
 	}
 	return NewCatalog(turnID, entries), nil
 }
@@ -325,48 +333,58 @@ func mergeCatalogEntries(entries []Entry) []Entry {
 	return deduped
 }
 
-func loadStandaloneSkills(root string, source Source, includeDisabled bool) ([]Entry, error) {
+func loadStandaloneSkills(ctx context.Context, root string, source Source) ([]Entry, error) {
 	skillsDir := filepath.Join(root, SkillsDir)
-	return loadSkillIndexEntries(SkillsIndexPath(root), skillsDir, source, "", includeDisabled)
+	return loadSkillIndexEntries(ctx, SkillsIndexPath(root), skillsDir, source, "")
 }
 
 // BuildAgentCatalog enumerates skills owned by one assigned agent from
 // <root>/agents/<agent>/SKILLS.md. Project entries override global entries for
 // the same skill key. Disabled skills are excluded from the runtime catalog.
 func BuildAgentCatalog(turnID, globalRoot, projectRoot, agentKey string) (*Catalog, error) {
+	return BuildAgentCatalogContext(context.Background(), turnID, globalRoot, projectRoot, agentKey)
+}
+
+func BuildAgentCatalogContext(ctx context.Context, turnID, globalRoot, projectRoot, agentKey string) (*Catalog, error) {
+	return agenttools.RunFileRead(ctx, func(ctx context.Context) (*Catalog, error) {
+		return loadAgentCatalog(ctx, turnID, globalRoot, projectRoot, agentKey)
+	})
+}
+
+func loadAgentCatalog(ctx context.Context, turnID, globalRoot, projectRoot, agentKey string) (*Catalog, error) {
 	agentKey = strings.TrimSpace(agentKey)
 	if agentKey == "" || !isValidSlug(agentKey) {
 		return newCatalog(turnID, nil, true), nil
 	}
 	var entries []Entry
 	if globalRoot != "" {
-		got, err := loadAgentSkills(globalRoot, agentKey, SourceGlobal, true)
+		got, err := loadAgentSkills(ctx, globalRoot, agentKey, SourceGlobal)
 		if err != nil {
 			return nil, fmt.Errorf("read global agent skill index: %w", err)
 		}
 		entries = append(entries, got...)
 	}
 	if projectRoot != "" {
-		got, err := loadAgentSkills(projectRoot, agentKey, SourceProject, true)
+		got, err := loadAgentSkills(ctx, projectRoot, agentKey, SourceProject)
 		if err != nil {
 			return nil, fmt.Errorf("read project agent skill index: %w", err)
 		}
 		entries = append(entries, got...)
 	}
-	deduped := enabledCatalogEntries(mergeCatalogEntries(entries))
+	deduped := enabledCatalogEntries(ctx, mergeCatalogEntries(entries))
 	for i := range deduped {
 		deduped[i].Source = SourceAgent
 	}
 	return newCatalog(turnID, deduped, true), nil
 }
 
-func loadAgentSkills(root, agentKey string, source Source, includeDisabled bool) ([]Entry, error) {
+func loadAgentSkills(ctx context.Context, root, agentKey string, source Source) ([]Entry, error) {
 	agentDir := filepath.Join(root, AgentRootsDir, agentKey)
 	skillsDir := filepath.Join(agentDir, SkillsDir)
-	return loadSkillIndexEntries(AgentSkillsIndexPath(root, agentKey), skillsDir, source, agentKey, includeDisabled)
+	return loadSkillIndexEntries(ctx, AgentSkillsIndexPath(root, agentKey), skillsDir, source, agentKey)
 }
 
-func loadSkillIndexEntries(indexPath, skillsDir string, source Source, agentKey string, includeDisabled bool) ([]Entry, error) {
+func loadSkillIndexEntries(ctx context.Context, indexPath, skillsDir string, source Source, agentKey string) ([]Entry, error) {
 	if info, err := os.Stat(skillsDir); err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -375,7 +393,7 @@ func loadSkillIndexEntries(indexPath, skillsDir string, source Source, agentKey 
 	} else if !info.IsDir() {
 		return nil, nil
 	}
-	data, err := os.ReadFile(indexPath)
+	data, err := agenttools.ReadRegularFile(ctx, indexPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -396,10 +414,10 @@ func loadSkillIndexEntries(indexPath, skillsDir string, source Source, agentKey 
 			continue
 		}
 		absPath := filepath.Join(skillsDir, skill, SkillFile)
-		if _, err := os.Stat(absPath); err != nil {
-			continue
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		if !includeDisabled && skillDisabledOnDisk(absPath) {
+		if info, err := os.Stat(absPath); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		out = append(out, Entry{Handle: skill, Skill: skill, Source: source, AgentKey: agentKey, AbsolutePath: absPath})
@@ -412,11 +430,24 @@ const maxSkillFrontmatterBytes = 64 * 1024
 // skillDisabledOnDisk applies the user preference first, then reads bounded
 // YAML frontmatter from SKILL.md. Without a preference, missing or invalid
 // frontmatter and an absent enabled field default to enabled.
-func skillDisabledOnDisk(path string) bool {
-	if enabled := SkillEnabledPreference(path); enabled != nil {
+func skillDisabledOnDisk(ctx context.Context, path string) bool {
+	enabled, err := skillPreference(ctx, path)
+	if err != nil {
+		return true
+	}
+	if enabled != nil {
 		return !*enabled
 	}
-	front, ok := readSkillFrontmatter(path)
+	f, _, err := agenttools.OpenRegularFile(ctx, path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	return disabledByHeader(agenttools.ReaderWithContext(ctx, f))
+}
+
+func disabledByHeader(r io.Reader) bool {
+	front, ok := readSkillFrontmatter(r)
 	if !ok {
 		return false
 	}
@@ -431,22 +462,8 @@ func skillDisabledOnDisk(path string) bool {
 	return parsed.Skill.Enabled != nil && !*parsed.Skill.Enabled
 }
 
-func readSkillFrontmatter(path string) ([]byte, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-
-	prefix := make([]byte, 3)
-	if n, err := io.ReadFull(f, prefix); err != nil || n != len(prefix) || string(prefix) != "---" {
-		return nil, false
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, false
-	}
-
-	limited := io.LimitReader(f, maxSkillFrontmatterBytes+1)
+func readSkillFrontmatter(r io.Reader) ([]byte, bool) {
+	limited := io.LimitReader(r, maxSkillFrontmatterBytes+1)
 	reader := bufio.NewReaderSize(limited, 1024)
 	first, err := reader.ReadString('\n')
 	if err != nil && err != io.EOF {
@@ -518,10 +535,13 @@ func isValidSlug(name string) bool {
 	return true
 }
 
-func enabledCatalogEntries(entries []Entry) []Entry {
+func enabledCatalogEntries(ctx context.Context, entries []Entry) []Entry {
 	out := make([]Entry, 0, len(entries))
 	for _, entry := range entries {
-		if !skillDisabledOnDisk(entry.AbsolutePath) {
+		if ctx.Err() != nil {
+			break
+		}
+		if !skillDisabledOnDisk(ctx, entry.AbsolutePath) {
 			out = append(out, entry)
 		}
 	}
