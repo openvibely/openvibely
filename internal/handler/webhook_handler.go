@@ -135,11 +135,15 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		if scopeErr != nil {
 			return nil, scopeErr
 		}
-		if err := h.projectAccessSvc.Require(ctx, endpoint.ProjectID, authz.Manage); err != nil {
-			return nil, err
+		ctx, scopeErr = h.projectAccessSvc.WebhookRunAs(ctx, endpoint.ProjectID, userID)
+		if scopeErr != nil {
+			return nil, scopeErr
 		}
 	}
 
+	if !h.channelMessageRouter.WebhookAllowed(ctx, endpoint.ProjectID, endpoint.ID) {
+		return nil, authz.ErrDenied
+	}
 	defaults := endpoint.TaskDefaults
 	if err := h.validateWebhookModel(ctx, defaults.AgentID); err != nil {
 		return nil, err

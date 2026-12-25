@@ -111,3 +111,24 @@ func testPublicationRestart(t *testing.T, maintenance bool) {
 	require.Empty(t, ids)
 	require.NoError(t, repo.Delete(ctx, project.ID, a.ID))
 }
+
+func TestPublicationRetryRenewsOnlyExpiredManagedApproval(t *testing.T) {
+	start := time.Now().UTC()
+	p := &models.AlertPublication{Target: models.ChannelTarget{ConnectionID: "mail"}, ApprovedBy: "alice"}
+	a := &models.Alert{Publication: p, DecidedAt: &start}
+	expires := start.Add(24 * time.Hour)
+	renewPublicationApproval(a, "bob", expires.Add(-time.Second))
+	require.Equal(t, "alice", p.ApprovedBy)
+	require.Equal(t, start, *a.DecidedAt)
+
+	require.True(t, publicationApprovalExpired(a, expires))
+	renewPublicationApproval(a, "bob", expires)
+	require.Equal(t, "bob", p.ApprovedBy)
+	require.Equal(t, expires, *a.DecidedAt)
+	require.False(t, publicationApprovalExpired(a, expires))
+
+	p.Target.ConnectionID = "legacy:email"
+	renewPublicationApproval(a, "alice", expires.Add(25*time.Hour))
+	require.Equal(t, "bob", p.ApprovedBy)
+	require.Equal(t, expires, *a.DecidedAt)
+}

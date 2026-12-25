@@ -14,6 +14,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestWebhookRunAsUsesProjectOrganization(t *testing.T) {
+	tc := newWebhookTestContext(t)
+	h := tc.handler
+	require.NoError(t, tc.stores.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	project := &models.Project{Name: "Second project"}
+	require.NoError(t, tc.stores.Projects.Create(owner, project))
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	h.SetAuthMode(auth.AuthModeLocal)
+	endpoint := &models.WebhookEndpoint{ProjectID: project.ID, Name: "Org hook", Enabled: true, RunAsUserID: models.BootstrapUserID}
+	require.NoError(t, tc.webhookRepo.Create(owner, endpoint))
+	task, err := h.createWebhookTaskFromEndpoint(t.Context(), endpoint, "test", "signed", "{}")
+	require.NoError(t, err)
+	require.NotNil(t, task)
+	endpoint.RunAsUserID = "revoked"
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "first", Role: "owner"})
+	task, err = h.createWebhookTaskFromEndpoint(ctx, endpoint, "test", "revoked", "{}")
+	require.ErrorIs(t, err, authz.ErrDenied)
+	require.Nil(t, task)
+}
+
 func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 	tc := newWebhookTestContext(t)
 	h := tc.handler

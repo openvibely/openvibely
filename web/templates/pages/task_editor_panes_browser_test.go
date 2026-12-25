@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
@@ -14,7 +15,7 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><body><script>window.saves=[];window.fetch=(url,options)=>new Promise((resolve,reject)=>{saves.push({url,options,resolve,reject});options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
+		fmt.Fprint(w, `<!doctype html><body>`, static.InlineChatScript("task-mentions.js"), `<script>window.saves=[];window.fetch=(url,options)=>new Promise((resolve,reject)=>{saves.push({url,options,resolve,reject});options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
 		ctx := components.WithTaskPane(r.Context())
 		for _, id := range []string{"left", "right"} {
 			task := &models.Task{ID: id, ProjectID: "project-" + id, Prompt: "prompt-" + id}
@@ -46,7 +47,7 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
                 document.getElementById('left').dispatchEvent(new CustomEvent('task-inspector-changed',{detail:{git_auto_error:error}}));
             } 'updated'`)
 		b.waitFor("one error toast without sidebar controls", `String(toasts.length===1 && toasts[0][0]==='Remote PR branch changed.' && toasts[0][1]==='error' && !document.querySelector('[data-git-error],[data-retry-pr]'))`, "true")
-		b.evaluate(`window.left=document.getElementById('left');window.right=document.getElementById('right');left.querySelector('[data-detail-editor]').click();left.querySelector('dialog textarea').value='left revised';left.querySelector('dialog form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));left.querySelector('dialog').close();right.querySelector('[data-detail-editor]').click();right.querySelector('dialog textarea').value='right revised';right.querySelector('dialog form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));'saving'`)
+		b.evaluate(`window.left=document.getElementById('left');window.right=document.getElementById('right');left.querySelector('[data-detail-editor]').click();left.querySelector('dialog ov-editor').value='left revised';left.querySelector('dialog form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));left.querySelector('dialog').close();right.querySelector('[data-detail-editor]').click();right.querySelector('dialog ov-editor').value='right revised';right.querySelector('dialog form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));'saving'`)
 		b.waitFor("each editor saves using its owning task and project", `String(saves.length===2 && saves[0].url==='/tasks/left/details/property?project_id=project-left' && saves[1].url==='/tasks/right/details/property?project_id=project-right' && saves[0].options.body.get('value')==='left revised' && saves[1].options.body.get('value')==='right revised' && saves.every(save=>save.options.headers['X-Task-Pane']==='1'))`, "true")
 		b.evaluate(`left.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement',{bubbles:true,detail:{elt:left}}));left.remove();'closed'`)
 		b.waitFor("closing left aborts only its save", `String(saves[0].options.signal.aborted && !saves[1].options.signal.aborted && !left._taskDetailEditors)`, "true")

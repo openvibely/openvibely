@@ -9,25 +9,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMigration268ResourceOwnership(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "resources.db"))
+func TestChannelUpgrade268(t *testing.T) {
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
+	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "permissions.db"))
 	require.NoError(t, goose.UpTo(db, ".", 267))
-	_, err := db.Exec(`INSERT INTO user_github_connections(user_id,pat) VALUES('local-owner','legacy');INSERT INTO tasks(id,title,project_id,category) VALUES('old','old','__all_projects__','chat')`)
+	_, err := db.Exec(`INSERT OR REPLACE INTO app_settings(key,value) VALUES ('send_message_allow_explicit_targets:default','false')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 268))
-	var owner, token string
-	require.NoError(t, db.QueryRow(`SELECT chat_org_id,pat FROM tasks JOIN organization_github_connections ON chat_org_id=org_id WHERE tasks.id='old'`).Scan(&owner, &token))
-	require.Equal(t, "default", owner)
-	require.Equal(t, "legacy", token)
 	require.NoError(t, goose.DownTo(db, ".", 267))
-	require.NoError(t, db.QueryRow(`SELECT pat FROM user_github_connections WHERE user_id='local-owner'`).Scan(&token))
-	require.Equal(t, "legacy", token)
 	require.NoError(t, goose.UpTo(db, ".", 268))
-	_, err = db.Exec(`UPDATE tasks SET chat_org_id='second' WHERE id='old'`)
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM channel_permissions`).Scan(&count))
+	require.Zero(t, count)
+	_, err = db.Exec(`INSERT INTO channel_permissions VALUES('default','slack',1,'{}')`)
 	require.NoError(t, err)
 	require.Error(t, goose.DownTo(db, ".", 267))
-	require.NoError(t, db.QueryRow(`SELECT chat_org_id FROM tasks WHERE id='old'`).Scan(&owner))
-	require.Equal(t, "second", owner)
+	var setting string
+	require.NoError(t, db.QueryRow(`SELECT value FROM app_settings WHERE key='send_message_allow_explicit_targets:default'`).Scan(&setting))
+	require.Equal(t, "false", setting)
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM channel_permissions`).Scan(&count))
+	require.Equal(t, 1, count)
 }

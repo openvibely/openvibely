@@ -1438,3 +1438,35 @@ func (h *Handler) initialTaskRuntimeTools(ctx context.Context, task models.Task,
 	defs := filterRuntimeToolDefs(chatcontrol.ToolDefsForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, true), missing)
 	return &llmcontracts.RuntimeTools{Definitions: defs, Executor: h.authorizeProjectRuntimeExecutor(params.ProjectID, chatcontrol.BuildRuntimeToolExecutorForActions(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, h.chatActionHandlers(params, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb), missing))}
 }
+
+// Custom hooks may inspect task data and raise alerts. Keep decisions, external
+// publication and task mutations behind their existing interactive boundaries.
+func (h *Handler) CustomHookRuntimeTools(ctx context.Context, task models.Task, agent *models.Agent, when models.LifecycleWhen) *llmcontracts.RuntimeTools {
+	if agent == nil || agent.SystemKind != "" || agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
+		return nil
+	}
+	allowed := chatcontrol.TaskToolNames(task.CreatedVia)
+	defs := chatcontrol.LifecycleToolDefsForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, true)
+	selected := defs[:0]
+	for _, d := range defs {
+		if !allowed[d.Name] || !hasToolGrant(agent.Tools, d.Name) {
+			continue
+		}
+		if d.Access == llmcontracts.RuntimeToolAccessRead || d.Name == "create_notification" || d.Name == "create_alert" || (when == models.LifecycleAfterComplete && d.Name == "send_to_task") {
+			selected = append(selected, d)
+		}
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+	params := streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, IsTaskFollowup: true, Surface: chatcontrol.SurfaceWeb, AgentDefinition: agent}
+	rt := h.buildLifecycleChatActionToolRuntimeFromDefs(params, nil, selected, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
+	execute := rt.Executor
+	rt.Executor = func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
+		if !rt.HasDefinition(name) {
+			return "", false, false, nil
+		}
+		return execute(ctx, name, input)
+	}
+	return rt
+}

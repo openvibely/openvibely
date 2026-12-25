@@ -159,14 +159,34 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 	return loadPublicationAccount(ctx, c, p)
 }
 
+func managedPublication(p *models.AlertPublication) bool {
+	id := p.Target.ConnectionID
+	return id != "" && !strings.HasPrefix(id, "legacy:")
+}
+
+func publicationApprovalExpired(a *models.Alert, now time.Time) bool {
+	return a.DecidedAt == nil || now.Sub(*a.DecidedAt) >= 24*time.Hour
+}
+
+func renewPublicationApproval(a *models.Alert, actor string, now time.Time) {
+	if managedPublication(a.Publication) && publicationApprovalExpired(a, now) {
+		a.Publication.ApprovedBy = actor
+		a.DecidedAt = &now
+	}
+}
+
 func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertPublication) error {
 	t := p.Target
-	if t.ConnectionID != "" && !strings.HasPrefix(t.ConnectionID, "legacy:") {
+	if managedPublication(p) {
 		o, err := resolveChannel(ctx, c, t.ProjectID, t.Platform, t.ConnectionID)
 		if err != nil {
 			return err
 		}
-		p.Account = fmt.Sprintf("%s · %s · %d/%d", o.Scope, o.Account, o.Revision, o.Assignment)
+		_, revision, err := readRules(ctx, c, t.ProjectID, t.Platform)
+		if err != nil {
+			return err
+		}
+		p.Account = fmt.Sprintf("%s · %s · %d/%d · policy %d", o.Scope, o.Account, o.Revision, o.Assignment, revision)
 		return nil
 	}
 	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings
@@ -256,7 +276,7 @@ func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string,
 }
 
 // ReviewPublication is called only by the human Alerts action, never by decide_alert.
-func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string, reservation *persistence.ActiveLaneTaskAdmission) error {
+func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject, recipient string, reservation *persistence.ActiveLaneTaskAdmission) error {
 	actor, ok := models.PrincipalFromContext(ctx)
 	if !ok || actor.UserID == "" {
 		return persistence.ErrProjectDenied
@@ -286,6 +306,10 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			a.Claimant = ""
 			a.ClaimedAt = nil
 			if op == "retry" {
+				if recipient != p.DiscordRecipient {
+					return errReviewChanged
+				}
+				renewPublicationApproval(a, actor.UserID, now)
 				return audit()
 			}
 			// Continue to review in this transaction. No queued state is visible to the inbox.
@@ -297,6 +321,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			a.DecisionState = models.AlertDecisionPending
 			a.DecidedAt = nil
 			p.ApprovedBy = ""
+			p.DiscordRecipient = ""
 		}
 		if a.ProcessingState != models.AlertProcessingUnclaimed || a.DecisionState != models.AlertDecisionPending {
 			return errReviewChanged
@@ -321,6 +346,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			}
 			a.DecisionState = models.AlertDecisionApproved
 			p.ApprovedBy = actor.UserID
+			p.DiscordRecipient = recipient
 		case "regenerate":
 			if err := regeneratePublication(ctx, c, a, reservation); err != nil {
 				return err

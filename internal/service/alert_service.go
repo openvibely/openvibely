@@ -14,8 +14,9 @@ import (
 )
 
 type AlertService struct {
-	alertRepo   persistence.AlertStore
-	broadcaster *events.Broadcaster
+	channelRouter *ChannelMessageRouter
+	alertRepo     persistence.AlertStore
+	broadcaster   *events.Broadcaster
 }
 
 func NewAlertService(alertRepo persistence.AlertStore, broadcaster *events.Broadcaster) *AlertService {

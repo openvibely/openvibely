@@ -85,6 +85,7 @@ type WorkerService struct {
 	agentRootSyncService             *AgentLibraryMaintenanceService
 	taskGoalSvc                      *TaskGoalService
 	automationRepo                   persistence.AutomationStore
+	hookToolProvider                 HookToolProvider
 	afterCompleteRuntimeToolProvider func(context.Context, models.Task) *llmcontracts.RuntimeTools
 	beforeOrdinaryTaskClaim          func(models.Task)       // deterministic pre-claim test barrier
 	afterOrdinaryTaskClaim           func(models.Task)       // deterministic persisted-claim test barrier
@@ -139,6 +140,9 @@ func (w *WorkerService) SetAutomationRepo(repo persistence.AutomationStore) {
 	w.automationRepo = repo
 }
 
+type HookToolProvider func(context.Context, models.Task, *models.Agent, models.LifecycleWhen) *llmcontracts.RuntimeTools
+
+func (w *WorkerService) SetHookToolProvider(fn HookToolProvider) { w.hookToolProvider = fn }
 func (w *WorkerService) SetAfterCompleteRuntimeToolProvider(fn func(context.Context, models.Task) *llmcontracts.RuntimeTools) {
 	w.afterCompleteRuntimeToolProvider = fn
 }
@@ -998,12 +1002,25 @@ func (w *WorkerService) runLifecycleSlotWithExtras(ctx context.Context, when mod
 	}
 	originalInclude := include
 	include = func(h models.AgentLifecycleHook) bool {
+		policy, err := models.ParseHookPolicy(h.RunPolicyJSON, h.When)
+		if err != nil || !policy.Matches(runErr, turn.Changed) {
+			return false
+		}
+		if policy.WorkingDirectory == "worktree" && (w.taskRepo == nil || w.agentRepo == nil) {
+			return false
+		}
 		if w.agentRepo != nil {
 			agent, err := w.agentRepo.GetByID(ctx, h.AgentID)
 			if err != nil {
 				return false
 			}
 			if agent != nil && obsoleteCuratorHook(agent.SystemKind, h) {
+				return false
+			}
+			if agent != nil && agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
+				return false
+			}
+			if policy.WorkingDirectory == "worktree" && (agent == nil || agent.SystemKind != "") {
 				return false
 			}
 			if agent != nil && agent.SystemKind == models.AgentSystemKindSkillCurator && h.When == models.LifecycleAfterComplete {
@@ -1037,6 +1054,7 @@ func promptSafeTaskTitle(task models.Task) string {
 }
 
 func (w *WorkerService) lifecycleHookInput(ctx context.Context, hook models.AgentLifecycleHook, input lifecycle.HookInput) lifecycle.HookInput {
+	input = w.customizeHookTools(ctx, hook, input)
 	switch hook.When {
 	case models.LifecycleRouteTask:
 		return w.routeHookInput(ctx, hook, input)

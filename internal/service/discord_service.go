@@ -17,6 +17,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/httpclient"
@@ -628,6 +629,9 @@ func (s *DiscordService) SendTaskCompletionToThread(ctx context.Context, channel
 }
 
 func (s *DiscordService) SendTaskCompletionNotification(ctx context.Context, task models.Task, output string, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "discord") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginDiscord && task.ID != "" && s.taskRepo != nil {
 		loaded, err := s.taskRepo.GetByID(ctx, task.ID)
 		if err == nil && loaded != nil {
@@ -647,6 +651,9 @@ func (s *DiscordService) SendTaskCompletionNotification(ctx context.Context, tas
 }
 
 func (s *DiscordService) SendChatResponse(ctx context.Context, task models.Task, output string, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "discord") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginDiscord || task.Category != models.CategoryChat || s.discordTaskContextRepo == nil || !s.IsSendResponsesEnabled(ctx) {
 		return
 	}
@@ -669,6 +676,9 @@ func (s *DiscordService) SendChatResponse(ctx context.Context, task models.Task,
 }
 
 func (s *DiscordService) checkAuthorization(ctx context.Context, projectID, discordUserID string) bool {
+	if projectID != "" && !s.channelMessageRouter.LegacyAllowed(ctx, projectID, "discord") {
+		return false
+	}
 	if s.requiresVerifiedDiscordIdentity() {
 		_, err := s.authorizeSenderAction(ctx, projectID, discordUserID)
 		return err == nil
@@ -921,10 +931,49 @@ func (s *DiscordService) setActiveProject(ctx context.Context, userID, projectID
 	return nil
 }
 
+var errDiscordThread = errors.New("could not verify Discord thread belongs to the target channel")
+
+// DiscordThreadLookup can be embedded by a managed runtime with its own session.
+type DiscordThreadLookup struct{ Session *discordgo.Session }
+
+func (l DiscordThreadLookup) DiscordDMRecipient(ctx context.Context, id string) (string, error) {
+	if l.Session == nil || !discordSnowflakePattern.MatchString(id) {
+		return "", channel.ErrUnavailable
+	}
+	ch, err := l.Session.Channel(id, discordgo.WithContext(ctx), discordgo.WithRestRetries(0))
+	if err != nil || ch == nil || ch.ID != id {
+		return "", channel.ErrUnavailable
+	}
+	switch ch.Type {
+	case discordgo.ChannelTypeDM:
+		if len(ch.Recipients) == 1 && ch.Recipients[0] != nil && discordSnowflakePattern.MatchString(ch.Recipients[0].ID) {
+			return ch.Recipients[0].ID, nil
+		}
+	case discordgo.ChannelTypeGuildText, discordgo.ChannelTypeGuildNews, discordgo.ChannelTypeGuildVoice, discordgo.ChannelTypeGuildStageVoice:
+		if ch.GuildID != "" {
+			return "", nil
+		}
+	}
+	return "", channel.ErrUnavailable
+}
+
+func (l DiscordThreadLookup) DiscordThreadParent(ctx context.Context, id string) (string, error) {
+	if l.Session == nil || !discordSnowflakePattern.MatchString(id) {
+		return "", errDiscordThread
+	}
+	thread, err := l.Session.Channel(id, discordgo.WithContext(ctx), discordgo.WithRestRetries(0))
+	if err != nil || thread == nil || thread.ID != id || !thread.IsThread() || thread.ParentID == "" {
+		return "", errDiscordThread
+	}
+	return thread.ParentID, nil
+}
+
 var errDiscordBotTokenMissing = errors.New("discord bot token is not configured")
 
 func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, threadID, text string) SendMessageResult {
-	_ = ctx
+	if !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+		return beforeSendError("channel authorization required")
+	}
 	channelID = strings.TrimSpace(channelID)
 	threadID = strings.TrimSpace(threadID)
 	if channelID == "" {
@@ -933,15 +982,17 @@ func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, thr
 	if strings.TrimSpace(text) == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: "message is required"}
 	}
-	messageID, err := s.sendDiscordOutboundMessageWithID(channelID, threadID, text)
+	messageID, err := s.sendDiscordMessageToTarget(ctx, channelID, threadID, "", text)
 	if err != nil {
-		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing), Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: err.Error()}
+		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing) || errors.Is(err, errDiscordThread), Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: err.Error()}
 	}
 	return SendMessageResult{OK: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), MessageID: messageID}
 }
 
 func (s *DiscordService) SendOutboundDirectMessage(ctx context.Context, userID, text string) SendMessageResult {
-	_ = ctx
+	if !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+		return beforeSendError("channel authorization required")
+	}
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "discord", Error: "discord user id is required"}
@@ -998,26 +1049,19 @@ func (s *DiscordService) sendDiscordMessage(channelID, messageID, text string) e
 	return err
 }
 
-func (s *DiscordService) sendDiscordOutboundMessageWithID(channelID, threadID, text string) (string, error) {
-	destinationID := strings.TrimSpace(channelID)
-	if strings.TrimSpace(threadID) != "" {
-		destinationID = strings.TrimSpace(threadID)
-	}
-	return s.sendDiscordMessageWithID(destinationID, "", text)
+func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text string) (string, error) {
+	return s.sendDiscordMessageToTarget(context.Background(), channelID, "", messageID, text)
 }
 
-func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text string) (string, error) {
+func (s *DiscordService) sendDiscordMessageToTarget(ctx context.Context, channelID, threadID, messageID, text string) (string, error) {
 	if strings.TrimSpace(channelID) == "" || strings.TrimSpace(text) == "" {
 		return "", nil
-	}
-	if s.sendMessageFunc != nil {
-		return s.sendMessageFunc(channelID, messageID, text)
 	}
 	s.mu.RLock()
 	session := s.session
 	s.mu.RUnlock()
-	if session == nil {
-		botToken := strings.TrimSpace(s.getSetting(context.Background(), DiscordSettingBotToken))
+	if session == nil && (threadID != "" || s.sendMessageFunc == nil) {
+		botToken := strings.TrimSpace(s.getSetting(ctx, DiscordSettingBotToken))
 		if botToken == "" {
 			return "", errDiscordBotTokenMissing
 		}
@@ -1026,6 +1070,16 @@ func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text str
 		if err != nil {
 			return "", err
 		}
+	}
+	if threadID != "" {
+		parent, err := (DiscordThreadLookup{Session: session}).DiscordThreadParent(ctx, threadID)
+		if err != nil || parent != channelID || !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+			return "", errDiscordThread
+		}
+		channelID = threadID
+	}
+	if s.sendMessageFunc != nil {
+		return s.sendMessageFunc(channelID, messageID, text)
 	}
 	// A timeout or gateway error can follow a successful POST. Disable the
 	// SDK's 502 replay and fall back only for an explicitly missing reference.

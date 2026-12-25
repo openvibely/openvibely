@@ -111,6 +111,8 @@ func runtimeToolDefinitionSet(defs []llmcontracts.RuntimeToolDefinition) map[str
 }
 
 func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]chatcontrol.RuntimeActionHandler {
+	// The native service can defer dispatch past channel review and rate limits.
+	nativeService, native := opts.GitHub.(*GitHubService)
 	if opts.GitHub != nil && opts.WorkerSvc != nil && opts.WorkerSvc.runOrganizations != nil {
 		opts.GitHub = guardGitHubRuntimeProvider(opts)
 	}
@@ -216,7 +218,9 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 					}
 					return "", err
 				}
-				if len(requiredLabels) > 0 {
+				// Managed creation provisions labels in the same reviewed action.
+				// Reuse reads the issue first and repairs only missing labels.
+				if len(requiredLabels) > 0 && (!native || (dedupClaim.IssueNumber > 0 && nativeService.channelRouter.LegacyAllowed(ctx, repo.ProjectID, "github"))) {
 					if err := opts.GitHub.EnsureIssueLabels(ctx, repo, requiredLabels); err != nil {
 						releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), automationGitHubIssueDedupPersistenceTimeout)
 						if dedupClaim.IssueNumber == 0 {
@@ -260,17 +264,28 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 					}
 					return "", persistence.ErrAutomationExternalReconciliation
 				}
-				if err := opts.AutomationRepo.MarkGitHubIssueDedupDispatched(ctx, opts.ProjectID, repo.FullName, dedupFingerprint, dedupOwner); err != nil {
-					releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), automationGitHubIssueDedupPersistenceTimeout)
-					_ = opts.AutomationRepo.ReleaseGitHubIssueDedupLease(releaseCtx, opts.ProjectID, repo.FullName, dedupFingerprint, dedupOwner)
-					cancel()
-					if releaseErr := releaseGitHubIssueActivityReservationsDetached(ctx, opts, reservedBindings, activityKey); releaseErr != nil {
-						return "", releaseErr
-					}
-					return "", err
+			}
+			var dispatch *persistence.GitHubIssueDispatch
+			if dedupFingerprint != "" {
+				dispatch = &persistence.GitHubIssueDispatch{Store: opts.AutomationRepo, Project: opts.ProjectID, Repository: repo.FullName, Fingerprint: dedupFingerprint,
+					ReviewedIssue: persistence.ReviewedIssue{Claim: dedupClaim, TaskCreatedVia: opts.TaskCreatedVia},
+				}
+				ctx = persistence.WithIssueDispatch(ctx, dispatch)
+				if !native {
+					err = markIssueDispatch(ctx)
 				}
 			}
-			issue, err := opts.GitHub.CreateIssue(ctx, repo, GitHubCreateIssueRequest{Title: req.Title, Body: req.Body, Labels: req.Labels, Assignees: req.Assignees})
+			var issue *GitHubIssue
+			if err == nil {
+				issue, err = opts.GitHub.CreateIssue(ctx, repo, GitHubCreateIssueRequest{
+					Title: req.Title, Body: req.Body, Labels: req.Labels, Assignees: req.Assignees,
+					EnsureLabels: native && len(requiredLabels) > 0,
+				})
+			}
+			if dispatch != nil && (!dispatch.Dispatched || dispatch.ConfirmedUnsent) {
+				// Pending reviews carry the source needed to claim the issue again on approval.
+				return "", errors.Join(err, releaseIssueDispatch(ctx, dispatch), releaseGitHubIssueActivityReservationsDetached(ctx, opts, reservedBindings, activityKey))
+			}
 			if err != nil {
 				if dedupFingerprint != "" {
 					return "", fmt.Errorf("%w: GitHub issue creation outcome is uncertain: %v", persistence.ErrAutomationExternalReconciliation, err)
@@ -283,20 +298,9 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 				}
 				return "", errors.New("GitHub issue creation returned no issue")
 			}
-			if missing := missingGitHubIssueLabels(requiredLabels, issue.Labels); len(missing) > 0 {
-				return "", fmt.Errorf("%w: created GitHub issue #%d is missing required category labels: %s",
-					persistence.ErrAutomationExternalReconciliation, issue.Number, strings.Join(missing, ", "))
-			}
-			if dedupFingerprint != "" {
-				persistenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), automationGitHubIssueDedupPersistenceTimeout)
-				completeErr := opts.AutomationRepo.CompleteGitHubIssueDedupLease(persistenceCtx, opts.ProjectID, repo.FullName, dedupFingerprint, dedupOwner, issue.Number)
-				cancel()
-				if completeErr != nil {
-					return "", fmt.Errorf("%w: recording created GitHub issue #%d locally: %v", persistence.ErrAutomationExternalReconciliation, issue.Number, completeErr)
-				}
-				dedupClaim.IssueNumber = issue.Number
-				if _, projectionErr := repairAutomationGitHubIssueProjection(opts, repo, req.Title, dedupClaim); projectionErr != nil {
-					return "", fmt.Errorf("%w: recording created GitHub issue #%d projection: %v", persistence.ErrAutomationExternalReconciliation, issue.Number, projectionErr)
+			if dispatch != nil {
+				if err := completeIssueDispatch(ctx, dispatch, issue, req.Title, requiredLabels); err != nil {
+					return "", err
 				}
 			} else if _, err := recordGitHubIssueCreated(ctx, opts, repo, issue, activityKey); err != nil {
 				return "", err
@@ -489,6 +493,7 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 			if err != nil {
 				return "", err
 			}
+			repoRef.ProjectID = project.ID
 			if err := ConfigureGitHubRepoEndpoint(repoRef, opts.GitHub.GlobalAPIEndpoint(ctx)); err != nil {
 				return "", err
 			}
