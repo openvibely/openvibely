@@ -299,7 +299,7 @@ func (r *xRuntime) acceptMention(ctx context.Context, lease string, t XTweet, pe
 	if !xNumeric.MatchString(t.ConversationID) {
 		return nil
 	}
-	text := strings.TrimSpace(stripXSelfMentions(t.Text, r.c.DisplayName))
+	text := strings.TrimSpace(stripXSelfMentions(t.mentionText(), r.c.DisplayName))
 	if text == "" {
 		return nil
 	}
