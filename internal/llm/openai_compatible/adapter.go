@@ -407,6 +407,7 @@ func (a *Adapter) callDirect(ctx context.Context, req llmcontracts.AgentRequest,
 		ManagedInference:         req.Agent.PresetSlug == "openvibely",
 		OnText:                   llmcontracts.TextStreamFromContext(ctx),
 		OnReplayChanged:          a.replayChangesSaver(ctx, req.ExecID),
+		Mailbox:                  llmcontracts.MailboxFromContext(ctx),
 		OnToolBoundarySteering:   llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:      llmcontracts.HistoryContinuationFromContext(ctx),
 		Model:                    strings.TrimSpace(req.Agent.Model),
@@ -465,6 +466,7 @@ func (a *Adapter) callTaskStreaming(ctx context.Context, req llmcontracts.AgentR
 	resp, err := client.SendCompletions(ctx, fullPrompt, &openaiclient.CompletionsOptions{
 		ManagedInference:         req.Agent.PresetSlug == "openvibely",
 		OnReplayChanged:          a.replayChangesSaver(ctx, req.ExecID),
+		Mailbox:                  llmcontracts.MailboxFromContext(ctx),
 		OnToolBoundarySteering:   llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:      llmcontracts.HistoryContinuationFromContext(ctx),
 		Model:                    strings.TrimSpace(req.Agent.Model),
@@ -534,6 +536,7 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 	resp, err := client.SendCompletions(ctx, req.Message, &openaiclient.CompletionsOptions{
 		ManagedInference:       req.Agent.PresetSlug == "openvibely",
 		OnReplayChanged:        a.replayChangesSaver(ctx, req.ExecID),
+		Mailbox:                llmcontracts.MailboxFromContext(ctx),
 		OnToolBoundarySteering: llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:    llmcontracts.HistoryContinuationFromContext(ctx),
 		Model:                  strings.TrimSpace(req.Agent.Model),

@@ -608,6 +608,10 @@ func TestSendAgentic_InjectsToolBoundarySteeringAfterToolResult(t *testing.T) {
 			if !ok || len(msgs) == 0 {
 				t.Fatalf("turn 2 missing messages: %#v", reqBody["messages"])
 			}
+			if msgs[len(msgs)-1].(map[string]any)["content"] != "worker mail" {
+				t.Error("missing separate mailbox entry")
+			}
+			msgs = msgs[:len(msgs)-1]
 			last, ok := msgs[len(msgs)-1].(map[string]interface{})
 			if !ok {
 				t.Fatalf("turn 2 last message type mismatch: %#v", msgs[len(msgs)-1])
@@ -669,6 +673,9 @@ func TestSendAgentic_InjectsToolBoundarySteeringAfterToolResult(t *testing.T) {
 	resp, err := client.SendAgentic(context.Background(), "fix the bug", &AgenticOptions{
 		Model:   "claude-sonnet-4-20250514",
 		WorkDir: tmpDir,
+		Mailbox: llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+			return []llmcontracts.AgentMessage{{Text: "worker mail"}}, nil
+		}},
 		OnToolBoundarySteering: func(ctx context.Context) (string, error) {
 			callbackCalls++
 			return "actually only review it", nil

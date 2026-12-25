@@ -1686,7 +1686,8 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	if taskActionTools != nil && (task.SharedWorker() || taskActionTools.HasDefinition("create_task")) {
 		projectInstructions += SwarmInstructions(task)
 	}
-	callCtx, prompt, err := s.WithTaskMailbox(callCtx, task.ID, render(task.Prompt))
+	prompt := render(task.Prompt)
+	callCtx, err = s.WithTaskMailbox(callCtx, task.ID)
 	var result llmcontracts.AgentResult
 	if err == nil {
 		result, err = s.callLLMDetailed(callCtx, prompt, attachments, agent, exec.ID, workDir, projectInstructions, agentDef)

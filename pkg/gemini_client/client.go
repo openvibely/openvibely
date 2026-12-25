@@ -105,6 +105,7 @@ type Options struct {
 	// OnReplayChanged saves the exchange snapshot and the first changed index.
 	OnReplayChanged        func(context.Context, []Content, int) error
 	OnToolBoundarySteering func(context.Context) (string, error)
+	Mailbox                llmcontracts.MailboxInput
 	OnText                 func(string)
 	OnToolUse              func(name string, input json.RawMessage)
 	OnToolResult           func(name, output string, isError bool)
@@ -208,6 +209,14 @@ func (c *Client) Send(ctx context.Context, prompt string, opts *Options) (*Respo
 		contents = executionenv.Ensure(contents, opts.WorkDir, readContent, makeUserText)
 	}
 
+	appendMail := func(batch []llmcontracts.AgentMessage) {
+		for _, m := range batch {
+			msg := TextContent("user", m.Text)
+			contents = append(contents, msg)
+			exchange.Append(msg)
+		}
+	}
+	appendMail(opts.Mailbox.Initial)
 	saveReplay := func(saveCtx context.Context) error {
 		if opts.OnReplayChanged == nil {
 			return nil
@@ -387,6 +396,13 @@ func (c *Client) Send(ctx context.Context, prompt string, opts *Options) (*Respo
 				contents = append(contents, msg)
 				exchange.Append(msg)
 			}
+		}
+		if turn+1 < opts.MaxTurns {
+			mail, mailErr := opts.Mailbox.Next(ctx)
+			if mailErr != nil {
+				return result, mailErr
+			}
+			appendMail(mail)
 		}
 	}
 	result.Text = allText.String()

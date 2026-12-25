@@ -147,6 +147,7 @@ type AgenticOptions struct {
 	OnToolResult func(name string, output string, isError bool) // called when a tool completes
 	// OnToolBoundarySteering is called after local tool results are appended and before the next model request.
 	OnToolBoundarySteering func(ctx context.Context) (string, error)
+	Mailbox                llmcontracts.MailboxInput
 	// OnLocalSteering claims structured input for an active turn.
 	// It is preferred over OnToolBoundarySteering after sampling and tools finish.
 	// Pending input is drained before the next model request.
@@ -559,6 +560,14 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		})
 	}
 
+	nativeMail := isChatGPTOAuth && isResponsesLiteWebsocketModel(opts.Model)
+	appendMail := func(batch []llmcontracts.AgentMessage) {
+		for _, m := range batch {
+			appendInput(agentMailboxItem(m, nativeMail))
+		}
+	}
+	appendMail(opts.Mailbox.Initial)
+
 	var allText strings.Builder
 	persistSteeringHistory := opts.InitialInputCommit
 	firstChanged := 0
@@ -768,6 +777,11 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 					}
 					persistSteeringHistory = localSteering.Commit
 				}
+				mail, mailErr := opts.Mailbox.Next(ctx)
+				if mailErr != nil {
+					return nil, mailErr
+				}
+				appendMail(mail)
 				// A user follow-up does not consume the agentic tool-loop budget.
 				turn--
 				continue
@@ -921,6 +935,13 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 			turn--
 		} else {
 			pendingAsyncDeliveries = append([]AsyncToolCallRecord(nil), deliveryRecords...)
+		}
+		if turn+1 < opts.MaxTurns {
+			mail, mailErr := opts.Mailbox.Next(ctx)
+			if mailErr != nil {
+				return result, mailErr
+			}
+			appendMail(mail)
 		}
 	}
 	if persistSteeringHistory != nil || opts.OnHistory != nil || opts.OnHistoryChanged != nil || opts.OnReplayChanged != nil {
@@ -1838,6 +1859,7 @@ func (c *Client) compactAgenticInputItemsViaResponsesV2(ctx context.Context, inp
 	compactionOpts.OnToolUse = nil
 	compactionOpts.OnToolResult = nil
 	// Compaction must not consume user steering intended for the next model turn.
+	compactionOpts.Mailbox = llmcontracts.MailboxInput{}
 	compactionOpts.OnToolBoundarySteering = nil
 	compactionOpts.OnLocalSteering = nil
 	compactionOpts.LocalSteeringWakeup = nil
@@ -2530,6 +2552,13 @@ func statelessOAuthOutputItems(items []any) []any {
 		filtered = append(filtered, raw)
 	}
 	return filtered
+}
+
+func agentMailboxItem(m llmcontracts.AgentMessage, native bool) agenticInputItem {
+	if !native || m.Author == "" {
+		return agenticInputItem{"type": "message", "role": "user", "content": m.Text}
+	}
+	return agenticInputItem{"type": "agent_message", "author": m.Author, "recipient": m.Recipient, "content": []any{map[string]any{"type": "input_text", "text": m.Text}}}
 }
 
 func appendLocalSteeringInput(inputItems []any, steering LocalSteeringInput) ([]any, error) {

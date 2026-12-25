@@ -5728,3 +5728,54 @@ func (c *Client) parseAgenticStream(body io.Reader, onText func(string), onThink
 func (c *Client) parseAgenticStreamWithToolCallbacks(body io.Reader, onText func(string), onThinking func(string), onToolUse func(string, json.RawMessage), onToolResult func(string, string, bool)) (*agenticTurnResult, error) {
 	return c.parseAgenticStreamCapturingText(body, onText, onThinking, onToolUse, onToolResult, nil)
 }
+
+func TestAgentMailboxResponsesLite(t *testing.T) {
+	var requests []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		requests = append(requests, body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if len(requests) == 1 {
+			fmt.Fprintln(w, `data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"c1","name":"echo","arguments":"{}"}}`)
+		} else {
+			fmt.Fprintln(w, `data: {"type":"response.output_text.delta","delta":"done"}`)
+		}
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"type":"response.completed","response":{"id":"resp","status":"completed","model":"gpt-6.3-astra"}}`)
+		fmt.Fprintln(w)
+	}))
+	defer srv.Close()
+	orig := OpenAIChatGPTAPIBaseURL
+	OpenAIChatGPTAPIBaseURL = srv.URL
+	defer func() { OpenAIChatGPTAPIBaseURL = orig }()
+	client := NewWithOAuthToken(testOAuthJWT("org_test"), "refresh", time.Now().Add(2*time.Hour).UnixMilli(), "org_test")
+	client.responsesTransportState.websocketDisabled.Store(true)
+	mail := func(text string) []llmcontracts.AgentMessage {
+		return []llmcontracts.AgentMessage{{Author: "worker", Recipient: "lead", Text: text}}
+	}
+	_, err := client.SendAgentic(t.Context(), "start", &AgenticOptions{
+		Model: "gpt-6.3-astra", MaxTurns: 2, SkipDefaultTools: true,
+		ExtraTools:             []ToolDefinition{{Type: "function", Name: "echo", Parameters: json.RawMessage(`{"type":"object"}`)}},
+		ToolExecutor:           func(context.Context, string, json.RawMessage) (string, bool, error) { return "result", false, nil },
+		OnToolBoundarySteering: func(context.Context) (string, error) { return "correction", nil },
+		Mailbox:                llmcontracts.MailboxInput{Initial: mail("initial"), AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) { return mail("update"), nil }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) != 2 {
+		t.Fatalf("got %d requests", len(requests))
+	}
+	for i, user := range []string{"start", "correction"} {
+		items := requests[i]["input"].([]any)
+		last := items[len(items)-1].(map[string]any)
+		prior := items[len(items)-2].(map[string]any)
+		if prior["role"] != "user" || prior["content"] != user || last["type"] != "agent_message" || last["author"] != "worker" || last["recipient"] != "lead" || last["content"].([]any)[0].(map[string]any)["text"] != []string{"initial", "update"}[i] {
+			t.Fatalf("unexpected inputs %v", items)
+		}
+	}
+}

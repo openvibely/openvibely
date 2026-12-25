@@ -786,6 +786,10 @@ func TestCompletionsToolBoundarySteering(t *testing.T) {
 					if requests != 2 {
 						t.Fatalf("unexpected request %d", requests)
 					}
+					if body.Messages[len(body.Messages)-1].Content != "worker mail" {
+						t.Fatal("missing separate mailbox entry")
+					}
+					body.Messages = body.Messages[:len(body.Messages)-1]
 					tail := body.Messages[len(body.Messages)-3:]
 					if mode == "text" {
 						if tail[0].Role != "tool" || tail[0].ToolCallID != "a" || tail[1].Role != "tool" || tail[1].ToolCallID != "b" || tail[2].Role != "user" || tail[2].Content != "Change direction" {
@@ -804,6 +808,9 @@ func TestCompletionsToolBoundarySteering(t *testing.T) {
 					executed++
 					return "result", false, nil
 				},
+				Mailbox: llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+					return []llmcontracts.AgentMessage{{Text: "worker mail"}}, nil
+				}},
 				OnToolBoundarySteering: func(context.Context) (string, error) {
 					callbacks++
 					if executed != 2 {

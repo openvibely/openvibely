@@ -144,7 +144,7 @@ func TestTaskMailboxWakeAndConsume(t *testing.T) {
 	require.NoError(t, env.Tasks.Create(ctx, &lead))
 	worker := models.Task{ProjectID: lead.ProjectID, Title: "Worker", Prompt: "work", Category: models.CategoryActive, Priority: 2, Status: models.StatusRunning, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
 	require.NoError(t, env.Tasks.Create(ctx, &worker))
-	call, _, err := s.WithTaskMailbox(ctx, lead.ID, "prompt")
+	call, err := s.WithTaskMailbox(ctx, lead.ID)
 	require.NoError(t, err)
 	result := make(chan string, 1)
 	go func() {
@@ -160,18 +160,20 @@ func TestTaskMailboxWakeAndConsume(t *testing.T) {
 	out := <-result
 	require.Contains(t, out, `"event":"message"`)
 	require.NotContains(t, out, "endpoint ready")
-	read := llmcontracts.SteeringCallbackFromContext(call)
+	read := llmcontracts.MailboxFromContext(call).Next
 	text, err := read(ctx)
 	require.NoError(t, err)
-	require.Contains(t, text, "endpoint ready")
+	require.Len(t, text, 1)
+	require.Contains(t, text[0].Text, "endpoint ready")
 	text, err = read(ctx)
 	require.NoError(t, err)
 	require.Empty(t, text)
 	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusFailed))
 	text, err = read(ctx)
 	require.NoError(t, err)
-	require.Contains(t, text, `"event":"failed"`)
-	require.Contains(t, text, worker.ID)
+	require.Len(t, text, 1)
+	require.Contains(t, text[0].Text, `"event":"failed"`)
+	require.Equal(t, worker.ID, text[0].Author)
 }
 
 func TestDynamicSwarmMixedOutcomes(t *testing.T) {
@@ -250,21 +252,26 @@ func TestTaskMailboxProviderRetry(t *testing.T) {
 	calls := 0
 	svc.providerAdapters = map[models.LLMProvider]ProviderAdapter{agent.Provider: providerAdapterFunc(func(req llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
 		calls++
+		mailbox := llmcontracts.MailboxFromContext(req.Ctx)
+		require.Len(t, mailbox.Initial, 1)
+		require.Equal(t, "check", req.Message)
 		switch calls {
 		case 1:
-			require.Contains(t, req.Message, "first mail")
+			require.Contains(t, mailbox.Initial[0].Text, "first mail")
 			return llmcontracts.AgentResult{}, fmt.Errorf("provider offline")
 		case 2:
-			require.Contains(t, req.Message, "first mail")
+			require.Contains(t, mailbox.Initial[0].Text, "first mail")
 			post("tool mail")
-			text, err := llmcontracts.SteeringCallbackFromContext(req.Ctx)(req.Ctx)
+			batch, err := mailbox.Next(req.Ctx)
 			require.NoError(t, err)
+			require.Len(t, batch, 1)
+			text := batch[0].Text
 			require.Contains(t, text, "tool mail")
 			require.NotContains(t, text, "first mail")
 			return llmcontracts.AgentResult{}, fmt.Errorf("tool request failed")
 		case 3:
-			require.NotContains(t, req.Message, "first mail")
-			require.Contains(t, req.Message, "tool mail")
+			require.NotContains(t, mailbox.Initial[0].Text, "first mail")
+			require.Contains(t, mailbox.Initial[0].Text, "tool mail")
 			post("later mail")
 		}
 		return llmcontracts.AgentResult{Output: "done"}, nil
@@ -282,12 +289,15 @@ func TestTaskMailboxProviderRetry(t *testing.T) {
 	}
 	require.Equal(t, 3, calls)
 	cancelCtx, cancel := context.WithCancel(ctx)
-	request, _, err := svc.WithTaskMailbox(cancelCtx, task.ID, "cancelled")
+	request, err := svc.WithTaskMailbox(cancelCtx, task.ID)
 	require.NoError(t, err)
 	cancel()
 	require.ErrorIs(t, AcknowledgeTaskMail(request), context.Canceled)
-	_, prompt, err := svc.WithTaskMailbox(ctx, task.ID, "next")
+	next, err := svc.WithTaskMailbox(ctx, task.ID)
 	require.NoError(t, err)
+	batch := llmcontracts.MailboxFromContext(next).Initial
+	require.Len(t, batch, 1)
+	prompt := batch[0].Text
 	require.Contains(t, prompt, "later mail")
 	require.NotContains(t, prompt, "tool mail")
 }
@@ -330,19 +340,24 @@ func TestWorkerFinalAnswersReachIdleLead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.StatusCompleted, current.Status)
 	svc := &LLMService{taskRepo: env.Tasks}
-	_, prompt, err := svc.WithTaskMailbox(ctx, lead.ID, "inspect")
+	opening, err := svc.WithTaskMailbox(ctx, lead.ID)
 	require.NoError(t, err)
-	require.Contains(t, prompt, `"message":"Password reset failed."`)
-	require.Contains(t, prompt, `"message":"Reset fixed."`)
+	batch := llmcontracts.MailboxFromContext(opening).Initial
+	require.Len(t, batch, 3)
+	require.NotContains(t, batch[2].Text, `"message":`)
+	require.Contains(t, batch[0].Text, `"message":"Password reset failed."`)
+	require.Contains(t, batch[1].Text, `"message":"Reset fixed."`)
 	for _, hidden := range []string{"Checking now", "private reasoning", "tool output"} {
-		require.NotContains(t, prompt, hidden)
+		for _, m := range batch {
+			require.NotContains(t, m.Text, hidden)
+		}
 	}
 	// Without a provider response the same batch is available for retry.
-	retry, again, err := svc.WithTaskMailbox(ctx, lead.ID, "inspect")
+	retry, err := svc.WithTaskMailbox(ctx, lead.ID)
 	require.NoError(t, err)
-	require.Equal(t, prompt, again)
+	require.Equal(t, batch, llmcontracts.MailboxFromContext(retry).Initial)
 	require.NoError(t, AcknowledgeTaskMail(retry))
-	_, empty, err := svc.WithTaskMailbox(ctx, lead.ID, "inspect")
+	empty, err := svc.WithTaskMailbox(ctx, lead.ID)
 	require.NoError(t, err)
-	require.Equal(t, "inspect", empty)
+	require.Empty(t, llmcontracts.MailboxFromContext(empty).Initial)
 }

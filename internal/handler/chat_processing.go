@@ -1020,7 +1020,7 @@ modelLoop:
 		}
 		prompt := render(params.Message)
 		if params.IsTaskFollowup {
-			requestCtx, prompt, err = h.llmSvc.WithTaskMailbox(requestCtx, params.TaskID, prompt)
+			requestCtx, err = h.llmSvc.WithTaskMailbox(requestCtx, params.TaskID)
 			if err != nil {
 				break modelLoop
 			}

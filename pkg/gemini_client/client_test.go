@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 )
 
 func sse(w http.ResponseWriter, chunks ...string) {
@@ -59,7 +61,11 @@ func TestSendAPIKeyToolLoop(t *testing.T) {
 	var saved [][]Content
 	resp, err := client.Send(context.Background(), "read hello", &Options{
 		Model: "gemini-3.8-flash", System: "be brief", WorkDir: dir, OnText: func(s string) { streamed.WriteString(s) },
-		OnReplayChanged: func(_ context.Context, items []Content, _ int) error { saved = append(saved, items); return nil },
+		Mailbox: llmcontracts.MailboxInput{Initial: []llmcontracts.AgentMessage{{Text: "worker mail"}}, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+			return []llmcontracts.AgentMessage{{Text: "worker update"}}, nil
+		}},
+		OnToolBoundarySteering: func(context.Context) (string, error) { return "correction", nil },
+		OnReplayChanged:        func(_ context.Context, items []Content, _ int) error { saved = append(saved, items); return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +81,18 @@ func TestSendAPIKeyToolLoop(t *testing.T) {
 	}
 	if len(bodies) != 2 {
 		t.Fatalf("requests=%d", len(bodies))
+	}
+	for i, pair := range [][2]string{{"read hello", "worker mail"}, {"correction", "worker update"}} {
+		contents := bodies[i]["contents"].([]any)
+		parts := contents[len(contents)-1].(map[string]any)["parts"].([]any)
+		if len(parts) < 2 {
+			t.Fatalf("missing separate mailbox part: %v", contents)
+		}
+		for j, part := range parts[len(parts)-2:] {
+			if part.(map[string]any)["text"] != pair[j] {
+				t.Fatalf("wrong input order %v", contents)
+			}
+		}
 	}
 	first := bodies[0]
 	if first["systemInstruction"] == nil || first["tools"] == nil {

@@ -506,6 +506,7 @@ func (a *Adapter) CallDirect(ctx context.Context, prompt string, attachments []m
 			ExtraTools:               runtimeOpenAITools(rt, false), ToolExecutor: composeRuntimeToolExecutor(nil, rt),
 			ToolFilter:                     llmcontracts.ComposeRuntimeToolFilter(nil, rt, toolPolicy),
 			OnSteeringToolRefresh:          openAISteeringToolRefresh(nil, nil, nil, toolPolicy, false, false),
+			Mailbox:                        llmcontracts.MailboxFromContext(ctx),
 			OnToolBoundarySteering:         llmcontracts.SteeringCallbackFromContext(ctx),
 			OnLocalSteering:                openAILocalSteeringCallback(ctx, agent.Model),
 			HasPendingSteering:             llmcontracts.SteeringPendingCheckFromContext(ctx),
@@ -623,6 +624,7 @@ func (a *Adapter) CallStreaming(ctx context.Context, prompt string, attachments 
 		OnAsyncToolDelivered:           asyncCallbacks.onDelivered,
 		OnAsyncToolRejected:            asyncCallbacks.onRejected,
 		OnSteeringToolRefresh:          openAISteeringToolRefresh(steeringBaseTools, steeringBaseExecutor, steeringBaseFilter, toolPolicy, agentSkipDefaultTools(agentDef), enableAsyncTools),
+		Mailbox:                        llmcontracts.MailboxFromContext(ctx),
 		OnToolBoundarySteering:         llmcontracts.SteeringCallbackFromContext(ctx),
 		OnLocalSteering:                openAILocalSteeringCallback(ctx, agent.Model),
 		HasPendingSteering:             llmcontracts.SteeringPendingCheckFromContext(ctx),
@@ -777,6 +779,7 @@ func (a *Adapter) CallChatStreaming(ctx context.Context, message string, attachm
 		OnAsyncToolDelivered:           asyncCallbacks.onDelivered,
 		OnAsyncToolRejected:            asyncCallbacks.onRejected,
 		OnSteeringToolRefresh:          openAISteeringToolRefresh(steeringBaseTools, steeringBaseExecutor, steeringBaseFilter, toolPolicy, agentSkipDefaultTools(agentDef), enableAsyncTools),
+		Mailbox:                        llmcontracts.MailboxFromContext(ctx),
 		OnToolBoundarySteering:         llmcontracts.SteeringCallbackFromContext(ctx),
 		OnLocalSteering:                openAILocalSteeringCallback(ctx, agent.Model),
 		HasPendingSteering:             llmcontracts.SteeringPendingCheckFromContext(ctx),
@@ -881,6 +884,7 @@ func (a *Adapter) CallCompletionsStreaming(ctx context.Context, prompt string, a
 
 	skipDefaultTools := agentSkipDefaultTools(agentDef) || llmcontracts.RuntimeSkipDefaultTools(rt)
 	resp, err := client.SendCompletions(ctx, fullPrompt, &openaiclient.CompletionsOptions{
+		Mailbox:             llmcontracts.MailboxFromContext(ctx),
 		ContinueFromHistory: llmcontracts.HistoryContinuationFromContext(ctx),
 		Model:               agent.Model,
 		ReasoningEffort:     configReasoningEffort(agent),
@@ -972,6 +976,7 @@ func (a *Adapter) CallCompletionsChatStreaming(ctx context.Context, message stri
 	disableTools := !isTaskFollowup && chatMode != models.ChatModePlan && rt == nil
 	skipDefaultTools := agentSkipDefaultTools(agentDef) || llmcontracts.RuntimeSkipDefaultTools(rt)
 	resp, err := client.SendCompletions(ctx, message, &openaiclient.CompletionsOptions{
+		Mailbox:             llmcontracts.MailboxFromContext(ctx),
 		ContinueFromHistory: llmcontracts.HistoryContinuationFromContext(ctx),
 		Model:               agent.Model,
 		ReasoningEffort:     configReasoningEffort(agent),

@@ -244,6 +244,7 @@ func (a *Adapter) baseOptions(ctx context.Context, req llmcontracts.AgentRequest
 		ExtraTools:             runtimeTools(ctx),
 		ToolExecutor:           toolExecutor(ctx, workDir),
 		OnReplayChanged:        a.replayChangesSaver(ctx, req.ExecID),
+		Mailbox:                llmcontracts.MailboxFromContext(ctx),
 		OnToolBoundarySteering: llmcontracts.SteeringCallbackFromContext(ctx),
 	}
 	if meta := req.Agent.DiscoveryMetadata(); meta != nil && req.Agent.AuthMethod == models.AuthMethodOAuth {

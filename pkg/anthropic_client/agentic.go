@@ -155,6 +155,7 @@ type AgenticOptions struct {
 	OnToolResult func(name string, output string, isError bool) // called when a tool completes
 	// OnToolBoundarySteering is called after local tool results are appended and before the next model request.
 	OnToolBoundarySteering func(ctx context.Context) (string, error)
+	Mailbox                llmcontracts.MailboxInput
 	// RecoveryMessages replaces history and prompt after service-side compaction.
 	RecoveryMessages []Message
 	OnReplay         func([]Message)
@@ -664,6 +665,13 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		}
 	}
 
+	appendMail := func(batch []llmcontracts.AgentMessage) {
+		for _, m := range batch {
+			messages = append(messages, agenticMessage{Role: "user", Content: m.Text})
+			exchange.Append(Message{Role: "user", Content: m.Text})
+		}
+	}
+	appendMail(opts.Mailbox.Initial)
 	messages = repairInterruptedToolCalls(messages)
 
 	var allText strings.Builder
@@ -924,6 +932,13 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 			Role:    "user",
 			Content: userBlocks,
 		})
+		if turn+1 < opts.MaxTurns {
+			mail, mailErr := opts.Mailbox.Next(ctx)
+			if mailErr != nil {
+				return result, mailErr
+			}
+			appendMail(mail)
+		}
 		allText.WriteString(turnText)
 	}
 
