@@ -50,11 +50,26 @@ window.addEventListener('load', async function() {
      signal=options.signal;
      signal.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')),{once:true});
     });
+    selectedPluginIDs=['alpha','beta'];
+    const savedPlugins=()=>{
+     check(serializeAgentFormData(),'form unavailable');
+     return new FormData(form).get('plugins_json');
+    };
+    agentPluginState.installed=[{id:'alpha'},{id:'beta'}];
+    document.getElementById('plugin_search_input').value='alpha';
+    renderPluginCatalog();
+    const toggle=document.querySelector('.agent-plugin-checkbox');
+    toggle.click();
+    check(savedPlugins()==='["beta"]','toggle dropped filtered plugin');
+    toggle.click();
+    check(savedPlugins()==='["alpha","beta"]','toggle did not restore plugin');
+    agentPluginState.installed=[];
     const first=loadPluginState(true),oldSignal=signal;
     const second=loadPluginState(true);
     check(oldSignal?.aborted,'superseded catalog request still running');
     await first;
     check(!signal.aborted && pluginCatalogLoading,'old request cleared new loading state');
+    check(savedPlugins()==='["alpha","beta"]','pending catalog cleared saved plugins');
     const xhr=Object.assign(new EventTarget(),{status:204});
     form.dispatchEvent(new CustomEvent('htmx:beforeRequest',{bubbles:true,detail:{elt:form,xhr}}));
     xhr.dispatchEvent(new Event('load'));

@@ -782,13 +782,12 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 					};
 				}
 
-		function refreshSelectedPluginsFromDOM() {
-			const ids = [];
-			document.querySelectorAll('.agent-plugin-checkbox:checked').forEach(cb => {
-				const id = String(cb.value || '').trim();
-				if (id) ids.push(id);
-			});
-			selectedPluginIDs = Array.from(new Set(ids)).sort();
+		function updateAgentPluginSelection(checkbox) {
+			// The catalog can be loading or filtered, so only update the changed plugin.
+			const ids = new Set(selectedPluginIDs);
+			if (checkbox.checked) ids.add(checkbox.value);
+			else ids.delete(checkbox.value);
+			selectedPluginIDs = Array.from(ids).sort();
 			renderSelectedPluginCount();
 		}
 
@@ -1086,7 +1085,7 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 											aria-label="Enable ${escapeHtml(item.id)}"
 											${checked}
 											${controlsDisabled ? 'disabled aria-disabled="true"' : ''}
-											onchange="refreshSelectedPluginsFromDOM()"
+											onchange="updateAgentPluginSelection(this)"
 										/>
 										<button
 											type="button"
@@ -1570,7 +1569,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 			button.disabled = true;
 			button.textContent = 'Generating...';
 			try {
-				refreshSelectedPluginsFromDOM();
 				const body = new URLSearchParams();
 				body.set('description', description);
                 body.set('scope', document.getElementById('advanced_scope').value || 'global');
@@ -1617,7 +1615,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				document.getElementById('agent_tools_json').value = JSON.stringify(tools);
 				document.getElementById('agent_tool_config_json').value = JSON.stringify(buildAgentToolConfig());
 
-				refreshSelectedPluginsFromDOM();
 				document.getElementById('agent_plugins_json').value = JSON.stringify(selectedPluginIDs);
 				document.getElementById('agent_skills_json').value = JSON.stringify(generatedSkillsState || []);
 				document.getElementById('agent_mcp_servers_json').value = JSON.stringify(generatedMCPServersState || []);
