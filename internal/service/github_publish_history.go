@@ -25,6 +25,24 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 	if err != nil || strings.TrimSpace(string(current)) != branch {
 		return nil, fmt.Errorf("worktree must be checked out on task branch %q", branch)
 	}
+	status, err := s.runGit(ctx, dir, nil, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return nil, fmt.Errorf("checking task changes: %w", err)
+	}
+	created := strings.TrimSpace(string(status)) != ""
+	if req.AllowSnapshot {
+		// Manual same-repository publication leaves edits uncommitted. Older
+		// API-created heads may have no fast-forward path to the local commits.
+		legacy := false
+		if !created && req.ExpectedHeadSHA != "" && isGitHubCommitSHA(req.ExpectedHeadSHA) {
+			_, err := s.runGit(ctx, dir, nil, "merge-base", "--is-ancestor", req.ExpectedHeadSHA, "HEAD")
+			legacy = err != nil
+		}
+		if created || legacy {
+			req.PreserveLocalHistory = false
+			return s.publishBranchSnapshot(ctx, repo, req)
+		}
+	}
 	// Use the canonical source URL, not a locally configured push remote.
 	remote := strings.TrimRight(repo.HTMLURL, "/") + ".git"
 	if strings.TrimSpace(repo.HTMLURL) == "" {
@@ -58,11 +76,6 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 	if err != nil {
 		return nil, fmt.Errorf("resolving task HEAD: %w", err)
 	}
-	status, err := s.runGit(ctx, dir, nil, "status", "--porcelain", "--untracked-files=all")
-	if err != nil {
-		return nil, fmt.Errorf("checking task changes: %w", err)
-	}
-	created := strings.TrimSpace(string(status)) != ""
 	if created {
 		if strings.TrimSpace(req.CommitMessage) == "" {
 			return nil, fmt.Errorf("commit message is required")
