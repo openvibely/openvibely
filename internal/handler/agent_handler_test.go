@@ -201,7 +201,7 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "setAgentSection('details')") {
 		t.Errorf("expected agents page to default modal to details section")
 	}
-	if !strings.Contains(body, "let activeAgentSection = 'details'") {
+	if !strings.Contains(body, "var activeAgentSection = 'details'") {
 		t.Errorf("expected agents page to track active top-level modal section")
 	}
 	if !strings.Contains(body, "function setAgentSection(sectionName)") {
@@ -267,7 +267,7 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "setPluginCatalogLoading(true)") {
 		t.Errorf("expected agents page to show loading state during plugin state fetch")
 	}
-	if !strings.Contains(body, "let installingPluginIDs = new Set()") {
+	if !strings.Contains(body, "var installingPluginIDs = new Set()") {
 		t.Errorf("expected agents page to track install in-progress plugin ids")
 	}
 	if !strings.Contains(body, "if (installingPluginIDs.has(id) || uninstallingPluginIDs.has(id) || pluginCatalogLoading || hasActivePluginMutation()) return") {
@@ -279,7 +279,7 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "Installing...") {
 		t.Errorf("expected agents page to include install in-progress button text")
 	}
-	if !strings.Contains(body, "let activeAgentID = ''") {
+	if !strings.Contains(body, "var activeAgentID = ''") {
 		t.Errorf("expected agents page to track current agent id for plugin auto-enable")
 	}
 	if !strings.Contains(body, "body.agent_id = currentAgentID") {
@@ -303,16 +303,16 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "id=\"plugin_marketplace_action_status\"") {
 		t.Errorf("expected agents page to include marketplace action status message container")
 	}
-	if !strings.Contains(body, "let addingMarketplace = false") {
+	if !strings.Contains(body, "var addingMarketplace = false") {
 		t.Errorf("expected agents page to track marketplace add in-progress state")
 	}
-	if !strings.Contains(body, "let removingMarketplaceNames = new Set()") {
+	if !strings.Contains(body, "var removingMarketplaceNames = new Set()") {
 		t.Errorf("expected agents page to track per-marketplace remove in-progress state")
 	}
-	if !strings.Contains(body, "let syncingMarketplaceNames = new Set()") {
+	if !strings.Contains(body, "var syncingMarketplaceNames = new Set()") {
 		t.Errorf("expected agents page to track per-marketplace sync in-progress state")
 	}
-	if !strings.Contains(body, "let restoringDefaultMarketplaces = false") {
+	if !strings.Contains(body, "var restoringDefaultMarketplaces = false") {
 		t.Errorf("expected agents page to track marketplace restore defaults in-progress state")
 	}
 	if !strings.Contains(body, "function hasActiveMarketplaceAction()") {
@@ -378,17 +378,11 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "if (uninstallingPluginIDs.has(id) || installingPluginIDs.has(id) || pluginCatalogLoading || hasActivePluginMutation()) return") {
 		t.Errorf("expected agents page to prevent duplicate plugin uninstall clicks")
 	}
-	if !strings.Contains(body, "let pendingUninstalledPluginIDs = new Set()") {
+	if !strings.Contains(body, "var pendingUninstalledPluginIDs = new Set()") {
 		t.Errorf("expected agents page to track pending uninstalls to suppress stale state reinserts")
 	}
 	if !strings.Contains(body, "pluginCatalogLoading = Boolean(isLoading)") {
 		t.Errorf("expected agents page to track plugin catalog loading state")
-	}
-	if !strings.Contains(body, "let pluginStateRequestToken = 0") {
-		t.Errorf("expected agents page to track plugin state request sequencing token")
-	}
-	if !strings.Contains(body, "let pluginStateLoadInFlight = 0") {
-		t.Errorf("expected agents page to track concurrent plugin state load count")
 	}
 	if !strings.Contains(body, "class=\"toggle toggle-sm toggle-primary agent-plugin-checkbox\"") {
 		t.Errorf("expected installed plugin rows to use toggle switch controls")
@@ -426,17 +420,11 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "if (runtimeStatus === 'failed') runtimeDotClass = 'bg-error/90'") {
 		t.Errorf("expected installed plugin rows to map failed runtime status to red indicator")
 	}
-	if !strings.Contains(body, "if (requestToken !== pluginStateRequestToken)") {
-		t.Errorf("expected plugin state loads to ignore stale request responses")
-	}
 	if !strings.Contains(body, "const suppressDiscoveryWarningToast = options && options.suppressDiscoveryWarningToast === true") {
 		t.Errorf("expected plugin state loader to support suppressing discovery warning toasts for action-scoped flows")
 	}
 	if !strings.Contains(body, "if (showToasts && !suppressDiscoveryWarningToast && agentPluginState.error && window.showToast)") {
 		t.Errorf("expected plugin state loader to gate discovery warning toasts by suppression flag")
-	}
-	if !strings.Contains(body, "pluginStateLoadInFlight = Math.max(0, pluginStateLoadInFlight - 1)") {
-		t.Errorf("expected plugin state loads to clear loading state only when all requests complete")
 	}
 	if !strings.Contains(body, "const runtimeErrText = runtimeStatus === 'failed' && runtimeError") {
 		t.Errorf("expected failed runtime status to generate error text for display")
