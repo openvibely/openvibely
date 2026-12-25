@@ -503,11 +503,12 @@ func readScheduleSkipWindows(rows *sql.Rows, id string) ([]models.ScheduleSkip, 
 // Move only pending schedule-specific skips. Project blackouts and their
 // restore overrides describe absolute windows. Run before updating the row
 // in the same write transaction so dispatch cannot see a half-applied edit.
-func updateScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string, repeat models.RepeatType, interval int) error {
+func updateScheduleSkips(ctx context.Context, exec sqlExecutor, updated models.Schedule) error {
+	id, zone, repeat, interval := updated.ID, updated.Timezone, updated.RepeatType, updated.RepeatInterval
 	old := models.Schedule{ID: id}
 	var project string
 	err := exec.QueryRowContext(ctx, `SELECT t.project_id,s.timezone,s.run_at,s.local_time,s.repeat_type,s.repeat_interval,s.occurrence_moves
- FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=? AND (s.timezone<>? OR s.repeat_type<>? OR s.repeat_interval<>?)`, id, zone, repeat, interval).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
+ FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=? AND (s.timezone<>? OR s.repeat_type<>? OR s.repeat_interval<>? OR s.occurrence_moves<>'{}')`, id, zone, repeat, interval).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -515,14 +516,34 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string,
 		return err
 	}
 	cadenceChanged := old.RepeatType.IsSubDaily() && (old.RepeatType != repeat || old.RepeatInterval != interval)
-	if !cadenceChanged && old.Timezone == zone {
+	now := time.Now()
+	// An explicit start can undo a drag even when the rule itself is unchanged.
+	// Match the original slot in the new zone, just like WithExplicitStart.
+	var returned map[int64][]int64
+	if repeat.IsCalendarRepeat() && len(old.OccurrenceMoves) > 0 {
+		previous := old
+		if old.Timezone != zone {
+			previous = old.WithRecurringTimezone(zone, now)
+		}
+		for slot, moved := range previous.OccurrenceMoves {
+			if _, kept := updated.OccurrenceMoves[slot]; kept || moved <= now.Unix() {
+				continue
+			}
+			if run := updated.ComputeNextRun(time.Unix(slot, -1)); run != nil && run.Unix() == slot {
+				if returned == nil {
+					returned = make(map[int64][]int64)
+				}
+				returned[moved] = append(returned[moved], slot)
+			}
+		}
+	}
+	if !cadenceChanged && old.Timezone == zone && len(returned) == 0 {
 		return nil
 	}
 	loc, err := models.ScheduleLocation(zone)
 	if err != nil {
 		return err
 	}
-	now := time.Now()
 	// Only individual skips shift. Grouped Unskip stays open for the
 	// original window, and single-run restores stay at their exact instant.
 	rows, err := exec.QueryContext(ctx, `DELETE FROM schedule_skips
@@ -544,6 +565,15 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string,
 			delta := old.SkipTimezoneShift(skip, loc, now)
 			skip.StartAt += delta
 			skip.EndAt += delta
+		}
+		if slots := returned[skip.StartAt]; len(slots) > 0 && skip.EndAt == skip.StartAt+1 {
+			for _, slot := range slots {
+				restoredSlot := models.ScheduleSkip{ScheduleID: id, StartAt: slot, EndAt: slot + 1}
+				if _, err := changeScheduleSkip(ctx, exec, project, restoredSlot, true); err != nil {
+					return err
+				}
+			}
+			continue
 		}
 		if _, err := changeScheduleSkip(ctx, exec, project, skip, true); err != nil {
 			return err
