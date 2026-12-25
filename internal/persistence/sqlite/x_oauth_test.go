@@ -224,3 +224,37 @@ func TestXMentionInboxTransaction(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM x_mention_inbox`).Scan(&count))
 	require.Zero(t, count)
 }
+
+func TestXTogglePreservesOnlyCurrentInboundVerification(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
+	project := createThreadInputProject(t, ctx, db).ID
+	s := NewChannelStore(db)
+	c := channel.Connection{ID: "receiver", Scope: "app", Account: "11", OwnerID: models.DefaultOrgID, Config: `{}`}
+	require.NoError(t, s.XCommit(ctx, project, persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}, false, false))
+	o, err := s.Resolve(ctx, project, "x", c.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.RecordMember(ctx, o, "inbound.account", channel.Member{ID: c.Account}, false))
+	auth := NewXAuthRepo(db)
+	for _, id := range []string{"77", "78", "79"} {
+		require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project, XUserID: id, ApplicationUserID: models.BootstrapUserID}))
+		require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: id, RunAs: models.BootstrapUserID}, false))
+	}
+	require.NoError(t, s.XSwitch(ctx, project, c.ID, o.Revision, "disable"))
+	_, err = db.Exec(`DELETE FROM x_authorized_users WHERE project_id=? AND x_user_id='78'`, project)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE x_authorized_users SET application_user_id='replacement' WHERE project_id=? AND x_user_id='79'`, project)
+	require.NoError(t, err)
+	require.NoError(t, s.XSwitch(ctx, project, c.ID, o.Revision+1, "enable"))
+	_, err = verifiedMember(ctx, db, project, c.ID, "inbound.account", channel.Member{ID: c.Account})
+	require.NoError(t, err)
+	verify := func(id string) error {
+		_, err := verifiedMember(ctx, db, project, c.ID, "inbound.sender", channel.Member{ID: id, RunAs: models.BootstrapUserID})
+		return err
+	}
+	require.NoError(t, verify("77"))
+	require.Error(t, verify("78"))
+	require.Error(t, verify("79"))
+	require.NoError(t, s.XSwitch(ctx, project, c.ID, o.Revision+2, "disconnect"))
+	require.Error(t, verify("77"))
+}
