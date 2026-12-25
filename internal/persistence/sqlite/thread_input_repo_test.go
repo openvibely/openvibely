@@ -997,7 +997,7 @@ func TestThreadInputRepo_RestorePreparedSteeringMakesInputClaimableAgain(t *test
 	}
 }
 
-func TestThreadInputRepo_RequeuePendingSteeringForExecutionRecoversUnpreparedRows(t *testing.T) {
+func TestThreadInputRepo_CloseWorkerSteeringRecoversUnpreparedRows(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
 	repo := NewThreadInputRepo(db)
@@ -1013,9 +1013,9 @@ func TestThreadInputRepo_RequeuePendingSteeringForExecutionRecoversUnpreparedRow
 	if err := repo.CreateSteeringForActiveExecution(ctx, steering, active.ID); err != nil {
 		t.Fatalf("CreateSteeringForActiveExecution: %v", err)
 	}
-	requeuedInputs, err := repo.RequeuePendingSteeringForExecution(ctx, active.ID)
+	requeuedInputs, err := repo.CloseWorkerSteering(ctx, active.ID)
 	if err != nil {
-		t.Fatalf("RequeuePendingSteeringForExecution: %v", err)
+		t.Fatalf("CloseWorkerSteering: %v", err)
 	}
 	if len(requeuedInputs) != 1 || requeuedInputs[0].ID != steering.ID {
 		t.Fatalf("expected recovered steering row returned, got %#v", requeuedInputs)
@@ -1047,7 +1047,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 	require.NoError(t, repo.RecordProviderSteering(ctx, []string{steering.ID}, "steer_ambiguous", "resp_original", "", ProviderSteeringAcceptedPending))
 	require.NoError(t, repo.MarkProviderSteeringAmbiguous(ctx, []string{"steer_ambiguous"}))
 
-	requeued, err := repo.RequeuePendingSteeringForExecution(ctx, active.ID)
+	requeued, err := repo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
 	require.Empty(t, requeued)
 	stored, err := repo.GetByID(ctx, steering.ID)
@@ -1070,7 +1070,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 	require.Equal(t, ProviderSteeringAcceptedAmbiguous, pending[0].ProviderSteeringState)
 
 	require.NoError(t, repo.ClearProviderSteering(ctx, []string{"steer_ambiguous"}))
-	requeued, err = repo.RequeuePendingSteeringForExecution(ctx, active.ID)
+	requeued, err = repo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
 	require.Len(t, requeued, 1)
 	require.Equal(t, steering.ID, requeued[0].ID)
@@ -1100,7 +1100,7 @@ func TestThreadInputRepo_ConfirmedProviderSteeringIsAppliedAtomically(t *testing
 
 	// The normal end-of-call commit remains safe after the confirmation transaction.
 	require.NoError(t, repo.MarkApplied(ctx, steering.ID, active.ID, active.ID))
-	requeued, err := repo.RequeuePendingSteeringForExecution(ctx, active.ID)
+	requeued, err := repo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
 	require.Empty(t, requeued)
 }
@@ -1719,9 +1719,9 @@ func TestThreadInputRepo_ListPendingForTask_PreparedSteeringReappearsAfterRequeu
 	}
 
 	// Simulate provider failure: requeue the steering.
-	requeued, err := repo.RequeuePendingSteeringForExecution(ctx, active.ID)
+	requeued, err := repo.CloseWorkerSteering(ctx, active.ID)
 	if err != nil || len(requeued) == 0 {
-		t.Fatalf("RequeuePendingSteeringForExecution: err=%v rows=%d", err, len(requeued))
+		t.Fatalf("CloseWorkerSteering: err=%v rows=%d", err, len(requeued))
 	}
 
 	// After requeue, the row is now input_mode='queued' and must reappear.
