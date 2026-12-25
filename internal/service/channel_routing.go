@@ -124,7 +124,7 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		if err := models.ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID); err != nil {
 			return fail
 		}
-		if problem := outboundContentError(t.Platform, req.Message); problem != "" {
+		if problem := outboundContentError(t.Platform, t.TargetKind, req.Message); problem != "" {
 			return beforeSendError(problem)
 		}
 		result := r.sendBound(ctx, a, nil)

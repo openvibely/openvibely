@@ -742,7 +742,7 @@ func (s *XService) SendOutboundMessage(ctx context.Context, targetID, threadID, 
 	if targetID != "me" {
 		return beforeSendError("X outbound targets only support the authenticated account target x:me")
 	}
-	if problem := outboundContentError("x", text); problem != "" {
+	if problem := outboundContentError("x", "account", text); problem != "" {
 		return beforeSendError(problem)
 	}
 	id, err := s.api.Post(ctx, text, "")

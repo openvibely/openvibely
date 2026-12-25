@@ -357,7 +357,13 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		approve()
 	}
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "repost", User: "77", Post: "101"}).PendingReview)
-	require.Equal(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:77", Message: "hello"}).Error)
+	approve()
+	dm := SendMessageRequest{ConnectionID: first, Target: "x:user:77", Message: strings.Repeat("界", 10_000)}
+	require.Contains(t, send(first, strings.Repeat("a", 281)).Error, "280 weighted characters")
+	require.Equal(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, dm).Error)
+	approve()
+	dm.Message += "!"
+	require.Contains(t, router.Send(ctx, p.ID, dm).Error, "10,000 characters")
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "timeline"}).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "quote", Text: "quote", Post: "101", User: "77"}).OK)
 	require.NotEqual(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:88", Message: "no opt-in"}).Error)

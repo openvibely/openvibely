@@ -89,7 +89,7 @@ Use `send_message` with a saved connection-bound alias or `x:me` for an original
 | Media post | `media` and `tweet.write`. One base64 JPEG, PNG or MP4, up to 16 MiB before encoding, subject to X limits. |
 | Home timeline, recent search | Base scopes. One page per explicit request. |
 | Bookmarks | `bookmark.read` to list and `bookmark.write` to add or remove. |
-| Text DM | `dm.read`, `dm.write`, the recipient ID in `DMOptIn` and human review. |
+| Text DM (up to 10,000 characters) | `dm.read`, `dm.write`, the recipient ID in `DMOptIn` and human review. |
 | Follow and unfollow | `follows.write` and human review for each target. |
 
 Enable the relevant `actions.*` and `outbound.*` permissions. Verify restricted public or DM targets with the `verify` operation and `outbound.public` or `outbound.user`. Use `x_read`, `x_search`, `x_relationship` and `x_post_action` for supported tool actions. Administrators can also use `POST /channels/x/action?project_id=PROJECT`, for example `{"connection_id":"ID","operation":"bookmark","post_id":"123","user_id":"456"}`. Post interactions verify the actual author. Threads take `parts`, media posts take `media` and `text`, and search takes `text`.
