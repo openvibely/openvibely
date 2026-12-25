@@ -75,8 +75,7 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         assert(nav.querySelector('.ov-prompt-preview-title').textContent.includes('Prompt 3'),id+' wrong prompt preview');
         assert(!nav.querySelector('img'),id+' prompt interpreted as HTML');
         assert(messages.querySelectorAll('.chat-bubble-user-msg').length<=originalCount,id+' preview mounted history');
-        await wait(30);
-        assert(new DOMMatrix(getComputedStyle(marker,'::before').transform).a>.99,id+' hover expansion did not animate to full width');
+        await until(()=>new DOMMatrix(getComputedStyle(marker,'::before').transform).a>.99,id+' hover expansion did not animate to full width');
         assert(getComputedStyle(marker,'::before').backgroundImage==='none',id+' hovered tick not solid');
         assert(getComputedStyle(rail.children[2],'::before').backgroundImage.includes('linear-gradient'),id+' neighbor tapered fade gradient missing');
         const nextBounds=rail.children[4].getBoundingClientRect();
@@ -102,6 +101,7 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
           // Switching from liquid hover to keyboard focus must clear old liquid progress.
           const hoverBounds=rail.children[4].getBoundingClientRect();
           rail.children[4].dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse',clientX:hoverBounds.left+10,clientY:hoverBounds.top+5}));
+          assert(!nav.querySelector('.ov-prompt-preview').hidden,id+' pointer movement should open preview immediately');
           await until(()=>rail.dataset.wave==='liquid' && Number(rail.children[4].style.getPropertyValue('--prompt-progress'))>0.2,id+' liquid wave setup failed');
           rail.children[12].focus();
           assert(rail.children[4].style.getPropertyValue('--prompt-progress')==='',id+' keyboard focus left stale liquid marker progress');
