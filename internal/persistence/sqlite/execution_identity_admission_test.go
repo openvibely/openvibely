@@ -148,3 +148,23 @@ func TestWebhookExecutionStartupRechecksSavedUser(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.ExecRunning, stored.Status)
 }
+
+func TestMarkRunningWithoutSavedUserRequiresTaskAccess(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := t.Context()
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	task := createThreadInputTask(t, owner, db, "default")
+	repo := NewExecutionRepo(db)
+	local := persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)
+	execution := models.Execution{TaskID: task.ID, Status: models.ExecQueued}
+	require.NoError(t, repo.Create(local, &execution))
+	require.ErrorIs(t, repo.MarkRunning(ctx, execution.ID), persistence.ErrProjectDenied)
+	require.ErrorIs(t, repo.MarkRunning(persistence.WithMaintenanceOrg(ctx, "other"), execution.ID), persistence.ErrProjectDenied)
+	stored, err := repo.GetByID(owner, execution.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecQueued, stored.Status)
+	require.NoError(t, repo.MarkRunning(local, execution.ID))
+	stored, err = repo.GetByID(owner, execution.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecRunning, stored.Status)
+}

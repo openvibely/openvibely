@@ -45,6 +45,8 @@ func TestFollowupRevocationDeniesNextStartOnly(t *testing.T) {
 	defer waitCancel()
 	running, runCancel := context.WithCancel(parent)
 	defer runCancel()
+	input := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, Content: "Queued before revocation", Source: models.TaskOriginWeb}
+	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(restored, &input))
 	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "default")
 	require.NoError(t, err)
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, user.UserID, "viewer"))
@@ -52,8 +54,6 @@ func TestFollowupRevocationDeniesNextStartOnly(t *testing.T) {
 		require.NoError(t, child.Err(), "revocation does not stop a run already started")
 	}
 	require.ErrorIs(t, h.requireFollowupAccess(restored, params), authz.ErrDenied)
-	input := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, Content: "Queued before revocation", Source: models.TaskOriginWeb}
-	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(restored, &input))
 	require.ErrorIs(t, h.startQueuedTaskThreadInput(ctx, input), authz.ErrDenied)
 	stored, err := tc.stores.ThreadInputs.GetByID(ctx, input.ID)
 	require.NoError(t, err)

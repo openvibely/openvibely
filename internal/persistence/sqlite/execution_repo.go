@@ -453,6 +453,8 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 			if _, err := authorizeExecutionActor(ctx, tx, taskID, userID); err != nil {
 				return err
 			}
+		} else if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+			return err
 		}
 		// Validate the queued continuation's goal identity, not its status.
 		// Pausing only gates the end-of-task Goal Agent hook.
