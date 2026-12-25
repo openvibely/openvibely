@@ -2415,7 +2415,7 @@ func (r *TaskRepo) ListReservedActiveLaneAdmissions(ctx context.Context) ([]pers
 }
 
 // ClaimReservedTaskForDispatch atomically validates and starts the durable queued
-// ordinary execution created by a running-lane board move.
+// ordinary execution created by a running-lane board move or calendar occurrence.
 func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executionID string) (*persistence.TaskDispatchClaim, bool, error) {
 	conn, finishImmediate, err := beginImmediateConn(ctx, r.db)
 	if err != nil {
@@ -2528,6 +2528,16 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 			return nil, false, err
 		}
 		return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, false, nil
+	}
+	if calendar && task.SharedWorker() {
+		_, err := reserveSharedWorker(ctx, conn, *task.ParentTaskID, id)
+		if errors.Is(err, errSwarmWorkerLimit) {
+			// The scheduler retries the same durable admission on its next pass.
+			return &persistence.TaskDispatchClaim{Task: *task}, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
 	}
 	// Board moves into Running reserve an execution without a producer.
 	// Regeneration already pinned its producer and work item when queued.

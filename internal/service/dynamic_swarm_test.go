@@ -306,3 +306,39 @@ func TestExecuteTaskEditsPreservesConcurrentSwarmPromotion(t *testing.T) {
 	require.True(t, saved.HoldSharedGit())
 	require.Equal(t, models.TaskTag("feature"), saved.Tag)
 }
+
+func TestDynamicSwarmScheduledRerunLimit(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	require.NoError(t, env.Settings.Set(ctx, "swarm_max_workers", "1"))
+	lead := models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	worker := models.Task{ProjectID: lead.ProjectID, Title: "Scheduled", Status: models.StatusCompleted, Category: models.CategoryCompleted, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &worker))
+	busy := models.Task{ProjectID: lead.ProjectID, Title: "Busy", Status: models.StatusRunning, Category: models.CategoryActive, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &busy))
+	now := time.Now().UTC().Truncate(time.Second)
+	schedule := &models.Schedule{TaskID: worker.ID, RunAt: now, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, env.Schedules.Create(ctx, schedule))
+	ok, err := env.Tasks.AdmitScheduledCalendarOccurrence(ctx, *schedule, now, nil)
+	require.NoError(t, err)
+	require.True(t, ok)
+	queued, err := env.Schedules.ListCalendarAdmissions(ctx)
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	id := queued[0].ExecutionID
+	_, started, err := env.Tasks.ClaimReservedTaskForDispatch(ctx, worker.ID, id)
+	require.NoError(t, err)
+	require.False(t, started)
+
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, busy.ID, models.StatusCompleted))
+	queued, err = env.Schedules.ListCalendarAdmissions(ctx)
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	require.Equal(t, id, queued[0].ExecutionID)
+	require.Equal(t, models.StatusPending, queued[0].Task.Status)
+	claim, started, err := env.Tasks.ClaimReservedTaskForDispatch(ctx, worker.ID, id)
+	require.NoError(t, err)
+	require.True(t, started)
+	require.Equal(t, models.StatusRunning, claim.Task.Status)
+}

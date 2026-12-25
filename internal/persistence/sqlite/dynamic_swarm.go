@@ -10,6 +10,8 @@ import (
 
 const swarmLimitSQL = `COALESCE((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key='swarm_max_workers' AND CAST(value AS INTEGER) BETWEEN 1 AND 8),4)`
 
+var errSwarmWorkerLimit = errors.New("swarm worker limit reached, wait for an active worker to finish")
+
 // Called under the same immediate transaction as insertion or reactivation.
 func reserveSharedWorker(ctx context.Context, tx sqlExecutor, parent, except string) (int, error) {
 	var used, limit, next int
@@ -18,7 +20,7 @@ func reserveSharedWorker(ctx context.Context, tx sqlExecutor, parent, except str
 		return 0, err
 	}
 	if used >= limit {
-		return 0, errors.New("swarm worker limit reached, wait for an active worker to finish")
+		return 0, errSwarmWorkerLimit
 	}
 	return next, nil
 }
