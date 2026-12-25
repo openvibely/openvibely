@@ -66,15 +66,17 @@ func TestWorkspaceChatProviderRecoveryRetainsUser(t *testing.T) {
 }
 
 func TestWorkspaceChatCompactionPerOrganization(t *testing.T) {
-	repo := teststores.New(t).Stores.Executions
+	env := teststores.New(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "beta", models.BootstrapUserID))
+	repo := env.Stores.Executions
 	svc := NewLLMService(nil, repo, nil, nil, nil, nil)
 	agent := models.LLMConfig{ID: "astra-model", Provider: models.ProviderOpenAI, Model: "gpt-6-astra"}
 	cases := []struct{ org, key, state string }{
-		{models.DefaultOrgID, models.AllProjectsID + ":user:alice", `{"version":1,"model":"gpt-6-astra","request_effort":"medium"}`},
-		{"beta", models.AllProjectsID + ":org:beta:user:alice", `{"version":1,"model":"gpt-6-astra","request_effort":"high"}`},
+		{models.DefaultOrgID, models.AllProjectsID + ":user:" + models.BootstrapUserID, `{"version":1,"model":"gpt-6-astra","request_effort":"medium"}`},
+		{"beta", models.AllProjectsID + ":org:beta:user:" + models.BootstrapUserID, `{"version":1,"model":"gpt-6-astra","request_effort":"high"}`},
 	}
 	for _, tc := range cases {
-		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice", OrgID: tc.org})
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: tc.org})
 		req := llmcontracts.AgentRequest{Ctx: ctx, ProjectID: models.AllProjectsID, Operation: llmcontracts.OperationStreaming, Agent: agent}
 		scope, ok := svc.compactionScopeForRequest(req)
 		require.True(t, ok)
@@ -89,7 +91,7 @@ func TestWorkspaceChatCompactionPerOrganization(t *testing.T) {
 		svc.persistProviderSessionState(req, tc.state)
 	}
 	for _, tc := range cases {
-		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice", OrgID: tc.org})
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: tc.org})
 		checkpoint, err := repo.GetChatCompactionCheckpoint(ctx, "chat_project", tc.key)
 		require.NoError(t, err)
 		require.NotNil(t, checkpoint)

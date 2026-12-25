@@ -117,7 +117,7 @@ func TestConversationChangesBatchRollbackAndLaneIsolation(t *testing.T) {
 func TestConversationCheckpointTransaction(t *testing.T) {
 	db, repo, _ := conversationTestRepo(t)
 	createCheckpointTask(t, db, "test-scope")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	if err := repo.UpsertChatCompactionCheckpoint(ctx, models.ChatCompactionCheckpoint{ScopeType: "task", ScopeID: "test-scope"}); err != nil {
 		t.Fatal(err)
 	}

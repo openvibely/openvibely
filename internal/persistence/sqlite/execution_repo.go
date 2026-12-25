@@ -1189,6 +1189,15 @@ func (r *ExecutionRepo) SaveInTurnCompactionCheckpoint(ctx context.Context, chec
 		return fmt.Errorf("in-turn compaction requires its source execution and strategy")
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var matches bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+            SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+            WHERE e.id=? AND `+checkpointSourceTask(ctx, checkpoint)+`)`, checkpoint.SourceExecutionID).Scan(&matches); err != nil {
+			return err
+		}
+		if !matches {
+			return persistence.ErrProjectDenied
+		}
 		if err := upsertChatCompactionCheckpoint(ctx, tx, checkpoint); err != nil {
 			return err
 		}

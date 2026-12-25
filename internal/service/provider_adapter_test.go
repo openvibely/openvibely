@@ -948,8 +948,9 @@ func TestAnthropicCheckpointOnlyFollowupBudget(t *testing.T) {
 		{name: "oversized checkpoint tries native before preserving summary", reportedTokens: 190000, wantSummary: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := teststores.New(t).Executions
-			ctx := context.Background()
+			env := teststores.New(t)
+			repo := env.Executions
+			ctx := checkpointProjectContext(t, env, "checkpoint-followup")
 			agent := models.LLMConfig{ID: "model", Provider: models.ProviderAnthropic, Model: "claude-opus-5-5", ContextWindow: 200000}
 			state := `{"version":1,"messages":[{"role":"assistant","content":[{"type":"compaction","content":"NATIVE_ONLY_FACT ` + strings.Repeat("x", 274000) + `"},{"type":"text","text":"NATIVE_CONTINUATION"}]}]}`
 			req := llmcontracts.AgentRequest{
@@ -1036,7 +1037,7 @@ func TestAnthropicCheckpointOnlyFollowupBudget(t *testing.T) {
 func TestNativeCheckpointFailureSummarizesOriginalTranscript(t *testing.T) {
 	storeEnv := teststores.New(t)
 	repo := storeEnv.Stores.Executions
-	ctx := context.Background()
+	ctx := checkpointProjectContext(t, storeEnv, "fallback")
 	state := `[{"type":"compaction","encrypted_content":"opaque"}]`
 	checkpointAgent := models.LLMConfig{ID: "model", Provider: models.ProviderOpenAI}
 	if err := repo.UpsertChatCompactionCheckpoint(ctx, models.ChatCompactionCheckpoint{
@@ -1192,6 +1193,7 @@ func TestProviderContextCompactionFallback_NativeProvidersReceiveProactiveThresh
 
 func TestProviderContextCompactionFallback_OpenAICompatibleProactiveSummaryAndPersistence(t *testing.T) {
 	storeEnv := teststores.New(t)
+	ctx := checkpointProjectContext(t, storeEnv, "project-1")
 	execRepo := storeEnv.Stores.Executions
 	svc := NewLLMService(nil, execRepo, nil, nil, nil, nil)
 	var requests []llmcontracts.AgentRequest
@@ -1209,7 +1211,7 @@ func TestProviderContextCompactionFallback_OpenAICompatibleProactiveSummaryAndPe
 		{ID: "old", PromptSent: "inspect old work", Output: strings.Repeat("o", 28000), Status: models.ExecCompleted},
 		{ID: "source", PromptSent: "inspect new work", Output: strings.Repeat("n", 28000), Status: models.ExecCompleted},
 	}
-	req := llmcontracts.AgentRequest{Ctx: context.Background(), Operation: llmcontracts.OperationStreaming, Message: strings.Repeat("m", 80), Agent: models.LLMConfig{ID: "model-1", Provider: models.ProviderOpenAICompatible, Model: "compat", ContextWindow: 20000}, ProjectID: "project-1", ChatHistory: history}
+	req := llmcontracts.AgentRequest{Ctx: ctx, Operation: llmcontracts.OperationStreaming, Message: strings.Repeat("m", 80), Agent: models.LLMConfig{ID: "model-1", Provider: models.ProviderOpenAICompatible, Model: "compat", ContextWindow: 20000}, ProjectID: "project-1", ChatHistory: history}
 	res, err := svc.callProviderWithContextCompactionFallback(adapter, req)
 	if err != nil || res.Output != "ok" {
 		t.Fatalf("call result=%#v err=%v", res, err)
@@ -1217,7 +1219,7 @@ func TestProviderContextCompactionFallback_OpenAICompatibleProactiveSummaryAndPe
 	if len(requests) != 2 || requests[0].Operation != llmcontracts.OperationDirect || requests[1].Operation != llmcontracts.OperationStreaming {
 		t.Fatalf("requests = %#v, want proactive summary then original operation", requests)
 	}
-	checkpoint, err := execRepo.GetChatCompactionCheckpoint(context.Background(), "chat_project", "project-1")
+	checkpoint, err := execRepo.GetChatCompactionCheckpoint(ctx, "chat_project", "project-1")
 	if err != nil {
 		t.Fatalf("GetChatCompactionCheckpoint: %v", err)
 	}
@@ -1228,6 +1230,7 @@ func TestProviderContextCompactionFallback_OpenAICompatibleProactiveSummaryAndPe
 
 func TestProviderContextCompactionFallback_OllamaProactiveSummaryAndPersistence(t *testing.T) {
 	storeEnv := teststores.New(t)
+	ctx := checkpointProjectContext(t, storeEnv, "project-1")
 	execRepo := storeEnv.Stores.Executions
 	svc := NewLLMService(nil, execRepo, nil, nil, nil, nil)
 	var requests []llmcontracts.AgentRequest
@@ -1245,7 +1248,7 @@ func TestProviderContextCompactionFallback_OllamaProactiveSummaryAndPersistence(
 		{ID: "old", PromptSent: "inspect old work", Output: strings.Repeat("o", 28000), Status: models.ExecCompleted},
 		{ID: "source", PromptSent: "inspect new work", Output: strings.Repeat("n", 28000), Status: models.ExecCompleted},
 	}
-	req := llmcontracts.AgentRequest{Ctx: context.Background(), Operation: llmcontracts.OperationStreaming, Message: strings.Repeat("m", 80), Agent: models.LLMConfig{ID: "model-1", Provider: models.ProviderOllama, Model: "compat", ContextWindow: 20000}, ProjectID: "project-1", ChatHistory: history}
+	req := llmcontracts.AgentRequest{Ctx: ctx, Operation: llmcontracts.OperationStreaming, Message: strings.Repeat("m", 80), Agent: models.LLMConfig{ID: "model-1", Provider: models.ProviderOllama, Model: "compat", ContextWindow: 20000}, ProjectID: "project-1", ChatHistory: history}
 	res, err := svc.callProviderWithContextCompactionFallback(adapter, req)
 	if err != nil || res.Output != "ok" {
 		t.Fatalf("call result=%#v err=%v", res, err)
@@ -1253,7 +1256,7 @@ func TestProviderContextCompactionFallback_OllamaProactiveSummaryAndPersistence(
 	if len(requests) != 2 || requests[0].Operation != llmcontracts.OperationDirect || requests[1].Operation != llmcontracts.OperationStreaming {
 		t.Fatalf("requests = %#v, want proactive summary then original operation", requests)
 	}
-	checkpoint, err := execRepo.GetChatCompactionCheckpoint(context.Background(), "chat_project", "project-1")
+	checkpoint, err := execRepo.GetChatCompactionCheckpoint(ctx, "chat_project", "project-1")
 	if err != nil {
 		t.Fatalf("GetChatCompactionCheckpoint: %v", err)
 	}
@@ -1264,9 +1267,10 @@ func TestProviderContextCompactionFallback_OllamaProactiveSummaryAndPersistence(
 
 func TestProviderContextCompactionFallback_RestoresDurableCheckpointOnFollowingTurn(t *testing.T) {
 	storeEnv := teststores.New(t)
+	ctx := checkpointProjectContext(t, storeEnv, "project-restore")
 	execRepo := storeEnv.Stores.Executions
 	checkpointHistory := []models.Execution{{Output: compactedHistorySummaryPrefix + "\n\nsummary", Status: models.ExecCompleted}}
-	if err := execRepo.UpsertChatCompactionCheckpoint(context.Background(), models.ChatCompactionCheckpoint{ScopeType: "chat_project", ScopeID: "project-restore", SourceExecutionID: "source", History: checkpointHistory, Summary: "summary", Strategy: "local_summary"}); err != nil {
+	if err := execRepo.UpsertChatCompactionCheckpoint(ctx, models.ChatCompactionCheckpoint{ScopeType: "chat_project", ScopeID: "project-restore", SourceExecutionID: "source", History: checkpointHistory, Summary: "summary", Strategy: "local_summary"}); err != nil {
 		t.Fatalf("UpsertChatCompactionCheckpoint: %v", err)
 	}
 	svc := NewLLMService(nil, execRepo, nil, nil, nil, nil)
@@ -1275,7 +1279,7 @@ func TestProviderContextCompactionFallback_RestoresDurableCheckpointOnFollowingT
 		got = req
 		return llmcontracts.AgentResult{Output: "ok"}, nil
 	})
-	req := llmcontracts.AgentRequest{Ctx: context.Background(), Operation: llmcontracts.OperationStreaming, Message: "next", Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: "compat", ContextWindow: 100000}, ProjectID: "project-restore", ChatHistory: []models.Execution{{ID: "old", PromptSent: "old"}, {ID: "source", PromptSent: "source"}, {ID: "new", PromptSent: "new"}}}
+	req := llmcontracts.AgentRequest{Ctx: ctx, Operation: llmcontracts.OperationStreaming, Message: "next", Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: "compat", ContextWindow: 100000}, ProjectID: "project-restore", ChatHistory: []models.Execution{{ID: "old", PromptSent: "old"}, {ID: "source", PromptSent: "source"}, {ID: "new", PromptSent: "new"}}}
 	if _, err := svc.callProviderWithContextCompactionFallback(adapter, req); err != nil {
 		t.Fatalf("callProviderWithContextCompactionFallback: %v", err)
 	}
@@ -1286,10 +1290,11 @@ func TestProviderContextCompactionFallback_RestoresDurableCheckpointOnFollowingT
 
 func TestProviderSessionState_PersistsWithoutReplacingCompactionCheckpoint(t *testing.T) {
 	storeEnv := teststores.New(t)
+	ctx := checkpointProjectContext(t, storeEnv, "astra-project")
 	repo := storeEnv.Stores.Executions
 	checkpointHistory := []models.Execution{{Output: compactedHistorySummaryPrefix + "\n\nsummary", Status: models.ExecCompleted}}
 	agent := models.LLMConfig{ID: "astra-model", Provider: models.ProviderOpenAI, Model: "gpt-6-astra"}
-	if err := repo.UpsertChatCompactionCheckpoint(context.Background(), models.ChatCompactionCheckpoint{
+	if err := repo.UpsertChatCompactionCheckpoint(ctx, models.ChatCompactionCheckpoint{
 		ScopeType: "chat_project", ScopeID: "astra-project", ModelConfigID: agent.ID,
 		CompatibilityKey: providerCompatibilityKey(agent), SourceExecutionID: "source",
 		History: checkpointHistory, Summary: "summary", Strategy: "local_summary", ProviderStateJSON: `[{"type":"compaction"}]`,
@@ -1299,10 +1304,10 @@ func TestProviderSessionState_PersistsWithoutReplacingCompactionCheckpoint(t *te
 
 	svc := NewLLMService(nil, repo, nil, nil, nil, nil)
 	state := `{"version":1,"model":"gpt-6-astra","request_effort":"medium","configured_effort":"high"}`
-	req := llmcontracts.AgentRequest{Ctx: context.Background(), Operation: llmcontracts.OperationStreaming, ProjectID: "astra-project", Agent: agent}
+	req := llmcontracts.AgentRequest{Ctx: ctx, Operation: llmcontracts.OperationStreaming, ProjectID: "astra-project", Agent: agent}
 	svc.persistProviderSessionState(req, state)
 
-	checkpoint, err := repo.GetChatCompactionCheckpoint(context.Background(), "chat_project", "astra-project")
+	checkpoint, err := repo.GetChatCompactionCheckpoint(ctx, "chat_project", "astra-project")
 	if err != nil {
 		t.Fatalf("GetChatCompactionCheckpoint: %v", err)
 	}
@@ -1318,7 +1323,7 @@ func TestProviderSessionState_PersistsWithoutReplacingCompactionCheckpoint(t *te
 	otherReq := req
 	otherReq.Agent = otherAgent
 	svc.persistProviderSessionState(otherReq, `{"version":1,"model":"gpt-6-astra","request_effort":"low","configured_effort":"low"}`)
-	checkpoint, err = repo.GetChatCompactionCheckpoint(context.Background(), "chat_project", "astra-project")
+	checkpoint, err = repo.GetChatCompactionCheckpoint(ctx, "chat_project", "astra-project")
 	if err != nil {
 		t.Fatalf("GetChatCompactionCheckpoint after incompatible state: %v", err)
 	}
@@ -1384,16 +1389,17 @@ func TestProviderContextCompactionFallback_PreservesReplayAndAuthorizationBounda
 
 func TestProviderContextCompactionFallback_NativeSuccessPersistsCheckpoint(t *testing.T) {
 	storeEnv := teststores.New(t)
+	ctx := checkpointProjectContext(t, storeEnv, "project-native")
 	execRepo := storeEnv.Stores.Executions
 	svc := NewLLMService(nil, execRepo, nil, nil, nil, nil)
 	adapter := providerAdapterFunc(func(req llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
 		return llmcontracts.AgentResult{Output: "ok", Compacted: true, NativeCompactionStateJSON: `[{"type":"compaction","encrypted_content":"opaque"}]`, NativeCompactionStrategy: "openai_responses"}, nil
 	})
-	req := llmcontracts.AgentRequest{Ctx: context.Background(), Operation: llmcontracts.OperationStreaming, Message: "current", ExecID: "exec-native", Agent: models.LLMConfig{ID: "model-native", Provider: models.ProviderOpenAI, Model: "gpt-test", ContextWindow: 100000}, ProjectID: "project-native", ChatHistory: []models.Execution{{ID: "source-native", PromptSent: "old", Output: "out", Status: models.ExecCompleted}}}
+	req := llmcontracts.AgentRequest{Ctx: ctx, Operation: llmcontracts.OperationStreaming, Message: "current", ExecID: "exec-native", Agent: models.LLMConfig{ID: "model-native", Provider: models.ProviderOpenAI, Model: "gpt-test", ContextWindow: 100000}, ProjectID: "project-native", ChatHistory: []models.Execution{{ID: "source-native", PromptSent: "old", Output: "out", Status: models.ExecCompleted}}}
 	if _, err := svc.callProviderWithContextCompactionFallback(adapter, req); err != nil {
 		t.Fatalf("callProviderWithContextCompactionFallback: %v", err)
 	}
-	checkpoint, err := execRepo.GetChatCompactionCheckpoint(context.Background(), "chat_project", "project-native")
+	checkpoint, err := execRepo.GetChatCompactionCheckpoint(ctx, "chat_project", "project-native")
 	if err != nil {
 		t.Fatalf("GetChatCompactionCheckpoint: %v", err)
 	}
@@ -1404,10 +1410,11 @@ func TestProviderContextCompactionFallback_NativeSuccessPersistsCheckpoint(t *te
 
 func TestProviderContextCompactionFallback_RestoresNativeStateForMatchingModelOnly(t *testing.T) {
 	storeEnv := teststores.New(t)
+	ctx := checkpointProjectContext(t, storeEnv, "project-native-restore")
 	execRepo := storeEnv.Stores.Executions
 	state := `[{"type":"compaction","encrypted_content":"opaque"}]`
 	checkpointAgent := models.LLMConfig{ID: "model-1", Provider: models.ProviderOpenAI}
-	if err := execRepo.UpsertChatCompactionCheckpoint(context.Background(), models.ChatCompactionCheckpoint{
+	if err := execRepo.UpsertChatCompactionCheckpoint(ctx, models.ChatCompactionCheckpoint{
 		ScopeType: "chat_project", ScopeID: "project-native-restore", ModelConfigID: "model-1", CompatibilityKey: providerCompatibilityKey(checkpointAgent),
 		SourceExecutionID: "source", Strategy: "openai_responses", ProviderStateJSON: state,
 	}); err != nil {
@@ -1422,7 +1429,7 @@ func TestProviderContextCompactionFallback_RestoresNativeStateForMatchingModelOn
 	})
 	history := []models.Execution{{ID: "old"}, {ID: "source"}, {ID: "new", PromptSent: "new"}}
 
-	req := llmcontracts.AgentRequest{Ctx: context.Background(), Operation: llmcontracts.OperationStreaming, ProjectID: "project-native-restore", Agent: models.LLMConfig{ID: "model-1", Provider: models.ProviderOpenAI}, ChatHistory: history}
+	req := llmcontracts.AgentRequest{Ctx: ctx, Operation: llmcontracts.OperationStreaming, ProjectID: "project-native-restore", Agent: models.LLMConfig{ID: "model-1", Provider: models.ProviderOpenAI}, ChatHistory: history}
 	if _, err := svc.callProviderWithContextCompactionFallback(adapter, req); err != nil {
 		t.Fatal(err)
 	}
@@ -1925,15 +1932,16 @@ func TestNativeCompactionCapabilityCacheIsConfigurationScoped(t *testing.T) {
 
 func TestNativeCheckpointRequiresCompleteCompatibilityIdentity(t *testing.T) {
 	storeEnv := teststores.New(t)
+	ctx := checkpointProjectContext(t, storeEnv, "identity")
 	repo := storeEnv.Stores.Executions
 	base := models.LLMConfig{ID: "same-id", Provider: models.ProviderOpenAI, Model: "gpt-5.3-codex", BaseURL: "https://one.example/v1", AuthMethod: models.AuthMethodAPIKey, APIKey: "one"}
-	if err := repo.UpsertChatCompactionCheckpoint(context.Background(), models.ChatCompactionCheckpoint{ScopeType: "chat_project", ScopeID: "identity", ModelConfigID: base.ID, CompatibilityKey: providerCompatibilityKey(base), ProviderStateJSON: `[{"type":"compaction"}]`}); err != nil {
+	if err := repo.UpsertChatCompactionCheckpoint(ctx, models.ChatCompactionCheckpoint{ScopeType: "chat_project", ScopeID: "identity", ModelConfigID: base.ID, CompatibilityKey: providerCompatibilityKey(base), ProviderStateJSON: `[{"type":"compaction"}]`}); err != nil {
 		t.Fatal(err)
 	}
 	svc := NewLLMService(nil, repo, nil, nil, nil, nil)
 	changed := base
 	changed.BaseURL = "https://two.example/v1"
-	req := llmcontracts.AgentRequest{Ctx: context.Background(), Operation: llmcontracts.OperationStreaming, ProjectID: "identity", Agent: changed, ChatHistory: []models.Execution{{ID: "source", PromptSent: "original"}}}
+	req := llmcontracts.AgentRequest{Ctx: ctx, Operation: llmcontracts.OperationStreaming, ProjectID: "identity", Agent: changed, ChatHistory: []models.Execution{{ID: "source", PromptSent: "original"}}}
 	got := svc.restoreCompactionCheckpoint(req)
 	if got.NativeState().FullTranscriptJSON() != "" || len(got.ChatHistory) != 1 {
 		t.Fatalf("incompatible opaque state restored: %#v", got)
@@ -2315,7 +2323,7 @@ func TestLocalCompactionActivityPersistsAcrossProviderRetry(t *testing.T) {
 func TestAttachmentContextSurvivesRestoredCheckpoint(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Executions
-	ctx := attachmentcontext.With(context.Background(), "/uploads/report.docx")
+	ctx := attachmentcontext.With(checkpointProjectContext(t, env, "attachment-audit"), "/uploads/report.docx")
 	err := repo.UpsertChatCompactionCheckpoint(ctx, models.ChatCompactionCheckpoint{
 		ScopeType: "chat_project", ScopeID: "attachment-audit", SourceExecutionID: "original-upload",
 		History: []models.Execution{{PromptSent: "Summarize document", Output: "Document was summarized", Status: models.ExecCompleted}},

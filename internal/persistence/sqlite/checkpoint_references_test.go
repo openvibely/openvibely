@@ -1,20 +1,30 @@
 package sqlite
 
 import (
-	"context"
+	"database/sql"
 	"encoding/json"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/transcript"
 	"github.com/stretchr/testify/require"
 )
 
+func checkpointReferenceRepo(t *testing.T, taskID string) (*sql.DB, *ExecutionRepo, models.ConversationOwner) {
+	t.Helper()
+	db := testutil.NewTestDB(t)
+	createCheckpointTask(t, db, taskID)
+	owner := models.ConversationOwner{ExecutionID: "conversation-test"}
+	_, err := db.Exec(`INSERT INTO executions(id,task_id,status,prompt_sent) VALUES(?,?,'running','test')`, owner.ExecutionID, taskID)
+	require.NoError(t, err)
+	return db, NewExecutionRepo(db), owner
+}
+
 func TestCheckpointReferencesSurviveSourceChangesAndDeletion(t *testing.T) {
-	db, repo, owner := conversationTestRepo(t)
-	createCheckpointTask(t, db, "reference-test")
-	ctx := context.Background()
+	db, repo, owner := checkpointReferenceRepo(t, "reference-test")
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	recorder := transcript.NewRecorder(repo, owner)
 	header := transcript.ReplayHeader{Format: "array"}
 	require.NoError(t, recorder.Save(ctx, header, []any{"before", "kept", "tail"}))
@@ -65,9 +75,8 @@ func TestCheckpointReferencesSurviveSourceChangesAndDeletion(t *testing.T) {
 }
 
 func TestCheckpointReferencesRetirementIsAtomic(t *testing.T) {
-	db, repo, owner := conversationTestRepo(t)
-	createCheckpointTask(t, db, "atomic-references")
-	ctx := context.Background()
+	db, repo, owner := checkpointReferenceRepo(t, "atomic-references")
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	r := transcript.NewRecorder(repo, owner)
 	require.NoError(t, r.Save(ctx, transcript.ReplayHeader{Format: "array"}, []any{"retained"}))
 	checkpoint := models.ChatCompactionCheckpoint{ScopeType: "task", ScopeID: "atomic-references", SourceExecutionID: owner.ExecutionID, Strategy: "local_summary_inflight", History: []models.Execution{{ID: owner.ExecutionID, ReplayMessages: []models.ExecutionReplayMessage{{TranscriptJSON: `["retained"]`}}}}}
@@ -93,9 +102,8 @@ func TestCheckpointReferencesRetirementIsAtomic(t *testing.T) {
 }
 
 func TestCheckpointReferenceReplacementReleasesBorrowers(t *testing.T) {
-	db, repo, owner := conversationTestRepo(t)
-	createCheckpointTask(t, db, "native-ref")
-	ctx := context.Background()
+	db, repo, owner := checkpointReferenceRepo(t, "native-ref")
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	require.NoError(t, transcript.NewRecorder(repo, owner).Save(ctx, transcript.ReplayHeader{Format: "array"}, []any{"native"}))
 	checkpoint := models.ChatCompactionCheckpoint{ScopeType: "task", ScopeID: "native-ref", SourceExecutionID: owner.ExecutionID, CompatibilityKey: "a", ProviderStateJSON: `["native"]`}
 	require.NoError(t, repo.UpsertChatCompactionCheckpoint(ctx, checkpoint))
@@ -144,7 +152,7 @@ func TestStreamingFlushRollbackAndByteCursor(t *testing.T) {
 func TestCheckpointDigestSkipsUnchangedHistoryAndInvalidatesOnMutation(t *testing.T) {
 	db, repo, _ := conversationTestRepo(t)
 	createCheckpointTask(t, db, "digest")
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	checkpoint := models.ChatCompactionCheckpoint{ScopeType: "task", ScopeID: "digest", Summary: "first", History: []models.Execution{{ReplayMessages: []models.ExecutionReplayMessage{{TranscriptJSON: `["original"]`}}, ReasoningContent: "reason", RetainedUserMessage: json.RawMessage(`{"role":"user","content":"retained"}`)}}}
 	require.NoError(t, repo.UpsertChatCompactionCheckpoint(ctx, checkpoint))
 	_, err := db.Exec(`CREATE TRIGGER fail_checkpoint_change BEFORE INSERT ON conversation_items WHEN NEW.checkpoint_scope_id='digest' BEGIN SELECT RAISE(ABORT,'checkpoint write failed'); END`)
@@ -182,9 +190,8 @@ func TestCheckpointDigestSkipsUnchangedHistoryAndInvalidatesOnMutation(t *testin
 func TestCheckpointRangeSurvivesMiddleEditDeletionAndRollback(t *testing.T) {
 	for _, inTurn := range []bool{false, true} {
 		t.Run(map[bool]string{false: "source-edit", true: "in-turn-rollback"}[inTurn], func(t *testing.T) {
-			db, repo, owner := conversationTestRepo(t)
-			createCheckpointTask(t, db, "range")
-			ctx := t.Context()
+			db, repo, owner := checkpointReferenceRepo(t, "range")
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			recorder := transcript.NewRecorder(repo, owner)
 			items := []any{"zero", "one", "two", "three", "four", "five", "six", "seven"}
 			require.NoError(t, recorder.Save(ctx, transcript.ReplayHeader{Format: "array"}, items))
