@@ -33,6 +33,7 @@ func TestAutomaticPRGeneration(t *testing.T) {
 	}{
 		{"same title as task", valid, nil, ""},
 		{"timeout", valid, context.DeadlineExceeded, "timeout"},
+		{"canceled", valid, context.Canceled, "canceled"},
 		{"provider error", valid, errors.New("private provider error"), "provider_error"},
 		{"invalid JSON", "not JSON", nil, "invalid_json"},
 		{"missing tests", strings.Replace(valid, "## Testing", "Other", 1), nil, "invalid_sections"},
