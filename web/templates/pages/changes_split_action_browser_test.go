@@ -53,6 +53,7 @@ func TestBrowserFunctional_ChangesSplitActionPreferencesAndOneClick(t *testing.T
 		b.waitFor("local action dispatched once", `String(window.actionState?.actions.length===2&&window.actionState.actions[1].merge_type==='squash'&&window.actionState.actions[1].changes_target==='develop')`, "true")
 		b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});'ok'`)
 		b.waitFor("saved action restored after refresh", `String(document.querySelector('[data-changes-split]')!==window.oldSplit&&document.querySelector('[data-changes-primary]').textContent==='Squash merge'&&!document.querySelector('[data-changes-primary]').matches(':disabled,[aria-disabled="true"]'))`, "true")
+		b.evaluate(`window.releasedInside=0;document.querySelector('.ov-changes-split').addEventListener('click',()=>window.releasedInside++);'ok'`)
 		for _, selector := range []string{"[data-changes-primary]", "[data-changes-settings-toggle]"} {
 			raw := b.evaluate(`(()=>{const r=document.querySelector('` + selector + `').getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2});})()`)
 			var point struct {
@@ -64,11 +65,12 @@ func TestBrowserFunctional_ChangesSplitActionPreferencesAndOneClick(t *testing.T
 			}
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
-			b.waitFor("split hit area stays fixed", `(()=>{const root=document.querySelector('.ov-changes-split');return String(getComputedStyle(root).transform==='none'&&Array.from(root.querySelectorAll('.btn')).every(el=>getComputedStyle(el).transform==='none'));})()`, "true")
+			b.waitFor("both halves press together", `(()=>{const root=document.querySelector('.ov-changes-split');return String(new DOMMatrix(getComputedStyle(root).transform).a===0.95&&Array.from(root.querySelectorAll('.btn')).every(el=>getComputedStyle(el).transform==='none'));})()`, "true")
 			// Release outside to avoid performing the action during this visual check.
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1, "buttons": 1}, nil)
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": 1, "y": 1, "button": "left", "buttons": 0, "clickCount": 1}, nil)
 		}
+		b.waitFor("release outside cancels both actions", `String(window.releasedInside)`, "0")
 		b.waitFor("button typography matches view controls", `(()=>{const a=getComputedStyle(document.querySelector('[data-changes-primary]')),v=getComputedStyle(document.querySelector('#diff-btn-inline'));return String(a.fontFamily===v.fontFamily&&a.fontSize===v.fontSize&&a.fontWeight===v.fontWeight&&a.height===v.height);})()`, "true")
 	})
 }
@@ -315,6 +317,48 @@ func TestBrowserFunctional_ChangesSplitActionLongTargetLabel(t *testing.T) {
 	})
 }
 
+func TestBrowserFunctional_ChangesSplitActionMotion(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-motion", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
+		b.evaluate(`window.splitButton=document.querySelector('[data-composer-action="false"] .ov-changes-split');
+ splitButton.addEventListener('click',e=>{
+ const btn=e.target.closest('.btn');
+ const pop=splitButton.getAnimations().find(a=>a.animationName==='button-pop');
+ const fade=btn.getAnimations().find(a=>['filter','opacity'].includes(a.transitionProperty));
+ window.motion=[pop?.effect.getTiming().duration||0,fade?.effect.getTiming().duration||0].join();
+ });'ok'`)
+		for _, tc := range []struct{ theme, motion, selector string }{
+			{"openvibely-dark", "reduce", "[data-changes-settings-toggle]"},
+			{"openvibely-dark", "no-preference", "[data-changes-settings-toggle]"},
+			{"github-light", "no-preference", "[data-changes-settings-toggle]"},
+			{"openvibely-light", "no-preference", "[data-changes-primary]"},
+		} {
+			b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": tc.motion}}}, nil)
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}, nil)
+			raw := b.evaluate(`(()=>{window.applyOpenVibelyTheme('` + tc.theme + `',false);window.motion='';window.targetButton=splitButton.querySelector('` + tc.selector + `');const r=targetButton.getBoundingClientRect();return JSON.stringify([r.x+r.width/2,r.y+r.height/2]);})()`)
+			var point [2]float64
+			if err := json.Unmarshal([]byte(raw), &point); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point[0], "y": point[1]}, nil)
+			b.waitFor(tc.theme+" hover", `String((getComputedStyle(targetButton).filter!=='none'||getComputedStyle(targetButton).opacity!=='1')&&!targetButton.getAnimations().length)`, "true")
+			b.click(tc.selector)
+			want := "250,420"
+			if tc.motion == "reduce" {
+				want = "0,0"
+			}
+			b.waitFor(tc.theme+" click motion", `window.motion`, want)
+			if tc.selector == "[data-changes-settings-toggle]" {
+				b.waitFor("solid resting color", `(()=>{const s=getComputedStyle(targetButton);return String(s.opacity==='1'&&s.filter==='none'&&s.backgroundColor!=='rgba(0, 0, 0, 0)'&&s.backgroundColor===getComputedStyle(splitButton.querySelector('[data-changes-primary]')).backgroundColor)})()`, "true")
+				b.clickMenuBackdrop(tc.selector)
+			}
+		}
+	})
+}
+
 func TestBrowserFunctional_ChangesSplitActionRightEdge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := worktreeActionsFixture(t, "", nil)
@@ -335,6 +379,9 @@ func TestBrowserFunctional_ChangesSplitActionRightEdge(t *testing.T) {
 			{"type": "mouseReleased", "x": point.X, "y": point.Y, "button": "left", "buttons": 0, "clickCount": 1},
 		} {
 			b.call("Input.dispatchMouseEvent", event, nil)
+			if event["type"] == "mousePressed" {
+				b.waitFor("held at outer edge", `String(new DOMMatrix(getComputedStyle(document.querySelector('.ov-changes-split')).transform).a===0.95)`, "true")
+			}
 		}
 		b.waitFor("right edge opens menu", `String(document.querySelector('#changes-split-settings').matches(':popover-open'))`, "true")
 	})
@@ -391,7 +438,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		setMotion := func(value string) {
 			b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": value}}}, nil)
 		}
-		hoverGit := func(selector string) {
+		pressGit := func(selector string) {
 			t.Helper()
 			raw := b.evaluate(`(()=>{const r=document.querySelector('#composer-changes-action ` + selector + `').getBoundingClientRect();return JSON.stringify([r.x+r.width/2,r.y+r.height/2]);})()`)
 			var point [2]float64
@@ -404,6 +451,9 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 			 const other=btn.parentElement.querySelector('.btn:not(:hover)');
 			 return String(btn.matches(':hover')&&getComputedStyle(btn).opacity==='1'&&getComputedStyle(btn).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(btn).backgroundColor!==getComputedStyle(other).backgroundColor);
 			})()`, "true")
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point[0], "y": point[1], "button": "left", "buttons": 1, "clickCount": 1}, nil)
+			b.waitFor("composer press scales the entire split", `String(new DOMMatrix(getComputedStyle(document.querySelector('#composer-changes-action .ov-changes-split')).transform).a===0.95)`, "true")
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": point[0], "y": point[1], "button": "left", "buttons": 0, "clickCount": 1}, nil)
 		}
 		setMotion("reduce")
 		b.evaluate(`window.gitBounces=[];
@@ -417,8 +467,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("reduced motion opens settings without bounce", `String(document.querySelector('#composer-changes-split-settings').matches(':popover-open') && !window.gitBounces.length)`, "true")
 		b.clickMenuBackdrop(`#composer-changes-action [data-changes-settings-toggle]`)
 		setMotion("no-preference")
-		hoverGit(`[data-changes-settings-toggle]`)
-		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
+		pressGit(`[data-changes-settings-toggle]`)
 		b.waitFor("settings bounces the whole split", `window.gitBounces.join()`, "settings")
 		b.waitFor("settings background fades while the arrow stays visible", `(()=>{
 		 const toggle=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');
@@ -486,8 +535,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		// A native click only starts the request. Sample the fixture after the
 		// merge response so a slow action cannot leave us checking a stale snapshot.
 		b.evaluate(`document.addEventListener('htmx:afterRequest',event=>{if(event.detail.requestConfig?.path.split('?')[0].endsWith('/worktree/merge'))window.composerMergeCompleted=event.detail.successful;});'ok'`)
-		hoverGit(`[data-changes-primary]`)
-		b.click(`#composer-changes-action [data-changes-primary]`)
+		pressGit(`[data-changes-primary]`)
 		b.waitFor("primary bounces the whole split", `window.gitBounces.join()`, "settings,primary")
 		b.waitFor("composer merge completed", `String(window.composerMergeCompleted===true)`, "true")
 		b.evaluate(`fetch('/fixture-state').then(r=>r.json()).then(s=>window.composerActions=s.actions);'ok'`)
