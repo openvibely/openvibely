@@ -309,8 +309,8 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
 {{if .AuthOff}}<p class="text-warning">Authentication is off. Anyone who can reach this app acts as the owner. Enable authentication before inviting people.</p>{{end}}
 <h2>Members</h2>
 <p class="muted">Owners and admins can access every project. Members need a role on each project they use.</p>
-{{range .Members}}
-<div class="setting-row">
+<div id="org-members">{{range .Members}}
+<div class="setting-row" data-user="{{.UserID}}">
 <div>{{.Username}}{{if eq .UserID $.Principal.UserID}} <span class="muted">(you)</span>{{end}}</div>
 {{if and $.Admin $.Local (or (eq $.Principal.Role "owner") (eq .Role "member"))}}
 <form method="post" action="/organization/members/{{.UserID}}" hx-post="/organization/members/{{.UserID}}" hx-target="this" hx-disabled-elt="find button" class="org-actions" data-remove>
@@ -323,7 +323,7 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
 </button></form>
 {{else}}<span>{{.Role}}</span>{{end}}
 </div>
-{{end}}
+{{end}}</div>
 {{if and .Local .Admin}}{{if ne .Principal.Role "owner"}}<p class="muted">Only owners can change roles.</p>{{else}}<p class="muted" data-owner-hint {{if not .LastOwnerID}}hidden{{end}}>Promote another owner before changing this owner’s role or removing them.</p>{{end}}{{end}}
 {{if .Admin}}
 <h2>Invitations</h2>
@@ -338,7 +338,7 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
 </div>
 {{end}}{{define "inviteRows"}}{{if .InviteURL}}<div id="organization-invite-link" class="chat-markdown"><p class="muted">Share this link (shown only once)</p><pre class="relative"><code>{{.InviteURL}}</code></pre></div>{{end}}
 {{range .Invitations}}
-<div class="setting-row" data-issuer="{{.CreatedBy}}" data-role="{{.Role}}"><div>{{if eq .Role "admin"}}Admin{{else}}Member{{end}} invitation</div>
+<div class="setting-row" data-invitation="{{.ID}}" data-used="{{.Used}}" data-issuer="{{.CreatedBy}}" data-role="{{.Role}}"><div>{{if eq .Role "admin"}}Admin{{else}}Member{{end}} invitation</div>
 <div class="org-actions"><span class="muted">{{if .Used}}Accepted{{else if .Revoked}}Revoked{{else if le .ExpiresAt $.Now}}Expired{{else}}Pending{{end}}</span>
 {{if and (not .Used) (not .Revoked) (gt .ExpiresAt $.Now)}}<form method="post" action="/organization/invitations/{{.ID}}/revoke" hx-post="/organization/invitations/{{.ID}}/revoke" hx-target="this" hx-disabled-elt="find button" data-revoke><button class="btn btn-sm" type="submit" {{if and (ne $.Principal.Role "owner") (ne .CreatedBy $.Principal.UserID)}}disabled title="Only the invitation creator or an owner can revoke this invitation"{{end}}>Revoke</button></form>{{end}}</div></div>
 {{else}}<p class="muted" data-no-invites>No invitations yet.</p>{{end}}
@@ -505,6 +505,13 @@ func (h *Handler) RevokeOrgInvitation(c echo.Context) error {
 		return err
 	}
 	if err := h.organizationSvc.Store.RevokeInvitation(c.Request().Context(), p.UserID, c.Param("id")); err != nil {
+		if errors.Is(err, persistence.ErrInvitationAccepted) {
+			if isHTMX(c) && c.FormValue("inline") == "1" {
+				c.Response().Header().Set("X-Invitation-Status", "accepted")
+				return c.NoContent(http.StatusNoContent)
+			}
+			return redirectToOrganization(c)
+		}
 		return orgActionError(err)
 	}
 	if isHTMX(c) && c.FormValue("inline") == "1" {
