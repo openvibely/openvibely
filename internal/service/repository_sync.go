@@ -32,12 +32,11 @@ func LocalChangesBranches(ctx context.Context, path string) ([]string, error) {
 }
 
 type RepositorySyncOptions struct {
-	Fingerprint string                `json:"fingerprint,omitempty" remote:"raw"`
-	Settings    models.RepositorySync `json:"settings"`
-	Remotes     []string              `json:"remotes" remote:"raw"`
-	Branches    []string              `json:"branches" remote:"raw"`
-	LastSync    int64                 `json:"last_sync"`
-	Warning     string                `json:"warning,omitempty"`
+	Settings models.RepositorySync `json:"settings"`
+	Remotes  []string              `json:"remotes" remote:"raw"`
+	Branches []string              `json:"branches" remote:"raw"`
+	LastSync int64                 `json:"last_sync"`
+	Warning  string                `json:"warning,omitempty"`
 }
 
 func syncableBranch(branch string) bool {

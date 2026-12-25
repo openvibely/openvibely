@@ -16,6 +16,7 @@ import (
 
 func TestBrowserFunctional_RepositorySync(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
+	project := &models.Project{ID: "p", Name: "Example", RepoPath: "/tmp/example", IsDefault: true}
 	saved := make(chan url.Values, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -30,20 +31,23 @@ func TestBrowserFunctional_RepositorySync(t *testing.T) {
 			w.Header().Set("HX-Refresh", "true")
 		case "/projects/p/repository-sync":
 			w.Header().Set("Content-Type", "application/json")
+			if r.FormValue("sync_fingerprint") != project.RepositorySyncFingerprint() {
+				t.Errorf("%s did not use the dialog fingerprint", r.Method)
+			}
 			if r.Method == "POST" {
-				if r.FormValue("sync_fingerprint") != "checkout-a" || r.FormValue("sync_mode") != "ff" || r.FormValue("sync_branch") != "release" {
+				if r.FormValue("sync_mode") != "ff" || r.FormValue("sync_branch") != "release" {
 					t.Error("unexpected sync selection")
 				}
 				fmt.Fprint(w, `{"last_sync":172800}`)
 				return
 			}
-			fmt.Fprint(w, `{"fingerprint":"checkout-a","settings":{"mode":"ff","remote":"origin","branch":"main","trigger":"manual"},"branches":["main","release"],"remotes":["origin"]}`)
+			fmt.Fprint(w, `{"settings":{"mode":"ff","remote":"origin","branch":"main","trigger":"manual"},"branches":["main","release"],"remotes":["origin"]}`)
 		case "/":
 			fmt.Fprintf(w, `<!doctype html><html><head><link rel="stylesheet" href="%s"></head><body>`, static.URL("app.css"))
 			if err := layout.ConfirmationDialog().Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
-			if err := EditProjectDialog(&models.Project{ID: "p", Name: "Example", RepoPath: "/tmp/example", IsDefault: true}, nil, true, 4, models.ProjectRepoPathHealth{}, true, false).Render(r.Context(), w); err != nil {
+			if err := EditProjectDialog(project, nil, true, 4, models.ProjectRepoPathHealth{}, true, false).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 			fmt.Fprint(w, "</body></html>")

@@ -11,7 +11,7 @@ import templruntime "github.com/a-h/templ/runtime"
 
 import "github.com/openvibely/openvibely/web/templates/components"
 
-func repositorySyncPanel(projectID string) templ.Component {
+func repositorySyncPanel(projectID, fingerprint string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -28,38 +28,51 @@ func repositorySyncPanel(projectID string) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<section id=\"edit-project-sync\" role=\"tabpanel\" aria-labelledby=\"edit-project-sync-tab\" data-project-panel=\"sync\" data-sync-url=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<section id=\"edit-project-sync\" role=\"tabpanel\" aria-labelledby=\"edit-project-sync-tab\" data-project-panel=\"sync\" data-sync-fingerprint=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var2 string
-		templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/projects/" + projectID + "/repository-sync").ResolveURL(ctx)
+		templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fingerprint).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/repository_sync.templ`, Line: 6, Col: 172}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/repository_sync.templ`, Line: 6, Col: 150}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var2)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" hidden><style>\n   #edit-project-sync { --inspector-label-width:84px; --inspector-col-gap:8px; --inspector-press-scale:1; padding:10px 12px; }\n   #edit-project-sync [hidden] { display:none!important }\n   #edit-project-sync [data-sync-run] { margin-right:-5px }\n   #edit-project-sync [data-sync-run][aria-busy=true] svg { animation:spin 1s linear infinite }\n   #edit-project-sync-tab .short-name { display:none }\n   @media(max-width:600px){ #edit_project_modal [role=tab] { padding:0 2px } #edit-project-sync-tab .short-name { display:inline } #edit-project-sync-tab .full-name { display:none } }\n  </style><p role=\"status\" class=\"text-sm opacity-70\" data-sync-message>Loading repository…</p><button type=\"button\" class=\"btn btn-sm btn-outline mt-3\" data-sync-retry hidden>Retry</button><div data-sync-controls hidden><div class=\"inspector-section\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" data-sync-url=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var3 string
+		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/projects/" + projectID + "/repository-sync").ResolveURL(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/repository_sync.templ`, Line: 6, Col: 210}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "\" hidden><style>\n   #edit-project-sync { --inspector-label-width:84px; --inspector-col-gap:8px; --inspector-press-scale:1; padding:10px 12px; }\n   #edit-project-sync [hidden] { display:none!important }\n   #edit-project-sync [data-sync-run] { margin-right:-5px }\n   #edit-project-sync [data-sync-run][aria-busy=true] svg { animation:spin 1s linear infinite }\n   #edit-project-sync-tab .short-name { display:none }\n   @media(max-width:600px){ #edit_project_modal [role=tab] { padding:0 2px } #edit-project-sync-tab .short-name { display:inline } #edit-project-sync-tab .full-name { display:none } }\n  </style><p role=\"status\" class=\"text-sm opacity-70\" data-sync-message>Loading repository…</p><button type=\"button\" class=\"btn btn-sm btn-outline mt-3\" data-sync-retry hidden>Retry</button><div data-sync-controls hidden><div class=\"inspector-section\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, item := range []struct{ key, label string }{{"mode", "Mode"}, {"remote", "Remote"}, {"branch", "Branch"}, {"trigger", "Trigger"}} {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<button type=\"button\" class=\"inspector-property-row\" data-detail-property=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<button type=\"button\" class=\"inspector-property-row\" data-detail-property=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var3 string
-			templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(item.key).Resolve(ctx)
+			var templ_7745c5c3_Var4 string
+			templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(item.key).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
 				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/repository_sync.templ`, Line: 20, Col: 89}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\" aria-expanded=\"false\" aria-haspopup=\"dialog\" aria-controls=\"project-sync-picker\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "\" aria-expanded=\"false\" aria-haspopup=\"dialog\" aria-controls=\"project-sync-picker\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -67,12 +80,12 @@ func repositorySyncPanel(projectID string) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</button>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</button>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</div><p class=\"text-xs mt-3 text-warning\" data-sync-warning hidden></p><div class=\"flex items-center justify-end gap-1 mt-4\"><span class=\"text-xs opacity-70\" role=\"status\" data-sync-last></span> <button type=\"button\" class=\"inspector-header-icon-btn\" data-sync-run title=\"Sync now\" aria-label=\"Sync now\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 0 1 15.36-6.36L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.36 6.36L3 16m5 0H3v5\"></path></svg></button></div></div></section>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "</div><p class=\"text-xs mt-3 text-warning\" data-sync-warning hidden></p><div class=\"flex items-center justify-end gap-1 mt-4\"><span class=\"text-xs opacity-70\" role=\"status\" data-sync-last></span> <button type=\"button\" class=\"inspector-header-icon-btn\" data-sync-run title=\"Sync now\" aria-label=\"Sync now\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 0 1 15.36-6.36L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.36 6.36L3 16m5 0H3v5\"></path></svg></button></div></div></section>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -97,7 +110,7 @@ func repositorySyncPicker() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Var5 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_Var6 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -109,17 +122,17 @@ func repositorySyncPicker() templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<div data-options=\"mode\"><button type=\"button\" class=\"ov-menu-option w-full\" data-value=\"ff\">Fast-forward only</button> <button type=\"button\" class=\"ov-menu-option w-full\" data-value=\"mirror\">Mirror upstream (hard reset)</button></div><div data-options=\"remote\"></div><div data-options=\"branch\"></div><div data-options=\"trigger\"><button type=\"button\" class=\"ov-menu-option w-full\" data-value=\"manual\">Manual only</button> <button type=\"button\" class=\"ov-menu-option w-full\" data-value=\"before_task\">Before every task</button></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<div data-options=\"mode\"><button type=\"button\" class=\"ov-menu-option w-full\" data-value=\"ff\">Fast-forward only</button> <button type=\"button\" class=\"ov-menu-option w-full\" data-value=\"mirror\">Mirror upstream (hard reset)</button></div><div data-options=\"remote\"></div><div data-options=\"branch\"></div><div data-options=\"trigger\"><button type=\"button\" class=\"ov-menu-option w-full\" data-value=\"manual\">Manual only</button> <button type=\"button\" class=\"ov-menu-option w-full\" data-value=\"before_task\">Before every task</button></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = components.InspectorPicker("project-sync-picker").Render(templ.WithChildren(ctx, templ_7745c5c3_Var5), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = components.InspectorPicker("project-sync-picker").Render(templ.WithChildren(ctx, templ_7745c5c3_Var6), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<script>\n (()=>{\n  const modal=document.getElementById('edit_project_modal');\n  const panel=modal.querySelector('#edit-project-sync'), picker=modal.querySelector('#project-sync-picker');\n  const rows=Array.from(panel.querySelectorAll('[data-detail-property]'));\n  const run=panel.querySelector('[data-sync-run]'), last=panel.querySelector('[data-sync-last]');\n  const message=panel.querySelector('[data-sync-message]'), retry=panel.querySelector('[data-sync-retry]');\n  const warning=panel.querySelector('[data-sync-warning]');\n  let current,settings,fingerprint,loading=false,busy=false,initial='',lastTarget='',lastTime=0;\n  const ui=window.createInspectorPicker(modal,picker,()=>busy);\n  const group=key=>picker.querySelector('[data-options=\"'+key+'\"]');\n  const target=()=>settings.remote+'/'+settings.branch;\n  function render(){\n   for(const row of rows){\n    const key=row.dataset.detailProperty,value=settings[key];\n    row.dataset.value=value;\n    const option=Array.from(group(key).children).find(b=>b.dataset.value===value);\n    row.querySelector('[data-property-label]').textContent=option?.textContent||value||'Select…';\n   }\n   warning.hidden=settings.mode!=='mirror';\n   warning.textContent='Hard reset discards local commits and tracked changes on '+settings.branch+'. Untracked files in the way may also be removed.';\n   last.textContent=lastTarget===target() && lastTime ? 'Last synced '+new Date(lastTime*1000).toLocaleString() : 'Never synced';\n  }\n  async function request(body){\n   const response=await fetch(panel.dataset.syncUrl,body?{method:'POST',body}:{});\n   const data=await response.json().catch(()=>null);\n   if(!response.ok||!data) throw Error(data?.message||'Repository sync is unavailable.');\n   return data;\n  }\n  async function load(){\n   if(settings||loading)return;\n   loading=true;retry.hidden=true;message.textContent='Loading repository…';\n   try{\n    const data=await request();\n    for(const key of ['remote','branch']){\n     group(key).replaceChildren();\n     for(const value of data[key==='branch'?'branches':'remotes']||[]){\n      const button=document.createElement('button');button.type='button';button.dataset.value=value;\n      button.className='ov-menu-option w-full';button.textContent=value;group(key).append(button);\n     }\n    }\n    fingerprint=data.fingerprint;settings=data.settings;initial=JSON.stringify(settings);lastTarget=target();lastTime=data.last_sync;\n    render();message.hidden=!data.warning;\n    if(data.warning){message.textContent=data.warning;run.disabled=true;rows.filter(row=>row.dataset.detailProperty!=='trigger').forEach(row=>row.disabled=true)}\n    panel.querySelector('[data-sync-controls]').hidden=false;\n   }catch(e){message.textContent=e.message;retry.hidden=false}finally{loading=false}\n  }\n  retry.onclick=load;\n  modal.onSyncTab=active=>{ui.close();if(active)load()};\n  modal.addEventListener('close',()=>ui.close());\n  modal.querySelector('[data-project-tab-content]').addEventListener('scroll',()=>ui.close());\n  for(const row of rows)row.onclick=()=>{\n   current=row.dataset.detailProperty;\n   picker.querySelectorAll('[data-options]').forEach(g=>g.hidden=g.dataset.options!==current);\n   ui.open(row);\n  };\n  picker.addEventListener('click',e=>{\n   const choice=e.target.closest('button[data-value]');if(!choice||busy)return;\n   settings[current]=choice.dataset.value;render();ui.close();ui.returnFocus(rows.find(r=>r.dataset.detailProperty===current));\n  });\n  function append(body){for(const [key,value] of Object.entries(settings))body.set('sync_'+key,value)}\n  modal.syncSettings={\n   get busy(){return busy},\n   get changed(){return !!settings&&initial!==JSON.stringify(settings)},\n   saved(){initial=JSON.stringify(settings)},\n   async prepare(body){\n    if(settings.mode==='mirror'&&settings.trigger==='before_task'){\n     if(!await window.openVibelyConfirm('Hard reset '+settings.branch+' to '+target()+' before every task? '+warning.textContent))return false;\n     body.set('confirm_mirror','1');\n    }\n    append(body);return true;\n   }\n  };\n  run.onclick=async()=>{\n   if(busy)return;\n   if(modal.repositoryChanged()){window.showToast?.('Save the repository change and reopen settings first.','failed');return}\n   busy=true;run.disabled=true;rows.forEach(row=>row.disabled=true);\n   try{\n    const body=new URLSearchParams();append(body);\n    body.set('sync_fingerprint',fingerprint);\n    if(settings.mode==='mirror'){\n     if(!await window.openVibelyConfirm('Hard reset '+settings.branch+' to '+target()+' now? '+warning.textContent))return;\n     body.set('confirm_mirror','1');\n    }\n    run.setAttribute('aria-busy','true');last.textContent='Syncing…';\n    const data=await request(body);lastTime=data.last_sync;lastTarget=target();\n    window.showToast?.('Synced '+settings.branch+' with '+target(),'completed');\n   }catch(e){window.showToast?.(e.message,'failed')}\n   finally{busy=false;run.disabled=false;rows.forEach(row=>row.disabled=false);run.removeAttribute('aria-busy');render()}\n  };\n })();\n </script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<script>\n (()=>{\n  const modal=document.getElementById('edit_project_modal');\n  const panel=modal.querySelector('#edit-project-sync'), picker=modal.querySelector('#project-sync-picker');\n  const rows=Array.from(panel.querySelectorAll('[data-detail-property]'));\n  const run=panel.querySelector('[data-sync-run]'), last=panel.querySelector('[data-sync-last]');\n  const message=panel.querySelector('[data-sync-message]'), retry=panel.querySelector('[data-sync-retry]');\n  const warning=panel.querySelector('[data-sync-warning]');\n  const fingerprint=panel.dataset.syncFingerprint;\n  let current,settings,loading=false,busy=false,initial='',lastTarget='',lastTime=0;\n  const ui=window.createInspectorPicker(modal,picker,()=>busy);\n  const group=key=>picker.querySelector('[data-options=\"'+key+'\"]');\n  const target=()=>settings.remote+'/'+settings.branch;\n  function render(){\n   for(const row of rows){\n    const key=row.dataset.detailProperty,value=settings[key];\n    row.dataset.value=value;\n    const option=Array.from(group(key).children).find(b=>b.dataset.value===value);\n    row.querySelector('[data-property-label]').textContent=option?.textContent||value||'Select…';\n   }\n   warning.hidden=settings.mode!=='mirror';\n   warning.textContent='Hard reset discards local commits and tracked changes on '+settings.branch+'. Untracked files in the way may also be removed.';\n   last.textContent=lastTarget===target() && lastTime ? 'Last synced '+new Date(lastTime*1000).toLocaleString() : 'Never synced';\n  }\n  async function request(body){\n   const url=panel.dataset.syncUrl+(body?'':'?sync_fingerprint='+encodeURIComponent(fingerprint));\n   const response=await fetch(url,body?{method:'POST',body}:{});\n   const data=await response.json().catch(()=>null);\n   if(!response.ok||!data) throw Error(data?.message||'Repository sync is unavailable.');\n   return data;\n  }\n  async function load(){\n   if(settings||loading)return;\n   loading=true;retry.hidden=true;message.textContent='Loading repository…';\n   try{\n    const data=await request();\n    for(const key of ['remote','branch']){\n     group(key).replaceChildren();\n     for(const value of data[key==='branch'?'branches':'remotes']||[]){\n      const button=document.createElement('button');button.type='button';button.dataset.value=value;\n      button.className='ov-menu-option w-full';button.textContent=value;group(key).append(button);\n     }\n    }\n    settings=data.settings;initial=JSON.stringify(settings);lastTarget=target();lastTime=data.last_sync;\n    render();message.hidden=!data.warning;\n    if(data.warning){message.textContent=data.warning;run.disabled=true;rows.filter(row=>row.dataset.detailProperty!=='trigger').forEach(row=>row.disabled=true)}\n    panel.querySelector('[data-sync-controls]').hidden=false;\n   }catch(e){message.textContent=e.message;retry.hidden=false}finally{loading=false}\n  }\n  retry.onclick=load;\n  modal.onSyncTab=active=>{ui.close();if(active)load()};\n  modal.addEventListener('close',()=>ui.close());\n  modal.querySelector('[data-project-tab-content]').addEventListener('scroll',()=>ui.close());\n  for(const row of rows)row.onclick=()=>{\n   current=row.dataset.detailProperty;\n   picker.querySelectorAll('[data-options]').forEach(g=>g.hidden=g.dataset.options!==current);\n   ui.open(row);\n  };\n  picker.addEventListener('click',e=>{\n   const choice=e.target.closest('button[data-value]');if(!choice||busy)return;\n   settings[current]=choice.dataset.value;render();ui.close();ui.returnFocus(rows.find(r=>r.dataset.detailProperty===current));\n  });\n  function append(body){for(const [key,value] of Object.entries(settings))body.set('sync_'+key,value)}\n  modal.syncSettings={\n   get busy(){return busy},\n   get changed(){return !!settings&&initial!==JSON.stringify(settings)},\n   saved(){initial=JSON.stringify(settings)},\n   async prepare(body){\n    if(settings.mode==='mirror'&&settings.trigger==='before_task'){\n     if(!await window.openVibelyConfirm('Hard reset '+settings.branch+' to '+target()+' before every task? '+warning.textContent))return false;\n     body.set('confirm_mirror','1');\n    }\n    append(body);return true;\n   }\n  };\n  run.onclick=async()=>{\n   if(busy)return;\n   if(modal.repositoryChanged()){window.showToast?.('Save the repository change and reopen settings first.','failed');return}\n   busy=true;run.disabled=true;rows.forEach(row=>row.disabled=true);\n   try{\n    const body=new URLSearchParams();append(body);\n    body.set('sync_fingerprint',fingerprint);\n    if(settings.mode==='mirror'){\n     if(!await window.openVibelyConfirm('Hard reset '+settings.branch+' to '+target()+' now? '+warning.textContent))return;\n     body.set('confirm_mirror','1');\n    }\n    run.setAttribute('aria-busy','true');last.textContent='Syncing…';\n    const data=await request(body);lastTime=data.last_sync;lastTarget=target();\n    window.showToast?.('Synced '+settings.branch+' with '+target(),'completed');\n   }catch(e){window.showToast?.(e.message,'failed')}\n   finally{busy=false;run.disabled=false;rows.forEach(row=>row.disabled=false);run.removeAttribute('aria-busy');render()}\n  };\n })();\n </script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
