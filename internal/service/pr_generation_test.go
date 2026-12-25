@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +152,23 @@ func TestPRTitleAndLocalizedSections(t *testing.T) {
 		valid bool
 	}{{strings.Repeat("é", 119), true}, {strings.Repeat("é", 120), false}, {"Fix retries.", false}} {
 		_, ok := parsePRContent(strings.Replace(localized, "Corriger les tentatives", tc.title, 1), "Testing", "Recurring")
+		require.Equal(t, tc.valid, ok)
+	}
+}
+
+func TestPRBodyCharacterLimit(t *testing.T) {
+	const prefix = "## Summary\n- 改善\n\n## Testing\n- "
+	body := prefix + strings.Repeat("字", 30_000-utf8.RuneCountInString(prefix))
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{body, true},
+		{body + "字", false},
+	} {
+		output, err := json.Marshal(prContent{Title: "Improve retry handling", Body: tc.body})
+		require.NoError(t, err)
+		_, ok := parsePRContent(string(output), "Testing", "Recurring")
 		require.Equal(t, tc.valid, ok)
 	}
 }
