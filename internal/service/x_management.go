@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type XStatus struct {
+	AppRevision                                           string
 	Connection                                            channel.Connection
 	Assignment                                            channel.Assignment
 	Health                                                channel.Health
@@ -42,7 +44,7 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 		if err != nil {
 			return nil, err
 		}
-		v := XStatus{Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Paused: g.Paused, Problem: g.Problem}
+		v := XStatus{AppRevision: xDigest(string(g.App)), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Paused: g.Paused, Problem: g.Problem}
 		if json.Unmarshal([]byte(g.C.Config), &v.Options) != nil {
 			return nil, channel.ErrUnavailable
 		}
@@ -81,6 +83,8 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 }
 
 type XManage struct {
+	AppRevision                          string
+	Secret, AppBearer                    *string
 	Attempt, Outcome                     string
 	Connection, Operation, Handle, Field string
 	Revision                             int64
@@ -100,6 +104,8 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		return nil, channel.ErrConflict
 	}
 	switch in.Operation {
+	case "rotate_app":
+		return x.rotateApp(ctx, project, g, in)
 	case "uncertain":
 		return x.db.XUnconfirmedWrites(ctx, project, g.C)
 	case "reconcile":
@@ -187,4 +193,55 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		return m, x.db.RecordMember(ctx, o, in.Field, m, false)
 	}
 	return nil, channel.ErrUnavailable
+}
+
+// Rotation is explicit. Connecting a new account must never silently change
+// the credentials used by other projects and accounts.
+func (x *XAccounts) rotateApp(ctx context.Context, project string, g persistence.XGrant, in XManage) (any, error) {
+	if in.AppRevision != xDigest(string(g.App)) {
+		return nil, channel.ErrConflict
+	}
+	var app xApp
+	if err := x.unseal(appLabel(g.C), g.App, &app); err != nil {
+		return nil, err
+	}
+	next := app
+	for _, field := range []*string{in.Secret, in.AppBearer} {
+		if field == nil {
+			continue
+		}
+		if *field == "" || len(*field) > 4096 || strings.IndexFunc(*field, func(r rune) bool { return r <= 32 || r >= 127 }) >= 0 {
+			return nil, channel.ErrInvalidPolicy
+		}
+	}
+	if in.Secret != nil {
+		next.Secret = *in.Secret
+	}
+	if in.AppBearer != nil {
+		next.Bearer = *in.AppBearer
+	}
+	if next == app {
+		return nil, channel.ErrInvalidPolicy
+	}
+	sealed := x.seal(appLabel(g.C), next)
+	if err := x.db.XRotateApp(ctx, project, g, sealed); err != nil {
+		return nil, err
+	}
+	if app.Bearer != next.Bearer {
+		x.resetBearer(g.C, xDigest(app.Bearer))
+	}
+	if app.Secret != next.Secret {
+		// Healthy runtimes reload the secret on each token exchange. Wake any
+		// that exhausted their startup retries with an invalid client secret.
+		all, _ := x.db.Desired(ctx)
+		for _, c := range all {
+			if c.Provider == "x" && c.Enabled && !c.Legacy && c.Scope == g.C.Scope && c.OwnerID == g.C.OwnerID {
+				switch x.router.manager.Status(c.ID, time.Hour).State {
+				case "disconnected", "backoff":
+					_ = x.router.manager.Reconnect(c.ID)
+				}
+			}
+		}
+	}
+	return map[string]string{"AppRevision": xDigest(string(sealed))}, nil
 }

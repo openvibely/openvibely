@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 )
 
 type xStream struct {
+	bearerID  string
 	connected bool
 	members   map[string]*xRuntime
 	cancel    context.CancelFunc
@@ -27,6 +29,35 @@ type xActivity struct {
 	Payload XTweet `json:"payload"`
 	ID      string `json:"subscription_id"`
 	Webhook string `json:"webhook_id"`
+}
+
+var errXBearerChanged = errors.New("X app bearer changed")
+
+// Detach the whole old stream before waking any member. Otherwise the first
+// account to rejoin could attach to the old bearer while others are leaving.
+func (x *XAccounts) resetBearer(c channel.Connection, oldID string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	wake := func(r *xRuntime) {
+		select {
+		case r.ended <- errXBearerChanged:
+		default:
+		}
+	}
+	if s := x.streams[c.Scope]; s != nil && s.bearerID == oldID {
+		delete(x.streams, c.Scope)
+		s.cancel()
+		for _, r := range s.members {
+			wake(r)
+		}
+		clear(s.members)
+	}
+	for _, f := range x.fallbacks {
+		r := f.runtime
+		if r.c.Scope == c.Scope && r.c.OwnerID == c.OwnerID && r.bearerID == oldID {
+			wake(r)
+		}
+	}
 }
 
 func (r *xRuntime) leaveStream() {
@@ -54,6 +85,9 @@ func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToke
 	if r.unseal(appLabel(r.c), g.App, &app) != nil {
 		return channel.ErrTerminal
 	}
+	r.mu.Lock()
+	r.bearerID = xDigest(app.Bearer)
+	r.mu.Unlock()
 	if app.Bearer == "" {
 		return errXNoBearer
 	}
@@ -103,9 +137,12 @@ func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToke
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s = r.streams[r.c.Scope]
+	if s != nil && s.bearerID != r.bearerID {
+		return errXTransport
+	}
 	if s == nil {
 		streamCtx, cancel := context.WithCancel(context.Background())
-		s = &xStream{members: map[string]*xRuntime{}, cancel: cancel}
+		s = &xStream{bearerID: r.bearerID, members: map[string]*xRuntime{}, cancel: cancel}
 		r.streams[r.c.Scope] = s
 		go r.XAccounts.listen(streamCtx, s, g, app.Bearer)
 	}
