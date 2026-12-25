@@ -85,9 +85,12 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, err)
 	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
 	longPoll := strings.Repeat("Review this release. ", 17) + "Do not publish. Draft only."
-	var allowPoll, rejectNext atomic.Bool
+	var allowPoll, rejectNext, privateFollow atomic.Bool
 	polls := make(chan string, 8)
 	api.Hook = func(req *http.Request) (int, string) {
+		if req.Method == http.MethodPost && req.URL.Path == "/2/users/11/following" && privateFollow.Swap(false) {
+			return 200, `{"data":{"following":false,"pending_follow":true}}`
+		}
 		if req.URL.Path == "/2/tweets" && rejectNext.Swap(false) {
 			return 403, "{}"
 		}
@@ -226,7 +229,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Equal(t, "104", cursor)
 	require.False(t, router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", Message: "ambiguous"}).OK)
 	require.False(t, router.Send(ctx, other.ID, SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "wrong"}).OK)
-	approve := func() {
+	approveWithMessage := func(expected string) {
 		t.Helper()
 		alerts, err := env.Alerts.ListByProject(ctx, p.ID, 20)
 		require.NoError(t, err)
@@ -244,12 +247,13 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		require.NoError(t, err)
 		for _, item := range latest {
 			if item.ID == alert {
-				require.Equal(t, "Channel delivery outcome: sent", item.Message)
+				require.Equal(t, expected, item.Message)
 				return
 			}
 		}
 		t.Fatal("missing reviewed alert")
 	}
+	approve := func() { t.Helper(); approveWithMessage("Channel delivery outcome: sent") }
 	for _, o := range []channel.Origin{a, b} {
 		reply := channel.Action{Origin: o, Kind: "account", Operation: "reply", Target: o.Conversation, Thread: o.Parent, Body: "reply " + o.Account}
 		require.True(t, router.sendBound(ctx, reply, nil).PendingReview)
@@ -297,7 +301,11 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	approve()
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "video", Media: "AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t"}).PendingReview)
 	approve()
-	for _, op := range []string{"follow", "unfollow", "follow"} {
+	privateFollow.Store(true)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "follow", User: "77"}).PendingReview)
+	approveWithMessage("Follow request sent, awaiting approval.")
+	// An uncertain reservation would block a new follow after cancellation.
+	for _, op := range []string{"unfollow", "follow"} {
 		require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: op, User: "77"}).PendingReview)
 		approve()
 	}
