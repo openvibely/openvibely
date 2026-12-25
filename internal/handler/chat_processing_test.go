@@ -8449,7 +8449,7 @@ func TestProcessStreamingResponseConstructsRealHardenedGitHubRuntimeOnceFor50Too
 	automationContext := models.AutomationContext{ProjectID: project.ID, OriginTask: true}
 
 	h.processStreamingResponse(streamingResponseParams{
-		ExecID: execution.ID, TaskID: task.ID, Message: execution.PromptSent, Agent: agent,
+		CancellationContext: ctx, ExecID: execution.ID, TaskID: task.ID, Message: execution.PromptSent, Agent: agent,
 		ProjectID: project.ID, IsTaskFollowup: true, Task: task, AutomationContext: &automationContext,
 	})
 

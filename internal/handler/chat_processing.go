@@ -805,17 +805,18 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 
 	// Preparation may have waited on Git or lifecycle hooks. Recheck the
 	// current grant before the first provider call, not just the watcher tick.
-	if h.projectAccessSvc != nil && ctx.Err() == nil {
-		var err error
+	checkTurnAccess := func() error {
+		if h.projectAccessSvc == nil || ctx.Err() != nil {
+			return nil
+		}
 		if params.IsTaskFollowup || isVerifiedChannelRun(params) {
-			err = h.requireFollowupAccess(ctx, params)
-		} else {
-			err = h.projectAccessSvc.Require(ctx, params.ProjectID, authz.Edit)
+			return h.requireFollowupAccess(ctx, params)
 		}
-		if err != nil {
-			h.cancelUnauthorizedTurn(params, admissionStatus)
-			return
-		}
+		return h.projectAccessSvc.Require(ctx, params.ProjectID, authz.Edit)
+	}
+	if err := checkTurnAccess(); err != nil {
+		h.cancelUnauthorizedTurn(params, admissionStatus)
+		return
 	}
 	if cancelIfDenied(nil) {
 		return
@@ -981,8 +982,15 @@ modelLoop:
 		firstModelCall = false
 		steeringCallbackParams = nil
 		attemptSteering = preparedSteeringBatch{}
+		// A provider can return before the next permission watcher tick.
+		if accessErr := checkTurnAccess(); accessErr != nil {
+			err = accessErr
+		}
 		if err != nil || ctx.Err() != nil {
 			finishSteeringAttachments(pendingSteering, false)
+			if cancelIfDenied(err) {
+				return
+			}
 			if h.threadInputRepo != nil {
 				if markErr := h.threadInputRepo.MarkProviderSteeringAmbiguous(steeringCleanupContext(ctx), ambiguousSteeringIDs(err)); markErr != nil {
 					applog.Infof("[handler] processStreamingResponse exec=%s error preserving ambiguous OpenAI steering: %v", params.ExecID, markErr)
@@ -996,6 +1004,9 @@ modelLoop:
 			break
 		}
 		if err := h.commitPreparedSteeringInputs(ctx, params, pendingSteering); err != nil {
+			if cancelIfDenied(err) {
+				return
+			}
 			h.requeueUncommittedSteering(ctx, params.ExecID, pendingSteering)
 			pendingSteering = preparedSteeringBatch{}
 			finalizeLifecycle(err, result.ChatContext)
@@ -1027,6 +1038,9 @@ modelLoop:
 		}
 		pendingSteering = preparedAfter
 		applog.Infof("[handler] processStreamingResponse exec=%s prepared %d steering inputs for continuation", params.ExecID, pendingSteering.count())
+	}
+	if cancelIfDenied(err) {
+		return
 	}
 	durationMs := time.Since(start).Milliseconds()
 	output := result.Output
@@ -1082,6 +1096,9 @@ modelLoop:
 		params.ExecID, params.TaskID, tokensUsed, durationMs, len(output))
 
 	if replayErr := h.persistSteeringReplayHistory(ctx, params, result.Output); replayErr != nil {
+		if cancelIfDenied(replayErr) {
+			return
+		}
 		finalizeLifecycle(replayErr, result.ChatContext)
 		applog.Infof("[handler] processStreamingResponse exec=%s error preserving steering replay history: %v", params.ExecID, replayErr)
 		h.completeWithFailure(ctx, params.ExecID, params.TaskID, replayErr.Error(), durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
@@ -1090,6 +1107,9 @@ modelLoop:
 	}
 	completionOutcome, completionErr := h.completeTaskSuccess(ctx, params.ExecID, params.TaskID, output, params.WorkDir, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
 	if completionErr != nil {
+		if cancelIfDenied(completionErr) {
+			return
+		}
 		finalizeLifecycle(completionErr, result.ChatContext)
 		applog.Infof("[handler] processStreamingResponse exec=%s task=%s completion policy failed: %v", params.ExecID, params.TaskID, completionErr)
 		status := h.completeWithFinalizationError(ctx, params.ExecID, params.TaskID, completionErr, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)

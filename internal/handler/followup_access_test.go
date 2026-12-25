@@ -388,3 +388,57 @@ func TestRevokedBeforeStreamingCancelsWithoutFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestRevokedDuringStreamingClosesExecution(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := t.Context()
+	h := tc.handler
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.SetRunIdentityStore(tc.stores.RunIdentities)
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, invite, "revoked-chat", "long-password-value", "")
+	require.NoError(t, err)
+	h.executionStreamHub = events.NewExecutionStreamHub()
+	model := createAgent(t, tc.llmConfigRepo)
+	for _, wait := range []bool{true, false} {
+		t.Run(fmt.Sprintf("waitForWatcher=%t", wait), func(t *testing.T) {
+			require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
+			actor := models.WithPrincipal(ctx, user.Principal)
+			task := &models.Task{Title: t.Name(), ProjectID: "default", Category: models.CategoryChat, Status: models.StatusRunning}
+			require.NoError(t, tc.stores.Tasks.Create(actor, task))
+			exec := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecRunning}
+			require.NoError(t, tc.stores.Executions.Create(actor, exec))
+			caller := testutil.NewMockLLMCaller()
+			caller.Response = "late result"
+			caller.OnCall = func(run context.Context, _ testutil.MockLLMCall) {
+				require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "viewer"))
+				if wait {
+					select {
+					case <-run.Done():
+						require.ErrorIs(t, context.Cause(run), authz.ErrDenied)
+					case <-time.After(5 * time.Second):
+						t.Fatal("revocation did not interrupt streaming")
+					}
+				}
+			}
+			h.llmSvc.SetLLMCaller(caller)
+			h.processStreamingResponse(streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PrincipalID: "user:" + user.UserID, Agent: *model, Message: "hello"})
+			require.Equal(t, 1, caller.CallCount())
+			owner := targetOwnerContext(t)
+			stored, err := tc.stores.Executions.GetByID(owner, exec.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecCancelled, stored.Status)
+			card, err := tc.stores.Tasks.GetByID(owner, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusCancelled, card.Status)
+			require.Equal(t, models.CategoryChat, card.Category)
+			alerts, err := tc.stores.Alerts.ListByProject(owner, task.ProjectID, 10)
+			require.NoError(t, err)
+			require.Empty(t, alerts)
+		})
+	}
+}
