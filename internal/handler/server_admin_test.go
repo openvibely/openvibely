@@ -63,7 +63,10 @@ func TestServerAdministrationAndNavigation(t *testing.T) {
 	require.Equal(t, 403, orgRequest(e, "POST", "/organization", url.Values{"name": {"Other"}}, bob).Code)
 	require.Equal(t, 303, change(bob, models.BootstrapUserID, "demote"))
 	nav(alice, false)
-	for _, path := range []string{"/settings/server", "/settings/updates", "/settings/computer", "/workers/stats/models", "/workers/stats/projects", "/workers/stats/global"} {
+	for _, path := range []string{"/workers", "/settings/workers"} {
+		require.Equal(t, http.StatusForbidden, orgRequest(e, "GET", path, nil, alice).Code, path)
+	}
+	for _, path := range []string{"/settings/server", "/settings/updates", "/settings/computer"} {
 		require.Equal(t, 404, orgRequest(e, "GET", path, nil, alice).Code, path)
 	}
 	for _, path := range []string{"/workers", "/settings/updates", "/settings/computer", "/api/system/update/apply", "/api/system/update/cancel"} {

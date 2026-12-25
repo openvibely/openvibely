@@ -236,7 +236,7 @@ type projectWorkerLimitArgs struct {
 	Limit     int
 }
 type workerLimitResult struct {
-	Max, Running, Total, Queue         int
+	Max, Total, Queue                  int
 	Projects                           []pages.ProjectWorkerStats
 	Models                             []pages.ModelWorkerStats
 	ProjectsAvailable, ModelsAvailable bool
@@ -294,7 +294,6 @@ var actProjectWorkerLimit = defineAction("project.worker_limit", func(h *Handler
 	// Return the updated worker settings content for HTMX
 	maxGlobalWorkers, _ := h.workerRepo.GetMaxWorkers(ctx)
 	queueSize := h.workerSvc.QueueSize()
-	runningWorkers := h.workerSvc.NumWorkers()
 	totalRunning := h.workerSvc.TotalRunning()
 
 	projectStats, projectStatsAvailable := h.buildProjectWorkerStats(ctx)
@@ -309,5 +308,5 @@ var actProjectWorkerLimit = defineAction("project.worker_limit", func(h *Handler
 		}
 		projectStats = visible
 	}
-	return workerLimitResult{Max: maxGlobalWorkers, Running: runningWorkers, Total: totalRunning, Queue: queueSize, Projects: projectStats, Models: modelStats, ProjectsAvailable: projectStatsAvailable, ModelsAvailable: modelStatsAvailable}, nil
+	return workerLimitResult{Max: maxGlobalWorkers, Total: totalRunning, Queue: queueSize, Projects: projectStats, Models: modelStats, ProjectsAvailable: projectStatsAvailable, ModelsAvailable: modelStatsAvailable}, nil
 })

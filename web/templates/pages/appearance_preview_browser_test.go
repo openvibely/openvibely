@@ -280,12 +280,14 @@ func TestBrowserFunctional_PromptRailPreference(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"#chat", "prompt-rail-pref", func(b *composerFocusCDP) {
 		b.waitFor("preference ready", `String(!!window.selectOpenVibelyDisplay && document.readyState==='complete')`, "true")
 		b.waitFor("default rail", `openVibelyDisplay.get('promptRail')`, "default")
-		b.evaluate(`var railProbe=document.createElement('div');railProbe.className='ov-prompt-navigation';railProbe.innerHTML='<button class="ov-prompt-marker" data-hovered></button><button class="ov-prompt-marker" style="--prompt-progress:.65"></button>';document.body.append(railProbe);'ready'`)
-		for _, theme := range []string{"openvibely-indigo", "openvibely-midnight", "openvibely-light"} {
+		b.evaluate(`var railProbe=document.createElement('div');railProbe.className='ov-prompt-navigation';railProbe.innerHTML='<button class="ov-prompt-marker" data-hovered></button><button class="ov-prompt-marker" style="--prompt-progress:.65"></button><button class="ov-prompt-marker"></button>';document.body.append(railProbe);'ready'`)
+		for _, theme := range []string{"openvibely-indigo", "openvibely-midnight", "openvibely-light", "vscode-default-high-contrast", "vscode-default-high-contrast-light"} {
 			b.evaluate(`applyOpenVibelyTheme('` + theme + `', false); 'applied'`)
 			b.waitFor("rail styles match independent previews", `(()=>{
                 const cards=[...document.querySelectorAll('[data-display-pref="promptRail"]')];
                 const gradient=el=>getComputedStyle(el.querySelector('.ov-prompt-marker:nth-child(2)'),'::before').backgroundImage;
+                const idle=el=>getComputedStyle(el.querySelector('.ov-prompt-marker:last-child'),'::before').opacity;
+                if(cards.some(card=>idle(card)!==idle(railProbe)))return 'idle opacity mismatch';
                 const previews=cards.map(gradient);
                 if(cards.length!==3 || new Set(previews).size!==3)return JSON.stringify(previews);
                 if(!cards.every(card=>card.offsetWidth>0))return 'hidden cards';

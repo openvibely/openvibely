@@ -28,7 +28,7 @@ func (h *Handler) projectAccessBoundary(next echo.HandlerFunc) echo.HandlerFunc 
 			}
 			fallthrough
 		case "/settings/server", "/settings/updates", "/settings/computer", "/api/system/update/apply", "/api/system/update/cancel",
-			"/workers", "/settings/workers", "/workers/stats/global", "/workers/stats/projects", "/workers/stats/models",
+			"/workers", "/settings/workers",
 			"/api/capacity/global", "/api/capacity/models", "/api/capacity/models/:modelId":
 			if err := h.requireServerAdmin(c.Request().Context()); err != nil {
 				if errors.Is(err, authz.ErrDenied) && c.Request().Method == http.MethodGet && (c.Path() == "/workers" || c.Path() == "/settings/workers") {
