@@ -33,6 +33,7 @@ type XMention struct {
 }
 
 type XStore interface {
+	XAdvanceCheckpoint(context.Context, channel.Connection, string, string) error
 	XStageMention(context.Context, channel.Connection, string, XMention) (bool, error)
 	XNextMention(context.Context, string, string) (XMention, error)
 	XDiscardMention(context.Context, string, string, int64) error

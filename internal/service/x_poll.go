@@ -90,13 +90,23 @@ func (r *xRuntime) pollMentions(ctx context.Context, lease string) error {
 		q.Set("pagination_token", result.Meta.Next)
 	}
 	slices.Reverse(batch)
+	var last string
 	for _, m := range batch {
-		if age := time.Since(m.Created); age > 5*time.Minute || age < -time.Minute {
+		if !xNumeric.MatchString(m.ID) || m.Created.IsZero() || time.Until(m.Created) > time.Minute {
+			continue
+		}
+		last = m.ID
+		if time.Since(m.Created) > 5*time.Minute {
 			continue
 		}
 		if err := r.acceptStream(ctx, lease, m.XTweet); err != nil {
 			return err
 		}
+	}
+	// Accepted mentions already moved the checkpoint in the handoff transaction.
+	// Include trailing rejections only after the entire batch was handled.
+	if last != "" {
+		return r.db.XAdvanceCheckpoint(ctx, r.c, lease, last)
 	}
 	return nil
 }
