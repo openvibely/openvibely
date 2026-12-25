@@ -68,6 +68,7 @@ type XAccounts struct {
 	pending   map[string]xConsent
 	streams   map[string]*xStream
 	fallbacks map[string]xFallback
+	alerts    *AlertService
 }
 
 func NewXAccounts(db persistence.XStore, s *XService, key, redirect string, transport http.RoundTripper) *XAccounts {
@@ -373,6 +374,9 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 		return errXUnauthorized
 	}
 	if res.StatusCode == 403 {
+		if path == "/activity/subscriptions" {
+			return errXStreamDenied
+		}
 		return channel.ErrTerminal
 	}
 	if res.StatusCode >= 500 {

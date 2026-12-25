@@ -110,6 +110,9 @@ func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToke
 		go r.XAccounts.listen(streamCtx, s, g, app.Bearer)
 	}
 	s.members[r.c.Account] = r
+	if s.connected {
+		r.signalConnected()
+	}
 	return nil
 }
 func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant, bearer string) {
@@ -151,11 +154,17 @@ func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant
 	if res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != 429 && res.StatusCode != 408 {
 		failure = channel.ErrTerminal
 	}
+	if res.StatusCode == 401 || res.StatusCode == 403 {
+		failure = errXStreamDenied
+	}
 	if res.StatusCode != 200 {
 		return
 	}
 	x.mu.Lock()
 	s.connected = true
+	for _, r := range s.members {
+		r.signalConnected()
+	}
 	x.mu.Unlock()
 	scan := bufio.NewScanner(res.Body)
 	scan.Buffer(nil, 1<<20)

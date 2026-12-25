@@ -44,6 +44,8 @@ Repeat for each account. For new consent on an existing connection include `Conn
 
 If `AppBearer` is omitted or streaming fails, OpenVibely uses the account's OAuth token to [read mentions](https://docs.x.com/x-api/users/get-mentions) immediately and then every 60 seconds. These reads can incur charges. With a bearer configured, transient failures retry streaming with exponential backoff up to one minute. Access denials retry after 15 minutes. Polling stops when streaming resumes. Shared rate limits and spending caps still apply to all operations. Stream failures alone do not disable posting or scheduled sends.
 
+If X denies stream or subscription access (HTTP 401 or 403), a warning toast opens the project’s Alerts page when clicked. Each affected account gets one warning until streaming recovers. Omitting the app bearer intentionally uses polling without this warning.
+
 Both paths check the author, Run as binding and current permissions. Self-posts, reposts, deliveries over five minutes old and duplicate posts on that connection do not run commands. Each accepted post has a durable receipt and checkpoint alongside its work. Polling reads up to eight pages per pass, oldest posts processed first. High volume, outages, protected posts and implicit replies can leave gaps. No personal session is used.
 
 Inspect `Streaming`, `Polling`, `Problem`, `StreamRetryAt`, `Paused` and `LastGap` in `GET /channels/x/accounts?project_id=PROJECT`. `Polling` indicates fallback mode. Check `Problem` for failed reads and `Paused` for spending or rate limits. `StreamRetryAt` and `LastGap` are Unix timestamps for the next stream attempt and the last possible interruption. A missing app bearer leaves the account in polling mode with no stream retry scheduled.

@@ -1347,6 +1347,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		accounts := service.NewXAccounts(db, xSvc, os.Getenv("OV_X_GRANT_KEY"), os.Getenv("OV_X_REDIRECT_URI"), nil)
 		h.SetXAccounts(accounts)
 		if accounts != nil {
+			accounts.SetAlertService(alertSvc)
 			oauthRefreshSvc.RegisterChannel(accounts.RefreshGrants)
 		}
 		go func() {

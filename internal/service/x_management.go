@@ -119,6 +119,9 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		x.router.manager.Stop(id)
 		err = x.router.ReloadConnections(ctx)
 		if in.Operation != "enable" {
+			if x.alerts != nil {
+				_ = x.alerts.xStreamAlert(ctx, project, g.C, false)
+			}
 			var t xToken
 			if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
 				return nil, channel.ErrTerminal
