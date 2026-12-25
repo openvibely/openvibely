@@ -38,9 +38,6 @@ func (x *XAccounts) ensureToken(ctx context.Context, c channel.Connection, rejec
 		if oauthrefresh.Fresh(t.Access, rejected, time.Unix(t.Until, 0), minTTL) {
 			return current, true, nil
 		}
-		if delay := time.Until(time.Unix(g.Paused, 0)); delay > 0 {
-			return current, false, errors.Join(channel.ErrRefreshPending, channel.RetryAfter{Delay: delay})
-		}
 		return current, false, nil
 	}
 	if v, done, err := observe(); done || err != nil {

@@ -16,7 +16,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +28,7 @@ import (
 
 var xNumeric = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 var xHandle = regexp.MustCompile(`^[a-zA-Z0-9_]{1,15}$`)
-var errXBudget = errors.New("X spending estimate or shared rate limit reached")
+var errXBudget = errors.New("X estimated spending cap reached")
 var errXTransport = errors.New("X request unconfirmed")
 
 type XOptions = channel.XOptions
@@ -256,6 +255,10 @@ func (t xToken) valid(scopes []string) bool {
 	return true
 }
 func (x *XAccounts) oauth(ctx context.Context, g persistence.XGrant, op string, q url.Values, t *xToken) error {
+	endpoint := "POST /oauth2/" + op
+	if err := x.checkRate(ctx, g, endpoint); err != nil {
+		return err
+	}
 	var app xApp
 	if x.unseal(appLabel(g.C), g.App, &app) != nil {
 		return channel.ErrTerminal
@@ -276,12 +279,10 @@ func (x *XAccounts) oauth(ctx context.Context, g persistence.XGrant, op string, 
 		return errXTransport
 	}
 	defer res.Body.Close()
+	if err := x.recordRate(ctx, g, endpoint, res); err != nil {
+		return err
+	}
 	if res.StatusCode != 200 {
-		if res.StatusCode == 429 {
-			until := xRetryTime(res)
-			_ = x.db.XPause(ctx, g.C.Scope, until)
-			return channel.RetryAfter{Delay: time.Until(time.Unix(until, 0))}
-		}
 		if q.Get("grant_type") == "refresh_token" {
 			if res.StatusCode >= 500 || res.StatusCode == 408 {
 				return errXTransport
@@ -363,15 +364,16 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 	}
 	req.Header.Set("Authorization", "Bearer "+t.Access)
 	req.Header.Set("Content-Type", "application/json")
+	endpoint := xEndpoint(method, path)
+	if err = x.checkRate(ctx, g, endpoint); err != nil {
+		return err
+	}
 	// Only removing this grant's recorded subscription may proceed without
 	// spending headroom. Otherwise the cap itself prevents stopping delivery.
 	cleanup := method == http.MethodDelete && strings.HasPrefix(path, "/activity/subscriptions/")
 	if cleanup {
 		if !xNumeric.MatchString(g.Subscription) || path != "/activity/subscriptions/"+g.Subscription {
 			return channel.ErrConflict
-		}
-		if delay := time.Until(time.Unix(g.Paused, 0)); delay > 0 {
-			return channel.RetryAfter{Delay: delay}
 		}
 	} else if err = x.reserve(ctx, g); err != nil {
 		return err
@@ -386,15 +388,8 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 		return errXTransport
 	}
 	defer res.Body.Close()
-	if res.StatusCode == 429 || res.Header.Get("x-rate-limit-remaining") == "0" {
-		until := xRetryTime(res)
-		// A throttled cleanup must not pause the other receivers on this stream.
-		if !cleanup {
-			_ = x.db.XPause(ctx, g.C.Scope, until)
-		}
-		if res.StatusCode == 429 {
-			return channel.RetryAfter{Delay: time.Until(time.Unix(until, 0))}
-		}
+	if err = x.recordRate(ctx, g, endpoint, res); err != nil {
+		return err
 	}
 	if res.StatusCode == 401 {
 		return errXUnauthorized
@@ -421,22 +416,6 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 		return errXTransport
 	}
 	return nil
-}
-
-func xRetryTime(res *http.Response) int64 {
-	until, _ := strconv.ParseInt(res.Header.Get("x-rate-limit-reset"), 10, 64)
-	retry, _ := strconv.ParseInt(res.Header.Get("Retry-After"), 10, 64)
-	now := time.Now().Unix()
-	if date, e := http.ParseTime(res.Header.Get("Retry-After")); e == nil && date.Unix() > until {
-		until = date.Unix()
-	}
-	if until < now+retry {
-		until = now + retry
-	}
-	if until <= now {
-		until = now + 900
-	}
-	return until
 }
 
 func (x *XAccounts) reserve(ctx context.Context, g persistence.XGrant) error {

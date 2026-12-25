@@ -24,10 +24,13 @@ import (
 
 func TestXOAuthAccountsHTTP(t *testing.T) {
 	for _, origin := range []string{"http://127.0.0.1:9111", "https://ov.example.org"} {
-		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin) })
+		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, false) })
 	}
 }
-func testXHTTP(t *testing.T, origin string) {
+func TestXStreamThrottleHTTP(t *testing.T) {
+	testXHTTP(t, "https://ov.example.org", true)
+}
+func testXHTTP(t *testing.T, origin string, throttle bool) {
 	h, e, _, env := setupTestHandlerWithStores(t)
 	p := createProject(t, h, "Accounts")
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
@@ -69,6 +72,9 @@ func testXHTTP(t *testing.T, origin string) {
 			newStreams.Add(1)
 		}
 		if req.URL.Path == "/2/activity/stream" && deny.Load() {
+			if throttle {
+				return 429, `{"limit_scope":"app","retry_after":90}`
+			}
 			return 403, "{}"
 		}
 		if strings.HasSuffix(req.URL.Path, "/mentions") {
@@ -167,6 +173,14 @@ func testXHTTP(t *testing.T, origin string) {
 	}
 	alerts, err := env.Alerts.ListByProject(ctx, p.ID, 10)
 	require.NoError(t, err)
+	if throttle {
+		require.Empty(t, alerts)
+		for _, v := range accounts {
+			require.Zero(t, v.Paused)
+			require.Greater(t, v.RateLimits["GET /activity/stream"], time.Now().Unix()+60)
+		}
+		return
+	}
 	if bearer == "" {
 		require.Empty(t, alerts)
 		require.Empty(t, sub)

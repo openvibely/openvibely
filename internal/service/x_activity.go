@@ -91,6 +91,12 @@ func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToke
 	if app.Bearer == "" {
 		return errXNoBearer
 	}
+	// A restart during a stream cooldown should go straight to polling.
+	if s == nil {
+		if err := r.checkRate(ctx, g, xStreamEndpoint); err != nil {
+			return err
+		}
+	}
 	// Only subscribe when the user-context listing confirms no existing match.
 	var list struct {
 		Data []xActivity
@@ -168,6 +174,10 @@ func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant
 		}
 		s.cancel()
 	}()
+	if err := x.checkRate(ctx, g, xStreamEndpoint); err != nil {
+		failure = err
+		return
+	}
 	if err := x.reserve(ctx, g); err != nil {
 		failure = err
 		return
@@ -183,10 +193,9 @@ func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant
 		return
 	}
 	defer res.Body.Close()
-	if res.StatusCode == 429 {
-		until := xRetryTime(res)
-		_ = x.db.XPause(ctx, g.C.Scope, until)
-		failure = channel.RetryAfter{Delay: time.Until(time.Unix(until, 0))}
+	if err := x.recordRate(ctx, g, xStreamEndpoint, res); err != nil {
+		failure = err
+		return
 	}
 	if res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != 429 && res.StatusCode != 408 {
 		failure = channel.ErrTerminal
