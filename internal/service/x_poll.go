@@ -49,17 +49,17 @@ func (r *xRuntime) pollMentions(ctx context.Context, lease string) error {
 }
 
 // A stream event can advance the live checkpoint while recovery backs off.
-// Keep the earlier cursor until the missed interval is covered or ages out.
+// Keep the earlier cursor until the missed interval is covered.
 type xGapRecovery struct {
-	cursor  string
-	expires time.Time
-	delay   time.Duration
-	retry   <-chan time.Time
+	cursor string
+	active bool
+	delay  time.Duration
+	retry  <-chan time.Time
 }
 
 func (g *xGapRecovery) schedule(err error) {
 	next, delay := xRetryBackoff(g.delay, err)
-	if err == nil || errors.Is(err, channel.ErrTerminal) || !next.Before(g.expires) {
+	if err == nil || errors.Is(err, channel.ErrTerminal) {
 		*g = xGapRecovery{}
 		return
 	}
@@ -76,7 +76,9 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryC
 		cursor = *recoveryCursor
 	}
 	state := xPollState{Since: cursor}
-	if data, ok := strings.CutPrefix(saved, "x-poll:"); ok {
+	if start, ok := strings.CutPrefix(saved, "x-start:"); ok {
+		state.Start = start
+	} else if data, ok := strings.CutPrefix(saved, "x-poll:"); ok {
 		if err := json.Unmarshal([]byte(data), &state); err != nil {
 			return err
 		}
@@ -94,6 +96,10 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryC
 		if err := r.pollMentionBatch(ctx, lease, &state, true); err != nil {
 			return err
 		}
+	}
+	if state.Newest == "" && state.Start != "" && r.opts.ConnectedAt.IsZero() {
+		// Unlike an interrupted page, a start time can yield to a live checkpoint.
+		return r.db.XSavePoll(ctx, r.c, lease, "", "x-start:"+state.Start)
 	}
 	if state.Newest != "" || saved != "" {
 		return r.db.XSavePoll(ctx, r.c, lease, state.Newest, "")
@@ -125,13 +131,27 @@ func xUnavailableResource(raw json.RawMessage) bool {
 		(problem.ResourceID != "" && strings.HasSuffix(problem.Type, "/not-authorized-for-resource"))
 }
 
+func (r *xRuntime) validMentionTime(created time.Time) bool {
+	return !created.IsZero() && !created.Before(r.opts.ConnectedAt) && time.Until(created) <= time.Minute
+}
+
 func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xPollState, saved bool) error {
 	q := url.Values{"max_results": {"100"}, "tweet.fields": {"author_id,conversation_id,referenced_tweets,created_at,note_tweet"}}
 	if xNumeric.MatchString(state.Since) {
 		q.Set("since_id", state.Since)
 	} else {
 		if state.Start == "" {
-			state.Start = time.Now().UTC().Add(-5 * time.Minute).Format(time.RFC3339)
+			start := r.opts.ConnectedAt
+			if start.IsZero() {
+				// Older connections without a checkpoint have no recorded setup date.
+				// Pin the first query even when it returns no mentions.
+				state.Start = time.Now().UTC().Format(time.RFC3339)
+				if err := r.db.XSavePoll(ctx, r.c, lease, "", "x-start:"+state.Start); err != nil {
+					return err
+				}
+			} else {
+				state.Start = start.Format(time.RFC3339)
+			}
 		}
 		q.Set("start_time", state.Start)
 	}
@@ -197,7 +217,7 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 		}
 		batch = append(batch, result.Data...)
 		token = result.Meta.Next
-		if token == "" || (len(result.Data) > 0 && time.Since(result.Data[len(result.Data)-1].Created) > 5*time.Minute) {
+		if token == "" {
 			break
 		}
 		if seen[token] {
@@ -225,7 +245,7 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 	last := state.Newest
 	var previous string
 	for _, m := range batch {
-		if !xNumeric.MatchString(m.ID) || m.Created.IsZero() || time.Until(m.Created) > time.Minute {
+		if !xNumeric.MatchString(m.ID) || !r.validMentionTime(m.Created) {
 			continue
 		}
 		if previous == m.ID {
@@ -234,9 +254,6 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 		previous = m.ID
 		if xTweetIDLess(last, m.ID) {
 			last = m.ID
-		}
-		if time.Since(m.Created) > 5*time.Minute {
-			continue
 		}
 		if err := r.acceptStream(ctx, lease, m.XTweet); err != nil {
 			return err

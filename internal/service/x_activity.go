@@ -208,7 +208,7 @@ func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant
 		x.mu.Lock()
 		r := s.members[a.Filter.User]
 		x.mu.Unlock()
-		if r != nil && !a.Created.Before(time.Now().Add(-5*time.Minute)) && !a.Created.After(time.Now().Add(time.Minute)) && a.Tag == "ov-"+r.c.ID && a.Event == "post.mention.create" && xNumeric.MatchString(a.Payload.ID) {
+		if r != nil && r.validMentionTime(a.Created) && a.Tag == "ov-"+r.c.ID && a.Event == "post.mention.create" && xNumeric.MatchString(a.Payload.ID) {
 			// Apply backpressure outside the shared stream lock. Finish saving a
 			// frame already read even if the stream is concurrently closing.
 			save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
