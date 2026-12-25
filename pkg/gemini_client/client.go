@@ -301,6 +301,15 @@ func (c *Client) Send(ctx context.Context, prompt string, opts *Options) (*Respo
 
 		calls := turnResult.calls()
 		if len(calls) == 0 {
+			if turnResult.finishReason == "STOP" || turnResult.finishReason == "" {
+				more, err := opts.Mailbox.Continue(ctx, turn, opts.MaxTurns, appendMail)
+				if err != nil {
+					return result, err
+				}
+				if more {
+					continue
+				}
+			}
 			if note := earlyStopNote(turnResult.finishReason); note != "" {
 				allText.WriteString(note)
 				if opts.OnText != nil {
@@ -397,12 +406,8 @@ func (c *Client) Send(ctx context.Context, prompt string, opts *Options) (*Respo
 				exchange.Append(msg)
 			}
 		}
-		if turn+1 < opts.MaxTurns {
-			mail, mailErr := opts.Mailbox.Next(ctx)
-			if mailErr != nil {
-				return result, mailErr
-			}
-			appendMail(mail)
+		if _, err := opts.Mailbox.Continue(ctx, turn, opts.MaxTurns, appendMail); err != nil {
+			return result, err
 		}
 	}
 	result.Text = allText.String()

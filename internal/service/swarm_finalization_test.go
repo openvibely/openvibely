@@ -261,10 +261,14 @@ func TestTaskMailboxProviderRetry(t *testing.T) {
 			return llmcontracts.AgentResult{}, fmt.Errorf("provider offline")
 		case 2:
 			require.Contains(t, mailbox.Initial[0].Text, "first mail")
+			require.False(t, mailbox.Pending(req.Ctx))
 			post("tool mail")
+			require.True(t, mailbox.Pending(req.Ctx))
+			require.True(t, mailbox.Pending(req.Ctx))
 			batch, err := mailbox.Next(req.Ctx)
 			require.NoError(t, err)
 			require.Len(t, batch, 1)
+			require.False(t, mailbox.Pending(req.Ctx))
 			text := batch[0].Text
 			require.Contains(t, text, "tool mail")
 			require.NotContains(t, text, "first mail")

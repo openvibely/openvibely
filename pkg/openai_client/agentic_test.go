@@ -5757,12 +5757,19 @@ func TestAgentMailboxResponsesLite(t *testing.T) {
 	mail := func(text string) []llmcontracts.AgentMessage {
 		return []llmcontracts.AgentMessage{{Author: "worker", Recipient: "lead", Text: text}}
 	}
+	var deliveredMail bool
 	_, err := client.SendAgentic(t.Context(), "start", &AgenticOptions{
 		Model: "gpt-6.3-astra", MaxTurns: 2, SkipDefaultTools: true,
 		ExtraTools:             []ToolDefinition{{Type: "function", Name: "echo", Parameters: json.RawMessage(`{"type":"object"}`)}},
 		ToolExecutor:           func(context.Context, string, json.RawMessage) (string, bool, error) { return "result", false, nil },
 		OnToolBoundarySteering: func(context.Context) (string, error) { return "correction", nil },
-		Mailbox:                llmcontracts.MailboxInput{Initial: mail("initial"), AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) { return mail("update"), nil }},
+		Mailbox: llmcontracts.MailboxInput{Initial: mail("initial"), AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+			if deliveredMail {
+				return nil, nil
+			}
+			deliveredMail = true
+			return mail("update"), nil
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -5777,5 +5784,75 @@ func TestAgentMailboxResponsesLite(t *testing.T) {
 		if prior["role"] != "user" || prior["content"] != user || last["type"] != "agent_message" || last["author"] != "worker" || last["recipient"] != "lead" || last["content"].([]any)[0].(map[string]any)["text"] != []string{"initial", "update"}[i] {
 			t.Fatalf("unexpected inputs %v", items)
 		}
+	}
+}
+
+func (c *Client) parseAgenticStreamCapturingText(body io.Reader, onText func(string), onThinking func(string), onToolUse func(string, json.RawMessage), onToolResult func(string, string, bool), textBuilder *strings.Builder) (*agenticTurnResult, error) {
+	return c.parseAgenticEventsCapturingText(newResponsesEventIterator(body), onText, onThinking, onToolUse, onToolResult, textBuilder)
+}
+
+func (c *Client) parseAgenticEventsCapturingText(scanner *responsesEventIterator, onText func(string), onThinking func(string), onToolUse func(string, json.RawMessage), onToolResult func(string, string, bool), textBuilder *strings.Builder) (*agenticTurnResult, error) {
+	return c.parseAgenticEvents(context.Background(), scanner, onText, onThinking, onToolUse, onToolResult, textBuilder, nil)
+}
+
+func TestMailboxInterruptWebsocket(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		_, body, err := conn.Read(ctx)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if calls.Add(1) == 1 {
+			err = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"state","summary":[]}}`))
+			if err != nil {
+				t.Error(err)
+			}
+			// No more frames. A continuation requires the parser to release this socket.
+			_, _, _ = conn.Read(ctx)
+			return
+		}
+		if bytes.Count(body, []byte("worker report")) != 1 {
+			t.Errorf("missing or repeated mail: %s", body)
+		}
+		if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"response.completed","response":{"id":"r2","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"reviewed"}]}]}}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	old := OpenAIAPIBaseURL
+	OpenAIAPIBaseURL = srv.URL
+	defer func() { OpenAIAPIBaseURL = old }()
+	box := llmcontracts.MailboxInput{Pending: func(context.Context) bool { return true }, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+		return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil
+	}}
+	result, err := NewWithAPIKey("key").SendAgentic(ctx, "start", &AgenticOptions{Model: "gpt-5.6-luna", MaxTurns: 2, DisableTools: true, Mailbox: box, HasPendingSteering: func(context.Context) (bool, error) { return false, nil }})
+	require.NoError(t, err)
+	require.Equal(t, "reviewed", result.Text)
+	require.EqualValues(t, 2, calls.Load())
+}
+
+func TestMailboxResponsesBoundaries(t *testing.T) {
+	for _, phase := range []string{"commentary", "partial_answer", "final_answer"} {
+		t.Run(phase, func(t *testing.T) {
+			events := buildSSE([]string{fmt.Sprintf(`{"type":"response.output_item.done","item":{"type":"message","role":"assistant","phase":%q}}`, phase), `{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c","name":"echo","arguments":"{}"}}`, `{"type":"response.output_item.done","item":{"type":"reasoning"}}`, `{"type":"response.completed","response":{"status":"completed"}}`})
+			result, err := (&Client{}).parseAgenticEvents(t.Context(), newResponsesEventIterator(strings.NewReader(events)), nil, nil, nil, nil, nil, func(context.Context) bool { return true })
+			require.NoError(t, err)
+			if phase == "final_answer" {
+				require.Equal(t, "completed", result.stopReason)
+				require.Len(t, result.toolCalls, 1)
+			} else {
+				require.Equal(t, "mailbox", result.stopReason)
+				require.Empty(t, result.toolCalls)
+			}
+		})
 	}
 }

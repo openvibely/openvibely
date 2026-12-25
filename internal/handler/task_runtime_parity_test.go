@@ -280,6 +280,7 @@ func TestDynamicSwarmTwoSlotRoundTrip(t *testing.T) {
 	project := &models.Project{Name: "Two slots", RepoPath: createHandlerTestGitRepo(t)}
 	require.NoError(t, h.projectSvc.Create(ctx, project))
 	var mu sync.Mutex
+	var leadID, workerID string
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -323,6 +324,7 @@ func TestDynamicSwarmTwoSlotRoundTrip(t *testing.T) {
 				t.Errorf("spawn failed %s", result)
 				break
 			}
+			workerID = created.ID
 			tool("wait_for_task", fmt.Sprintf(`{"task_id":%q,"timeout_ms":10000}`, created.ID))
 			return
 		case isWorker:
@@ -352,6 +354,18 @@ func TestDynamicSwarmTwoSlotRoundTrip(t *testing.T) {
 			if status != 1 || mail != 1 {
 				t.Errorf("expected one wait status and one mailbox delivery, got %d and %d", status, mail)
 			}
+			// Mail arrives while the lead is already answering, with no tool call to
+			// force another request. It must be read in this same execution.
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"checking"}}]}`+"\n\n")
+			w.(http.Flusher).Flush()
+			if _, err := service.PostTaskMessage(ctx, h.taskRepo, project.ID, leadID, workerID, "late test report"); err != nil {
+				t.Error(err)
+			}
+		case calls == 5:
+			last := req.Messages[len(req.Messages)-1]
+			if last.Role != "user" || !strings.Contains(last.Content, "late test report") || !strings.Contains(last.Content, workerID) {
+				t.Errorf("missing late worker report: %+v", last)
+			}
 		}
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	}))
@@ -368,7 +382,10 @@ func TestDynamicSwarmTwoSlotRoundTrip(t *testing.T) {
 	h.workerSvc.Start(ctx)
 	defer h.workerSvc.Stop()
 	h.workerSvc.Resize(2)
+	mu.Lock()
 	lead := createTask(t, h, project.ID, "Lead", func(task *models.Task) { task.AgentID = &agent.ID; task.Prompt = "Use a worker. private background" })
+	leadID = lead.ID
+	mu.Unlock()
 	require.Eventually(t, func() bool {
 		saved, err := h.taskRepo.GetByID(ctx, lead.ID)
 		return err == nil && saved != nil && saved.Status == models.StatusCompleted
@@ -380,5 +397,5 @@ func TestDynamicSwarmTwoSlotRoundTrip(t *testing.T) {
 	require.Empty(t, children[0].WorktreePath)
 	mu.Lock()
 	defer mu.Unlock()
-	require.Equal(t, 4, calls)
+	require.Equal(t, 5, calls)
 }

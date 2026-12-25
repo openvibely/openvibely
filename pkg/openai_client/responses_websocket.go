@@ -606,6 +606,16 @@ func (c *Client) openResponsesWebsocketStream(ctx context.Context, payload map[s
 				state.resetConnectionLocked()
 				return
 			}
+			// The parser can stop at an item boundary for mail. Don't block the
+			// next request waiting for another frame from the abandoned response.
+			if !isTerminalResponsesWebsocketEvent(eventType) {
+				select {
+				case <-stream.closed:
+					state.resetConnectionLocked()
+					return
+				default:
+				}
+			}
 			// Large item/completion events must not pin oversized scratch space
 			// for the remainder of a long response. Decoded items own their data.
 			if frame.Cap() > 64<<10 {

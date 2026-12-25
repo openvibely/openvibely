@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
@@ -59,9 +60,14 @@ func TestSendAPIKeyToolLoop(t *testing.T) {
 	client.SetBaseURL(server.URL)
 	var streamed strings.Builder
 	var saved [][]Content
+	var deliveredMail bool
 	resp, err := client.Send(context.Background(), "read hello", &Options{
 		Model: "gemini-3.8-flash", System: "be brief", WorkDir: dir, OnText: func(s string) { streamed.WriteString(s) },
 		Mailbox: llmcontracts.MailboxInput{Initial: []llmcontracts.AgentMessage{{Text: "worker mail"}}, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+			if deliveredMail {
+				return nil, nil
+			}
+			deliveredMail = true
 			return []llmcontracts.AgentMessage{{Text: "worker update"}}, nil
 		}},
 		OnToolBoundarySteering: func(context.Context) (string, error) { return "correction", nil },
@@ -321,5 +327,29 @@ func TestRefreshRejectsUnsupportedDevelopmentCredential(t *testing.T) {
 		if _, err := RefreshTokenContext(context.Background(), credential); !errors.Is(err, ErrOAuthReauthenticationRequired) {
 			t.Fatalf("expected reconnect error, got %v", err)
 		}
+	}
+}
+
+func TestGeminiMailboxAtFinish(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Count(string(body), "worker report") != int(calls.Add(1))-1 {
+			t.Errorf("unexpected request %s", body)
+		}
+		sse(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"Done."}]},"finishReason":"STOP"}]}`)
+	}))
+	defer server.Close()
+	client := NewWithAPIKey("key")
+	client.SetBaseURL(server.URL)
+	box := llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+		if calls.Load() == 1 {
+			return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil
+		}
+		return nil, nil
+	}}
+	_, err := client.Send(t.Context(), "start", &Options{Model: "gemini-3.8-flash", Mailbox: box, MaxTurns: 3})
+	if err != nil || calls.Load() != 2 {
+		t.Fatalf("calls=%d err=%v", calls.Load(), err)
 	}
 }

@@ -670,10 +670,15 @@ func TestSendAgentic_InjectsToolBoundarySteeringAfterToolResult(t *testing.T) {
 
 	client := NewWithAPIKey("test-key")
 	var callbackCalls int
+	var deliveredMail bool
 	resp, err := client.SendAgentic(context.Background(), "fix the bug", &AgenticOptions{
 		Model:   "claude-sonnet-4-20250514",
 		WorkDir: tmpDir,
 		Mailbox: llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+			if deliveredMail {
+				return nil, nil
+			}
+			deliveredMail = true
 			return []llmcontracts.AgentMessage{{Text: "worker mail"}}, nil
 		}},
 		OnToolBoundarySteering: func(ctx context.Context) (string, error) {
@@ -3155,5 +3160,45 @@ func TestSendAgentic_ToolOutputTruncatedOnlyForModelInput(t *testing.T) {
 	}
 	if callbackOutput != full || len(response.ToolCalls) != 1 || response.ToolCalls[0].Output != full {
 		t.Fatal("callback and returned tool results must retain full output")
+	}
+}
+
+func TestMailboxDuringResponse(t *testing.T) {
+	for _, interrupt := range []bool{false, true} {
+		t.Run(fmt.Sprint(interrupt), func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				n := calls.Add(1)
+				text := "checking"
+				if n == 2 {
+					text = "reviewed"
+					if strings.Count(string(body), "worker report") != 1 {
+						t.Errorf("mail missing or repeated: %s", body)
+					}
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, buildSSE([]string{`{"type":"message_start","message":{"model":"claude-sonnet-4-20250514"}}`, `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`, fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`, text), `{"type":"content_block_stop","index":0}`}))
+				if interrupt && n == 1 {
+					fmt.Fprint(w, buildSSE([]string{`{"type":"error","error":{"message":"read past boundary"}}`}))
+					return
+				}
+				fmt.Fprint(w, buildSSE([]string{`{"type":"message_delta","delta":{"stop_reason":"end_turn"}}`, `{"type":"message_stop"}`}))
+			}))
+			defer server.Close()
+			old := AnthropicAPIHost
+			AnthropicAPIHost = server.URL
+			defer func() { AnthropicAPIHost = old }()
+			box := llmcontracts.MailboxInput{Pending: func(context.Context) bool { return interrupt }, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+				if calls.Load() == 1 {
+					return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil
+				}
+				return nil, nil
+			}}
+			resp, err := NewWithAPIKey("test-key").SendAgentic(t.Context(), "start", &AgenticOptions{Model: "claude-sonnet-4-20250514", Mailbox: box, MaxTurns: 3})
+			if err != nil || calls.Load() != 2 || !strings.HasSuffix(resp.Text, "reviewed") {
+				t.Fatalf("calls=%d response=%v err=%v", calls.Load(), resp, err)
+			}
+		})
 	}
 }

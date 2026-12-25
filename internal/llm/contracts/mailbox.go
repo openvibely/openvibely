@@ -11,7 +11,9 @@ type AgentMessage struct {
 // MailboxInput keeps the opening batch stable across attempts. Only a provider
 // response (including a tool call) allows the next batch to be collected.
 type MailboxInput struct {
-	Initial       []AgentMessage
+	Initial []AgentMessage
+	// Pending checks for newer mail without acknowledging the in-flight batch.
+	Pending       func(context.Context) bool
 	AfterResponse func(context.Context) ([]AgentMessage, error)
 }
 
@@ -31,4 +33,18 @@ func (m MailboxInput) Next(ctx context.Context) ([]AgentMessage, error) {
 		return nil, nil
 	}
 	return m.AfterResponse(ctx)
+}
+
+// Continue delivers the next batch only when there is a request left to send it.
+// Loading a batch on the last iteration would let finalization acknowledge unseen mail.
+func (m MailboxInput) Continue(ctx context.Context, turn, limit int, appendMail func([]AgentMessage)) (bool, error) {
+	if turn+1 >= limit {
+		return false, nil
+	}
+	batch, err := m.Next(ctx)
+	if err != nil || len(batch) == 0 {
+		return false, err
+	}
+	appendMail(batch)
+	return true, nil
 }

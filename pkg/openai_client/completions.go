@@ -437,6 +437,15 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 
 		// If no tool calls, we're done
 		if len(turnResult.toolCalls) == 0 {
+			if turnResult.stopReason == "stop" {
+				more, err := opts.Mailbox.Continue(ctx, turn, opts.MaxTurns, appendMail)
+				if err != nil {
+					return result, err
+				}
+				if more {
+					continue
+				}
+			}
 			break
 		}
 
@@ -536,12 +545,8 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 				exchange.Append(CompletionsHistoryMessage{Role: "user", Content: steering})
 			}
 		}
-		if turn+1 < opts.MaxTurns {
-			mail, mailErr := opts.Mailbox.Next(ctx)
-			if mailErr != nil {
-				return result, mailErr
-			}
-			appendMail(mail)
+		if _, err := opts.Mailbox.Continue(ctx, turn, opts.MaxTurns, appendMail); err != nil {
+			return result, err
 		}
 	}
 

@@ -802,6 +802,7 @@ func TestCompletionsToolBoundarySteering(t *testing.T) {
 				raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": delta, "finish_reason": stop}}})
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: " + string(raw) + "\n\ndata: [DONE]\n\n"))}, nil
 			})}
+			var deliveredMail bool
 			_, err := client.SendCompletions(context.Background(), "Inspect", &CompletionsOptions{
 				Model: "fixture", WorkDir: t.TempDir(), MaxTurns: 4,
 				ToolExecutor: func(context.Context, string, json.RawMessage) (string, bool, error) {
@@ -809,6 +810,10 @@ func TestCompletionsToolBoundarySteering(t *testing.T) {
 					return "result", false, nil
 				},
 				Mailbox: llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+					if deliveredMail {
+						return nil, nil
+					}
+					deliveredMail = true
 					return []llmcontracts.AgentMessage{{Text: "worker mail"}}, nil
 				}},
 				OnToolBoundarySteering: func(context.Context) (string, error) {
@@ -1036,6 +1041,33 @@ func TestCompletionsUsageOnlyChunks(t *testing.T) {
 			if result.text != "Hello" || visible.String() != "Hello" || result.stopReason != "stop" {
 				t.Fatalf("usage chunk changed answer or stop reason: %+v, visible=%q", result, visible.String())
 			}
+		}
+	}
+}
+
+func TestCompletionsMailboxAtFinish(t *testing.T) {
+	for _, limit := range []int{1, 3} {
+		calls, checks := 0, 0
+		client := NewWithCompatibleAPIKey("key", "https://compatible.test/v1", "", "")
+		client.httpClient = &http.Client{Transport: completionsRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body, _ := io.ReadAll(r.Body)
+			if strings.Count(string(body), "worker report") != calls {
+				t.Fatalf("unexpected request %s", body)
+			}
+			calls++
+			stream := buildSSE([]string{`{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`, `[DONE]`})
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(stream))}, nil
+		})}
+		box := llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+			checks++
+			if checks == 1 {
+				return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil
+			}
+			return nil, nil
+		}}
+		_, err := client.SendCompletions(t.Context(), "start", &CompletionsOptions{Model: "fixture", MaxTurns: limit, Mailbox: box})
+		if err != nil || calls != min(2, limit) || checks != min(2, limit-1) {
+			t.Fatalf("limit=%d calls=%d checks=%d err=%v", limit, calls, checks, err)
 		}
 	}
 }

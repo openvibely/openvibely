@@ -1,11 +1,12 @@
 package anthropicclient
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
-
+	"github.com/openvibely/openvibely/internal/llm/streamdecode"
 	"github.com/openvibely/openvibely/internal/models"
 )
 
@@ -31,4 +32,8 @@ func (c *Client) parseAgenticStreamWithCallbacks(
 	compactionCallbacks ...func(llmcontracts.CompactionProgress),
 ) (*turnResult, error) {
 	return c.parseAgenticStreamCapturing(body, onText, onThinking, onToolUse, onToolResult, nil, compactionCallbacks...)
+}
+
+func (c *Client) parseAgenticStreamCapturing(body io.Reader, onText func(string), onThinking func(string), onToolUse func(string, json.RawMessage), onToolResult func(string, string, bool), capture *streamdecode.Text, callbacks ...func(llmcontracts.CompactionProgress)) (*turnResult, error) {
+	return c.parseAgenticStreamWithMailbox(context.Background(), nil, body, onText, onThinking, onToolUse, onToolResult, capture, callbacks...)
 }

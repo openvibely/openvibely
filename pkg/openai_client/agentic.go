@@ -643,6 +643,9 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		var partialText strings.Builder
 		streamOpts := *opts
 		streamOpts.responseText = &partialText
+		if turn+1 >= opts.MaxTurns {
+			streamOpts.Mailbox.Pending = nil
+		}
 
 		turnResult, err := doResponsesStreamTurn(ctx, c, opts.Model, httpretry.StreamTurnPolicy{
 			RetryableError: func(err error) bool {
@@ -735,24 +738,27 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 			imageGenerationInput = append([]any(nil), inputItems...)
 		}
 
-		// If no tool calls, we're done
+		// A completed response can race both steering and worker results.
 		if len(turnResult.toolCalls) == 0 {
+			claimSteering := true
 			if opts.HasPendingSteering != nil {
 				pending, checkErr := opts.HasPendingSteering(ctx)
 				if checkErr != nil {
 					return nil, fmt.Errorf("check pending steering: %w", checkErr)
 				}
-				if !pending {
-					break
-				}
-				inputItems, err = compactIfNeeded(inputItems, tokenLedger.projectedTokens(nil), false)
-				if err != nil {
-					return nil, fmt.Errorf("turn %d compaction: %w", turn+1, err)
+				claimSteering = pending
+				if pending {
+					inputItems, err = compactIfNeeded(inputItems, tokenLedger.projectedTokens(nil), false)
+					if err != nil {
+						return nil, fmt.Errorf("turn %d compaction: %w", turn+1, err)
+					}
 				}
 			}
-			localSteering, err = claimLocalSteeringAtBoundary(ctx, opts, false)
-			if err != nil {
-				return nil, fmt.Errorf("turn %d claim local steering: %w", turn+1, err)
+			if claimSteering {
+				localSteering, err = claimLocalSteeringAtBoundary(ctx, opts, false)
+				if err != nil {
+					return nil, fmt.Errorf("turn %d claim local steering: %w", turn+1, err)
+				}
 			}
 			if !localSteering.empty() {
 				// Legacy standalone callers may not supply a non-consuming peek.
@@ -784,6 +790,13 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 				appendMail(mail)
 				// A user follow-up does not consume the agentic tool-loop budget.
 				turn--
+				continue
+			}
+			more, err := opts.Mailbox.Continue(ctx, turn, opts.MaxTurns, appendMail)
+			if err != nil {
+				return nil, err
+			}
+			if more {
 				continue
 			}
 			break
@@ -936,12 +949,8 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		} else {
 			pendingAsyncDeliveries = append([]AsyncToolCallRecord(nil), deliveryRecords...)
 		}
-		if turn+1 < opts.MaxTurns {
-			mail, mailErr := opts.Mailbox.Next(ctx)
-			if mailErr != nil {
-				return result, mailErr
-			}
-			appendMail(mail)
+		if _, err := opts.Mailbox.Continue(ctx, turn, opts.MaxTurns, appendMail); err != nil {
+			return nil, err
 		}
 	}
 	if persistSteeringHistory != nil || opts.OnHistory != nil || opts.OnHistoryChanged != nil || opts.OnReplayChanged != nil {
@@ -2852,7 +2861,7 @@ func (c *Client) sendAgenticTurnOnce(ctx context.Context, inputItems []any, tool
 				opts.OnToolResult(name, output, isError)
 			}
 		}
-		result, wsErr := c.parseAgenticEventsCapturingText(body, onText, onThinking, onToolUse, onToolResult, opts.responseText)
+		result, wsErr := c.parseAgenticEvents(ctx, body, onText, onThinking, onToolUse, onToolResult, opts.responseText, opts.Mailbox.Pending)
 		body.Close()
 		if wsErr != nil && useWebsocket && shouldFallbackResponsesWebsocket(ctx, wsErr) {
 			c.responsesTransportState.disableWebsocket()
@@ -2909,18 +2918,14 @@ func (c *Client) sendAgenticTurnOnce(ctx context.Context, inputItems []any, tool
 		return nil, httpretry.NewResponseError(resp, fmt.Errorf("POST %q: %d %s %s", endpoint, resp.StatusCode, http.StatusText(resp.StatusCode), trimmed))
 	}
 
-	result, err := c.parseAgenticStreamCapturingText(resp.Body, opts.OnText, opts.OnThinking, opts.OnToolUse, opts.OnToolResult, opts.responseText)
+	result, err := c.parseAgenticEvents(ctx, newResponsesEventIterator(resp.Body), opts.OnText, opts.OnThinking, opts.OnToolUse, opts.OnToolResult, opts.responseText, opts.Mailbox.Pending)
 	if err != nil {
 		return result, httpretry.NewStreamError(err)
 	}
 	return result, nil
 }
 
-func (c *Client) parseAgenticStreamCapturingText(body io.Reader, onText func(string), onThinking func(string), onToolUse func(string, json.RawMessage), onToolResult func(string, string, bool), textBuilder *strings.Builder) (*agenticTurnResult, error) {
-	return c.parseAgenticEventsCapturingText(newResponsesEventIterator(body), onText, onThinking, onToolUse, onToolResult, textBuilder)
-}
-
-func (c *Client) parseAgenticEventsCapturingText(scanner *responsesEventIterator, onText func(string), onThinking func(string), onToolUse func(string, json.RawMessage), onToolResult func(string, string, bool), textBuilder *strings.Builder) (*agenticTurnResult, error) {
+func (c *Client) parseAgenticEvents(ctx context.Context, scanner *responsesEventIterator, onText func(string), onThinking func(string), onToolUse func(string, json.RawMessage), onToolResult func(string, string, bool), textBuilder *strings.Builder, pending func(context.Context) bool) (*agenticTurnResult, error) {
 	result := &agenticTurnResult{}
 	if textBuilder == nil {
 		textBuilder = &strings.Builder{}
@@ -2928,6 +2933,7 @@ func (c *Client) parseAgenticEventsCapturingText(scanner *responsesEventIterator
 	textStart := textBuilder.Len()
 	var completed map[string]any
 	sawThinking := false
+	toolStarted := false
 
 	// Track function calls being built incrementally
 	type fnCallState struct {
@@ -3022,6 +3028,9 @@ func (c *Client) parseAgenticEventsCapturingText(scanner *responsesEventIterator
 			if item, ok := ev["item"].(map[string]any); ok {
 				itemType := stringFromAny(item["type"])
 				idx := intFromAny(ev["output_index"])
+				if itemType != "reasoning" && itemType != "message" {
+					toolStarted = true
+				}
 				if itemType == "function_call" {
 					emitter.FlushBoundary()
 					fnCalls[idx] = &fnCallState{
@@ -3129,6 +3138,18 @@ func (c *Client) parseAgenticEventsCapturingText(scanner *responsesEventIterator
 							}
 						}
 					}
+				}
+				// Only interrupt between complete non-final items, before any tool starts.
+				if itemType != "reasoning" && itemType != "message" {
+					toolStarted = true
+				}
+				phase := stringFromAny(item["phase"])
+				eligible := itemType == "reasoning" || (itemType == "message" && item["role"] == "assistant" && (phase == "commentary" || phase == "partial_answer"))
+				if eligible && !toolStarted && pending != nil && pending(ctx) {
+					emitter.Flush()
+					result.text = textBuilder.String()[textStart:]
+					result.stopReason = "mailbox"
+					return result, nil
 				}
 			}
 

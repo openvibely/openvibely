@@ -99,5 +99,10 @@ func (s *LLMService) WithTaskMailbox(ctx context.Context, id string) (context.Co
 	if err != nil {
 		return ctx, err
 	}
-	return llmcontracts.WithMailboxInput(ctx, llmcontracts.MailboxInput{Initial: initial, AfterResponse: next}), nil
+	pending := func(c context.Context) bool {
+		// A failed peek can wait for the normal response boundary, where Next reports errors.
+		items, err := box.TaskMail(c, id, delivery.through.Load(), false)
+		return err == nil && len(items) != 0
+	}
+	return llmcontracts.WithMailboxInput(ctx, llmcontracts.MailboxInput{Initial: initial, Pending: pending, AfterResponse: next}), nil
 }
