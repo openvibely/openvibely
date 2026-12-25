@@ -64,8 +64,8 @@ func TestAutomaticPRGeneration(t *testing.T) {
 func TestAutomaticPRFallbackSkipsGenericSubjects(t *testing.T) {
 	dir := createTestGitRepo(t)
 	runGitTest(t, dir, "checkout", "-b", "scheduled")
-	task := &models.Task{Title: "Standalone Bug Finder", WorktreePath: dir, WorktreeBranch: "scheduled"}
-	writeAndCommitTestFile(t, dir, "retry.go", "one", task.Title)
+	task := &models.Task{Title: "Respect rate limits", WorktreePath: dir, WorktreeBranch: "scheduled"}
+	writeAndCommitTestFile(t, dir, "retry.go", "one", "WIP")
 	draft := prepareAutomaticPR(t.Context(), task, "main", "1 file changed", false)
 	require.Equal(t, "Update retry.go", draft.Title)
 	require.Contains(t, draft.Body, "`git diff --check` passed")
@@ -73,13 +73,15 @@ func TestAutomaticPRFallbackSkipsGenericSubjects(t *testing.T) {
 	require.NotContains(t, prompt, "Verified check:")
 	require.NotContains(t, prompt, "git diff --check")
 	require.NotContains(t, prompt, "Retry tests passed.")
-	writeAndCommitTestFile(t, dir, "retry.go", "two", "Respect rate limits")
+	writeAndCommitTestFile(t, dir, "retry.go", "two", task.Title)
 	writeAndCommitTestFile(t, dir, "retry.go", "three", "Update changes")
 	writeAndCommitTestFile(t, dir, "retry.go", "four", "Fixes #99")
 	draft = prepareAutomaticPR(t.Context(), task, "main", "1 file changed", true)
 	require.Equal(t, "Respect rate limits", draft.Title)
 	require.NotContains(t, draft.Body, "#99")
-	require.NotContains(t, draft.Body, task.Title)
+	require.Contains(t, draft.Body, task.Title)
+	require.NotContains(t, draft.Body, "WIP")
+	require.NotContains(t, draft.Body, "Update changes")
 	require.Contains(t, draft.Body, "retry.go")
 	require.NoError(t, validateGitHubSDLCReviewPRBody(draft.Body+"\n\nCloses #42", 42))
 }
