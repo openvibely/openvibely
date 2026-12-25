@@ -43,6 +43,10 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 		if err != nil && !isGitHubRefMissingError(err) {
 			return nil, publishStepError("look up task branch", branch, fmt.Errorf("checking remote task branch: %w", err))
 		}
+		if req.AllowMissingBranch && remoteHead == "" {
+			req.RequireNewBranch = true
+			req.ExpectedHeadSHA = ""
+		}
 		if req.RequireNewBranch && remoteHead != "" {
 			return nil, errRemoteBranchExists
 		}
