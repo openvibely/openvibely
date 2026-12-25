@@ -15,7 +15,12 @@ templ webhookProperty(label, field, value, text string) {
 
 templ webhookCredential(label, field string) {
  <div id={ "webhook_"+field+"_row" } hidden>
-  <label class="label-text" for={ "webhook_"+field+"_display" }>{ label }</label>
+  <div class="flex items-center justify-between mb-1">
+   <label class="label-text" for={ "webhook_"+field+"_display" }>{ label }</label>
+   if field == "secret" {
+    <button type="button" id="webhook_rotate_secret" class="btn btn-ghost btn-xs" hidden>Rotate Secret</button>
+   }
+  </div>
   <div class="relative">
    if field == "secret" {
     @components.SecretInput(components.SecretInputConfig{ID:"webhook_secret_display", Class:"input input-bordered w-full font-mono",AutoComplete:"off",AriaLabel:"Toggle secret visibility", ReadOnly:true})
@@ -25,6 +30,9 @@ templ webhookCredential(label, field string) {
    <button type="button" class="btn btn-ghost btn-sm btn-square" data-copy-field={ field } aria-label={ "Copy " + label }>
    </button>
   </div>
+  if field == "secret" {
+   <p id="webhook_rotation_status" class="text-xs" role="status"></p>
+  }
  </div>
 }
 
@@ -423,7 +431,36 @@ templ webhookEditorScript() {
    if(draft) showURL(draft.path_token);
    set('agent_id','default'); set('merge_target_branch','');
   };
+  const rotate=form.querySelector('#webhook_rotate_secret');
+  const rotationStatus=form.querySelector('#webhook_rotation_status');
+  async function rotateSecret(id,pid,signal) {
+   if(!window.confirm('Rotate this webhook secret now? The old secret will stop working immediately, even if you cancel other edits.')) return;
+   rotate.disabled=true;
+   rotationStatus.textContent='Rotating secret…';
+   try {
+    const path='/channels/webhooks/'+encodeURIComponent(id)+'/rotate-secret?project_id='+encodeURIComponent(pid);
+    const response=await fetch(path,{method:'POST',signal,headers:{Accept:'application/json'}});
+    if(signal.aborted) return;
+    if(await window.openVibelyPermissionErrors?.fetch(response)) {
+     if(!signal.aborted) rotationStatus.textContent='Permission denied.';
+     return;
+    }
+    if(!response.ok) throw Error();
+    const {secret}=await response.json();
+    if(signal.aborted) return;
+    if(typeof secret!=='string' || !secret) throw Error();
+    resetSecretInputVisibility('webhook_secret_display');
+    form.querySelector('#webhook_secret_display').value=secret;
+    rotationStatus.textContent='Secret rotated. Copy the new secret to your integrations.';
+   } catch(e) {
+    if(!signal.aborted) rotationStatus.textContent='Could not confirm rotation. Reopen the webhook to check the current secret.';
+   } finally {
+    if(!signal.aborted) rotate.disabled=false;
+   }
+  }
   async function open(id) {
+   rotate.hidden=true; rotate.onclick=null;
+   rotationStatus.textContent='';
    closeAllDropdownMenus();
    const card=id && document.querySelector('[data-webhook-id="'+CSS.escape(id)+'"]');
    const pid=card?.dataset.webhookProject || (chooseProject?'':form.dataset.projectId);
@@ -444,6 +481,8 @@ templ webhookEditorScript() {
     const detail=await response.json();
     if(signal.aborted || detail.id!==id) return;
     hydrate(detail);
+    rotate.onclick=()=>rotateSecret(id,pid,signal);
+    rotate.hidden=false; rotate.disabled=false;
     loadCatalog(pid,signal);
     setWebhookEditorState(true,'Save Webhook');
    } catch(e) {
