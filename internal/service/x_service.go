@@ -412,7 +412,7 @@ func (s *XService) processMention(ctx context.Context, tweet XTweet, user XUser)
 	default:
 		return false, fmt.Errorf("unexpected X receipt claim state %q", claim.Result)
 	}
-	text := strings.TrimSpace(stripXSelfMentions(tweet.Text, s.me.Username))
+	text := strings.TrimSpace(stripXSelfMentions(tweet.mentionText(), s.me.Username))
 	if text == "" {
 		_, err := s.receiptRepo.CompleteWithHandoff(ctx, tweet.ID, claim.Token, nil, func(tx persistence.Tx) error {
 			return s.requireConfigurationInTx(ctx, tx)

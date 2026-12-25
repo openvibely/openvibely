@@ -40,7 +40,7 @@ func (r *xRuntime) pollMentions(ctx context.Context, lease string) error {
 	if err != nil {
 		return err
 	}
-	q := url.Values{"max_results": {"100"}, "tweet.fields": {"author_id,conversation_id,referenced_tweets,created_at"}}
+	q := url.Values{"max_results": {"100"}, "tweet.fields": {"author_id,conversation_id,referenced_tweets,created_at,note_tweet"}}
 	if xNumeric.MatchString(cursor) {
 		q.Set("since_id", cursor)
 	} else {

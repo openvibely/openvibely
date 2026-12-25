@@ -38,6 +38,9 @@ type XUser struct {
 	Name     string `json:"name"`
 }
 type XTweet struct {
+	NoteTweet *struct {
+		Text string `json:"text"`
+	} `json:"note_tweet,omitempty"`
 	References []struct {
 		Type string `json:"type"`
 	} `json:"referenced_tweets"`
@@ -46,6 +49,15 @@ type XTweet struct {
 	AuthorID       string `json:"author_id"`
 	ConversationID string `json:"conversation_id"`
 }
+
+// X shortens the top-level text for long posts.
+func (t XTweet) mentionText() string {
+	if t.NoteTweet != nil && strings.TrimSpace(t.NoteTweet.Text) != "" {
+		return t.NoteTweet.Text
+	}
+	return t.Text
+}
+
 type XAPIClient struct {
 	baseURL     string
 	client      *http.Client

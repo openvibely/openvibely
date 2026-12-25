@@ -84,6 +84,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	_, err = router.Permissions(ctx, p.ID, []channel.Changes{change}, true)
 	require.NoError(t, err)
 	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
+	longPoll := strings.Repeat("Review this release. ", 17) + "Do not publish. Draft only."
 	var allowPoll, rejectNext atomic.Bool
 	polls := make(chan string, 8)
 	api.Hook = func(req *http.Request) (int, string) {
@@ -91,6 +92,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 			return 403, "{}"
 		}
 		if strings.HasSuffix(req.URL.Path, "/mentions") {
+			if !strings.Contains(","+req.URL.Query().Get("tweet.fields")+",", ",note_tweet,") {
+				t.Error("poll omitted note_tweet")
+			}
 			if !allowPoll.Load() {
 				t.Error("unexpected poll during healthy stream")
 			}
@@ -107,7 +111,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 				if req.URL.Query().Get("pagination_token") == "next" {
 					return 200, fmt.Sprintf(`{"data":[{"id":"101","author_id":"77","conversation_id":"99","text":"dup","created_at":%q}]}`, now)
 				}
-				return 200, fmt.Sprintf(`{"data":[{"id":"105","author_id":"88","text":"unauthorized","created_at":%q},{"id":"104","author_id":"77","conversation_id":"99","text":"fallback","created_at":%q}],"meta":{"next_token":"next"}}`, now, now)
+				return 200, fmt.Sprintf(`{"data":[{"id":"105","author_id":"88","text":"unauthorized","created_at":%q},{"id":"104","author_id":"77","conversation_id":"99","text":"fallback","note_tweet":{"text":%q},"created_at":%q}],"meta":{"next_token":"next"}}`, now, longPoll, now)
 			}
 			return 200, `{"data":[]}`
 		}
@@ -215,6 +219,8 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
 	require.NoError(t, err)
 	require.Len(t, queued, 3)
+	require.Equal(t, "104", queued[2].XReplyToTweetID)
+	require.Equal(t, longPoll, queued[2].Content)
 	cursor, _, err := db.Checkpoint(ctx, first)
 	require.NoError(t, err)
 	require.Equal(t, "104", cursor)
@@ -417,12 +423,13 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "77", Username: "jimbob", ApplicationUserID: models.BootstrapUserID}))
 	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
+	delivered := make(chan string, 1)
 	start := func() (*XAccounts, *channel.Manager) {
 		manager := channel.NewManager(2, db)
 		router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 		router.ConfigureConnections(db, manager, db.Authorize)
 		router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
-		base.SetRuntime(nil, nil, nil, func(context.Context, ChannelChatRunRequest) {}, nil, nil, nil, router)
+		base.SetRuntime(nil, nil, nil, func(_ context.Context, req ChannelChatRunRequest) { delivered <- req.Message }, nil, nil, nil, router)
 		return NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api), manager
 	}
 	x, manager := start()
@@ -456,8 +463,13 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("stream did not open")
 	}
+	longStream := strings.Repeat("Review the release notes. ", 15) + "Draft only. Do not send."
 	write := func(id, author int) {
-		_, err := fmt.Fprintf(w, `{"data":{"created_at":%q,"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-receiver","payload":{"id":"%d","author_id":"%d","conversation_id":"99","text":"private mention %d"}}}`+"\n", time.Now().UTC().Format(time.RFC3339), id, author, id)
+		note := ""
+		if id == 100 || id == 101 {
+			note = fmt.Sprintf(`,"note_tweet":{"text":%q}`, longStream)
+		}
+		_, err := fmt.Fprintf(w, `{"data":{"created_at":%q,"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-receiver","payload":{"id":"%d","author_id":"%d","conversation_id":"99","text":"private mention %d"%s}}}`+"\n", time.Now().UTC().Format(time.RFC3339), id, author, id, note)
 		require.NoError(t, err)
 	}
 	write(99, 88) // no Run as binding
@@ -488,6 +500,12 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	defer next.Shutdown(ctx)
 	require.NoError(t, restarted.router.ReloadConnections(ctx))
 	require.Eventually(t, func() bool { cursor, _, err := db.Checkpoint(ctx, c.ID); return err == nil && cursor == "179" }, 30*time.Second, 20*time.Millisecond)
+	select {
+	case message := <-delivered:
+		require.Equal(t, longStream, message)
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing first agent turn after restart")
+	}
 	restarted.mu.Lock()
 	current := restarted.streams[c.Scope].members[c.Account]
 	restarted.mu.Unlock()
@@ -501,6 +519,8 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	queued, err := env.ThreadInputs.ListPendingForChat(ctx, project.ID)
 	require.NoError(t, err)
 	require.Len(t, queued, 79)
+	require.Equal(t, longStream, queued[0].Content)
+	require.Equal(t, "private mention 102", queued[1].Content)
 	for i, input := range queued {
 		require.Equal(t, fmt.Sprint(101+i), input.XReplyToTweetID)
 	}
