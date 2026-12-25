@@ -108,7 +108,7 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 		// fast-forward is rejected if the branch appeared after our check.
 		args = append(args, "--porcelain", "--force-with-lease="+ref+":")
 	}
-	out, err := s.runGit(ctx, dir, gitHubTokenEnvForURL(token, remote), append(args, remote, sha+":"+ref)...)
+	out, err := s.runGitWithToken(ctx, dir, token, remote, append(args, remote, sha+":"+ref)...)
 	if req.RequireNewBranch {
 		for _, line := range strings.Split(string(out), "\n") {
 			// Git reports an identical existing head as up to date (success).

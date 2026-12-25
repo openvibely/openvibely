@@ -144,10 +144,8 @@ func (s *GitHubService) GitContext(ctx context.Context) context.Context {
 		if modeErr != nil {
 			return gitidentity.Identity{}, modeErr
 		}
-		if check, ok := operation.Value(gitGrantKey{}).(func(context.Context) error); ok {
-			if err := check(operation); err != nil {
-				return gitidentity.Identity{}, err
-			}
+		if err := checkTaskGitGrant(operation); err != nil {
+			return gitidentity.Identity{}, err
 		}
 		c, err := s.PersonalConnection(operation)
 		if err != nil {
@@ -179,6 +177,15 @@ func (s *GitHubService) SetGitRunIdentities(store persistence.RunIdentityStore) 
 }
 
 type gitGrantKey struct{}
+
+// TaskGitContext binds this check to the original task and execution. Repeat it
+// at credential use, including retries with an already issued token.
+func checkTaskGitGrant(ctx context.Context) error {
+	if check, ok := ctx.Value(gitGrantKey{}).(func(context.Context) error); ok {
+		return check(ctx)
+	}
+	return nil
+}
 
 func (s *GitHubService) TaskGitContext(ctx context.Context, taskID, executionID string) (context.Context, error) {
 	authorize := func(ctx context.Context) (context.Context, error) {
