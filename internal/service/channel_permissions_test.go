@@ -7,6 +7,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/automationfixture"
 	"github.com/stretchr/testify/require"
 )
@@ -245,8 +246,8 @@ func TestChannelPermissionPublication(t *testing.T) {
 func testManagedPublication(t *testing.T, discord bool) {
 	h := newAutomationSaveStoreHarness(t, "Managed publication")
 	project := h.project.ID
-	ctx := context.Background()
-	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	s := h.stores.ChannelConnections
 	c := channel.Connection{ID: "mail", Provider: "email", Scope: "fixture", Account: "sender@example.org", OwnerKind: "organization", OwnerID: "default", CredentialRef: "fixture", Enabled: true}
 	if discord {
@@ -277,7 +278,7 @@ func testManagedPublication(t *testing.T, discord bool) {
 	if discord {
 		target.Platform, target.TargetKind, target.TargetID = "discord", "channel", "111"
 	}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(human, project, []models.ChannelTarget{target}))
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	candidate := automationfixture.Publication()
 	for i, n := range candidate.Nodes {

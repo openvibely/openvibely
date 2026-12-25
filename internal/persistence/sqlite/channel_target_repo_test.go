@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -578,4 +579,47 @@ func TestChannelTargetRepo_DeleteForProjectAndDeleteProjectExcept(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, foreign, 1)
 	require.Equal(t, "foreign-b", foreign[0].ID)
+}
+
+func TestChannelTargetRepo_WriteScope(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO org_memberships VALUES('second','local-owner','owner');
+ INSERT INTO projects(id,name) VALUES('p2','Second');
+ UPDATE project_organizations SET org_id='second' WHERE project_id='p2';
+ INSERT INTO channel_connections(id,org_id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled) VALUES
+ ('a','default','slack','organization','default','team','a','A','ref-a',1),
+ ('b','second','slack','organization','second','team','b','B','ref-b',1);
+ INSERT INTO channel_assignments(project_id,connection_id,provider) VALUES('default','a','slack'),('p2','b','slack')`)
+	require.NoError(t, err)
+	repo := NewChannelTargetRepo(db)
+	ctx := t.Context()
+	second := persistence.WithMaintenanceOrg(ctx, "second")
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	home := models.ChannelTarget{ID: "home", ProjectID: "p2", ConnectionID: "b", Platform: "slack", TargetID: "original", Home: true}
+	require.NoError(t, repo.Upsert(second, home))
+	edit := home
+	edit.TargetID = "changed"
+	extra := edit
+	extra.ID = "extra"
+	for _, denied := range []context.Context{ctx, persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})} {
+		require.ErrorIs(t, repo.Upsert(denied, edit), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.Upsert(denied, extra), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.ReplaceProjectTargets(denied, "p2", nil), persistence.ErrProjectDenied)
+	}
+	for _, id := range []string{"a", "legacy:slack"} {
+		extra.ConnectionID = id
+		require.ErrorIs(t, repo.ReplaceProjectTargets(second, "p2", []models.ChannelTarget{extra}), channel.ErrUnavailable)
+	}
+	require.NoError(t, repo.Upsert(owner, home))
+	_, err = db.Exec(`UPDATE channel_assignments SET active=0 WHERE connection_id='b'`)
+	require.NoError(t, err)
+	edit.ConnectionID = ""
+	require.ErrorIs(t, repo.Upsert(second, edit), channel.ErrUnavailable)
+	require.ErrorIs(t, repo.Upsert(second, models.ChannelTarget{ID: "other", ProjectID: "p2", Platform: "email", TargetID: "other@example.com"}), channel.ErrUnavailable)
+	rows, err := repo.ListByProject(second, "p2")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "original", rows[0].TargetID)
+	require.True(t, rows[0].Home)
 }

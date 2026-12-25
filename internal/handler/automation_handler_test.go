@@ -4370,7 +4370,7 @@ func TestAutomationPublicationBuilderAndHumanReview(t *testing.T) {
 
 func testPublicationReviewLifecycle(t *testing.T, change string) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	tc.handler.SetAuthMode(auth.AuthModeDisabled)
 	project := tc.CreateProject().WithName("Publication review").Build()
 	registry := service.NewAutomationAdapterRegistry()

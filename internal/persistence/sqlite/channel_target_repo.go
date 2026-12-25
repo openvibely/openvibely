@@ -135,6 +135,9 @@ func (r *ChannelTargetRepo) FindByTargetAndKind(ctx context.Context, projectID, 
 
 func (r *ChannelTargetRepo) Upsert(ctx context.Context, target models.ChannelTarget) error {
 	return withImmediateTx(ctx, r.db, func(conn sqlExecutor) error {
+		if err := requireProjectMutation(ctx, conn, target.ProjectID, false); err != nil {
+			return err
+		}
 		return upsertChannelTarget(ctx, conn, target)
 	})
 }
@@ -190,6 +193,9 @@ func (r *ChannelTargetRepo) ReplaceProjectTargets(ctx context.Context, projectID
 		return fmt.Errorf("begin replace channel targets: %w", err)
 	}
 	defer cleanup()
+	if err := requireProjectMutation(ctx, tx, projectID, false); err != nil {
+		return err
+	}
 
 	keepIDs := make([]string, 0, len(targets))
 	for _, target := range targets {
@@ -339,20 +345,6 @@ func upsertChannelTarget(ctx context.Context, exec sqlExecutor, target models.Ch
 	if strings.TrimSpace(target.ID) == "" {
 		return fmt.Errorf("channel target id is required")
 	}
-	if p, ok := models.PrincipalFromContext(ctx); ok {
-		role, err := projectRole(ctx, exec, p.UserID, target.ProjectID)
-		if err != nil {
-			return err
-		}
-		if role != "maintainer" && role != "owner" {
-			return persistence.ErrProjectDenied
-		}
-		if target.ConnectionID != "" {
-			if _, err := resolveChannel(ctx, exec, target.ProjectID, normalizeChannelTargetField(target.Platform), target.ConnectionID); err != nil {
-				return err
-			}
-		}
-	}
 	platform := normalizeChannelTargetField(target.Platform)
 	name := normalizeChannelTargetField(target.Name)
 	targetKind := normalizeChannelTargetField(target.TargetKind)
@@ -364,7 +356,10 @@ func upsertChannelTarget(ctx context.Context, exec sqlExecutor, target models.Ch
 			return fmt.Errorf("clear channel home target: %w", err)
 		}
 	}
-	res, err := exec.ExecContext(ctx, `
+	// An omitted connection can retain the previous binding. Validate the
+	// effective connection before committing any target or home changes.
+	var connectionID string
+	err := exec.QueryRowContext(ctx, `
 		INSERT INTO channel_targets (id, connection_id, project_id, platform, target_kind, name, target_id, thread_id, is_home, default_subject, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(id) DO UPDATE SET
@@ -380,10 +375,14 @@ func upsertChannelTarget(ctx context.Context, exec sqlExecutor, target models.Ch
 			thread_id = excluded.thread_id,
 			is_home = excluded.is_home,
 			default_subject = excluded.default_subject,
-			updated_at = CURRENT_TIMESTAMP WHERE channel_targets.project_id=excluded.project_id`,
-		strings.TrimSpace(target.ID), target.ConnectionID, strings.TrimSpace(target.ProjectID), platform, targetKind, name, strings.TrimSpace(target.TargetID), strings.TrimSpace(target.ThreadID), target.Home, strings.TrimSpace(target.DefaultSubject))
+			updated_at = CURRENT_TIMESTAMP WHERE channel_targets.project_id=excluded.project_id RETURNING connection_id`,
+		strings.TrimSpace(target.ID), target.ConnectionID, strings.TrimSpace(target.ProjectID), platform, targetKind, name, strings.TrimSpace(target.TargetID), strings.TrimSpace(target.ThreadID), target.Home, strings.TrimSpace(target.DefaultSubject)).Scan(&connectionID)
+	if err == sql.ErrNoRows {
+		return channel.ErrConflict
+	}
 	if err != nil {
 		return fmt.Errorf("upsert channel target: %w", err)
 	}
-	return channelChange(res, nil)
+	_, err = resolveChannel(ctx, exec, target.ProjectID, platform, connectionID)
+	return err
 }
