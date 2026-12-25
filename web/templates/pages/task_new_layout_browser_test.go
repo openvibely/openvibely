@@ -50,15 +50,17 @@ func TestBrowserFunctional_NewTaskComposerStableLayout(t *testing.T) {
    htmx.config.defaultSettleDelay = 1000;
    window.composerFrames = [];
    window.composerSamplingDone = false;
-   var until = performance.now() + 4000;
+   // Start the sampling window when the new form appears, after navigation.
+   var until;
    function sampleComposer() {
     var root = document.getElementById('task-detail-content');
     var form = document.getElementById('task-thread-form');
     if (form && root.dataset.taskId === '' && form.getBoundingClientRect().height > 0) {
+     until ??= performance.now() + 4000;
      composerFrames.push({top: form.getBoundingClientRect().top,
       classes: document.getElementById('task-thread-messages').className});
     }
-    if (performance.now() < until) requestAnimationFrame(sampleComposer);
+    if (!until || performance.now() < until) requestAnimationFrame(sampleComposer);
     else composerSamplingDone = true;
    }
    htmx.ajax('GET', '/tasks/new', {target: '#main-content', swap: 'innerHTML'});

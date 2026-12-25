@@ -103,7 +103,7 @@ func TestDamagedInstallationAsksBeforeRepair(t *testing.T) {
 func TestLostExecutePermissionAsksBeforeRepair(t *testing.T) {
 	m, d, downloads := installationFixture(t)
 	root := installedRoot(t, m, d)
-	executable := filepath.Join(root, d.Packages[m.Platform].Executable)
+	executable := cachedExecutable(root, d.Packages[m.Platform])
 	if err := os.Chmod(executable, 0644); err != nil {
 		t.Fatal(err)
 	}

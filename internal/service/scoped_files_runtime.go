@@ -511,6 +511,17 @@ func formatScopedRead(data []byte, offset, limit int) string {
 	return b.String()
 }
 
+func writeScopedFile(abs, content string) error {
+	managed, err := memory.IsManagedMemoryPath(abs)
+	if err != nil {
+		return err
+	}
+	if managed {
+		content = memory.Redact(content)
+	}
+	return util.WriteFileAtomic(abs, []byte(content), 0o644)
+}
+
 func (s *scopedFilesToolSession) writeFile(input json.RawMessage) (string, error) {
 	var params struct {
 		FilePath string `json:"file_path"`
@@ -526,7 +537,7 @@ func (s *scopedFilesToolSession) writeFile(input json.RawMessage) (string, error
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return "", err
 	}
-	if err := util.WriteFileAtomic(abs, []byte(memory.Redact(params.Content)), 0o644); err != nil {
+	if err := writeScopedFile(abs, params.Content); err != nil {
 		return "", err
 	}
 	s.recordTouched(rel)
@@ -568,7 +579,7 @@ func (s *scopedFilesToolSession) editFile(input json.RawMessage) (string, error)
 	} else {
 		next = strings.Replace(content, params.OldString, params.NewString, 1)
 	}
-	if err := util.WriteFileAtomic(abs, []byte(memory.Redact(next)), 0o644); err != nil {
+	if err := writeScopedFile(abs, next); err != nil {
 		return "", err
 	}
 	s.recordTouched(rel)

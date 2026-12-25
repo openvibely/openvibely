@@ -248,7 +248,10 @@
    return;
   }
   if(event.key==='Escape'){event.preventDefault();close();return}
-  if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();show(index+(event.key==='ArrowRight'?1:-1));return}
+  if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
+   if(event.target.closest('video,audio'))return;
+   event.preventDefault();show(index+(event.key==='ArrowRight'?1:-1));return
+  }
   if(currentKind==='image'&&['+','=','-','0'].includes(event.key)){event.preventDefault();window.OVFileImage.key(event.key)}
  });
  dialog.addEventListener('click',async event=>{
