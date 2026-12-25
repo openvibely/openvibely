@@ -1182,6 +1182,9 @@ func TestXPollPartialErrors(t *testing.T) {
 	queued, err = r.base.threadInputRepo.ListPendingForChat(ctx, origin.Project)
 	require.NoError(t, err)
 	require.Len(t, queued, 3, "only the recovered mention should add a command")
+	current, err := r.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, g.Used+9*g.Estimate, current.Used, "five reads and four distinct mentions")
 	id, page, err := r.db.Checkpoint(ctx, g.C.ID)
 	require.NoError(t, err)
 	require.Equal(t, "106", id)
@@ -1251,6 +1254,71 @@ func TestXPollInitialConnectionBoundary(t *testing.T) {
 	cursor, _, err := r.db.Checkpoint(ctx, g.C.ID)
 	require.NoError(t, err)
 	require.Equal(t, "105", cursor)
+}
+
+func TestXPollBudgetResumeAfterRejectedMention(t *testing.T) {
+	for _, mode := range []string{"poll", "recovery", "continuation"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, r, api, g := setupXPoll(t)
+			db := r.db
+			origin, err := db.Inbound(ctx, g.C.ID, "99", g.C.Account)
+			require.NoError(t, err)
+			require.NoError(t, r.base.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+			delivered := make(chan string, 1)
+			r.base.channelChatRunner = func(_ context.Context, req ChannelChatRunRequest) { delivered <- req.Message }
+			require.NoError(t, db.XAdvanceCheckpoint(ctx, g.C, "poll", "100"))
+			switch mode {
+			case "recovery":
+				_, err = r.pinRecovery(ctx, "poll")
+				require.NoError(t, err)
+				require.NoError(t, db.XAdvanceCheckpoint(ctx, g.C, "poll", "115"))
+			case "continuation":
+				require.NoError(t, r.savePollState(ctx, "poll", &xPollState{Since: "100", Token: "older", Newest: "109"}))
+			}
+			require.NoError(t, db.XReserve(ctx, g, g.Cap-2*g.Estimate))
+			var requests []string
+			api.Hook = func(req *http.Request) (int, string) {
+				q := req.URL.Query()
+				requests = append(requests, q.Get("since_id")+"/"+q.Get("pagination_token"))
+				data := `{"id":"102","author_id":"77","conversation_id":"99","text":"run this","created_at":"2025-01-01T00:00:00Z"}`
+				if q.Get("since_id") == "100" {
+					data += `,{"id":"101","author_id":"88","text":"ignore","created_at":"2025-01-01T00:00:00Z"}`
+				}
+				return 200, `{"data":[` + data + `]}`
+			}
+			var retry channel.RetryAfter
+			require.ErrorAs(t, r.pollMentions(ctx, "poll"), &retry)
+			// Allow just one more read and one mention after restarting.
+			require.NoError(t, db.Release(ctx, g.C.ID, "poll"))
+			g.Cap += 2 * g.Estimate
+			require.NoError(t, db.XCommit(ctx, origin.Project, g, false, false))
+			g, err = db.XLoad(ctx, g.C.ID)
+			require.NoError(t, err)
+			require.NoError(t, db.Acquire(ctx, g.C, "restart"))
+			restarted := &xRuntime{XAccounts: r.XAccounts, c: g.C}
+			require.NoError(t, restarted.pollMentions(ctx, "restart"), requests)
+			select {
+			case text := <-delivered:
+				require.Contains(t, text, "run this")
+			case <-time.After(2 * time.Second):
+				t.Fatal("missing authorized command")
+			}
+			id, page, err := db.Checkpoint(ctx, g.C.ID)
+			require.NoError(t, err)
+			require.Empty(t, page)
+			if mode == "continuation" {
+				require.Equal(t, []string{"100/older", "100/older"}, requests)
+				require.Equal(t, "109", id)
+			} else {
+				require.Equal(t, []string{"100/", "101/"}, requests)
+				if mode == "recovery" {
+					require.Equal(t, "115", id)
+				} else {
+					require.Equal(t, "102", id)
+				}
+			}
+		})
+	}
 }
 
 func TestXPollRejectedMentionCheckpoint(t *testing.T) {

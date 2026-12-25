@@ -44,6 +44,8 @@ const xPollPrefix = "x-poll:"
 // when there was no since_id. Stream handoffs can advance the live cursor.
 type xPollState struct {
 	Since, Start, Token, Newest string
+	// An incomplete query can still return older IDs. Skip only exact matches.
+	Handled map[string]bool `json:",omitempty"`
 }
 
 func (r *xRuntime) pollMentions(ctx context.Context, lease string) error {
@@ -132,7 +134,7 @@ func (r *xRuntime) savePollState(ctx context.Context, lease string, state *xPoll
 	if err != nil {
 		return err
 	}
-	return r.db.XSavePoll(ctx, r.c, lease, "", xPollPrefix+string(data))
+	return r.db.XSavePoll(ctx, r.c, lease, state.Newest, xPollPrefix+string(data))
 }
 
 // A mixed response can include a deleted or protected post alongside valid
@@ -262,32 +264,51 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 	}
 	// Restarting an expired continuation can return overlapping pages.
 	sort.Slice(batch, func(i, j int) bool { return xTweetIDLess(batch[i].ID, batch[j].ID) })
-	last := state.Newest
+	keepQuery := pageErr != nil || state.Token != "" || len(state.Handled) != 0
+	if keepQuery && state.Handled == nil {
+		state.Handled = make(map[string]bool)
+	}
 	var previous string
-	for _, m := range batch {
+	for i, m := range batch {
 		if !xNumeric.MatchString(m.ID) || !r.validMentionTime(m.Created) {
 			continue
 		}
-		if previous == m.ID {
+		if previous == m.ID || state.Handled[m.ID] {
 			continue
 		}
 		previous = m.ID
-		if xTweetIDLess(last, m.ID) {
-			last = m.ID
-		}
 		if err := r.acceptStream(ctx, lease, m.XTweet); err != nil {
+			// A page token is tied to its original query. Persist the exact
+			// handled IDs on interruption without rewriting the set per item.
+			if keepQuery && len(state.Handled) > 0 {
+				if saveErr := r.savePollState(ctx, lease, state); saveErr != nil {
+					return saveErr
+				}
+			}
 			return err
+		}
+		if xTweetIDLess(state.Newest, m.ID) {
+			state.Newest = m.ID
+		}
+		if keepQuery {
+			state.Handled[m.ID] = true
+		} else if i+1 < len(batch) {
+			// Oldest first, with no unresolved pages. Even a rejected sender
+			// is finished. Keep this position independent of newer live events.
+			progress := xPollState{Since: m.ID, Newest: m.ID}
+			if err := r.savePollState(ctx, lease, &progress); err != nil {
+				return err
+			}
 		}
 	}
 	if pageErr != nil {
 		if len(batch) > 0 || saved || token != "" {
-			state.Token, state.Newest = token, last
+			state.Token = token
 			if err := r.savePollState(ctx, lease, state); err != nil {
 				return err
 			}
 		}
 		return pageErr
 	}
-	state.Newest = last
 	return nil
 }
