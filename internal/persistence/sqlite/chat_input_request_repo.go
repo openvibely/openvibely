@@ -222,7 +222,15 @@ func (r *ChatInputRequestRepo) claimInstallationAnswer(ctx context.Context, tx s
 		// Leave the answer durable but unclaimed until the current run has saved
 		// its final transcript. Completion notifications try again.
 		var active bool
-		e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id WHERE e.status IN ('running','queued') AND (t.id=? OR (?='chat' AND t.category='chat' AND t.project_id=?)))`, task, category, project).Scan(&active)
+		e = tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+			JOIN tasks original ON original.id=?
+			WHERE e.status IN ('running','queued') AND (t.id=original.id OR (
+				original.category='chat' AND t.category='chat' AND t.project_id=original.project_id
+				AND (t.project_id<>? OR (t.chat_owner_user_id=original.chat_owner_user_id
+					AND t.chat_org_id=original.chat_org_id))
+			))
+		)`, task, models.AllProjectsID).Scan(&active)
 		if e != nil {
 			return e
 		}

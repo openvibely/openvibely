@@ -2959,3 +2959,39 @@ func TestSteeringCleanupRequiresExecutionEdit(t *testing.T) {
 		require.Equal(t, ProviderSteeringAcceptedPending, state)
 	}
 }
+
+func TestInstallationContinuationWaitsOnlyForSameWorkspaceChat(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('second','Second');
+		INSERT INTO org_memberships VALUES ('second','local-owner','owner');
+		INSERT INTO users(id,username) VALUES('bob','bob');
+		INSERT INTO org_memberships VALUES('default','bob','member');
+		INSERT INTO tasks(id,title,project_id,category,chat_org_id,chat_owner_user_id) VALUES
+		('original','a','__all_projects__','chat','default','local-owner'),
+		('same','b','__all_projects__','chat','default','local-owner'),
+		('bob','c','__all_projects__','chat','default','bob'),
+		('second','d','__all_projects__','chat','second','local-owner');
+		INSERT INTO executions(id,task_id,status) VALUES ('original','original','completed'),
+		('same','same','queued'),('bob','bob','running'),('second','second','running')`)
+	require.NoError(t, err)
+	repo := NewChatInputRequestRepo(db)
+	question := persistence.ChatInputRequestRecord{ID: "installation", ProjectID: models.AllProjectsID, ExecutionID: "original", ExpiresAt: time.Now().Add(time.Hour), QuestionsJSON: `{"kind":"skill_installation","questions":[],"installation":{"manifest":{"identity":{"skill":"fixture"}}}}`}
+	require.NoError(t, repo.Create(ctx, question))
+	_, err = repo.Resolve(ctx, question.ID, question.ProjectID, `[{"question_id":"install","label":"Install dependencies"}]`)
+	require.NoError(t, err)
+	claim := func() *persistence.ChatInputRequestRecord {
+		t.Helper()
+		answer, err := repo.ClaimInstallationAnswer(ctx, question.ID, question.ProjectID, true)
+		require.NoError(t, err)
+		return answer
+	}
+	require.Nil(t, claim())
+	_, err = db.Exec(`UPDATE executions SET status='running' WHERE id='same'`)
+	require.NoError(t, err)
+	require.Nil(t, claim())
+	_, err = db.Exec(`UPDATE executions SET status='completed' WHERE id='same'`)
+	require.NoError(t, err)
+	require.NotNil(t, claim(), "other users and organizations must not block this chat")
+	require.Nil(t, claim(), "the answer can only be claimed once")
+}
