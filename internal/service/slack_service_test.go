@@ -615,13 +615,14 @@ func waitForSlackFirstTurnCleanup(t *testing.T, svc *SlackService, taskRepo pers
 		_, processing := svc.processingMessageEvents[eventKey]
 		return !cleaning && !processing
 	}, 5*time.Second, 10*time.Millisecond, "cleanup must release the event for redelivery")
-	tasks, err := taskRepo.ListByProject(t.Context(), projectID, "")
+	tasks, err := taskRepo.ListByProject(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), projectID, "")
 	require.NoError(t, err)
 	require.Empty(t, tasks, "cleanup must remove the provisional task before releasing the event")
 }
 
 func TestSlackService_SocketEventFirstTurnPersistenceFailureRedelivery(t *testing.T) {
 	svc, _, taskRepo, execRepo, _, _, projectID := newSlackSocketIngressTestService(t)
+	sender := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	acks := 0
 	attempts := 0
 	svc.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
@@ -634,21 +635,21 @@ func TestSlackService_SocketEventFirstTurnPersistenceFailureRedelivery(t *testin
 	}
 
 	event := slackSocketMessageEvent("E1", "1710000000.100000")
-	svc.handleSocketEvent(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	require.Equal(t, 0, acks)
 	waitForSlackFirstTurnCleanup(t, svc, taskRepo, projectID, slackIncomingEventKey("T1", "D1", "1710000000.100000", "U1"))
 
-	svc.handleSocketEvent(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	require.Equal(t, 1, acks)
 	require.Equal(t, 2, attempts)
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(sender, projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 
-	svc.handleSocketEvent(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	require.Equal(t, 2, acks)
 	require.Equal(t, 2, attempts)
-	tasks, err = taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err = taskRepo.ListByProject(sender, projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 }
@@ -1051,9 +1052,44 @@ func TestSlackService_SocketEventAttachmentPublicationFailureCallbackDoesNotBloc
 	require.Empty(t, tasks)
 }
 
+func TestSlackService_CleanupStopsOnPermissionDenial(t *testing.T) {
+	for _, denial := range []error{persistence.ErrProjectDenied, persistence.ErrOrgDenied} {
+		t.Run(denial.Error(), func(t *testing.T) {
+			svc := &SlackService{cleanupRetryDelay: time.Millisecond}
+			msg := slackIncomingMessage{EventKey: "event"}
+			claimed, _ := svc.claimIncomingMessage(msg)
+			require.True(t, claimed)
+			svc.beginIncomingMessageCleanup(msg)
+			actor := models.Principal{UserID: "sender", OrgID: "other"}
+			binding := models.SlackIngressIdentity{UserID: actor.UserID, EventKey: msg.EventKey, ProjectID: "project"}
+			ctx, cancel := context.WithCancel(models.WithSlackIngressIdentity(models.WithPrincipal(t.Context(), actor), binding))
+			cancel()
+			attempts := 0
+			svc.deleteProvisionalTaskFn = func(ctx context.Context, id string) error {
+				attempts++
+				require.Equal(t, 1, attempts)
+				require.Equal(t, "provisional", id)
+				require.NoError(t, ctx.Err())
+				principal, _ := models.PrincipalFromContext(ctx)
+				require.Equal(t, actor, principal)
+				identity, _ := models.SlackIngressIdentityFromContext(ctx)
+				require.Equal(t, binding, identity)
+				return fmt.Errorf("delete: %w", denial)
+			}
+			svc.cleanupProvisionalTask(ctx, msg, "provisional", "test")
+			require.Equal(t, 1, attempts)
+			require.Empty(t, svc.cleanupMessageEvents)
+			claimed, _ = svc.claimIncomingMessage(msg)
+			require.True(t, claimed)
+		})
+	}
+}
+
 func TestSlackService_SocketEventDeadlineCleanupDoesNotBlockAndRemovesProvisionalTask(t *testing.T) {
 	svc, db, taskRepo, execRepo, _, _, projectID := newSlackSocketIngressTestService(t)
-	svc.preACKTimeout = 30 * time.Millisecond
+	sender := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	// Use the production deadline so instrumented SQLite reaches the blocked write.
+	svc.preACKTimeout = slackPreACKTimeout
 	acks := 0
 	svc.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
 
@@ -1077,7 +1113,7 @@ func TestSlackService_SocketEventDeadlineCleanupDoesNotBlockAndRemovesProvisiona
 	// cleanup did not block it; the generous waits below only bound a hung test.
 	done := make(chan struct{})
 	go func() {
-		svc.handleSocketEvent(context.Background(), nil, slackSocketMessageEvent("E1", "1710000000.100000"))
+		svc.handleSocketEvent(sender, nil, slackSocketMessageEvent("E1", "1710000000.100000"))
 		close(done)
 	}()
 
@@ -1097,7 +1133,7 @@ func TestSlackService_SocketEventDeadlineCleanupDoesNotBlockAndRemovesProvisiona
 
 	redeliveryDone := make(chan struct{})
 	go func() {
-		svc.handleSocketEvent(context.Background(), nil, slackSocketMessageEvent("E1-redelivery", "1710000000.100000"))
+		svc.handleSocketEvent(sender, nil, slackSocketMessageEvent("E1-redelivery", "1710000000.100000"))
 		close(redeliveryDone)
 	}()
 	select {
@@ -1110,18 +1146,17 @@ func TestSlackService_SocketEventDeadlineCleanupDoesNotBlockAndRemovesProvisiona
 
 	require.NoError(t, blockingTx())
 	waitForSlackFirstTurnCleanup(t, svc, taskRepo, projectID, slackIncomingEventKey("T1", "D1", "1710000000.100000", "U1"))
-	// The short deadline above exercises cancellation, not normal persistence.
-	svc.preACKTimeout = slackPreACKTimeout
-	svc.handleSocketEvent(context.Background(), nil, slackSocketMessageEvent("E1-retry", "1710000000.100000"))
+	svc.handleSocketEvent(sender, nil, slackSocketMessageEvent("E1-retry", "1710000000.100000"))
 	require.Equal(t, 1, acks)
 	require.Equal(t, 2, attempts)
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(sender, projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 }
 
 func TestSlackService_SocketEventCleanupFailureRetainsRetryAdmissionUntilCompensationSucceeds(t *testing.T) {
 	svc, _, taskRepo, execRepo, _, _, projectID := newSlackSocketIngressTestService(t)
+	sender := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	svc.cleanupRetryDelay = 5 * time.Millisecond
 	acks := 0
 	persistAttempts := 0
@@ -1150,7 +1185,7 @@ func TestSlackService_SocketEventCleanupFailureRetainsRetryAdmissionUntilCompens
 	}
 
 	event := slackSocketMessageEvent("E1", "1710000000.100000")
-	svc.handleSocketEvent(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	select {
 	case <-firstDeleteFailed:
 	case <-time.After(250 * time.Millisecond):
@@ -1162,17 +1197,17 @@ func TestSlackService_SocketEventCleanupFailureRetainsRetryAdmissionUntilCompens
 		t.Fatal("cleanup was not retried autonomously")
 	}
 
-	svc.handleSocketEvent(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	require.Equal(t, 0, acks)
 	require.Equal(t, 1, persistAttempts, "redelivery must remain excluded after cleanup failure")
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(sender, projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1, "failed cleanup must not release admission while the provisional task remains")
 
 	close(releaseDelete)
 	waitForSlackFirstTurnCleanup(t, svc, taskRepo, projectID, slackIncomingEventKey("T1", "D1", "1710000000.100000", "U1"))
 
-	svc.handleSocketEvent(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	require.Equal(t, 1, acks)
 	require.Equal(t, 2, persistAttempts)
 }

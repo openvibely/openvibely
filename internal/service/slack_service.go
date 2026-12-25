@@ -1002,7 +1002,10 @@ func (s *SlackService) finishIncomingMessageCleanup(msg slackIncomingMessage) {
 	delete(s.processingMessageEvents, key)
 }
 
-func (s *SlackService) cleanupProvisionalTaskUntilSuccess(msg slackIncomingMessage, taskID, reason string) {
+func (s *SlackService) cleanupProvisionalTask(ctx context.Context, msg slackIncomingMessage, taskID, reason string) {
+	defer s.finishIncomingMessageCleanup(msg)
+	// Cleanup outlives the socket deadline, but must retain the sender and Slack binding.
+	ctx = context.WithoutCancel(ctx)
 	deleteTask := s.deleteProvisionalTaskFn
 	if deleteTask == nil {
 		deleteTask = s.taskRepo.Delete
@@ -1012,12 +1015,15 @@ func (s *SlackService) cleanupProvisionalTaskUntilSuccess(msg slackIncomingMessa
 		delay = 100 * time.Millisecond
 	}
 	for {
-		if err := deleteTask(context.Background(), taskID); err == nil {
-			s.finishIncomingMessageCleanup(msg)
+		err := deleteTask(ctx, taskID)
+		if err == nil {
 			return
-		} else {
-			applog.Infof("[slack] cleanup %s task failed task=%s; retrying: %v", reason, taskID, err)
 		}
+		if errors.Is(err, persistence.ErrProjectDenied) || errors.Is(err, persistence.ErrOrgDenied) {
+			applog.Infof("[slack] cleanup %s denied task=%s: %v", reason, taskID, err)
+			return
+		}
+		applog.Infof("[slack] cleanup %s task failed task=%s; retrying: %v", reason, taskID, err)
 		time.Sleep(delay)
 	}
 }
@@ -1445,7 +1451,7 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 					return
 				}
 				s.beginIncomingMessageCleanup(msg)
-				go s.cleanupProvisionalTaskUntilSuccess(msg, taskID, reason)
+				go s.cleanupProvisionalTask(ctx, msg, taskID, reason)
 			},
 			CompleteExecution: channelCompletionFunc("slack", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
 			LinkAttachments:   s.linkAttachmentsToExecution, AttachmentContextAndImages: slackAttachmentContextAndImages,
