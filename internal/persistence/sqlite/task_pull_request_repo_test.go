@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -111,7 +112,7 @@ func TestTaskPullRequestStateProjectionAndRefresh(t *testing.T) {
 	tasks := NewTaskRepo(db, nil)
 	prs := NewTaskPullRequestRepo(db)
 	prs.SetBroadcaster(broadcaster)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Review this task", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	if err := tasks.Create(ctx, task); err != nil {
 		t.Fatal(err)

@@ -46,7 +46,7 @@ func TestHasPendingSteeringDoesNotClaimInput(t *testing.T) {
 
 func TestSteeringPreparationRejectsRevokedSenderAndAuditsAtomically(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	task := createThreadInputTask(t, owner, db, "default")
 	execution := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
@@ -82,7 +82,7 @@ func TestSteeringPreparationRejectsRevokedSenderAndAuditsAtomically(t *testing.T
 
 func TestSteeringCommitRechecksSenderAfterPreparation(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	task := createThreadInputTask(t, owner, db, "default")
 	execution := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
@@ -118,7 +118,7 @@ func TestPrivilegedSteeringRechecksRequiredRole(t *testing.T) {
 		for _, boundary := range []string{"prepare", "text-prepare", "commit"} {
 			t.Run(kind+"/"+boundary, func(t *testing.T) {
 				db := testutil.NewTestDB(t)
-				ctx := t.Context()
+				ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 				owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 				task := createThreadInputTask(t, owner, db, "default")
 				var err error
@@ -229,7 +229,7 @@ func TestSteeringAdmissionChecksRoleAndProjectBeforeWriting(t *testing.T) {
 
 func TestSteeringConversionChecksCallerAndOriginalSender(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	task := createThreadInputTask(t, owner, db, "default")
 	_, err := db.Exec(`UPDATE tasks SET created_via=? WHERE id=?`, models.TaskOriginWebhook, task.ID)

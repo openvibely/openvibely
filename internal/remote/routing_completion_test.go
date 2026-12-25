@@ -38,7 +38,7 @@ func TestLocalCompletionWithRemoteReferences(t *testing.T) {
 			}
 			_, err := stores.Executions.RecoverStaleRunningTaskExecutions(context.Background())
 			require.NoError(t, err)
-			got, err := local.Executions.GetByID(context.Background(), execution.ID)
+			got, err := local.Executions.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), execution.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.ExecCompleted, got.Status)
 			require.Equal(t, output, got.Output)
@@ -87,7 +87,7 @@ func TestLocalFailurePreservesRemoteReferences(t *testing.T) {
 	output := remoteid.ID(server, "remote-project")
 	message := "Could not access " + remoteid.ID("fedcba9876543210", "other-project")
 	require.NoError(t, stores.Executions.Complete(ctx, execution.ID, models.ExecFailed, output, message, 1, 2))
-	got, err := stores.Executions.GetByID(ctx, execution.ID)
+	got, err := stores.Executions.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecFailed, got.Status)
 	require.Equal(t, output, got.Output)

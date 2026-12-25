@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/transcript"
 	"github.com/stretchr/testify/require"
@@ -17,7 +18,7 @@ import (
 func TestExecutionReplaySuffix(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "replay", Category: models.CategoryBacklog, Status: models.StatusPending}
 	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
 	ex := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
@@ -55,7 +56,7 @@ func TestExecutionReplaySuffix(t *testing.T) {
 func BenchmarkExecutionReplayTail(b *testing.B) {
 	db := testutil.NewTestDB(b)
 	repo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "replay benchmark", Category: models.CategoryBacklog, Status: models.StatusPending}
 	require.NoError(b, NewTaskRepo(db, nil).Create(ctx, task))
 	ex := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
@@ -91,7 +92,7 @@ func BenchmarkExecutionReplayTail(b *testing.B) {
 func TestExecutionReplayTailMatchesProjection(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "replay projection", Category: models.CategoryBacklog, Status: models.StatusPending}
 	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
 	ex := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
@@ -135,7 +136,7 @@ func TestExecutionReplayTailMatchesProjection(t *testing.T) {
 func TestConversationJournalRetentionIsBounded(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "retention", Category: models.CategoryBacklog, Status: models.StatusPending}
 	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
 	ex := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}

@@ -52,7 +52,7 @@ func TestDiscordSteeringConsumptionRetainsRevocationEvidence(t *testing.T) {
 			var count int
 			require.NoError(t, db.QueryRow(`SELECT count(*) FROM discord_consumed_provenance`).Scan(&count))
 			require.Zero(t, count)
-			stored, err := inputs.GetByID(ctx, input.ID)
+			stored, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 			_, err = db.Exec(`DROP TRIGGER fail_discord_consumed_audit`)

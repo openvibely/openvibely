@@ -16,7 +16,7 @@ func TestDisplayExecutionPreservesCompleteResponse(t *testing.T) {
 	for _, status := range []models.ExecutionStatus{models.ExecRunning, models.ExecCompleted, models.ExecFailed, models.ExecCancelled} {
 		t.Run(string(status), func(t *testing.T) {
 			_, repo, owner := conversationTestRepo(t)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			var changes []models.ConversationChange
 			var want strings.Builder
 			for i := 0; i < 45; i++ {
@@ -47,7 +47,7 @@ func TestDisplayExecutionKeepsEarlierPlanContent(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
 	output := "<proposed_plan>Earlier plan</proposed_plan>\n" + strings.Repeat("text\n[Using tool: shell | echo hi]\n[Tool shell done]\n"+strings.Repeat("result\n", 10000)+"[/Tool]\n", 20)
 	require.NoError(t, repo.Complete(t.Context(), owner.ExecutionID, models.ExecCompleted, output, "", 0, 0))
-	got, err := repo.GetDisplayExecution(t.Context(), owner.ExecutionID)
+	got, err := repo.GetDisplayExecution(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID)
 	require.NoError(t, err)
 	require.Equal(t, output, got.Output)
 	for _, legacy := range []bool{false, true} {
@@ -55,7 +55,7 @@ func TestDisplayExecutionKeepsEarlierPlanContent(t *testing.T) {
 			_, err := db.ExecContext(t.Context(), `UPDATE executions SET display_has_plan=NULL WHERE id=?`, owner.ExecutionID)
 			require.NoError(t, err)
 		}
-		tail, err := repo.GetDisplayExecutionTail(t.Context(), owner.ExecutionID)
+		tail, err := repo.GetDisplayExecutionTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID)
 		require.NoError(t, err)
 		require.Less(t, len(tail.Output), len(output))
 		require.Equal(t, "<proposed_plan>Earlier plan</proposed_plan>\n", tail.DisplayPlan)
@@ -64,7 +64,7 @@ func TestDisplayExecutionKeepsEarlierPlanContent(t *testing.T) {
 		joined := tail.Output
 		cursor := tail.DisplayTail.Before
 		for cursor != 0 {
-			page, err := repo.ReadProjectDisplayTail(t.Context(), "default", owner.ExecutionID, cursor, 1024*1024)
+			page, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, cursor, 1024*1024)
 			require.NoError(t, err)
 			joined = page.Text + joined
 			cursor = page.Before
@@ -75,7 +75,7 @@ func TestDisplayExecutionKeepsEarlierPlanContent(t *testing.T) {
 
 func TestDisplayByteWindowsRoundTripAndIsolation(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var want strings.Builder
 	var changes []models.ConversationChange
 	for i := 0; i < 600; i++ {
@@ -124,12 +124,12 @@ func TestDisplayByteWindowOversizedBlockAndStreaming(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
 	output := "```text\n" + strings.Repeat("oversized ", 300000) + "\n```"
 	require.NoError(t, repo.AppendOutput(t.Context(), owner.ExecutionID, output))
-	running, err := repo.ReadProjectDisplayTail(t.Context(), "default", owner.ExecutionID, 0, 1024)
+	running, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1024)
 	require.NoError(t, err)
 	require.Equal(t, output, running.Text)
 	require.Zero(t, running.Before)
 	require.NoError(t, repo.Complete(t.Context(), owner.ExecutionID, models.ExecCompleted, "", "", 0, 0))
-	done, err := repo.ReadProjectDisplayTail(t.Context(), "default", owner.ExecutionID, 0, 1024)
+	done, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1024)
 	require.NoError(t, err)
 	require.Equal(t, output, done.Text)
 	require.Zero(t, done.Before)
@@ -137,7 +137,7 @@ func TestDisplayByteWindowOversizedBlockAndStreaming(t *testing.T) {
 
 func TestDisplayByteWindowPreservesCancelledRawStream(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	exec, err := repo.GetByID(ctx, owner.ExecutionID)
 	require.NoError(t, err)
 	output := strings.Repeat("unfinished tool output\n", 60000)
@@ -155,7 +155,7 @@ func TestDisplayByteWindowPreservesCancelledRawStream(t *testing.T) {
 func TestDisplayWindowCompletionSnapshot(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
 	db.SetMaxOpenConns(1)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	original, err := repo.GetByID(ctx, owner.ExecutionID)
 	require.NoError(t, err)
 	output := strings.Repeat("before\n[Using tool: shell | echo]\n[Tool shell done]\n"+strings.Repeat("result\n", 10000)+"[/Tool]\n", 20)
@@ -224,11 +224,11 @@ func TestDisplayByteWindowKeepsParallelToolGroups(t *testing.T) {
 			output := prefix + group
 			require.NoError(t, repo.Complete(t.Context(), owner.ExecutionID, models.ExecCompleted, output, "", 0, 0))
 			// Even a budget smaller than a result must preserve both FIFO calls.
-			tail, err := repo.ReadProjectDisplayTail(t.Context(), "default", owner.ExecutionID, 0, 10)
+			tail, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 10)
 			require.NoError(t, err)
 			require.Equal(t, group, tail.Text)
 			require.NotZero(t, tail.Before)
-			earlier, err := repo.ReadProjectDisplayTail(t.Context(), "default", owner.ExecutionID, tail.Before, 10)
+			earlier, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, tail.Before, 10)
 			require.NoError(t, err)
 			require.Equal(t, prefix, earlier.Text)
 			require.Zero(t, earlier.Before)

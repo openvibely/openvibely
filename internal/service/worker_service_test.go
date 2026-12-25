@@ -527,7 +527,7 @@ func TestWorkerService_ScheduledTaskNotDroppedOnRequeue(t *testing.T) {
 
 	// The worker's re-queue logic checks db for task validity when slot fails.
 	// Verify that a scheduled task would pass the category check.
-	dbTask, err := taskRepo.GetByID(ctx, task.ID)
+	dbTask, err := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 	if err != nil || dbTask == nil {
 		t.Fatalf("GetByID: %v", err)
 	}
@@ -993,7 +993,7 @@ func TestWorkerService_NewProjectTasksRespectGlobalLimit(t *testing.T) {
 	if got := worker.ProjectRunning(newProject.ID); got != 1 {
 		t.Fatalf("new project running count = %d, want 1", got)
 	}
-	queued, err := taskRepo.GetByID(ctx, tasks[2].ID)
+	queued, err := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), tasks[2].ID)
 	if err != nil {
 		t.Fatalf("Get queued task: %v", err)
 	}
@@ -2056,8 +2056,8 @@ func TestWorkerService_ReleasesSlotsAfterTaskFailure(t *testing.T) {
 	ws.Submit(*second)
 
 	waitForWorkerCondition(t, func() bool {
-		firstTask, _ := taskRepo.GetByID(ctx, first.ID)
-		secondTask, _ := taskRepo.GetByID(ctx, second.ID)
+		firstTask, _ := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), first.ID)
+		secondTask, _ := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), second.ID)
 		return firstTask != nil && firstTask.Status == models.StatusFailed &&
 			secondTask != nil && secondTask.Status == models.StatusFailed &&
 			ws.TotalRunning() == 0 && ws.ProjectRunning(project.ID) == 0 && ws.ModelRunning(agent.ID) == 0 && ws.QueueSize() == 0
@@ -2129,8 +2129,8 @@ func TestWorkerService_ReleasesSlotsAfterTaskPanic(t *testing.T) {
 	ws.Submit(*next)
 
 	waitForWorkerCondition(t, func() bool {
-		panickedTask, _ := taskRepo.GetByID(ctx, panicking.ID)
-		nextTask, _ := taskRepo.GetByID(ctx, next.ID)
+		panickedTask, _ := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), panicking.ID)
+		nextTask, _ := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), next.ID)
 		return panickedTask != nil && panickedTask.Status == models.StatusFailed &&
 			nextTask != nil && nextTask.Status == models.StatusCompleted &&
 			ws.TotalRunning() == 0 && ws.ProjectRunning(project.ID) == 0 && ws.ModelRunning(agent.ID) == 0 && ws.QueueSize() == 0

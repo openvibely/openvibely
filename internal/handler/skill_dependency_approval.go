@@ -389,11 +389,15 @@ func (h *Handler) startInstallationContinuation(ctx context.Context, record pers
 				return err
 			}
 		}
-		owner, err := h.projectAccessSvc.ChatResourceOwner(ctx, "execution", record.ExecutionID)
+		owner, err := h.projectAccessSvc.ChatResourceOwner(persistence.WithServerMaintenance(ctx), "execution", record.ExecutionID)
 		if err != nil {
 			return err
 		}
 		if owner != "" {
+			ctx, err = h.projectAccessSvc.ResourceActor(ctx, "execution", record.ExecutionID, record.ProjectID, owner)
+			if err != nil {
+				return err
+			}
 			ctx, err = h.followupUserContext(ctx, owner)
 			if err != nil {
 				return err

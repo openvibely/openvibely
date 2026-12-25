@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -29,7 +30,7 @@ func TestWorkerRejectsMissingIdentityBeforeClaimOrHooks(t *testing.T) {
 		return !worker.pending[task.ID]
 	}, 3*time.Second, 10*time.Millisecond)
 	require.False(t, reachedClaim.Load(), "unidentified task reached the execution claim")
-	saved, err := env.Tasks.GetByID(ctx, task.ID)
+	saved, err := env.Tasks.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusPending, saved.Status)
 }
@@ -53,10 +54,10 @@ func TestWorkerRevokedBeforeOrdinaryClaim(t *testing.T) {
 	defer worker.Stop()
 	worker.Submit(task)
 	require.Eventually(t, func() bool {
-		stored, err := env.Tasks.GetByID(ctx, task.ID)
+		stored, err := env.Tasks.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 		return err == nil && stored != nil && stored.Status == models.StatusCancelled && stored.Category == models.CategoryBacklog
 	}, 3*time.Second, 10*time.Millisecond)
-	count, err := env.Executions.CountByTask(ctx, task.ID)
+	count, err := env.Executions.CountByTask(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 	require.NoError(t, err)
 	require.Zero(t, count)
 }

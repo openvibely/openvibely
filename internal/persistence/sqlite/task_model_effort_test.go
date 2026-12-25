@@ -19,7 +19,7 @@ func TestTaskModelEffort_UsesDedicatedWriter(t *testing.T) {
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
 	defer unregister()
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createThreadInputProject(t, ctx, connections.Writer)
 	task := createThreadInputTask(t, ctx, connections.Writer, project.ID)
 	agent := &models.LLMConfig{Name: "Effort test model", Provider: models.ProviderOpenAI, Model: "gpt-5.5", APIKey: "test", ReasoningEffort: "medium"}
@@ -34,7 +34,7 @@ func TestTaskModelEffort_UsesDedicatedWriter(t *testing.T) {
 
 func TestQueuedTaskClaimUsesEffortCurrentAtClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	config := &models.LLMConfig{Name: "Queued effort model", Provider: models.ProviderOpenAI, Model: "gpt-5.5", APIKey: "test", ReasoningEffort: "medium"}
@@ -118,7 +118,7 @@ func TestTaskModelEffort_SwarmPlannerUsesParentConversation(t *testing.T) {
 
 func TestTaskModelPreferenceRollback(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := &models.LLMConfig{Name: "Selection", Provider: models.ProviderOpenAI, Model: "gpt-5.5", APIKey: "test"}

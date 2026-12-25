@@ -1700,7 +1700,7 @@ func (h *Handler) finalizeStreamingTurn(params streamingResponseParams, output s
 	// fallbacks converge even when the per-execution terminal event races or is missed.
 	terminalStatus := ""
 	if h.execRepo != nil && params.ExecID != "" {
-		if exec, err := h.execRepo.GetByID(persistence.WithExecutionMetadata(context.Background()), params.ExecID); err == nil && exec != nil {
+		if exec, err := h.execRepo.GetByID(persistence.WithExecutionMetadata(persistence.WithServerMaintenance(context.Background())), params.ExecID); err == nil && exec != nil {
 			terminalStatus = string(exec.Status)
 		} else if err != nil {
 			applog.Infof("[handler] finalizeStreamingTurn exec=%s error loading terminal status: %v", params.ExecID, err)
@@ -1790,11 +1790,13 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 			ctx = restored
 		}
 	}
+	// Queue routing needs the persisted input before its author can be restored.
+	inventory := persistence.WithServerMaintenance(ctx)
 	if completed.PageConversation == nil && completed.TaskID != "" && (completed.IsTaskFollowup || completed.TaskScopedChat) {
 		if h.taskRepo == nil {
 			return
 		}
-		task, err := h.taskRepo.GetByID(ctx, completed.TaskID)
+		task, err := h.taskRepo.GetByID(inventory, completed.TaskID)
 		if err != nil || task == nil {
 			applog.Infof("[handler] queue routing task=%s: unavailable (%v)", completed.TaskID, err)
 			return
@@ -1839,7 +1841,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 				}
 			}
 		}
-		active, activeErr := h.execRepo.HasActiveTaskThreadExecution(ctx, completed.TaskID, excludeExecID)
+		active, activeErr := h.execRepo.HasActiveTaskThreadExecution(inventory, completed.TaskID, excludeExecID)
 		if activeErr != nil {
 			applog.Infof("[handler] startNextQueuedTurn error checking active task turn task=%s: %v", completed.TaskID, activeErr)
 			return
@@ -1847,7 +1849,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 		if active {
 			return
 		}
-		queued, err := h.threadInputRepo.FindOldestQueuedForTask(ctx, completed.TaskID)
+		queued, err := h.threadInputRepo.FindOldestQueuedForTask(inventory, completed.TaskID)
 		if err != nil {
 			applog.Infof("[handler] startNextQueuedTurn error finding queued task input task=%s: %v", completed.TaskID, err)
 			return
@@ -1863,7 +1865,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 	if completed.ProjectID == "" {
 		return
 	}
-	activeChat, activeErr := h.execRepo.FindLatestActiveChatExecution(ctx, completed.ProjectID)
+	activeChat, activeErr := h.execRepo.FindLatestActiveChatExecution(inventory, completed.ProjectID)
 	if activeErr != nil {
 		applog.Infof("[handler] startNextQueuedTurn error checking active chat turn project=%s: %v", completed.ProjectID, activeErr)
 		return
@@ -1871,7 +1873,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 	if activeChat != nil {
 		return
 	}
-	queued, err := h.threadInputRepo.FindOldestQueuedForChat(ctx, completed.ProjectID)
+	queued, err := h.threadInputRepo.FindOldestQueuedForChat(inventory, completed.ProjectID)
 	if err != nil {
 		applog.Infof("[handler] startNextQueuedTurn error finding queued chat input project=%s: %v", completed.ProjectID, err)
 		return

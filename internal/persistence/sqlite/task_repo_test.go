@@ -63,7 +63,7 @@ func TestTaskRepo_ActiveMergeConflictOwnerIsProjectScoped(t *testing.T) {
 
 func TestTaskRepo_SwarmUpdatesPreserveNewerStopRevision(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	tasks := NewTaskRepo(db, nil)
 	execs := NewExecutionRepo(db)
 	parent := &models.Task{ProjectID: "default", Title: "Revision parent", Status: models.StatusRunning, Category: models.CategoryActive, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1}`}
@@ -618,7 +618,7 @@ func TestTaskRepo_BreadcrumbSelectorEmptySearchUsesDiscoveryOrderIndex(t *testin
 func TestTaskRepo_GetDetailActionMetadataUsesCompactProjection(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -732,7 +732,7 @@ func newTaskDetailActionMetadataFixture(tb testing.TB) *taskDetailActionMetadata
 }
 
 func (fixture *taskDetailActionMetadataFixture) getDetailActionMetadata() error {
-	_, err := fixture.repo.GetDetailActionMetadata(context.Background(), fixture.taskID)
+	_, err := fixture.repo.GetDetailActionMetadata(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), fixture.taskID)
 	return err
 }
 
@@ -752,7 +752,7 @@ func BenchmarkTaskRepo_GetDetailActionMetadataProjection(b *testing.B) {
 func TestTaskRepo_GetThreadRenderMetadataUsesCompactProjection(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -844,7 +844,7 @@ func BenchmarkTaskRepo_GetThreadRenderMetadataProjection(b *testing.B) {
 func TestTaskRepo_CreateAndGetByID(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -884,7 +884,7 @@ func TestTaskRepo_CreateAndGetByID(t *testing.T) {
 func TestTaskRepo_ListByProject(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create tasks in different categories
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Active 1", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"})
@@ -919,7 +919,7 @@ func TestTaskRepo_ListByProject_SetsHasGoalForActiveGoal(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
 	goalRepo := NewTaskGoalRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	withGoal := &models.Task{ProjectID: "default", Title: "With Goal", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p"}
 	withoutGoal := &models.Task{ProjectID: "default", Title: "Without Goal", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p"}
@@ -971,7 +971,7 @@ func TestTaskRepo_ListBoardByProject_ProjectsGoalMetState(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
 	goalRepo := NewTaskGoalRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	activeGoal := &models.Task{ProjectID: "default", Title: "Active Goal", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "p"}
 	metGoal := &models.Task{ProjectID: "default", Title: "Met Goal", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "p"}
@@ -1010,7 +1010,7 @@ func TestTaskRepo_ListBoardByProject_ProjectsGoalMetState(t *testing.T) {
 func TestTaskRepo_ListByProject_OrderingFIFO(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create tasks with the same priority to test FIFO ordering by created_at
 	task1 := &models.Task{ProjectID: "default", Title: "First Task", Category: models.CategoryActive, Priority: 1, Status: models.StatusPending, Prompt: "p"}
@@ -1053,7 +1053,7 @@ func TestTaskRepo_ListByProject_OrderingFIFO(t *testing.T) {
 func TestTaskRepo_ListActivePendingAdmissionsUsesCompactProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	largePrompt := strings.Repeat("prompt payload ", 4096)
 	largeChainConfig := strings.Repeat("chain payload ", 2048)
 	largeSwarmConfig := strings.Repeat("swarm payload ", 2048)
@@ -1710,7 +1710,7 @@ func TestTaskRepo_ResetOrphanedRunningPreservesDurableActiveLaneReservation(t *t
 func TestTaskRepo_UpdateStatusAppendsActiveTaskToDestinationLane(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	firstRunning := &models.Task{ProjectID: "default", Title: "First Running", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "p"}
 	moving := &models.Task{ProjectID: "default", Title: "Moving", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
@@ -1744,7 +1744,7 @@ func TestTaskRepo_UpdateStatusAppendsActiveTaskToDestinationLane(t *testing.T) {
 func TestTaskRepo_UpdateCategoryAppendsTaskToActiveOrder(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	first := &models.Task{ProjectID: "default", Title: "First Active", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
 	moving := &models.Task{ProjectID: "default", Title: "Moving From Backlog", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p"}
@@ -1776,7 +1776,7 @@ func TestTaskRepo_UpdateCategoryAppendsTaskToActiveOrder(t *testing.T) {
 func TestTaskRepo_ClaimTaskAppendsToActiveRunningLane(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	moving := &models.Task{ProjectID: "default", Title: "Claim Moving", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
 	running := &models.Task{ProjectID: "default", Title: "Claim Existing Scheduled Running", Category: models.CategoryScheduled, Status: models.StatusRunning, Prompt: "p"}
@@ -1809,7 +1809,7 @@ func TestTaskRepo_ClaimTaskAppendsToActiveRunningLane(t *testing.T) {
 func TestTaskRepo_RestoreBoardStatePreservesRollbackPosition(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	first := &models.Task{ProjectID: "default", Title: "Rollback First", Category: models.CategoryBacklog, Status: models.StatusFailed, Prompt: "p"}
 	moving := &models.Task{ProjectID: "default", Title: "Rollback Moving", Category: models.CategoryBacklog, Status: models.StatusFailed, Prompt: "p"}
@@ -1842,7 +1842,7 @@ func TestTaskRepo_RestoreBoardStatePreservesRollbackPosition(t *testing.T) {
 func TestTaskRepo_UpdateCategory(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{ProjectID: "default", Title: "Category Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
 	repo.Create(ctx, task)
@@ -1959,7 +1959,7 @@ func TestTaskRepo_Delete(t *testing.T) {
 func TestTaskRepo_DeleteWithCleanupManifest_TerminalizesRetainedSwarmChildren(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	parent := &models.Task{ProjectID: "default", Title: "Swarm", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "p", SwarmRole: models.SwarmRoleParent, SwarmStatus: "current"}
 	if err := repo.Create(ctx, parent); err != nil {
@@ -2022,7 +2022,7 @@ func TestTaskRepo_FinalizeExecutionCancellationPreservesNewFollowup(t *testing.T
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{ProjectID: "default", Title: "cancel followed immediately", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "original"}
 	if err := taskRepo.Create(ctx, task); err != nil {
@@ -2069,7 +2069,7 @@ func TestTaskRepo_MoveCancelledToBacklogIfStillCancelledPreservesReactivatedFoll
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Stop transition follow-up", Category: models.CategoryActive, Status: models.StatusCancelled, Prompt: "original"}
 	if err := taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("Create task: %v", err)
@@ -2099,7 +2099,7 @@ func TestTaskRepo_FinalizeExecutionCancellationPreservesNewerTerminalFollowup(t 
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{ProjectID: "default", Title: "cancel followed by fast completion", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "original"}
 	if err := taskRepo.Create(ctx, task); err != nil {
@@ -2154,7 +2154,7 @@ func TestTaskRepo_FinalizeExecutionCancellationWithoutSuccessorMovesToBacklog(t 
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{ProjectID: "default", Title: "cancel without successor", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "original"}
 	if err := taskRepo.Create(ctx, task); err != nil {
@@ -2184,7 +2184,7 @@ func TestTaskRepo_FinalizeExecutionCancellationWithoutSuccessorMovesToBacklog(t 
 func TestTaskRepo_ClaimTask_PendingSucceeds(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{ProjectID: "default", Title: "Claim Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
 	repo.Create(ctx, task)
@@ -2441,7 +2441,7 @@ func TestTaskRepo_Update_DuplicateTitle(t *testing.T) {
 func TestTaskRepo_Update_SameTitleAllowed(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -3091,7 +3091,7 @@ func TestTaskRepo_ReorderTask_NonexistentTask(t *testing.T) {
 func TestTaskRepo_Create_AssignsDisplayOrder(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create tasks in sequence
 	task0 := &models.Task{ProjectID: "default", Title: "Task 0", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p"}
@@ -3123,7 +3123,7 @@ func TestTaskRepo_Create_AssignsDisplayOrder(t *testing.T) {
 func TestTaskRepo_UpdateCategory_AssignsNewDisplayOrder(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create tasks: 2 in backlog, 1 in active
 	backlog0 := &models.Task{ProjectID: "default", Title: "Backlog 0", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p"}
@@ -3157,7 +3157,7 @@ func TestTaskRepo_UpdateCategory_AssignsNewDisplayOrder(t *testing.T) {
 func TestTaskRepo_TaskTags(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Test creating task with feature tag
 	featureTask := &models.Task{
@@ -3360,7 +3360,7 @@ func TestTaskRepo_DeleteAllChat(t *testing.T) {
 	execRepo := NewExecutionRepo(db)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create test projects
 	project1 := &models.Project{Name: "Test Project 1"}
@@ -3448,7 +3448,7 @@ func TestTaskRepo_DeleteAllChat(t *testing.T) {
 func TestTaskRepo_DeleteAllChat_NoChatTasks(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create tasks in other categories
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Active Task", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"})
@@ -3466,7 +3466,7 @@ func TestTaskRepo_DeleteAllChat_NoChatTasks(t *testing.T) {
 func TestTaskRepo_ListByProjectWithSort_TitleAsc(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create backlog tasks with different titles
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Zebra Task", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 2})
@@ -3505,7 +3505,7 @@ func TestTaskRepo_ListByProjectWithSort_TitleAsc(t *testing.T) {
 func TestTaskRepo_ListByProjectWithSort_TitleDesc(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Zebra Task", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 2})
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Apple Task", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 2})
@@ -3534,7 +3534,7 @@ func TestTaskRepo_ListByProjectWithSort_TitleDesc(t *testing.T) {
 func TestTaskRepo_ListByProjectWithSort_PriorityDesc(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create tasks with different priorities
 	task1 := &models.Task{ProjectID: "default", Title: "Low Priority", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 1}
@@ -3574,7 +3574,7 @@ func TestTaskRepo_ListByProjectWithSort_PriorityDesc(t *testing.T) {
 func TestTaskRepo_ListByProjectWithSort_PriorityAsc(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task1 := &models.Task{ProjectID: "default", Title: "Low Priority", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 1}
 	task2 := &models.Task{ProjectID: "default", Title: "High Priority", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 3}
@@ -3607,7 +3607,7 @@ func TestTaskRepo_ListByProjectWithSort_PriorityAsc(t *testing.T) {
 func TestTaskRepo_ListByProjectWithSort_CreatedDesc(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create tasks in sequence
 	task1 := &models.Task{ProjectID: "default", Title: "First", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 2}
@@ -3642,7 +3642,7 @@ func TestTaskRepo_ListByProjectWithSort_CreatedDesc(t *testing.T) {
 func TestTaskRepo_ListByProjectWithSort_CreatedAsc(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task1 := &models.Task{ProjectID: "default", Title: "First", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 2}
 	task2 := &models.Task{ProjectID: "default", Title: "Second", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 2}
@@ -3676,7 +3676,7 @@ func TestTaskRepo_ListByProjectWithSort_CreatedAsc(t *testing.T) {
 func TestTaskRepo_ListByProjectWithSort_OnlyBacklogCategory(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create tasks in different categories
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Backlog Z", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 2})
@@ -3721,7 +3721,7 @@ func TestTaskRepo_ListByProjectWithSort_OnlyBacklogCategory(t *testing.T) {
 func TestTaskRepo_ListByProjectWithSort_CaseInsensitive(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create tasks with different case
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "apple", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 2})
@@ -3752,7 +3752,7 @@ func TestTaskRepo_ListByProjectWithSort_CaseInsensitive(t *testing.T) {
 func TestTaskRepo_ListByProjectWithSort_BacklogCategoryFilter(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create tasks
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Zebra", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 2})
@@ -3784,7 +3784,7 @@ func TestTaskRepo_ListByProjectWithSort_BacklogCategoryFilter(t *testing.T) {
 func TestTaskRepo_ListBoardByProjectWithCategorySorts_ProjectsUnicodePromptPreview(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	fullPrompt := strings.Repeat("a", 299) + "界" + "🙂full prompt tail"
 	task := &models.Task{
@@ -3833,7 +3833,7 @@ func TestTaskRepo_ListBoardByProjectWithCategorySorts_ProjectsUnicodePromptPrevi
 func TestTaskRepo_ListBoardByProjectWithCategorySorts_ProjectsFailedAndMergedState(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	failed := &models.Task{ProjectID: "default", Title: "Failed board task", Category: models.CategoryBacklog, Status: models.StatusFailed, Prompt: strings.Repeat("f", BoardPromptPreviewCodePoints+25), Priority: 2}
 	merged := &models.Task{ProjectID: "default", Title: "Merged board task", Category: models.CategoryCompleted, Status: models.StatusCompleted, MergeStatus: models.MergeStatusMerged, Prompt: strings.Repeat("m", BoardPromptPreviewCodePoints+25), Priority: 2}
@@ -3941,7 +3941,7 @@ func TestTaskRepo_ListBoardByProjectWithCategorySorts_PreservesOrderingAndMetada
 func TestTaskRepo_ListByProjectWithCategorySorts_CompletedTitleAsc(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Zulu Done", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "p", Priority: 2})
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Alpha Done", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "p", Priority: 2})
@@ -3975,7 +3975,7 @@ func TestTaskRepo_ListByProjectWithCategorySorts_CompletedTitleAsc(t *testing.T)
 func TestTaskRepo_ListByProjectWithCategorySorts_BacklogAndCompletedIndependent(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Backlog Z", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 1})
 	repo.Create(ctx, &models.Task{ProjectID: "default", Title: "Backlog A", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "p", Priority: 4})
@@ -4324,7 +4324,7 @@ func TestTaskRepo_FirstTurnQueuedInputStillAllowsSchedulerAndAtomicDispatch(t *t
 
 func TestTaskRepo_ReclaimStaleQueuedTaskRejectsOwnerAddedAfterListing(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: "default", Title: "stale snapshot race", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "original"}
 	if err := taskRepo.Create(ctx, task); err != nil {
@@ -5202,7 +5202,7 @@ func TestTaskRepo_BoardReservedExecutionWaitsForWorkerAdmission(t *testing.T) {
 func TestTaskRepo_ObservedDeletionSkipsCleanupAfterStatusChange(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Scheduled", Category: models.CategoryScheduled, Status: models.StatusRunning, Prompt: "p"}
 	if err := repo.Create(ctx, task); err != nil {
 		t.Fatal(err)
@@ -5227,7 +5227,7 @@ func TestTaskRepo_ObservedDeletionSkipsCleanupAfterStatusChange(t *testing.T) {
 
 func TestDeleteBlockedChildrenStopsAtProtectedTasks(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	b := events.NewBroadcaster()
 	repo := NewTaskRepo(db, b)
 	add := func(title string, parent *string, status models.TaskStatus, role models.SwarmRole) string {
@@ -5295,7 +5295,7 @@ func TestDeleteBlockedChildrenStopsAtProtectedTasks(t *testing.T) {
 
 func TestTaskRepo_CreateSkipsUnsupportedModels(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewTaskRepo(db, nil)
 	check := func(title, setup, want string) {
 		t.Helper()

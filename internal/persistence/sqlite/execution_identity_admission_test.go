@@ -65,7 +65,7 @@ func TestDirectFollowupIdentityAndGoalRollback(t *testing.T) {
 	started, err := repo.CreateDirectTaskFollowupOrQueue(owner, &execution, &input)
 	require.ErrorContains(t, err, "audit unavailable")
 	require.False(t, started)
-	stored, err := NewTaskRepo(db, nil).GetByID(ctx, task.ID)
+	stored, err := NewTaskRepo(db, nil).GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusCompleted, stored.Status)
 	var count int
@@ -83,7 +83,7 @@ func TestDirectFollowupIdentityAndGoalRollback(t *testing.T) {
 	require.NoError(t, NewTaskGoalRepo(db).CreateOrReplace(owner, &goal))
 	require.ErrorIs(t, identities.CheckExecutionGoal(ctx, execution.ID, task.ID), persistence.ErrProjectDenied)
 	require.ErrorIs(t, repo.MarkRunning(ctx, execution.ID), persistence.ErrProjectDenied)
-	storedExecution, err := repo.GetByID(ctx, execution.ID)
+	storedExecution, err := repo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecQueued, storedExecution.Status)
 	// Even the busy-task queue branch must reject a stale goal before writing.
@@ -111,7 +111,7 @@ func TestDirectFollowupDenialLeavesQueueAndTaskUnchanged(t *testing.T) {
 			started, err := NewExecutionRepo(db).CreateDirectTaskFollowupOrQueue(actor, &execution, &input)
 			require.ErrorIs(t, err, persistence.ErrProjectDenied)
 			require.False(t, started)
-			stored, err := NewTaskRepo(db, nil).GetByID(ctx, task.ID)
+			stored, err := NewTaskRepo(db, nil).GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 			require.NoError(t, err)
 			require.Equal(t, status, stored.Status)
 			for _, table := range []string{"executions", "thread_inputs"} {
@@ -139,12 +139,12 @@ func TestWebhookExecutionStartupRechecksSavedUser(t *testing.T) {
 	require.ErrorIs(t, repo.MarkRunning(owner, execution.ID), persistence.ErrProjectDenied, "another caller cannot borrow the saved user")
 	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, "default", "hook-runner", ""))
 	require.ErrorIs(t, repo.MarkRunning(ctx, execution.ID), persistence.ErrProjectDenied, "recovery must check the saved user even without request context")
-	stored, err := repo.GetByID(ctx, execution.ID)
+	stored, err := repo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecQueued, stored.Status)
 	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, "default", "hook-runner", "maintainer"))
 	require.NoError(t, repo.MarkRunning(ctx, execution.ID))
-	stored, err = repo.GetByID(ctx, execution.ID)
+	stored, err = repo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecRunning, stored.Status)
 }

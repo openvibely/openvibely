@@ -51,7 +51,7 @@ func TestAutomationContinuationRechecksPublisherBinding(t *testing.T) {
 	require.NoError(t, auth.DeleteForProject(owner, fixture.ProjectID, entry.ID))
 	execution := models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, IsFollowup: true}
 	require.ErrorIs(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, &execution), persistence.ErrProjectDenied)
-	pending, err := inputs.GetByID(ctx, input.ID)
+	pending, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, pending.InputStatus)
 	var count int
@@ -96,7 +96,7 @@ func TestAutomationContinuationAuthorRoleAtAdmissionPromotionAndRecovery(t *test
 	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, "continuation-author", "editor"))
 	execution := models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
 	require.ErrorIs(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, &execution), persistence.ErrProjectDenied, "owner caller cannot substitute for downgraded author")
-	pending, err := inputs.GetByID(ctx, input.ID)
+	pending, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, pending.InputStatus)
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM executions WHERE task_id=?`, task.ID).Scan(&count))

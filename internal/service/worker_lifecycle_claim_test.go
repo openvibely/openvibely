@@ -206,7 +206,7 @@ func TestWorkerService_TaskClaimedBeforeLifecycleHooks(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Subscribe to events BEFORE dispatching.
 	sub, err := broadcaster.Subscribe()

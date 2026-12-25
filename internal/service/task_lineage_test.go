@@ -6,6 +6,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
@@ -170,7 +171,7 @@ func TestTaskLineage_HasNonTerminalDescendants(t *testing.T) {
 
 // TestWorkerService_DependencyGating verifies that chained tasks wait for parent completion.
 func TestWorkerService_DependencyGating(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	broadcaster := events.NewBroadcaster()
 	env := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 	taskRepo := env.Tasks

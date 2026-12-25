@@ -12,9 +12,6 @@ import (
 // which is visible only to current organization administrators. Server recovery
 // without a principal may enumerate work, but restores the saved actor to run it.
 func workspaceChatPredicate(ctx context.Context, projectColumn, ownerColumn string) string {
-	if _, ok := models.PrincipalFromContext(ctx); !ok {
-		return "1=1"
-	}
 	return scopedChatTaskPredicate(ctx, projectColumn, ownerColumn, false)
 }
 
@@ -78,11 +75,11 @@ func (r *ProjectAccessRepo) ChatResourceOwner(ctx context.Context, kind, id stri
 	var q string
 	switch kind {
 	case "execution":
-		q = "SELECT t.chat_owner_user_id FROM tasks t JOIN executions e ON e.task_id=t.id WHERE e.id=?"
+		q = "SELECT t.chat_owner_user_id FROM tasks t JOIN executions e ON e.task_id=t.id WHERE e.id=? AND " + workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")
 	case "task":
-		q = "SELECT chat_owner_user_id FROM tasks WHERE id=?"
+		q = "SELECT chat_owner_user_id FROM tasks WHERE id=? AND " + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
 	case "input":
-		q = "SELECT chat_owner_user_id FROM thread_inputs WHERE id=?"
+		q = "SELECT chat_owner_user_id FROM thread_inputs WHERE id=? AND " + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
 	default:
 		return "", persistence.ErrProjectDenied
 	}

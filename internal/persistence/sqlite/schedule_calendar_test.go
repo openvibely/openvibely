@@ -16,7 +16,7 @@ func TestScheduleCalendarBulkPauseIsAtomicAndUndoPreservesPriorPause(t *testing.
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	now := time.Now().UTC().Truncate(time.Second)
 	var ids []string
 	task := createTestTask(t, tasks)
@@ -51,7 +51,7 @@ func TestScheduleCalendarDateSkipsAndProjectPause(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	loc, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	day := time.Date(2026, 3, 8, 0, 0, 0, 0, loc) // 23-hour DST day
@@ -105,7 +105,7 @@ func TestScheduleCalendarResumeDoesNotReplayMissedRuns(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	now := time.Now().UTC()
 	task := createTestTask(t, tasks)
 	for _, repeat := range []models.RepeatType{models.RepeatOnce, models.RepeatMinutes} {
@@ -130,7 +130,7 @@ func TestCalendarDispatchAdmissionRechecksBlackout(t *testing.T) {
 			repo := NewScheduleRepo(db)
 			tasks := NewTaskRepo(db, nil)
 			task := createTestTask(t, tasks)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			now := time.Now().UTC().Truncate(time.Second)
 			schedule := &models.Schedule{TaskID: task.ID, RunAt: now, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
 			require.NoError(t, repo.Create(ctx, schedule))
@@ -209,7 +209,7 @@ func TestAutomationCalendarAdmissionRechecksBlackout(t *testing.T) {
 func TestCalendarAdmissionReleasePreservesLaterEdit(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := createTestTask(t, NewTaskRepo(db, nil))
 	now := time.Now().UTC().Truncate(time.Second)
 	schedule := &models.Schedule{TaskID: task.ID, RunAt: now, RepeatType: models.RepeatHours, RepeatInterval: 1, Enabled: true}
@@ -238,7 +238,7 @@ func TestCalendarAdmissionReleasePreservesLaterEdit(t *testing.T) {
 
 func TestCalendarAdmissionSurvivesLostWorkerAndStartsExactlyOnce(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
 	task := createTestTask(t, tasks)
@@ -292,7 +292,7 @@ func TestCalendarAdmissionSurvivesLostWorkerAndStartsExactlyOnce(t *testing.T) {
 
 func TestCalendarAdmissionCancelledBeforeRecovery(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
 	task := createTestTask(t, tasks)
@@ -316,7 +316,7 @@ func TestCalendarAdvanceRechecksRestoredOccurrence(t *testing.T) {
 	for _, mode := range []string{"skip", "pause_all"} {
 		t.Run(mode, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
 			now := time.Now().UTC().Truncate(time.Second)
@@ -485,7 +485,7 @@ func TestScheduleCalendarClaimPersistsMonthlySpringForwardNextRun(t *testing.T) 
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	loc, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	restore := time.Local

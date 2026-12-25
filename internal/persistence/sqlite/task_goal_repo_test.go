@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -91,7 +92,7 @@ func TestWithImmediateTxCommitUsesCallerContext(t *testing.T) {
 
 func TestTaskRepo_CreateWithGoalCommitDoesNotPanic(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createGoalTestProject(t, ctx, db)
 	repo := NewTaskRepo(db, nil)
 	goalRepo := NewTaskGoalRepo(db)

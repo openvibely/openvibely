@@ -46,7 +46,7 @@ func TestExecutionRepo_ListByTaskChronologicalPage(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Thread Page Test", Category: models.CategoryBacklog, Status: models.StatusCompleted, Prompt: "original"}
 	if err := taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)
@@ -98,7 +98,7 @@ func TestExecutionRepo_GetTaskExecutionMetrics(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Metrics Test", Category: models.CategoryActive, Status: models.StatusCompleted, Prompt: "test"}
 	if err := taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)
@@ -1009,7 +1009,7 @@ func TestExecutionRepo_CompleteSuccessIfNoPendingSteeringReportsTerminalState(t 
 
 func TestExecutionRepo_CancelActiveByTaskCancelsRunningAndQueuedOnly(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
 
@@ -1068,7 +1068,7 @@ func TestExecutionRepo_CancelActiveByTaskCancelsRunningAndQueuedOnly(t *testing.
 
 func TestExecutionRepo_CancelActiveByTaskCutoffPreservesFollowupAdmittedAfterStop(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
 	task := &models.Task{ProjectID: "default", Title: "Stop then follow up", Category: models.CategoryActive, Status: models.StatusQueued, Prompt: "initial"}
@@ -1199,7 +1199,7 @@ func TestExecutionRepo_TaskExecutionWindowUsesRowIDForEqualStartTimes(t *testing
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Equal Start Time Task", Category: models.CategoryActive, Status: models.StatusCompleted, Prompt: "prompt"}
 	if err := taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)
@@ -1277,7 +1277,7 @@ func promptsOf(execs []models.Execution) []string {
 
 func TestExecutionRepo_CancelActiveByTaskReturnedIDsMatchHistory(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
 	projectRepo := NewProjectRepo(db)
@@ -1322,7 +1322,7 @@ func TestExecutionRepo_CancelActiveByTaskReturnedIDsMatchHistory(t *testing.T) {
 
 func TestExecutionRepo_StreamOutputItemsRemainVisibleAfterCompletion(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
 	task := &models.Task{ProjectID: "default", Title: "Stream chunks", Prompt: "prompt", Status: models.StatusPending, Category: models.CategoryActive}
@@ -1416,7 +1416,7 @@ func TestExecutionRepo_LiveSnapshotOrderMatchesHistory(t *testing.T) {
 	for _, category := range []models.TaskCategory{models.CategoryActive, models.CategoryChat} {
 		t.Run(string(category), func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			task := &models.Task{ProjectID: "default", Title: "Same-second runs", Category: category, Status: models.StatusRunning}
 			if err := NewTaskRepo(db, nil).Create(ctx, task); err != nil {
 				t.Fatal(err)

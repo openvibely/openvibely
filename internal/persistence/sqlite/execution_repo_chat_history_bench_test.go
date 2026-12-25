@@ -23,7 +23,7 @@ func TestExecutionRepo_ListChatHistoryLatestUsesProjectHistoryIndex(t *testing.T
 	db := testutil.NewTestDB(t)
 	seedChatHistoryBenchFixture(t, db, true)
 	repo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	optimizedQuery, optimizedArgs := chatHistoryPageSQL(chatHistoryBenchTargetProjectID, "", chatHistoryBenchLimit)
 	optimized := explainExecutionQueryPlan(t, db, optimizedQuery, optimizedArgs...)

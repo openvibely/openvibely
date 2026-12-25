@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/displayindex"
 )
 
@@ -73,7 +74,7 @@ func TestDisplayPlanEveryOpeningTagSplit(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			page, err := repo.ReadProjectDisplayTail(t.Context(), "default", owner.ExecutionID, 0, 1)
+			page, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +119,7 @@ func TestDisplayPlanAppendsBeforeSuffix(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page, err := repo.ReadProjectDisplayTail(t.Context(), "default", owner.ExecutionID, 0, 1)
+	page, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

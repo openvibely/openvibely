@@ -2480,7 +2480,7 @@ func TestLLMConfigRepo_Delete_WithExecutionReferences(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a non-default model config
 	config := &models.LLMConfig{

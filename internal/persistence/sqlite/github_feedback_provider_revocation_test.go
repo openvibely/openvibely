@@ -53,7 +53,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			var count int
 			require.NoError(t, db.QueryRow(`SELECT count(*) FROM thread_input_provider_steering WHERE thread_input_id=?`, input.ID).Scan(&count))
 			require.Zero(t, count)
-			saved, err := inputs.GetByID(ctx, input.ID)
+			saved, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.ThreadInputPending, saved.InputStatus)
 			_, err = db.Exec(`DROP TRIGGER reject_provider_reviewer`)
@@ -67,7 +67,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			require.ErrorIs(t, inputs.MarkApplied(ctx, input.ID, other.ID, other.ID), persistence.ErrProjectDenied)
 			require.NoError(t, NewRunIdentityRepo(db).CheckExecutionGoal(ctx, other.ID, foreign.ID))
 
-			saved, err = inputs.GetByID(ctx, input.ID)
+			saved, err = inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 			require.NoError(t, err)
 			if state == ProviderSteeringAcceptedConfirmed || state == "legacy_callback" {
 				require.Equal(t, models.ThreadInputApplied, saved.InputStatus)

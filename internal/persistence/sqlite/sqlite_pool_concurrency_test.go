@@ -77,7 +77,7 @@ func TestDedicatedWriterDoesNotConsumeReaderCapacity(t *testing.T) {
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
 	defer unregister()
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if _, err := connections.Writer.ExecContext(ctx, `
 		INSERT INTO projects(id, name) VALUES ('dedicated-project', 'Dedicated project');
 		INSERT INTO tasks(id, project_id, title, category, status) VALUES ('dedicated-task', 'dedicated-project', 'Dedicated task', 'active', 'pending');
@@ -620,7 +620,7 @@ func TestExecutionRepoPeriodicOutputCannotOverwriteTerminalOutput(t *testing.T) 
 	`); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewExecutionRepo(db)
 	if err := repo.AppendOutput(ctx, "stream-execution", "partial"); err != nil {
 		t.Fatal(err)
@@ -699,7 +699,7 @@ func TestThreadInputSteeringPreparationAndPromotionAreAtomicWithFilePool(t *test
 		t.Fatal(err)
 	}
 	defer db.Close()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if _, err := db.Exec(`
 		INSERT INTO agent_configs(id, name, provider, model, is_default) VALUES ('thread-model', 'Thread model', 'test', 'test-model', 1);
 		INSERT INTO projects(id, name) VALUES ('thread-project', 'Thread project');

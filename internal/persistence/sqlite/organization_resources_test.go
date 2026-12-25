@@ -217,6 +217,38 @@ func TestOrganizationResourceIsolation(t *testing.T) {
 	}
 	deny(a)
 	deny(admin)
+	for _, ctx := range []context.Context{t.Context(), monitor, persistence.WithServerMaintenance(monitor)} {
+		_, err := audit.ChatResourceOwner(ctx, "task", chat.ID)
+		require.Error(t, err)
+		for _, id := range []string{task.ID, chat.ID} {
+			row, err := tasks.GetByID(ctx, id)
+			require.NoError(t, err)
+			require.Nil(t, row)
+		}
+		entry, err := executions.GetByID(ctx, run.ID)
+		require.NoError(t, err)
+		require.Nil(t, entry)
+		status, err := executions.GetAPIChatStatusByID(ctx, run.ID)
+		require.NoError(t, err)
+		require.Nil(t, status)
+		saved, err := NewScheduleRepo(db).GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		require.Nil(t, saved)
+	}
+	for _, ctx := range []context.Context{shared, server, persistence.WithMaintenanceOrg(t.Context(), "second")} {
+		owner, err := audit.ChatResourceOwner(ctx, "task", chat.ID)
+		require.NoError(t, err)
+		require.Equal(t, "local-owner", owner)
+		row, err := tasks.GetByID(ctx, task.ID)
+		require.NoError(t, err)
+		require.NotNil(t, row)
+		entry, err := executions.GetByID(ctx, run.ID)
+		require.NoError(t, err)
+		require.NotNil(t, entry)
+		saved, err := NewScheduleRepo(db).GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		require.NotNil(t, saved)
+	}
 	got, err := tasks.GetByID(shared, chat.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got)

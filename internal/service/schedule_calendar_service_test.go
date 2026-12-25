@@ -18,7 +18,7 @@ func TestSchedulerHonorsCalendarSkipsAndPauseBeforeDispatch(t *testing.T) {
 		for _, repeat := range []models.RepeatType{models.RepeatOnce, models.RepeatMinutes} {
 			t.Run(mode+"/"+string(repeat), func(t *testing.T) {
 				storeEnv := teststores.New(t)
-				ctx := context.Background()
+				ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 				schedules := storeEnv.Stores.Schedules
 				tasks := storeEnv.Stores.Tasks
 				worker := newTestWorkerService(t)
@@ -71,7 +71,7 @@ func TestSchedulerPreservesRestoredRunAfterDowntime(t *testing.T) {
 	for _, afterDay := range []bool{false, true} {
 		t.Run(fmt.Sprint(afterDay), func(t *testing.T) {
 			storeEnv := teststores.New(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			repo := storeEnv.Stores.Schedules
 			tasks := storeEnv.Stores.Tasks
 			worker := newTestWorkerService(t)
@@ -109,7 +109,7 @@ func TestSchedulerPreservesRestoredRunAfterDowntime(t *testing.T) {
 
 func TestSchedulerRecoversAdmissionBeforeWorkerSubmission(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := storeEnv.Stores.Schedules
 	tasks := storeEnv.Stores.Tasks
 	task := &models.Task{ProjectID: "default", Title: "Restart recovery", Prompt: "test", Category: models.CategoryCompleted, Status: models.StatusCompleted}
@@ -198,7 +198,7 @@ func TestCalendarPlannerAdmissionRecovery(t *testing.T) {
 	for _, existing := range []bool{false, true} {
 		t.Run(fmt.Sprint(existing), func(t *testing.T) {
 			storeEnv := teststores.New(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			tasks := storeEnv.Stores.Tasks
 			schedules := storeEnv.Stores.Schedules
 			worker := newTestWorkerService(t)
@@ -256,7 +256,7 @@ func TestCalendarPlannerCancelledHandoff(t *testing.T) {
 	for _, transferred := range []bool{false, true} {
 		t.Run(fmt.Sprint(transferred), func(t *testing.T) {
 			storeEnv := teststores.New(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			tasks := storeEnv.Stores.Tasks
 			schedules := storeEnv.Stores.Schedules
 			worker := newTestWorkerService(t)
@@ -321,7 +321,7 @@ func TestCalendarDeletedScheduleCannotRecoverPlanner(t *testing.T) {
 	for _, started := range []bool{false, true} {
 		t.Run(fmt.Sprint(started), func(t *testing.T) {
 			storeEnv := teststores.New(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			tasks := storeEnv.Stores.Tasks
 			schedules := storeEnv.Stores.Schedules
 			worker := newTestWorkerService(t)
@@ -376,7 +376,7 @@ func TestCalendarDeletedScheduleCannotRecoverPlanner(t *testing.T) {
 
 func TestCalendarActiveRecoveryPreservesParentAdmission(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	tasks := storeEnv.Stores.Tasks
 	schedules := storeEnv.Stores.Schedules
 	worker := newTestWorkerService(t)

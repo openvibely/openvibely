@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -81,13 +82,13 @@ func TestScheduleLifecycle_WeeklyCreatedInPast(t *testing.T) {
 	}
 
 	// Scheduler would mark it as ran
-	err = repo.MarkRan(context.Background(), schedule.ID, now, nextRun)
+	err = repo.MarkRan(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), schedule.ID, now, nextRun)
 	if err != nil {
 		t.Fatalf("failed to mark as ran: %v", err)
 	}
 
 	// Reload from DB (like the UI would on refresh)
-	reloaded, err := repo.GetByID(context.Background(), schedule.ID)
+	reloaded, err := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to reload: %v", err)
 	}

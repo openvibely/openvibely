@@ -175,7 +175,7 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("missing private chat clear notification")
 	}
-	history, err = h.execRepo.ListChatHistory(ctx, models.AllProjectsID, 10)
+	history, err = h.execRepo.ListChatHistory(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), models.AllProjectsID, 10)
 	require.NoError(t, err)
 	require.Len(t, history, 4)
 	history, err = h.execRepo.ListChatHistory(aliceCtx, models.AllProjectsID, 10)

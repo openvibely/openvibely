@@ -45,7 +45,7 @@ func TestRegisteredPublicationIdentityAndRevocation(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM automations WHERE project_id=?`, project.ID).Scan(&count))
 	require.Zero(t, count)
-	saved, err := NewScheduleRepo(db).GetByID(ctx, schedule.ID)
+	saved, err := NewScheduleRepo(db).GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), schedule.ID)
 	require.NoError(t, err)
 	require.False(t, saved.Enabled)
 	_, err = db.Exec(`DROP TRIGGER fail_registered_audit`)

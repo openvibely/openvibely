@@ -2168,10 +2168,19 @@ func TestHandler_InitialTaskTurnCancellationPromotesQueuedFollowup(t *testing.T)
 	waitForExecutionTerminal(t, h, promoted.ExecID)
 }
 
+func setupQueueRecoveryHandler(t *testing.T) (*Handler, persistence.LLMConfigStore, context.Context) {
+	t.Helper()
+	h, _, configs, stores := setupTestHandlerWithStores(t)
+	h.SetRunIdentityStore(stores.RunIdentities)
+	h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+	h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "queue-test"))
+	actor := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
+	return h, configs, models.WithPrincipal(t.Context(), actor)
+}
+
 func TestHandler_WorkerCompletionPromotesQueuedTaskThreadInput(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Worker Completion Wired Promotion Project")
 	task := createTask(t, h, project.ID, "Worker Completion Wired Promotion Task", func(tk *models.Task) {
@@ -2190,7 +2199,7 @@ func TestHandler_WorkerCompletionPromotesQueuedTaskThreadInput(t *testing.T) {
 		started <- call.Prompt
 		if call.Prompt == "Run initial worker task" {
 			queued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, RunExecutionID: call.ExecID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "queued while worker runs"}
-			require.NoError(t, h.threadInputRepo.CreateQueued(context.Background(), queued))
+			require.NoError(t, h.threadInputRepo.CreateQueued(ctx, queued))
 			queuedCreated <- struct{}{}
 		}
 	}
@@ -2228,9 +2237,8 @@ func TestHandler_WorkerCompletionPromotesQueuedTaskThreadInput(t *testing.T) {
 }
 
 func TestHandler_RecoverQueuedInputsPromotesChatAfterDrain(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Recover Chat Queue After Drain")
 	queued := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "queued chat after drain", ChatMode: models.ChatModeOrchestrate}
@@ -2242,7 +2250,7 @@ func TestHandler_RecoverQueuedInputsPromotesChatAfterDrain(t *testing.T) {
 	mock.OnCall = func(_ context.Context, call testutil.MockLLMCall) { started <- call.Prompt }
 	h.llmSvc.SetLLMCaller(mock)
 
-	h.RecoverQueuedInputs(ctx)
+	h.RecoverQueuedInputs(t.Context())
 	select {
 	case got := <-started:
 		require.Equal(t, queued.Content, got)
@@ -2255,9 +2263,8 @@ func TestHandler_RecoverQueuedInputsPromotesChatAfterDrain(t *testing.T) {
 }
 
 func TestHandler_RecoverQueuedInputsDrainsMoreThanOneChatBatch(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	const projectCount = 101
 	inputs := make([]*models.ThreadInput, 0, projectCount)
@@ -2279,7 +2286,7 @@ func TestHandler_RecoverQueuedInputsDrainsMoreThanOneChatBatch(t *testing.T) {
 	mock.TextOnly = "recovered"
 	h.llmSvc.SetLLMCaller(mock)
 
-	h.RecoverQueuedInputs(ctx)
+	h.RecoverQueuedInputs(t.Context())
 
 	require.Eventually(t, func() bool { return mock.CallCount() == projectCount }, 5*time.Second, 25*time.Millisecond)
 	for i, input := range inputs {
@@ -2290,9 +2297,8 @@ func TestHandler_RecoverQueuedInputsDrainsMoreThanOneChatBatch(t *testing.T) {
 }
 
 func TestHandler_RecoverQueuedTaskThreadInputsDrainsMoreThanOneBatch(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Recover Batched Task Thread Queue Project")
 	const taskCount = 101
@@ -2321,7 +2327,7 @@ func TestHandler_RecoverQueuedTaskThreadInputsDrainsMoreThanOneBatch(t *testing.
 	mock.TextOnly = "recovered"
 	h.llmSvc.SetLLMCaller(mock)
 
-	h.RecoverQueuedTaskThreadInputs(ctx)
+	h.RecoverQueuedTaskThreadInputs(t.Context())
 
 	for i, input := range inputs {
 		stored, err := h.threadInputRepo.GetByID(ctx, input.ID)
@@ -2335,9 +2341,8 @@ func TestHandler_RecoverQueuedTaskThreadInputsDrainsMoreThanOneBatch(t *testing.
 }
 
 func TestHandler_RecoverQueuedTaskThreadInputsPromotesUnboundInputAfterClaimCrash(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Recover Unbound Task Thread Queue Project")
 	task := createTask(t, h, project.ID, "Recover Unbound Task Thread Queue Task", func(tk *models.Task) {
@@ -2357,7 +2362,7 @@ func TestHandler_RecoverQueuedTaskThreadInputsPromotesUnboundInputAfterClaimCras
 	mock.OnCall = func(_ context.Context, call testutil.MockLLMCall) { started <- call.Prompt }
 	h.llmSvc.SetLLMCaller(mock)
 
-	h.RecoverQueuedTaskThreadInputs(ctx)
+	h.RecoverQueuedTaskThreadInputs(t.Context())
 	select {
 	case got := <-started:
 		if got != queued.Content {
@@ -2376,9 +2381,8 @@ func TestHandler_RecoverQueuedTaskThreadInputsPromotesUnboundInputAfterClaimCras
 }
 
 func TestHandler_RecoverQueuedTaskThreadInputsPromotesStrandedInput(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Recover Stranded Task Thread Queue Project")
 	task := createTask(t, h, project.ID, "Recover Stranded Task Thread Queue Task", func(tk *models.Task) {
@@ -2402,7 +2406,7 @@ func TestHandler_RecoverQueuedTaskThreadInputsPromotesStrandedInput(t *testing.T
 	}
 	h.llmSvc.SetLLMCaller(mock)
 
-	h.RecoverQueuedTaskThreadInputs(ctx)
+	h.RecoverQueuedTaskThreadInputs(t.Context())
 	select {
 	case got := <-started:
 		if got != "what's 1+1=?" {
@@ -2419,9 +2423,8 @@ func TestHandler_RecoverQueuedTaskThreadInputsPromotesStrandedInput(t *testing.T
 }
 
 func TestHandler_WorkerCompletionPromotesFirstQueuedTaskThreadInputAndRetargetsRest(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Worker Completion Wired Multi Promotion Project")
 	task := createTask(t, h, project.ID, "Worker Completion Wired Multi Promotion Task", func(tk *models.Task) {
@@ -2443,8 +2446,8 @@ func TestHandler_WorkerCompletionPromotesFirstQueuedTaskThreadInputAndRetargetsR
 		if call.Prompt == "Run initial worker task" {
 			first := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, RunExecutionID: call.ExecID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "first queued while worker runs"}
 			second := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, RunExecutionID: call.ExecID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "second queued while worker runs"}
-			require.NoError(t, h.threadInputRepo.CreateQueued(context.Background(), first))
-			require.NoError(t, h.threadInputRepo.CreateQueued(context.Background(), second))
+			require.NoError(t, h.threadInputRepo.CreateQueued(ctx, first))
+			require.NoError(t, h.threadInputRepo.CreateQueued(ctx, second))
 			queuedIDs <- [2]string{first.ID, second.ID}
 			return
 		}
@@ -2501,9 +2504,8 @@ func TestHandler_WorkerCompletionPromotesFirstQueuedTaskThreadInputAndRetargetsR
 }
 
 func TestHandler_PromoteQueuedTaskThreadInput_PromotesAfterWorkerCompletion(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Worker Completion Promotion Project")
 	task := createTask(t, h, project.ID, "Worker Completion Promotion Task", func(tk *models.Task) {
@@ -2550,9 +2552,8 @@ func TestHandler_PromoteQueuedTaskThreadInput_PromotesAfterWorkerCompletion(t *t
 }
 
 func TestProcessStreamingResponse_PromotesQueuedTaskThreadInputsFIFO(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Queued Promotion Project")
 	task := createTask(t, h, project.ID, "Queued Promotion Task", func(tk *models.Task) {
@@ -2560,11 +2561,8 @@ func TestProcessStreamingResponse_PromotesQueuedTaskThreadInputsFIFO(t *testing.
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	active := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
-		ex.PromptSent = "active"
-		ex.IsFollowup = true
-	})
+	active := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "active", IsFollowup: true}
+	require.NoError(t, h.execRepo.Create(ctx, active))
 	firstQueued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "first queued"}
 	secondQueued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "second queued"}
 	require.NoError(t, h.threadInputRepo.CreateQueued(ctx, firstQueued))
@@ -2586,6 +2584,7 @@ func TestProcessStreamingResponse_PromotesQueuedTaskThreadInputsFIFO(t *testing.
 	h.llmSvc.SetLLMCaller(mock)
 
 	h.processStreamingResponse(streamingResponseParams{
+		PrincipalID:    "user:" + models.BootstrapUserID,
 		ExecID:         active.ID,
 		TaskID:         task.ID,
 		Message:        "active",

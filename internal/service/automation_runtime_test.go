@@ -51,7 +51,7 @@ func buildAutomationRuntimeFixture(t *testing.T, stores *teststores.Env, adapter
 	schedule.RepeatType = models.RepeatHours
 	schedule.RepeatInterval = 1
 	schedule.ClearContextOnStart = true
-	require.NoError(t, scheduleRepo.Update(context.Background(), &schedule))
+	require.NoError(t, scheduleRepo.Update(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), &schedule))
 	triggerKey, taskKey, stableKey := "vision_suggestions", "vision_suggestions", "native-sdlc/runtime"
 	if adapterKey == AutomationAdapterGitHubSDLC {
 		triggerKey, taskKey, stableKey = "dev_inbox", "dev_inbox", "github-sdlc/runtime"
@@ -409,7 +409,7 @@ func TestAutomationManualRunSkipsBusyEntryAndRejectsInactiveLifecycle(t *testing
 
 func TestAutomationRuntimeAdvancesStaleTerminalScheduledOccurrence(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	due := time.Now().UTC().Truncate(time.Hour).Add(-3 * time.Hour)
 	firstClaimAt := due.Add(5 * time.Second)
@@ -471,7 +471,7 @@ func TestAutomationRuntimeScheduledInvocationStartEventIdentifiesAutomation(t *t
 	require.NoError(t, err)
 	defer broadcaster.Unsubscribe(sub)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	now := time.Now().UTC()
 	next := fixture.schedule.ComputeNextRun(now)
 	invocation, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, now, next)
@@ -505,7 +505,7 @@ func TestAutomationRuntimeAtomicOccurrenceDispatchAndRestartRecovery(t *testing.
 func testAutomationRuntimeAtomicRecovery(t *testing.T, opts ...teststores.Option) {
 	t.Helper()
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	now := time.Now().UTC()
 	next := fixture.schedule.ComputeNextRun(now)
 	invocation, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, now, next)
@@ -761,11 +761,11 @@ func TestAutomationRuntimeSchedulerRoutesOwnedTriggerAtomically(t *testing.T) {
 	dispatches := automationRuntimeDispatchCount(t, fixture)
 	require.Equal(t, 1, invocations)
 	require.Equal(t, 1, dispatches)
-	stored, err := fixture.schedRepo.GetByID(context.Background(), fixture.schedule.ID)
+	stored, err := fixture.schedRepo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), fixture.schedule.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored.NextRun)
 	require.True(t, stored.NextRun.After(time.Now().UTC()))
-	storedTask, err := fixture.taskRepo.GetByID(context.Background(), fixture.task.ID)
+	storedTask, err := fixture.taskRepo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), fixture.task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.CategoryActive, storedTask.Category, "automation scheduling must preserve an existing runnable category")
 	claimedOrdinarily, err := fixture.taskRepo.ClaimTask(context.Background(), fixture.task.ID)
@@ -782,7 +782,7 @@ func TestAutomationRuntimeSchedulerRoutesOwnedTriggerAtomically(t *testing.T) {
 
 func TestAutomationRuntimeMonthlyMonthEndClaimPersistsNextRunSequence(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	anchor := time.Date(2026, time.January, 31, 10, 0, 0, 0, time.Local)
 	fixture.schedule.RunAt = anchor.UTC()
@@ -833,7 +833,7 @@ func TestAutomationRuntimeConcurrentSchedulePollersShareOneOccurrence(t *testing
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			now := time.Now().UTC()
 			next := fixture.schedule.ComputeNextRun(now)
 			const pollers = 8
@@ -885,7 +885,7 @@ func TestAutomationRuntimeConcurrentSchedulePollersShareOneOccurrence(t *testing
 
 func TestAutomationRuntimeExpectedDueCASLeavesNoOrphanInvocation(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stale := fixture.schedule
 	future := time.Now().UTC().Add(time.Hour)
 	fixture.schedule.NextRun = &future
@@ -1742,7 +1742,7 @@ func TestAutomationRuntimePreparedDispatchUsesExistingWorkerPipeline(t *testing.
 
 func TestAutomationRuntimeReclaimedDispatchAlreadyQueuedIsAcknowledged(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	_, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, time.Now().UTC(), fixture.schedule.ComputeNextRun(time.Now().UTC()))
 	require.NoError(t, err)
 	leased, err := fixture.repo.LeaseNextDispatch(ctx, "crashed-owner", time.Now().UTC(), time.Minute)
@@ -1770,7 +1770,7 @@ func TestAutomationRuntimeReclaimedDispatchAlreadyQueuedIsAcknowledged(t *testin
 
 func TestAutomationRuntimeReconcilerAbandonsCancelledCapacityQueuedDispatch(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	_, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, time.Now().UTC(), fixture.schedule.ComputeNextRun(time.Now().UTC()))
 	require.NoError(t, err)
 	leased, err := fixture.repo.LeaseNextDispatch(ctx, "owner", time.Now().UTC(), time.Minute)
@@ -1792,7 +1792,7 @@ func TestAutomationRuntimeReconcilerAbandonsCancelledCapacityQueuedDispatch(t *t
 
 func TestAutomationRuntimeReconcilerCancelsPreparedDispatchForCancelledTask(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	_, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, time.Now().UTC(), fixture.schedule.ComputeNextRun(time.Now().UTC()))
 	require.NoError(t, err)
 	require.NotNil(t, dispatch)
@@ -1848,7 +1848,7 @@ func TestAutomationRuntimeReconcilerCancelsPreparedDispatchForCancelledTask(t *t
 
 func TestAutomationRuntimeDispatcherDoesNotResurrectCancelledPreparedExecution(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	_, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, time.Now().UTC(), fixture.schedule.ComputeNextRun(time.Now().UTC()))
 	require.NoError(t, err)
 	require.NotNil(t, dispatch)
@@ -1906,7 +1906,7 @@ func TestAutomationRuntimeDispatcherDoesNotResurrectCancelledPreparedExecution(t
 
 func TestAutomationRuntimeReconcilerResubmitsCapacityQueuedPreparedDispatch(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	_, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, time.Now().UTC(), fixture.schedule.ComputeNextRun(time.Now().UTC()))
 	require.NoError(t, err)
 	require.NotNil(t, dispatch)
@@ -1934,7 +1934,7 @@ func TestAutomationRuntimeReconcilerResubmitsCapacityQueuedPreparedDispatch(t *t
 
 func TestAutomationRuntimeReconcilerResubmitsAcknowledgedPreparedExecution(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	_, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, time.Now().UTC(), fixture.schedule.ComputeNextRun(time.Now().UTC()))
 	require.NoError(t, err)
 	leased, err := fixture.repo.LeaseNextDispatch(ctx, "owner", time.Now().UTC(), time.Minute)
@@ -1957,7 +1957,7 @@ func TestAutomationRuntimeReconcilerResubmitsAcknowledgedPreparedExecution(t *te
 func TestAutomationRuntimeReconcilesTerminalExecutionProjectionAfterCrash(t *testing.T) {
 	automationobs.ResetForTest()
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	inbox := automationNodeByKey(t, fixture.definition, "inbox")
 	implementation := automationNodeByKey(t, fixture.definition, "implementation")
 	binding := models.AutomationBinding{AutomationID: fixture.definition.Automation.ID, VersionID: fixture.definition.Version.ID, NodeID: implementation.ID}
@@ -2022,7 +2022,7 @@ func TestAutomationRuntimeReconcilesTerminalExecutionProjectionAfterCrash(t *tes
 
 func TestAutomationRuntimeDoesNotRepairCompletedReviewExecutionPosition(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	openPR := automationNodeByKey(t, fixture.definition, "open_pr")
 	review := automationNodeByKey(t, fixture.definition, "review")
 	binding := models.AutomationBinding{AutomationID: fixture.definition.Automation.ID, VersionID: fixture.definition.Version.ID, NodeID: review.ID}
@@ -2156,7 +2156,7 @@ func TestAutomationRuntimeSkippedOccurrenceAndProjectionIdempotency(t *testing.T
 
 func TestAutomationRuntimeSkippedOneTimeAndSharedTaskReservation(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture.schedule.RepeatType = models.RepeatOnce
 	fixture.schedule.RepeatInterval = 1
 	require.NoError(t, fixture.schedRepo.Update(ctx, &fixture.schedule))
@@ -2223,7 +2223,7 @@ func TestAutomationRuntimeSkippedOneTimeAndSharedTaskReservation(t *testing.T) {
 
 func TestAutomationRuntimeCompletedBranchDoesNotCloseParallelWork(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	approval := automationNodeByKey(t, fixture.definition, "approval")
 	inbox := automationNodeByKey(t, fixture.definition, "inbox")
 	completed := automationNodeByKey(t, fixture.definition, "completed")
@@ -2271,7 +2271,7 @@ func TestAutomationRuntimeCompletedBranchDoesNotCloseParallelWork(t *testing.T) 
 
 func TestAutomationRuntimeChildTaskInheritsPersistedParentContext(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	producer := automationNodeByKey(t, fixture.definition, "vision_suggestions")
 	binding := models.AutomationBinding{AutomationID: fixture.definition.Automation.ID, VersionID: fixture.definition.Version.ID, NodeID: producer.ID}
 	_, _, err := fixture.repo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
@@ -2292,7 +2292,7 @@ func TestAutomationRuntimeChildTaskInheritsPersistedParentContext(t *testing.T) 
 
 func TestAutomationRuntimeDispatchFailureBackoffIsOwnerOnlyAndTerminal(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	now := time.Now().UTC()
 	_, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, now, fixture.schedule.ComputeNextRun(now))
 	require.NoError(t, err)
@@ -2338,7 +2338,7 @@ func TestAutomationRuntimeDispatchFailureBackoffIsOwnerOnlyAndTerminal(t *testin
 
 func TestAutomationRuntimeSharedInboxExecutionPreservesMultipleBindings(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	secondSchedule := models.Schedule{TaskID: fixture.task.ID, RunAt: time.Now().UTC().Add(time.Hour), RepeatType: models.RepeatHours, RepeatInterval: 1, Enabled: true}
 	require.NoError(t, fixture.schedRepo.Create(ctx, &secondSchedule))
 	second, _, err := NewAutomationRegistrationService(fixture.repo, NewAutomationAdapterRegistry()).Register(ctx, AutomationRegistrationRequest{
@@ -2388,7 +2388,7 @@ func TestAutomationRuntimeAuthorizedAssigneeScanReanchorsStaleIssueProjection(t 
 			}
 
 			fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC, storeOptions...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			projectRepo := fixture.stores.Projects
 			fixture.project.RepoURL = "https://github.com/example/runtime.git"
 			require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -5952,7 +5952,7 @@ func TestAutomationRuntimeMonthlySpringForwardClaimPersistsGapForwardNextRun(t *
 	t.Cleanup(func() { time.Local = restore })
 
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	anchor := time.Date(2024, time.January, 10, 2, 30, 0, 0, loc)
 	fixture.schedule.RunAt = anchor.UTC()

@@ -39,12 +39,12 @@ func TestSwarmStateWriteRechecksChildAfterPreflight(t *testing.T) {
 					return tasks.UpdateSwarmFields(c, parent.ID, parent.SwarmRole, "needs_review", `{"generation":2}`, 0)
 				}
 			}
-			before, err := tasks.GetByID(ctx, parent.ID)
+			before, err := tasks.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), parent.ID)
 			require.NoError(t, err)
 			require.NoError(t, auth.DeleteForProject(owner, "default", entry.ID))
 			require.Error(t, write(guarded), "revoked child must block even parent write")
 			unchanged := func() {
-				saved, err := tasks.GetByID(ctx, parent.ID)
+				saved, err := tasks.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), parent.ID)
 				require.NoError(t, err)
 				require.Equal(t, before.Category, saved.Category)
 				require.Equal(t, before.Status, saved.Status)

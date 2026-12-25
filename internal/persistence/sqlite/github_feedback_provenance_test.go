@@ -64,7 +64,7 @@ func TestGitHubFeedbackQueuedSenderSurvivesSourceDeletion(t *testing.T) {
 	inputs := NewThreadInputRepo(db)
 	execution := models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, IsFollowup: true}
 	require.Error(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, &execution))
-	queued, err := inputs.GetByID(ctx, input.ID)
+	queued, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, queued.InputStatus)
 	require.NoError(t, auth.Create(owner, entry))

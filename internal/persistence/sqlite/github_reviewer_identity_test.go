@@ -127,7 +127,7 @@ func TestGitHubMappedReviewerSurvivesCleanupAndRejectsRebinding(t *testing.T) {
 	_, err = db.Exec(`CREATE TRIGGER reject_identity_snapshot BEFORE INSERT ON github_reviewer_execution_identities BEGIN SELECT RAISE(ABORT,'identity snapshot failed'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, execution), "identity snapshot failed")
-	pending, err := inputs.GetByID(ctx, input.ID)
+	pending, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, pending.InputStatus)
 	_, err = db.Exec(`DROP TRIGGER reject_identity_snapshot`)

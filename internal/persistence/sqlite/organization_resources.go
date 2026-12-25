@@ -179,7 +179,7 @@ func requireTaskEdit(ctx context.Context, tx sqlExecutor, id string, manage bool
 }
 
 func executionReadScope(ctx context.Context) string {
-	if _, ok := models.PrincipalFromContext(ctx); !ok {
+	if persistence.ServerMaintenance(ctx) {
 		return ""
 	}
 	return `WITH executions AS (SELECT e.rowid,e.* FROM main.executions e WHERE ` + workspaceExecutionPredicate(ctx) + `) `

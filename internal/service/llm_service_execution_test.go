@@ -5406,7 +5406,7 @@ func TestTaskRuntimeApplicationProviderCannotBypassPolicy(t *testing.T) {
 }
 
 func TestWorkerSteeringDuringFailedAutoPR(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Worker steering", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
 	require.NoError(t, env.Projects.Create(ctx, project))

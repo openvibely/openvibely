@@ -14,7 +14,7 @@ import (
 
 func TestTaskMoveAdmissionAndImportRecovery(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: "default", Title: "Move admission", Category: models.CategoryActive, Status: models.StatusCompleted}
 	require.NoError(t, repo.Create(ctx, task))
@@ -91,7 +91,7 @@ func TestTaskMoveInvalidHistoryRollsBackImport(t *testing.T) {
 func TestTaskMoveReturnRequiresLatestLineage(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Round trip identity", Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreePath: "/original/worktree", WorktreeBranch: "task/original"}
 	require.NoError(t, repo.Create(ctx, task))
 	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: *task}
@@ -121,7 +121,7 @@ func TestTaskMoveReturnRequiresLatestLineage(t *testing.T) {
 
 func TestTaskMoveRetirementRequiresConfirmedTransfer(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: "default", Title: "Retirement", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	require.NoError(t, repo.Create(ctx, task))

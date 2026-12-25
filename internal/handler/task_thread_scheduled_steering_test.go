@@ -148,9 +148,8 @@ func TestProcessStreamingResponse_ScheduledTaskConsumesPendingSteering(t *testin
 }
 
 func TestHandler_PromoteQueuedTaskThreadInputAfterScheduledCompletion(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Scheduled Completion Promotion Project")
 	task := createTask(t, h, project.ID, "Scheduled Completion Promotion Task", func(task *models.Task) {

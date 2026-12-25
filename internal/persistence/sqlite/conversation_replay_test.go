@@ -12,7 +12,7 @@ import (
 
 func TestRecorderPreservesMetadataAndDurableRecoveryOnFailure(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	recorder := transcript.NewRecorder(repo, owner)
 	header := transcript.ReplayHeader{Format: "array", UserContent: "user", AssistantContent: "answer", ReasoningContent: "reason", ReasoningAuthoritative: true}
 	require.NoError(t, recorder.Save(ctx, header, []any{"<>& café\n"}))

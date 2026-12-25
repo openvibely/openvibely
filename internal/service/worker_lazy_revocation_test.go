@@ -84,10 +84,10 @@ func TestWorkerAlreadyRunningFinishesAfterRevocationWithoutPolling(t *testing.T)
 	require.Equal(t, before, counter.calls.Load(), "running task polled project access")
 	unblock()
 	require.Eventually(t, func() bool {
-		stored, err := env.Tasks.GetByID(ctx, task.ID)
+		stored, err := env.Tasks.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 		return err == nil && stored.Status == models.StatusCompleted
 	}, 5*time.Second, 10*time.Millisecond)
-	history, err := env.Executions.ListByTaskChronological(ctx, task.ID)
+	history, err := env.Executions.ListByTaskChronological(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 	require.NoError(t, err)
 	require.Len(t, history, 1)
 	require.Equal(t, models.ExecCompleted, history[0].Status)
@@ -145,10 +145,10 @@ func TestWorkerRevokedAfterReservedClaim(t *testing.T) {
 		t.Fatal("worker did not claim the reservation")
 	}
 	require.Eventually(t, func() bool {
-		execution, err := env.Executions.GetByID(ctx, admissions[0].ExecutionID)
+		execution, err := env.Executions.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), admissions[0].ExecutionID)
 		return err == nil && execution != nil && execution.Status == models.ExecCancelled
 	}, 3*time.Second, 10*time.Millisecond)
-	stored, err := env.Tasks.GetByID(ctx, task.ID)
+	stored, err := env.Tasks.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusCancelled, stored.Status)
 	require.Equal(t, models.CategoryBacklog, stored.Category)

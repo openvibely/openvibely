@@ -181,7 +181,7 @@ func (w *WorkerService) automationPrincipalContext(ctx context.Context, envelope
 	// Capacity waits can outlive the original dispatch check. Reload the durable
 	// envelope so revoked invocation bindings cannot use a cached admission.
 	if executionID == "" && w.runIdentities != nil && w.automationRepo != nil {
-		fresh, err := w.automationRepo.GetDispatchEnvelope(ctx, envelope.DispatchID)
+		fresh, err := w.automationRepo.GetDispatchEnvelope(persistence.WithServerMaintenance(ctx), envelope.DispatchID)
 		if err != nil {
 			return ctx, err
 		}

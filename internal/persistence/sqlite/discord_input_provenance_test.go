@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -47,7 +48,7 @@ func TestDiscordQueuedInputProvenanceSurvivesRecovery(t *testing.T) {
 	require.NoError(t, auth.DeleteForProject(owner, "default", entry.ID))
 	execution := models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
 	require.Error(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, &execution))
-	pending, err := inputs.GetByID(ctx, input.ID)
+	pending, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, pending.InputStatus)
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM executions WHERE task_id=?`, task.ID).Scan(&count))

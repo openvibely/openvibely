@@ -98,7 +98,7 @@ func TestWorkerSubmitAsDoesNotReplaceQueuedIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.BootstrapUserID, userID)
 	require.Len(t, worker.queue, 1)
-	events, err := env.ProjectAccess.Audit(ctx, "default")
+	events, err := env.ProjectAccess.Audit(ownerCtx, "default")
 	require.NoError(t, err)
 	require.NotEmpty(t, events)
 	var runAsEvents []models.ProjectAuditEvent

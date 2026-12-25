@@ -1248,7 +1248,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	applyPlannerFollowupEffort(task, &agent, modelDefaultEffort)
 	applyPlannerFollowupServiceTier(task, &agent, modelDefaultTier)
 	applog.Infof("[agent-svc] ExecuteTaskWithAgent task=%s agent=%s model=%s", task.ID, agent.Name, agent.Model)
-	finalizeCtx := context.Background()
+	finalizeCtx := context.WithoutCancel(ctx)
 
 	var agentDef *models.Agent
 	if task.AgentDefinitionID != nil && s.agentRepo != nil {
@@ -1710,7 +1710,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	tokensUsed := result.Usage.TotalTokens
 	durationMs := time.Since(start).Milliseconds()
 	taskCancelled := func() bool {
-		current, getErr := s.taskRepo.GetByID(context.Background(), task.ID)
+		current, getErr := s.taskRepo.GetByID(finalizeCtx, task.ID)
 		if getErr != nil {
 			applog.Infof("[agent-svc] ExecuteTaskWithAgent error checking cancelled task state: %v", getErr)
 			return false
@@ -1718,7 +1718,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		return current != nil && current.Status == models.StatusCancelled
 	}
 	completeCancelled := func() (*models.Execution, llmcontracts.ChatContext, error) {
-		bgCtx := context.Background()
+		bgCtx := finalizeCtx
 		reason := "task cancelled by user"
 		if s.threadInputRepo != nil {
 			if markErr := s.threadInputRepo.MarkProviderSteeringAmbiguous(bgCtx, taskAmbiguousSteeringIDs(err)); markErr != nil {
@@ -1762,7 +1762,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		// Distinguish between user cancellation and actual failures.
 		// When a task is cancelled, the context is cancelled which stops the provider call.
 		// Use background context for DB updates since the task context may be cancelled.
-		bgCtx := context.Background()
+		bgCtx := finalizeCtx
 		if ctx.Err() == context.Canceled {
 			return completeCancelled()
 		}

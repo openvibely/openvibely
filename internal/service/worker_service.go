@@ -252,7 +252,7 @@ func (w *WorkerService) ReconcileReservedTasks(ctx context.Context) {
 	if w == nil || w.taskRepo == nil {
 		return
 	}
-	admissions, err := w.taskRepo.ListReservedActiveLaneAdmissions(ctx)
+	admissions, err := w.taskRepo.ListReservedActiveLaneAdmissions(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		applog.Infof("[worker] reserved task reconciliation failed: %v", err)
 		return
@@ -433,7 +433,7 @@ func (w *WorkerService) dispatchNext() {
 		// Prune stale tasks before checking capacity. A full global pool must not
 		// keep cancelled, demoted, or otherwise invalid queue entries alive forever.
 		if w.taskRepo != nil {
-			dbTask, err := w.taskRepo.GetByID(context.Background(), task.ID)
+			dbTask, err := w.taskRepo.GetByID(persistence.WithServerMaintenance(context.Background()), task.ID)
 			validStatus := dbTask != nil && dbTask.Status == models.StatusPending
 			if ordinaryReserved {
 				// Calendar reservations wait in pending; board reservations wait in running.
@@ -477,7 +477,7 @@ func (w *WorkerService) dispatchNext() {
 			// Dependency gating: chained tasks must wait for parent to reach terminal state.
 			// Swarm child tasks are grouped under an active parent and run independently.
 			if dbTask.ParentTaskID != nil && *dbTask.ParentTaskID != "" && !models.IsSwarmChildRole(dbTask.SwarmRole) {
-				parentTask, parentErr := w.taskRepo.GetByID(context.Background(), *dbTask.ParentTaskID)
+				parentTask, parentErr := w.taskRepo.GetByID(persistence.WithServerMaintenance(context.Background()), *dbTask.ParentTaskID)
 				if parentErr == nil && parentTask != nil && !models.IsTerminalStatus(parentTask.Status) {
 					applog.Infof("[worker] dependency gate: task=%s %q waiting on parent=%s (status=%s)",
 						task.ID, task.Title, *dbTask.ParentTaskID, parentTask.Status)
@@ -561,10 +561,10 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			completionAttempted = true
 			applog.Infof("[worker] task panic task=%s %q: %v", task.ID, task.Title, r)
 			if claimed {
-				w.failRunningExecutionsAfterPanic(context.Background(), task.ID, executionErr)
+				w.failRunningExecutionsAfterPanic(persistence.WithServerMaintenance(context.Background()), task.ID, executionErr)
 			}
 			if claimed && w.taskRepo != nil {
-				current, getErr := w.taskRepo.GetByID(context.Background(), task.ID)
+				current, getErr := w.taskRepo.GetByID(persistence.WithServerMaintenance(context.Background()), task.ID)
 				if getErr != nil {
 					applog.Infof("[worker] task=%s status lookup after panic failed: %v", task.ID, getErr)
 				} else if current != nil && current.Status == models.StatusRunning {
@@ -613,7 +613,7 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 					execRepo = w.llmSvc.execRepo
 				}
 				if execRepo != nil {
-					if current, err := execRepo.GetByID(persistence.WithExecutionPayload(context.Background(), persistence.ExecutionError), prepared.ExecutionID); err == nil && current != nil {
+					if current, err := execRepo.GetByID(persistence.WithExecutionPayload(context.WithoutCancel(taskCtx), persistence.ExecutionError), prepared.ExecutionID); err == nil && current != nil {
 						switch current.Status {
 						case models.ExecCompleted, models.ExecFailed, models.ExecCancelled:
 							status = current.Status

@@ -5,6 +5,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 // A completion can drain the queue while a chat message is still being saved.
@@ -34,17 +35,22 @@ func (h *Handler) PromoteQueuedChatInput(projectID string) {
 	}
 	defer h.trackQueuedPromotion(params)()
 	if projectID == models.AllProjectsID && h.projectAccessSvc != nil && h.threadInputRepo != nil {
-		inputs, err := h.threadInputRepo.ListPendingForChat(context.Background(), projectID)
+		inputs, err := h.threadInputRepo.ListPendingForChat(persistence.WithServerMaintenance(context.Background()), projectID)
 		if err != nil {
 			return
 		}
-		seen := make(map[string]bool)
+		seen := make(map[models.Principal]bool)
 		for _, input := range inputs {
-			if seen[input.AuthorUserID] {
+			scoped, err := h.projectAccessSvc.ResourceActor(context.Background(), "input", input.ID, projectID, input.AuthorUserID)
+			if err != nil {
 				continue
 			}
-			seen[input.AuthorUserID] = true
-			ctx, err := h.followupUserContext(context.Background(), input.AuthorUserID)
+			actor, ok := models.PrincipalFromContext(scoped)
+			if !ok || seen[actor] {
+				continue
+			}
+			seen[actor] = true
+			ctx, err := h.followupUserContext(scoped, input.AuthorUserID)
 			if err != nil {
 				continue
 			}

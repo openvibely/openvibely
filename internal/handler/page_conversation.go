@@ -394,11 +394,12 @@ func (h *Handler) startNextQueuedPageTurn(ctx context.Context, binding pageinteg
 	if err != nil || taskID == "" {
 		return
 	}
-	active, err := h.pageChatActiveExecution(ctx, taskID)
+	inventory := persistence.WithServerMaintenance(ctx)
+	active, err := h.pageChatActiveExecution(inventory, taskID)
 	if err != nil || active != nil {
 		return
 	}
-	queued, err := h.threadInputRepo.FindOldestQueuedForTask(ctx, taskID)
+	queued, err := h.threadInputRepo.FindOldestQueuedForTask(inventory, taskID)
 	if err != nil || queued == nil {
 		return
 	}

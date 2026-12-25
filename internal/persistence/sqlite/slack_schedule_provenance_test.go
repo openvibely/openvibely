@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -37,7 +38,7 @@ func TestSlackScheduleProvenanceSurvivesTaskRebind(t *testing.T) {
 	claimed, err = schedules.ClaimCalendarOccurrence(owner, schedule, time.Now(), nil)
 	require.Error(t, err)
 	require.False(t, claimed)
-	saved, err := schedules.GetByID(ctx, schedule.ID)
+	saved, err := schedules.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), schedule.ID)
 	require.NoError(t, err)
 	require.Nil(t, saved.LastRun)
 	require.NoError(t, auth.Create(owner, entry))

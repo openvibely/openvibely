@@ -824,7 +824,8 @@ func assertSingleProtectedSystemAgent(t *testing.T, stores persistence.Stores, s
 }
 func assertSingleScheduledSystemTask(t *testing.T, stores persistence.Stores, title, systemKind string) {
 	t.Helper()
-	tasks, err := stores.Tasks.ListByProject(t.Context(), "default", "scheduled")
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	tasks, err := stores.Tasks.ListByProject(ctx, "default", "scheduled")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -833,14 +834,14 @@ func assertSingleScheduledSystemTask(t *testing.T, stores persistence.Stores, ti
 		if task.Title != title || task.AgentDefinitionID == nil {
 			continue
 		}
-		agent, err := stores.Agents.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), *task.AgentDefinitionID)
+		agent, err := stores.Agents.GetByID(ctx, *task.AgentDefinitionID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if agent == nil || agent.SystemKind != systemKind {
 			continue
 		}
-		schedules, err := stores.Schedules.ListByTask(t.Context(), task.ID)
+		schedules, err := stores.Schedules.ListByTask(ctx, task.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

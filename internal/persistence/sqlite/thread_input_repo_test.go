@@ -2055,7 +2055,7 @@ func TestThreadInputEditHoldGuardsAtomicClaims(t *testing.T) {
 
 func TestEditHoldRenewalAndExpiry(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)

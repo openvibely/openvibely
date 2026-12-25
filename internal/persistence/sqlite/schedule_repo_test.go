@@ -34,7 +34,7 @@ func TestScheduleRepo_RejectsOversizedIntervalOnCreateAndUpdate(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := createTestTask(t, taskRepo)
 
 	oversized := &models.Schedule{
@@ -76,7 +76,7 @@ func TestScheduleRepo_CreateAndGetByID(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := createTestTask(t, taskRepo)
 	runAt := time.Now().Add(1 * time.Hour).Truncate(time.Second)
@@ -119,7 +119,7 @@ func TestScheduleRepo_UpdateClearContextOnStartPreservesTimingState(t *testing.T
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := createTestTask(t, taskRepo)
 	runAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
@@ -168,7 +168,7 @@ func TestScheduleRepo_UpdateClearContextOnStartRequiresTaskOwnership(t *testing.
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	originalTask := createTestTask(t, taskRepo)
 	otherTask := &models.Task{
@@ -209,7 +209,7 @@ func TestScheduleRepo_ListDue(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := createTestTask(t, taskRepo)
 	now := time.Now().UTC()
@@ -252,7 +252,7 @@ func TestScheduleRepo_MarkRan_OneTime_NilNextRun(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := createTestTask(t, taskRepo)
 	now := time.Now().UTC()
@@ -280,7 +280,7 @@ func TestScheduleRepo_ListByTask(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := createTestTask(t, taskRepo)
 	now := time.Now().UTC()
@@ -301,7 +301,7 @@ func TestScheduleRepo_ListByTaskIDs(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task1 := createTestTask(t, taskRepo)
 	task2 := &models.Task{ProjectID: "default", Title: "Task 2", Category: models.CategoryScheduled, Status: models.StatusPending, Prompt: "p2"}
@@ -338,7 +338,7 @@ func TestScheduleRepo_CreateSubDaily(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := createTestTask(t, taskRepo)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -407,7 +407,7 @@ func TestScheduleRepo_ToggleEnabled_Persistence(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := createTestTask(t, taskRepo)
 	future := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
@@ -479,7 +479,7 @@ func TestScheduleRepo_UpdateNextRunIfCurrent(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := createTestTask(t, taskRepo)
 
 	runAt := time.Now().Add(-25 * time.Hour)
@@ -518,7 +518,7 @@ func TestScheduleRepo_UpdateForTaskPreservesConcurrentPause(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := createTestTask(t, taskRepo)
 
 	originalRunAt := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
@@ -571,7 +571,7 @@ func TestScheduleRepo_UpdateForTaskRejectsReassignedSchedule(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	originalTask := createTestTask(t, taskRepo)
 	newTask := &models.Task{ProjectID: "default", Title: "Reassigned schedule owner", Category: models.CategoryScheduled, Status: models.StatusPending, Prompt: "test prompt"}
 	if err := taskRepo.Create(ctx, newTask); err != nil {
@@ -616,7 +616,7 @@ func TestScheduleRepo_ToggleEnabledForTaskIsAtomicAndTaskScoped(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	owner := createTestTask(t, taskRepo)
 	foreign := &models.Task{ProjectID: "default", Title: "Foreign owner", Category: models.CategoryScheduled, Status: models.StatusPending, Prompt: "foreign"}
 	if err := taskRepo.Create(ctx, foreign); err != nil {
@@ -1193,7 +1193,7 @@ func TestScheduleRepo_UpdateBatchForProjectRollsBackOnFailure(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	firstTask := createTestTask(t, taskRepo)
 	secondTask := &models.Task{ProjectID: "default", Title: "Second scheduled task", Category: models.CategoryScheduled, Status: models.StatusPending, Prompt: "test prompt"}
@@ -1366,7 +1366,7 @@ func TestScheduleRepo_FieldParityAcrossDecoders(t *testing.T) {
 
 func TestScheduleRepo_DecoderMissingRowsAndOwnership(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewScheduleRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	owner := createTestTask(t, taskRepo)

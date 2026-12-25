@@ -119,7 +119,7 @@ func TestWorkerRepoRoundTripsMaxWorkers(t *testing.T) {
 
 func TestTaskRepoUpdateAgentDefinition(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewAgentRepo(db)

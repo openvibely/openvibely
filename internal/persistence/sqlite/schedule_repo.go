@@ -578,10 +578,8 @@ func scanSchedule(row rowScanner, s *models.Schedule, trailing ...any) error {
 }
 
 func scheduleAccess(ctx context.Context, edit bool) string {
-	if _, ok := models.PrincipalFromContext(ctx); !ok {
-		if _, scoped := persistence.MaintenanceOrg(ctx); !scoped {
-			return "1=1"
-		}
+	if persistence.ServerMaintenance(ctx) {
+		return "1=1"
 	}
 	return `task_id IN (SELECT id FROM tasks WHERE ` + accessibleProjectPredicate(ctx, "project_id", edit) + `)`
 }
