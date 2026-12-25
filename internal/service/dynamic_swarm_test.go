@@ -183,6 +183,40 @@ func TestDynamicSwarmRuntime(t *testing.T) {
 	require.NoError(t, ws.checkSharedWriters(ctx, parent))
 }
 
+func TestDynamicSwarmStopDuringPromotion(t *testing.T) {
+	ctx := t.Context()
+	env := teststores.New(t)
+	pool := newTestWorkerService(t)
+	tasks := NewTaskService(env.Tasks, nil, pool)
+	tasks.SetSwarmService(NewSwarmService(tasks, env.Tasks, env.Executions, pool))
+	lead := models.Task{ProjectID: "default", Title: "Lead", Prompt: "delegate", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+
+	// Stop observed an ordinary task just before its first worker was saved.
+	observed, cutoff, err := tasks.ObserveTaskCancellation(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Empty(t, observed.SwarmRole)
+	worker := models.Task{ProjectID: lead.ProjectID, Title: "Worker", Prompt: "assignment", ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	running := worker
+	running.Title, running.Status, running.Category, running.Priority = "Running", models.StatusRunning, models.CategoryActive, 2
+	require.NoError(t, env.Tasks.Create(ctx, &running))
+	workerCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pool.cancelFuncs[running.ID] = cancel
+	require.NoError(t, tasks.Create(ctx, &worker))
+	require.Len(t, pool.queue, 1)
+	require.NoError(t, tasks.CancelTaskObserved(ctx, observed, cutoff))
+	require.ErrorIs(t, workerCtx.Err(), context.Canceled)
+	for _, id := range []string{lead.ID, running.ID, worker.ID} {
+		stopped, err := env.Tasks.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, models.StatusCancelled, stopped.Status)
+	}
+	require.Empty(t, pool.queue)
+	worker.ID, worker.Title = "", "Late worker"
+	require.ErrorContains(t, tasks.Create(ctx, &worker), "only a running")
+}
+
 func TestDynamicSwarmConcurrentLimit(t *testing.T) {
 	env := teststores.New(t)
 	ctx := t.Context()

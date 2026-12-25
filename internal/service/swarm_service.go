@@ -1550,6 +1550,11 @@ func (s *SwarmService) CancelSwarmObservedWithPending(ctx context.Context, obser
 	if current == nil {
 		return fmt.Errorf("swarm parent not found: %s", observed.ID)
 	}
+	return s.cancelSwarmObservedLocked(ctx, observed, current, cancelPending)
+}
+
+// Both cancellation paths hold the parent lifecycle lock through the cascade.
+func (s *SwarmService) cancelSwarmObservedLocked(ctx context.Context, observed, current *models.Task, cancelPending func() error) error {
 	observedCfg, err := models.ParseSwarmConfig(observed.SwarmConfig)
 	if err != nil {
 		return err

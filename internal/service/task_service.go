@@ -468,6 +468,11 @@ func (s *TaskService) CreateWithGoalAndCallback(ctx context.Context, t *models.T
 			Reason:    "set at task creation",
 		}
 	}
+	if t.SharedWorker() {
+		// Serialize promotion and submission with Stop's role check and queue purge.
+		unlock := persistence.LockTaskLifecycle(*t.ParentTaskID)
+		defer unlock()
+	}
 	if err := s.repo.CreateWithGoalAndCallback(ctx, t, goal, callback); err != nil {
 		if errors.Is(err, persistence.ErrDuplicateTask) {
 			applog.Infof("[task-svc] Create duplicate task title=%q", t.Title)
@@ -1245,6 +1250,10 @@ func (s *TaskService) CancelTaskObservedWithPending(ctx context.Context, observe
 	}
 	if currentCutoff > cutoff || current.Status != observed.Status {
 		return ErrTaskCancellationSuperseded
+	}
+	// The first worker can promote the same running turn after Stop observed it.
+	if current.SwarmRole == models.SwarmRoleParent && current.SwarmStatus == models.DynamicSwarm && s.swarmSvc != nil {
+		return s.swarmSvc.cancelSwarmObservedLocked(ctx, observed, current, cancelPending)
 	}
 	if cancelPending != nil {
 		if s.workerSvc != nil {
