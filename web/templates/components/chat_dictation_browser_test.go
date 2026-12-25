@@ -237,6 +237,22 @@ window.addEventListener('load', async () => {
   fire(2000); fire(500);
   check(draft, 0);
 
+  // Recognition can withdraw its interim result before finalizing it.
+  for (const edited of [false, true]) {
+   await start(draft);
+   const interim = [{transcript: 'publishing'}];
+   interim.isFinal = false;
+   current.onresult({resultIndex: 0, results: [interim]});
+   check(draft + ' publishing', 0);
+   if (edited) {
+    input.value = draft + ' my edit';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+   }
+   current.onresult({resultIndex: 0, results: []});
+   fire(2000); fire(500);
+   check(edited ? draft + ' my edit' : draft, 0);
+  }
+
   await start(draft);
   current.result('publishing');
   mic.click();
