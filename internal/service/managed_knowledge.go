@@ -70,8 +70,12 @@ func (w *WorkerService) prepareMainModelKnowledge(ctx context.Context, task mode
 		catalog = w.cachedKnowledgeCatalog(ctx, task)
 	}
 
-	skillTools := refreshingSkillReaders(w.buildTaskSkillRuntimeTools(ctx, task, catalog), func(callCtx context.Context) *llmcontracts.RuntimeTools {
-		return w.buildTaskSkillRuntimeTools(callCtx, task, w.cachedKnowledgeCatalog(callCtx, task))
+	skillTools := refreshingSkillReaders(w.buildTaskSkillRuntimeTools(ctx, task, catalog), func(callCtx context.Context) (*llmcontracts.RuntimeTools, error) {
+		skills, err := w.loadCachedKnowledgeSkills(callCtx, task)
+		if err != nil {
+			return nil, err
+		}
+		return w.buildTaskSkillRuntimeTools(callCtx, task, skills.catalog), nil
 	})
 	tools = append(tools, skillTools)
 	tools = append(tools, w.mainSkillWriters(task))
@@ -317,6 +321,15 @@ func (w *WorkerService) cachedKnowledgeCatalog(ctx context.Context, task models.
 	return w.cachedKnowledgeSkills(ctx, task).catalog
 }
 func (w *WorkerService) cachedKnowledgeSkills(ctx context.Context, task models.Task) knowledgeSkills {
+	// Turn preparation can proceed without an index. Explicit reads need the refresh error.
+	skills, err := w.loadCachedKnowledgeSkills(ctx, task)
+	if err != nil {
+		return knowledgeSkills{catalog: agentskills.NewCatalog(task.ID, nil)}
+	}
+	return skills
+}
+
+func (w *WorkerService) loadCachedKnowledgeSkills(ctx context.Context, task models.Task) (knowledgeSkills, error) {
 	root := projectSkillRoot(ctx, w.projectRepo, task.ProjectID)
 	agentID := ""
 	if task.AgentDefinitionID != nil {
@@ -341,9 +354,9 @@ func (w *WorkerService) cachedKnowledgeSkills(ctx context.Context, task models.T
 		return knowledgeSkills{catalog, index}, err
 	})
 	if err != nil {
-		return knowledgeSkills{catalog: agentskills.NewCatalog(task.ID, nil)}
+		return knowledgeSkills{}, err
 	}
-	return value.(knowledgeSkills)
+	return value.(knowledgeSkills), nil
 }
 func (w *WorkerService) cachedKnowledgeMemories(ctx context.Context, task models.Task) string {
 	root, _ := memory.SharedRepoMemoryDir(projectRepoPath(ctx, w.projectRepo, task.ProjectID))
