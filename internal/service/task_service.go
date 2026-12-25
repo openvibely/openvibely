@@ -513,7 +513,7 @@ func (s *TaskService) failWebhookStartup(ctx context.Context, task *models.Task,
 }
 
 func (s *TaskService) Update(ctx context.Context, t *models.Task) error {
-	return s.updateTask(ctx, t, false)
+	return s.updateTask(ctx, t, s.repo.Update)
 }
 
 func (s *TaskService) UpdateChainConfig(ctx context.Context, id, config string) error {
@@ -524,10 +524,10 @@ func (s *TaskService) UpdateChainConfig(ctx context.Context, id, config string) 
 }
 
 func (s *TaskService) UpdatePreservingTitle(ctx context.Context, t *models.Task) error {
-	return s.updateTask(ctx, t, true)
+	return s.updateTask(ctx, t, s.repo.UpdatePreservingTitle)
 }
 
-func (s *TaskService) updateTask(ctx context.Context, t *models.Task, preserveTitle bool) error {
+func (s *TaskService) updateTask(ctx context.Context, t *models.Task, save func(context.Context, *models.Task) error) error {
 	if err := s.requireBoardTask(ctx, t.ID); err != nil {
 		return err
 	}
@@ -548,10 +548,6 @@ func (s *TaskService) updateTask(ctx context.Context, t *models.Task, preserveTi
 		}
 	}
 	applog.Infof("[task-svc] Update id=%s title=%q category=%s", t.ID, t.Title, t.Category)
-	save := s.repo.Update
-	if preserveTitle {
-		save = s.repo.UpdatePreservingTitle
-	}
 	if err := save(ctx, t); err != nil {
 		if errors.Is(err, persistence.ErrDuplicateTask) {
 			applog.Infof("[task-svc] Update duplicate task title=%q", t.Title)

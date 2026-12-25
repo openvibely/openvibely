@@ -119,7 +119,7 @@ var writeMethods = map[string][]string{
 		"SetPendingIfNotRunningOrQueuedForEnabledSchedule", "TaskModelSettings", "Update", "UpdateAgentDefinition",
 		"BeginGitAction", "CompleteManagedGitRun", "FinishGitPublication", "UpdateAgentID", "UpdateAutoMerge", "UpdateAutoMergeSettings", "UpdateCategory", "UpdateDetailProperty",
 		"UpdateDiscordOrigin", "UpdateEmailOrigin", "UpdateGeneratedTitle", "UpdateMergeStatus",
-		"UpdateMergeTargetBranch", "UpdatePreservingTitle", "UpdateSlackOrigin", "UpdateStatus", "UpdateSwarmFields",
+		"UpdateMergeTargetBranch", "UpdatePreservingTitle", "UpdateTaskSettings", "UpdateSlackOrigin", "UpdateStatus", "UpdateSwarmFields",
 		"UpdateTelegramOrigin", "UpdateWorktreeInfo", "UpdateXOrigin", "UpdateXOriginInTx",
 	},
 	"ThreadInputs": {

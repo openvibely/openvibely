@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -266,4 +267,42 @@ func TestDynamicSwarmWaitCapacity(t *testing.T) {
 	require.True(t, owned)
 	require.Equal(t, 1, pool.TotalRunning())
 	pool.ReleaseWorkerSlots("default", "")
+}
+
+// Promote the lead after edit_task reads it but before the edit is saved.
+type promoteDuringEdit struct {
+	persistence.TaskStore
+	promote func()
+}
+
+func (s *promoteDuringEdit) GetByID(ctx context.Context, id string) (*models.Task, error) {
+	task, err := s.TaskStore.GetByID(ctx, id)
+	if s.promote != nil {
+		s.promote()
+		s.promote = nil
+	}
+	return task, err
+}
+
+func TestExecuteTaskEditsPreservesConcurrentSwarmPromotion(t *testing.T) {
+	ctx := t.Context()
+	repo := teststores.New(t).Tasks
+	lead := models.Task{ProjectID: "default", Title: "Lead", Prompt: "delegate", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2}
+	require.NoError(t, repo.Create(ctx, &lead))
+	store := &promoteDuringEdit{TaskStore: repo, promote: func() {
+		worker := models.Task{ProjectID: lead.ProjectID, Title: "Worker", Prompt: "implement", Category: models.CategoryActive, Status: models.StatusRunning, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+		require.NoError(t, repo.Create(ctx, &worker))
+		require.NoError(t, repo.UpdateStatus(ctx, worker.ID, models.StatusFailed))
+		require.NoError(t, repo.UpdateDetailProperty(ctx, lead.ID, "tag", "feature"))
+	}}
+	summary := ExecuteTaskEdits(ctx, []TaskEditRequest{{ID: lead.ID, Priority: 4, Prompt: "Updated"}}, lead.ProjectID, NewTaskService(store, nil, nil), nil, "")
+	require.Contains(t, summary, "[TASK_EDITED:"+lead.ID+"]")
+	saved, err := repo.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Equal(t, 4, saved.Priority)
+	require.Equal(t, "Updated", saved.Prompt)
+	require.Equal(t, models.SwarmRoleParent, saved.SwarmRole)
+	require.Equal(t, models.DynamicSwarm, saved.SwarmStatus)
+	require.True(t, saved.HoldSharedGit())
+	require.Equal(t, models.TaskTag("feature"), saved.Tag)
 }

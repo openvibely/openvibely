@@ -392,6 +392,7 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 			}
 		}
 
+		before := *task
 		// Apply only the fields that were specified
 		var changes []string
 		if req.Title != "" && req.Title != task.Title {
@@ -576,11 +577,10 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 			nonCategoryChanges--
 		}
 		if nonCategoryChanges > 0 {
-			save := taskSvc.UpdatePreservingTitle
-			if req.Title != "" {
-				save = taskSvc.Update
-			}
-			if err := save(ctx, task); err != nil {
+			err := taskSvc.updateTask(ctx, task, func(ctx context.Context, edited *models.Task) error {
+				return taskSvc.repo.UpdateTaskSettings(ctx, &before, edited)
+			})
+			if err != nil {
 				applog.Infof("[task-edit] error updating task %s: %v", req.ID, err)
 				failed = append(failed, fmt.Sprintf("- \"%s\": %v", task.Title, err))
 				continue

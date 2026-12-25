@@ -661,6 +661,7 @@ type TaskStore interface {
 	// IsPageConversation checks durable ownership, even if category was changed.
 	IsPageConversation(context.Context, string) (bool, error)
 	UpdatePreservingTitle(ctx context.Context, task *models.Task) error
+	UpdateTaskSettings(ctx context.Context, before, task *models.Task) error
 	UpdateGeneratedTitle(ctx context.Context, id, expectedTitle, expectedPrompt, title string) (bool, error)
 	TaskModelSettings(ctx context.Context, taskID, selectedID string) (*models.TaskModelSettings, error)
 	SetModelOverrides(ctx context.Context, taskID string, agent models.LLMConfig, effort, tier *string) error

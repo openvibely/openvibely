@@ -797,6 +797,7 @@ var paramNames = map[string]map[string][]string{
 		"UpdateSlackOrigin":                                {"id"},
 		"UpdateStatus":                                     {"id", "status"},
 		"UpdateSwarmFields":                                {"id", "role", "status", "config", "sequence"},
+		"UpdateTaskSettings":                               {"before", "task"},
 		"UpdateTelegramOrigin":                             {"id", "chatID"},
 		"UpdateWorktreeInfo":                               {"id", "worktreePath", "branch"},
 		"UpdateXOrigin":                                    {"id"},
@@ -5898,6 +5899,13 @@ func (s *TaskStore) UpdateSwarmFields(ctx context.Context, a1 string, a2 models.
 		return
 	}
 	return s.local.UpdateSwarmFields(ctx, a1, a2, a3, a4, a5)
+}
+
+func (s *TaskStore) UpdateTaskSettings(ctx context.Context, a1 *models.Task, a2 *models.Task) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "UpdateTaskSettings", []any{a1, a2}, func() []any { r0 = s.local.UpdateTaskSettings(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.UpdateTaskSettings(ctx, a1, a2)
 }
 
 func (s *TaskStore) UpdateTelegramOrigin(ctx context.Context, a1 string, a2 int64) (r0 error) {

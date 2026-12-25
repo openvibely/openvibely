@@ -1317,16 +1317,68 @@ func (r *TaskRepo) saveTaskSettings(ctx context.Context, t *models.Task, base st
 }
 
 func (r *TaskRepo) Update(ctx context.Context, t *models.Task) error {
-	return r.updateTask(ctx, t, true)
+	return r.updateTask(ctx, t, true, nil)
 }
 
 // UpdatePreservingTitle saves non-title changes without writing a stale title
 // captured before background naming (or an explicit rename) completed.
 func (r *TaskRepo) UpdatePreservingTitle(ctx context.Context, t *models.Task) error {
-	return r.updateTask(ctx, t, false)
+	return r.updateTask(ctx, t, false, nil)
 }
 
-func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle bool) (result error) {
+// UpdateTaskSettings applies only the settings changed by edit_task. A concurrent
+// promotion, execution transition or unrelated settings edit must survive.
+func (r *TaskRepo) UpdateTaskSettings(ctx context.Context, before, task *models.Task) error {
+	if before == nil || task == nil || before.ID != task.ID || before.ProjectID != task.ProjectID {
+		return persistence.ErrTaskEditConflict
+	}
+	return r.updateTask(ctx, task, false, before)
+}
+
+// Keep the column list local. Only values are supplied by the task tool.
+func taskSettingsUpdate(before, t *models.Task) (string, []any) {
+	set := []string{"updated_at=datetime('now')"}
+	var args []any
+	add := func(column string, value any) {
+		set = append(set, column+"=?")
+		args = append(args, value)
+	}
+	if strings.TrimSpace(before.Title) != t.Title {
+		add("title", t.Title)
+		add("title_explicitly_set", true)
+	}
+	if strings.TrimSpace(before.Prompt) != t.Prompt {
+		add("prompt", t.Prompt)
+	}
+	if before.Priority != t.Priority {
+		add("priority", t.Priority)
+	}
+	if before.Tag != t.Tag {
+		add("tag", t.Tag)
+	}
+	if before.ModelChoice() != t.ModelChoice() {
+		add("agent_id", t.AgentID)
+		add("model_selection", models.TaskModelExplicit)
+	}
+	if a, b := before.AgentDefinitionID, t.AgentDefinitionID; (a == nil) != (b == nil) || (a != nil && b != nil && *a != *b) {
+		add("agent_definition_id", t.AgentDefinitionID)
+	}
+	if before.ChainConfig != t.ChainConfig {
+		add("chain_config", t.ChainConfig)
+	}
+	if before.MergeTargetBranch != t.MergeTargetBranch {
+		add("merge_target_branch", t.MergeTargetBranch)
+	}
+	if before.GitAutoAction != t.GitAutoAction || before.GitAutoTrigger != t.GitAutoTrigger || before.AutoMerge != t.AutoMerge || before.AutoMergeOnGoalAchieved != t.AutoMergeOnGoalAchieved {
+		add("git_auto_action", t.GitAutoAction)
+		add("git_auto_trigger", t.GitAutoTrigger)
+		add("auto_merge", t.AutoMerge)
+		add("auto_merge_on_goal_achieved", t.AutoMergeOnGoalAchieved)
+	}
+	return "UPDATE tasks SET " + strings.Join(set, ",") + " WHERE id=? AND project_id=?", append(args, t.ID, t.ProjectID)
+}
+
+func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle bool, before *models.Task) (result error) {
 	// Legacy callers mutate the two booleans on a loaded task. Treat them
 	// as input only when the canonical selection did not change.
 	if t.GitAutoAction != "" && (t.AutoMerge != (t.GitAutoAction == models.GitMerge && t.GitAutoTrigger != models.GitGoal) || t.AutoMergeOnGoalAchieved != (t.GitAutoAction == models.GitMerge && t.GitAutoTrigger == models.GitGoal)) {
@@ -1354,6 +1406,14 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 		}
 	}()
 	apply := func(exec func(context.Context, string, ...interface{}) (sql.Result, error)) error {
+		if before != nil {
+			query, args := taskSettingsUpdate(before, t)
+			_, err := exec(ctx, query, args...)
+			if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: tasks.project_id, tasks.title") {
+				return persistence.ErrDuplicateTask
+			}
+			return err
+		}
 		autoMerge := 0
 		if t.AutoMerge {
 			autoMerge = 1
@@ -1389,7 +1449,7 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 			}
 			return apply(tx.ExecContext)
 		}
-		if strings.Contains(t.Prompt, "](ov://user/") {
+		if (before == nil || strings.TrimSpace(before.Prompt) != t.Prompt) && strings.Contains(t.Prompt, "](ov://user/") {
 			return r.writeMentionedPrompt(ctx, t.ID, t.Prompt, func(tx sqlExecutor, _ string) error { return write(tx) })
 		}
 		return withImmediateTx(ctx, r.db, write)
