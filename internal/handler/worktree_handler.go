@@ -956,11 +956,15 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 	}
 
 	var eligibilityReason string
-	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, service.OpenTaskPullRequestOptions{
+	opts := service.OpenTaskPullRequestOptions{
 		DiffSummary:   h.pullRequestDiffSummary(ctx, task),
 		TargetRepoURL: a.TargetRepo,
 		Base:          a.Base,
-	}, func() (*models.Project, *models.Task, error) {
+	}
+	if h.llmSvc != nil {
+		opts.GenerateDraft = h.llmSvc.GenerateManualPR
+	}
+	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, opts, func() (*models.Project, *models.Task, error) {
 		currentTask, loadErr := h.taskSvc.GetByID(ctx, a.TaskID)
 		if loadErr != nil || currentTask == nil {
 			eligibilityReason = "Task not found."
