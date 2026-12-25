@@ -754,6 +754,7 @@ func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHan
 		}
 	}
 	sendOpts := channelTaskThreadSendOptions{
+		Mode:                     req.Mode,
 		Router:                   opts.ChannelMessageRouter,
 		Platform:                 opts.Platform,
 		ProjectID:                opts.ProjectID,

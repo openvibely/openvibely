@@ -237,6 +237,8 @@ type peerTaskResult struct {
 	QueuedID           string
 	SteeringID         string
 	StartedExecutionID string
+	StartupStatus      string
+	StartupError       string `remote:"raw"`
 }
 
 func init() {
@@ -311,7 +313,7 @@ func runPeerTaskWrite(h *Handler, ctx context.Context, a peerTaskWrite) (peerTas
 		if err != nil {
 			return result, err
 		}
-		result = taskMessageReceipt(sent)
+		result = h.taskMessageReceipt(ctx, sent)
 	default:
 		return result, authz.ErrDenied
 	}

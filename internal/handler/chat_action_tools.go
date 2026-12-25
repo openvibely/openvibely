@@ -1195,16 +1195,17 @@ func (h *Handler) executeSendToTaskTool(ctx context.Context, params streamingRes
 	if err != nil {
 		return "", err
 	}
-	return taskDeliveryResult(taskID, taskMessageReceipt(sent))
+	return taskDeliveryResult(taskID, h.taskMessageReceipt(ctx, sent))
 }
 
-func taskMessageReceipt(sent *models.ThreadInput) peerTaskResult {
+func (h *Handler) taskMessageReceipt(ctx context.Context, sent *models.ThreadInput) peerTaskResult {
 	if sent.InputMode == models.ThreadInputModeSteering {
 		return peerTaskResult{SteeringID: sent.ID}
 	}
 	result := peerTaskResult{QueuedID: sent.ID}
 	if sent.InputStatus == models.ThreadInputApplied {
 		result.StartedExecutionID = sent.RunExecutionID
+		result.StartupStatus, result.StartupError = service.FollowupStartupStatus(ctx, h.execRepo, sent.RunExecutionID)
 	}
 	return result
 }
@@ -1215,7 +1216,11 @@ func taskDeliveryResult(taskID string, receipt peerTaskResult) (string, error) {
 	case receipt.SteeringID != "":
 		result["mode"], result["status"], result["message_id"] = service.DeliverySteer, "steered", receipt.SteeringID
 	case receipt.StartedExecutionID != "":
-		result["mode"], result["status"], result["message_id"] = service.DeliveryQueue, "started", receipt.QueuedID
+		result["mode"], result["status"], result["message_id"] = service.DeliveryQueue, receipt.StartupStatus, receipt.QueuedID
+		if receipt.StartupStatus != "started" && receipt.StartupStatus != "completed" {
+			result["ok"] = false
+			result["error"] = receipt.StartupError
+		}
 		result["execution_id"] = receipt.StartedExecutionID
 	default:
 		result["mode"], result["status"], result["message_id"] = service.DeliveryQueue, "queued", receipt.QueuedID
