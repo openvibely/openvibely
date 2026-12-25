@@ -210,7 +210,14 @@ window.addEventListener('DOMContentLoaded', function() {
     globalInput=document.getElementById('limit-input-global');
     firstProjectInput=document.getElementById('limit-input-project-00');
     if(globalInput.value!=='30' || firstProjectInput.value!=='29' || firstProjectInput.max!=='30' || save.disabled) fail('refresh overwrote pending limits');
+    const snapshot = document.getElementById('project-stats-tbody').cloneNode(true);
+    snapshot.querySelector('#limit-input-project-01').defaultValue='8';
+    snapshot.querySelector('#project-row-project-01 [data-unit=running]').textContent='1 / 8';
     save.click();
+    // Deliver another admin's edit before the first save response can run.
+    workerListener({data:snapshot.outerHTML+document.getElementById('model-stats-tbody').outerHTML});
+    if(other.value!=='8' || other.defaultValue!=='8' || !other.disabled) fail('untouched limit stale during save');
+    if(firstProjectInput.value!=='29' || globalInput.value!=='30') fail('pending limits replaced during save');
     await waitFor(()=>!save.disabled && globalInput.defaultValue==='30','partial save');
     if(firstProjectInput.value!=='29' || firstProjectInput.defaultValue!=='25') fail('failed save lost draft');
     save.click();
