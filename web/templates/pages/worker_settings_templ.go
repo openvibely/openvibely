@@ -216,7 +216,7 @@ func workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int,
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<div class=\"settings-footer\"><span class=\"muted\" role=\"status\"></span> <button type=\"submit\" class=\"btn btn-primary\" disabled>Save changes</button></div><style>\n\t\t\t#worker-settings-content { container-type:inline-size; font-size:13px; font-variant-numeric:tabular-nums }\n\t\t\t#worker-settings-content h2 { font-size:13px; font-weight:600; margin-top:24px }\n\t\t\t#worker-settings-content .muted { font-size:12px; opacity:.65; line-height:1.5; margin-top:5px }\n\t\t\t#worker-settings-content .settings-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:24px }\n\t\t\t#worker-settings-content .btn { height:32px; min-height:32px; font-size:12px; border-radius:7px; white-space:nowrap }\n\t\t\t#worker-settings-content .btn:disabled { opacity:.55 }\n\t\t\t#worker-settings-content table { width:100%; table-layout:fixed; border-collapse:collapse; margin-top:10px }\n\t\t\t#worker-settings-content tr, #global-row { border-bottom:1px solid oklch(var(--bc)/.07) }\n\t\t\t#worker-settings-content th { height:34px; font-size:12px; font-weight:400; opacity:.6 }\n\t\t\t#worker-settings-content td { height:54px; overflow-wrap:anywhere }\n\t\t\t#model-stats-tbody td { height:47px }\n\t\t\t#worker-settings-content :is(td,th) { width:90px; text-align:center; padding:0 }\n\t\t\t#worker-settings-content :is(td,th):first-child { width:auto; text-align:left; padding-right:12px }\n\t\t\t#worker-settings-content :is(td,th):nth-last-child(2) { width:138px; text-align:left; padding-left:6px }\n\t\t\t#worker-settings-content :is(td,th):last-child { width:76px }\n\t\t\t#global-row { display:grid; grid-template-columns:1fr 126px 76px; gap:12px; align-items:center; padding:14px 0 18px }\n\t\t\t#global-row progress { display:block; width:100%; max-width:350px; height:5px; margin-top:10px; color:oklch(var(--p)) }\n\t\t\t.worker-state { display:flex; gap:8px; align-items:center; font-size:12px }\n\t\t\t.worker-state::before { content:''; width:6px; height:6px; flex:none; border-radius:50%; background:oklch(var(--su)) }\n\t\t\t.worker-state[data-state=\"Idle\"] { opacity:.6 }\n\t\t\t.worker-state[data-state=\"Idle\"]::before { background:currentColor }\n\t\t\t.worker-state[data-state=\"At capacity\"]::before, .worker-state[data-state=\"Exceeds global\"]::before { background:oklch(var(--wa)) }\n\t\t\t.worker-limit-field { position:relative; display:inline-flex }\n\t\t\t#worker-settings-content .worker-limit-input { width:76px; height:34px; min-height:34px; font-size:13px; padding:0 8px; text-align:left; border-radius:7px }\n\t\t\t#worker-settings-content .worker-limit-input:focus { outline:none; box-shadow:none }\n\t\t\t#worker-settings-content .worker-limit-input:focus-visible { outline:1px solid oklch(var(--bc)/.5); outline-offset:1px }\n\t\t\t.worker-limit-input:invalid { border-color:oklch(var(--er)) }\n\t\t\t.worker-limit-input::-webkit-inner-spin-button { opacity:1; cursor:pointer }\n\t\t\t.worker-limit-input[data-unlimited=\"true\"] { -webkit-text-fill-color:transparent; caret-color:transparent }\n\t\t\t.worker-limit-infinity { display:none; position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none }\n\t\t\t.worker-limit-input[data-unlimited=\"true\"] + .worker-limit-infinity { display:block }\n\t\t\t@container (max-width:600px) {\n\t\t\t\t#worker-settings-content :is(table,tbody) { display:block }\n\t\t\t\t#worker-settings-content thead { display:none }\n\t\t\t\t#worker-settings-content tr, #global-row { display:grid; grid-template-columns:minmax(0,1fr) 76px; gap:5px 10px; padding-block:12px }\n\t\t\t\t#worker-settings-content tr td:nth-child(n) { grid-column:1; height:auto; width:auto; padding:0; text-align:left }\n\t\t\t\t#worker-settings-content tr td:last-child, #global-row .worker-limit-field { grid-column:2; grid-row:1/4; align-self:center }\n\t\t\t\t#worker-settings-content td[data-unit] { font-size:12px; opacity:.65 }\n\t\t\t\t#worker-settings-content td[data-unit]::after { content:' ' attr(data-unit) }\n\t\t\t\t#model-stats-tbody td:last-child::before { content:'Limit '; opacity:.65 }\n\t\t\t}\n\t\t</style><script>\n\t\t(() => {\n\t\t\tconst form = document.getElementById('worker-settings-content');\n\t\t\tconst save = form.querySelector('button[type=submit]');\n\t\t\tconst feedback = form.querySelector('[role=status]');\n\t\t\tconst inputs = () => [...form.querySelectorAll('.worker-limit-input')];\n\t\t\tconst changed = field => field.valueAsNumber !== Number(field.defaultValue);\n\t\t\tlet saving = false, message = '', revision = 0;\n\n\t\t\tfunction update() {\n\t\t\t\tconst fields = inputs();\n\t\t\t\tconst global = fields[0].valueAsNumber;\n\t\t\t\tfor (const field of fields) {\n\t\t\t\t\tfield.dataset.unlimited = String(field.valueAsNumber === 0);\n\t\t\t\t\tif (field !== fields[0]) {\n\t\t\t\t\t\tif (global > 0) field.max = global;\n\t\t\t\t\t\telse field.removeAttribute('max');\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t\tconst dirty = fields.some(changed);\n\t\t\t\tconst over = fields.some(f => f.validity.rangeOverflow);\n\t\t\t\tconst invalid = fields.some(f => !f.validity.valid);\n\t\t\t\tsave.disabled = saving || !dirty || invalid;\n\t\t\t\tfeedback.textContent = saving ? 'Saving…' : over ? 'Lower project limits to match the global limit.' :\n\t\t\t\t\tinvalid ? 'Enter whole numbers of 0 or more.' : message || (dirty ? 'Unsaved changes' : '');\n\t\t\t}\n\t\t\tform.addEventListener('input', () => { message = ''; update(); });\n\n\t\t\t// Keep drafts across stats refreshes and discard polls started before a save.\n\t\t\tconst polls = new WeakMap();\n\t\t\tform.addEventListener('htmx:beforeRequest', e => {\n\t\t\t\tif (e.detail.target.id === 'project-stats-tbody') polls.set(e.detail.xhr, revision);\n\t\t\t});\n\t\t\tconst drafts = new Map();\n\t\t\tform.addEventListener('htmx:beforeSwap', e => {\n\t\t\t\tif (e.detail.target.id !== 'project-stats-tbody') return;\n\t\t\t\tconst started = polls.get(e.detail.xhr);\n\t\t\t\tif (saving || (started !== undefined && started !== revision)) return e.preventDefault();\n\t\t\t\t// A temporary capacity outage can omit all project rows.\n\t\t\t\tfor (const field of inputs()) {\n\t\t\t\t\tif (changed(field)) drafts.set(field.id, field.value);\n\t\t\t\t\telse drafts.delete(field.id);\n\t\t\t\t}\n\t\t\t});\n\t\t\tform.addEventListener('htmx:afterSwap', e => {\n\t\t\t\tif (e.detail.elt.id !== 'project-stats-tbody') return;\n\t\t\t\tfor (const field of inputs()) {\n\t\t\t\t\tif (drafts.has(field.id)) field.value = drafts.get(field.id);\n\t\t\t\t}\n\t\t\t\tif (e.detail.elt.dataset.capacityAvailable === 'true') drafts.clear();\n\t\t\t\tupdate();\n\t\t\t});\n\t\t\tform.addEventListener('submit', async e => {\n\t\t\t\te.preventDefault();\n\t\t\t\tif (save.disabled) return;\n\t\t\t\tconst [global, ...projects] = inputs();\n\t\t\t\tconst pending = projects.filter(changed);\n\t\t\t\t// Raise the ceiling before increasing projects. Lower it after reducing them.\n\t\t\t\tif (changed(global)) {\n\t\t\t\t\tif (!global.valueAsNumber || (Number(global.defaultValue) > 0 && global.valueAsNumber > Number(global.defaultValue))) pending.unshift(global);\n\t\t\t\t\telse pending.push(global);\n\t\t\t\t}\n\t\t\t\tsaving = true;\n\t\t\t\tinputs().forEach(f => f.disabled = true);\n\t\t\t\tupdate();\n\t\t\t\ttry {\n\t\t\t\t\tfor (const field of pending) {\n\t\t\t\t\t\tconst url = field === global ? '/workers' : '/workers/projects/' + encodeURIComponent(field.dataset.projectId) + '/limit';\n\t\t\t\t\t\tconst response = await fetch(url, {method:'POST', headers:{Accept:'application/json'},\n\t\t\t\t\t\t\tbody:new URLSearchParams({max_workers:String(field.valueAsNumber)})});\n\t\t\t\t\t\tif (!response.ok || !(await response.json()).saved) throw new Error();\n\t\t\t\t\t\tfield.defaultValue = field.value;\n\t\t\t\t\t}\n\t\t\t\t\tmessage = 'Changes saved.';\n\t\t\t\t} catch {\n\t\t\t\t\tmessage = 'Some limits could not be saved. Review pending changes and try again.';\n\t\t\t\t} finally {\n\t\t\t\t\trevision++;\n\t\t\t\t\tsaving = false;\n\t\t\t\t\tinputs().forEach(f => f.disabled = false);\n\t\t\t\t\tupdate();\n\t\t\t\t}\n\t\t\t});\n\t\t\tupdate();\n\t\t})();\n\t\t</script></form>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<div class=\"settings-footer\"><span class=\"muted\" role=\"status\"></span> <button type=\"submit\" class=\"btn btn-primary\" disabled>Save changes</button></div><style>\n\t\t\t#worker-settings-content { container-type:inline-size; font-size:13px; font-variant-numeric:tabular-nums }\n\t\t\t#worker-settings-content h2 { font-size:13px; font-weight:600; margin-top:24px }\n\t\t\t#worker-settings-content .muted { font-size:12px; opacity:.65; line-height:1.5; margin-top:5px }\n\t\t\t#worker-settings-content .settings-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:24px }\n\t\t\t#worker-settings-content .btn { height:32px; min-height:32px; font-size:12px; border-radius:7px; white-space:nowrap }\n\t\t\t#worker-settings-content .btn:disabled { opacity:.55 }\n\t\t\t#worker-settings-content table { width:100%; table-layout:fixed; border-collapse:collapse; margin-top:10px }\n\t\t\t#worker-settings-content tr, #global-row { border-bottom:1px solid oklch(var(--bc)/.07) }\n\t\t\t#worker-settings-content th { height:34px; font-size:12px; font-weight:400; opacity:.6 }\n\t\t\t#worker-settings-content td { height:54px; overflow-wrap:anywhere }\n\t\t\t#model-stats-tbody td { height:47px }\n\t\t\t#worker-settings-content :is(td,th) { width:90px; text-align:center; padding:0 }\n\t\t\t#worker-settings-content :is(td,th):first-child { width:auto; text-align:left; padding-right:12px }\n\t\t\t#worker-settings-content :is(td,th):nth-last-child(2) { width:138px; text-align:left; padding-left:6px }\n\t\t\t#worker-settings-content :is(td,th):last-child { width:76px }\n\t\t\t#global-row { display:grid; grid-template-columns:1fr 126px 76px; gap:12px; align-items:center; padding:14px 0 18px }\n\t\t\t#global-row progress { display:block; width:100%; max-width:350px; height:5px; margin-top:10px; color:oklch(var(--p)) }\n\t\t\t.worker-state { display:flex; gap:8px; align-items:center; font-size:12px }\n\t\t\t.worker-state::before { content:''; width:6px; height:6px; flex:none; border-radius:50%; background:oklch(var(--su)) }\n\t\t\t.worker-state[data-state=\"Idle\"] { opacity:.6 }\n\t\t\t.worker-state[data-state=\"Idle\"]::before { background:currentColor }\n\t\t\t.worker-state[data-state=\"At capacity\"]::before, .worker-state[data-state=\"Exceeds global\"]::before { background:oklch(var(--wa)) }\n\t\t\t.worker-limit-field { position:relative; display:inline-flex }\n\t\t\t#worker-settings-content .worker-limit-input { width:76px; height:34px; min-height:34px; font-size:13px; padding:0 8px; text-align:left; border-radius:7px }\n\t\t\t#worker-settings-content .worker-limit-input:focus { outline:none; box-shadow:none }\n\t\t\t#worker-settings-content .worker-limit-input:focus-visible { outline:1px solid oklch(var(--bc)/.5); outline-offset:1px }\n\t\t\t.worker-limit-input:invalid { border-color:oklch(var(--er)) }\n\t\t\t.worker-limit-input::-webkit-inner-spin-button { opacity:1; cursor:pointer }\n\t\t\t.worker-limit-input[data-unlimited=\"true\"] { -webkit-text-fill-color:transparent; caret-color:transparent }\n\t\t\t.worker-limit-infinity { display:none; position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none }\n\t\t\t.worker-limit-input[data-unlimited=\"true\"] + .worker-limit-infinity { display:block }\n\t\t\t@container (max-width:600px) {\n\t\t\t\t#worker-settings-content :is(table,tbody) { display:block }\n\t\t\t\t#worker-settings-content thead { display:none }\n\t\t\t\t#worker-settings-content tr, #global-row { display:grid; grid-template-columns:minmax(0,1fr) 76px; gap:5px 10px; padding-block:12px }\n\t\t\t\t#worker-settings-content tr td:nth-child(n) { grid-column:1; height:auto; width:auto; padding:0; text-align:left }\n\t\t\t\t#worker-settings-content tr td:last-child, #global-row .worker-limit-field { grid-column:2; grid-row:1/4; align-self:center }\n\t\t\t\t#worker-settings-content td[data-unit] { font-size:12px; opacity:.65 }\n\t\t\t\t#worker-settings-content td[data-unit]::after { content:' ' attr(data-unit) }\n\t\t\t\t#model-stats-tbody td:last-child::before { content:'Limit '; opacity:.65 }\n\t\t\t}\n\t\t</style><script>\n\t\t(() => {\n\t\t\tconst form = document.getElementById('worker-settings-content');\n\t\t\tconst save = form.querySelector('button[type=submit]');\n\t\t\tconst feedback = form.querySelector('.settings-footer [role=status]');\n\t\t\tconst inputs = () => [...form.querySelectorAll('.worker-limit-input')];\n\t\t\tconst value = f => f.value === '' && !f.validity.badInput ? 0 : f.valueAsNumber;\n\t\t\tconst changed = f => value(f) !== Number(f.defaultValue);\n\t\t\tlet saving = false, message = '';\n\n\t\t\tfunction update() {\n\t\t\t\tconst fields = inputs();\n\t\t\t\tconst global = fields[0];\n\t\t\t\tconst ceiling = value(global);\n\t\t\t\tfor (const field of fields) {\n\t\t\t\t\tfield.dataset.unlimited = String(value(field) === 0);\n\t\t\t\t\tif (field === global) continue;\n\t\t\t\t\t// An unchanged legacy cap above the saved ceiling must not block unrelated edits.\n\t\t\t\t\tconst previous = Number(global.defaultValue);\n\t\t\t\t\tconst stale = !changed(field) && previous > 0 && value(field) > previous && ceiling >= previous;\n\t\t\t\t\tif (ceiling > 0 && !stale) field.max = ceiling;\n\t\t\t\t\telse field.removeAttribute('max');\n\t\t\t\t}\n\t\t\t\tconst dirty = fields.some(changed);\n\t\t\t\tconst over = fields.some(f => f.validity.rangeOverflow);\n\t\t\t\tconst invalid = fields.some(f => !f.validity.valid);\n\t\t\t\tsave.disabled = saving || !dirty || invalid;\n\t\t\t\tfeedback.textContent = saving ? 'Saving…' : over ? 'Lower project limits to match the global limit.' :\n\t\t\t\t\tinvalid ? 'Enter whole numbers of 0 or more.' : message || (dirty ? 'Unsaved changes' : '');\n\t\t\t}\n\t\t\tform.addEventListener('input', () => { message = ''; update(); });\n\n\t\t\t// Keep the actual input node (including focus and any unfinished edit).\n\t\t\tfunction refreshRow(row, next) {\n\t\t\t\tconst field = row.querySelector('input');\n\t\t\t\tconst incoming = next.querySelector('input');\n\t\t\t\tif (!saving && field.defaultValue !== incoming.defaultValue) {\n\t\t\t\t\tif (!changed(field)) field.value = incoming.value;\n\t\t\t\t\tfield.defaultValue = incoming.defaultValue;\n\t\t\t\t}\n\t\t\t\tfield.setAttribute('aria-label', incoming.getAttribute('aria-label'));\n\t\t\t\tfor (let i = 0; i < row.children.length - 1; i++) {\n\t\t\t\t\trow.children[i].replaceWith(next.children[0]);\n\t\t\t\t}\n\t\t\t}\n\t\t\tconst warning = form.querySelector('[data-worker-warning]');\n\t\t\tfunction refresh(event) {\n\t\t\t\tconst template = document.createElement('template');\n\t\t\t\ttemplate.innerHTML = event.data;\n\t\t\t\tconst next = template.content;\n\t\t\t\tconst projects = next.getElementById('project-stats-tbody');\n\t\t\t\trefreshRow(form.querySelector('#global-row'), next.getElementById('global-row'));\n\t\t\t\tif (projects.dataset.capacityAvailable === 'true') {\n\t\t\t\t\tconst body = form.querySelector('#project-stats-tbody tbody');\n\t\t\t\t\tconst existing = new Map([...body.rows].map(row => [row.id, row]));\n\t\t\t\t\tfor (const row of projects.querySelectorAll('tbody tr')) {\n\t\t\t\t\t\tconst current = existing.get(row.id);\n\t\t\t\t\t\tif (current) refreshRow(current, row);\n\t\t\t\t\t\telse body.append(row);\n\t\t\t\t\t\texisting.delete(row.id);\n\t\t\t\t\t}\n\t\t\t\t\tfor (const row of existing.values()) row.remove();\n\t\t\t\t\tform.querySelector('#project-stats-tbody').dataset.capacityAvailable = 'true';\n\t\t\t\t}\n\t\t\t\tform.querySelector('#model-stats-tbody').replaceWith(next.getElementById('model-stats-tbody'));\n\t\t\t\twarning.textContent = projects.dataset.capacityAvailable === 'true' ? '' : 'Project worker capacity is currently unavailable.';\n\t\t\t\tupdate();\n\t\t\t}\n\t\t\tlet live;\n\t\t\tfunction visibility() {\n\t\t\t\tif (document.hidden || !form.isConnected) {\n\t\t\t\t\tlive?.close();\n\t\t\t\t\tlive = null;\n\t\t\t\t} else if (!live) {\n\t\t\t\t\tconst unavailable = () => { warning.textContent = 'Live worker statistics are unavailable.'; };\n\t\t\t\t\tlive = window.openVibelyLive?.workerCapacity({listeners:{worker_capacity:refresh, error:unavailable, retry:unavailable}});\n\t\t\t\t}\n\t\t\t}\n\t\t\tdocument.addEventListener('visibilitychange', visibility);\n\t\t\tform.addEventListener('htmx:beforeCleanupElement', e => {\n\t\t\t\tif (e.target !== form) return;\n\t\t\t\tdocument.removeEventListener('visibilitychange', visibility);\n\t\t\t\tlive?.close();\n\t\t\t});\n\t\t\tvisibility();\n\t\t\tform.addEventListener('submit', async e => {\n\t\t\t\te.preventDefault();\n\t\t\t\tif (save.disabled) return;\n\t\t\t\tconst [global, ...projects] = inputs();\n\t\t\t\tconst pending = projects.filter(changed);\n\t\t\t\t// Raise the ceiling before increasing projects. Lower it after reducing them.\n\t\t\t\tif (changed(global)) {\n\t\t\t\t\tif (!value(global) || (Number(global.defaultValue) > 0 && value(global) > Number(global.defaultValue))) pending.unshift(global);\n\t\t\t\t\telse pending.push(global);\n\t\t\t\t}\n\t\t\t\tsaving = true;\n\t\t\t\tinputs().forEach(f => f.disabled = true);\n\t\t\t\tupdate();\n\t\t\t\ttry {\n\t\t\t\t\tfor (const field of pending) {\n\t\t\t\t\t\tconst url = field === global ? '/workers' : '/workers/projects/' + encodeURIComponent(field.dataset.projectId) + '/limit';\n\t\t\t\t\t\tconst response = await fetch(url, {method:'POST', headers:{Accept:'application/json'},\n\t\t\t\t\t\t\tbody:new URLSearchParams({max_workers:String(value(field))})});\n\t\t\t\t\t\tif (!response.ok || !(await response.json()).saved) throw new Error();\n\t\t\t\t\t\tfield.defaultValue = field.value = String(value(field));\n\t\t\t\t\t}\n\t\t\t\t\tmessage = 'Changes saved.';\n\t\t\t\t} catch {\n\t\t\t\t\tmessage = 'Some limits could not be saved. Review pending changes and try again.';\n\t\t\t\t} finally {\n\t\t\t\t\tsaving = false;\n\t\t\t\t\tinputs().forEach(f => f.disabled = false);\n\t\t\t\t\tupdate();\n\t\t\t\t}\n\t\t\t});\n\t\t\tupdate();\n\t\t})();\n\t\t</script></form>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -266,14 +266,14 @@ func globalWorkerStats(maxWorkers int, totalRunning int, queueSize int) templ.Co
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<div id=\"global-worker-stats\" class=\"mb-4 flex gap-6 flex-wrap\" hx-get=\"/workers/stats/global\" hx-trigger=\"every 3s\" hx-swap=\"outerHTML\"><div><span class=\"text-sm opacity-60\">Worker Pool Size:</span> <span class=\"ml-2 badge badge-primary\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<div id=\"global-worker-stats\" class=\"mb-4 flex gap-6 flex-wrap\"><div><span class=\"text-sm opacity-60\">Worker Pool Size:</span> <span class=\"ml-2 badge badge-primary\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var10 string
 		templ_7745c5c3_Var10, templ_7745c5c3_Err = templ.JoinStringErrs(workerLimitLabel(maxWorkers))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 213, Col: 72}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 242, Col: 72}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var10))
 		if templ_7745c5c3_Err != nil {
@@ -326,7 +326,7 @@ func globalWorkerStats(maxWorkers int, totalRunning int, queueSize int) templ.Co
 		var templ_7745c5c3_Var13 string
 		templ_7745c5c3_Var13, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d / %s", totalRunning, workerLimitLabel(maxWorkers)))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 218, Col: 72}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 247, Col: 72}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var13))
 		if templ_7745c5c3_Err != nil {
@@ -379,7 +379,7 @@ func globalWorkerStats(maxWorkers int, totalRunning int, queueSize int) templ.Co
 		var templ_7745c5c3_Var16 string
 		templ_7745c5c3_Var16, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d", queueSize))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 224, Col: 34}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 253, Col: 34}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var16))
 		if templ_7745c5c3_Err != nil {
@@ -393,7 +393,7 @@ func globalWorkerStats(maxWorkers int, totalRunning int, queueSize int) templ.Co
 	})
 }
 
-// Fragment template for project stats table body (used for polling)
+// Fragment template for project stats table body
 func ProjectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
@@ -468,20 +468,20 @@ func projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int,
 		var templ_7745c5c3_Var20 string
 		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(projectStatsAvailable)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 240, Col: 90}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 269, Col: 90}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" hx-get=\"/workers/stats/projects\" hx-trigger=\"every 3s\" hx-swap=\"outerHTML\"><h2>Global capacity</h2><div id=\"global-row\"><div><label for=\"limit-input-global\">Global worker limit</label><div class=\"muted\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\"><h2>Global capacity</h2><div id=\"global-row\"><div><label for=\"limit-input-global\">Global worker limit</label><div class=\"muted\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var21 string
 		templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d / %s running · %d queued", totalRunning, workerLimitLabel(maxWorkers), queueSize))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 245, Col: 123}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 274, Col: 123}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
 		if templ_7745c5c3_Err != nil {
@@ -499,7 +499,7 @@ func projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int,
 			var templ_7745c5c3_Var22 string
 			templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(min(totalRunning, maxWorkers))).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 247, Col: 132}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 276, Col: 132}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
 			if templ_7745c5c3_Err != nil {
@@ -512,7 +512,7 @@ func projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int,
 			var templ_7745c5c3_Var23 string
 			templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(maxWorkers)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 247, Col: 163}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 276, Col: 163}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
 			if templ_7745c5c3_Err != nil {
@@ -535,17 +535,17 @@ func projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int,
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "</div><h2>Projects</h2><p class=\"muted\">Enter 0 for unlimited (∞). Projects still share the global capacity.</p>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "</div><h2>Projects</h2><p class=\"muted\">Clear a limit or enter 0 for unlimited (∞). Projects still share the global capacity.</p><p class=\"text-warning\" data-worker-warning role=\"status\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if !projectStatsAvailable {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "<p class=\"text-warning\">Project worker capacity is currently unavailable.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "Project worker capacity is currently unavailable.")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "<table aria-label=\"Project worker limits\"><thead><tr><th>Project</th><th>Running</th><th>Queued</th><th>Status</th><th>Limit</th></tr></thead> <tbody>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "</p><table aria-label=\"Project worker limits\"><thead><tr><th>Project</th><th>Running</th><th>Queued</th><th>Status</th><th>Limit</th></tr></thead> <tbody>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -561,7 +561,7 @@ func projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int,
 			var templ_7745c5c3_Var24 string
 			templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression("project-row-" + ps.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 266, Col: 36}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 297, Col: 36}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
 			if templ_7745c5c3_Err != nil {
@@ -574,7 +574,7 @@ func projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int,
 			var templ_7745c5c3_Var25 string
 			templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression("limit-input-" + ps.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 267, Col: 45}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 298, Col: 45}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
 			if templ_7745c5c3_Err != nil {
@@ -587,7 +587,7 @@ func projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int,
 			var templ_7745c5c3_Var26 string
 			templ_7745c5c3_Var26, templ_7745c5c3_Err = templ.JoinStringErrs(ps.Name)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 267, Col: 57}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 298, Col: 57}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var26))
 			if templ_7745c5c3_Err != nil {
@@ -600,7 +600,7 @@ func projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int,
 			var templ_7745c5c3_Var27 string
 			templ_7745c5c3_Var27, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d / %s", ps.Running, workerLimitLabel(limit)))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 268, Col: 91}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 299, Col: 91}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var27))
 			if templ_7745c5c3_Err != nil {
@@ -613,7 +613,7 @@ func projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int,
 			var templ_7745c5c3_Var28 string
 			templ_7745c5c3_Var28, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprint(ps.QueueSize))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 269, Col: 55}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 300, Col: 55}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var28))
 			if templ_7745c5c3_Err != nil {
@@ -672,7 +672,7 @@ func workerLimitInput(id string, name string, limit int, ceiling int) templ.Comp
 		var templ_7745c5c3_Var30 string
 		templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression("limit-cell-" + id).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 280, Col: 57}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 311, Col: 57}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var30)
 		if templ_7745c5c3_Err != nil {
@@ -685,7 +685,7 @@ func workerLimitInput(id string, name string, limit int, ceiling int) templ.Comp
 		var templ_7745c5c3_Var31 string
 		templ_7745c5c3_Var31, templ_7745c5c3_Err = templruntime.NewAttributeExpression("limit-input-" + id).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 281, Col: 47}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 312, Col: 47}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var31)
 		if templ_7745c5c3_Err != nil {
@@ -698,13 +698,13 @@ func workerLimitInput(id string, name string, limit int, ceiling int) templ.Comp
 		var templ_7745c5c3_Var32 string
 		templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(limit)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 281, Col: 75}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 312, Col: 75}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var32)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "\" min=\"0\" step=\"1\" required")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "\" min=\"0\" step=\"1\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -716,7 +716,7 @@ func workerLimitInput(id string, name string, limit int, ceiling int) templ.Comp
 			var templ_7745c5c3_Var33 string
 			templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(ceiling)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 283, Col: 29}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 314, Col: 29}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var33)
 			if templ_7745c5c3_Err != nil {
@@ -734,7 +734,7 @@ func workerLimitInput(id string, name string, limit int, ceiling int) templ.Comp
 		var templ_7745c5c3_Var34 string
 		templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(name + " worker limit (0 means unlimited)").Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 285, Col: 115}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 316, Col: 115}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
 		if templ_7745c5c3_Err != nil {
@@ -747,7 +747,7 @@ func workerLimitInput(id string, name string, limit int, ceiling int) templ.Comp
 		var templ_7745c5c3_Var35 string
 		templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(limit == 0)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 286, Col: 42}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 317, Col: 42}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
 		if templ_7745c5c3_Err != nil {
@@ -760,7 +760,7 @@ func workerLimitInput(id string, name string, limit int, ceiling int) templ.Comp
 		var templ_7745c5c3_Var36 string
 		templ_7745c5c3_Var36, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 286, Col: 65}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 317, Col: 65}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
 		if templ_7745c5c3_Err != nil {
@@ -806,7 +806,7 @@ func workerState(running int, limit int, over bool) templ.Component {
 		var templ_7745c5c3_Var38 string
 		templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(state).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 301, Col: 46}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 332, Col: 46}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
 		if templ_7745c5c3_Err != nil {
@@ -829,7 +829,7 @@ func workerState(running int, limit int, over bool) templ.Component {
 		var templ_7745c5c3_Var39 string
 		templ_7745c5c3_Var39, templ_7745c5c3_Err = templ.JoinStringErrs(state)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 305, Col: 9}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 336, Col: 9}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var39))
 		if templ_7745c5c3_Err != nil {
@@ -917,13 +917,13 @@ func modelStatsTableBody(modelStats []ModelWorkerStats, modelStatsAvailable bool
 		var templ_7745c5c3_Var43 string
 		templ_7745c5c3_Var43, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(modelStatsAvailable)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 317, Col: 86}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 348, Col: 86}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var43)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "\" hx-get=\"/workers/stats/models\" hx-trigger=\"every 3s\" hx-swap=\"outerHTML\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -950,7 +950,7 @@ func modelStatsTableBody(modelStats []ModelWorkerStats, modelStatsAvailable bool
 					var templ_7745c5c3_Var44 string
 					templ_7745c5c3_Var44, templ_7745c5c3_Err = templ.JoinStringErrs(ms.Name)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 329, Col: 21}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 360, Col: 21}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var44))
 					if templ_7745c5c3_Err != nil {
@@ -968,7 +968,7 @@ func modelStatsTableBody(modelStats []ModelWorkerStats, modelStatsAvailable bool
 						var templ_7745c5c3_Var45 string
 						templ_7745c5c3_Var45, templ_7745c5c3_Err = templ.JoinStringErrs(ms.Model)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 331, Col: 39}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 362, Col: 39}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var45))
 						if templ_7745c5c3_Err != nil {
@@ -986,7 +986,7 @@ func modelStatsTableBody(modelStats []ModelWorkerStats, modelStatsAvailable bool
 					var templ_7745c5c3_Var46 string
 					templ_7745c5c3_Var46, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d / %d", ms.Running, ms.MaxWorkers))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 334, Col: 83}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 365, Col: 83}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var46))
 					if templ_7745c5c3_Err != nil {
@@ -1007,7 +1007,7 @@ func modelStatsTableBody(modelStats []ModelWorkerStats, modelStatsAvailable bool
 					var templ_7745c5c3_Var47 string
 					templ_7745c5c3_Var47, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprint(ms.MaxWorkers))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 336, Col: 39}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/worker_settings.templ`, Line: 367, Col: 39}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var47))
 					if templ_7745c5c3_Err != nil {

@@ -31,7 +31,7 @@ func TestWorkerSettingsContentUsesFocusedSettingsLayout(t *testing.T) {
 		`id="worker-settings-content" class="focused-settings flex-none min-w-0"`,
 		`Global capacity`, `Model worker limits`, `Reference Model`,
 		`<button type="submit" class="btn btn-primary" disabled>Save changes</button>`,
-		`hx-get="/workers/stats/models"`, `hx-get="/workers/stats/projects"`,
+		`workerCapacity`, `visibilitychange`,
 		`@container (max-width:600px)`,
 	} {
 		if !strings.Contains(html, required) {
@@ -40,7 +40,7 @@ func TestWorkerSettingsContentUsesFocusedSettingsLayout(t *testing.T) {
 	}
 
 	for _, forbidden := range []string{
-		`class="card `, `worker-limit-form`,
+		`class="card `, `worker-limit-form`, `hx-trigger="every`,
 		`class="table table-sm">`,
 		`outline: 2px solid hsl(var(--p));`,
 	} {
@@ -111,7 +111,7 @@ func TestWorkerSettingsContentShowsUnlimitedForProjectRunningColumn(t *testing.T
 	}
 }
 
-func TestBrowserFunctional_WorkerSettingsManyRowsScrollInMainContentAfterHTMXRefreshInChrome(t *testing.T) {
+func TestBrowserFunctional_WorkerSettingsManyRowsScrollInMainContentAfterLiveRefreshInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	htmxJS, err := os.ReadFile(filepath.Join("..", "components", "testdata", "htmx-2.0.11.min.js"))
 	if err != nil {
@@ -119,29 +119,21 @@ func TestBrowserFunctional_WorkerSettingsManyRowsScrollInMainContentAfterHTMXRef
 	}
 
 	var mu sync.Mutex
-	rowCount := 28
+
 	renderContent := func() string {
-		mu.Lock()
-		stats := makeWorkerStats(rowCount)
-		mu.Unlock()
+		stats := makeWorkerStats(28)
 		var buf bytes.Buffer
 		if err := WorkerSettingsContent(25, 0, 0, 0, stats, nil).Render(context.Background(), &buf); err != nil {
 			t.Fatalf("render worker settings content: %v", err)
 		}
 		return buf.String()
 	}
-	renderTBody := func() string {
-		mu.Lock()
-		stats := makeWorkerStats(rowCount)
-		mu.Unlock()
-		var buf bytes.Buffer
-		if err := ProjectStatsTableBody(25, 0, 0, 0, stats).Render(context.Background(), &buf); err != nil {
-			t.Fatalf("render worker stats table body: %v", err)
-		}
-		return buf.String()
-	}
-
 	runner := `<script>
+let workerListener, closed = 0;
+window.openVibelyLive = {workerCapacity({listeners}) {
+    workerListener = listeners.worker_capacity;
+    return {close(){closed++;workerListener=null;}};
+}};
 window.addEventListener('DOMContentLoaded', function() {
   function report(status, message) { return fetch('/browser-result?status=' + encodeURIComponent(status) + '&message=' + encodeURIComponent(message || ''), {method:'POST'}); }
   function fail(message) { throw new Error(message); }
@@ -184,7 +176,13 @@ window.addEventListener('DOMContentLoaded', function() {
     const save = document.querySelector('#worker-settings-content button[type=submit]');
     function edit(field,value) { field.value=value; field.dispatchEvent(new Event('input',{bubbles:true})); }
     if (!save.disabled) fail('clean form can save');
-    edit(globalInput,0);
+    const other=document.getElementById('limit-input-project-01');
+    firstProjectInput.defaultValue=firstProjectInput.value='40';
+    edit(other,3);
+    if(save.disabled || !other.form.checkValidity()) fail('stale cap blocks unrelated save');
+    firstProjectInput.defaultValue=firstProjectInput.value='25';
+    edit(other,other.defaultValue);
+    edit(globalInput,'');
     if (getComputedStyle(globalInput.nextElementSibling).display==='none' || firstProjectInput.hasAttribute('max')) fail('unlimited global limit');
     globalInput.stepUp(); edit(globalInput,globalInput.value);
     if (globalInput.value!=='1' || !save.disabled) fail('invalid project limits can save');
@@ -194,8 +192,18 @@ window.addEventListener('DOMContentLoaded', function() {
     if (save.disabled) fail('valid draft cannot save');
     var initialHeight = assertWorkerTableLayout('initial many-row render', 0);
     var beforeScrollHeight = document.getElementById('main-content').scrollHeight;
-    await fetch('/browser-expand', {method:'POST'});
+    firstProjectInput.focus();
+    workerListener({data:await (await fetch('/fixture/outage')).text()});
+    if(!firstProjectInput.isConnected || save.disabled || !document.querySelector('[data-worker-warning]').textContent) fail('outage removed pending limits');
     if (document.querySelector('#model-stats-tbody h2')) fail('empty models section visible');
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    if(workerListener || closed!==1) fail('hidden page did not unsubscribe');
+    Object.defineProperty(document,'hidden',{configurable:true,value:false});
+    document.dispatchEvent(new Event('visibilitychange'));
+    workerListener({data:await (await fetch('/fixture/snapshot')).text()});
+    if (document.activeElement!==firstProjectInput || document.querySelector('[data-worker-warning]').textContent) fail('refresh interrupted editing');
+    if (!document.querySelector('#global-row').textContent.includes('3 / 25 running · 2 queued')) fail('global counts not updated');
     await waitFor(()=>document.querySelector('#model-stats-tbody td')?.textContent.includes('Reference Model'), 'live model limits');
     if(document.querySelector('#model-stats-tbody input')) fail('model limits must be read-only');
     await waitFor(function() { return document.querySelectorAll('#project-stats-tbody tr[id^="project-row-"]').length >= 56; }, 'expanded worker rows');
@@ -207,12 +215,18 @@ window.addEventListener('DOMContentLoaded', function() {
     if(firstProjectInput.value!=='29' || firstProjectInput.defaultValue!=='25') fail('failed save lost draft');
     save.click();
     await waitFor(()=>save.disabled && !globalInput.disabled && firstProjectInput.defaultValue==='29','retry');
-    var refreshedHeight = assertWorkerTableLayout('after HTMX row expansion', initialHeight);
+    var refreshedHeight = assertWorkerTableLayout('after live row expansion', initialHeight);
     var afterScrollHeight = document.getElementById('main-content').scrollHeight;
     if (afterScrollHeight <= beforeScrollHeight + refreshedHeight * 20) fail('main scroll height did not grow with added rows');
     document.getElementById('main-content').scrollTop = afterScrollHeight;
     await new Promise(function(resolve) { requestAnimationFrame(resolve); });
     if (document.getElementById('main-content').scrollTop <= 0) fail('main content cannot scroll to later worker rows');
+    edit(firstProjectInput,'');
+    if(save.disabled || firstProjectInput.dataset.unlimited!=='true') fail('clearing project cap');
+    save.click();
+    await waitFor(()=>firstProjectInput.defaultValue==='0' && save.disabled,'cleared cap saved');
+    htmx.swap('#main-content', '<div>Other settings</div>', {swapStyle:'innerHTML'});
+    if(workerListener || closed!==2) fail('leaving page did not unsubscribe');
     await report('pass', '');
   })().catch(function(error) { report('fail', String(error && error.stack || error)); });
 });
@@ -247,19 +261,21 @@ window.addEventListener('DOMContentLoaded', function() {
 				return
 			}
 			_, _ = w.Write([]byte(`{"saved":true}`))
-		case r.URL.Path == "/workers/stats/models":
+		case strings.HasPrefix(r.URL.Path, "/fixture/"):
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			if err := ModelStatsTableBody([]ModelWorkerStats{{Name: "Reference Model", Running: 1, MaxWorkers: 3}}).Render(r.Context(), w); err != nil {
+			ok := r.URL.Path == "/fixture/snapshot"
+			var stats []ProjectWorkerStats
+			var models []ModelWorkerStats
+			if ok {
+				stats = makeWorkerStats(56)
+				models = []ModelWorkerStats{{Name: "Reference Model", Running: 1, MaxWorkers: 3}}
+			}
+			if err := ProjectStatsTableBodyWithAvailability(25, 0, 3, 2, stats, ok).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
-		case r.URL.Path == "/workers/stats/projects":
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(renderTBody()))
-		case r.URL.Path == "/browser-expand" && r.Method == http.MethodPost:
-			mu.Lock()
-			rowCount = 56
-			mu.Unlock()
-			w.WriteHeader(http.StatusNoContent)
+			if err := ModelStatsTableBody(models).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
 		case r.URL.Path == "/browser-result":
 			browserResult <- r.URL.Query().Get("status") + ":" + r.URL.Query().Get("message")
 			w.WriteHeader(http.StatusNoContent)
@@ -272,7 +288,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	defer func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if got := strings.Join(requests, ","); got != "/workers=30,/workers/projects/project-00/limit=29,/workers/projects/project-00/limit=29" {
+		if got := strings.Join(requests, ","); got != "/workers=30,/workers/projects/project-00/limit=29,/workers/projects/project-00/limit=29,/workers/projects/project-00/limit=0" {
 			t.Errorf("unexpected requests %s", got)
 		}
 	}()

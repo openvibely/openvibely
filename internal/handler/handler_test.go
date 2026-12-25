@@ -2333,8 +2333,8 @@ func TestHandler_WorkerSettings(t *testing.T) {
 	assertContains(t, rec, ">∞</span>")
 	assertNotContains(t, rec, "Global Worker Pool")
 	assertContains(t, rec, "Save changes")
-	assertContains(t, rec, "htmx:beforeSwap")
-	assertContains(t, rec, "htmx:afterSwap")
+	assertContains(t, rec, "workerCapacity")
+	assertNotContains(t, rec, `hx-trigger="every 3s"`)
 	assertContains(t, rec, "#worker-settings-content .worker-limit-input:focus")
 	assertContains(t, rec, "#worker-settings-content .worker-limit-input:focus-visible")
 	assertNotContains(t, rec, "input-warning")
@@ -2655,7 +2655,7 @@ func TestHandler_GlobalWorkerStats(t *testing.T) {
 	assertContains(t, rec, "Queue")
 	assertContains(t, rec, ">∞</span>")
 	assertContains(t, rec, `0 / ∞`)
-	assertContains(t, rec, `hx-get="/workers/stats/global"`)
+	assertNotContains(t, rec, `hx-get="/workers/stats/global"`)
 }
 
 func TestHandler_ProjectWorkerStats(t *testing.T) {
@@ -2667,7 +2667,7 @@ func TestHandler_ProjectWorkerStats(t *testing.T) {
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, "Test Project 1")
 	assertContains(t, rec, "Test Project 2")
-	assertContains(t, rec, `hx-get="/workers/stats/projects"`)
+	assertNotContains(t, rec, `hx-get="/workers/stats/projects"`)
 	assertContains(t, rec, "id=\"global-row\"")
 	assertContains(t, rec, "Global worker limit")
 	assertContains(t, rec, "id=\"limit-input-global\"")
