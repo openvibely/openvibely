@@ -708,9 +708,17 @@ func (s *GitHubService) ResolveRepo(ctx context.Context, repoURL, repoPath strin
 }
 
 func (s *GitHubService) resolveRepoFromGitRemotes(ctx context.Context, repoPath string) (*GitHubRepoRef, string, error) {
-	remotesOut, err := s.runGit(ctx, repoPath, nil, "remote")
+	ordered, err := repositoryRemotes(ctx, repoPath, s.runGit)
 	if err != nil {
-		return nil, "", fmt.Errorf("listing git remotes: %w", err)
+		return nil, "", err
+	}
+	return s.resolveNamedRemotes(ctx, repoPath, ordered)
+}
+
+func repositoryRemotes(ctx context.Context, repoPath string, run runGitFunc) ([]string, error) {
+	remotesOut, err := run(ctx, repoPath, nil, "remote")
+	if err != nil {
+		return nil, fmt.Errorf("listing git remotes: %w", err)
 	}
 	seen := map[string]bool{}
 	remoteNames := []string{}
@@ -723,7 +731,7 @@ func (s *GitHubService) resolveRepoFromGitRemotes(ctx context.Context, repoPath 
 		remoteNames = append(remoteNames, name)
 	}
 	if len(remoteNames) == 0 {
-		return nil, "", fmt.Errorf("project repository has no git remotes")
+		return nil, fmt.Errorf("project repository has no git remotes")
 	}
 
 	preferred := []string{"origin", "upstream"}
@@ -739,6 +747,9 @@ func (s *GitHubService) resolveRepoFromGitRemotes(ctx context.Context, repoPath 
 		}
 	}
 
+	return ordered, nil
+}
+func (s *GitHubService) resolveNamedRemotes(ctx context.Context, repoPath string, ordered []string) (*GitHubRepoRef, string, error) {
 	var lastErr error
 	for _, name := range ordered {
 		out, err := s.runGit(ctx, repoPath, nil, "remote", "get-url", name)
@@ -3357,10 +3368,20 @@ func shouldIncludeGitHubAuthUnavailableContext(err error) bool {
 // GitAuthEnvForRepo returns git CLI environment variables needed to authenticate
 // remote git operations for a GitHub-backed repo. Returns nil when repo/auth is unavailable.
 func (s *GitHubService) GitAuthEnvForRepo(ctx context.Context, repoPath string) []string {
+	return s.gitAuthEnvForRemote(ctx, repoPath, "")
+}
+
+func (s *GitHubService) gitAuthEnvForRemote(ctx context.Context, repoPath, remote string) []string {
 	if strings.TrimSpace(repoPath) == "" {
 		return nil
 	}
-	repo, err := s.ResolveRepo(ctx, "", repoPath)
+	var repo *GitHubRepoRef
+	var err error
+	if remote == "" {
+		repo, err = s.ResolveRepo(ctx, "", repoPath)
+	} else {
+		repo, _, err = s.resolveNamedRemotes(ctx, repoPath, []string{remote})
+	}
 	if err != nil {
 		return nil
 	}

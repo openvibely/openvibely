@@ -82,6 +82,8 @@ type projectEditArgs struct {
 	Values             map[string]string `remote:"raw"`
 	Knowledge          *models.SkillMemoryPermissions
 	Computer           *bool
+	Sync               *models.RepositorySync
+	ConfirmMirror      bool
 }
 
 func (a projectEditArgs) value(key string) string {
@@ -147,6 +149,27 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 		}
 	}
 
+	// A destructive policy must never carry over to a different checkout.
+	changingRepo := recloneGitHubRepo || (settings.RepoSource != "github" && !settings.PreserveLegacyLocalProject && (settings.RepoPath != currentRepoPath || p.RepoURL != ""))
+	if changingRepo {
+		p.RepositorySync = models.RepositorySync{}
+	}
+	if a.Sync != nil {
+		if changingRepo {
+			return projectUpdateResult{Code: http.StatusBadRequest, Message: "Save the repository change before configuring sync."}, nil
+		}
+		if a.Sync.Mode == models.SyncMirror && a.Sync.Trigger == models.SyncBeforeTask && !a.ConfirmMirror {
+			return projectUpdateResult{Code: http.StatusBadRequest, Message: "Confirm automatic hard resets before saving."}, nil
+		}
+		manual := p.RepositorySync
+		manual.Trigger = models.SyncManual
+		if p.RepositorySync.Trigger != models.SyncBeforeTask || *a.Sync != manual {
+			if err := service.ValidateRepositorySync(ctx, p, *a.Sync); err != nil {
+				return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
+			}
+		}
+		p.RepositorySync = *a.Sync
+	}
 	p.Name = settings.Name
 	p.Description = settings.Description
 	defaultChanged := optionalString(p.DefaultAgentConfigID) != optionalString(settings.DefaultAgentConfigID)

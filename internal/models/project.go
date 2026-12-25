@@ -3,6 +3,7 @@ package models
 import "time"
 
 type Project struct {
+	RepositorySync         RepositorySync          `json:"repository_sync"`
 	SkillMemoryPermissions *SkillMemoryPermissions `json:"skill_memory_permissions,omitempty"`
 	ID                     string                  `json:"id"`
 	Name                   string                  `json:"name"`
