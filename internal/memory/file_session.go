@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/openvibely/openvibely/pkg/knowledgecache"
+	"golang.org/x/sync/semaphore"
 )
 
 var storeLocks sync.Map
@@ -17,6 +18,12 @@ var storeLocks sync.Map
 // LockStore serializes managed memory transactions, including scoped maintenance
 // operations. Resolve directory aliases so both tool surfaces use the same lock.
 func LockStore(dir string) func() {
+	lock := storeLock(dir)
+	_ = lock.Acquire(context.Background(), 1)
+	return func() { lock.Release(1) }
+}
+
+func storeLock(dir string) *semaphore.Weighted {
 	dir, _ = filepath.Abs(dir)
 	// Resolve the existing ancestor even before the first save creates the store.
 	for parent := dir; ; parent = filepath.Dir(parent) {
@@ -29,10 +36,8 @@ func LockStore(dir string) func() {
 			break
 		}
 	}
-	lock, _ := storeLocks.LoadOrStore(dir, &sync.Mutex{})
-	mu := lock.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	lock, _ := storeLocks.LoadOrStore(dir, semaphore.NewWeighted(1))
+	return lock.(*semaphore.Weighted)
 }
 
 type fileVersion struct {
@@ -64,8 +69,27 @@ func version(path string) (fileVersion, error) {
 // FileSession remembers what a maintenance model has actually read. A lock alone
 // cannot protect a model's read/think/write interval from a concurrent task save.
 type FileSession struct {
-	mu   sync.Mutex
+	once sync.Once
+	mu   *semaphore.Weighted
 	seen map[string]fileVersion
+}
+
+// Both waits share the caller's deadline. A cancelled store wait must also
+// release the session so other operations can proceed.
+func (s *FileSession) lock(ctx context.Context, root string) (func(), error) {
+	s.once.Do(func() { s.mu = semaphore.NewWeighted(1) })
+	if err := s.mu.Acquire(ctx, 1); err != nil {
+		return nil, err
+	}
+	store := storeLock(root)
+	if err := store.Acquire(ctx, 1); err != nil {
+		s.mu.Release(1)
+		return nil, err
+	}
+	return func() {
+		store.Release(1)
+		s.mu.Release(1)
+	}, nil
 }
 
 func memoryRoot(path string) string {
@@ -84,9 +108,10 @@ func (s *FileSession) Read(ctx context.Context, path string, read func() ([]byte
 	if root == "" {
 		return read()
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	unlock := LockStore(root)
+	unlock, err := s.lock(ctx, root)
+	if err != nil {
+		return nil, err
+	}
 	defer unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -125,9 +150,10 @@ func (s *FileSession) Mutate(ctx context.Context, path string, operation func() 
 	if root == "" {
 		return operation()
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	unlock := LockStore(root)
+	unlock, err := s.lock(ctx, root)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	if err := ctx.Err(); err != nil {
 		return err

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func memoryFile(t *testing.T) string {
@@ -244,5 +246,49 @@ func TestFileSessionCancelledReadDoesNotAuthorizeWrite(t *testing.T) {
 	}
 	if _, ok := session.seen[path]; ok {
 		t.Fatal("recorded cancelled read")
+	}
+}
+
+func TestFileSessionReadLockWait(t *testing.T) {
+	for _, held := range []string{"session", "store"} {
+		for _, stop := range []string{"cancel", "deadline"} {
+			t.Run(held+"/"+stop, func(t *testing.T) {
+				path := memoryFile(t)
+				synctest.Test(t, func(t *testing.T) {
+					var session FileSession
+					var release func()
+					if held == "session" {
+						var err error
+						release, err = session.lock(t.Context(), filepath.Dir(filepath.Dir(path)))
+						if err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						release = LockStore(filepath.Dir(path))
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+					defer cancel()
+					want, elapsed := context.DeadlineExceeded, 30*time.Second
+					if stop == "cancel" {
+						want, elapsed = context.Canceled, time.Second
+						time.AfterFunc(elapsed, cancel)
+					}
+					start := time.Now()
+					_, err := session.Read(ctx, path, func() ([]byte, error) {
+						t.Fatal("read started while locked")
+						return nil, nil
+					})
+					release()
+					if !errors.Is(err, want) || time.Since(start) != elapsed {
+						t.Fatalf("read returned %v after %v", err, time.Since(start))
+					}
+					retry, done := context.WithTimeout(t.Context(), time.Second)
+					defer done()
+					if _, err := session.Read(retry, path, func() ([]byte, error) { return nil, nil }); err != nil {
+						t.Fatalf("retry after unlock: %v", err)
+					}
+				})
+			})
+		}
 	}
 }
