@@ -36,7 +36,6 @@ func TestSettingsContentRendersXConfigurationWithoutSecrets(t *testing.T) {
 	view.XHasConsumerSecret = true
 	view.XHasAccessToken = true
 	view.XHasAccessTokenSecret = true
-	view.XSendResponses = true
 	view.XAuthorizedUsers = []models.XAuthorizedUser{{ID: "authorization-1", ProjectID: "project-1", XUserID: "12345", Username: "alice"}}
 
 	if err := SettingsContent(view).Render(context.Background(), &buf); err != nil {

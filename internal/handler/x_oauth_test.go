@@ -59,7 +59,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	h.SetChannelMessageRouter(router)
 	s := service.NewXService(service.XCredentials{}, env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil)
 	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
-	s.SetRepositories(env.XAuth, nil, nil, nil, nil)
+	s.SetRepositories(env.XAuth, nil, nil, nil)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
 	var deny, failRevoke, failRemoval atomic.Bool
 	deny.Store(true)

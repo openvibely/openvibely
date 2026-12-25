@@ -37,7 +37,7 @@ func (h *Handler) xCredentials(ctx context.Context, form interface{ FormValue(st
 	return service.XCredentials{ConsumerKey: value("x_consumer_key", service.XSettingConsumerKey), ConsumerSecret: value("x_consumer_secret", service.XSettingConsumerSecret), AccessToken: value("x_access_token", service.XSettingAccessToken), AccessTokenSecret: value("x_access_token_secret", service.XSettingAccessTokenSecret)}, nil
 }
 
-func xCursorForConfiguration(existing map[string]string, credentials service.XCredentials, accountID, baseline string) string {
+func xCursorForConfiguration(existing map[string]string, credentials service.XCredentials, accountID string) string {
 	existingCredentials := service.XCredentials{
 		ConsumerKey: existing[service.XSettingConsumerKey], ConsumerSecret: existing[service.XSettingConsumerSecret],
 		AccessToken: existing[service.XSettingAccessToken], AccessTokenSecret: existing[service.XSettingAccessTokenSecret],
@@ -51,7 +51,7 @@ func xCursorForConfiguration(existing map[string]string, credentials service.XCr
 	if sameAccount {
 		return existing[service.XSettingSinceID]
 	}
-	return baseline
+	return ""
 }
 
 func (h *Handler) handleXConfigure(c echo.Context) error {
@@ -85,9 +85,9 @@ func (h *Handler) configureXOnOwner(ctx context.Context, form ownerFormValues) e
 	svc.SetStartGate(h.localServicesAllowed)
 	svc.SetCredentialAuthorization(h.workerSvc)
 	svc.SetAPI(api)
-	svc.SetRepositories(h.xAuthRepo, h.xUserProjectRepo, h.xTaskContextRepo, h.xInboundReceiptRepo, h.threadInputRepo)
+	svc.SetRepositories(h.xAuthRepo, h.xUserProjectRepo, h.xTaskContextRepo, h.threadInputRepo)
 	svc.SetRuntime(h.agentRepo, h.chatBroadcaster, h.executionStreamHub, h.StartChannelChatRun, h.StartChannelTaskRun, h.PromoteQueuedChatInput, h.PromoteQueuedTaskThreadInput, h.channelMessageRouter)
-	me, baselineCursor, err := svc.PrepareConnection(ctx)
+	me, err := svc.TestConnection(ctx)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "X connection failed: "+err.Error())
 	}
@@ -98,7 +98,7 @@ func (h *Handler) configureXOnOwner(ctx context.Context, form ownerFormValues) e
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to load X settings")
 	}
-	cursor := xCursorForConfiguration(existing, creds, me.ID, baselineCursor)
+	cursor := xCursorForConfiguration(existing, creds, me.ID)
 	configurationID := persistence.NewID()
 	values := map[string]string{
 		service.XSettingConsumerKey: creds.ConsumerKey, service.XSettingConsumerSecret: creds.ConsumerSecret,
@@ -119,7 +119,6 @@ func (h *Handler) configureXOnOwner(ctx context.Context, form ownerFormValues) e
 	if !updated {
 		return echo.NewHTTPError(http.StatusConflict, "X configuration changed; refresh before saving")
 	}
-	svc.SetConfigurationID(configurationID)
 	// Install the verified candidate before it can perform any
 	// provider work. The committed generation fences the old service immediately.
 	old := h.swapXService(svc)

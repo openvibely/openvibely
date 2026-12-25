@@ -887,16 +887,8 @@ type XAuthStore interface {
 	CountByProject(ctx context.Context, projectID string) (int, error)
 	Create(ctx context.Context, u *models.XAuthorizedUser) error
 	Delete(ctx context.Context, projectID string, id string) error
-	FirstAuthorizedProject(ctx context.Context, userID string) (string, error)
 	IsAuthorized(ctx context.Context, projectID string, userID string) (bool, error)
 	ListByProject(ctx context.Context, projectID string) ([]models.XAuthorizedUser, error)
-}
-
-// XInboundReceiptStore persists inbound X mention claims.
-type XInboundReceiptStore interface {
-	Claim(ctx context.Context, tweetID string, projectID string, now time.Time, lease time.Duration) (XReceiptClaim, error)
-	CompleteWithHandoff(ctx context.Context, tweetID string, token string, taskID *string, persist func(Tx) error) (alreadyHandedOff bool, err error)
-	Release(ctx context.Context, tweetID string, token string) error
 }
 
 // XTaskContextStore persists X reply context for tasks.

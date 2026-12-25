@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func TestXRequestAndRestartIdentity(t *testing.T) {
 	svc.SetCredentialAuthorization(worker)
 	api := &identityXAPI{fakeXAPI: &fakeXAPI{me: XUser{ID: "bot"}}}
 	svc.SetAPI(api)
-	_, _, err := svc.PrepareConnection(ctx)
+	_, err := svc.TestConnection(ctx)
 	require.ErrorIs(t, err, authz.ErrDenied)
 	require.ErrorIs(t, svc.Start(), authz.ErrDenied)
 	require.Zero(t, api.calls)
@@ -35,7 +36,7 @@ func TestXRequestAndRestartIdentity(t *testing.T) {
 	user, err := org.Accept(ctx, invite, "installer", "long-password-value", "")
 	require.NoError(t, err)
 	actor := models.WithPrincipal(ctx, user.Principal)
-	_, _, err = svc.PrepareConnection(actor)
+	_, err = svc.TestConnection(actor)
 	require.NoError(t, err)
 	require.NoError(t, settings.Set(actor, XSettingRunAsUserID, user.UserID))
 	// A fresh process resolves the saved user without a browser identity.
@@ -71,35 +72,29 @@ func TestXRequestAndRestartIdentity(t *testing.T) {
 
 func TestXIngressDoesNotInheritInstallerIdentity(t *testing.T) {
 	env := teststores.New(t)
-	ctx, svc, _, allowlist, _, project, _ := setupXServiceTestWithStores(t, env)
-	svc.me = XUser{ID: "bot"}
-	worker := &WorkerService{}
-	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
-	svc.SetCredentialAuthorization(worker)
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
-	entry := &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}
-	require.NoError(t, allowlist.Create(ctx, entry))
-	tweet := XTweet{ID: "100", AuthorID: "123"}
-	ok, err := svc.processMention(owner, tweet, XUser{ID: "123"})
-	require.False(t, ok)
-	require.Error(t, err)
-	require.NoError(t, allowlist.Delete(ctx, project.ID, entry.ID))
-	org := NewOrganizationService(env.Organizations, "secret")
-	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	ctx, svc, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	member := discordTestMember(t, env, "sender")
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, member, "editor"))
+	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	owner, r, _, _ := setupXReceiver(t, env, svc, project.ID, member)
+	var runs int
+	svc.channelChatRunner = func(_ context.Context, req ChannelChatRunRequest) {
+		runs++
+		e, err := env.Executions.GetByID(owner, req.ExecID)
+		require.NoError(t, err)
+		require.Equal(t, member, e.AuthorUserID)
+	}
+	send := func(id, author string) {
+		t.Helper()
+		require.NoError(t, r.acceptMention(owner, "poll", XTweet{ID: id, AuthorID: author, Text: "hello"}, persistence.XMention{}))
+	}
+	send("100", "88")
+	require.Zero(t, runs)
+	send("101", "77")
+	require.Equal(t, 1, runs)
+	require.NoError(t, env.Organizations.ChangeMember(ctx, models.BootstrapUserID, member, "member", true))
+	send("102", "77")
+	cursor, _, err := r.db.Checkpoint(owner, r.c.ID)
 	require.NoError(t, err)
-	user, err := org.Accept(ctx, invite, "sender", "long-password-value", "")
-	require.NoError(t, err)
-	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, "editor"))
-	require.NoError(t, allowlist.Create(owner, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123", ApplicationUserID: user.UserID}))
-	ok, err = svc.processMention(owner, tweet, XUser{ID: "456"})
-	require.False(t, ok)
-	require.Error(t, err)
-	ok, err = svc.processMention(owner, tweet, XUser{ID: "123"})
-	require.True(t, ok)
-	require.NoError(t, err)
-	require.NoError(t, env.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "member", true))
-	// Completed receipt reuse must not restore a removed sender's permission.
-	ok, err = svc.processMention(owner, tweet, XUser{ID: "123"})
-	require.False(t, ok)
-	require.Error(t, err)
+	require.Equal(t, "101", cursor)
 }

@@ -20,7 +20,6 @@ type ChannelsSettingsView struct {
 	XHasConsumerSecret     bool
 	XHasAccessToken        bool
 	XHasAccessTokenSecret  bool
-	XSendResponses         bool
 	CurrentProjectID       string
 	CurrentProjectName     string
 	// WebhookBaseURL overrides the browser origin for remote projects and native windows.

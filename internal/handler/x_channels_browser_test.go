@@ -53,7 +53,7 @@ func runXChannelsBrowser(t *testing.T, size string) {
 
 	h, e, _, db := setupTestHandlerWithStores(t)
 	auth := db.XAuth
-	h.SetXRepositories(auth, db.XUserProjects, db.XTaskContexts, db.XInboundReceipts)
+	h.SetXRepositories(auth, db.XUserProjects, db.XTaskContexts)
 	projectOne := createProject(t, h, "X Browser One")
 	projectTwo := createProject(t, h, "X Browser Two")
 	api := &browserXAPI{}

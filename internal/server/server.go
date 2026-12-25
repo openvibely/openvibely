@@ -810,7 +810,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	xAuthRepo := stores.XAuth
 	xUserProjectRepo := stores.XUserProjects
 	xTaskContextRepo := stores.XTaskContexts
-	xInboundReceiptRepo := stores.XInboundReceipts
 	channelTargetRepo := stores.ChannelTargets
 
 	settingsRepo := stores.Settings
@@ -927,7 +926,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	xCredentials := service.XCredentials{ConsumerKey: xSettingValues[service.XSettingConsumerKey], ConsumerSecret: xSettingValues[service.XSettingConsumerSecret], AccessToken: xSettingValues[service.XSettingAccessToken], AccessTokenSecret: xSettingValues[service.XSettingAccessTokenSecret]}
 	xSvc := service.NewXService(xCredentials, settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc)
 	xSvc.SetCredentialAuthorization(workerSvc)
-	xSvc.SetRepositories(xAuthRepo, xUserProjectRepo, xTaskContextRepo, xInboundReceiptRepo, stores.ThreadInputs)
+	xSvc.SetRepositories(xAuthRepo, xUserProjectRepo, xTaskContextRepo, stores.ThreadInputs)
 	llmSvc.SetChannelMessageRouter(channelMessageRouter)
 	channelMessageRouter.SetSlackService(slackSvc)
 	channelMessageRouter.SetSlackAuthStore(slackAuthRepo)
@@ -1316,7 +1315,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetSlackTaskContextRepo(slackTaskContextRepo)
 	h.SetDiscordAuthRepo(discordAuthRepo)
 	h.SetDiscordTaskContextRepo(discordTaskContextRepo)
-	h.SetXRepositories(xAuthRepo, xUserProjectRepo, xTaskContextRepo, xInboundReceiptRepo)
+	h.SetXRepositories(xAuthRepo, xUserProjectRepo, xTaskContextRepo)
 	h.SetXService(xSvc)
 	h.SetReviewCommentRepo(reviewCommentRepo)
 	h.SetWorktreeService(worktreeSvc)

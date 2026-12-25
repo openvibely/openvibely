@@ -3110,7 +3110,7 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 	})
 	auth := db.XAuth
 	selections := db.XUserProjects
-	h.SetXRepositories(auth, selections, db.XTaskContexts, db.XInboundReceipts)
+	h.SetXRepositories(auth, selections, db.XTaskContexts)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: targetProject.ID, XUserID: "123"}))
 	input := &models.ThreadInput{
@@ -3198,7 +3198,7 @@ func TestStartImmediateXTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T)
 	})
 	auth := db.XAuth
 	selections := db.XUserProjects
-	h.SetXRepositories(auth, selections, db.XTaskContexts, db.XInboundReceipts)
+	h.SetXRepositories(auth, selections, db.XTaskContexts)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: targetProject.ID, XUserID: "123"}))
 	input := models.ThreadInput{Source: models.TaskOriginX, ProjectID: project.ID, XAccountID: "bot-account", XUserID: "123", XConversationID: "conversation", XReplyToTweetID: "tweet", XUsername: "alice"}

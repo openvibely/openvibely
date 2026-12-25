@@ -4,13 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/openvibely/openvibely/internal/testutil/storefixture"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -67,154 +64,10 @@ func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Cont
 		db.Schedules,
 		nil,
 	)
-	svc.SetRepositories(auth, selections, db.XTaskContexts, db.XInboundReceipts, db.ThreadInputs)
+	svc.SetRepositories(auth, selections, db.XTaskContexts, db.ThreadInputs)
 	return ctx, svc, settings, auth, selections, p1, p2
 }
 
-type xProjectResolutionFixture struct {
-	ctx       context.Context
-	counter   storefixture.IOCounter
-	svc       *XService
-	projectID string
-}
-
-func newXProjectResolutionFixture(tb testing.TB, projectCount int) xProjectResolutionFixture {
-	tb.Helper()
-	db := teststores.New(tb, teststores.WithIOCounting())
-	counter := db.IO
-	ctx := context.Background()
-	projectRepo := db.Projects
-	existingProjects, err := projectRepo.List(ctx)
-	require.NoError(tb, err)
-	existingProjectCount := len(existingProjects)
-	if existingProjectCount >= projectCount {
-		tb.Fatalf("fixture already has %d projects, cannot create exact %d-project fixture", existingProjectCount, projectCount)
-	}
-	var lastProject *models.Project
-	for i := existingProjectCount; i < projectCount; i++ {
-		project := &models.Project{Name: fmt.Sprintf("X benchmark project %04d", i)}
-		if err := projectRepo.Create(ctx, project); err != nil {
-			tb.Fatalf("create benchmark project %d: %v", i, err)
-		}
-		lastProject = project
-	}
-	authRepo := db.XAuth
-	if err := authRepo.Create(ctx, &models.XAuthorizedUser{ProjectID: lastProject.ID, XUserID: "benchmark-author"}); err != nil {
-		tb.Fatalf("authorize benchmark user: %v", err)
-	}
-	selectionRepo := db.XUserProjects
-	svc := NewXService(XCredentials{}, db.Settings, projectRepo, nil, nil, nil, nil, nil)
-	svc.SetRepositories(authRepo, selectionRepo, nil, nil, nil)
-	return xProjectResolutionFixture{
-		ctx:       ctx,
-		counter:   counter,
-		svc:       svc,
-		projectID: lastProject.ID,
-	}
-}
-
-func TestXProjectForUserUsesBoundedUserKeyedAuthorizationLookup(t *testing.T) {
-	fixture := newXProjectResolutionFixture(t, 100)
-	counter := fixture.counter
-
-	counter.Reset()
-	counter.SetEnabled(true)
-	for i := 0; i < 2; i++ {
-		projectID, err := fixture.svc.projectForUser(fixture.ctx, "benchmark-author")
-		require.NoError(t, err)
-		require.Equal(t, fixture.projectID, projectID)
-	}
-	counter.SetEnabled(false)
-
-	statements := counter.Snapshot()
-	require.Equal(t, 4, statements.Requests)
-	require.Zero(t, statements.ProjectCatalogReads)
-}
-
-func TestXProjectForUserPreservesExplicitSelectionAndOrderedFallback(t *testing.T) {
-	db := teststores.New(t)
-	ctx := context.Background()
-	projects := db.Projects
-	defaultProject := &models.Project{Name: "Zulu"}
-	nameOrderedProject := &models.Project{Name: "Alpha"}
-	otherProject := &models.Project{Name: "Bravo"}
-	for _, project := range []*models.Project{defaultProject, nameOrderedProject, otherProject} {
-		require.NoError(t, projects.Create(ctx, project))
-	}
-	require.NoError(t, db.Fixtures.SetProjectDefault(ctx, defaultProject.ID, true))
-
-	auth := db.XAuth
-	selections := db.XUserProjects
-	svc := NewXService(XCredentials{}, db.Settings, projects, nil, nil, nil, nil, nil)
-	svc.SetRepositories(auth, selections, nil, nil, nil)
-
-	nameOrderedAuth := &models.XAuthorizedUser{ProjectID: nameOrderedProject.ID, XUserID: "author"}
-	otherAuth := &models.XAuthorizedUser{ProjectID: otherProject.ID, XUserID: "author"}
-	for _, user := range []*models.XAuthorizedUser{nameOrderedAuth, otherAuth} {
-		require.NoError(t, auth.Create(ctx, user))
-	}
-	projectID, err := svc.projectForUser(ctx, "author")
-	require.NoError(t, err)
-	require.Equal(t, nameOrderedProject.ID, projectID)
-
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: defaultProject.ID, XUserID: "author"}))
-	projectID, err = svc.projectForUser(ctx, "author")
-	require.NoError(t, err)
-	require.Equal(t, defaultProject.ID, projectID)
-
-	require.NoError(t, selections.SetUserProject(ctx, "author", otherProject.ID))
-	projectID, err = svc.projectForUser(ctx, "author")
-	require.NoError(t, err)
-	require.Equal(t, otherProject.ID, projectID)
-
-	require.NoError(t, auth.Delete(ctx, otherProject.ID, otherAuth.ID))
-	projectID, err = svc.projectForUser(ctx, "author")
-	require.NoError(t, err)
-	require.Equal(t, defaultProject.ID, projectID)
-
-	projectID, err = svc.projectForUser(ctx, "unauthorized")
-	require.NoError(t, err)
-	require.Empty(t, projectID)
-}
-
-func BenchmarkXProjectForUserResolution(b *testing.B) {
-	for _, projectCount := range []int{100, 1000} {
-		b.Run(fmt.Sprintf("%d_projects", projectCount), func(b *testing.B) {
-			fixture := newXProjectResolutionFixture(b, projectCount)
-			benchmarkXProjectResolution(b, fixture.counter, fixture.projectID, func() (string, error) {
-				return fixture.svc.projectForUser(fixture.ctx, "benchmark-author")
-			})
-		})
-	}
-}
-
-func benchmarkXProjectResolution(b *testing.B, counter storefixture.IOCounter, want string, resolve func() (string, error)) {
-	b.Helper()
-	counter.Reset()
-	counter.SetEnabled(true)
-	got, err := resolve()
-	counter.SetEnabled(false)
-	if err != nil {
-		b.Fatalf("warm resolution: %v", err)
-	}
-	if got != want {
-		b.Fatalf("warm resolution project = %q, want %q", got, want)
-	}
-	statementCount := counter.Snapshot().Requests
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		got, err := resolve()
-		if err != nil {
-			b.Fatalf("resolve project: %v", err)
-		}
-		if got != want {
-			b.Fatalf("resolved project = %q, want %q", got, want)
-		}
-	}
-	b.ReportMetric(float64(statementCount), "sql_statements/op")
-}
 func TestXRuntimeProjectSwitchRequiresTargetAuthorizationAndPersists(t *testing.T) {
 	ctx, svc, _, auth, selections, p1, p2 := setupXServiceTest(t)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123"}))
@@ -820,7 +673,7 @@ func TestXRuntimeCreateTaskPersistsReplyContextBeforeWorkerSubmission(t *testing
 		db.Schedules,
 		taskSvc,
 	)
-	xSvc.SetRepositories(db.XAuth, db.XUserProjects, xTaskContextRepo, db.XInboundReceipts, db.ThreadInputs)
+	xSvc.SetRepositories(db.XAuth, db.XUserProjects, xTaskContextRepo, db.ThreadInputs)
 	xSvc.me = XUser{ID: "bot", Username: "openvibely"}
 	xSvc.SetAPI(&fakeXAPI{me: xSvc.me})
 
@@ -927,7 +780,7 @@ func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 		scheduleRepo,
 		taskSvc,
 	)
-	xSvc.SetRepositories(db.XAuth, db.XUserProjects, xTaskContextRepo, db.XInboundReceipts, db.ThreadInputs)
+	xSvc.SetRepositories(db.XAuth, db.XUserProjects, xTaskContextRepo, db.ThreadInputs)
 	xSvc.me = XUser{ID: "bot", Username: "openvibely"}
 	api := &fakeXAPI{me: xSvc.me}
 	xSvc.SetAPI(api)
@@ -1032,16 +885,9 @@ func TestXRuntimeCreateTaskCompletesWithExactlyOneReply(t *testing.T) {
 	require.Equal(t, 1, fixture.mockLLM.CallCount())
 }
 
-func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndRepliesOnce(t *testing.T) {
+func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndKeepsManagedOrigin(t *testing.T) {
 	fixture := newXRuntimeWorkerFixture(t)
 	ctx := fixture.ctx
-	require.NoError(t, fixture.xSvc.settingsRepo.SetMany(ctx, map[string]string{
-		XSettingAccountID:       "bot",
-		XSettingConfigurationID: "generation",
-	}))
-	fixture.xSvc.SetConfigurationID("generation")
-	require.NoError(t, fixture.xSvc.authRepo.Create(ctx, &models.XAuthorizedUser{ProjectID: fixture.project.ID, XUserID: "author"}))
-
 	admissionCh := make(chan xRuntimeTaskAdmissionObservation, 1)
 	claimRelease := make(chan struct{})
 	claimReleased := false
@@ -1076,9 +922,8 @@ func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndRepliesOnce(t *t
 		}
 		runnerResultCh <- result
 	}, nil, nil, nil, nil)
-	ok, err := fixture.xSvc.processMention(ctx, XTweet{ID: "20", Text: "@openvibely create a child", AuthorID: "author", ConversationID: "conversation"}, XUser{ID: "author", Username: "alice"})
-	require.NoError(t, err)
-	require.True(t, ok)
+	owner, r, _, _ := setupXReceiver(t, fixture.db, fixture.xSvc, fixture.project.ID, models.BootstrapUserID)
+	require.NoError(t, r.acceptMention(owner, "poll", XTweet{ID: "20", AuthorID: "77", ConversationID: "99", Text: "create a child"}, persistence.XMention{}))
 	select {
 	case result := <-runnerResultCh:
 		require.True(t, result.handled)
@@ -1096,11 +941,11 @@ func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndRepliesOnce(t *t
 		require.Equal(t, models.TaskOriginX, observation.stored.CreatedVia)
 		require.NotNil(t, observation.meta, "X reply context must exist before worker claim")
 		require.Equal(t, fixture.project.ID, observation.meta.ProjectID)
-		require.Equal(t, "bot", observation.meta.AccountID)
-		require.Equal(t, "conversation", observation.meta.ConversationID)
+		require.Equal(t, "11", observation.meta.AccountID)
+		require.Equal(t, "99", observation.meta.ConversationID)
 		require.Equal(t, "20", observation.meta.ReplyToTweetID)
-		require.Equal(t, "author", observation.meta.XUserID)
-		require.Equal(t, "alice", observation.meta.Username)
+		require.Equal(t, "77", observation.meta.XUserID)
+		require.Equal(t, r.c.ID, observation.meta.ConnectionID)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for worker claim admission")
 	}
@@ -1123,11 +968,7 @@ func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndRepliesOnce(t *t
 	}, 2*time.Second, 10*time.Millisecond)
 	require.NotNil(t, child)
 	require.Equal(t, models.TaskOriginX, child.CreatedVia)
-	require.Eventually(t, func() bool {
-		posts := fixture.api.Posts()
-		return len(posts) == 1 && posts[0] == "20|child completed"
-	}, time.Second, 10*time.Millisecond)
-	require.Equal(t, []string{"20|child completed"}, fixture.api.Posts())
+	require.Empty(t, fixture.api.Posts(), "managed replies must not use legacy credentials")
 	require.Equal(t, 1, fixture.mockLLM.CallCount())
 }
 

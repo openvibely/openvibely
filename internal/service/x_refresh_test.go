@@ -17,21 +17,26 @@ import (
 func setupXRefresh(t *testing.T, ttl time.Duration) (context.Context, *XAccounts, *xfixture.API, persistence.XGrant, xToken) {
 	t.Helper()
 	env := teststores.New(t)
-	ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
-	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	_, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	return setupXGrant(t, env, base, project.ID, ttl)
+}
+
+func setupXGrant(t *testing.T, env *teststores.Env, base *XService, project string, ttl time.Duration) (context.Context, *XAccounts, *xfixture.API, persistence.XGrant, xToken) {
+	t.Helper()
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	db := env.ChannelConnections.(persistence.XStore)
 	manager := channel.NewManager(8, db)
 	t.Cleanup(func() { manager.Shutdown(ctx) })
 	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 	router.ConfigureConnections(db, manager, db.Authorize)
-	base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
+	base.channelMessageRouter = router
 	api := &xfixture.API{}
 	x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
 	x.SetAlertService(NewAlertService(env.Alerts, nil))
 	c := channel.Connection{ID: "idle", Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: "11", Config: `{"Scopes":["tweet.read"]}`}
 	token := xToken{Access: "old", Refresh: "refresh-11", Until: time.Now().Add(ttl).Unix(), Scope: "tweet.read"}
 	g := persistence.XGrant{C: c, App: x.seal(appLabel(c), xApp{}), Token: x.seal(grantLabel(c), token), AppCap: 500, Cap: 50, Estimate: 1}
-	require.NoError(t, db.XCommit(ctx, project.ID, g, false, false))
+	require.NoError(t, db.XCommit(ctx, project, g, false, false))
 	g, err := db.XLoad(ctx, c.ID)
 	require.NoError(t, err)
 	return ctx, x, api, g, token
