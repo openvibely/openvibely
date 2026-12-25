@@ -24,13 +24,19 @@ import (
 
 func TestXOAuthAccountsHTTP(t *testing.T) {
 	for _, origin := range []string{"http://127.0.0.1:9111", "https://ov.example.org"} {
-		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, false) })
+		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, "GET /2/activity/stream") })
 	}
 }
 func TestXStreamThrottleHTTP(t *testing.T) {
-	testXHTTP(t, "https://ov.example.org", true)
+	testXHTTP(t, "https://ov.example.org", "throttle")
 }
-func testXHTTP(t *testing.T, origin string, throttle bool) {
+func TestXSubscriptionDeniedHTTP(t *testing.T) {
+	for _, method := range []string{"GET", "POST"} {
+		t.Run(method, func(t *testing.T) { testXHTTP(t, "https://ov.example.org", method+" /2/activity/subscriptions") })
+	}
+}
+func testXHTTP(t *testing.T, origin, failure string) {
+	throttle := failure == "throttle"
 	h, e, _, env := setupTestHandlerWithStores(t)
 	p := createProject(t, h, "Accounts")
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
@@ -71,11 +77,13 @@ func testXHTTP(t *testing.T, origin string, throttle bool) {
 			}
 			newStreams.Add(1)
 		}
-		if req.URL.Path == "/2/activity/stream" && deny.Load() {
-			if throttle {
+		if deny.Load() {
+			if throttle && req.URL.Path == "/2/activity/stream" {
 				return 429, `{"limit_scope":"app","retry_after":90}`
 			}
-			return 403, "{}"
+			if req.Method+" "+req.URL.Path == failure {
+				return 403, "{}"
+			}
 		}
 		if strings.HasSuffix(req.URL.Path, "/mentions") {
 			account := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer access-")

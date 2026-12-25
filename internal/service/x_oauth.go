@@ -395,7 +395,7 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 		return errXUnauthorized
 	}
 	if res.StatusCode == 403 {
-		if path == "/activity/subscriptions" {
+		if req.URL.Path == "/2/activity/subscriptions" {
 			return errXStreamDenied
 		}
 		return channel.ErrTerminal
