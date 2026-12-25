@@ -387,16 +387,17 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.False(t, unknown.OK)
 	deliveryState(unknown.DeliveryID, "unknown")
 	require.NoError(t, router.RunDeliveryPass(ctx))
-	require.False(t, send(first, "uncertain").SafeToRetry)
-	require.False(t, send(first, "uncertain").OK)
-	require.Len(t, api.Writes, 6)
+	require.False(t, unknown.SafeToRetry)
+	require.Len(t, api.Writes, 6, "the scheduled send must not replay")
+	require.True(t, send(first, " UNCERTAIN ").OK)
+	deliveryState(unknown.DeliveryID, "unknown")
 	require.True(t, send(second, " UNCERTAIN ").OK)
 	req := SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "rejected", OperationID: "retry-1"}
 	rejectNext.Store(true)
 	require.False(t, router.Send(ctx, p.ID, req).OK)
 	require.True(t, router.Send(ctx, p.ID, req).OK)
 	require.True(t, router.Send(ctx, p.ID, req).OK)
-	require.Len(t, api.Writes, 9)
+	require.Len(t, api.Writes, 10)
 	long := strings.Repeat("a", 280)
 	for _, text := range []string{"Sorry, Saturday", long + " Draft only."} {
 		reply := channel.Action{Origin: a, Kind: "account", Operation: "reply", Target: a.Conversation, Thread: a.Parent, Body: text}
@@ -409,7 +410,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 			approveWithMessage("X thread — 2 of 2 tweets published\nTweet 1 — Published\nTweet 2 — Published")
 		}
 	}
-	require.Equal(t, []string{"11:Sorry, Saturday", "11:" + long, "11:Draft only."}, api.Writes[9:])
+	require.Equal(t, []string{"11:Sorry, Saturday", "11:" + long, "11:Draft only."}, api.Writes[10:])
 	require.Equal(t, []string{a.Parent, a.Parent, "901"}, api.ReplyParents[2:])
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "thread", Parts: []string{"part one", "part two"}}).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "search", Text: "test"}).OK)
@@ -466,10 +467,19 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
 	approveWithMessage("Channel delivery outcome: unknown")
 	require.False(t, losePostResponse.Load())
-	// A lost response from the post itself must still prevent a resend.
-	require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
-	approveWithMessage("Channel delivery outcome: unknown")
+	// A separate approval may send the same post again.
 	require.Len(t, api.Writes, beforeUpload+1)
+	require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
+	approve()
+	require.Equal(t, []string{"11:lost media post response"}, api.Writes[beforeUpload+1:])
+
+	thanks := channel.Action{Origin: a, Kind: "account", Operation: "reply", Target: a.Conversation, Thread: a.Parent, Body: "Thanks"}
+	losePostResponse.Store(true)
+	require.True(t, router.sendBound(ctx, thanks, nil).PendingReview)
+	approveWithMessage("Channel delivery outcome: unknown")
+	require.True(t, router.sendBound(ctx, thanks, nil).PendingReview)
+	approve()
+	require.Equal(t, "11:Thanks", api.Writes[len(api.Writes)-1])
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "video", Media: "AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t"}).PendingReview)
 	approve()
 	privateFollow.Store(true)

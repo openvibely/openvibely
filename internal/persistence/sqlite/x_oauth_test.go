@@ -107,7 +107,11 @@ func TestXWriteAttemptAndContentGuards(t *testing.T) {
 	require.NoError(t, s.XReserveWrite(ctx, b, post))
 	post.ID = "four"
 	post.Fingerprint = "new"
-	require.Error(t, s.XReserveWrite(ctx, b, post)) // unconfirmed even after a restart
+	require.Error(t, s.XReserveWrite(ctx, b, post)) // other actions still guard matching attempts
+	post.PublicPost = true
+	require.NoError(t, s.XReserveWrite(ctx, b, post)) // an independent post can reuse the text
+	require.Error(t, s.XReserveWrite(ctx, b, post))   // the same attempt cannot replay
+	require.NoError(t, s.XFinishWrite(ctx, b.ID, post, "103"))
 	require.Error(t, s.XFinishWrite(ctx, a.ID, reply, ""))
 	pending, err = s.XUnconfirmedWrites(ctx, project, b)
 	require.NoError(t, err)

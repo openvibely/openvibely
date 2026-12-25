@@ -227,16 +227,16 @@ func (s *ChannelStore) XProblem(ctx context.Context, g persistence.XGrant, msg s
  AND EXISTS(SELECT 1 FROM x_apps WHERE client=x_grants.client AND sealed=?)`, msg, g.C.ID, g.Version, g.C.ID, g.C.Enabled, g.C.Revision, g.App))
 }
 
-// Block only unresolved matching writes on the same X account.
+// Public post fingerprints are for diagnostics only. A new post has its own attempt ID.
 func (s *ChannelStore) XReserveWrite(ctx context.Context, c channel.Connection, w persistence.XWrite) error {
 	if w.ID == "" || w.Fingerprint == "" {
 		return channel.ErrUnavailable
 	}
 	return s.execXWrite(ctx, w, `INSERT INTO x_effects(key,connection,fingerprint,project_id,operation,attempt)
- SELECT ?1,?2,?3,?4,?5,lower(hex(randomblob(16))) WHERE NOT EXISTS (
+ SELECT ?1,?2,?3,?4,?5,lower(hex(randomblob(16))) WHERE ?7 OR NOT EXISTS (
  SELECT 1 FROM x_effects e JOIN channel_connections c ON c.id=e.connection
  WHERE e.fingerprint=?3 AND c.account=?6 AND e.outcome='unknown'
- ) ON CONFLICT DO NOTHING`, w.ID, c.ID, w.Fingerprint, w.Project, w.Operation, c.Account)
+ ) ON CONFLICT DO NOTHING`, w.ID, c.ID, w.Fingerprint, w.Project, w.Operation, c.Account, w.PublicPost)
 }
 
 // An empty outcome releases only a confirmed unsent attempt. Ambiguous
