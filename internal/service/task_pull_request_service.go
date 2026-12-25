@@ -42,6 +42,11 @@ type TaskPullRequestService struct {
 var errPublicationUnchanged = errors.New("no new changes since the last PR")
 var errReplacementDraftNeeded = errors.New("pull request needs a new draft")
 
+// Carry the resolved target out of the repository lock for manual generation.
+type manualPRDraftNeeded struct{ base string }
+
+func (*manualPRDraftNeeded) Error() string { return "manual pull request needs a draft" }
+
 type OpenTaskPullRequestOptions struct {
 	closingIssueRef         string
 	previousClosingIssueRef string
@@ -306,9 +311,10 @@ func (s *TaskPullRequestService) openForTaskWithRepositoryMutation(ctx context.C
 		return err
 	}
 	err := WithRepositoryMutation(project.RepoPath, publish)
-	if errors.Is(err, errReplacementDraftNeeded) && opts.GenerateDraft != nil {
+	var draft *manualPRDraftNeeded
+	if errors.As(err, &draft) && opts.GenerateDraft != nil {
 		// Generate outside the lease, then revalidate before the only push.
-		opts.Title, opts.Body = opts.GenerateDraft(ctx, currentTask, opts.Base)
+		opts.Title, opts.Body = opts.GenerateDraft(ctx, currentTask, draft.base)
 		opts.BodyForCreationOnly = true
 		opts.GenerateDraft = nil
 		err = WithRepositoryMutation(project.RepoPath, publish)
@@ -367,7 +373,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 
 	needsDraft := opts.GenerateDraft != nil && task.WorktreePath != "" && opts.Title == "" && opts.Body == ""
 	if needsDraft && existingPR == nil {
-		return nil, errReplacementDraftNeeded
+		return nil, &manualPRDraftNeeded{base: opts.Base}
 	}
 
 	repoPathForResolution := ""
@@ -413,7 +419,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 				return nil, fmt.Errorf("could not verify linked pull request #%d", existingPR.PRNumber)
 			}
 			if isClosedPullRequest(live) {
-				return nil, errReplacementDraftNeeded
+				return nil, &manualPRDraftNeeded{base: opts.Base}
 			}
 			if err := ValidateTaskPullRequestLiveState(project, task, headRepo, live); err != nil {
 				return nil, err
