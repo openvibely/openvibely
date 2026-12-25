@@ -16,9 +16,10 @@ type xFallback struct {
 	runtime *xRuntime
 	reason  string
 	retry   time.Time
+	healthy bool
 }
 
-func (r *xRuntime) setFallback(reason string, retry time.Time) {
+func (r *xRuntime) setFallback(reason string, retry time.Time, healthy bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if reason == "" {
@@ -30,7 +31,7 @@ func (r *xRuntime) setFallback(reason string, retry time.Time) {
 	if r.fallbacks == nil {
 		r.fallbacks = make(map[string]xFallback)
 	}
-	r.fallbacks[r.c.ID] = xFallback{r, reason, retry}
+	r.fallbacks[r.c.ID] = xFallback{r, reason, retry, healthy}
 }
 
 // X returns newest first. Fetch the bounded window before advancing any

@@ -18,7 +18,7 @@ type XStatus struct {
 	Options                                               XOptions
 	AppCap, Cap, Estimate, AppUsed, Used, LastGap, Paused int64
 	Problem                                               string
-	Streaming, Polling                                    bool
+	Streaming, Polling, PollHealthy                       bool
 	StreamRetryAt                                         int64
 	RateLimits                                            map[string]int64
 }
@@ -60,7 +60,11 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 		}
 		if f, ok := x.fallbacks[c.ID]; ok && f.runtime.c.Revision == c.Revision && c.Enabled && !v.Streaming {
 			v.Polling = true
-			fallbackReason = f.reason
+			v.PollHealthy = f.healthy && !xBudgetExhausted(g) && g.Problem != "reauthorize"
+			// No bearer is a supported polling configuration.
+			if !v.PollHealthy || !f.retry.IsZero() {
+				fallbackReason = f.reason
+			}
 			if !f.retry.IsZero() {
 				v.StreamRetryAt = f.retry.Unix()
 			}
@@ -76,7 +80,7 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 		if v.Polling && v.Problem == "" {
 			v.Problem = fallbackReason
 		}
-		if v.Options.Intake && v.Connection.Enabled && !v.Streaming && v.Problem == "" {
+		if v.Options.Intake && v.Connection.Enabled && !v.Streaming && !v.Polling && v.Problem == "" {
 			v.Problem = "X Activity HTTP stream unavailable"
 			if on, e := x.db.XListening(ctx, c.ID); e == nil && !on {
 				v.Problem = "Mention intake disabled by policy"

@@ -27,6 +27,9 @@ func TestXOAuthAccountsHTTP(t *testing.T) {
 		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, "GET /2/activity/stream") })
 	}
 }
+func TestXFailedPollingStatusHTTP(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "failed poll")
+}
 func TestXStreamThrottleHTTP(t *testing.T) {
 	testXHTTP(t, "https://ov.example.org", "throttle")
 }
@@ -91,6 +94,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 				t.Error("incorrect poll")
 			}
 			polls.Store(account, true)
+			if failure == "failed poll" {
+				return 503, "{}"
+			}
 			return 200, `{"data":[]}`
 		}
 		if bearer == "" && !rotated.Load() && strings.HasPrefix(req.URL.Path, "/2/activity/") {
@@ -162,9 +168,21 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.NoError(t, m.Reconnect(v.Connection.ID))
 	}
 	require.Eventually(t, func() bool { _, first := polls.Load("11"); _, second := polls.Load("22"); return first && second }, 3*time.Second, 10*time.Millisecond)
+	if failure == "failed poll" {
+		require.Eventually(t, func() bool {
+			status, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
+			return status.Configured && !status.Connected && !status.Polling && strings.Count(status.LastError, "Mention poll failed") == 2
+		}, 3*time.Second, 10*time.Millisecond)
+		return
+	}
+	require.Eventually(t, func() bool {
+		status, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
+		return status.Connected && status.Running && status.Polling && !status.Streaming && (bearer != "" || status.LastError == "")
+	}, 3*time.Second, 10*time.Millisecond)
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	for _, v := range accounts {
 		require.True(t, v.Polling)
+		require.True(t, v.PollHealthy)
 		require.False(t, v.Streaming)
 		require.Equal(t, bearer != "", v.StreamRetryAt > 0)
 		c := v.Connection
@@ -257,6 +275,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		list, err := h.xAccounts.List(ctx, p.ID)
 		return err == nil && len(list) == 2 && list[0].Streaming && list[1].Streaming && newStreams.Load() == 1
 	}, 5*time.Second, 10*time.Millisecond)
+	status, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
+	require.True(t, status.Connected && status.Streaming)
+	require.False(t, status.Polling)
 	final := rotate(accounts[1].Connection.ID, next, `"Secret":"replacement-secret"`, 200)
 	require.NotEqual(t, next, final)
 	for key, old := range before {
