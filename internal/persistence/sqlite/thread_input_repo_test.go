@@ -1048,7 +1048,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 	require.NoError(t, err)
 	require.Len(t, prepared, 1)
 	require.NoError(t, repo.RecordProviderSteering(ctx, active.ID, []string{steering.ID}, "steer_ambiguous", "resp_original", "", ProviderSteeringAcceptedPending))
-	require.NoError(t, repo.MarkProviderSteeringAmbiguous(ctx, []string{"steer_ambiguous"}))
+	require.NoError(t, repo.MarkProviderSteeringAmbiguous(ctx, active.ID, []string{"steer_ambiguous"}))
 
 	requeued, err := repo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
@@ -1072,7 +1072,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 	require.Equal(t, steering.ID, pending[0].ID)
 	require.Equal(t, ProviderSteeringAcceptedAmbiguous, pending[0].ProviderSteeringState)
 
-	require.NoError(t, repo.ClearProviderSteering(ctx, []string{"steer_ambiguous"}))
+	require.NoError(t, repo.ClearProviderSteering(ctx, active.ID, []string{"steer_ambiguous"}))
 	requeued, err = repo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
 	require.Len(t, requeued, 1)
@@ -2916,4 +2916,46 @@ func TestQueuedMessageCreationRequiresDestinationEditAccess(t *testing.T) {
 	_, err = db.Exec(`DELETE FROM org_memberships WHERE user_id='member'`)
 	require.NoError(t, err)
 	deny(member, models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: models.AllProjectsID, Content: "private"})
+}
+
+func TestSteeringCleanupRequiresExecutionEdit(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	task := createThreadInputTask(t, ctx, db, "default")
+	create := func(providerID string) *models.ThreadInput {
+		t.Helper()
+		run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+		require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+		input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, ExpectedTurnID: run.ID, Content: "instruction"}
+		require.NoError(t, repo.CreateSteeringForActiveExecution(ctx, input, run.ID))
+		require.NoError(t, repo.RecordProviderSteering(ctx, run.ID, []string{input.ID}, providerID, "prev", "", ProviderSteeringAcceptedPending))
+		return input
+	}
+	first, other := create("first"), create("other")
+	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('member','member'); INSERT INTO org_memberships VALUES('default','member','member'); INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member"})
+	run := first.RunExecutionID
+	denied := func(c context.Context, providerIDs, ids []string) {
+		t.Helper()
+		require.ErrorIs(t, repo.MarkProviderSteeringAmbiguous(c, run, providerIDs), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.ClearProviderSteering(c, run, providerIDs), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.RestorePreparedSteering(c, ids, run, "changed"), persistence.ErrProjectDenied)
+	}
+	for _, c := range []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "other")} {
+		denied(c, []string{"first"}, []string{first.ID})
+	}
+	denied(member, []string{"first", "other"}, []string{first.ID, other.ID})
+	_, err = db.Exec(`UPDATE project_members SET role='viewer' WHERE user_id='member'`)
+	require.NoError(t, err)
+	denied(member, []string{"first"}, []string{first.ID})
+	for _, input := range []*models.ThreadInput{first, other} {
+		saved, err := repo.GetByID(ctx, input.ID)
+		require.NoError(t, err)
+		require.Equal(t, input.RunExecutionID, saved.ExpectedTurnID)
+		var state string
+		require.NoError(t, db.QueryRow(`SELECT delivery_state FROM thread_input_provider_steering WHERE thread_input_id=?`, input.ID).Scan(&state))
+		require.Equal(t, ProviderSteeringAcceptedPending, state)
+	}
 }

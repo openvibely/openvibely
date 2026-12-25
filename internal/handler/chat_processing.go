@@ -998,10 +998,10 @@ modelLoop:
 				return
 			}
 			if h.threadInputRepo != nil {
-				if markErr := h.threadInputRepo.MarkProviderSteeringAmbiguous(steeringCleanupContext(ctx), ambiguousSteeringIDs(err)); markErr != nil {
+				if markErr := h.threadInputRepo.MarkProviderSteeringAmbiguous(steeringCleanupContext(ctx), params.ExecID, ambiguousSteeringIDs(err)); markErr != nil {
 					applog.Infof("[handler] processStreamingResponse exec=%s error preserving ambiguous OpenAI steering: %v", params.ExecID, markErr)
 				}
-				if clearErr := h.threadInputRepo.ClearProviderSteering(steeringCleanupContext(ctx), failedSteeringIDs(err)); clearErr != nil {
+				if clearErr := h.threadInputRepo.ClearProviderSteering(steeringCleanupContext(ctx), params.ExecID, failedSteeringIDs(err)); clearErr != nil {
 					applog.Infof("[handler] processStreamingResponse exec=%s error clearing failed OpenAI steering: %v", params.ExecID, clearErr)
 				}
 			}

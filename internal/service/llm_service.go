@@ -1721,10 +1721,10 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		bgCtx := finalizeCtx
 		reason := "task cancelled by user"
 		if s.threadInputRepo != nil {
-			if markErr := s.threadInputRepo.MarkProviderSteeringAmbiguous(bgCtx, taskAmbiguousSteeringIDs(err)); markErr != nil {
+			if markErr := s.threadInputRepo.MarkProviderSteeringAmbiguous(bgCtx, exec.ID, taskAmbiguousSteeringIDs(err)); markErr != nil {
 				applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error preserving ambiguous OpenAI steering: %v", exec.ID, markErr)
 			}
-			if clearErr := s.threadInputRepo.ClearProviderSteering(bgCtx, taskFailedSteeringIDs(err)); clearErr != nil {
+			if clearErr := s.threadInputRepo.ClearProviderSteering(bgCtx, exec.ID, taskFailedSteeringIDs(err)); clearErr != nil {
 				applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error clearing failed OpenAI steering: %v", exec.ID, clearErr)
 			}
 		}
@@ -1767,10 +1767,10 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			return completeCancelled()
 		}
 		if s.threadInputRepo != nil {
-			if markErr := s.threadInputRepo.MarkProviderSteeringAmbiguous(bgCtx, taskAmbiguousSteeringIDs(err)); markErr != nil {
+			if markErr := s.threadInputRepo.MarkProviderSteeringAmbiguous(bgCtx, exec.ID, taskAmbiguousSteeringIDs(err)); markErr != nil {
 				applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error preserving ambiguous OpenAI steering: %v", exec.ID, markErr)
 			}
-			if clearErr := s.threadInputRepo.ClearProviderSteering(bgCtx, taskFailedSteeringIDs(err)); clearErr != nil {
+			if clearErr := s.threadInputRepo.ClearProviderSteering(bgCtx, exec.ID, taskFailedSteeringIDs(err)); clearErr != nil {
 				applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error clearing failed OpenAI steering: %v", exec.ID, clearErr)
 			}
 		}

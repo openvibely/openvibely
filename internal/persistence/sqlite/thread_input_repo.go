@@ -1172,11 +1172,37 @@ func (r *ThreadInputRepo) RecordProviderSteering(ctx context.Context, runExecuti
 	})
 }
 
-func (r *ThreadInputRepo) MarkProviderSteeringAmbiguous(ctx context.Context, steeringIDs []string) error {
+// A provider steering ID can cover several inputs. Validate every matching
+// input inside the cleanup transaction, allowing already-removed IDs on retry.
+func requireSteeringCleanup(ctx context.Context, tx sqlExecutor, runExecutionID string, ids []string, providerIDs bool) error {
+	if err := requireExecutionEdit(ctx, tx, runExecutionID); err != nil {
+		return err
+	}
+	match := `i.id = ?`
+	if providerIDs {
+		match = `i.id IN (SELECT thread_input_id FROM thread_input_provider_steering WHERE steering_id = ?)`
+	}
+	for _, id := range ids {
+		var mismatch bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs i WHERE `+match+`
+			AND (i.run_execution_id IS NOT ? OR NOT `+inputMatchesExecution+`))`, id, runExecutionID, runExecutionID).Scan(&mismatch); err != nil {
+			return err
+		}
+		if mismatch {
+			return persistence.ErrProjectDenied
+		}
+	}
+	return nil
+}
+
+func (r *ThreadInputRepo) MarkProviderSteeringAmbiguous(ctx context.Context, runExecutionID string, steeringIDs []string) error {
 	if len(steeringIDs) == 0 {
 		return nil
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireSteeringCleanup(ctx, tx, runExecutionID, steeringIDs, true); err != nil {
+			return err
+		}
 		for _, steeringID := range steeringIDs {
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE thread_input_provider_steering
@@ -1189,11 +1215,14 @@ func (r *ThreadInputRepo) MarkProviderSteeringAmbiguous(ctx context.Context, ste
 	})
 }
 
-func (r *ThreadInputRepo) ClearProviderSteering(ctx context.Context, steeringIDs []string) error {
+func (r *ThreadInputRepo) ClearProviderSteering(ctx context.Context, runExecutionID string, steeringIDs []string) error {
 	if len(steeringIDs) == 0 {
 		return nil
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireSteeringCleanup(ctx, tx, runExecutionID, steeringIDs, true); err != nil {
+			return err
+		}
 		for _, steeringID := range steeringIDs {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM thread_input_provider_steering WHERE steering_id = ?`, steeringID); err != nil {
 				return fmt.Errorf("clearing provider steering %s: %w", steeringID, err)
@@ -1208,6 +1237,9 @@ func (r *ThreadInputRepo) RestorePreparedSteering(ctx context.Context, ids []str
 		return nil
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireSteeringCleanup(ctx, tx, runExecutionID, ids, false); err != nil {
+			return err
+		}
 		for _, id := range ids {
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE thread_inputs

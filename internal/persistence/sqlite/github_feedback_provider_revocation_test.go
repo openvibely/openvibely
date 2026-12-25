@@ -76,7 +76,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			}
 			require.ErrorIs(t, NewRunIdentityRepo(db).CheckExecutionGoal(ctx, execution.ID, task.ID), persistence.ErrProjectDenied)
 			// Neither queue cleanup nor ambiguous-delivery cleanup can erase the evidence.
-			require.NoError(t, inputs.ClearProviderSteering(ctx, []string{"steer"}))
+			require.NoError(t, inputs.ClearProviderSteering(owner, execution.ID, []string{"steer"}))
 			_, err = db.Exec(`DELETE FROM task_pull_requests WHERE id=?`, pr.ID)
 			require.NoError(t, err)
 			_, err = db.Exec(`DELETE FROM thread_inputs WHERE id=?`, input.ID)

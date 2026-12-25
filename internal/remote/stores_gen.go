@@ -823,7 +823,7 @@ var paramNames = map[string]map[string][]string{
 		"ClaimQueuedForChatExecution":              {"inputID", "task", "exec", "slackContext", "emailContext", "discordContext"},
 		"ClaimQueuedForPageExecution":              {"inputID", "exec"},
 		"ClaimQueuedForTaskExecutionWithModel":     {"inputID", "exec", "expectedAgentID", "agent"},
-		"ClearProviderSteering":                    {"steeringIDs"},
+		"ClearProviderSteering":                    {"runExecutionID", "steeringIDs"},
 		"CloseWorkerSteering":                      {"runExecutionID"},
 		"CommitLocalSteering":                      {"commit"},
 		"ConvertQueuedToSteering":                  {"id", "runExecutionID", "expectedTurnID"},
@@ -843,7 +843,7 @@ var paramNames = map[string]map[string][]string{
 		"ListRecoverableQueuedChatProjectIDsAfter": {"afterProjectID", "limit"},
 		"ListRecoverableQueuedTaskIDsAfter":        {"afterTaskID", "limit"},
 		"MarkApplied":                              {"id", "runExecutionID", "turnID"},
-		"MarkProviderSteeringAmbiguous":            {"steeringIDs"},
+		"MarkProviderSteeringAmbiguous":            {"runExecutionID", "steeringIDs"},
 		"PreparePendingSteering":                   {"runExecutionID", "turnID"},
 		"PreparePendingTextSteering":               {"runExecutionID", "turnID"},
 		"ReleaseExpiredEditHolds":                  {},
@@ -6058,11 +6058,11 @@ func (s *ThreadInputStore) ClaimQueuedForTaskExecutionWithModel(ctx context.Cont
 	return s.local.ClaimQueuedForTaskExecutionWithModel(ctx, a1, a2, a3, a4)
 }
 
-func (s *ThreadInputStore) ClearProviderSteering(ctx context.Context, a1 []string) (r0 error) {
-	if s.r.Remote(ctx, "ThreadInputs", "ClearProviderSteering", []any{a1}, func() []any { r0 = s.local.ClearProviderSteering(ctx, a1); return []any{r0} }, &r0) {
+func (s *ThreadInputStore) ClearProviderSteering(ctx context.Context, a1 string, a2 []string) (r0 error) {
+	if s.r.Remote(ctx, "ThreadInputs", "ClearProviderSteering", []any{a1, a2}, func() []any { r0 = s.local.ClearProviderSteering(ctx, a1, a2); return []any{r0} }, &r0) {
 		return
 	}
-	return s.local.ClearProviderSteering(ctx, a1)
+	return s.local.ClearProviderSteering(ctx, a1, a2)
 }
 
 func (s *ThreadInputStore) CloseWorkerSteering(ctx context.Context, a1 string) (r0 []models.ThreadInput, r1 error) {
@@ -6202,11 +6202,11 @@ func (s *ThreadInputStore) MarkApplied(ctx context.Context, a1 string, a2 string
 	return s.local.MarkApplied(ctx, a1, a2, a3)
 }
 
-func (s *ThreadInputStore) MarkProviderSteeringAmbiguous(ctx context.Context, a1 []string) (r0 error) {
-	if s.r.Remote(ctx, "ThreadInputs", "MarkProviderSteeringAmbiguous", []any{a1}, func() []any { r0 = s.local.MarkProviderSteeringAmbiguous(ctx, a1); return []any{r0} }, &r0) {
+func (s *ThreadInputStore) MarkProviderSteeringAmbiguous(ctx context.Context, a1 string, a2 []string) (r0 error) {
+	if s.r.Remote(ctx, "ThreadInputs", "MarkProviderSteeringAmbiguous", []any{a1, a2}, func() []any { r0 = s.local.MarkProviderSteeringAmbiguous(ctx, a1, a2); return []any{r0} }, &r0) {
 		return
 	}
-	return s.local.MarkProviderSteeringAmbiguous(ctx, a1)
+	return s.local.MarkProviderSteeringAmbiguous(ctx, a1, a2)
 }
 
 func (s *ThreadInputStore) PreparePendingSteering(ctx context.Context, a1 string, a2 string) (r0 []models.ThreadInput, r1 error) {
