@@ -57,6 +57,7 @@ func (a Action) discordThreadReply() bool {
 type Result struct {
 	OK, SafeToRetry bool
 	PendingReview   bool
+	PendingFollow   bool   `json:",omitempty"`
 	Blocked         bool   // Confirmed rejection before a provider write.
 	Data            []byte // Typed JSON response from a managed request.
 	MessageID       string

@@ -316,9 +316,10 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 		}
 		var response struct {
 			Data struct {
-				ID                                        string
-				DM                                        string `json:"dm_event_id"`
-				Following, Pending, Bookmarked, Retweeted *bool
+				ID                               string
+				DM                               string `json:"dm_event_id"`
+				Following, Bookmarked, Retweeted *bool
+				PendingFollow                    bool `json:"pending_follow"`
 			} `json:"data"`
 		}
 		attempted := false
@@ -341,7 +342,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 		id := d.ID
 		switch op {
 		case "follow", "unfollow":
-			pending := op == "follow" && d.Pending != nil && *d.Pending
+			pending := op == "follow" && d.PendingFollow
 			if !pending && (d.Following == nil || *d.Following != (op == "follow")) {
 				return channel.Result{}
 			}
@@ -368,6 +369,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 		if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, id) != nil {
 			return result
 		}
+		result.PendingFollow = op == "follow" && d.PendingFollow
 		parent = id
 	}
 	result.OK = true

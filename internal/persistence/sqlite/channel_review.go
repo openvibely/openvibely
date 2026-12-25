@@ -236,11 +236,15 @@ func (s *ChannelStore) FinishReview(ctx context.Context, id string, result chann
 	} else if result.MessageID == "" && (result.Blocked || result.SafeToRetry) {
 		state = "blocked"
 	}
+	message := "Channel delivery outcome: " + state
+	if result.OK && result.PendingFollow {
+		message = "Follow request sent, awaiting approval."
+	}
 	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=? WHERE alert_id=? AND outcome IN ('approved','unknown')`, state, id)); err != nil {
 			return err
 		}
-		return channelChange(q.ExecContext(ctx, `UPDATE alerts SET message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, "Channel delivery outcome: "+state, id))
+		return channelChange(q.ExecContext(ctx, `UPDATE alerts SET message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, message, id))
 	})
 	if err == nil && state != "unknown" {
 		s.releaseAlertFile(ctx, id)
