@@ -43,11 +43,8 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	if o.Sender != "" && o.Provider != "webhook" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}) {
 		return 0, channel.ErrUnavailable
 	}
-	if o.Provider == "x" && o.Sender != "" {
-		var valid bool
-		if err := q.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=?) OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND verified_by<>'' AND application_user_id=?)`, o.ConnectionID, o.Project, o.Sender, o.Principal).Scan(&valid); err != nil || !valid {
-			return 0, channel.ErrUnavailable
-		}
+	if o.Provider == "x" && o.Sender != "" && !validXSender(ctx, q, o, o.Sender, o.Principal) {
+		return 0, channel.ErrUnavailable
 	}
 	d, rev, err := readRules(ctx, q, o.Project, o.Provider)
 	if err != nil {

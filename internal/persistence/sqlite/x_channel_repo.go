@@ -121,16 +121,18 @@ func (r *XAuthRepo) Delete(ctx context.Context, projectID, id string) error {
 				return err
 			}
 		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM x_authorized_users WHERE id=? AND project_id=?`, strings.TrimSpace(id), strings.TrimSpace(projectID))
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
+		var sender string
+		err := tx.QueryRowContext(ctx, `DELETE FROM x_authorized_users WHERE id=? AND project_id=? RETURNING x_user_id`, strings.TrimSpace(id), strings.TrimSpace(projectID)).Scan(&sender)
+		if err == sql.ErrNoRows {
 			return persistence.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM channel_verified_members
+			WHERE project_id=? AND field='inbound.sender' AND native_id=?
+			AND connection_id IN (SELECT id FROM channel_connections WHERE provider='x')`, strings.TrimSpace(projectID), sender); err != nil {
+			return err
 		}
 		if identified {
 			return projectAudit(ctx, tx, projectID, actor.UserID, "x.sender_removed", id, "{}")
