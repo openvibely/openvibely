@@ -64,6 +64,10 @@ func TestBrowserFunctional_WorkspaceTabSplitMenu(t *testing.T) {
 	runWorkspaceTabBar(t, "split-menu")
 }
 
+func TestBrowserFunctional_WorkspaceTabStructure(t *testing.T) {
+	runWorkspaceTabBar(t, "structure")
+}
+
 func TestBrowserFunctional_WorkspaceTabRapidSwitch(t *testing.T) {
 	for _, scenario := range []string{"rapid-task", "rapid-split", "rapid-cycle"} {
 		t.Run(scenario, func(t *testing.T) { runWorkspaceTabBar(t, scenario) })
@@ -415,7 +419,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		tasks[0].Prompt = "An earlier prompt"
 		tasks[2].ProjectID = "p1"
 	}
-	if deletedSide == "swarm-diff-reload" || deletedSide == "rapid-task" || deletedSide == "parked-inspector" || deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
+	if deletedSide == "structure" || deletedSide == "swarm-diff-reload" || deletedSide == "rapid-task" || deletedSide == "parked-inspector" || deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
 		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]},{"id":"task:right","kind":"task","tasks":[{"task_id":"right","project_id":"p2"}]}]}`
 	}
 	if taskMenu {
@@ -824,6 +828,8 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 					b.waitFor("first project remembers Analytics", `location.pathname+location.search`, "/analytics?project_id=p1")
 				}
 			}
+			// The last selection can still be uploading when Chrome is torn down.
+			b.waitFor("final project preferences acknowledged", `String(!Object.keys(localStorage).some(key => key.includes(".project-preference-outbox.")))`, "true")
 			require.Equal(t, "[]", b.evaluate(`JSON.stringify(switchErrors)`))
 			return
 		}
@@ -2014,6 +2020,45 @@ window.tabVisible=id=>{
 			}
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": to.X, "y": to.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
 		}
+		if deletedSide == "structure" {
+			const buttons = `Array.from(document.querySelectorAll('#desktop-project-tabs [role=tab]'))`
+			b.evaluate(`window.restoredButtons=` + buttons + `;'captured'`)
+			checkSelection := func(active string) {
+				t.Helper()
+				require.Equal(t, "true", b.evaluate(`String(`+buttons+`.length===4 && `+buttons+`.every((button,i)=>button===restoredButtons[i]))`), "tab buttons replaced on activation of %s", active)
+				require.Equal(t, "true", b.evaluate(fmt.Sprintf(`String(restoredButtons.every(button=>{
+ const selected=(button.dataset.workspaceTab || 'project:'+button.dataset.projectTab)===%q;
+ return button.getAttribute('aria-selected')===String(selected) && button.tabIndex===(selected?0:-1);
+}))`, active)), "selection and keyboard focus for %s", active)
+			}
+			checkSelection("project:p1")
+			b.click(`[data-workspace-tab="task:right"]`)
+			b.waitFor("right task active", `String(!!document.querySelector('[data-task-pane-slot=right]:not([hidden]) [data-task-pane]'))`, "true")
+			checkSelection("task:right")
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("left task active", `String(!!document.querySelector('[data-task-pane-slot=left]:not([hidden]) [data-task-pane]'))`, "true")
+			checkSelection("task:left")
+
+			const labels = buttons + `.map(button=>button.innerText.trim().replace(/\s+/g,' ')).join('|')`
+			drag(`[data-workspace-tab="task:left"]`, `[data-project-tab=p1]`)
+			b.waitFor("reordered tabs", labels, "Left conversation|Project one|Project two|Right conversation")
+			drag(`[data-workspace-tab="task:right"]`, `#main-content`)
+			b.waitFor("paired labels in pane order", labels, "Left conversation Right conversation|Project one|Project two")
+			b.evaluate(`document.querySelector('[data-close-workspace-task=right]').click();'closed right'`)
+			const remaining = "Left conversation|Project one|Project two"
+			b.waitFor("remaining task keeps its position", labels, remaining)
+			want := b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`)
+			require.Eventually(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return saved == want
+			}, 5*time.Second, 20*time.Millisecond)
+			oldDocument := b.evaluate(`String(performance.timeOrigin)`)
+			b.reload()
+			b.waitFor("new document loaded", `String(performance.timeOrigin!==`+oldDocument+` && document.readyState==='complete')`, "true")
+			b.waitFor("saved order restored", labels, remaining)
+			return
+		}
 		if strings.HasPrefix(deletedSide, "delayed-title") {
 			initialLoad := deletedSide == "delayed-title-load"
 			b.evaluate(fmt.Sprintf(`const live=openVibelyLive.live, originalFetch=window.fetch;
@@ -2965,7 +3010,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if rapidSwitch || taskMenu || deletedSide == "swarm-diff-reload" || deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "structure" || rapidSwitch || taskMenu || deletedSide == "swarm-diff-reload" || deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {

@@ -358,6 +358,17 @@ func TestUsageAnalyticsActionFilterFromInput_UsesNormalizedSummary(t *testing.T)
 	}
 }
 
+func TestUsageAnalyticsActionFilterFromInput_PreservesFractionalBounds(t *testing.T) {
+	_, summary := usageAnalyticsActionFilterFromInput("project-id", usageAnalyticsActionInput{
+		DateFrom: "2026-01-01T13:59:59.250+02:00",
+		DateTo:   "2026-01-01T12:00:00.500Z",
+	})
+
+	if summary.DateFrom != "2026-01-01T11:59:59.25Z" || summary.DateTo != "2026-01-01T12:00:00.5Z" {
+		t.Fatalf("unexpected Chat usage bounds: from=%q to=%q", summary.DateFrom, summary.DateTo)
+	}
+}
+
 func TestExecuteViewUsageAnalyticsTool_ValidatesResultLimitsAndPreservesDefaults(t *testing.T) {
 	env := teststores.New(t)
 	ctx := context.Background()

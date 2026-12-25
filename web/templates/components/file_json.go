@@ -5,6 +5,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf16"
 )
 
 type jsonPreviewNode struct {
@@ -14,10 +16,42 @@ type jsonPreviewNode struct {
 	Branch             bool
 }
 
+// encoding/json replaces unpaired UTF-16 escapes with U+FFFD, making them
+// indistinguishable from a real replacement character. Keep the source view
+// in that case, including when the escape occurs in an object key.
+func hasUnpairedJSONSurrogate(s string) bool {
+	for {
+		_, escape, found := strings.Cut(s, `\`)
+		if !found || len(escape) == 0 {
+			return false
+		}
+		s = escape[1:] // Consume escaped backslashes as a pair.
+		if escape[0] != 'u' || len(s) < 4 {
+			continue
+		}
+		first, err := strconv.ParseUint(s[:4], 16, 16)
+		s = s[4:]
+		if err != nil || !utf16.IsSurrogate(rune(first)) {
+			continue
+		}
+		if len(s) < 6 || !strings.HasPrefix(s, `\u`) {
+			return true
+		}
+		second, err := strconv.ParseUint(s[2:6], 16, 16)
+		if err != nil || utf16.DecodeRune(rune(first), rune(second)) == unicode.ReplacementChar {
+			return true
+		}
+		s = s[6:]
+	}
+}
+
 // Read tokens rather than unmarshalling to maps: preserve source order and
 // numeric precision. The decoder validates JSON nesting; presentation limits
 // apply per branch, not to the number of tokens in a valid document.
 func fileJSONPreview(content string) (jsonPreviewNode, bool) {
+	if hasUnpairedJSONSurrogate(content) {
+		return jsonPreviewNode{}, false
+	}
 	d := json.NewDecoder(strings.NewReader(content))
 	d.UseNumber()
 	var read func(string, int) (jsonPreviewNode, bool)
