@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -39,7 +40,13 @@ func TestOrganizationSettingsBrowser(t *testing.T) {
 				return
 			}
 		}
-		r.AddCookie(owner)
+		if r.URL.Path != "/invite" {
+			r.AddCookie(owner)
+		} else {
+			// The browser harness injects a principal even for public requests.
+			r = r.WithContext(context.Background())
+			r.Header.Del("Cookie")
+		}
 		e.ServeHTTP(w, r)
 	}), "/organization", "", `<script>
 (async()=>{
@@ -89,6 +96,18 @@ func TestOrganizationSettingsBrowser(t *testing.T) {
  if(save().disabled)throw Error('invite blocked Save');
  edit(name,'Draft');
  await wait(()=>q('#organization-invite-link .code-copy-btn'),'invite');checkDraft();
+ // A second session joins without refreshing the administrator's page.
+ const token=new URL(q('#organization-invite-link code').textContent.trim()).searchParams.get('token');
+ const revokePath=q('[data-revoke]').getAttribute('action');
+ const join=await fetch('/invite',{method:'POST',credentials:'omit',redirect:'manual',body:new URLSearchParams({token,username:'newperson',password:'newperson-password-long'})});
+ if(join.type!=='opaqueredirect')throw Error('join failed '+join.status);
+ await wait(()=>q('[aria-label="New role for newperson"]')&&!q('[data-revoke]')&&!q('#organization-invite-link'),'live acceptance');
+ if(!q('[data-invitation]').textContent.includes('Accepted'))throw Error('missing accepted status');
+ checkDraft();
+ const stale=await fetch(revokePath,{method:'POST',headers:{'HX-Request':'true'},body:new URLSearchParams({inline:'1'})});
+ if(stale.headers.get('X-Invitation-Status')!=='accepted')throw Error('stale revoke misreported');
+ immediate('form[action="/organization/invitations"] button');
+ await wait(()=>q('#organization-invite-link .code-copy-btn'),'second invite');checkDraft();
  const remove='[aria-label="Remove maya from organization"]';
  immediate(remove);
  immediate('form[action$="/revoke"] button');
