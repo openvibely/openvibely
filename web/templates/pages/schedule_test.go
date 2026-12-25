@@ -157,53 +157,6 @@ func TestScheduleContent_RightClickContextMenuContract(t *testing.T) {
 	}
 }
 
-func TestScheduleCalendarMonthlyProjectionClampsMonthEnd(t *testing.T) {
-	anchor := time.Date(2026, time.January, 31, 10, 0, 0, 0, time.UTC)
-	tests := []struct {
-		name     string
-		current  time.Time
-		next     bool
-		expected time.Time
-	}{
-		{
-			name:     "forward January 31 clamps to February 28",
-			current:  anchor,
-			next:     true,
-			expected: time.Date(2026, time.February, 28, 10, 0, 0, 0, time.UTC),
-		},
-		{
-			name:     "forward February 28 recovers to March 31",
-			current:  time.Date(2026, time.February, 28, 10, 0, 0, 0, time.UTC),
-			next:     true,
-			expected: time.Date(2026, time.March, 31, 10, 0, 0, 0, time.UTC),
-		},
-		{
-			name:     "rewind March 31 clamps to February 28",
-			current:  time.Date(2026, time.March, 31, 10, 0, 0, 0, time.UTC),
-			expected: time.Date(2026, time.February, 28, 10, 0, 0, 0, time.UTC),
-		},
-		{
-			name:     "rewind February 28 recovers to January 31",
-			current:  time.Date(2026, time.February, 28, 10, 0, 0, 0, time.UTC),
-			expected: anchor,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var got time.Time
-			if tt.next {
-				got = schedNextOccurrence(tt.current, anchor, models.RepeatMonthly, 1)
-			} else {
-				got = schedPrevOccurrence(tt.current, anchor, models.RepeatMonthly, 1)
-			}
-			if !got.Equal(tt.expected) {
-				t.Fatalf("got %v, want %v", got, tt.expected)
-			}
-		})
-	}
-}
-
 func TestBuildTaskOccurrenceMap_MonthlyMonthEndProjectionAndRewind(t *testing.T) {
 	anchor := time.Date(2026, time.January, 31, 10, 0, 0, 0, time.Local)
 	tests := []struct {
@@ -212,6 +165,18 @@ func TestBuildTaskOccurrenceMap_MonthlyMonthEndProjectionAndRewind(t *testing.T)
 		startOfWeek time.Time
 		expected    time.Time
 	}{
+		{
+			name:        "projects forward from January 31 to clamped February",
+			nextRun:     anchor,
+			startOfWeek: time.Date(2026, time.February, 22, 0, 0, 0, 0, time.Local),
+			expected:    time.Date(2026, time.February, 28, 10, 0, 0, 0, time.Local),
+		},
+		{
+			name:        "rewinds from clamped February to January 31",
+			nextRun:     time.Date(2026, time.February, 28, 10, 0, 0, 0, time.Local),
+			startOfWeek: time.Date(2026, time.January, 25, 0, 0, 0, 0, time.Local),
+			expected:    anchor,
+		},
 		{
 			name:        "projects forward from clamped February to anchored March",
 			nextRun:     time.Date(2026, time.February, 28, 10, 0, 0, 0, time.Local),
@@ -1714,15 +1679,15 @@ func TestScheduleContentSubDailyRepeatLabels(t *testing.T) {
 		interval   int
 		want       string
 	}{
-		{models.RepeatSeconds, 1, "every second"},
-		{models.RepeatSeconds, 30, "every 30 seconds"},
-		{models.RepeatMinutes, 1, "every minute"},
-		{models.RepeatMinutes, 5, "every 5 minutes"},
+		{models.RepeatSeconds, 1, "every second · 3600 runs"},
+		{models.RepeatSeconds, 30, "every 30 seconds · 120 runs"},
+		{models.RepeatMinutes, 1, "every minute · 60 runs"},
+		{models.RepeatMinutes, 5, "every 5 minutes · 12 runs"},
 		{models.RepeatHours, 1, "every hour"},
 		{models.RepeatHours, 2, "every 2 hours"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
-			runAt := time.Now().Local().Truncate(time.Hour)
+			runAt := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 			tasks := []persistence.TaskWithSchedule{{
 				Task: models.Task{ID: "task-1", ProjectID: "p1", Title: "Recurring task"},
 				Schedule: &models.Schedule{
@@ -1731,12 +1696,53 @@ func TestScheduleContentSubDailyRepeatLabels(t *testing.T) {
 				},
 			}}
 			var buf bytes.Buffer
-			if err := ScheduleContent(&models.Project{ID: "p1"}, tasks, 0, nil, nil).Render(context.Background(), &buf); err != nil {
+			if err := ScheduleContent(&models.Project{ID: "p1"}, tasks, 0, nil, nil).Render(WithScheduleToday(context.Background(), "2026-12-21", "UTC"), &buf); err != nil {
 				t.Fatalf("render schedule content: %v", err)
 			}
 			if !strings.Contains(buf.String(), ">"+tc.want+"</div>") {
 				t.Errorf("calendar card missing recurrence label %q", tc.want)
 			}
 		})
+	}
+}
+
+func TestScheduleViewerTimezoneAcrossWeekBoundary(t *testing.T) {
+	ctx := WithScheduleToday(context.Background(), "2026-12-26", "America/Los_Angeles")
+	// Sunday in Tokyo is still Saturday in Los Angeles.
+	anchor := time.Date(2026, 12, 27, 0, 15, 0, 0, time.UTC)
+	for _, repeat := range []models.RepeatType{models.RepeatOnce, models.RepeatDaily, models.RepeatWeekly, models.RepeatMonthly, models.RepeatHours} {
+		s := &models.Schedule{RunAt: anchor, Timezone: "Asia/Tokyo", RepeatType: repeat, RepeatInterval: 1}
+		week := buildWeekData([]persistence.TaskWithSchedule{{Schedule: s}}, 0, scheduleReferenceDate(ctx))
+		cards := week.TasksByDateTime["2026-12-26-16"]
+		if len(cards) != 1 || !cards[0].OccurrenceTime.Equal(anchor) || scheduleCardInterval(cards[0]).StartAt > anchor.Unix() {
+			t.Errorf("%s projected incorrectly: %+v", repeat, cards)
+		}
+	}
+}
+
+func TestCalendarDisplaysOnlyReplacementOccurrences(t *testing.T) {
+	start := time.Date(2036, 1, 6, 0, 0, 0, 0, time.UTC)
+	at := func(hour int) time.Time { return start.Add(time.Duration(hour) * time.Hour) }
+	for _, repeat := range []models.RepeatType{models.RepeatHours, models.RepeatDaily} {
+		schedule := &models.Schedule{RunAt: at(12), Timezone: "UTC", RepeatType: repeat, RepeatInterval: 1, OccurrenceMoves: map[int64]int64{at(12).Unix(): at(14).Unix(), at(36).Unix(): at(170).Unix()}}
+		if repeat == models.RepeatHours {
+			schedule.RepeatInterval = 6
+		}
+		tasks := []persistence.TaskWithSchedule{{Schedule: schedule}}
+		week := buildTaskOccurrenceMap(tasks, start)
+		for _, hour := range []int{12, 36} {
+			if len(week[at(hour).Format("2006-01-02-15")]) != 0 {
+				t.Fatalf("%s still shows original %v", repeat, at(hour))
+			}
+		}
+		for _, hour := range []int{14, 60, 170} {
+			if hour >= 168 {
+				week = buildTaskOccurrenceMap(tasks, at(168))
+			}
+			cards := week[at(hour).Format("2006-01-02-15")]
+			if len(cards) != 1 || !cards[0].OccurrenceTime.Equal(at(hour)) {
+				t.Fatalf("%s missing run at %v", repeat, at(hour))
+			}
+		}
 	}
 }

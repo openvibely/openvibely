@@ -106,6 +106,16 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/edit?project_id="+project.ID, "automation-node-panel", func(b *composerFocusCDP) {
 		// htmx binds forms on DOMContentLoaded; earlier Graph clicks fall back to a native navigating POST.
 		b.waitFor("builder ready", `String(document.readyState==='complete'&&typeof document.getElementById('automation-builder')?.hasUnsavedAutomationChanges==='function')`, "true")
+		zone := b.evaluate(`Intl.DateTimeFormat().resolvedOptions().timeZone`)
+		b.click("[data-automation-builder-save]")
+		select {
+		case draft := <-saved:
+			if got := draft.Nodes[0].Config["timezone"]; got != zone {
+				t.Fatalf("saving without opening the schedule editor sent timezone %v, want %q", got, zone)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("initial Save request did not reach server")
+		}
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1500, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("footer layout", `String((function(){var f=document.querySelector('[data-automation-footer]').getBoundingClientRect(),add=document.querySelector('[data-automation-add-node-open]').getBoundingClientRect(),zoom=document.querySelector('[data-automation-graph-tool]').getBoundingClientRect(),save=document.querySelector('[data-automation-builder-save]').getBoundingClientRect();return Math.abs((add.left+add.right)/2-(f.left+f.right)/2)<2&&zoom.right<add.left&&save.left>add.right&&Math.abs((zoom.top+zoom.bottom)/2-(save.top+save.bottom)/2)<2&&!document.querySelector('[data-automation-builder-toolbar]');})())`, "true")
 
@@ -154,6 +164,19 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 			window.renderScheduleSummary(card, 'daily', 1, '9:00', '', false);
 			return card.querySelector('[data-summary-timing]').textContent;
 		})()`, "Starts: 9:00 AM")
+		b.call("Emulation.setTimezoneOverride", map[string]any{"timezoneId": "America/New_York"}, nil)
+		b.evaluate(`window.realNow=Date.now;Date.now=()=>Date.parse('2040-01-02T15:00:00Z');document.querySelector('[name=node_first_timezone]').value='America/Los_Angeles';'ready'`)
+		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.waitFor("9 AM is still upcoming in Los Angeles", `document.querySelector('#automation-schedule-editor [name=run_at]').value`, "2040-01-02T09:00")
+		b.evaluate(`var zoneField=document.querySelector('#automation-schedule-editor [name=timezone]');zoneField.value='America/New_York';zoneField.dispatchEvent(new Event('change',{bubbles:true}));'changed'`)
+		b.waitFor("9 AM has passed in New York", `document.querySelector('#automation-schedule-editor [name=run_at]').value`, "2040-01-03T09:00")
+		b.evaluate(`Date.now=()=>Date.parse('2040-01-03T02:00:00Z');zoneField.value='Asia/Tokyo';zoneField.dispatchEvent(new Event('change',{bubbles:true}));'changed'`)
+		b.waitFor("Tokyo has already passed 9 AM on the next calendar day", `document.querySelector('#automation-schedule-editor [name=run_at]').value`, "2040-01-04T09:00")
+		b.evaluate(`document.querySelector('#automation-schedule-editor [name=run_at]').value='2040-01-08T09:00';zoneField.value='America/Los_Angeles';zoneField.dispatchEvent(new Event('change',{bubbles:true}));'changed'`)
+		b.waitFor("explicit date survives a timezone change", `document.querySelector('#automation-schedule-editor [name=run_at]').value`, "2040-01-08T09:00")
+		b.click(`[data-schedule-cancel]`)
+		b.evaluate(`Date.now=window.realNow;document.querySelector('[name=node_first_timezone]').value=` + fmt.Sprintf("%q", zone) + `; 'reset'`)
+		b.call("Emulation.setTimezoneOverride", map[string]any{"timezoneId": ""}, nil)
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
 		b.waitFor("legacy time opens in shared date picker", `String(document.querySelector('[data-schedule-editor][open] [data-run-at-picker]').value.endsWith('09:00 AM') && !!document.querySelector('[data-schedule-editor] option[value=seconds]'))`, "true")
 		b.click(`[data-schedule-editor] [data-run-at-picker]`)
@@ -168,6 +191,7 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click(`[data-schedule-save]`)
 		b.waitFor("unchanged Apply preserves clock-only value", `document.querySelector('[name="node_first_run_at"]').value`, "09:00")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.evaluate(`document.querySelector('[data-schedule-editor] [name="timezone"]').value='Asia/Tokyo';'selected'`)
 		b.evaluate(`document.querySelector('[data-schedule-editor] [name="run_at"]').value='2040-03-04T10:30';window.refreshScheduleDateTimes(document.querySelector('#automation-schedule-editor'));document.querySelector('[data-schedule-editor] input[type=checkbox]').checked=false;'edited'`)
 		b.click(`[data-schedule-save]`)
 		b.waitFor("schedule draft updated", `String(document.querySelector('[name="node_first_run_at"]').value==='2040-03-04T10:30' && !document.querySelector('[name="node_first_clear_context_on_start"]').checked)`, "true")
@@ -223,6 +247,9 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click("[data-automation-builder-save]")
 		select {
 		case result := <-saved:
+			if got := result.Nodes[0].Config["timezone"]; got != "Asia/Tokyo" {
+				t.Fatalf("draft reload lost explicitly selected timezone: %v", got)
+			}
 			if len(result.Nodes) != 3 || result.Nodes[0].Config["prompt"] != "Preserve this edited prompt" || fmt.Sprint(result.Nodes[0].Config["priority"]) != "4" || result.Nodes[0].Config["run_at"] != "2040-03-04T10:30" || result.Nodes[0].Config["clear_context_on_start"] != false || result.Edges[0].Label != "Reviewed" {
 				t.Fatalf("save lost edits: %#v", result)
 			}
@@ -265,6 +292,7 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/edit?linked=true&project_id=" + project.ID}, nil)
 		b.waitFor("linked schedule loaded", `String(document.readyState==='complete' && !!document.querySelector('[data-next-run="2040-04-05T12:00"]'))`, "true")
+		b.waitFor("linked server-local schedule retains its timezone", `document.querySelector('[name="node_first_timezone"]').value`, "")
 		b.evaluate(`document.querySelector('[data-node-key="first"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.click("#automation-inspector-tab-schedule")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
@@ -282,6 +310,11 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click(`[data-schedule-save]`)
 		b.evaluate(`Date.now=window.realNow; 'restored'`)
 		b.waitFor("elapsed run allows interval edit without changing start", `String(!document.querySelector('#automation-schedule-editor').open && document.querySelector('[name="node_first_repeat_interval"]').value==='5' && document.querySelector('[name="node_first_run_at"]').value==='2020-01-02T09:00')`, "true")
+		b.waitFor("repeat edit leaves the start untouched", `String(!JSON.parse(document.querySelector('[name=schedule_baseline]').value).first.StartEdited)`, "true")
+		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.evaluate(`document.querySelector('#automation-schedule-editor [name=run_at]').value='2040-04-05T09:00';'edited'`)
+		b.click(`[data-schedule-save]`)
+		b.waitFor("explicit time choice recorded for save", `String(Array.from(document.querySelectorAll('[name=schedule_baseline]')).every(el=>JSON.parse(el.value).first.StartEdited))`, "true")
 
 	})
 }

@@ -1617,7 +1617,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:         "schedule_task",
-		Description:  "Create a schedule for a task.",
+		Description:  "Create a schedule for a task. Report the returned first run date, time and timezone. Omit repeat for one-time runs.",
 		Domain:       DomainSchedules,
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,
@@ -1630,6 +1630,8 @@ var registry = []ActionDef{
 					Type: "string"},
 				"title": {
 					Type: "string"},
+				"date":     {Type: "string", Description: "Only for an explicit start date. Pass today, tomorrow or yesterday literally, or YYYY-MM-DD. Omit for the next occurrence. The server calculates dates."},
+				"timezone": {Type: "string", Description: "Only if requested, an IANA timezone such as America/New_York. Otherwise uses the browser timezone when available, then server local time."},
 				"time": {
 					Type:        "string",
 					Pattern:     "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1700,6 +1702,7 @@ var registry = []ActionDef{
 					Type: "string"},
 				"title": {
 					Type: "string"},
+				"timezone": {Type: "string", Description: "Optional IANA timezone such as America/New_York. Defaults to the existing schedule zone or server local time."},
 				"time": {
 					Type:        "string",
 					Pattern:     "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",

@@ -38,6 +38,7 @@ type UpcomingTaskRow struct {
 	// Schedule fields (nullable)
 	ScheduleID      *string
 	RunAt           *time.Time
+	Timezone        string
 	RepeatType      *string
 	RepeatInterval  *int
 	ScheduleEnabled *bool
@@ -66,9 +67,9 @@ const upcomingTaskListColumns = `t.id, t.project_id, t.title, t.category, t.prio
 	t.agent_id, t.tag, t.display_order, t.created_at, t.updated_at,
 	ac.name AS agent_name`
 
-const upcomingTaskListWithoutScheduleColumns = `NULL, NULL, NULL, NULL, NULL, NULL, NULL`
+const upcomingTaskListWithoutScheduleColumns = `NULL, NULL, '', NULL, NULL, NULL, NULL, NULL`
 
-const upcomingTaskListScheduleColumns = `s.id, s.run_at, s.repeat_type, s.repeat_interval, s.enabled, s.next_run, s.last_run`
+const upcomingTaskListScheduleColumns = `s.id, s.run_at, COALESCE(s.timezone,''), s.repeat_type, s.repeat_interval, s.enabled, s.next_run, s.last_run`
 
 const upcomingRunningTasksQuery = `SELECT ` + upcomingTaskListColumns + `,
 	` + upcomingTaskListWithoutScheduleColumns + `
@@ -348,7 +349,7 @@ func (r *UpcomingRepo) scanUpcomingTasks(rows *sql.Rows) ([]models.UpcomingTask,
 			&row.Status, &row.Prompt, &row.AgentID, &row.Tag, &row.DisplayOrder,
 			&row.CreatedAt, &row.UpdatedAt,
 			&row.AgentName,
-			&row.ScheduleID, &row.RunAt, &row.RepeatType, &row.RepeatInterval,
+			&row.ScheduleID, &row.RunAt, &row.Timezone, &row.RepeatType, &row.RepeatInterval,
 			&row.ScheduleEnabled, &row.NextRun, &row.LastRun,
 		); err != nil {
 			return nil, fmt.Errorf("scanning upcoming task: %w", err)
@@ -390,6 +391,7 @@ func (r *UpcomingRepo) scanUpcomingTasks(rows *sql.Rows) ([]models.UpcomingTask,
 			}
 			if row.RunAt != nil {
 				bt.Schedule.RunAt = *row.RunAt
+				bt.Schedule.Timezone = row.Timezone
 			}
 		}
 

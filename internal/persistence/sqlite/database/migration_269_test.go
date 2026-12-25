@@ -3,76 +3,57 @@ package database
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database/migrations"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
 )
 
-func TestMigration269ResourceOwnership(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "resources.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 268))
-	_, err := db.Exec(`INSERT INTO user_github_connections(user_id,pat) VALUES('local-owner','legacy');INSERT INTO tasks(id,title,project_id,category) VALUES('old','old','__all_projects__','chat')`)
-	require.NoError(t, err)
-	require.NoError(t, goose.UpTo(db, ".", 269))
-	var owner, token string
-	require.NoError(t, db.QueryRow(`SELECT chat_org_id,pat FROM tasks JOIN organization_github_connections ON chat_org_id=org_id WHERE tasks.id='old'`).Scan(&owner, &token))
-	require.Equal(t, "default", owner)
-	require.Equal(t, "legacy", token)
-	require.NoError(t, goose.DownTo(db, ".", 268))
-	require.NoError(t, db.QueryRow(`SELECT pat FROM user_github_connections WHERE user_id='local-owner'`).Scan(&token))
-	require.Equal(t, "legacy", token)
-	require.NoError(t, goose.UpTo(db, ".", 269))
-	_, err = db.Exec(`UPDATE tasks SET chat_org_id='missing' WHERE id='old'`)
-	require.ErrorContains(t, err, "FOREIGN KEY")
-	_, err = db.Exec(`INSERT INTO organizations(id,name) VALUES('second','Second'); UPDATE tasks SET chat_org_id='second' WHERE id='old'`)
-	require.NoError(t, err)
-	_, err = db.Exec(`DELETE FROM organizations WHERE id='second'`)
-	require.ErrorContains(t, err, "FOREIGN KEY")
-	require.Error(t, goose.DownTo(db, ".", 268))
-	require.NoError(t, db.QueryRow(`SELECT chat_org_id FROM tasks WHERE id='old'`).Scan(&owner))
-	require.Equal(t, "second", owner)
-}
-
-func TestMigration269WorkspacePreferencesBlockDowngrade(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "preferences.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 269))
-	_, err := db.Exec(`INSERT INTO organizations(id,name) VALUES('second','Second');
-		INSERT INTO user_preferences(user_id,key,value) VALUES('local-owner','ui.workspace_tabs','[]')`)
-	require.NoError(t, err)
-	for _, key := range []string{"ui.workspace_tabs", "ui.pinned_project_ids", "ui.selected_project_id", "ui.project_locations"} {
-		pref := "workspace:second:" + key
-		_, err = db.Exec(`INSERT INTO user_preferences(user_id,key,value) VALUES('local-owner',?,'saved')`, pref)
-		require.NoError(t, err)
-		require.ErrorContains(t, goose.DownTo(db, ".", 268), "CHECK constraint failed")
-		version, err := goose.GetDBVersion(db)
-		require.NoError(t, err)
-		require.EqualValues(t, 269, version)
-		var value string
-		require.NoError(t, db.QueryRow(`SELECT value FROM user_preferences WHERE key=?`, pref).Scan(&value))
-		require.Equal(t, "saved", value)
-		_, err = db.Exec(`DELETE FROM user_preferences WHERE key=?`, pref)
-		require.NoError(t, err)
-	}
-	require.NoError(t, goose.DownTo(db, ".", 268))
-}
-
-func TestMigration269OrganizationReferences(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "references.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 269))
-	for _, table := range []string{"tasks", "thread_inputs", "project_audit_events", "agents", "agent_configs", "provider_connections", "oauth_connections", "channel_connections", "organization_settings", "organization_github_connections"} {
-		column := "org_id"
-		if table == "tasks" || table == "thread_inputs" {
-			column = "chat_org_id"
-		}
-		var action string
-		require.NoError(t, db.QueryRow(`SELECT on_delete FROM pragma_foreign_key_list(?) WHERE "table"='organizations' AND "from"=? AND "to"='id'`, table, column).Scan(&action), table)
-		require.Equal(t, "RESTRICT", action, table)
+func TestMigration269ScheduleTiming(t *testing.T) {
+	for _, zone := range []string{"America/New_York", "UTC", ""} {
+		t.Run(zone, func(t *testing.T) {
+			db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "schedule.db"))
+			goose.SetBaseFS(migrations.FS)
+			require.NoError(t, goose.SetDialect("sqlite3"))
+			require.NoError(t, goose.UpTo(db, ".", 268))
+			_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('t1','default','Legacy'),('t2','default','Explicit');
+    INSERT INTO schedules(id,task_id,run_at,next_run,repeat_type) VALUES
+    ('old','t1','2026-01-01 14:00:00','2026-07-01 13:00:00','daily')`)
+			require.NoError(t, err)
+			original := time.Local
+			defer func() { time.Local = original }()
+			if zone == "" {
+				time.Local = time.FixedZone("Unknown", 3600)
+			} else {
+				loc, err := time.LoadLocation(zone)
+				require.NoError(t, err)
+				time.Local = loc
+			}
+			require.NoError(t, goose.UpTo(db, ".", 269))
+			_, err = db.Exec(`INSERT INTO schedules(id,task_id,run_at,next_run,repeat_type,timezone) VALUES
+    ('explicit','t2','2026-01-01 14:00:00','2026-07-01 13:00:00','daily','Asia/Tokyo')`)
+			require.NoError(t, err)
+			time.Local = time.UTC
+			require.NoError(t, goose.UpTo(db, ".", 269))
+			for id, want := range map[string]string{"old": zone, "explicit": "Asia/Tokyo"} {
+				var got, start, next string
+				require.NoError(t, db.QueryRow(`SELECT timezone,CAST(run_at AS TEXT),CAST(next_run AS TEXT) FROM schedules WHERE id=?`, id).Scan(&got, &start, &next))
+				require.Equal(t, want, got)
+				require.Equal(t, "2026-01-01 14:00:00", start)
+				require.Equal(t, "2026-07-01 13:00:00", next)
+			}
+			_, err = db.Exec(`UPDATE schedules SET occurrence_moves='{"10":20}' WHERE id='old';
+                UPDATE schedules SET local_time='02:30' WHERE id='old'`)
+			require.NoError(t, err)
+			var moves string
+			require.NoError(t, db.QueryRow(`SELECT occurrence_moves FROM schedules WHERE id='old'`).Scan(&moves))
+			require.Equal(t, "{}", moves)
+			require.NoError(t, goose.DownTo(db, ".", 268))
+			require.NoError(t, goose.UpTo(db, ".", 269))
+			var count int
+			require.NoError(t, db.QueryRow(`SELECT count(*) FROM schedules WHERE timezone='UTC' AND occurrence_moves='{}' AND local_time=''`).Scan(&count))
+			require.Equal(t, 2, count)
+		})
 	}
 }

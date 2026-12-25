@@ -620,6 +620,7 @@ func (h *Handler) ViewSchedule(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	c.SetRequest(c.Request().WithContext(pages.WithScheduleToday(c.Request().Context(), c.QueryParam("calendar_today"), c.QueryParam("calendar_timezone"))))
 	// For HTMX requests, return just the schedule content
 	if isHTMX {
 		return render(c, http.StatusOK, pages.ScheduleContent(currentProject, tasks, weekOffset, agents, agentDefs, calendarState))

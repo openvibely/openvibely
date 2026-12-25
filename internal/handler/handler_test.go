@@ -3993,7 +3993,7 @@ func TestHandler_ViewSchedule_NewTaskDialogRepeatIntervalControls(t *testing.T) 
 	if !strings.Contains(body, `name="repeat_interval"`) {
 		t.Fatal("expected schedule create dialog to submit repeat_interval")
 	}
-	if !strings.Contains(body, `window.updateScheduleCreateRepeatInterval`) {
+	if !strings.Contains(body, `repeat.onchange=`) {
 		t.Fatal("expected schedule create dialog repeat interval behavior hook")
 	}
 	if !strings.Contains(body, `max="365"`) {
@@ -4005,10 +4005,10 @@ func TestHandler_ViewSchedule_NewTaskDialogRepeatIntervalControls(t *testing.T) 
 	if !strings.Contains(body, `<option value="daily" selected>Daily</option>`) {
 		t.Fatal("expected schedule create dialog default repeat selection to be Daily")
 	}
-	if !strings.Contains(body, `repeatTypeSelect.value = 'daily';`) {
+	if !strings.Contains(body, `form.reset();`) || !strings.Contains(body, `form.refreshScheduleFields();`) {
 		t.Fatal("expected schedule create dialog reset behavior to restore repeat type to Daily")
 	}
-	if !strings.Contains(body, `class="grid grid-cols-1 gap-3 md:grid-cols-2"`) {
+	if !strings.Contains(body, `class="schedule-fields"`) || !strings.Contains(body, `@media(max-width:767px){.schedule-fields{grid-template-columns:1fr}`) {
 		t.Fatal("expected schedule configuration controls to use responsive balanced grid layout")
 	}
 }
@@ -4197,11 +4197,13 @@ func TestHandler_RescheduleTask(t *testing.T) {
 	ctx := context.Background()
 	project := createProject(t, h, "Test Project")
 	task := createTask(t, h, project.ID, "Task to Reschedule", func(tk *models.Task) { tk.Category = models.CategoryScheduled })
-	originalTime := time.Date(2026, 2, 22, 10, 30, 0, 0, time.UTC)
+	year := time.Now().Year() + 1
+	originalTime := time.Date(year, 2, 22, 10, 30, 0, 0, time.Local).UTC()
 	schedule := createSchedule(t, h, task.ID, originalTime)
 
 	form := url.Values{}
-	form.Set("new_date", "2026-02-23")
+	expectedTime := time.Date(year, 2, 23, 14, 30, 0, 0, time.Local)
+	form.Set("new_date", expectedTime.Format(time.DateOnly))
 	form.Set("hour", "14")
 	rec := htmxPatch(e, "/schedules/"+schedule.ID+"/reschedule", form)
 	assertCode(t, rec, http.StatusNoContent)
@@ -4211,7 +4213,6 @@ func TestHandler_RescheduleTask(t *testing.T) {
 		t.Fatalf("fetch schedule: %v", err)
 	}
 
-	expectedTime := time.Date(2026, 2, 23, 14, 30, 0, 0, time.Local)
 	if !updated.RunAt.Equal(expectedTime) {
 		t.Errorf("RunAt: got %v, want %v", updated.RunAt, expectedTime)
 	}

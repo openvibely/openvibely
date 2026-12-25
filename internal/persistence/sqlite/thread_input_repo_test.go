@@ -29,7 +29,7 @@ func TestThreadInputRepo_QueuedFIFOAndApply(t *testing.T) {
 		t.Fatalf("create active execution: %v", err)
 	}
 
-	first := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "first", Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal}
+	first := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "first", ScheduleTimezone: "America/New_York", Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal}
 	second := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "second"}
 	if err := repo.CreateQueued(ctx, first); err != nil {
 		t.Fatalf("CreateQueued first: %v", err)
@@ -44,6 +44,9 @@ func TestThreadInputRepo_QueuedFIFOAndApply(t *testing.T) {
 	}
 	if next == nil || next.ID != first.ID {
 		t.Fatalf("oldest queued = %#v, want first %s", next, first.ID)
+	}
+	if next.ScheduleTimezone != first.ScheduleTimezone {
+		t.Fatalf("lost queued timezone: %q", next.ScheduleTimezone)
 	}
 	if next.Source != models.TaskOriginSystemAgent || next.OriginAgent != models.AgentSystemKindGoal {
 		t.Fatalf("oldest queued lineage source=%q origin_agent=%q", next.Source, next.OriginAgent)
