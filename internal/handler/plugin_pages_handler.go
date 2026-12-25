@@ -185,6 +185,7 @@ func (h *Handler) PluginPage(c echo.Context) error {
 		return err
 	}
 	v := pluginView(r, hd)
+	v.OpenChat = c.QueryParam("chat") == "open"
 	v.ChatAgents, err = h.llmConfigRepo.ListPickerOptions(ctx)
 	if err != nil {
 		return err

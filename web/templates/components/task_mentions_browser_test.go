@@ -45,6 +45,14 @@ window.SpeechRecognition = class {
  const check=(value,msg)=>{if(!value)throw Error(msg)};
  async function wait(fn){for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)}
  try {
+ for(const editor of [input,thread,$('#new-input')]) {
+  const at=editor.form.querySelector('[data-mention-trigger]'), clip=editor.form.querySelector('label[aria-label="Attach files"]');
+  check(at.className===clip.className && at.querySelector('svg').getAttribute('class')==='h-4 w-4','mismatched toolbar icon');
+ }
+ input.form.querySelector('[data-mention-trigger]').click();
+ await wait(()=>dialog.open && dialog.querySelector('[data-searchable-selector-id]'));
+ check(!dialog.querySelector('[data-mention-username]') && $('#task-mention-search').placeholder==='Search Tasks','project Chat exposed people');
+ key($('#task-mention-search'),'Escape');await wait(()=>!dialog.open);
  const trigger=thread.form.querySelector('[data-mention-trigger]');
  set(thread,'Review this');thread.setSelectionRange(7,11);trigger.focus();trigger.click();
  await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));

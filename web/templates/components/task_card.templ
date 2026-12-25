@@ -184,43 +184,6 @@ func swarmStatusText(status models.TaskStatus, category models.TaskCategory) str
 	return strings.ToLower(label)
 }
 
-func SwarmStatusDisplayName(status string) string {
-	switch status {
-	case "needs_integration":
-		return "Needs merge"
-	case "integrating":
-		return "Merging"
-	case "integrated":
-		return "Merged"
-	case "needs_review":
-		return "Needs review"
-	case "reviewing":
-		return "Reviewing"
-	case "reviewed":
-		return "Reviewed"
-	case "planning":
-		return "Planning"
-	case "planned":
-		return "Planned"
-	case "current":
-		return "Current"
-	case "coordinating":
-		return "Coordinating"
-	case "blocked":
-		return "Blocked"
-	case "failed":
-		return "Failed"
-	case "cancelled":
-		return "Cancelled"
-	case "running":
-		return "Running"
-	case "pending", "":
-		return "Pending"
-	default:
-		return strings.TrimSpace(strings.ReplaceAll(status, "_", " "))
-	}
-}
-
 func swarmStatusIndicatorClass(status models.TaskStatus) string {
 	switch status {
 	case models.StatusCompleted:

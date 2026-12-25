@@ -108,6 +108,7 @@ type TaskEvent struct {
 	Category            string        `json:"category,omitempty"`
 	OldStatus           string        `json:"old_status,omitempty"`
 	OldCategory         string        `json:"old_category,omitempty"`
+	PageInstanceID      string        `json:"page_instance_id,omitempty"`
 	AlertID             string        `json:"alert_id,omitempty"`
 	ExecID              string        `json:"exec_id,omitempty"`
 	Message             string        `json:"message,omitempty"`

@@ -177,6 +177,9 @@ const BoardPromptPreviewCodePoints = models.BoardPromptPreviewCodePoints
 // for their link markup, 128-character IDs and a final label crossing the cutoff.
 const boardMentionReadLimit = BoardPromptPreviewCodePoints + (BoardPromptPreviewCodePoints/2)*(len("[](ov://task/)")+128) + 512
 
+const workerCapacityQueuedColumn = `(t.status = 'running' AND EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'queued' AND e.is_followup = 0 AND e.dispatch_id IS NULL)
+	AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'running')) AS worker_capacity_queued`
+
 var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t.category, t.priority, t.status,
                 CASE WHEN instr(substr(t.prompt, 1, %[1]d), '[') > 0 THEN substr(t.prompt, 1, %[2]d)
                      ELSE substr(t.prompt, 1, %[1]d) END, t.agent_id, t.model_selection, t.agent_definition_id, t.tag, t.display_order, t.parent_task_id, t.chain_config, t.swarm_role, t.swarm_status, t.swarm_config, t.swarm_sequence, t.worktree_path, t.worktree_branch, t.auto_merge, t.auto_merge_on_goal_achieved, t.git_auto_action, t.git_auto_trigger, t.git_auto_run, t.git_auto_error, t.merge_target_branch, t.merge_status, t.base_branch, t.base_commit_sha, t.lineage_depth, t.created_via, t.telegram_chat_id,
@@ -186,8 +189,7 @@ var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t
 					EXISTS(SELECT 1 FROM automation_dispatch_outbox d
 						JOIN automation_task_run_reservations r ON r.dispatch_id = d.id AND r.task_id = d.task_id
 					WHERE d.task_id = t.id AND d.execution_id IS NULL AND d.status IN ('pending', 'processing', 'submitted')) AS automation_capacity_queued,
-					(t.status = 'running' AND EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'queued' AND e.is_followup = 0 AND e.dispatch_id IS NULL)
-						AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'running')) AS worker_capacity_queued,
+					`+workerCapacityQueuedColumn+`,
                 COALESCE((SELECT e.id FROM executions e WHERE e.task_id=t.id ORDER BY e.started_at DESC,e.rowid DESC LIMIT 1),'') AS board_execution_id,
 				t.created_at, t.updated_at, t.completed_at`, BoardPromptPreviewCodePoints, boardMentionReadLimit)
 
@@ -2450,10 +2452,10 @@ type taskDiscoveryRow struct {
 
 const taskDiscoverySelectColumns = `id, title, category, status, priority, updated_at, parent_task_id, swarm_role, worktree_branch, merge_status`
 
-// swarmInspectionSelectColumns is the compact projection used by read-only Chat
-// swarm inspection. It intentionally omits prompt, execution output, chain_config,
+// swarmInspectionSelectColumns is the compact projection used by Workflow and
+// read-only swarm inspection. It intentionally omits prompt, execution output, chain_config,
 // swarm_config, and local worktree paths.
-const swarmInspectionSelectColumns = `id, project_id, title, category, priority, status, updated_at, parent_task_id, swarm_role, swarm_status, swarm_sequence, worktree_branch, merge_status`
+const swarmInspectionSelectColumns = `id, project_id, title, category, priority, status, updated_at, parent_task_id, swarm_role, swarm_status, swarm_sequence, worktree_branch, merge_status, ` + workerCapacityQueuedColumn
 
 func escapeSQLLikePatternLiteral(value string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)
@@ -2577,7 +2579,7 @@ func (r *TaskRepo) GetTaskForSwarmInspection(ctx context.Context, projectID, tas
 	} else {
 		return nil, fmt.Errorf("getting swarm inspection task: task id or title is required")
 	}
-	return r.getOneSwarmInspectionTask(ctx, `SELECT `+swarmInspectionSelectColumns+` FROM tasks WHERE `+where+` LIMIT 1`, args...)
+	return r.getOneSwarmInspectionTask(ctx, `SELECT `+swarmInspectionSelectColumns+` FROM tasks t WHERE `+where+` LIMIT 1`, args...)
 }
 
 // ListSwarmChildrenForInspection returns compact, ordered child summaries for a
@@ -2585,7 +2587,7 @@ func (r *TaskRepo) GetTaskForSwarmInspection(ctx context.Context, projectID, tas
 func (r *TaskRepo) ListSwarmChildrenForInspection(ctx context.Context, projectID, parentTaskID string) ([]models.Task, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+swarmInspectionSelectColumns+`
-		 FROM tasks
+		 FROM tasks t
 		 WHERE project_id = ? AND parent_task_id = ? AND category != 'chat' AND category != 'page_chat'
 		   AND swarm_role IN ('planner','worker','reviewer','merger','integrator')
 		 ORDER BY swarm_sequence ASC,
@@ -2621,7 +2623,7 @@ func (r *TaskRepo) getOneSwarmInspectionTask(ctx context.Context, query string, 
 func scanSwarmInspectionTask(scan func(dest ...any) error) (models.Task, error) {
 	var t models.Task
 	var parentTaskID sql.NullString
-	err := scan(&t.ID, &t.ProjectID, &t.Title, &t.Category, &t.Priority, &t.Status, &t.UpdatedAt, &parentTaskID, &t.SwarmRole, &t.SwarmStatus, &t.SwarmSequence, &t.WorktreeBranch, &t.MergeStatus)
+	err := scan(&t.ID, &t.ProjectID, &t.Title, &t.Category, &t.Priority, &t.Status, &t.UpdatedAt, &parentTaskID, &t.SwarmRole, &t.SwarmStatus, &t.SwarmSequence, &t.WorktreeBranch, &t.MergeStatus, &t.WorkerCapacityQueued)
 	if parentTaskID.Valid {
 		value := parentTaskID.String
 		t.ParentTaskID = &value
