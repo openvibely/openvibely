@@ -125,6 +125,15 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			// A saved subscription can have missed mentions during downtime,
 			// even when this account opens the app's first stream.
 			catchUp = g.Subscription != ""
+			if !catchUp {
+				// A budget pause removes the subscription, but an interrupted
+				// poll still needs to finish when the stream returns.
+				_, saved, err := r.db.Checkpoint(ctx, r.c.ID)
+				if err != nil {
+					return err
+				}
+				catchUp = strings.HasPrefix(saved, xPollPrefix)
+			}
 			r.streamAlert(ctx, xStreamBudget, false)
 			// Recover committed mentions even if no more frames arrive.
 			r.wakeInbox()

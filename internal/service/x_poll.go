@@ -38,6 +38,8 @@ func (r *xRuntime) setFallback(reason string, retry time.Time, healthy bool) {
 
 var errXInvalidPage = errors.New("X rejected the mention pagination token")
 
+const xPollPrefix = "x-poll:"
+
 // Preserve the exact query across restarts, including the initial start_time
 // when there was no since_id. Stream handoffs can advance the live cursor.
 type xPollState struct {
@@ -61,7 +63,7 @@ type xGapRecovery struct {
 // first response has no page token to save, even though the gap is still open.
 func (r *xRuntime) pinRecovery(ctx context.Context, lease string) (string, error) {
 	cursor, saved, err := r.db.Checkpoint(ctx, r.c.ID)
-	if err != nil || strings.HasPrefix(saved, "x-poll:") {
+	if err != nil || strings.HasPrefix(saved, xPollPrefix) {
 		return cursor, err
 	}
 	state := xPollState{Since: cursor}
@@ -96,7 +98,7 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryC
 	state := xPollState{Since: cursor}
 	if start, ok := strings.CutPrefix(saved, "x-start:"); ok {
 		state.Start = start
-	} else if data, ok := strings.CutPrefix(saved, "x-poll:"); ok {
+	} else if data, ok := strings.CutPrefix(saved, xPollPrefix); ok {
 		if err := json.Unmarshal([]byte(data), &state); err != nil {
 			return err
 		}
@@ -130,7 +132,7 @@ func (r *xRuntime) savePollState(ctx context.Context, lease string, state *xPoll
 	if err != nil {
 		return err
 	}
-	return r.db.XSavePoll(ctx, r.c, lease, "", "x-poll:"+string(data))
+	return r.db.XSavePoll(ctx, r.c, lease, "", xPollPrefix+string(data))
 }
 
 // A mixed response can include a deleted or protected post alongside valid
