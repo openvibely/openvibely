@@ -50,7 +50,10 @@ window.SpeechRecognition = class {
   check(at.className===clip.className && at.querySelector('svg').getAttribute('class')==='h-4 w-4','mismatched toolbar icon');
  }
  input.form.querySelector('[data-mention-trigger]').click();
+ const searchTop=()=>$('#task-mention-search').getBoundingClientRect().top;
+ const openingTop=searchTop();
  await wait(()=>dialog.open && dialog.querySelector('[data-searchable-selector-id]'));
+ check(searchTop()===openingTop,'mention search jumped when results loaded: '+openingTop+' to '+searchTop());
  check(!dialog.querySelector('[data-mention-username]') && $('#task-mention-search').placeholder==='Search Tasks','project Chat exposed people');
  key($('#task-mention-search'),'Escape');await wait(()=>!dialog.open);
  const trigger=thread.form.querySelector('[data-mention-trigger]');
