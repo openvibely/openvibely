@@ -198,11 +198,11 @@ func TestWebhookRemoteURLAvailability(t *testing.T) {
 func TestWebhookEditorRotateSecret(t *testing.T) {
 	out := renderSettingsContentForWebhookTest(t, []models.WebhookEndpoint{{ID: "wh-1", ProjectID: "project-1"}})
 	for _, expected := range []string{
-		`type="button" id="webhook_rotate_secret" class="btn btn-ghost btn-xs" hidden>Rotate Secret`,
-		`rotate.hidden=true; rotate.onclick=null`,
-		`rotate.onclick=()=>rotateSecret(id,pid,signal)`,
-		`'/rotate-secret?project_id='+encodeURIComponent(pid)`,
-		`form.querySelector('#webhook_secret_display').value=secret`,
+		`type="button" id="webhook_rotate_secret"`,
+		`pendingSecret=randomHex(32)`,
+		`event.detail.parameters.replacement_secret=pendingSecret`,
+		`draft=null; pendingSecret=''`,
+		`form.querySelector('#webhook_secret_display').value=pendingSecret`,
 	} {
 		if !strings.Contains(out, expected) {
 			t.Errorf("webhook editor missing rotation control or behavior %q", expected)
