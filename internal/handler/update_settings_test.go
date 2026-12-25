@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/buildinfo"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/stretchr/testify/require"
 )
@@ -111,4 +112,38 @@ func TestUpdateSettingsCheck(t *testing.T) {
 	require.Contains(t, check("").Body.String(), "up to date")
 	require.False(t, coordinator.Snapshot().AutomaticUpdates)
 	require.EqualValues(t, 3, calls.Load())
+}
+
+func TestUpdateSettingsHostedReadOnly(t *testing.T) {
+	h := NewStoreTestContext(t).handler
+	project := createProject(t, h, "Hosted")
+	current := update.CurrentBuild{Build: buildinfo.Build{Version: "1.2.1"}, Distribution: buildinfo.DistributionHosted}
+	coordinator := update.NewCoordinator(nil, current, "stable", nil, nil, false, "", nil)
+	coordinator.SetManagedStateProvider(func() update.ManagedUpdateState {
+		return update.ManagedUpdateState{Active: true, State: update.StateSucceeded, DesiredVersion: current.Version}
+	})
+	h.SetUpdateCoordinator(coordinator)
+	e := echo.New()
+	e.GET("/settings/updates", h.UpdateSettings)
+	e.POST("/settings/updates", h.UpdateSettings)
+	request := func(method, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/settings/updates?project_id="+project.ID, strings.NewReader(body))
+		req.Header.Set("HX-Request", "true")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := request(http.MethodGet, "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	page := rec.Body.String()
+	require.Contains(t, page, "Version 1.2.1")
+	require.Contains(t, page, "Your host manages updates automatically.")
+	require.NotContains(t, page, "Check for updates")
+	require.NotContains(t, page, "automatic_updates")
+	require.NotContains(t, page, "Save changes")
+	require.NotContains(t, page, "is available")
+	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "action=check").Code)
+	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "automatic_updates=false").Code)
+	require.True(t, coordinator.Snapshot().AutomaticUpdates)
 }
