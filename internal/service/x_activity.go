@@ -76,7 +76,7 @@ func (r *xRuntime) leaveStream() {
 		delete(r.streams, r.c.Scope)
 	}
 }
-func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToken) error {
+func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToken, catchUp bool) error {
 	r.mu.Lock()
 	s := r.streams[r.c.Scope]
 	active := s != nil && s.members[r.c.Account] == r
@@ -112,6 +112,9 @@ func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToke
 	}
 	if id == "" {
 		charges++
+	}
+	if catchUp {
+		charges++ // At least one request to check for missed mentions.
 	}
 	r.warnStreamCap(ctx, g, charges)
 	if id == "" {

@@ -184,7 +184,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			case <-r.connected:
 			default:
 			}
-			if e = r.joinStream(ctx, g, t); e != nil {
+			if e = r.joinStream(ctx, g, t, catchUp); e != nil {
 				fallback(e)
 			} else {
 				joined = true
