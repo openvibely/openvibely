@@ -1153,9 +1153,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/workers", h.UpdateWorkerSettings)
 	e.POST("/workers/projects/:projectId/limit", h.UpdateProjectWorkerLimit)
 	// Worker stats polling endpoints
-	e.GET("/workers/stats/global", h.GlobalWorkerStats)
-	e.GET("/workers/stats/projects", h.ProjectWorkerStats)
-	e.GET("/workers/stats/models", h.ModelWorkerStats)
 
 	// Capacity API endpoints
 	e.POST("/api/schedules/:id/toggle", h.APIToggleScheduleEnabled)

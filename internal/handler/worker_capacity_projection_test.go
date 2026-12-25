@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,9 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Worker capacity polls read the compact project list, pending task counts, and
+// Live snapshots read compact project and model lists, pending task counts, and
 // global worker settings once each.
-const workerCapacityPollSQLStatementCount = 3
+const workerCapacitySnapshotSQLStatementCount = 4
 
 // TestHandlerWorkerCapacityRowsUseCompactProjectProjection exercises every
 // Workers render that constructs capacity rows. Large project-only metadata
@@ -47,9 +48,9 @@ func TestHandlerWorkerCapacityRowsUseCompactProjectProjection(t *testing.T) {
 		run        func() *httptest.ResponseRecorder
 	}{
 		{
-			name: "three-second poll",
+			name: "Workers settings fragment",
 			run: func() *httptest.ResponseRecorder {
-				return htmxGet(e, "/workers/stats/projects")
+				return htmxGet(e, "/workers")
 			},
 		},
 		{
@@ -96,22 +97,20 @@ func TestHandlerWorkerCapacityRowsUseCompactProjectProjection(t *testing.T) {
 		t.Fatalf("render full-row baseline: %v", err)
 	}
 	fullStatementCount := counter.Snapshot().Requests
-	if fullStatementCount != workerCapacityPollSQLStatementCount {
-		t.Fatalf("full-row baseline statements = %d, want %d", fullStatementCount, workerCapacityPollSQLStatementCount)
+	if fullStatementCount != workerCapacitySnapshotSQLStatementCount {
+		t.Fatalf("full-row baseline statements = %d, want %d", fullStatementCount, workerCapacitySnapshotSQLStatementCount)
 	}
 
 	counter.Reset()
 	counter.SetEnabled(true)
-	compactTable := htmxGet(e, "/workers/stats/projects")
+	compactTable, ok := h.workerCapacitySnapshot(ctx)
 	counter.SetEnabled(false)
-	if compactTable.Code != http.StatusOK {
-		t.Fatalf("compact poll status = %d, want %d", compactTable.Code, http.StatusOK)
-	}
-	if compactTable.Body.String() != fullTable {
-		t.Fatalf("compact poll fragment changed:\ncompact=%s\nfull=%s", compactTable.Body.String(), fullTable)
+	require.True(t, ok)
+	if compactTable != fullTable {
+		t.Fatalf("compact snapshot fragment changed:\ncompact=%s\nfull=%s", compactTable, fullTable)
 	}
 	if compactStatementCount := counter.Snapshot().Requests; compactStatementCount != fullStatementCount {
-		t.Fatalf("compact poll statements = %d, full-row baseline statements = %d", compactStatementCount, fullStatementCount)
+		t.Fatalf("compact snapshot statements = %d, full-row baseline statements = %d", compactStatementCount, fullStatementCount)
 	}
 	assertWorkerCapacityProjectProjection(t, counter, 0)
 
@@ -145,7 +144,14 @@ func renderFullProjectWorkerStats(ctx context.Context, h *Handler) (string, erro
 	}
 	maxWorkers, _ := h.workerRepo.GetMaxWorkers(ctx)
 	var body bytes.Buffer
-	if err := pages.ProjectStatsTableBody(maxWorkers, h.workerSvc.NumWorkers(), h.workerSvc.TotalRunning(), h.workerSvc.QueueSize(), projectStats).Render(ctx, &body); err != nil {
+	if err := pages.ProjectStatsTableBody(maxWorkers, h.workerSvc.TotalRunning(), h.workerSvc.QueueSize(), projectStats).Render(ctx, &body); err != nil {
+		return "", err
+	}
+	models, ok := h.buildModelWorkerStatsList(ctx)
+	if !ok {
+		return "", errors.New("model capacity unavailable")
+	}
+	if err := pages.ModelStatsTableBody(models).Render(ctx, &body); err != nil {
 		return "", err
 	}
 	return body.String(), nil

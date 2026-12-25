@@ -1487,33 +1487,6 @@ func TestUpdateProjectWorkerLimit_Zero_RemovesLimit(t *testing.T) {
 	}
 }
 
-// ---- GlobalWorkerStats / ProjectWorkerStats / ModelWorkerStats ----
-
-func TestGlobalWorkerStats(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	rec := tc.HTTP().Get("/workers/stats/global").Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-}
-
-func TestProjectWorkerStats(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	tc.CreateProject().Build()
-	rec := tc.HTTP().Get("/workers/stats/projects").Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-}
-
-func TestModelWorkerStats(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	rec := tc.HTTP().Get("/workers/stats/models").Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-}
-
 // ---- Capacity API ----
 
 func TestGetProjectCapacity_NotFound(t *testing.T) {
