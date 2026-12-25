@@ -1058,6 +1058,47 @@ func TestXPollPagination(t *testing.T) {
 	}
 }
 
+func TestXRecoveryAfterInterruptedPagination(t *testing.T) {
+	ctx, r, api, g := setupXPoll(t)
+	origin, err := r.db.Inbound(ctx, g.C.ID, "99", g.C.Account)
+	require.NoError(t, err)
+	require.NoError(t, r.base.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	r.base.channelChatRunner = func(context.Context, ChannelChatRunRequest) {}
+	require.NoError(t, r.db.XAdvanceCheckpoint(ctx, g.C, "poll", "100"))
+	var requests []string
+	api.Hook = func(req *http.Request) (int, string) {
+		q := req.URL.Query()
+		requests = append(requests, q.Get("since_id")+"/"+q.Get("pagination_token"))
+		id, next := "109", "older"
+		switch len(requests) {
+		case 1:
+		case 2, 4:
+			return 503, "{}"
+		case 3:
+			id, next = "101", ""
+		case 5:
+			id, next = "110", ""
+		default:
+			t.Fatal("unexpected poll")
+		}
+		return 200, fmt.Sprintf(`{"data":[{"id":%q,"author_id":"77","conversation_id":"99","text":"hello","created_at":%q}],"meta":{"next_token":%q}}`, id, time.Now().UTC().Format(time.RFC3339), next)
+	}
+	require.Error(t, r.pollMentions(ctx, "poll"))
+	// A live frame advanced the checkpoint beyond the mention missed during the outage.
+	require.NoError(t, r.db.XAdvanceCheckpoint(ctx, g.C, "poll", "115"))
+	cursor := "115"
+	require.Error(t, r.pollMentionsFrom(ctx, "poll", &cursor))
+	require.NoError(t, r.pollMentionsFrom(ctx, "poll", &cursor))
+	require.Equal(t, []string{"100/", "100/older", "100/older", "109/", "109/"}, requests)
+	id, page, err := r.db.Checkpoint(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, "115", id)
+	require.Empty(t, page)
+	queued, err := r.base.threadInputRepo.ListPendingForChat(ctx, origin.Project)
+	require.NoError(t, err)
+	require.Len(t, queued, 2, "three mentions including the first chat turn")
+}
+
 func TestXPollRejectedMentionCheckpoint(t *testing.T) {
 	ctx, r, api, g := setupXPoll(t)
 	db := r.db

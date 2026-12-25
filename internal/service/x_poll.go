@@ -81,6 +81,35 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryC
 			return err
 		}
 	}
+	if err := r.pollMentionBatch(ctx, lease, &state, saved != ""); err != nil {
+		return err
+	}
+	// A continuation only fetches older mentions. During reconnect, also
+	// cover arrivals since its first page, even if the live cursor moved on.
+	if recoveryCursor != nil && state.Token != "" {
+		state = xPollState{Since: state.Newest}
+		if err := r.savePollState(ctx, lease, &state); err != nil {
+			return err
+		}
+		if err := r.pollMentionBatch(ctx, lease, &state, true); err != nil {
+			return err
+		}
+	}
+	if state.Newest != "" || saved != "" {
+		return r.db.XSavePoll(ctx, r.c, lease, state.Newest, "")
+	}
+	return nil
+}
+
+func (r *xRuntime) savePollState(ctx context.Context, lease string, state *xPollState) error {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return r.db.XSavePoll(ctx, r.c, lease, "", "x-poll:"+string(data))
+}
+
+func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xPollState, saved bool) error {
 	q := url.Values{"max_results": {"100"}, "tweet.fields": {"author_id,conversation_id,referenced_tweets,created_at,note_tweet"}}
 	if xNumeric.MatchString(state.Since) {
 		q.Set("since_id", state.Since)
@@ -89,13 +118,6 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryC
 			state.Start = time.Now().UTC().Add(-5 * time.Minute).Format(time.RFC3339)
 		}
 		q.Set("start_time", state.Start)
-	}
-	save := func() error {
-		data, err := json.Marshal(state)
-		if err != nil {
-			return err
-		}
-		return r.db.XSavePoll(ctx, r.c, lease, "", "x-poll:"+string(data))
 	}
 	type mention struct {
 		XTweet
@@ -166,7 +188,7 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryC
 	// Pin the original query before any partial handoff advances the live ID.
 	// Save the continuation only once every fetched post has been handled.
 	if pageErr != nil && len(batch) > 0 {
-		if err := save(); err != nil {
+		if err := r.savePollState(ctx, lease, state); err != nil {
 			return err
 		}
 	}
@@ -193,16 +215,14 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryC
 		}
 	}
 	if pageErr != nil {
-		if len(batch) > 0 || saved != "" || token != "" {
+		if len(batch) > 0 || saved || token != "" {
 			state.Token, state.Newest = token, last
-			if err := save(); err != nil {
+			if err := r.savePollState(ctx, lease, state); err != nil {
 				return err
 			}
 		}
 		return pageErr
 	}
-	if last != "" || saved != "" {
-		return r.db.XSavePoll(ctx, r.c, lease, last, "")
-	}
+	state.Newest = last
 	return nil
 }
