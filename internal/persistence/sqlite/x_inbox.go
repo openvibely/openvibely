@@ -12,11 +12,19 @@ import (
 // IDs by length then lexically so unsigned IDs need no SQLite integer cast.
 // A page can change without advancing the ID. Older events keep both values intact.
 const xCheckpointCurrent = `(length(?1),?1) >= (length(checkpoint),checkpoint)`
-const xAdvanceCheckpoint = `UPDATE channel_runtime SET
- checkpoint=CASE WHEN ` + xCheckpointCurrent + ` THEN ?1 ELSE checkpoint END,
- pagination=CASE WHEN ` + xCheckpointCurrent + ` THEN ?5 ELSE pagination END
- WHERE connection_id=?2 AND lease=?3 AND lease<>'' AND expires>unixepoch()
+const xCheckpointUpdate = `UPDATE channel_runtime SET
+ checkpoint=CASE WHEN ` + xCheckpointCurrent + ` THEN ?1 ELSE checkpoint END, `
+const xCheckpointOwner = ` WHERE connection_id=?2 AND lease=?3 AND lease<>'' AND expires>unixepoch()
  AND EXISTS(SELECT 1 FROM channel_connections WHERE id=?2 AND provider='x' AND enabled AND revision=?4)`
+
+// A live event may advance the ID, but only the poller can replace an
+// interrupted backfill. Its original query must survive newer stream events.
+const xAdvanceCheckpoint = xCheckpointUpdate + `pagination=CASE WHEN pagination GLOB 'x-poll:*' THEN pagination
+ WHEN ` + xCheckpointCurrent + ` THEN ?5 ELSE pagination END` + xCheckpointOwner
+
+func (s *ChannelStore) XSavePoll(ctx context.Context, c channel.Connection, lease, id, page string) error {
+	return channelChange(execBoundSQLite(ctx, s.db, xCheckpointUpdate+`pagination=?5`+xCheckpointOwner, id, c.ID, lease, c.Revision, page))
+}
 
 func (s *ChannelStore) XAdvanceCheckpoint(ctx context.Context, c channel.Connection, lease, id string) error {
 	return channelChange(execBoundSQLite(ctx, s.db, xAdvanceCheckpoint, id, c.ID, lease, c.Revision, ""))

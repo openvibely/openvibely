@@ -951,10 +951,15 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	require.EqualValues(t, 1, recoveryPolls.Load())
 }
 
-func TestXPollRejectedMentionCheckpoint(t *testing.T) {
+func setupXPoll(t *testing.T) (context.Context, *xRuntime, *xfixture.API, persistence.XGrant) {
+	t.Helper()
 	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
 	db := x.db
 	o, err := db.Inbound(ctx, g.C.ID, "99", g.C.Account)
+	require.NoError(t, err)
+	g.C.Config = `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`
+	require.NoError(t, db.XCommit(ctx, o.Project, g, false, false))
+	g, err = db.XLoad(ctx, g.C.ID)
 	require.NoError(t, err)
 	verifyXIntakeSender(t, ctx, x, o.Project, g.C.ID)
 	change := channel.Changes{Provider: "x"}
@@ -967,7 +972,95 @@ func TestXPollRejectedMentionCheckpoint(t *testing.T) {
 	_, err = db.Permissions(ctx, o.Project, []channel.Changes{change}, true)
 	require.NoError(t, err)
 	require.NoError(t, db.Acquire(ctx, g.C, "poll"))
-	r := &xRuntime{XAccounts: x, c: g.C}
+	return ctx, &xRuntime{XAccounts: x, c: g.C}, api, g
+}
+
+func TestXPollPagination(t *testing.T) {
+	for _, mode := range []string{"complete", "resume", "expired", "repeated"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, r, api, g := setupXPoll(t)
+			db := r.db
+			origin, err := db.Inbound(ctx, g.C.ID, "99", g.C.Account)
+			require.NoError(t, err)
+			require.NoError(t, r.base.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+			r.base.channelChatRunner = func(context.Context, ChannelChatRunRequest) {}
+			require.NoError(t, db.XAdvanceCheckpoint(ctx, g.C, "poll", "100"))
+			var requests []string
+			api.Hook = func(req *http.Request) (int, string) {
+				q := req.URL.Query()
+				require.Equal(t, "100", q.Get("since_id"))
+				token := q.Get("pagination_token")
+				requests = append(requests, token)
+				require.LessOrEqual(t, len(requests), 20)
+				page := 1
+				if token != "" {
+					_, err := fmt.Sscanf(token, "page%d", &page)
+					require.NoError(t, err)
+				}
+				if page == 9 && len(requests) == 9 {
+					switch mode {
+					case "resume", "expired":
+						return 503, "{}"
+					case "repeated":
+						return 200, `{"meta":{"next_token":"page9"}}`
+					}
+				}
+				if mode == "expired" && len(requests) == 10 {
+					return 400, "{}"
+				}
+				next := ""
+				if page < 9 {
+					next = fmt.Sprintf("page%d", page+1)
+				}
+				return 200, fmt.Sprintf(`{"data":[{"id":"%d","author_id":"77","conversation_id":"99","text":"hello","created_at":%q}],"meta":{"next_token":%q}}`, 110-page, time.Now().UTC().Format(time.RFC3339), next)
+			}
+			err = r.pollMentions(ctx, "poll")
+			if mode != "complete" {
+				require.Error(t, err)
+				require.Len(t, requests, 9)
+				queued, e := r.base.threadInputRepo.ListPendingForChat(ctx, origin.Project)
+				require.NoError(t, e)
+				require.Len(t, queued, 7, "first mention started a chat, seven queued before retry")
+				current, e := db.XLoad(ctx, g.C.ID)
+				require.NoError(t, e)
+				require.Equal(t, g.Used+17*g.Estimate, current.Used, "nine reads and eight processed mentions")
+				require.NoError(t, db.Release(ctx, g.C.ID, "poll"))
+				require.NoError(t, db.Acquire(ctx, g.C, "restart"))
+				if mode == "resume" {
+					require.NoError(t, db.XAdvanceCheckpoint(ctx, g.C, "restart", "115"))
+				}
+				restarted := &xRuntime{XAccounts: r.XAccounts, c: g.C}
+				err = restarted.pollMentions(ctx, "restart")
+			}
+			require.NoError(t, err)
+			id, page, err := db.Checkpoint(ctx, g.C.ID)
+			require.NoError(t, err)
+			require.Empty(t, page)
+			queued, err := r.base.threadInputRepo.ListPendingForChat(ctx, origin.Project)
+			require.NoError(t, err)
+			require.Len(t, queued, 8, "nine distinct mentions, including the first chat turn")
+			if mode == "resume" {
+				require.Equal(t, "115", id)
+			} else {
+				require.Equal(t, "109", id)
+			}
+			switch mode {
+			case "complete":
+				require.Len(t, requests, 9)
+			case "resume":
+				require.Equal(t, []string{"page9"}, requests[9:])
+			case "expired":
+				require.Equal(t, []string{"page9", ""}, requests[9:11])
+			case "repeated":
+				require.Equal(t, "", requests[9])
+			}
+		})
+	}
+}
+
+func TestXPollRejectedMentionCheckpoint(t *testing.T) {
+	ctx, r, api, g := setupXPoll(t)
+	db := r.db
 	var cursors []string
 	api.Hook = func(req *http.Request) (int, string) {
 		require.Equal(t, "/2/users/11/mentions", req.URL.Path)

@@ -447,6 +447,9 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 	if res.StatusCode >= 500 || res.StatusCode == 408 || res.StatusCode == 409 {
 		return errXTransport
 	}
+	if res.StatusCode == http.StatusBadRequest && req.URL.Query().Has("pagination_token") && strings.HasSuffix(req.URL.Path, "/mentions") {
+		return errXInvalidPage
+	}
 	if res.StatusCode >= 400 {
 		return fmt.Errorf("%w (%d)", errXRejected, res.StatusCode)
 	}
