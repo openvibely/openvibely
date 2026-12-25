@@ -38,6 +38,8 @@ type XMention struct {
 type XStore interface {
 	XSavePoll(context.Context, channel.Connection, string, string, string) error
 	XAdvanceCheckpoint(context.Context, channel.Connection, string, string) error
+	XStagePoll(context.Context, channel.Connection, string, string, []XMention) error
+	XPollMention(context.Context, string, string, string) (XMention, error)
 	XStageMention(context.Context, channel.Connection, string, XMention) (bool, error)
 	XNextMention(context.Context, string, string) (XMention, error)
 	XDiscardMention(context.Context, string, string, int64) error

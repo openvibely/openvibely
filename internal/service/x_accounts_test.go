@@ -1256,6 +1256,54 @@ func TestXPollInitialConnectionBoundary(t *testing.T) {
 	require.Equal(t, "105", cursor)
 }
 
+func TestXPollTwoPageBudget(t *testing.T) {
+	ctx, r, api, g := setupXPoll(t)
+	db := r.db
+	origin, err := db.Inbound(ctx, g.C.ID, "99", g.C.Account)
+	require.NoError(t, err)
+	require.NoError(t, r.base.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	delivered := make(chan string, 2)
+	r.base.channelChatRunner = func(_ context.Context, req ChannelChatRunRequest) { delivered <- req.Message }
+	require.NoError(t, db.XAdvanceCheckpoint(ctx, g.C, "poll", "100"))
+	require.NoError(t, db.XReserve(ctx, g, g.Cap-2*g.Estimate))
+	var requests []string
+	api.Hook = func(req *http.Request) (int, string) {
+		token := req.URL.Query().Get("pagination_token")
+		requests = append(requests, token)
+		id, next := "102", "older"
+		if token == "older" {
+			id, next = "101", ""
+		}
+		return 200, fmt.Sprintf(`{"data":[{"id":%q,"author_id":"77","conversation_id":"99","text":"command %s","created_at":"2025-01-01T00:00:00Z"}],"meta":{"next_token":%q}}`, id, id, next)
+	}
+	var retry channel.RetryAfter
+	require.ErrorAs(t, r.pollMentions(ctx, "poll"), &retry)
+	require.Equal(t, []string{"", "older"}, requests)
+	require.Empty(t, delivered)
+	require.NoError(t, db.Release(ctx, g.C.ID, "poll"))
+	g.Cap += 2 * g.Estimate
+	require.NoError(t, db.XCommit(ctx, origin.Project, g, false, false))
+	g, err = db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.NoError(t, db.Acquire(ctx, g.C, "restart"))
+	restarted := &xRuntime{XAccounts: r.XAccounts, c: g.C}
+	require.NoError(t, restarted.pollMentions(ctx, "restart"), requests)
+	require.Equal(t, []string{"", "older"}, requests)
+	select {
+	case text := <-delivered:
+		require.Contains(t, text, "command 101")
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing oldest command")
+	}
+	queued, err := r.base.threadInputRepo.ListPendingForChat(ctx, origin.Project)
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	id, page, err := db.Checkpoint(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, "102", id)
+	require.Empty(t, page)
+}
+
 func TestXPollBudgetResumeAfterRejectedMention(t *testing.T) {
 	for _, mode := range []string{"poll", "recovery", "continuation"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1288,9 +1336,9 @@ func TestXPollBudgetResumeAfterRejectedMention(t *testing.T) {
 			}
 			var retry channel.RetryAfter
 			require.ErrorAs(t, r.pollMentions(ctx, "poll"), &retry)
-			// Allow just one more read and one mention after restarting.
+			// Allow just the remaining mention after restarting.
 			require.NoError(t, db.Release(ctx, g.C.ID, "poll"))
-			g.Cap += 2 * g.Estimate
+			g.Cap += g.Estimate
 			require.NoError(t, db.XCommit(ctx, origin.Project, g, false, false))
 			g, err = db.XLoad(ctx, g.C.ID)
 			require.NoError(t, err)
@@ -1307,10 +1355,10 @@ func TestXPollBudgetResumeAfterRejectedMention(t *testing.T) {
 			require.NoError(t, err)
 			require.Empty(t, page)
 			if mode == "continuation" {
-				require.Equal(t, []string{"100/older", "100/older"}, requests)
+				require.Equal(t, []string{"100/older"}, requests)
 				require.Equal(t, "109", id)
 			} else {
-				require.Equal(t, []string{"100/", "101/"}, requests)
+				require.Equal(t, []string{"100/"}, requests)
 				if mode == "recovery" {
 					require.Equal(t, "115", id)
 				} else {

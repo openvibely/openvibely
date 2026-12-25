@@ -122,18 +122,32 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			continue
 		}
 		if !listening {
-			// A saved subscription can have missed mentions during downtime,
-			// even when this account opens the app's first stream.
-			catchUp = g.Subscription != ""
-			if !catchUp {
-				// A budget pause removes the subscription, but an interrupted
-				// poll still needs to finish when the stream returns.
-				_, saved, err := r.db.Checkpoint(ctx, r.c.ID)
-				if err != nil {
+			// Serve saved polls before spending the replenished budget on
+			// subscription lookup or opening the shared stream.
+			_, saved, err := r.db.Checkpoint(ctx, r.c.ID)
+			if err != nil {
+				return err
+			}
+			data, interrupted := strings.CutPrefix(saved, xPollPrefix)
+			if interrupted {
+				var state xPollState
+				if err := json.Unmarshal([]byte(data), &state); err != nil {
 					return err
 				}
-				catchUp = strings.HasPrefix(saved, xPollPrefix)
+				if len(state.Pending) > 0 {
+					if err := r.drainPoll(ctx, gen.Lease, &state); err != nil {
+						if current, e := r.db.XLoad(ctx, r.c.ID); e == nil && xBudgetExhausted(current) {
+							continue
+						}
+						return err
+					}
+					if err := r.savePollState(ctx, gen.Lease, &state); err != nil {
+						return err
+					}
+					continue // Recheck the balance before reconnecting.
+				}
 			}
+			catchUp = g.Subscription != "" || interrupted
 			r.streamAlert(ctx, xStreamBudget, false)
 			// Recover committed mentions even if no more frames arrive.
 			r.wakeInbox()
@@ -305,18 +319,22 @@ func (r *xRuntime) processNextMention(ctx context.Context) error {
 	if err != nil || m.Seq == 0 {
 		return err
 	}
-	var t XTweet
-	if r.unseal(grantLabel(r.c)+"/mention/"+m.ID, m.Sealed, &t) != nil || t.ID != m.ID {
-		return channel.ErrTerminal
-	}
-	if err := r.acceptMention(ctx, r.lease, t, m); err != nil {
-		return err
-	}
-	if err := r.db.XDiscardMention(ctx, r.c.ID, r.lease, m.Seq); err != nil {
+	if err := r.consumeMention(ctx, r.lease, m); err != nil {
 		return err
 	}
 	r.wakeInbox()
 	return nil
+}
+
+func (r *xRuntime) consumeMention(ctx context.Context, lease string, m persistence.XMention) error {
+	var t XTweet
+	if r.unseal(grantLabel(r.c)+"/mention/"+m.ID, m.Sealed, &t) != nil || t.ID != m.ID {
+		return channel.ErrTerminal
+	}
+	if err := r.acceptMention(ctx, lease, t, m); err != nil {
+		return err
+	}
+	return r.db.XDiscardMention(ctx, r.c.ID, lease, m.Seq)
 }
 
 func (r *xRuntime) acceptStream(ctx context.Context, lease string, t XTweet) error {
