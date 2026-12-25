@@ -642,7 +642,7 @@ func TestLifecycleRepo_ExecutionLifecycle(t *testing.T) {
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := createLifecycleTestAgent(t, agentRepo)
 
@@ -727,7 +727,7 @@ func TestLifecycleRepo_TaskRunFreshnessUsesRunHeadNotLateHookRows(t *testing.T) 
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := createLifecycleTestAgent(t, agentRepo)
 	task := &models.Task{ProjectID: "default", Title: "Lifecycle Freshness", Category: models.CategoryActive, Status: models.StatusCompleted, Prompt: "p"}
@@ -772,7 +772,7 @@ func TestLifecycleRepo_IdempotencyKeyLookup(t *testing.T) {
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := createLifecycleTestAgent(t, agentRepo)
 	task := &models.Task{ProjectID: "default", Title: "Idemp", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
@@ -810,7 +810,7 @@ func TestLifecycleRepo_ExecutionEvents(t *testing.T) {
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := createLifecycleTestAgent(t, agentRepo)
 	task := &models.Task{ProjectID: "default", Title: "Trace", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
@@ -849,7 +849,7 @@ func TestLifecycleRepo_ListExecutionEventsForProjectFiltersOwnership(t *testing.
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectA := &models.Project{Name: "Lifecycle Repo Project A"}
 	if err := projectRepo.Create(ctx, projectA); err != nil {
@@ -916,7 +916,7 @@ func TestLifecycleRepo_GetExecutionForTaskProjectFiltersOwnership(t *testing.T) 
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectA := &models.Project{Name: "Lifecycle Execution Project A"}
 	if err := projectRepo.Create(ctx, projectA); err != nil {
@@ -999,7 +999,7 @@ func TestLifecycleRepo_ListExecutionsForTask_NewestFirst(t *testing.T) {
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := createLifecycleTestAgent(t, agentRepo)
 	task := &models.Task{ProjectID: "default", Title: "Order Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
@@ -1072,7 +1072,7 @@ func TestLifecycleRepo_ListExecutionsForTaskPage_BoundedKeysetAndDirection(t *te
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := createLifecycleTestAgent(t, agentRepo)
 	task := &models.Task{ProjectID: "default", Title: "Lifecycle Page Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
@@ -1204,7 +1204,7 @@ func TestLifecycleRepo_ListExecutionsForTaskPage_LimitAndQueryPlan(t *testing.T)
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agent := createLifecycleTestAgent(t, agentRepo)
 	task := &models.Task{ProjectID: "default", Title: "Large Lifecycle Page", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
 	if err := taskRepo.Create(ctx, task); err != nil {
@@ -1264,7 +1264,7 @@ func TestLifecycleRepo_ListExecutionsForTask_DeterministicIDTieBreak(t *testing.
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := createLifecycleTestAgent(t, agentRepo)
 	task := &models.Task{ProjectID: "default", Title: "Tie Order Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
@@ -1310,7 +1310,7 @@ func TestLifecycleRepo_IdempotencyAllowsRetryAfterFailure(t *testing.T) {
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := createLifecycleTestAgent(t, agentRepo)
 	task := &models.Task{ProjectID: "default", Title: "Retry", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
@@ -1360,7 +1360,7 @@ func TestLifecycleRepo_HasNewerTaskRunUsesCreationOrderForSameSecondRuns(t *test
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := createLifecycleTestAgent(t, agentRepo)
 	task := &models.Task{ProjectID: "default", Title: "Run order", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
@@ -1471,7 +1471,7 @@ func TestLifecycleRepo_PatchExecutionOutputSkills(t *testing.T) {
 	agentRepo := NewAgentRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewLifecycleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := createLifecycleTestAgent(t, agentRepo)
 	task := &models.Task{

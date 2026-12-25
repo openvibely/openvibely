@@ -36,7 +36,7 @@ func TestTaskService_ListNormalizesActiveTerminalTasks(t *testing.T) {
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	orphan := &models.Task{
 		ProjectID: "default",
@@ -87,7 +87,7 @@ func TestTaskService_UpdateCategoryStartsPlannerForBacklogSwarmParent(t *testing
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	startImmediately := false
 
 	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred category swarm", Prompt: "Plan this later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
@@ -124,7 +124,7 @@ func TestTaskService_Create_DefaultsStatus(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -148,7 +148,7 @@ func TestTaskService_Create_NormalizesPriority(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	svc := NewTaskService(taskRepo, env.Attachments, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	cases := []struct {
 		name     string
@@ -189,7 +189,7 @@ func TestTaskService_Update_RejectsInvalidPriority(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	svc := NewTaskService(taskRepo, env.Attachments, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	for _, priority := range []int{0, -1, 5} {
 		t.Run(fmt.Sprintf("priority %d", priority), func(t *testing.T) {
@@ -221,7 +221,7 @@ func TestTaskService_Update_PersistsValidPriorities(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	svc := NewTaskService(taskRepo, env.Attachments, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	for priority := 1; priority <= 4; priority++ {
 		t.Run(fmt.Sprintf("priority %d", priority), func(t *testing.T) {
@@ -254,7 +254,7 @@ func TestTaskService_Create_NormalizesTitlePromptAndDuplicateCheck(t *testing.T)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	svc := NewTaskService(taskRepo, env.Attachments, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	first := &models.Task{
 		ProjectID: "default",
@@ -294,7 +294,7 @@ func TestTaskService_CreateAndUpdateRejectNormalizedBlankTitlePrompt(t *testing.
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	svc := NewTaskService(taskRepo, env.Attachments, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	for _, tt := range []struct {
 		name string
@@ -338,7 +338,7 @@ func TestTaskService_Update_NormalizesTitlePromptAndDuplicateCheck(t *testing.T)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	svc := NewTaskService(taskRepo, env.Attachments, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	existing := &models.Task{ProjectID: "default", Title: "Existing title", Prompt: "existing prompt", Category: models.CategoryBacklog, Status: models.StatusPending}
 	require.NoError(t, svc.Create(ctx, existing))
@@ -368,7 +368,7 @@ func TestTaskService_Create_ActiveAutoSubmits(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -396,7 +396,7 @@ func TestTaskService_Create_NonActiveDoesNotSubmit(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -423,7 +423,7 @@ func TestTaskService_RunTask_ResumesGoalPausedByUserStop(t *testing.T) {
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetTaskGoalService(goalSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{ProjectID: "default", Title: "Stopped Goal Task", Category: models.CategoryBacklog, Status: models.StatusCancelled, Prompt: "continue"}
 	require.NoError(t, taskRepo.Create(ctx, task))
@@ -449,7 +449,7 @@ func TestTaskService_RunTask_DoesNotResumeExplicitlyPausedGoal(t *testing.T) {
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetTaskGoalService(goalSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{ProjectID: "default", Title: "Explicitly Paused Goal Task", Category: models.CategoryBacklog, Status: models.StatusCancelled, Prompt: "continue"}
 	require.NoError(t, taskRepo.Create(ctx, task))
@@ -474,7 +474,7 @@ func TestTaskService_UpdateStatus_RunningActiveResumesGoalPausedByUserStop(t *te
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetTaskGoalService(goalSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{ProjectID: "default", Title: "Status Start Task", Category: models.CategoryActive, Status: models.StatusCancelled, Prompt: "continue"}
 	require.NoError(t, taskRepo.Create(ctx, task))
@@ -503,7 +503,7 @@ func TestTaskService_UpdateCategory_ToActiveAutoSubmits(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -663,7 +663,7 @@ func TestWorkerService_Resize_DecreasesWorkerCount(t *testing.T) {
 }
 
 func TestTaskService_UpdateCategory_PromotesQueuedTaskThreadFollowupBeforeOriginalPrompt(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -705,7 +705,7 @@ func TestTaskService_UpdateCategory_PromotesQueuedTaskThreadFollowupBeforeOrigin
 }
 
 func TestTaskService_MoveTasksToActiveLaneRoutesSingleQueuedFollowupAndReturnsLaneConflict(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	threadRepo := env.ThreadInputs
@@ -740,7 +740,7 @@ func TestTaskService_MoveTasksToActiveLaneRoutesSingleQueuedFollowupAndReturnsLa
 func TestTaskService_MoveTasksToActiveLaneRoutesSingleFailedFollowupAndReturnsLaneConflict(t *testing.T) {
 	for _, status := range []models.ExecutionStatus{models.ExecFailed, models.ExecCancelled} {
 		t.Run(string(status), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			env := teststores.New(t)
 			taskRepo := env.Tasks
 			execRepo := env.Executions
@@ -774,7 +774,7 @@ func TestTaskService_MoveTasksToActiveLaneRoutesSingleFailedFollowupAndReturnsLa
 }
 
 func TestTaskService_MoveTasksToActiveLaneFencesConcurrentLifecycleOwnedTransition(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	threadRepo := env.ThreadInputs
@@ -810,7 +810,7 @@ func TestTaskService_MoveTasksToActiveLaneFencesConcurrentLifecycleOwnedTransiti
 }
 
 func TestTaskService_MoveTasksToActiveLaneFencesConcurrentFailedFollowupTransition(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	execRepo := env.Executions
@@ -841,7 +841,7 @@ func TestTaskService_MoveTasksToActiveLaneFencesConcurrentFailedFollowupTransiti
 }
 
 func TestTaskService_MoveTasksToActiveLaneRejectsLifecycleOwnedGroupBeforeSubmission(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	threadRepo := env.ThreadInputs
@@ -870,7 +870,7 @@ func TestTaskService_MoveTasksToActiveLaneRejectsLifecycleOwnedGroupBeforeSubmis
 }
 
 func TestTaskService_UpdateCategory_RollsBackDeferredActivationWhenReloadFails(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	svc := NewTaskService(taskRepo, env.Attachments, newTestWorkerService(t))
@@ -894,7 +894,7 @@ func TestTaskService_UpdateCategory_RollsBackDeferredActivationWhenReloadFails(t
 }
 
 func TestTaskService_UpdateCategory_RollsBackDeferredActivationWhenReloadContextIsCancelled(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	svc := NewTaskService(taskRepo, env.Attachments, newTestWorkerService(t))
@@ -912,14 +912,14 @@ func TestTaskService_UpdateCategory_RollsBackDeferredActivationWhenReloadContext
 	}
 
 	require.ErrorIs(t, svc.UpdateCategory(ctx, task.ID, models.CategoryActive), context.Canceled)
-	got, err := taskRepo.GetByID(context.Background(), task.ID)
+	got, err := taskRepo.GetByID(context.WithoutCancel(ctx), task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, models.CategoryBacklog, got.Category)
 	assert.Equal(t, models.StatusFailed, got.Status)
 }
 
 func TestTaskService_UpdateCategory_QueuedFollowupRetryCreatesOneExecutionAfterActivationFailure(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -984,7 +984,7 @@ func TestTaskService_UpdateCategory_QueuedFollowupRetryCreatesOneExecutionAfterA
 }
 
 func TestTaskService_UpdateCategory_FailedFollowupRetryCreatesOneExecutionAfterActivationFailure(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -1048,7 +1048,7 @@ func TestTaskService_UpdateCategory_FailedFollowupRetryCreatesOneExecutionAfterA
 }
 
 func TestTaskService_RunTask_PromotesQueuedTaskThreadFollowupBeforeOriginalPrompt(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -1094,7 +1094,7 @@ func TestTaskService_RunTask_PromotesQueuedTaskThreadFollowupBeforeOriginalPromp
 }
 
 func TestTaskService_UpdateCategory_RetriesFailedTaskThreadFollowupBeforeOriginalPrompt(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -1127,7 +1127,7 @@ func TestTaskService_UpdateCategory_RetriesFailedTaskThreadFollowupBeforeOrigina
 }
 
 func TestTaskService_RunTask_DoesNotRerunOriginalPromptWhenQueuedFollowupPromotionFails(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
@@ -1158,7 +1158,7 @@ func TestTaskService_RunTask_ResetsStatusAndSubmits(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -1203,7 +1203,7 @@ func TestTaskService_RunTask_MovesBacklogToActive(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a task in backlog category
 	task := &models.Task{
@@ -1249,7 +1249,7 @@ func TestTaskService_RunTask_KeepsActiveCategory(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create task in backlog, then manually move to active via repo
 	// (avoids Create auto-submit which causes dedup issues in test)
@@ -1292,7 +1292,7 @@ func TestTaskService_RunTask_RunningNoOpDoesNotSubmit(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -1332,7 +1332,7 @@ func TestTaskService_RunTask_QueuedNoOpDoesNotSubmit(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -1372,7 +1372,7 @@ func TestTaskService_MoveCompletedActiveToCompleted(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectB := &models.Project{Name: "Move completed service project B"}
 	require.NoError(t, env.Projects.Create(ctx, projectB))
@@ -1448,7 +1448,7 @@ func TestTaskService_Create_DuplicateTitle(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task1 := &models.Task{
 		ProjectID: "default",
@@ -1485,7 +1485,7 @@ func TestTaskService_Update_DuplicateTitle(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task1 := &models.Task{
 		ProjectID: "default",
@@ -1523,7 +1523,7 @@ func TestTaskService_Delete_TerminalizesRetainedSwarmChildren(t *testing.T) {
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	svc := NewTaskService(taskRepo, nil, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	parent := &models.Task{ProjectID: "default", Title: "Deleted swarm", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "p", SwarmRole: models.SwarmRoleParent, SwarmStatus: "current"}
 	require.NoError(t, taskRepo.Create(ctx, parent))
@@ -1566,7 +1566,7 @@ func TestTaskService_Delete_PreservesAttachmentsWhenDurableDeleteFails(t *testin
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, newTestWorkerService(t))
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Delete failure", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	path := filepath.Join(t.TempDir(), "attachment.txt")
@@ -1594,7 +1594,7 @@ func TestTaskService_Delete_RollsBackPendingSessionRetirementWhenDeleteFails(t *
 	uploadsDir := filepath.Join(t.TempDir(), "uploads")
 	svc := NewTaskService(taskRepo, env.Attachments, newTestWorkerService(t))
 	svc.SetDeletionUploadsDir(uploadsDir)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Failed delete pending owner", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	const sessionID = "cccccccccccccccccccccccccccccccc"
@@ -1629,7 +1629,7 @@ func TestTaskService_Delete_PreventsUploadMetadataRaceFromLeakingFile(t *testing
 	workerSvc := newTestWorkerService(t)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetDeletionUploadsDir(filepath.Join(t.TempDir(), "uploads"))
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Concurrent upload", Category: models.CategoryBacklog, Status: models.StatusRunning, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	require.NoError(t, env.Executions.Create(ctx, &models.Execution{ID: "race-exec", TaskID: task.ID, Status: models.ExecRunning, PromptSent: "prompt"}))
@@ -1666,7 +1666,7 @@ func TestTaskService_Delete_SerializesPendingPublicationAfterRetirement(t *testi
 	uploadsDir := filepath.Join(t.TempDir(), "uploads")
 	svc := NewTaskService(taskRepo, env.Attachments, newTestWorkerService(t))
 	svc.SetDeletionUploadsDir(uploadsDir)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Retired publication", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	const sessionID = "abababababababababababababababab"
@@ -1732,7 +1732,7 @@ func TestTaskService_Delete_RejectsPendingSessionOwnerAcquiredAfterCommitBeforeR
 	uploadsDir := filepath.Join(t.TempDir(), "uploads")
 	svc := NewTaskService(taskRepo, env.Attachments, newTestWorkerService(t))
 	svc.SetDeletionUploadsDir(uploadsDir)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	deletedTask := &models.Task{ProjectID: "default", Title: "Deleted pending owner", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	lateTask := &models.Task{ProjectID: "default", Title: "Late pending owner", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, deletedTask))
@@ -1774,7 +1774,7 @@ func TestTaskService_Delete_RejectsUnsafePendingUploadSessionBeforeCancellation(
 	workerSvc := newTestWorkerService(t)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetDeletionUploadsDir(filepath.Join(t.TempDir(), "uploads"))
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Unsafe pending upload", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	require.NoError(t, env.ThreadInputs.CreateQueued(ctx, &models.ThreadInput{
@@ -1797,7 +1797,7 @@ func TestTaskService_Delete_RejectsPendingUploadsWithoutConfiguredRoot(t *testin
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	svc := NewTaskService(taskRepo, env.Attachments, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Missing upload root", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	require.NoError(t, env.ThreadInputs.CreateQueued(ctx, &models.ThreadInput{
@@ -1822,7 +1822,7 @@ func TestTaskService_Delete_PreservesFilesStillReferencedByAnotherTask(t *testin
 	uploadsDir := filepath.Join(t.TempDir(), "uploads")
 	svc := NewTaskService(taskRepo, attachmentRepo, newTestWorkerService(t))
 	svc.SetDeletionUploadsDir(uploadsDir)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	first := &models.Task{ProjectID: "default", Title: "First owner", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	second := &models.Task{ProjectID: "default", Title: "Second owner", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, first))
@@ -1858,7 +1858,7 @@ func TestTaskService_Delete_PreservesExecutionLinkedSessionOwnedByAnotherProject
 	uploadsDir := filepath.Join(t.TempDir(), "uploads")
 	svc := NewTaskService(taskRepo, env.Attachments, newTestWorkerService(t))
 	svc.SetDeletionUploadsDir(uploadsDir)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := env.Stores
 	otherProject := &models.Project{Name: "Other project"}
 	require.NoError(t, stores.Projects.Create(ctx, otherProject))
@@ -1897,7 +1897,7 @@ func TestTaskService_Delete_SurfacesPostDeleteAttachmentCleanupFailure(t *testin
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, newTestWorkerService(t))
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Cleanup failure", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	nonEmptyDirectory := filepath.Join(t.TempDir(), "not-a-file")
@@ -1920,7 +1920,7 @@ func TestTaskService_Delete_DeletesAttachments(t *testing.T) {
 	attachmentRepo := env.Attachments
 	workerSvc := newTestWorkerService(t)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	chatAttachmentRepo := env.ChatAttachments
 	uploadsDir := filepath.Join(t.TempDir(), "uploads")
 	svc.SetDeletionUploadsDir(uploadsDir)
@@ -2048,7 +2048,7 @@ func TestTaskService_UpdateCategory_FromCompletedToActiveResetsStatus(t *testing
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a task in the completed category with completed status
 	task := &models.Task{
@@ -2119,7 +2119,7 @@ func TestTaskService_UpdateCategory_UnchangedScheduledOrNonRunnableDoesNotCancel
 			goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 			svc := NewTaskService(taskRepo, env.Attachments, workerSvc)
 			svc.SetTaskGoalService(goalSvc)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 			task := &models.Task{
 				ProjectID: "default",
@@ -2165,7 +2165,7 @@ func TestTaskService_CancelTask_AllowsActivePendingTask(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -2190,7 +2190,7 @@ func TestTaskService_CancelTask_DoesNotAllowOrdinaryScheduledPendingTask(t *test
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	svc := NewTaskService(taskRepo, env.Attachments, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -2218,7 +2218,7 @@ func TestTaskService_CancelTask_RunningTaskPreservesCancellationOrdering(t *test
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 	svc := NewTaskService(taskRepo, env.Attachments, workerSvc)
 	svc.SetTaskGoalService(goalSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -2239,7 +2239,7 @@ func TestTaskService_CancelTask_RunningTaskPreservesCancellationOrdering(t *test
 	}
 	observed := make(chan cancellationObservation, 1)
 	workerSvc.RegisterCancel(task.ID, func() {
-		beforeStatus, getErr := taskRepo.GetByID(context.Background(), task.ID)
+		beforeStatus, getErr := taskRepo.GetByID(context.WithoutCancel(ctx), task.ID)
 		if beforeStatus == nil {
 			observed <- cancellationObservation{markerSet: workerSvc.IsCancellationRequested(task.ID), err: getErr}
 			return
@@ -2284,7 +2284,7 @@ func TestTaskService_CancelTask_AllowsQueuedTask(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -2319,7 +2319,7 @@ func TestTaskService_CancelTaskObservedDoesNotCancelNewFollowup(t *testing.T) {
 	execRepo := env.Executions
 	worker := newTestWorkerService(t)
 	svc := NewTaskService(taskRepo, env.Attachments, worker)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Superseded Stop", Prompt: "test", Status: models.StatusRunning, Category: models.CategoryActive}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	old := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "old"}
@@ -2373,7 +2373,7 @@ func TestTaskService_ObserveTaskCancellationKeepsTaskAndCutoffTogether(t *testin
 	taskRepo := env.Tasks
 	execRepo := env.Executions
 	svc := NewTaskService(taskRepo, env.Attachments, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Atomic Stop Observation", Prompt: "test", Status: models.StatusRunning, Category: models.CategoryActive}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	old := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "old"}
@@ -2424,7 +2424,7 @@ func TestTaskService_CancelTaskRejectsRestartUntilCleanupFinishes(t *testing.T) 
 	taskRepo := env.Tasks
 	worker := newTestWorkerService(t)
 	svc := NewTaskService(taskRepo, env.Attachments, worker)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Rerun During Stop", Prompt: "test", Status: models.StatusRunning, Category: models.CategoryActive}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	observed, err := taskRepo.GetByID(ctx, task.ID)
@@ -2469,7 +2469,7 @@ func TestTaskService_CancelTask_ReturnsCategoryUpdateFailure(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -2501,7 +2501,7 @@ func TestTaskService_UpdateCategory_FromActiveToCompletedCancelsRunning(t *testi
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetTaskGoalService(goalSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a running task in the active category
 	task := &models.Task{
@@ -2545,7 +2545,7 @@ func TestTaskService_UpdateCategoryDemotionDoesNotCancelConcurrentFollowup(t *te
 	execRepo := env.Executions
 	worker := newTestWorkerService(t)
 	svc := NewTaskService(taskRepo, env.Attachments, worker)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Demotion Follow-up", Prompt: "test", Status: models.StatusRunning, Category: models.CategoryActive}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	old := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "old"}
@@ -2600,7 +2600,7 @@ func TestTaskService_UpdateCategory_FromActiveToCompletedCancelsQueued(t *testin
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetTaskGoalService(goalSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -2640,7 +2640,7 @@ func TestTaskService_UpdateCategory_SwarmParentCancelsChildren(t *testing.T) {
 		for _, destination := range []models.TaskCategory{models.CategoryBacklog, models.CategoryCompleted} {
 			t.Run(string(status)+"/"+string(destination), func(t *testing.T) {
 				env := teststores.New(t)
-				ctx := context.Background()
+				ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 				worker := newTestWorkerService(t)
 				svc := NewTaskService(env.Tasks, nil, worker)
 				svc.SetSwarmService(NewSwarmService(svc, env.Tasks, nil, worker))
@@ -2699,7 +2699,7 @@ func TestTaskService_UpdateCategory_FromScheduledCancelsWork(t *testing.T) {
 				goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 				svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 				svc.SetTaskGoalService(goalSvc)
-				ctx := context.Background()
+				ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 				task := &models.Task{
 					ProjectID: "default",
@@ -2746,7 +2746,7 @@ func TestTaskService_UpdateCategory_FromActiveToBacklogCancelsQueued(t *testing.
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetTaskGoalService(goalSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -2789,7 +2789,7 @@ func TestTaskService_UpdateCategory_ToActiveResumesGoalPausedByUserStop(t *testi
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetTaskGoalService(goalSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -2819,7 +2819,7 @@ func TestTaskService_UpdateCategory_FromRunningToActiveResetsStatus(t *testing.T
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a task with stale "running" status (e.g., prior execution finished without resetting)
 	task := &models.Task{
@@ -2859,7 +2859,7 @@ func TestTaskService_UpdateCategory_FromRunningToActiveResetsStatus(t *testing.T
 func TestTaskService_ActiveTaskWithCompletedStatusIsNotDeleted(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a task in the active category
 	task := &models.Task{
@@ -2936,7 +2936,7 @@ func TestTaskService_DeleteAll_CleansEveryUploadOwner(t *testing.T) {
 			uploadsDir := filepath.Join(t.TempDir(), "uploads")
 			svc := NewTaskService(taskRepo, attachmentRepo, newTestWorkerService(t))
 			svc.SetDeletionUploadsDir(uploadsDir)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			task := &models.Task{ProjectID: "default", Title: "Bulk " + tt.name, Category: tt.category, Status: models.StatusCompleted, Prompt: "test"}
 			require.NoError(t, taskRepo.Create(ctx, task))
 
@@ -2973,7 +2973,7 @@ func TestTaskService_DeleteAll_PreservesFilesWhenDurableDeleteFails(t *testing.T
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, newTestWorkerService(t))
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Bulk delete failure", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	path := filepath.Join(t.TempDir(), "attachment.txt")
@@ -2996,7 +2996,7 @@ func TestTaskService_DeleteAll_SurfacesCleanupFailureAfterDurableDelete(t *testi
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, newTestWorkerService(t))
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Bulk cleanup failure", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
 	nonEmptyDirectory := filepath.Join(t.TempDir(), "not-a-file")
@@ -3019,7 +3019,7 @@ func TestTaskService_DeleteAllCompleted(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create test projects
 	project1 := &models.Project{Name: "Test Project 1"}
@@ -3114,7 +3114,7 @@ func TestTaskService_DeleteAllBacklog(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create test projects
 	project1 := &models.Project{Name: "Test Project 1"}
@@ -3209,7 +3209,7 @@ func TestTaskService_ActivateAllBacklog(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create test projects
 	project1 := &models.Project{Name: "Test Project 1"}
@@ -3297,7 +3297,7 @@ func TestTaskService_ActivateAllBacklog_ResumesGoalPausedByUserStop(t *testing.T
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetTaskGoalService(goalSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Stopped Goal Activation Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3367,7 +3367,7 @@ func TestTaskService_ExecuteBacklogTasks_All(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create backlog tasks with different priorities
 	task1 := &models.Task{
@@ -3444,7 +3444,7 @@ func TestTaskService_ExecuteBacklogTasks_ResumesGoalPausedByUserStop(t *testing.
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc.SetTaskGoalService(goalSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -3476,7 +3476,7 @@ func TestTaskService_ExecuteBacklogTasks_FilterByPriority(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create backlog tasks with different priorities
 	taskLow := &models.Task{
@@ -3552,7 +3552,7 @@ func TestTaskService_ExecuteBacklogTasks_ReExecutesFailedTasks(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a failed backlog task
 	task := &models.Task{
@@ -3593,7 +3593,7 @@ func TestTaskService_ExecuteBacklogTasks_SkipsRunningTasks(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a running backlog task (edge case - shouldn't normally happen, but protects against it)
 	task := &models.Task{
@@ -3625,7 +3625,7 @@ func TestTaskService_ExecuteBacklogTasks_EmptyBacklog(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Execute with no backlog tasks
 	tasks, submitted, err := svc.ExecuteBacklogTasks(ctx, "default", 0)
@@ -3646,7 +3646,7 @@ func TestTaskService_ExecuteBacklogTasks_ReExecutesCompletedTasks(t *testing.T) 
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a completed task in backlog with urgent priority
 	completedTask := &models.Task{
@@ -3685,7 +3685,7 @@ func TestTaskService_ExecuteBacklogTasks_ReExecutesCompletedTasks(t *testing.T) 
 func TestTaskRepo_CountBacklogByPriority(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create backlog tasks with different priorities
 	tasks := []*models.Task{
@@ -3727,7 +3727,7 @@ func TestTaskService_Create_ChatTaskDoesNotAutoSubmit(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	chatTask := &models.Task{
 		ProjectID: "default",
@@ -3752,7 +3752,7 @@ func TestTaskService_Create_ChatTaskDoesNotAutoSubmit(t *testing.T) {
 func TestWorkerService_ProjectConcurrency_Tracking(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers = 2
 	maxW := 2
@@ -3862,7 +3862,7 @@ func TestWorkerService_ProjectConcurrency_NilProjectRepo(t *testing.T) {
 func TestWorkerService_ProjectConcurrency_MultipleProjects(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Project A: max 1 worker
 	maxA := 1
@@ -4071,7 +4071,7 @@ func TestWorkerService_DispatchPrunesNonPendingTasks(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Test Project"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -4126,7 +4126,7 @@ func TestWorkerService_DispatchPrunesNonActiveCategoryTasks(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Test Project"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -4179,7 +4179,7 @@ func TestTaskService_MoveTasksToActiveLaneRoutesSingleSwarmPlannerAndReturnsLane
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	startImmediately := false
 	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Lane move swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
 	require.NoError(t, err)
@@ -4196,7 +4196,7 @@ func TestTaskService_MoveTasksToActiveLaneFencesConcurrentSwarmParentTransition(
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	startImmediately := false
 	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Concurrent lane move swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
 	require.NoError(t, err)
@@ -4223,7 +4223,7 @@ func TestTaskService_ActivateAllBacklogStartsSwarmPlanner(t *testing.T) {
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Swarm Bulk Activation"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -4244,7 +4244,7 @@ func TestTaskService_ExecuteBacklogTasksStartsSwarmPlanner(t *testing.T) {
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	startImmediately := false
 	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred priority swarm", Prompt: "plan later", Category: models.CategoryBacklog, Priority: 3, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
@@ -4263,7 +4263,7 @@ func TestTaskService_ExecuteTasksByTagsStartsSwarmPlanner(t *testing.T) {
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	startImmediately := false
 	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred tagged swarm", Prompt: "plan later", Category: models.CategoryBacklog, Tag: models.TagBug, Priority: 4, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
@@ -4280,7 +4280,7 @@ func TestTaskService_ExecuteTasksByTagsRerunsCompletedSwarm(t *testing.T) {
 	for _, stages := range []bool{false, true} {
 		t.Run(fmt.Sprintf("review_and_merge=%v", stages), func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			ws := newTestWorkerService(t)
 			taskSvc := NewTaskService(env.Tasks, nil, ws)
 			swarm := NewSwarmService(taskSvc, env.Tasks, env.Executions, ws)
@@ -4423,7 +4423,7 @@ func TestTaskService_UpdateStatusPendingStartsSwarmPlanner(t *testing.T) {
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	startImmediately := false
 	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Active failed swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
@@ -4443,7 +4443,7 @@ func assertPlannerSubmittedForParent(t *testing.T, taskRepo persistence.TaskStor
 	assert.Equal(t, models.CategoryActive, planner.Category)
 	assert.Equal(t, models.StatusPending, planner.Status)
 
-	storedParent, err := taskRepo.GetByID(context.Background(), parentID)
+	storedParent, err := taskRepo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), parentID)
 	require.NoError(t, err)
 	require.NotNil(t, storedParent)
 	assert.Equal(t, models.CategoryActive, storedParent.Category)
@@ -4471,7 +4471,7 @@ func TestTaskService_ConcurrentStopRejectsActivation(t *testing.T) {
 				env := teststores.New(t)
 				worker := newTestWorkerService(t)
 				svc := NewTaskService(env.Tasks, env.Attachments, worker)
-				ctx := context.Background()
+				ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 				task := &models.Task{ProjectID: "default", Title: "Concurrent stop", Prompt: "original", Category: models.CategoryBacklog, Status: models.StatusRunning}
 				require.NoError(t, env.Tasks.Create(ctx, task))
 				agent, err := env.LLMConfigs.GetDefault(ctx)
@@ -4551,7 +4551,7 @@ func TestTaskService_RunTask_StoppingRejectionKeepsGoalPaused(t *testing.T) {
 	svc := NewTaskService(env.Tasks, env.Attachments, worker)
 	goals := NewTaskGoalService(env.TaskGoals, env.Tasks, nil)
 	svc.SetTaskGoalService(goals)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Stopped goal", Prompt: "continue", Category: models.CategoryActive, Status: models.StatusRunning}
 	require.NoError(t, env.Tasks.Create(ctx, task))
 	_, err := goals.SetGoal(ctx, task.ID, "Finish the work", GoalOptions{})
@@ -4575,7 +4575,7 @@ func TestTaskService_RunTask_StoppingRejectionKeepsGoalPaused(t *testing.T) {
 
 func TestTaskServiceBulkDeleteSkipsHandoff(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "In-flight handoff", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	require.NoError(t, env.Tasks.Create(ctx, task))
 	_, err := env.Tasks.BeginTaskMove(ctx, task.ID, "cloud")
@@ -4593,7 +4593,7 @@ func TestTaskServiceBulkDeleteSkipsHandoff(t *testing.T) {
 
 func TestTaskHandoffOrdinaryCleanupAfterRetirement(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := createTestGitRepo(t)
 	project := &models.Project{Name: "handoff cleanup", RepoPath: repo}
 	require.NoError(t, env.Projects.Create(ctx, project))

@@ -438,3 +438,53 @@ func TestManagedRemoteOrganizations(t *testing.T) {
 		require.Equal(t, org, prefs["ui.saved_servers"])
 	}
 }
+
+func TestTaskWriteScope(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('owner','owner');
+ INSERT INTO org_memberships VALUES('second','owner','owner'),('second','local-owner','member');
+ INSERT INTO projects(id,name) VALUES('p2','Second');
+ UPDATE project_organizations SET org_id='second',owner_user_id='owner' WHERE project_id='p2';
+ INSERT INTO project_members VALUES('p2','local-owner','editor')`)
+	require.NoError(t, err)
+	repo := NewTaskRepo(db, nil)
+	org := persistence.WithMaintenanceOrg(t.Context(), "second")
+	wrong := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	server := persistence.WithServerMaintenance(t.Context())
+	actor := models.WithPrincipal(org, models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	task := &models.Task{ProjectID: "p2", Title: "Original", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, repo.Create(org, task))
+	require.NoError(t, repo.UpdateDetailProperty(actor, task.ID, "prompt", "saved"))
+	_, err = db.Exec(`DELETE FROM project_members WHERE project_id='p2'`)
+	require.NoError(t, err)
+	for name, ctx := range map[string]context.Context{"missing": t.Context(), "foreign": wrong, "revoked": actor} {
+		t.Run(name, func(t *testing.T) {
+			changed := *task
+			changed.Title = name
+			require.ErrorIs(t, repo.Update(ctx, &changed), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.UpdateDetailProperty(ctx, task.ID, "prompt", "denied"), persistence.ErrProjectDenied)
+			require.ErrorIs(t, NewExecutionRepo(db).Create(ctx, &models.Execution{TaskID: task.ID, Status: models.ExecQueued}), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.UpdateStatus(ctx, task.ID, models.StatusFailed), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.UpdateCategory(ctx, task.ID, models.CategoryBacklog), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.UpdateAutoMerge(ctx, task.ID, true, "main"), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.Delete(ctx, task.ID), persistence.ErrProjectDenied)
+			changed.ID = ""
+			require.ErrorIs(t, repo.Create(ctx, &changed), persistence.ErrProjectDenied)
+		})
+	}
+	saved, err := repo.GetByID(org, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Original", saved.Title)
+	require.Equal(t, "saved", saved.Prompt)
+	saved.Title = "Changed"
+	require.NoError(t, repo.Update(org, saved))
+	saved.ProjectID = "default"
+	require.ErrorIs(t, repo.Update(wrong, saved), persistence.ErrProjectDenied)
+	require.NoError(t, repo.UpdateStatus(server, task.ID, models.StatusFailed))
+	require.NoError(t, repo.Delete(org, task.ID))
+	chat := &models.Task{ProjectID: models.AllProjectsID, Title: "Personal", Category: models.CategoryChat, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, repo.Create(org, chat))
+	require.ErrorIs(t, repo.Delete(wrong, chat.ID), persistence.ErrProjectDenied)
+	require.NoError(t, repo.Delete(org, chat.ID))
+}

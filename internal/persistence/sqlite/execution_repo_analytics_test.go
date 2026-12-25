@@ -437,7 +437,7 @@ func TestExecutionRepo_GetFailedTaskPatterns(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project", RepoPath: "/test"}
@@ -539,7 +539,7 @@ func TestFailedTaskPatterns_SharedTaskLevelLatestErrorSemantics(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Shared Failure Patterns", RepoPath: "/shared-failures"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -881,7 +881,7 @@ func TestExecutionRepo_FailedTaskPatterns_LastFailedAtISO8601(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "ISO Project", RepoPath: "/iso-test"}
 	if err := projectRepo.Create(ctx, project); err != nil {

@@ -26,7 +26,7 @@ func recorderStore(t *testing.T) (*sqlite.ExecutionRepo, models.ConversationOwne
 	t.Helper()
 	db := testutil.NewTestDB(t)
 	task := &models.Task{ProjectID: "default", Title: "recorder", Prompt: "test", Category: models.CategoryBacklog, Status: models.StatusPending}
-	if err := sqlite.NewTaskRepo(db, nil).Create(context.Background(), task); err != nil {
+	if err := sqlite.NewTaskRepo(db, nil).Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO executions(id,task_id,status,prompt_sent) VALUES('recorder',?,'running','test')`, task.ID); err != nil {

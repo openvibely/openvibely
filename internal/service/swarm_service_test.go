@@ -1725,7 +1725,7 @@ func TestTaskServiceUpdateCategoryNotifiesSwarmChildCancellation(t *testing.T) {
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
 	taskSvc.SetSwarmService(svc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Swarm parent", Prompt: "Build result", Category: models.CategoryActive, MaxWorkers: 1, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1778,7 +1778,7 @@ func TestTaskServiceUpdateCategoryNotifiesPendingSwarmChildCancellation(t *testi
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
 	taskSvc.SetSwarmService(svc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Swarm parent", Prompt: "Build result", Category: models.CategoryActive, MaxWorkers: 1, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatal(err)

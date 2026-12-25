@@ -33,7 +33,7 @@ func saveTestPoster(t *testing.T, path string) string {
 
 func TestPageDeletionThumbnailCleanupAfterCommit(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewPagePluginRepo(db)
 	tasks := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: "default", Title: "Page", Category: models.CategoryCompleted, Status: models.StatusCompleted}

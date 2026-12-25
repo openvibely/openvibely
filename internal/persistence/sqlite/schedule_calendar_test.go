@@ -532,9 +532,9 @@ INSERT INTO project_members VALUES('default','calendar-editor','editor'),('secon
 			now := friday.AddDate(0, 0, -7)
 			create := func(project string, at time.Time, repeat models.RepeatType) string {
 				task := &models.Task{ProjectID: project, Title: project + at.String(), Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
-				require.NoError(t, tasks.Create(ctx, task))
+				require.NoError(t, tasks.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task))
 				schedule := &models.Schedule{TaskID: task.ID, RunAt: at, RepeatType: repeat, RepeatInterval: 1, Enabled: true}
-				require.NoError(t, repo.Create(ctx, schedule))
+				require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), schedule))
 				return schedule.ID
 			}
 			create("default", friday.AddDate(0, 0, -4), models.RepeatWeekly)

@@ -43,7 +43,7 @@ func TestTaskGitSettingsMigration(t *testing.T) {
 }
 
 func TestDeferredGitActionClaimsOnceAndPublishesRunning(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	bus := events.NewBroadcaster()
 	tasks := NewTaskRepo(db, bus)

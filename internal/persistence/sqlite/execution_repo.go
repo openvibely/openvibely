@@ -246,7 +246,7 @@ func (r *ExecutionRepo) Create(ctx context.Context, e *models.Execution) error {
 	_, identified := models.PrincipalFromContext(ctx)
 	_, slack := models.SlackIngressIdentityFromContext(ctx)
 	_, discord := models.DiscordIngressIdentityFromContext(ctx)
-	if e.IsFollowup || identified || slack || discord || persistence.ChatAdmissionProject(ctx) != "" {
+	if e.IsFollowup || !persistence.ServerMaintenance(ctx) || slack || discord || persistence.ChatAdmissionProject(ctx) != "" {
 		return withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 			if err := createIdentifiedExecution(ctx, exec, e); err != nil {
 				return err

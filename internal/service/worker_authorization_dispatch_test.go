@@ -15,7 +15,7 @@ func TestWorkerRejectsMissingIdentityBeforeClaimOrHooks(t *testing.T) {
 	env := teststores.New(t)
 	ctx := t.Context()
 	task := models.Task{ProjectID: "default", Title: "No initiating user", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, env.Tasks.Create(ctx, &task))
+	require.NoError(t, env.Tasks.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &task))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetTaskRepo(env.Tasks)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)

@@ -65,6 +65,10 @@ func stampWorkspaceChatOwner(ctx context.Context, tx sqlExecutor, table, id, pro
 	}
 	p, ok := models.PrincipalFromContext(ctx)
 	if !ok {
+		if org, scoped := persistence.MaintenanceOrg(ctx); scoped && org != "" {
+			_, err := tx.ExecContext(ctx, "UPDATE "+table+" SET chat_org_id=? WHERE id=?", org, id)
+			return err
+		}
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, "UPDATE "+table+" SET chat_owner_user_id=?,chat_org_id="+memberOrgSQL(ctx)+" WHERE id=?", p.UserID, id)

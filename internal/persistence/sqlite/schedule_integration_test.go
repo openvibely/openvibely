@@ -24,7 +24,7 @@ func TestScheduleLifecycle_WeeklyCreatedInPast(t *testing.T) {
 		Category:  "scheduled",
 		Status:    "pending",
 	}
-	err := taskRepo.Create(context.Background(), task)
+	err := taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task)
 	if err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestScheduleLifecycle_WeeklyCreatedInPast(t *testing.T) {
 	}
 
 	// Create the schedule (like the UI would)
-	err = repo.Create(context.Background(), schedule)
+	err = repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), schedule)
 	if err != nil {
 		t.Fatalf("failed to create schedule: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestScheduleLifecycle_WeeklyCreatedInFuture(t *testing.T) {
 		Category:  "scheduled",
 		Status:    "pending",
 	}
-	err := taskRepo.Create(context.Background(), task)
+	err := taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task)
 	if err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestScheduleLifecycle_WeeklyCreatedInFuture(t *testing.T) {
 		Enabled:        true,
 	}
 
-	err = repo.Create(context.Background(), schedule)
+	err = repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), schedule)
 	if err != nil {
 		t.Fatalf("failed to create schedule: %v", err)
 	}

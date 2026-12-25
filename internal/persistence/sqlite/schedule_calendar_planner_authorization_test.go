@@ -84,7 +84,7 @@ func TestCalendarPlannerRetainsDiscordScheduleIdentity(t *testing.T) {
 
 func TestCalendarPlannerLegacyAnonymousCompatibility(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	tasks := NewTaskRepo(db, nil)
 	parent := models.Task{ProjectID: "default", Title: "Legacy swarm", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2, SwarmRole: models.SwarmRoleParent}
 	require.NoError(t, tasks.Create(ctx, &parent))

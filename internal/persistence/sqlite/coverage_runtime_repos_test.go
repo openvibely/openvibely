@@ -13,7 +13,7 @@ import (
 
 func TestGitHubPRFeedbackRepoRecordsAndSuppressesDuplicates(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewGitHubPRFeedbackRepo(db)
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -146,7 +146,7 @@ func TestTaskRepoUpdateAgentDefinition(t *testing.T) {
 
 func TestAutomationConfirmationReceiptsRoundTripAndMatchInputScope(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)

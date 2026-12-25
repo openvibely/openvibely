@@ -6367,7 +6367,7 @@ func TestCompleteWithSuccess_GitHubSDLCImplementationWithClosedPullRequestFailsT
 
 func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	agent := &models.LLMConfig{
 		Name: "Test Agent", Provider: models.ProviderTest,
@@ -6387,7 +6387,7 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 		Category: models.CategoryActive, Priority: 2, Prompt: "Test",
 		Status: models.StatusRunning,
 	}
-	creator := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	creator := ctx
 	if err := h.taskSvc.Create(creator, task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
@@ -6446,7 +6446,7 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 
 func TestCompleteWithFailure_MovesCompletedTaskToBacklog(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	agent := &models.LLMConfig{
 		Name: "Test Agent", Provider: models.ProviderTest,
@@ -6498,7 +6498,7 @@ func TestCompleteWithFailure_WorksWithExpiredContext(t *testing.T) {
 	// LLM call. The caller's context is expired, but completeWithFailure must
 	// still update the DB using its own fresh context.
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	agent := &models.LLMConfig{
 		Name: "Test Agent", Provider: models.ProviderTest,
@@ -6518,7 +6518,7 @@ func TestCompleteWithFailure_WorksWithExpiredContext(t *testing.T) {
 		Category: models.CategoryActive, Priority: 2, Prompt: "Test",
 		Status: models.StatusRunning,
 	}
-	creator := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	creator := ctx
 	if err := h.taskSvc.Create(creator, task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
@@ -6532,7 +6532,7 @@ func TestCompleteWithFailure_WorksWithExpiredContext(t *testing.T) {
 	}
 
 	// Simulate the bug: call completeWithFailure with an already-cancelled context
-	expiredCtx, cancel := context.WithCancel(context.Background())
+	expiredCtx, cancel := context.WithCancel(ctx)
 	cancel() // cancel immediately — this is what happens when the 5-min timeout fires
 
 	h.completeWithFailure(expiredCtx, exec.ID, task.ID, "provider error: signal: killed", 300000)

@@ -16,7 +16,7 @@ func TestSaveCurrentGraphWritesGraphRowsAndUsesNodeIDsForResourceBindings(t *tes
 	db := testutil.NewTestDB(t)
 	project := automationGraphTestProject(t, db, "Saved graph shared writer")
 	repo := NewAutomationRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	runAt := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 
 	candidate := models.AutomationDraftCandidate{

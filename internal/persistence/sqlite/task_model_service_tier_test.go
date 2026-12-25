@@ -50,7 +50,7 @@ func TestModelServiceTierPersistenceAndIsolation(t *testing.T) {
 
 func TestQueuedTaskClaimUsesServiceTierCurrentAtClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := &models.LLMConfig{Name: "Fast claim", Provider: models.ProviderOpenAI, Model: "gpt-6.1-terra", APIKey: "fixture", ServiceTier: "priority"}

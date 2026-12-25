@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"path/filepath"
 	"testing"
 
@@ -91,7 +92,7 @@ func TestRawStreamUsesDedicatedWriter(t *testing.T) {
 	defer connections.Close()
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
 	defer unregister()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createThreadInputProject(t, ctx, connections.Writer)
 	task := createThreadInputTask(t, ctx, connections.Writer, project.ID)
 	agent := &models.LLMConfig{Name: "Stream test", Provider: models.ProviderOpenAI, Model: "test", APIKey: "test"}

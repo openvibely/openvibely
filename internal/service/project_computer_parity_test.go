@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +28,7 @@ func computerParityFixture(t *testing.T, handler http.HandlerFunc) (*teststores.
 	p := &models.Project{Name: "Parity", RepoPath: t.TempDir()}
 	require.NoError(t, projects.Create(t.Context(), p))
 	task := &models.Task{ProjectID: p.ID, Title: "Task", Status: models.StatusCompleted, Category: models.CategoryCompleted, Priority: 1}
-	require.NoError(t, db.Tasks.Create(t.Context(), task))
+	require.NoError(t, db.Tasks.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), task))
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	svc := NewProjectComputerService(projects, &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: server.URL, Token: "fixture"}})
@@ -193,7 +194,7 @@ func TestComputerToolRoutingAndAttachments(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, listing, "thread.txt")
 	other := &models.Task{ProjectID: p.ID, Title: "Other", Category: models.CategoryActive, Status: models.StatusPending, Priority: 1}
-	require.NoError(t, db.Tasks.Create(t.Context(), other))
+	require.NoError(t, db.Tasks.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), other))
 	scoped, err := s.ForTask(t.Context(), p.ID, other.ID)
 	require.NoError(t, err)
 	if err := scoped.SetEnabled(t.Context(), p.ID, true); err != nil {
@@ -220,7 +221,7 @@ func TestComputerChromeGrantScopeRevocationAndCleanup(t *testing.T) {
 	g, err := s.repo.CreateChromeGrant(t.Context(), p.ID, "task", picks, time.Now().Add(time.Hour).Unix())
 	require.NoError(t, err)
 	other := &models.Task{ProjectID: p.ID, Title: "Other", Category: models.CategoryActive, Status: models.StatusPending, Priority: 1}
-	require.NoError(t, db.Tasks.Create(t.Context(), other))
+	require.NoError(t, db.Tasks.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), other))
 	otherSvc, err := s.ForTask(t.Context(), p.ID, other.ID)
 	require.NoError(t, err)
 	if err := otherSvc.SetEnabled(t.Context(), p.ID, true); err != nil {
@@ -287,7 +288,7 @@ func TestComputerChatExportKeepsChatOwnership(t *testing.T) {
 		io.WriteString(w, "chat report")
 	})
 	chat := &models.Task{ProjectID: project.ID, Title: "Chat", Category: models.CategoryChat, Status: models.StatusRunning, Priority: 1}
-	require.NoError(t, db.Tasks.Create(t.Context(), chat))
+	require.NoError(t, db.Tasks.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), chat))
 	config := &models.LLMConfig{Name: "chat", Provider: models.ProviderTest, Model: "test", AuthMethod: models.AuthMethodAPIKey}
 	require.NoError(t, db.LLMConfigs.Create(t.Context(), config))
 	execution := &models.Execution{TaskID: chat.ID, AgentConfigID: config.ID, Status: models.ExecRunning}

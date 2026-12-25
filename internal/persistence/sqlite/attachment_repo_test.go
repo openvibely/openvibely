@@ -64,7 +64,7 @@ func TestAttachmentRepo_GetByID(t *testing.T) {
 	project := &models.Project{
 		Name: "Test Project",
 	}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -77,7 +77,7 @@ func TestAttachmentRepo_GetByID(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "Do something",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -88,7 +88,7 @@ func TestAttachmentRepo_GetByID(t *testing.T) {
 		MediaType: "image/png",
 		FileSize:  1024,
 	}
-	if err := repo.Create(context.Background(), att); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), att); err != nil {
 		t.Fatalf("Create() error: %v", err)
 	}
 
@@ -118,7 +118,7 @@ func TestAttachmentRepo_ListByTask(t *testing.T) {
 	project := &models.Project{
 		Name: "Test Project",
 	}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -131,7 +131,7 @@ func TestAttachmentRepo_ListByTask(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "Do something",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -151,10 +151,10 @@ func TestAttachmentRepo_ListByTask(t *testing.T) {
 		FileSize:  2048,
 	}
 
-	if err := repo.Create(context.Background(), att1); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), att1); err != nil {
 		t.Fatalf("Create() error: %v", err)
 	}
-	if err := repo.Create(context.Background(), att2); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), att2); err != nil {
 		t.Fatalf("Create() error: %v", err)
 	}
 
@@ -178,7 +178,7 @@ func TestAttachmentRepo_Delete(t *testing.T) {
 	project := &models.Project{
 		Name: "Test Project",
 	}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -191,7 +191,7 @@ func TestAttachmentRepo_Delete(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "Do something",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -202,11 +202,11 @@ func TestAttachmentRepo_Delete(t *testing.T) {
 		MediaType: "image/png",
 		FileSize:  1024,
 	}
-	if err := repo.Create(context.Background(), att); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), att); err != nil {
 		t.Fatalf("Create() error: %v", err)
 	}
 
-	err := repo.Delete(context.Background(), att.ID)
+	err := repo.Delete(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), att.ID)
 	if err != nil {
 		t.Fatalf("Delete() error: %v", err)
 	}
@@ -230,7 +230,7 @@ func TestAttachmentRepo_DeleteByTask(t *testing.T) {
 	project := &models.Project{
 		Name: "Test Project",
 	}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -243,7 +243,7 @@ func TestAttachmentRepo_DeleteByTask(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "Do something",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -263,10 +263,10 @@ func TestAttachmentRepo_DeleteByTask(t *testing.T) {
 		FileSize:  2048,
 	}
 
-	if err := repo.Create(context.Background(), att1); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), att1); err != nil {
 		t.Fatalf("Create() error: %v", err)
 	}
-	if err := repo.Create(context.Background(), att2); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), att2); err != nil {
 		t.Fatalf("Create() error: %v", err)
 	}
 
@@ -301,7 +301,7 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 	project := &models.Project{
 		Name: "Test Project",
 	}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -314,7 +314,7 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "Do something",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -336,7 +336,7 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 		MediaType: "text/plain",
 		FileSize:  7,
 	}
-	if err := repo.Create(context.Background(), trackedAtt); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), trackedAtt); err != nil {
 		t.Fatalf("failed to create tracked attachment: %v", err)
 	}
 
@@ -355,7 +355,7 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "Do something",
 	}
-	if err := taskRepo.Create(context.Background(), task2); err != nil {
+	if err := taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task2); err != nil {
 		t.Fatalf("failed to create task 2: %v", err)
 	}
 	task2Dir := filepath.Join(uploadsDir, task2.ID)

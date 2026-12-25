@@ -100,7 +100,7 @@ func TestAgentMutationRepo_IdempotencyOnlyAppliesToApplied(t *testing.T) {
 
 func createMutationTestExecution(t *testing.T, db *sql.DB) *models.LifecycleExecution {
 	t.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agent := createLifecycleTestAgent(t, NewAgentRepo(db))
 	mutationTestCounter++
 	task := &models.Task{
@@ -130,7 +130,7 @@ func createMutationTestExecution(t *testing.T, db *sql.DB) *models.LifecycleExec
 func TestAgentMutationRepo_ListForExecution(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentMutationRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	execA := createMutationTestExecution(t, db)
 	execB := createMutationTestExecution(t, db)
@@ -165,7 +165,7 @@ func TestAgentMutationRepo_ListForExecution(t *testing.T) {
 func TestAgentMutationRepo_ListForTask(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentMutationRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	exec := createMutationTestExecution(t, db)
 

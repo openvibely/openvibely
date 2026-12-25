@@ -308,10 +308,10 @@ func (h *Handler) startDirectTaskFollowup(ctx context.Context, task *models.Task
 			ExecID:      params.ExecID,
 		})
 	}
-	return h.startStreamingResponse(params)
+	return h.startStreamingResponse(ctx, params)
 }
 
-func (h *Handler) startStreamingResponse(params streamingResponseParams) error {
+func (h *Handler) startStreamingResponse(ctx context.Context, params streamingResponseParams) error {
 	if h.startStreamingResponseOverride != nil {
 		return h.startStreamingResponseOverride(params)
 	}
@@ -322,7 +322,7 @@ func (h *Handler) startStreamingResponse(params streamingResponseParams) error {
 	if params.updateWorkDone == nil && h.updateWorkTracker != nil {
 		done, err := h.updateWorkTracker.Start(class)
 		if err != nil {
-			h.completeWithFailure(context.Background(), params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
+			h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
 			return err
 		}
 		params.updateWorkDone = done
@@ -2038,7 +2038,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 	if input.AuthorUserID != "" {
 		queuedPrincipalID = "user:" + input.AuthorUserID
 	}
-	h.startStreamingResponse(streamingResponseParams{
+	h.startStreamingResponse(ctx, streamingResponseParams{
 		ExecID:      exec.ID,
 		PrincipalID: queuedPrincipalID,
 		TaskID:      task.ID,
@@ -2372,7 +2372,7 @@ func (h *Handler) retryFailedTaskThreadExecution(ctx context.Context, taskID str
 	if principal, ok := models.PrincipalFromContext(ctx); ok {
 		principalID = "user:" + principal.UserID
 	}
-	h.startStreamingResponse(streamingResponseParams{
+	h.startStreamingResponse(ctx, streamingResponseParams{
 		PrincipalID:            principalID,
 		ExecID:                 exec.ID,
 		RetrySourceExecutionID: failed.ID,
@@ -2571,7 +2571,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 		principalID = "user:" + p.UserID
 	}
 
-	h.startStreamingResponse(streamingResponseParams{
+	h.startStreamingResponse(ctx, streamingResponseParams{
 		GoalID:                 input.GoalID,
 		PrincipalID:            principalID,
 		ExecID:                 exec.ID,
@@ -3133,14 +3133,10 @@ func (h *Handler) captureTaskDiffOutput(ctx context.Context, task *models.Task, 
 }
 
 // completeWithFailure marks an execution and its task as failed, moves it to backlog,
-// and creates a failure alert. Uses a fresh background context with a 30-second timeout
-// to ensure DB updates succeed even when the original context has expired (e.g., after
-// the 5-minute LLM processing timeout).
-func (h *Handler) completeWithFailure(_ context.Context, execID, taskID, errorMessage string, durationMs int64, completionOptions ...interface{}) {
+// and creates a failure alert. Keep the caller’s authorization when the LLM times out.
+func (h *Handler) completeWithFailure(parent context.Context, execID, taskID, errorMessage string, durationMs int64, completionOptions ...interface{}) {
 	telegramMessageID, channelReply := parseCompletionOptions(completionOptions...)
-	// Use a fresh context — the caller's context may already be expired (e.g., after
-	// chatProcessingTimeout). DB updates must still succeed.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 	defer cancel()
 
 	h.requeuePendingSteeringForExecution(ctx, execID)
@@ -3180,9 +3176,9 @@ func (h *Handler) completeWithFailure(_ context.Context, execID, taskID, errorMe
 
 // completeWithFailureAndOutput is like completeWithFailure but preserves partial output
 // (e.g., when max_tokens is hit and the LLM produced output before the limit).
-func (h *Handler) completeWithFailureAndOutput(_ context.Context, execID, taskID, errorMessage, output string, tokensUsed int, durationMs int64, completionOptions ...interface{}) {
+func (h *Handler) completeWithFailureAndOutput(parent context.Context, execID, taskID, errorMessage, output string, tokensUsed int, durationMs int64, completionOptions ...interface{}) {
 	telegramMessageID, channelReply := parseCompletionOptions(completionOptions...)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 	defer cancel()
 
 	h.requeuePendingSteeringForExecution(ctx, execID)

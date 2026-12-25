@@ -568,7 +568,7 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 				if getErr != nil {
 					applog.Infof("[worker] task=%s status lookup after panic failed: %v", task.ID, getErr)
 				} else if current != nil && current.Status == models.StatusRunning {
-					if updateErr := w.taskRepo.UpdateStatus(context.Background(), task.ID, models.StatusFailed); updateErr != nil {
+					if updateErr := w.taskRepo.UpdateStatus(context.WithoutCancel(taskCtx), task.ID, models.StatusFailed); updateErr != nil {
 						applog.Infof("[worker] task=%s failed status update after panic: %v", task.ID, updateErr)
 					}
 				}
@@ -797,7 +797,7 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			w.dispatchNext()
 			if err := w.acquireWorkerSlots(taskCtx, task.ProjectID, claimedAgentConfigID, false); err != nil {
 				executionErr = fmt.Errorf("acquiring preclaimed task capacity: %w", err)
-				if updateErr := w.taskRepo.UpdateStatus(context.Background(), task.ID, models.StatusFailed); updateErr != nil {
+				if updateErr := w.taskRepo.UpdateStatus(context.WithoutCancel(taskCtx), task.ID, models.StatusFailed); updateErr != nil {
 					applog.Infof("[worker] task=%s failed status update after preclaimed capacity error: %v", task.ID, updateErr)
 				}
 				return
@@ -847,7 +847,7 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			w.dispatchNext()
 			if err := w.acquireWorkerSlots(taskCtx, task.ProjectID, claimedAgentConfigID, false); err != nil {
 				executionErr = fmt.Errorf("acquiring claimed task capacity: %w", err)
-				if updateErr := w.taskRepo.UpdateStatus(context.Background(), task.ID, models.StatusFailed); updateErr != nil {
+				if updateErr := w.taskRepo.UpdateStatus(context.WithoutCancel(taskCtx), task.ID, models.StatusFailed); updateErr != nil {
 					applog.Infof("[worker] task=%s failed status update after capacity error: %v", task.ID, updateErr)
 				}
 				return

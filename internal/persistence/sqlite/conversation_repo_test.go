@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"strings"
 	"testing"
 
@@ -16,7 +17,7 @@ func conversationTestRepo(t *testing.T) (*sql.DB, *ExecutionRepo, models.Convers
 	t.Helper()
 	db := testutil.NewTestDB(t)
 	task := &models.Task{ProjectID: "default", Title: "conversation", Prompt: "test", Category: models.CategoryBacklog, Status: models.StatusPending}
-	if err := NewTaskRepo(db, nil).Create(context.Background(), task); err != nil {
+	if err := NewTaskRepo(db, nil).Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("INSERT INTO executions(id,task_id,status,prompt_sent) VALUES('conversation-test',?,'running','test')", task.ID); err != nil {

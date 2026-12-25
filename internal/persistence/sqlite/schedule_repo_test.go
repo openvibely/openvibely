@@ -24,7 +24,7 @@ func createTestTask(t *testing.T, taskRepo *TaskRepo) *models.Task {
 		Status:    models.StatusPending,
 		Prompt:    "test prompt",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task); err != nil {
 		t.Fatalf("creating test task: %v", err)
 	}
 	return task
@@ -387,7 +387,7 @@ func TestScheduleRepo_Delete(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := createTestTask(t, taskRepo)
 	sched := &models.Schedule{TaskID: task.ID, RunAt: time.Now(), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
@@ -1234,7 +1234,7 @@ func TestScheduleRepo_UpdateBatchForProjectRollsBackOnFailure(t *testing.T) {
 }
 
 func TestConversationSchedulesCanBeSavedAndResumed(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	tasks := NewTaskRepo(db, nil)
 	schedules := NewScheduleRepo(db)

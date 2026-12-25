@@ -187,7 +187,7 @@ func TestCancelThreadInput_PreparedSteeringReturnsRemovedRow(t *testing.T) {
 
 func TestChatQueuedInputSteer_WithAttachmentsShowsSteeringAttachmentIndicator(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).WithCategory(models.CategoryChat).Build()
 	agent, _ := tc.llmConfigRepo.GetDefault(ctx)

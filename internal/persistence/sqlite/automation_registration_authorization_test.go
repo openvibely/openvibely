@@ -16,7 +16,7 @@ func TestRegisteredPublicationIdentityAndRevocation(t *testing.T) {
 	project := automationGraphTestProject(t, db, "Registration identity")
 	task := createRuntimeScheduledTask(t, ctx, NewTaskRepo(db, nil), project.ID, "Registered task")
 	schedule := models.Schedule{TaskID: task.ID, RunAt: time.Now(), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: false}
-	require.NoError(t, NewScheduleRepo(db).Create(ctx, &schedule))
+	require.NoError(t, NewScheduleRepo(db).Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &schedule))
 	in := models.AutomationRegisteredPublication{ProjectID: project.ID, StableKey: "authorization-test", Name: "Registered", AutomationType: "scheduled", AdapterKey: "custom", CreatedVia: "test", Nodes: []models.AutomationNodeSpec{{Key: "trigger", Name: "Trigger", Type: models.AutomationNodeTrigger, Role: "trigger"}}, Resources: []models.AutomationResourceBinding{{NodeKey: "trigger", ResourceType: "schedule", ResourceID: schedule.ID, Relation: "owned"}}}
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('registrar','registrar'); INSERT INTO org_memberships VALUES('default','registrar','member')`)
 	require.NoError(t, err)

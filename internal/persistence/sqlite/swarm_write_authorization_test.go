@@ -69,7 +69,7 @@ func TestSwarmStateWriteRechecksChildAfterPreflight(t *testing.T) {
 
 func TestSwarmWriteLegacyOwnerAndScope(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	tasks := NewTaskRepo(db, nil)
 	task := models.Task{ProjectID: "default", Title: "Legacy parent", Category: models.CategoryBacklog, Status: models.StatusCompleted, Priority: 2, SwarmRole: models.SwarmRoleParent}
 	require.NoError(t, tasks.Create(ctx, &task))

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
 )
 
@@ -75,7 +76,7 @@ func TestComputerChromeRevokeGrantOutsideListWindow(t *testing.T) {
 	require.Error(t, svc.repo.RecordChromeInstall(t.Context(), project.ID, old.ID))
 
 	other := &models.Task{ProjectID: project.ID, Title: "Other desktop", Status: models.StatusPending, Category: models.CategoryBacklog, Priority: 2}
-	require.NoError(t, db.Tasks.Create(t.Context(), other))
+	require.NoError(t, db.Tasks.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), other))
 	scoped, err := svc.ForTask(t.Context(), project.ID, other.ID)
 	require.NoError(t, err)
 	if err := scoped.SetEnabled(t.Context(), project.ID, true); err != nil {

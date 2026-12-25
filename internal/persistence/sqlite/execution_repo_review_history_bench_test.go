@@ -136,7 +136,7 @@ func newReviewFollowupHistoryFixture(tb testing.TB) *reviewFollowupHistoryFixtur
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
 	tb.Cleanup(unregister)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Production Review Follow-up History",

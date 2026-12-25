@@ -87,9 +87,24 @@ func checkModelDeletion(ctx context.Context, tx sqlExecutor, id string) error {
 }
 
 func authorizeTaskWrite(ctx context.Context, db sqlExecutor, t *models.Task, existing bool) error {
-	p, ok := models.PrincipalFromContext(ctx)
-	if !ok {
+	if persistence.ServerMaintenance(ctx) {
 		return nil
+	}
+	p, identified := models.PrincipalFromContext(ctx)
+	if !identified {
+		org, scoped := persistence.MaintenanceOrg(ctx)
+		if !scoped || org == "" {
+			return persistence.ErrProjectDenied
+		}
+		if !existing && t.ProjectID != models.AllProjectsID {
+			var owned bool
+			if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_organizations WHERE project_id=? AND org_id=?)`, t.ProjectID, org).Scan(&owned); err != nil {
+				return err
+			}
+			if !owned {
+				return persistence.ErrProjectDenied
+			}
+		}
 	}
 	if existing {
 		var found bool
@@ -100,12 +115,14 @@ func authorizeTaskWrite(ctx context.Context, db sqlExecutor, t *models.Task, exi
 			return persistence.ErrProjectDenied
 		}
 	}
-	role, err := projectRole(ctx, db, p.UserID, t.ProjectID)
-	if err != nil {
-		return err
-	}
-	if role != "owner" && role != "maintainer" && (role != "editor" || t.HasGitAutomation() || t.CreatedVia == models.TaskOriginWebhook) {
-		return persistence.ErrProjectDenied
+	if identified {
+		role, err := projectRole(ctx, db, p.UserID, t.ProjectID)
+		if err != nil {
+			return err
+		}
+		if role != "owner" && role != "maintainer" && (role != "editor" || t.HasGitAutomation() || t.CreatedVia == models.TaskOriginWebhook) {
+			return persistence.ErrProjectDenied
+		}
 	}
 	if err := requireOwnedModel(ctx, db, t.AgentID); err != nil {
 		return err
@@ -157,9 +174,14 @@ func (r *LLMConfigRepo) OAuthOrganizations(ctx context.Context) ([]string, error
 
 // Authorize against the stored parent, never a submitted project hint.
 func requireTaskEdit(ctx context.Context, tx sqlExecutor, id string, manage bool) error {
-	p, ok := models.PrincipalFromContext(ctx)
-	if !ok {
+	if persistence.ServerMaintenance(ctx) {
 		return nil
+	}
+	p, identified := models.PrincipalFromContext(ctx)
+	if !identified {
+		if org, scoped := persistence.MaintenanceOrg(ctx); !scoped || org == "" {
+			return persistence.ErrProjectDenied
+		}
 	}
 	var project string
 	if err := tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=? AND `+taskWriteOwner(ctx), id).Scan(&project); err != nil {
@@ -167,6 +189,10 @@ func requireTaskEdit(ctx context.Context, tx sqlExecutor, id string, manage bool
 			return persistence.ErrProjectDenied
 		}
 		return err
+	}
+	if !identified {
+		// taskWriteOwner checked the maintenance organization.
+		return nil
 	}
 	role, err := projectRole(ctx, tx, p.UserID, project)
 	if err != nil {
@@ -226,5 +252,8 @@ func persistedProjectActorRole(ctx context.Context, tx sqlExecutor, user, projec
 // its persisted project role, independently of list filters. Workspace chat
 // additionally needs a matching private owner.
 func taskWriteOwner(ctx context.Context) string {
+	if _, ok := models.PrincipalFromContext(ctx); !ok {
+		return scopedChatTaskPredicate(ctx, "project_id", "chat_owner_user_id", true)
+	}
 	return `(project_id!='__all_projects__' OR ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id") + `)`
 }

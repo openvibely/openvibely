@@ -51,9 +51,9 @@ func automationConstraintProject(t *testing.T, repo persistence.ProjectStore, na
 func automationConstraintTaskAndSchedule(t *testing.T, tasks persistence.TaskStore, schedules persistence.ScheduleStore, projectID, title string) (models.Task, models.Schedule) {
 	t.Helper()
 	task := models.Task{ProjectID: projectID, Title: title, Category: models.CategoryScheduled, Priority: 2, Status: models.StatusPending, Prompt: "visible automation task"}
-	require.NoError(t, tasks.Create(t.Context(), &task))
+	require.NoError(t, tasks.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &task))
 	schedule := models.Schedule{TaskID: task.ID, RunAt: time.Now().UTC().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
-	require.NoError(t, schedules.Create(t.Context(), &schedule))
+	require.NoError(t, schedules.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &schedule))
 	return task, schedule
 }
 func automationConstraintNode(t *testing.T, d *models.AutomationDefinition, key string) models.AutomationNode {
@@ -125,7 +125,7 @@ func TestAutomationRuntimeCompositeConstraintsAndProjectCascade(t *testing.T) {
 
 func TestAutomationRuntimeThreadInputBindingSurvivesPromotion(t *testing.T) {
 	fixture := newAutomationConstraintFixture(t, service.AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	llmRepo := fixture.stores.LLMConfigs
 	agent := models.LLMConfig{Name: "Automation queue", Provider: models.ProviderTest, Model: "test", IsDefault: true}
 	require.NoError(t, llmRepo.Create(ctx, &agent))

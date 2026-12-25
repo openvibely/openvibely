@@ -61,7 +61,7 @@ func TestWorkerMissingIdentityAndAuthOff(t *testing.T) {
 	env := teststores.New(t)
 	ctx := t.Context()
 	task := models.Task{ProjectID: "default", Title: "Internal task", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, env.Tasks.Create(ctx, &task))
+	require.NoError(t, env.Tasks.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &task))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 	_, err := worker.runPrincipalContext(ctx, task)
@@ -79,7 +79,7 @@ func TestWorkerSubmitAsDoesNotReplaceQueuedIdentity(t *testing.T) {
 	ctx := t.Context()
 	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	task := models.Task{ProjectID: "default", Title: "Queued identity", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, env.Tasks.Create(ctx, &task))
+	require.NoError(t, env.Tasks.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &task))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetAdmissionGate(func() bool { return false })
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)

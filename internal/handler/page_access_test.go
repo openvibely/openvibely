@@ -29,7 +29,7 @@ func setupPageAccess(t *testing.T) (*pluginTestEnv, models.Principal) {
 	// Seed a transcript before installing the authenticated request harness.
 	sendPageTest(t, env, env.inA, "existing conversation")
 	require.NoError(t, env.h.execRepo.Complete(t.Context(), env.starts[0].ExecID, models.ExecCompleted, "answer", "", 0, 0))
-	require.NoError(t, env.h.taskRepo.UpdateStatus(t.Context(), env.starts[0].TaskID, models.StatusCompleted))
+	require.NoError(t, env.h.taskRepo.UpdateStatus(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), env.starts[0].TaskID, models.StatusCompleted))
 	org := service.NewOrganizationService(env.stores.Organizations, "page-access-secret")
 	token, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
 	require.NoError(t, err)
@@ -156,7 +156,7 @@ func TestPageRevocationBlocksQueueAndExistingTools(t *testing.T) {
 	require.True(t, handled)
 	require.False(t, failed)
 	require.NoError(t, env.h.execRepo.Complete(t.Context(), active.ExecID, models.ExecCompleted, "done", "", 0, 0))
-	require.NoError(t, env.h.taskRepo.UpdateStatus(t.Context(), active.TaskID, models.StatusCompleted))
+	require.NoError(t, env.h.taskRepo.UpdateStatus(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), active.TaskID, models.StatusCompleted))
 	restartPageTest(t, env)
 	queued, err := env.h.threadInputRepo.FindOldestQueuedForTask(t.Context(), active.TaskID)
 	require.NoError(t, err)

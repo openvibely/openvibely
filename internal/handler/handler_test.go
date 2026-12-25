@@ -87,7 +87,7 @@ func createTaskTB(t testing.TB, h *Handler, projectID, title string, opts ...fun
 	for _, o := range opts {
 		o(task)
 	}
-	if err := h.taskSvc.Create(context.Background(), task); err != nil {
+	if err := h.taskSvc.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	return task
@@ -103,7 +103,7 @@ func createSchedule(t *testing.T, h *Handler, taskID string, runAt time.Time, op
 	for _, o := range opts {
 		o(s)
 	}
-	if err := h.scheduleRepo.Create(context.Background(), s); err != nil {
+	if err := h.scheduleRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), s); err != nil {
 		t.Fatalf("create schedule: %v", err)
 	}
 	return s
@@ -119,7 +119,7 @@ func createExec(t *testing.T, h *Handler, taskID, agentID string, opts ...func(*
 	for _, o := range opts {
 		o(ex)
 	}
-	if err := h.execRepo.Create(context.Background(), ex); err != nil {
+	if err := h.execRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), ex); err != nil {
 		t.Fatalf("create execution: %v", err)
 	}
 	return ex

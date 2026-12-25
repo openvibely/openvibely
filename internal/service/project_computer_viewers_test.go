@@ -213,7 +213,7 @@ func TestComputerDeletedTaskRevokesViewerBeforeFailedCleanup(t *testing.T) {
 	token, leave, err := svc.RegisterViewer(t.Context(), project.ID, "user", "session", true, func() { cancelled = true })
 	require.NoError(t, err)
 	defer leave()
-	require.NoError(t, db.Tasks.Delete(t.Context(), task.ID))
+	require.NoError(t, db.Tasks.Delete(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), task.ID))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	require.ErrorIs(t, root.CloseTaskDesktop(ctx, project.ID, task.ID), context.Canceled)

@@ -314,7 +314,7 @@ func TestInsightsRepo_Reports(t *testing.T) {
 
 func TestInsightsRepo_GetFailedTaskPatterns(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)

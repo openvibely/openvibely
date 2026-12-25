@@ -552,7 +552,7 @@ func (h *Handler) startInstallationContinuation(ctx context.Context, record pers
 		h.publishChatEvent(events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatNewMessage, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, AgentName: agent.Name})
 	}
 	params.updateWorkDone = updateDone
-	if err = h.startStreamingResponse(params); err != nil {
+	if err = h.startStreamingResponse(ctx, params); err != nil {
 		return fail(err)
 	}
 	updateDone = nil

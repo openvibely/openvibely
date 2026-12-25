@@ -63,7 +63,7 @@ func TestTaskComputerSessionPersistsLoginAndCascades(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Task", Category: models.CategoryActive, Status: models.StatusPending, Priority: 1}
-	if err := NewTaskRepo(db, nil).Create(t.Context(), task); err != nil {
+	if err := NewTaskRepo(db, nil).Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), task); err != nil {
 		t.Fatal(err)
 	}
 	scoped, err := projects.Computers().ForTask(t.Context(), project.ID, task.ID)

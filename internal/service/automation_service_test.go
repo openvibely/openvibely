@@ -121,10 +121,10 @@ func automationTestProject(t *testing.T, repo persistence.ProjectStore, name str
 func automationTestTaskAndSchedule(t *testing.T, dbRepo persistence.TaskStore, scheduleRepo persistence.ScheduleStore, projectID, title string) (models.Task, models.Schedule) {
 	t.Helper()
 	task := models.Task{ProjectID: projectID, Title: title, Category: models.CategoryScheduled, Priority: 2, Status: models.StatusPending, Prompt: "visible automation task"}
-	require.NoError(t, dbRepo.Create(context.Background(), &task))
+	require.NoError(t, dbRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &task))
 	runAt := time.Now().UTC().Add(time.Hour)
 	schedule := models.Schedule{TaskID: task.ID, RunAt: runAt, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
-	require.NoError(t, scheduleRepo.Create(context.Background(), &schedule))
+	require.NoError(t, scheduleRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &schedule))
 	return task, schedule
 }
 

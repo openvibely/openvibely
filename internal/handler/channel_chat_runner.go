@@ -15,7 +15,7 @@ func (h *Handler) StartChannelChatRun(ctx context.Context, req service.ChannelCh
 	if req.ExecID == "" || req.TaskID == "" || req.ProjectID == "" {
 		return
 	}
-	h.startStreamingResponse(streamingResponseParams{
+	h.startStreamingResponse(ctx, streamingResponseParams{
 		ExecID:                      req.ExecID,
 		PrincipalID:                 channelRunPrincipalID(ctx),
 		TaskID:                      req.TaskID,
@@ -61,19 +61,19 @@ func (h *Handler) StartChannelTaskRun(ctx context.Context, req service.ChannelTa
 		if err != nil {
 			msg = err.Error()
 		}
-		h.completeWithFailure(context.Background(), req.ExecID, req.TaskID, msg, 0, req.ReplyContext)
+		h.completeWithFailure(ctx, req.ExecID, req.TaskID, msg, 0, req.ReplyContext)
 		return
 	}
 	if h.workerSvc != nil {
 		h.workerSvc.ClearCancellationRequested(req.TaskID)
 	}
 	if err := h.applySwarmChildFollowupStart(ctx, task, req.Message); err != nil {
-		h.completeWithFailure(context.Background(), req.ExecID, req.TaskID, err.Error(), 0, req.ReplyContext)
+		h.completeWithFailure(ctx, req.ExecID, req.TaskID, err.Error(), 0, req.ReplyContext)
 		return
 	}
 	workDir, worktreeContext, workDirErr := h.resolveWorktreeWorkDir(ctx, task)
 	if workDirErr != nil {
-		h.completeWithFailure(context.Background(), req.ExecID, req.TaskID, workDirErr.Error(), 0, req.ReplyContext)
+		h.completeWithFailure(ctx, req.ExecID, req.TaskID, workDirErr.Error(), 0, req.ReplyContext)
 		h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: req.ProjectID, TaskID: req.TaskID, IsTaskFollowup: true}, req.ExecID)
 		return
 	}

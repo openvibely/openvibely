@@ -139,7 +139,7 @@ func TestExecutionRepo_ChatHistoryMetadataTracksTaskCategoryUpdates(t *testing.T
 
 func TestExecutionRepo_IdleFollowupDoesNotRewritePriorExecutions(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewExecutionRepo(db)
 	task := &models.Task{ProjectID: "default", Title: "idle followup", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "p"}

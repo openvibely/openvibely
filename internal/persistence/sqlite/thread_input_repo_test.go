@@ -1995,7 +1995,7 @@ func createThreadInputTask(t *testing.T, ctx context.Context, db *sql.DB, projec
 	t.Helper()
 	repo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: projectID, Title: "Thread Input Task", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "test"}
-	if err := repo.Create(ctx, task); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	return task

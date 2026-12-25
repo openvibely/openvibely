@@ -1325,12 +1325,7 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 		if strings.Contains(t.Prompt, "](ov://user/") {
 			return r.writeMentionedPrompt(ctx, t.ID, t.Prompt, func(tx sqlExecutor, _ string) error { return write(tx) })
 		}
-		if _, identified := models.PrincipalFromContext(ctx); identified {
-			return withImmediateTx(ctx, r.db, write)
-		}
-		return apply(func(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
-			return execBoundSQLite(ctx, r.db, query, args...)
-		})
+		return withImmediateTx(ctx, r.db, write)
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		if err := authorizeSlackTaskMutation(ctx, tx, t.ID); err != nil {
@@ -2917,7 +2912,7 @@ func scanChildUpdates(ctx context.Context, rows *sql.Rows) ([]events.TaskEvent, 
 
 func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 	_, slack := models.SlackIngressIdentityFromContext(ctx)
-	if _, identified := models.PrincipalFromContext(ctx); !identified && !slack && r.broadcaster == nil {
+	if persistence.ServerMaintenance(ctx) && !slack && r.broadcaster == nil {
 		_, err := execTaskDeletion(ctx, r.db, `DELETE FROM tasks WHERE id = ?`, id)
 		if err != nil {
 			return fmt.Errorf("deleting task: %w", err)
@@ -3980,21 +3975,12 @@ func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoM
 		return nil
 	}
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
-	if _, identified := models.PrincipalFromContext(ctx); identified && !slack {
+	if !slack {
 		return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-			var project string
-			if err := tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, id).Scan(&project); err != nil {
-				return err
-			}
-			if err := requireProjectMutation(ctx, tx, project, false); err != nil {
+			if err := requireTaskEdit(ctx, tx, id, true); err != nil {
 				return err
 			}
 			return apply(tx.ExecContext)
-		})
-	}
-	if !slack {
-		return apply(func(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
-			return execBoundSQLite(ctx, r.db, query, args...)
 		})
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {

@@ -294,7 +294,7 @@ func (b *TaskBuilder) Build() *models.Task {
 	if b.task.Title == "" {
 		b.task.Title = "Test Task"
 	}
-	if err := b.tc.handler.taskSvc.Create(context.Background(), b.task); err != nil {
+	if err := b.tc.handler.taskSvc.Create(persistence.WithMaintenanceOrg(b.tc.t.Context(), models.DefaultOrgID), b.task); err != nil {
 		b.tc.t.Fatalf("create task: %v", err)
 	}
 	return b.task
@@ -349,7 +349,7 @@ func (b *ScheduleBuilder) Build() *models.Schedule {
 	if b.schedule.RunAt.IsZero() {
 		b.schedule.RunAt = time.Now().Add(time.Hour)
 	}
-	if err := b.tc.scheduleRepo.Create(context.Background(), b.schedule); err != nil {
+	if err := b.tc.scheduleRepo.Create(persistence.WithMaintenanceOrg(b.tc.t.Context(), models.DefaultOrgID), b.schedule); err != nil {
 		b.tc.t.Fatalf("create schedule: %v", err)
 	}
 	return b.schedule
@@ -400,7 +400,7 @@ func (b *ExecutionBuilder) WithPromptSent(prompt string) *ExecutionBuilder {
 // Build creates the execution and returns it
 func (b *ExecutionBuilder) Build() *models.Execution {
 	b.tc.t.Helper()
-	if err := b.tc.execRepo.Create(context.Background(), b.exec); err != nil {
+	if err := b.tc.execRepo.Create(persistence.WithMaintenanceOrg(b.tc.t.Context(), models.DefaultOrgID), b.exec); err != nil {
 		b.tc.t.Fatalf("create execution: %v", err)
 	}
 	return b.exec

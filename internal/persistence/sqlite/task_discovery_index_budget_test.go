@@ -327,7 +327,7 @@ type taskDiscoveryAutomationFixture struct {
 
 func seedTaskDiscoveryAutomationFixture(tb testing.TB, db *sql.DB, prefix string, category models.TaskCategory, status models.TaskStatus, count int) taskDiscoveryAutomationFixture {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := taskDiscoveryAutomationFixture{
 		prefix:       prefix,
 		automationID: prefix + "automation",
@@ -462,7 +462,7 @@ type taskDiscoveryAutomationChainFixture struct {
 
 func seedTaskDiscoveryAutomationChainFixture(tb testing.TB, db *sql.DB, prefix string) taskDiscoveryAutomationChainFixture {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	automationRepo := sqlite.NewStores(db, nil).Automations
 	candidate := models.AutomationDraftCandidate{
 		SchemaVersion:  1,

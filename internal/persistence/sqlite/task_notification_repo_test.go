@@ -14,7 +14,7 @@ import (
 
 func TestTaskNotificationsRecipientsAndReadState(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewAlertRepo(db)
 	p := createTestProject(t, NewProjectRepo(db))
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice','alice'),('bob','bob'),('stranger','stranger'); INSERT INTO org_memberships VALUES('default','alice','member'),('default','bob','member'),('default','stranger','member'); INSERT INTO project_members(project_id,user_id,role) VALUES(?,'alice','viewer'),(?,'bob','editor')`, p.ID, p.ID)

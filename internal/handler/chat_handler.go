@@ -457,7 +457,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 	// embedded in every Chat request.
 	workDir := h.resolveWorkDir(ctx, projectID)
 
-	if err := h.startStreamingResponse(streamingResponseParams{
+	if err := h.startStreamingResponse(ctx, streamingResponseParams{
 		ExecID:            exec.ID,
 		TaskID:            task.ID,
 		Message:           message,

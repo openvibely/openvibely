@@ -1319,7 +1319,7 @@ func createRuntimeContextTask(t *testing.T, ctx context.Context, repo *TaskRepo,
 		Priority:  1,
 		Prompt:    title,
 	}
-	if err := repo.Create(ctx, task); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task); err != nil {
 		t.Fatalf("create task %q: %v", title, err)
 	}
 	return task
@@ -1335,7 +1335,7 @@ func createRuntimeScheduledTask(t *testing.T, ctx context.Context, repo *TaskRep
 		Priority:  1,
 		Prompt:    title,
 	}
-	if err := repo.Create(ctx, task); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task); err != nil {
 		t.Fatalf("create scheduled task %q: %v", title, err)
 	}
 	return task
@@ -1351,7 +1351,7 @@ func createRuntimeAutomationSchedule(t *testing.T, ctx context.Context, db *sql.
 		Enabled:        true,
 		NextRun:        &due,
 	}
-	if err := NewScheduleRepo(db).Create(ctx, &schedule); err != nil {
+	if err := NewScheduleRepo(db).Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &schedule); err != nil {
 		t.Fatalf("create schedule: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO automation_definition_resources

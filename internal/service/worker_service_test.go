@@ -484,7 +484,7 @@ func TestWorkerService_ScheduledTaskNotDroppedOnRequeue(t *testing.T) {
 	db := teststores.New(t)
 	taskRepo := db.Tasks
 	projectRepo := db.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -936,7 +936,7 @@ func TestWorkerService_CancelledInitialRunSkipsAfterCompleteHooks(t *testing.T) 
 
 func TestWorkerService_NewProjectTasksRespectGlobalLimit(t *testing.T) {
 	env := teststores.New(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	projectRepo := env.Projects
@@ -1501,7 +1501,7 @@ func TestWorkerService_DispatchNextPromotesQueuedTasks(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -1586,7 +1586,7 @@ func TestWorkerService_DispatchNextWithoutSlotRelease(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	maxWorkers := 1
 	project := &models.Project{Name: "no-dispatch-test", MaxWorkers: &maxWorkers}
@@ -1649,7 +1649,7 @@ func TestWorkerService_ProjectLimitIncreaseDispatchesQueued(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -1743,7 +1743,7 @@ func TestWorkerService_UnlimitedGlobalAndProjectDispatchQueuedTask(t *testing.T)
 		t.Skip("skipping goroutine-timing test in short mode")
 	}
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
 	workerRepo := env.Workers
@@ -1839,7 +1839,7 @@ func TestWorkerService_ProjectLimitIncreaseNoDispatchWhenGlobalFull(t *testing.T
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -1911,7 +1911,7 @@ func TestWorkerService_ProjectLimitIncreaseFIFOOrder(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1

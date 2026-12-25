@@ -194,7 +194,7 @@ func (h *Handler) launchPageChat(ctx context.Context, binding pageintegration.Co
 		if deniedRun(launchErr) {
 			h.cancelUnauthorizedTurn(streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PageConversation: &binding}, models.ExecRunning)
 		} else if launchErr != nil {
-			h.completeWithFailure(context.Background(), exec.ID, task.ID, launchErr.Error(), 0)
+			h.completeWithFailure(ctx, exec.ID, task.ID, launchErr.Error(), 0)
 		}
 	}()
 	params, err := h.pageChatParams(ctx, binding, task, exec, agent, message, turn)
@@ -217,7 +217,7 @@ func (h *Handler) launchPageChat(ctx context.Context, binding pageintegration.Co
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{ActorUserID: exec.AuthorUserID, Type: events.TaskThreadExecutionStarted, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, Message: message})
 	}
-	if err := h.startStreamingResponse(params); err != nil {
+	if err := h.startStreamingResponse(ctx, params); err != nil {
 		return nil, echo.NewHTTPError(http.StatusServiceUnavailable, err.Error())
 	}
 	return chatAttachments, nil
