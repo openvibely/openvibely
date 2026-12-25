@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -20,7 +19,6 @@ import (
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
-	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/util"
 	"github.com/rivo/uniseg"
 	"golang.org/x/net/idna"
@@ -39,7 +37,6 @@ const (
 	XSettingAccountID           = "x_account_id"
 	XSettingConfigurationID     = "x_configuration_id"
 	xProcessTimeout             = 5 * time.Minute
-	xReceiptLease               = 10 * time.Minute
 
 	xMaxWeightedPostLength  = 280
 	xTransformedURLLength   = 23
@@ -47,8 +44,6 @@ const (
 	xMaxTCOURLSlugLength    = 40
 	xDefaultCharacterWeight = 2
 )
-
-var errXReceiptActive = errors.New("X mention receipt is actively leased")
 
 type XConnectionStatus struct {
 	Streaming, Polling bool
@@ -83,7 +78,6 @@ type XService struct {
 	authRepo                 persistence.XAuthStore
 	userProjectRepo          persistence.XUserProjectStore
 	taskContextRepo          persistence.XTaskContextStore
-	receiptRepo              persistence.XInboundReceiptStore
 	taskSvc                  *TaskService
 	agentRepo                persistence.AgentStore
 	chatBroadcaster          *events.ChatBroadcaster
@@ -96,11 +90,10 @@ type XService struct {
 	ctx                      context.Context
 	cancel                   context.CancelFunc
 
-	running         bool
-	me              XUser
-	configurationID string
-	connected       bool
-	lastError       string
+	running   bool
+	me        XUser
+	connected bool
+	lastError string
 
 	now func() time.Time
 }
@@ -129,11 +122,10 @@ func (s *XService) startupPrincipal(ctx context.Context) (context.Context, error
 	return channelCredentialPrincipalContext(models.WithPrincipal(ctx, models.Principal{UserID: userID}), s.workerSvc)
 }
 
-func (s *XService) SetRepositories(auth persistence.XAuthStore, selections persistence.XUserProjectStore, contexts persistence.XTaskContextStore, receipts persistence.XInboundReceiptStore, inputs persistence.ThreadInputStore) {
+func (s *XService) SetRepositories(auth persistence.XAuthStore, selections persistence.XUserProjectStore, contexts persistence.XTaskContextStore, inputs persistence.ThreadInputStore) {
 	s.authRepo = auth
 	s.userProjectRepo = selections
 	s.taskContextRepo = contexts
-	s.receiptRepo = receipts
 	s.threadInputRepo = inputs
 }
 func (s *XService) SetRuntime(agent persistence.AgentStore, broadcaster *events.ChatBroadcaster, hub *events.ExecutionStreamHub, chatRunner ChannelChatRunner, taskRunner ChannelTaskRunner, chatPromoter, taskPromoter func(string), router *ChannelMessageRouter) {
@@ -152,28 +144,24 @@ func (s *XService) SetRuntime(agent persistence.AgentStore, broadcaster *events.
 // credential-bound client.
 func (s *XService) SetAPI(api XAPI) { s.api = api }
 
-// SetConfigurationID binds this service instance to one persisted configuration
-// generation before it is made authoritative for outbound delivery.
-func (s *XService) SetConfigurationID(id string) { s.configurationID = strings.TrimSpace(id) }
-
-// PrepareConnection tests the legacy outbound identity only.
-func (s *XService) PrepareConnection(ctx context.Context) (XUser, string, error) {
+// TestConnection tests the legacy outbound identity only.
+func (s *XService) TestConnection(ctx context.Context) (XUser, error) {
 	ctx, err := channelCredentialPrincipalContext(ctx, s.workerSvc)
 	if err != nil {
-		return XUser{}, "", err
+		return XUser{}, err
 	}
 	return s.prepareConnection(ctx)
 }
 
-func (s *XService) prepareConnection(ctx context.Context) (XUser, string, error) {
+func (s *XService) prepareConnection(ctx context.Context) (XUser, error) {
 	if !s.credentials.Ready() {
-		return XUser{}, "", fmt.Errorf("X OAuth 1.0a credentials are incomplete")
+		return XUser{}, fmt.Errorf("X OAuth 1.0a credentials are incomplete")
 	}
 	me, err := s.api.Me(ctx)
 	if err != nil {
-		return XUser{}, "", err
+		return XUser{}, err
 	}
-	return me, "", nil
+	return me, nil
 }
 
 func (s *XService) Start() error {
@@ -198,7 +186,7 @@ func (s *XService) Start() error {
 	if err != nil {
 		return err
 	}
-	me, _, err := s.prepareConnection(ctx)
+	me, err := s.prepareConnection(ctx)
 	if err != nil {
 		s.mu.Lock()
 		s.lastError = err.Error()
@@ -225,7 +213,6 @@ func (s *XService) Start() error {
 		if err := s.settingsRepo.SetMany(ctx, updates); err != nil {
 			return fmt.Errorf("save X configuration identity: %w", err)
 		}
-		s.SetConfigurationID(configurationID)
 	}
 	return s.StartVerified(me)
 }
@@ -273,27 +260,6 @@ func (s *XService) Status() XConnectionStatus {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return XConnectionStatus{Configured: s.credentials.Ready(), Connected: s.connected, Running: s.running, Username: s.me.Username, LastError: s.lastError}
-}
-func (s *XService) TestConnection(ctx context.Context) (XUser, error) {
-	me, _, err := s.PrepareConnection(ctx)
-	return me, err
-}
-func (s *XService) configurationGuards() map[string]string {
-	return map[string]string{
-		XSettingAccountID:       s.me.ID,
-		XSettingConfigurationID: s.configurationID,
-	}
-}
-
-func (s *XService) requireConfigurationInTx(ctx context.Context, tx persistence.Tx) error {
-	matches, err := s.settingsRepo.MatchesInTx(ctx, tx, s.configurationGuards())
-	if err != nil {
-		return fmt.Errorf("verify X configuration during durable handoff: %w", err)
-	}
-	if !matches {
-		return fmt.Errorf("X configuration changed during durable handoff")
-	}
-	return nil
 }
 
 func xTweetIDLess(a, b string) bool {
@@ -355,144 +321,28 @@ func isXHandleCharacter(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'
 }
 
-func (s *XService) processMention(ctx context.Context, tweet XTweet, user XUser) (bool, error) {
-	if s.workerSvc != nil && s.workerSvc.runOrganizations != nil && (user.ID == "" || user.ID != tweet.AuthorID) {
-		return false, persistence.ErrProjectDenied
-	}
-	projectID, err := s.projectForUser(ctx, user.ID)
-	if err != nil {
-		return false, err
-	}
-	if projectID == "" {
-		applog.Infof("[x] ignored unauthorized user id=%s", user.ID)
-		return true, nil
-	}
-	if s.workerSvc != nil && s.workerSvc.runOrganizations != nil {
-		if user.ID == "" || user.ID != tweet.AuthorID {
-			return false, persistence.ErrProjectDenied
-		}
-		installer, ok := models.PrincipalFromContext(ctx)
-		if !ok {
-			return false, persistence.ErrProjectDenied
-		}
-		mappedID, err := s.authRepo.ResolveApplicationUser(ctx, projectID, tweet.AuthorID)
-		if err != nil {
-			if !s.workerSvc.runAuthOff {
-				return false, err
-			}
-			// Local auth-off retains the historical owner-backed allowlist behavior.
-			mappedID = models.BootstrapUserID
-		}
-		sender, err := s.workerSvc.runOrganizations.UserByID(ctx, mappedID)
-		if err != nil {
-			return false, err
-		}
-		if sender == nil || sender.Disabled {
-			return false, persistence.ErrProjectDenied
-		}
-		ctx = models.WithUserAction(models.WithPrincipal(ctx, sender.Principal))
-		if err := (&authz.Authorizer{Store: s.workerSvc.runAccess}).Require(ctx, projectID, authz.Edit); err != nil {
-			return false, err
-		}
-		if !s.workerSvc.runAuthOff || mappedID != models.BootstrapUserID {
-			ctx = models.WithXIngressIdentity(ctx, models.XIngressIdentity{InstallerUserID: installer.UserID, ExternalUserID: tweet.AuthorID, ProjectID: projectID, UserID: mappedID})
-		}
-	}
-	if !s.messageRouter().LegacyAllowed(ctx, projectID, "x") {
-		return false, persistence.ErrProjectDenied
-	}
-	claim, err := s.receiptRepo.Claim(ctx, tweet.ID, projectID, s.now(), xReceiptLease)
-	if err != nil {
-		return false, err
-	}
-	switch claim.Result {
-	case persistence.XReceiptCompleted:
-		return true, nil
-	case persistence.XReceiptActive:
-		return false, errXReceiptActive
-	case persistence.XReceiptClaimed:
-	default:
-		return false, fmt.Errorf("unexpected X receipt claim state %q", claim.Result)
-	}
-	text := strings.TrimSpace(stripXSelfMentions(tweet.mentionText(), s.me.Username))
-	if text == "" {
-		_, err := s.receiptRepo.CompleteWithHandoff(ctx, tweet.ID, claim.Token, nil, func(tx persistence.Tx) error {
-			return s.requireConfigurationInTx(ctx, tx)
-		})
-		if err != nil {
-			_ = s.receiptRepo.Release(context.Background(), tweet.ID, claim.Token)
-		}
-		return err == nil, err
-	}
-	handed, _, ingestErr := s.ingestMention(ctx, projectID, tweet, user, text, claim.Token)
-	if ingestErr != nil {
-		_ = s.receiptRepo.Release(context.Background(), tweet.ID, claim.Token)
-		return false, ingestErr
-	}
-	if !handed {
-		_ = s.receiptRepo.Release(context.Background(), tweet.ID, claim.Token)
-		return false, nil
-	}
-	return true, nil
-}
-func (s *XService) projectForUser(ctx context.Context, userID string) (string, error) {
-	if s.userProjectRepo != nil {
-		if id, err := s.userProjectRepo.GetUserProject(ctx, userID); err != nil {
-			return "", err
-		} else if id != "" {
-			ok, err := s.authRepo.IsAuthorized(ctx, id, userID)
-			if err != nil {
-				return "", err
-			}
-			if ok {
-				return id, nil
-			}
-		}
-	}
-	return s.authRepo.FirstAuthorizedProject(ctx, userID)
-}
-func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XTweet, user XUser, text, receiptToken string) (bool, string, error) {
+func (s *XService) ingestMention(ctx context.Context, text string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, xProcessTimeout)
 	defer cancel()
 	handed := false
 	taskID := ""
 	var handoffErr error
-	conversationID := tweet.ConversationID
-	if conversationID == "" {
-		conversationID = tweet.ID
-	}
-	var connection string
-	if s.managed != nil {
-		connection = s.managed.Origin.ConnectionID
-	}
-	completeWithHandoff := func(ctx context.Context, taskID *string, resource *string, persist func(persistence.Tx) error) (bool, error) {
-		if s.managed != nil {
-			e := *s.managed
-			e.WorkKind = "task"
-			if taskID == nil {
-				e.WorkKind = "input"
-			}
-			accepted, err := s.channelMessageRouter.connections.Accept(ctx, e, func(tx persistence.Tx) (string, error) { err := persist(tx); return *resource, err })
-			handoffErr = err
-			if !accepted && err == nil {
-				handed = true
-			}
-			return !accepted && err == nil, err
-		}
-		alreadyHandedOff, err := s.receiptRepo.CompleteWithHandoff(ctx, tweet.ID, receiptToken, taskID, func(tx persistence.Tx) error {
-			if err := s.requireConfigurationInTx(ctx, tx); err != nil {
-				return err
-			}
-			if persist != nil {
-				return persist(tx)
-			}
-			return nil
+	origin := s.managed.Origin
+	projectID, connection, conversationID := origin.Project, origin.ConnectionID, origin.Conversation
+	completeWithHandoff := func(ctx context.Context, kind string, resource *string, persist func(persistence.Tx) error) (bool, error) {
+		e := *s.managed
+		e.WorkKind = kind
+		accepted, err := s.channelMessageRouter.connections.Accept(ctx, e, func(tx persistence.Tx) (string, error) {
+			err := persist(tx)
+			return *resource, err
 		})
-		// A busy first turn can retry the handoff as a queued input.
 		handoffErr = err
-		return alreadyHandedOff, err
+		if !accepted && err == nil {
+			handed = true
+		}
+		return !accepted && err == nil, err
 	}
-	ctx = models.WithChannelSenderName(ctx, models.TaskOriginX, user.Username)
+	ctx = models.WithXIngressIdentity(ctx, models.XIngressIdentity{UserID: origin.Principal, ExternalUserID: origin.Sender, ProjectID: projectID})
 	runChannelChatIngress(ctx, channelChatIngressOptions{
 		Router:        s.channelMessageRouter,
 		PromoteQueued: s.queuedTurnPromoter,
@@ -502,44 +352,41 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 		ProjectRepo: s.projectRepo, TaskSvc: s.taskSvc, ChatBroadcaster: s.chatBroadcaster,
 		FindActiveExecution: s.execRepo.FindLatestActiveChatExecution,
 		NewQueuedInput: func() *models.ThreadInput {
-			return &models.ThreadInput{ConnectionID: connection, XAccountID: s.me.ID, XConversationID: conversationID, XReplyToTweetID: tweet.ID, XUserID: user.ID, XUsername: user.Username}
+			return &models.ThreadInput{ConnectionID: connection, XAccountID: s.me.ID, XConversationID: conversationID, XReplyToTweetID: origin.Parent, XUserID: origin.Sender, XUsername: origin.Sender}
 		}, CreateQueuedInput: func(ctx context.Context, input *models.ThreadInput) (bool, error) {
 			if s.threadInputRepo == nil {
 				return false, fmt.Errorf("thread input repository is not configured")
 			}
 			taskID = ""
-			return completeWithHandoff(ctx, nil, &input.ID, func(tx persistence.Tx) error {
+			return completeWithHandoff(ctx, "input", &input.ID, func(tx persistence.Tx) error {
 				return s.threadInputRepo.CreateQueuedInTx(ctx, tx, input)
 			})
 		},
 		OnDurableHandoff: func() { handed = true },
 		FirstTurn: channelChatIngressFirstTurnOptions{
-			Task: &models.Task{Title: fmt.Sprintf("X @%s: %s", user.Username, util.Truncate(text, 48)), CreatedVia: models.TaskOriginX},
+			Task: &models.Task{Title: fmt.Sprintf("X @%s: %s", origin.Sender, util.Truncate(text, 48)), CreatedVia: models.TaskOriginX},
 			RuntimeToolsForTask: func(string) *llmcontracts.RuntimeTools {
-				return s.runtimeTools(taskID, projectID, s.me.ID, user.ID, conversationID, tweet.ID, user.Username)
+				return s.runtimeTools(taskID, projectID, s.me.ID, origin.Sender, conversationID, origin.Parent, origin.Sender)
 			},
-			ReplyContext: ChannelReplyContext{ConnectionID: connection, Source: models.TaskOriginX, XAccountID: s.me.ID, XConversationID: conversationID, XReplyToTweetID: tweet.ID, XUserID: user.ID, XUsername: user.Username}, ChannelChatRunner: s.channelChatRunner,
+			ReplyContext: ChannelReplyContext{ConnectionID: connection, Source: models.TaskOriginX, XAccountID: s.me.ID, XConversationID: conversationID, XReplyToTweetID: origin.Parent, XUserID: origin.Sender, XUsername: origin.Sender}, ChannelChatRunner: s.channelChatRunner,
 			CompleteExecution: channelCompletionFunc("x", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
 			CreateDurableFirstTurn: func(ctx context.Context, task *models.Task, execution *models.Execution, _ []models.ChatAttachment) (bool, error) {
 				if s.taskContextRepo == nil {
 					return false, fmt.Errorf("X task context repository is not configured")
 				}
-				return completeWithHandoff(ctx, &task.ID, &task.ID, func(tx persistence.Tx) error {
+				return completeWithHandoff(ctx, "task", &task.ID, func(tx persistence.Tx) error {
 					if err := s.taskRepo.CreateInTx(ctx, tx, task); err != nil {
 						return err
 					}
 					taskID = task.ID
-					if err := s.taskContextRepo.UpsertInTx(ctx, tx, &models.XTaskContext{ConnectionID: connection, TaskID: task.ID, ProjectID: projectID, AccountID: s.me.ID, ConversationID: conversationID, ReplyToTweetID: tweet.ID, XUserID: user.ID, Username: user.Username}); err != nil {
+					if err := s.taskContextRepo.UpsertInTx(ctx, tx, &models.XTaskContext{ConnectionID: connection, TaskID: task.ID, ProjectID: projectID, AccountID: s.me.ID, ConversationID: conversationID, ReplyToTweetID: origin.Parent, XUserID: origin.Sender, Username: origin.Sender}); err != nil {
 						return err
 					}
 					execution.TaskID = task.ID
 					if err := s.execRepo.CreateInTx(ctx, tx, execution); err != nil {
 						return err
 					}
-					if s.managed != nil {
-						return s.channelMessageRouter.connections.Remember(ctx, tx, "execution", execution.ID, s.managed.Origin)
-					}
-					return nil
+					return s.channelMessageRouter.connections.Remember(ctx, tx, "execution", execution.ID, origin)
 				})
 			},
 			ListChatHistory: func(ctx context.Context, pid string) ([]models.Execution, error) {
@@ -548,11 +395,9 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 			FilterChatHistory: filterXChatHistory,
 		},
 	})
-	if handoffErr != nil {
-		return handed, taskID, handoffErr
-	}
-	return handed, taskID, nil
+	return handed, handoffErr
 }
+
 func filterXChatHistory(execs []models.Execution, current string) []models.Execution {
 	out := make([]models.Execution, 0, len(execs))
 	for _, e := range execs {

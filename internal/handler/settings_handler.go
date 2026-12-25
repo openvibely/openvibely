@@ -301,7 +301,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 			service.XSettingAccessToken,
 			service.XSettingAccessTokenSecret,
 
-			service.XSettingSendResponses,
 			service.EmailSettingProvider, service.EmailSettingAddress,
 			service.EmailSettingPassword,
 			service.EmailSettingIMAPHost,
@@ -390,7 +389,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	discordSendResponses := true
 	xStatus := service.XConnectionStatus{}
 
-	xSendResponses := !strings.EqualFold(strings.TrimSpace(setting(service.XSettingSendResponses)), "false")
 	xHasConsumerKey := strings.TrimSpace(setting(service.XSettingConsumerKey)) != ""
 	xHasConsumerSecret := strings.TrimSpace(setting(service.XSettingConsumerSecret)) != ""
 	xHasAccessToken := strings.TrimSpace(setting(service.XSettingAccessToken)) != ""
@@ -581,7 +579,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		XHasAccessToken:        xHasAccessToken,
 		XHasAccessTokenSecret:  xHasAccessTokenSecret,
 
-		XSendResponses:               xSendResponses,
 		CurrentProjectID:             resolvedProjectID,
 		WebhookBaseURL:               webhookBase,
 		SendResponses:                sendResponses,

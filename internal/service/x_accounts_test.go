@@ -208,9 +208,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		runtime, err := x.open(ctx, g.C)
 		require.NoError(t, err)
 		r := runtime.(*xRuntime)
-		require.NoError(t, r.acceptStream(ctx, "lease", tweet))
-		require.NoError(t, r.acceptStream(ctx, "lease", tweet))
-		require.NoError(t, r.acceptStream(ctx, "lease", XTweet{ID: "102", AuthorID: "88", Text: "unauthorized"}))
+		require.NoError(t, r.acceptMention(ctx, "lease", tweet, persistence.XMention{}))
+		require.NoError(t, r.acceptMention(ctx, "lease", tweet, persistence.XMention{}))
+		require.NoError(t, r.acceptMention(ctx, "lease", XTweet{ID: "102", AuthorID: "88", Text: "unauthorized"}, persistence.XMention{}))
 		require.NoError(t, db.Release(ctx, id, "lease"))
 		cursor, _, err := db.Checkpoint(ctx, id)
 		require.NoError(t, err)
@@ -1023,7 +1023,14 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 
 func setupXPoll(t *testing.T) (context.Context, *xRuntime, *xfixture.API, persistence.XGrant) {
 	t.Helper()
-	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
+	env := teststores.New(t)
+	_, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	return setupXReceiver(t, env, base, project.ID, models.BootstrapUserID)
+}
+
+func setupXReceiver(t *testing.T, env *teststores.Env, base *XService, project, member string) (context.Context, *xRuntime, *xfixture.API, persistence.XGrant) {
+	t.Helper()
+	ctx, x, api, g, _ := setupXGrant(t, env, base, project, time.Hour)
 	db := x.db
 	o, err := db.Inbound(ctx, g.C.ID, "99", g.C.Account)
 	require.NoError(t, err)
@@ -1031,7 +1038,10 @@ func setupXPoll(t *testing.T) (context.Context, *xRuntime, *xfixture.API, persis
 	require.NoError(t, db.XCommit(ctx, o.Project, g, false, false))
 	g, err = db.XLoad(ctx, g.C.ID)
 	require.NoError(t, err)
-	verifyXIntakeSender(t, ctx, x, o.Project, g.C.ID)
+	require.NoError(t, base.authRepo.Create(ctx, &models.XAuthorizedUser{ProjectID: project, XUserID: "77", Username: "sam_x", ApplicationUserID: member}))
+	origin, err := db.Resolve(ctx, project, "x", g.C.ID)
+	require.NoError(t, err)
+	require.NoError(t, db.RecordMember(ctx, origin, "inbound.sender", channel.Member{ID: "77", RunAs: member}, false))
 	change := channel.Changes{Provider: "x"}
 	snap, err := db.Permissions(ctx, o.Project, []channel.Changes{change}, false)
 	require.NoError(t, err)

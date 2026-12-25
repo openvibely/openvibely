@@ -9,6 +9,7 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -43,9 +44,8 @@ func TestChannelMessageAuthor(t *testing.T) {
 				require.NoError(t, env.TelegramAuth.Create(owner, &models.TelegramAuthorizedUser{ChannelSenderMapping: binding, ProjectID: "default", TelegramUserID: 123, TelegramUsername: "sam"}))
 				ctx = models.WithTelegramIngressIdentity(owner, models.TelegramIngressIdentity{UserID: uid, ExternalUserID: 123})
 			case "x":
-				require.NoError(t, env.XAuth.Create(owner, &models.XAuthorizedUser{ApplicationUserID: uid, ProjectID: "default", XUserID: "123", Username: "older"}))
-				ctx = models.WithXIngressIdentity(owner, models.XIngressIdentity{UserID: uid, InstallerUserID: uid, ExternalUserID: "123", ProjectID: "default"})
-				ctx = models.WithChannelSenderName(ctx, tc.source, "@sam")
+				require.NoError(t, env.XAuth.Create(owner, &models.XAuthorizedUser{ApplicationUserID: uid, ProjectID: "default", XUserID: "123", Username: "sam"}))
+				ctx = models.WithXIngressIdentity(owner, models.XIngressIdentity{UserID: uid, ExternalUserID: "123", ProjectID: "default"})
 			}
 			agent := &models.LLMConfig{Name: "Author test", Provider: models.ProviderTest, Model: "test"}
 			require.NoError(t, env.LLMConfigs.Create(owner, agent))
@@ -151,18 +151,13 @@ func TestChannelIngressMessageAuthor(t *testing.T) {
 					svc.SetChannelChatRunner(runner)
 					require.True(t, svc.handleChatMessageWithDurableHandoff(t.Context(), &tgbotapi.Message{From: &tgbotapi.User{ID: 71, UserName: "sam_t"}, Chat: &tgbotapi.Chat{ID: 71}, Text: "hello"}, nil))
 				case "x":
-					require.NoError(t, env.XAuth.Create(owner, &models.XAuthorizedUser{ProjectID: "default", XUserID: "123", Username: "old", ApplicationUserID: member}))
-					require.NoError(t, env.Settings.Set(owner, XSettingAccountID, "bot"))
 					svc := NewXService(XCredentials{}, env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, tasks)
 					defer svc.cancel()
-					svc.SetRepositories(env.XAuth, env.XUserProjects, env.XTaskContexts, env.XInboundReceipts, env.ThreadInputs)
+					svc.SetRepositories(env.XAuth, env.XUserProjects, env.XTaskContexts, env.ThreadInputs)
 					svc.SetCredentialAuthorization(worker)
 					svc.SetRuntime(nil, cb, nil, runner, nil, nil, nil, nil)
-					svc.me = XUser{ID: "bot", Username: "openvibely"}
-					svc.SetAPI(&fakeXAPI{me: svc.me})
-					ok, err := svc.processMention(owner, XTweet{ID: "100", AuthorID: "123", Text: "@openvibely hello"}, XUser{ID: "123", Username: "sam_x"})
-					require.NoError(t, err)
-					require.True(t, ok)
+					ctx, r, _, _ := setupXReceiver(t, env, svc, "default", member)
+					require.NoError(t, r.acceptMention(ctx, "poll", XTweet{ID: "100", AuthorID: "77", Text: "hello"}, persistence.XMention{}))
 				}
 				require.NotEmpty(t, run.ExecID)
 				select {

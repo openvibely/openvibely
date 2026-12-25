@@ -358,10 +358,6 @@ func (r *xRuntime) consumeMention(ctx context.Context, lease string, m persisten
 	return r.db.XDiscardMention(ctx, r.c.ID, lease, m.Seq)
 }
 
-func (r *xRuntime) acceptStream(ctx context.Context, lease string, t XTweet) error {
-	return r.acceptMention(ctx, lease, t, persistence.XMention{})
-}
-
 func (r *xRuntime) acceptMention(ctx context.Context, lease string, t XTweet, pending persistence.XMention) error {
 	g, _, err := r.token(ctx, r.c)
 	if err != nil {
@@ -417,7 +413,7 @@ func (r *xRuntime) acceptMention(ctx context.Context, lease string, t XTweet, pe
 	}
 	e := channel.Event{Origin: o, Route: r.c.Account, Lease: lease, Kind: "mention", ID: t.ID, Checkpoint: t.ID, TargetKind: "account"}
 	s := r.adapter(r.c, e)
-	handed, _, err := s.ingestMention(ctx, o.Project, t, XUser{ID: t.AuthorID, Username: t.AuthorID}, text, "")
+	handed, err := s.ingestMention(ctx, text)
 	if err == nil && !handed {
 		return channel.ErrConflict
 	}
@@ -427,7 +423,7 @@ func (r *xRuntime) acceptMention(ctx context.Context, lease string, t XTweet, pe
 func (x *XAccounts) adapter(c channel.Connection, e channel.Event) *XService {
 	b := x.base
 	s := NewXService(XCredentials{}, b.settingsRepo, b.projectRepo, b.llmConfigRepo, b.taskRepo, b.execRepo, b.scheduleRepo, b.taskSvc)
-	s.SetRepositories(b.authRepo, b.userProjectRepo, b.taskContextRepo, b.receiptRepo, b.threadInputRepo)
+	s.SetRepositories(b.authRepo, b.userProjectRepo, b.taskContextRepo, b.threadInputRepo)
 	s.SetRuntime(b.agentRepo, b.chatBroadcaster, b.executionStreamHub, b.channelChatRunner, b.channelTaskRunner, b.queuedTurnPromoter, b.queuedTaskThreadPromoter, x.router)
 	s.workerSvc = b.workerSvc
 	s.managed = &e

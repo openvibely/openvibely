@@ -65,10 +65,10 @@ func messageAuthorName(ctx context.Context, db sqlExecutor, p models.Principal) 
 		}
 	} else if id, ok := models.XIngressIdentityFromContext(ctx); ok && id.UserID == p.UserID {
 		channel = "X"
-		sender = models.ChannelSenderName(ctx, models.TaskOriginX, p.UserID)
-		if strings.TrimSpace(sender) == "" {
-			_ = db.QueryRowContext(ctx, `SELECT username FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND application_user_id=? AND verified_by<>''`, id.ProjectID, id.ExternalUserID, p.UserID).Scan(&sender)
-		}
+		_ = db.QueryRowContext(ctx, `SELECT a.username, coalesce(nullif(?, ''), u.username)
+            FROM x_authorized_users a JOIN users u ON u.id=a.application_user_id
+            WHERE a.project_id=? AND a.x_user_id=? AND a.application_user_id=? AND a.verified_by<>''`,
+			p.Username, id.ProjectID, id.ExternalUserID, p.UserID).Scan(&sender, &p.Username)
 		sender = channelHandle(sender)
 	} else {
 		return p.Username

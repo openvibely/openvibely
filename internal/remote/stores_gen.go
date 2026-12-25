@@ -61,7 +61,6 @@ func Wrap(s persistence.Stores, r *Router) persistence.Stores {
 	s.Webhooks = &WebhookStore{local: s.Webhooks, r: r}
 	s.Workers = &WorkerStore{local: s.Workers, r: r}
 	s.XAuth = &XAuthStore{local: s.XAuth, r: r}
-	s.XInboundReceipts = &XInboundReceiptStore{local: s.XInboundReceipts, r: r}
 	s.XTaskContexts = &XTaskContextStore{local: s.XTaskContexts, r: r}
 	s.XUserProjects = &XUserProjectStore{local: s.XUserProjects, r: r}
 	s.PagePlugins = &PagePluginStore{local: s.PagePlugins, r: r}
@@ -897,15 +896,9 @@ var paramNames = map[string]map[string][]string{
 		"CountByProject":         {"projectID"},
 		"Create":                 {"u"},
 		"Delete":                 {"projectID", "id"},
-		"FirstAuthorizedProject": {"userID"},
 		"IsAuthorized":           {"projectID", "userID"},
 		"ListByProject":          {"projectID"},
 		"ResolveApplicationUser": {"projectID", "externalID"},
-	},
-	"XInboundReceipts": {
-		"Claim":               {"tweetID", "projectID", "now", "lease"},
-		"CompleteWithHandoff": {"tweetID", "token", "taskID", "persist"},
-		"Release":             {"tweetID", "token"},
 	},
 	"XTaskContexts": {
 		"GetByTaskID": {"taskID"},
@@ -6546,13 +6539,6 @@ func (s *XAuthStore) Delete(ctx context.Context, a1 string, a2 string) (r0 error
 	return s.local.Delete(ctx, a1, a2)
 }
 
-func (s *XAuthStore) FirstAuthorizedProject(ctx context.Context, a1 string) (r0 string, r1 error) {
-	if s.r.Remote(ctx, "XAuth", "FirstAuthorizedProject", []any{a1}, func() []any { r0, r1 = s.local.FirstAuthorizedProject(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.FirstAuthorizedProject(ctx, a1)
-}
-
 func (s *XAuthStore) IsAuthorized(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
 	if s.r.Remote(ctx, "XAuth", "IsAuthorized", []any{a1, a2}, func() []any { r0, r1 = s.local.IsAuthorized(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -6572,35 +6558,6 @@ func (s *XAuthStore) ResolveApplicationUser(ctx context.Context, a1 string, a2 s
 		return
 	}
 	return s.local.ResolveApplicationUser(ctx, a1, a2)
-}
-
-type XInboundReceiptStore struct {
-	local persistence.XInboundReceiptStore
-	r     *Router
-}
-
-func (s *XInboundReceiptStore) Local() persistence.XInboundReceiptStore { return s.local }
-
-func (s *XInboundReceiptStore) Claim(ctx context.Context, a1 string, a2 string, a3 time.Time, a4 time.Duration) (r0 persistence.XReceiptClaim, r1 error) {
-	if s.r.Remote(ctx, "XInboundReceipts", "Claim", []any{a1, a2, a3, a4}, func() []any { r0, r1 = s.local.Claim(ctx, a1, a2, a3, a4); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.Claim(ctx, a1, a2, a3, a4)
-}
-
-func (s *XInboundReceiptStore) CompleteWithHandoff(ctx context.Context, a1 string, a2 string, a3 *string, a4 func(persistence.Tx) error) (r0 bool, r1 error) {
-	if s.r.Refuse(ctx, "XInboundReceipts", "CompleteWithHandoff", []any{a1, a2, a3, nil}) {
-		r1 = ErrUnsupported
-		return
-	}
-	return s.local.CompleteWithHandoff(ctx, a1, a2, a3, a4)
-}
-
-func (s *XInboundReceiptStore) Release(ctx context.Context, a1 string, a2 string) (r0 error) {
-	if s.r.Remote(ctx, "XInboundReceipts", "Release", []any{a1, a2}, func() []any { r0 = s.local.Release(ctx, a1, a2); return []any{r0} }, &r0) {
-		return
-	}
-	return s.local.Release(ctx, a1, a2)
 }
 
 type XTaskContextStore struct {

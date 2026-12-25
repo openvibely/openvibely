@@ -103,11 +103,10 @@ func TestXConfigureProviderFailureDoesNotOverwriteSettingsOrStopExistingService(
 	auth := db.XAuth
 	selections := db.XUserProjects
 	contexts := db.XTaskContexts
-	receipts := db.XInboundReceipts
-	h.SetXRepositories(auth, selections, contexts, receipts)
+	h.SetXRepositories(auth, selections, contexts)
 	old := service.NewXService(service.XCredentials{ConsumerKey: "old-key", ConsumerSecret: "old-secret", AccessToken: "old-token", AccessTokenSecret: "old-token-secret"}, h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
 	old.SetAPI(&readyXSettingsAPI{})
-	old.SetRepositories(auth, selections, contexts, receipts, h.threadInputRepo)
+	old.SetRepositories(auth, selections, contexts, h.threadInputRepo)
 	require.NoError(t, old.StartVerified(service.XUser{ID: "old", Username: "old"}))
 	h.SetXService(old)
 	t.Cleanup(old.Stop)
@@ -150,14 +149,13 @@ func TestXConfigureInitializesCursorAndCancelsReplacedService(t *testing.T) {
 	authRepo := db.XAuth
 	selectionRepo := db.XUserProjects
 	contextRepo := db.XTaskContexts
-	receiptRepo := db.XInboundReceipts
-	h.SetXRepositories(authRepo, selectionRepo, contextRepo, receiptRepo)
+	h.SetXRepositories(authRepo, selectionRepo, contextRepo)
 	require.NoError(t, h.settingsRepo.Set(context.Background(), service.XSettingAccountID, "old"))
 	require.NoError(t, h.settingsRepo.Set(context.Background(), service.XSettingPaginationState, `{"next_token":"stale-token"}`))
 	oldAPI := &readyXSettingsAPI{}
 	old := service.NewXService(service.XCredentials{ConsumerKey: "old-key", ConsumerSecret: "old-secret", AccessToken: "old-token", AccessTokenSecret: "old-token-secret"}, h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
 	old.SetAPI(oldAPI)
-	old.SetRepositories(authRepo, selectionRepo, contextRepo, receiptRepo, h.threadInputRepo)
+	old.SetRepositories(authRepo, selectionRepo, contextRepo, h.threadInputRepo)
 	require.NoError(t, old.StartVerified(service.XUser{ID: "old", Username: "old"}))
 
 	h.SetXService(old)
@@ -195,19 +193,21 @@ func TestXConfigureInitializesCursorAndCancelsReplacedService(t *testing.T) {
 	require.Equal(t, []string{"|fixture"}, api.posted)
 }
 
-func TestXConfigurePreservesCursorForSameAccountAndBaselinesAccountChange(t *testing.T) {
+func TestXConfigurePreservesCursorForSameAccountAndClearsItOnAccountChange(t *testing.T) {
 	credentials := service.XCredentials{ConsumerKey: "key", ConsumerSecret: "secret", AccessToken: "token", AccessTokenSecret: "token-secret"}
 	existing := map[string]string{
 		service.XSettingConsumerKey: credentials.ConsumerKey, service.XSettingConsumerSecret: credentials.ConsumerSecret,
 		service.XSettingAccessToken: credentials.AccessToken, service.XSettingAccessTokenSecret: credentials.AccessTokenSecret,
 		service.XSettingAccountID: "bot", service.XSettingSinceID: "42",
 	}
-	require.Equal(t, "42", xCursorForConfiguration(existing, credentials, "bot", "99"))
+	require.Equal(t, "42", xCursorForConfiguration(existing, credentials, "bot"))
 	existing[service.XSettingSinceID] = ""
-	require.Empty(t, xCursorForConfiguration(existing, credentials, "bot", "110"), "same-account edits must preserve an intentionally empty cursor")
-	require.Equal(t, "120", xCursorForConfiguration(existing, credentials, "different-account", "120"), "account changes must establish a safe current baseline")
+	require.Empty(t, xCursorForConfiguration(existing, credentials, "bot"), "same-account edits must preserve an intentionally empty cursor")
+	existing[service.XSettingSinceID] = "42"
+	require.Empty(t, xCursorForConfiguration(existing, credentials, "different-account"))
+	existing[service.XSettingSinceID] = ""
 	delete(existing, service.XSettingAccountID)
-	require.Empty(t, xCursorForConfiguration(existing, credentials, "bot", "130"), "legacy unchanged credentials must preserve an empty cursor")
+	require.Empty(t, xCursorForConfiguration(existing, credentials, "bot"), "legacy unchanged credentials must preserve an empty cursor")
 }
 
 func TestXCompletionUsesOnlyOriginatingAccount(t *testing.T) {
@@ -215,7 +215,7 @@ func TestXCompletionUsesOnlyOriginatingAccount(t *testing.T) {
 	api := &readyXSettingsAPI{accountID: "new-account"}
 	svc := service.NewXService(service.XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"}, h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
 	svc.SetAPI(api)
-	svc.SetRepositories(db.XAuth, db.XUserProjects, db.XTaskContexts, db.XInboundReceipts, h.threadInputRepo)
+	svc.SetRepositories(db.XAuth, db.XUserProjects, db.XTaskContexts, h.threadInputRepo)
 	require.NoError(t, svc.StartVerified(service.XUser{ID: "new-account", Username: "new"}))
 	t.Cleanup(svc.Stop)
 	h.SetXService(svc)
@@ -234,10 +234,9 @@ func TestXQueuedInputRuntimePreservesAuthorizedProjectSwitchPersistence(t *testi
 	auth := db.XAuth
 	selections := db.XUserProjects
 	contexts := db.XTaskContexts
-	receipts := db.XInboundReceipts
 	require.NoError(t, auth.Create(context.Background(), &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123"}))
 	require.NoError(t, auth.Create(context.Background(), &models.XAuthorizedUser{ProjectID: p2.ID, XUserID: "123"}))
-	h.SetXRepositories(auth, selections, contexts, receipts)
+	h.SetXRepositories(auth, selections, contexts)
 	input := models.ThreadInput{Source: models.TaskOriginX, ProjectID: p1.ID, XAccountID: "bot-account", XUserID: "123", XUsername: "alice", XConversationID: "conversation", XReplyToTweetID: "tweet"}
 	require.Equal(t, "bot-account", channelReplyFromThreadInput(input).XAccountID)
 
@@ -259,13 +258,12 @@ func TestGenericChannelStatusRetainsXReadinessAndAuthorization(t *testing.T) {
 	auth := db.XAuth
 	selections := db.XUserProjects
 	contexts := db.XTaskContexts
-	receipts := db.XInboundReceipts
-	h.SetXRepositories(auth, selections, contexts, receipts)
+	h.SetXRepositories(auth, selections, contexts)
 	require.NoError(t, auth.Create(context.Background(), &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
 	require.NoError(t, h.settingsRepo.Set(context.Background(), service.XSettingAccountID, "bot"))
 	svc := service.NewXService(service.XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"}, h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
 	svc.SetAPI(&readyXSettingsAPI{})
-	svc.SetRepositories(auth, selections, contexts, receipts, h.threadInputRepo)
+	svc.SetRepositories(auth, selections, contexts, h.threadInputRepo)
 	require.NoError(t, svc.StartVerified(service.XUser{ID: "bot", Username: "openvibely"}))
 	t.Cleanup(svc.Stop)
 	h.SetXService(svc)
@@ -283,7 +281,7 @@ func TestXAuthorizationCreateUsesExplicitFormProject(t *testing.T) {
 	p1 := createProject(t, h, "X Explicit One")
 	p2 := createProject(t, h, "X Explicit Two")
 	auth := db.XAuth
-	h.SetXRepositories(auth, db.XUserProjects, db.XTaskContexts, db.XInboundReceipts)
+	h.SetXRepositories(auth, db.XUserProjects, db.XTaskContexts)
 	ctx := xFormContext(e, http.MethodPost, "/channels/x/authorized-users", url.Values{
 		"project_id": {p2.ID}, "x_user_id": {"123"}, "x_username": {"alice"},
 	})
@@ -302,7 +300,7 @@ func TestXAuthorizationDeleteIsProjectScoped(t *testing.T) {
 	p1 := createProject(t, h, "X One")
 	p2 := createProject(t, h, "X Two")
 	auth := db.XAuth
-	h.SetXRepositories(auth, db.XUserProjects, db.XTaskContexts, db.XInboundReceipts)
+	h.SetXRepositories(auth, db.XUserProjects, db.XTaskContexts)
 	entry := &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123", Username: "alice"}
 	require.NoError(t, auth.Create(context.Background(), entry))
 
