@@ -13,24 +13,22 @@ import (
 )
 
 func (w *WorkerService) buildSkillCatalog(ctx context.Context, task models.Task) *agentskills.Catalog {
-	projectRoot := projectSkillRoot(ctx, w.projectRepo, task.ProjectID)
-	if agent := w.taskAgentDefinition(ctx, task); agent != nil && agent.Key != "" {
-		if !agent.Enabled || agent.ArchivedAt != nil || agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
-			return agentskills.NewCatalog(task.ID, nil)
-		}
-		catalog, err := agentskills.BuildAgentCatalog(task.ID, w.globalSkillRoot, projectRoot, agent.Key)
-		if err != nil {
-			return agentskills.NewCatalog(task.ID, nil)
-		}
-		return catalog
-	}
-	catalog, err := agentskills.BuildCatalog(task.ID, w.globalSkillRoot, projectRoot)
+	catalog, err := w.loadSkillCatalog(ctx, task)
 	if err != nil {
-		// Catalog construction should never fail the user task; it only limits
-		// available skills for this turn.
 		return agentskills.NewCatalog(task.ID, nil)
 	}
 	return catalog
+}
+
+func (w *WorkerService) loadSkillCatalog(ctx context.Context, task models.Task) (*agentskills.Catalog, error) {
+	projectRoot := projectSkillRoot(ctx, w.projectRepo, task.ProjectID)
+	if agent := w.taskAgentDefinition(ctx, task); agent != nil && agent.Key != "" {
+		if !agent.Enabled || agent.ArchivedAt != nil || agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
+			return agentskills.NewCatalog(task.ID, nil), nil
+		}
+		return agentskills.BuildAgentCatalogContext(ctx, task.ID, w.globalSkillRoot, projectRoot, agent.Key)
+	}
+	return agentskills.BuildCatalogContext(ctx, task.ID, w.globalSkillRoot, projectRoot)
 }
 
 func (w *WorkerService) renderAvailableSkillsForTask(ctx context.Context, task models.Task, projectRoot string) string {
@@ -38,9 +36,9 @@ func (w *WorkerService) renderAvailableSkillsForTask(ctx context.Context, task m
 		if !agent.Enabled || agent.ArchivedAt != nil || agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
 			return ""
 		}
-		return agentskills.RenderAvailableAgentSkillsMarkdown(w.globalSkillRoot, projectRoot, agent.Key)
+		return agentskills.RenderAvailableAgentSkillsMarkdownContext(ctx, w.globalSkillRoot, projectRoot, agent.Key)
 	}
-	return agentskills.RenderAvailableSkillsMarkdown(w.globalSkillRoot, projectRoot)
+	return agentskills.RenderAvailableSkillsMarkdownContext(ctx, w.globalSkillRoot, projectRoot)
 }
 
 func (w *WorkerService) buildLifecycleReadRuntimeTools(ctx context.Context, task models.Task, catalog *agentskills.Catalog) *llmcontracts.RuntimeTools {

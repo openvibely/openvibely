@@ -1651,7 +1651,7 @@ func writeLifecycleDisabledStandaloneSkill(t *testing.T, root, skill, body strin
 		t.Fatal(err)
 	}
 	// Append to SKILLS.md even though it's disabled (it should appear in the index
-	// but be excluded from BuildCatalog which filters disabled skills).
+	// but be excluded from BuildCatalogContext which filters disabled skills).
 	appendLifecycleTestHeader(t, filepath.Join(root, "skills", "SKILLS.md"), skill)
 }
 

@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/openvibely/openvibely/internal/agentskills"
 	"github.com/openvibely/openvibely/internal/builtinskills"
@@ -41,7 +44,7 @@ DOCUMENT_INSTRUCTIONS
 	writeLifecycleStandaloneSkill(t, root, "document_fixture", body)
 	writeLifecycleTestSkill(t, root, "skill_curator", "document_fixture", body)
 	t.Setenv(skilldeps.OverrideVariable("curator-inspection-missing-fixture"), "")
-	catalog, err := agentskills.BuildCatalog("task", root, "")
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "task", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +125,7 @@ func TestSkillCuratorOmitsBundledLibrarySkills(t *testing.T) {
 		}
 		return out
 	}
-	catalog, err := agentskills.BuildCatalog("normal", root, "")
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "normal", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +181,7 @@ func TestCuratorFiltersBundledCaseAliases(t *testing.T) {
 			writeLifecycleStandaloneSkill(t, global, "user_skill", "USER_SKILL")
 			check := func(projectRoot string, wantVisible bool) {
 				t.Helper()
-				catalog, err := agentskills.BuildCatalog("audit", global, projectRoot)
+				catalog, err := agentskills.BuildCatalogContext(t.Context(), "audit", global, projectRoot)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -208,5 +211,45 @@ func TestCuratorFiltersBundledCaseAliases(t *testing.T) {
 	root := t.TempDir()
 	if !curatorMayInspectSkill(root, filepath.Join(root, "AGENTS", "SKILL_CURATOR", "SKILLS", "MAINTAIN_SKILL_LIBRARY", "SKILL.md")) {
 		t.Fatal("curator must retain access to its own instructions")
+	}
+}
+
+func TestSkillCuratorCatalogRefreshCanRetry(t *testing.T) {
+	for _, scope := range []string{"agent", "standalone"} {
+		t.Run(scope, func(t *testing.T) {
+			root := t.TempDir()
+			agent := &models.Agent{Key: "skill_curator", SystemKind: models.AgentSystemKindSkillCurator, Tools: []string{"skill_view", "skills_list"}}
+			task := models.Task{ID: "task", Category: models.CategoryScheduled}
+			writeLifecycleTestSkill(t, root, agent.Key, "owned", "OWNED")
+			writeLifecycleStandaloneSkill(t, root, "demo", "DEMO")
+			index, handle, want := agentskills.AgentSkillsIndexPath(root, agent.Key), "owned", "OWNED"
+			if scope == "standalone" {
+				index, handle, want = agentskills.SkillsIndexPath(root), "standalone:demo", "DEMO"
+			}
+			require.NoError(t, os.Rename(index, index+".saved"))
+			require.NoError(t, os.Mkdir(index, 0700))
+			svc := NewLLMService(nil, nil, nil, nil, nil, nil)
+			svc.SetGlobalSkillRoot(root)
+			tools := svc.agentDeclaredSkillRuntimeTools(t.Context(), task, agent, "")
+			require.NotNil(t, tools)
+			input, err := json.Marshal(map[string]string{"handle": handle})
+			require.NoError(t, err)
+			out, handled, failed, err := tools.Executor(t.Context(), "skill_view", input)
+			require.NoError(t, err)
+			require.True(t, handled && failed)
+			require.Contains(t, out, "catalog refresh failed")
+			if scope == "agent" {
+				out, _, failed, err = tools.Executor(t.Context(), "skills_list", nil)
+				require.NoError(t, err)
+				require.False(t, failed, out)
+				require.Contains(t, out, "standalone:demo")
+			}
+			require.NoError(t, os.Remove(index))
+			require.NoError(t, os.Rename(index+".saved", index))
+			out, handled, failed, err = tools.Executor(t.Context(), "skill_view", input)
+			require.NoError(t, err)
+			require.True(t, handled && !failed, out)
+			require.Contains(t, out, want)
+		})
 	}
 }

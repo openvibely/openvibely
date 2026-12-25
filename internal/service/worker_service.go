@@ -20,6 +20,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/update"
+	"github.com/openvibely/openvibely/pkg/agenttools"
 )
 
 var ErrTaskAlreadyQueuedOrRunning = errors.New("task is already queued or running")
@@ -1150,22 +1151,28 @@ func withHookExtra(extras map[string]any, key string, value any) map[string]any 
 }
 
 func (w *WorkerService) availableMemoryIndex(ctx context.Context, task models.Task) string {
+	index, _ := w.readMemoryIndex(ctx, task)
+	return index
+}
+
+func (w *WorkerService) readMemoryIndex(ctx context.Context, task models.Task) (string, error) {
 	if w == nil || w.projectRepo == nil || task.ProjectID == "" {
-		return ""
+		return "", nil
 	}
 	repoPath := projectRepoPath(ctx, w.projectRepo, task.ProjectID)
 	if repoPath == "" {
-		return ""
+		return "", nil
 	}
 	path := filepath.Join(repoPath, ".openvibely", memory.MemoryDirName, memory.IndexFileName)
-	data, err := os.ReadFile(path)
+	data, err := agenttools.RunFileRead(ctx, func(ctx context.Context) ([]byte, error) { return agenttools.ReadRegularFile(ctx, path) })
 	if err != nil {
 		if !os.IsNotExist(err) {
 			applog.Infof("[worker] read memory index failed task=%s path=%s: %v", task.ID, path, err)
+			return "", err
 		}
-		return ""
+		return "", nil
 	}
-	return string(data)
+	return string(data), nil
 }
 
 // WatchCapacity coalesces updates without blocking dispatch or taking the queue lock.

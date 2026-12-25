@@ -256,7 +256,7 @@ func TestCatalogSkillResolver_UsesOwningAgentSkill(t *testing.T) {
 	}
 	root := t.TempDir()
 	writeServiceAgentSkill(t, root, "router", "route_task", "route body")
-	cat, err := agentskills.BuildCatalog("turn", root, "")
+	cat, err := agentskills.BuildCatalogContext(t.Context(), "turn", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestCatalogSkillResolver_DoesNotFallbackToTaskCatalogForOwnedHook(t *testin
 func TestLifecycleRuntimeTools_ComposesReadAndWriteTools(t *testing.T) {
 	root := t.TempDir()
 	writeServiceSkill(t, root, "skill", "skill body")
-	cat, err := agentskills.BuildCatalog("turn", root, "")
+	cat, err := agentskills.BuildCatalogContext(t.Context(), "turn", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
