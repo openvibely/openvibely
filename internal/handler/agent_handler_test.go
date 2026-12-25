@@ -4013,3 +4013,19 @@ func TestHandler_HookPolicySurvivesAgentLibrarySync(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.HookPolicy{WorkingDirectory: "worktree", Condition: "changed"}, got)
 }
+
+func TestBuildAgentModelOptionsLabels(t *testing.T) {
+	options := buildAgentModelOptions([]models.LLMConfig{
+		{ID: "a", Name: "Review", Model: "example", ProviderConnectionID: "provider", DiscoveredModelJSON: `{"id":"example","name":"Example Pro"}`},
+		{ID: "b", Name: "Local", Model: "local-model"},
+		{ID: "c", Name: "Custom"},
+	})
+	want := []models.AgentModelOption{
+		{Value: "a", Label: "Review (example)", BadgeLabel: "Example Pro"},
+		{Value: "b", Label: "Local (local-model)", BadgeLabel: "local-model"},
+		{Value: "c", Label: "Custom", BadgeLabel: "Custom"},
+	}
+	if !reflect.DeepEqual(options, want) {
+		t.Fatalf("got %+v, want %+v", options, want)
+	}
+}
