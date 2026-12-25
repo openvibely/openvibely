@@ -1,0 +1,90 @@
+package pages
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
+	"github.com/openvibely/openvibely/web/templates/taskstate"
+)
+
+func swarmWorkflowProgress(children []models.Task) string {
+	workers, done, running, waiting, failed := 0, 0, 0, 0, 0
+	for _, child := range children {
+		if child.SwarmRole == models.SwarmRoleWorker {
+			workers++
+		}
+		switch child.Status {
+		case models.StatusCompleted:
+			done++
+		case models.StatusRunning:
+			if child.WorkerCapacityQueued {
+				waiting++
+			} else {
+				running++
+			}
+		case models.StatusBlocked, models.StatusQueued, models.StatusPending:
+			waiting++
+		case models.StatusFailed:
+			failed++
+		}
+	}
+	unit := "workers"
+	if workers == 1 {
+		unit = "worker"
+	}
+	text := fmt.Sprintf("%d %s · %d/%d done · %d running · %d waiting", workers, unit, done, len(children), running, waiting)
+	if failed > 0 {
+		text += fmt.Sprintf(" · %d failed", failed)
+	}
+	return text
+}
+
+func swarmWorkflowLabel(target models.Task) string {
+	role := components.SwarmRoleDisplayName(target.SwarmRole)
+	if target.SwarmRole == models.SwarmRoleParent {
+		role = "Swarm parent"
+	}
+	if target.Status == "" {
+		return role
+	}
+	status := components.StatusLabelForTask(target.Status, target.Category)
+	switch taskstate.Display(target).Key {
+	case "running":
+		status = "In progress"
+	case "blocked":
+		status = "Waiting"
+	case "queued":
+		status = "Queued"
+	case "pending":
+		status = "Pending"
+	}
+	return role + " · " + status
+}
+
+templ swarmWorkflowLink(target models.Task, scope string) {
+	{{ href := "/tasks/" + url.PathEscape(target.ID) + "?project_id=" + url.QueryEscape(scope) + "&tab=chaining" }}
+	@components.InspectorSummaryLink(target.Title, swarmWorkflowLabel(target), href)
+}
+
+templ SwarmWorkflowSection(task *models.Task) {
+	if task.SwarmRole == models.SwarmRoleParent || (models.IsSwarmChildRole(task.SwarmRole) && task.ParentTaskID != nil) {
+		{{ scope := layout.WorkspaceProjectID(ctx, task.ProjectID) }}
+		<section class="inspector-section" style="margin-bottom:18px" data-swarm-workflow={ scope }>
+			<div class="inspector-section-header"><h3 class="text-sm font-semibold">Swarm</h3></div>
+			<template>@components.InspectorSummaryLink("", "", "")</template>
+			if task.SwarmRole == models.SwarmRoleParent {
+				<p class="text-sm opacity-60 mb-2" data-swarm-progress>{ swarmWorkflowProgress(task.SwarmChildren) }</p>
+				for _, child := range task.SwarmChildren {
+					@swarmWorkflowLink(child, scope)
+				}
+			} else if task.SwarmParent != nil {
+				@swarmWorkflowLink(*task.SwarmParent, scope)
+			} else {
+				@swarmWorkflowLink(models.Task{ID: *task.ParentTaskID, Title: *task.ParentTaskID, SwarmRole: models.SwarmRoleParent}, scope)
+			}
+		</section>
+	}
+}
