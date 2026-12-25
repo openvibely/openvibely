@@ -13,6 +13,12 @@ templ TaskDetailPanel(taskIDs ...string) {
 		</div>
 	}
 	<style>
+  @media (prefers-reduced-motion:no-preference) {
+   /* The tag picker expands its nested trigger rather than the row itself. */
+   [data-workspace-role="task-inspector-body"] .inspector-property-row:is([aria-expanded="true"], :has([aria-expanded="true"])) {
+    transition:background-color 420ms ease-in-out, transform .2s cubic-bezier(0,0,.2,1);
+   }
+  }
   .task-tag-row { cursor:pointer; }
   .task-tag-row [data-tag-badge] { display:inline-flex; align-items:center; justify-self:start; max-width:100%; gap:0; }
   .task-tag-row [data-tag-badge].badge { padding-inline:.438rem 2px; gap:2px; }
