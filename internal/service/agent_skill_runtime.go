@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 
@@ -54,7 +55,9 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 		}
 		return s.instrumentSkillRuntimeTools(readers, catalog, skillAnalyticsContext{ProjectID: task.ProjectID, TaskID: task.ID, ThreadID: turnThreadID(task.ID, turn), AgentID: agent.ID, Source: models.SkillEventSourceManual, Surface: skillAnalyticsSurface(task, turn)})
 	}
-	readers := refreshingSkillReaders(buildReaders(ctx), buildReaders)
+	readers := refreshingSkillReaders(buildReaders(ctx), func(callCtx context.Context) (*llmcontracts.RuntimeTools, error) {
+		return buildReaders(callCtx), nil
+	})
 	var writers []*llmcontracts.RuntimeTools
 	if agentExplicitlyAllowsTool(agent, "skill_manage") || agentExplicitlyAllowsTool(agent, "skill_import") || agentExplicitlyAllowsTool(agent, "agent_skill_manage") {
 		importer := s.agentSkillImporter(task)
@@ -154,7 +157,7 @@ func agentExplicitlyAllowsTool(agent *models.Agent, name string) bool {
 // refreshingSkillReaders shares per-call catalog refresh across main turns and
 // maintenance. The factory owns scope and analytics; the outer runtime retains
 // its definitions and permission filters.
-func refreshingSkillReaders(initial *llmcontracts.RuntimeTools, build func(context.Context) *llmcontracts.RuntimeTools) *llmcontracts.RuntimeTools {
+func refreshingSkillReaders(initial *llmcontracts.RuntimeTools, build func(context.Context) (*llmcontracts.RuntimeTools, error)) *llmcontracts.RuntimeTools {
 	if initial == nil {
 		return nil
 	}
@@ -166,7 +169,16 @@ func refreshingSkillReaders(initial *llmcontracts.RuntimeTools, build func(conte
 		if err := ctx.Err(); err != nil {
 			return "", true, true, err
 		}
-		current := build(ctx)
+		current, err := build(ctx)
+		if ctx.Err() != nil {
+			return "", true, true, ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "Skill catalog refresh timed out. Retry the request.", true, true, nil
+		}
+		if err != nil {
+			return "Skill catalog refresh failed. Retry the request.", true, true, nil
+		}
 		if current == nil || current.Executor == nil {
 			return "Skill reader unavailable", true, true, nil
 		}
