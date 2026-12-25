@@ -67,6 +67,23 @@ var actRunTask = defineAction("task.run", ownTaskRef[TaskRef], func(h *Handler, 
 		}
 		return struct{}{}, nil
 	}
+	// A stopped role must rerun its assignment before draining saved messages.
+	if task.Status == models.StatusCancelled && task.ParentTaskID != nil {
+		role := task.SwarmRole
+		if role == models.SwarmRoleLegacyIntegrator {
+			role = models.SwarmRoleMerger
+		}
+		if role == models.SwarmRoleMerger {
+			// Match the dedicated merger rerun endpoint's permission check.
+			if err := h.requireActionProject(ctx, task.ProjectID, authz.Manage); err != nil {
+				return struct{}{}, err
+			}
+		}
+		if role == models.SwarmRoleReviewer || role == models.SwarmRoleMerger {
+			_, err := actSwarm(h, ctx, swarmArgs{TaskRef: TaskRef{TaskID: *task.ParentTaskID, ProjectID: task.ProjectID}, Op: "rerun", Role: role})
+			return struct{}{}, err
+		}
+	}
 	return struct{}{}, h.taskSvc.RunTask(ctx, a.TaskID)
 })
 
