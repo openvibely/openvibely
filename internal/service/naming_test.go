@@ -148,8 +148,9 @@ func TestNamingSurvivesStaleNonTitleSave(t *testing.T) {
 	updated, err := store.UpdateGeneratedTitle(testOrgContext(t), task.ID, task.Title, task.Prompt, "Generated")
 	require.NoError(t, err)
 	require.True(t, updated)
-	stale.Priority = 4
-	require.NoError(t, svc.UpdatePreservingTitle(testOrgContext(t), stale))
+	edited := *stale
+	edited.Priority = 4
+	require.NoError(t, store.UpdateTaskSettings(testOrgContext(t), stale, &edited))
 	current, err := store.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Generated", current.Title)

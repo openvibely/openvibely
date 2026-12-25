@@ -143,7 +143,7 @@ func TestPageBindingRejectsAllRawTaskRoutes(t *testing.T) {
 			task, err := env.h.taskRepo.GetByID(targetOwnerContext(t), id)
 			require.NoError(t, err)
 			require.Error(t, env.h.taskSvc.Update(targetOwnerContext(t), task))
-			require.Error(t, env.h.taskSvc.UpdatePreservingTitle(targetOwnerContext(t), task))
+			require.Error(t, env.h.taskSvc.UpdateChainConfig(targetOwnerContext(t), id, ""))
 			require.Equal(t, category, task.Category)
 			require.Empty(t, env.starts)
 		})
