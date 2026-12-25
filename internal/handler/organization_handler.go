@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"io"
@@ -215,7 +216,7 @@ func orgActionError(err error) error {
 		return echo.NewHTTPError(http.StatusForbidden, err.Error())
 	case errors.Is(err, persistence.ErrNotFound):
 		return echo.NewHTTPError(http.StatusNotFound, "not found")
-	case errors.Is(err, persistence.ErrLastServerAdmin), errors.Is(err, persistence.ErrLastOwner), errors.Is(err, persistence.ErrAccountExists):
+	case errors.Is(err, persistence.ErrOrgConflict), errors.Is(err, persistence.ErrLastServerAdmin), errors.Is(err, persistence.ErrLastOwner), errors.Is(err, persistence.ErrAccountExists):
 		return echo.NewHTTPError(http.StatusConflict, err.Error())
 	case errors.Is(err, persistence.ErrInvitationInvalid), errors.Is(err, service.ErrOrgCredentials), errors.Is(err, service.ErrOrgLogin):
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -247,9 +248,8 @@ type organizationPageData struct {
 
 var organizationTemplate = template.Must(template.New("organization").Parse(`{{if .Joining}}<!doctype html>
 <html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Organization - OpenVibely</title><link href="{{.CSS}}" rel="stylesheet"><link href="{{.Utilities}}" rel="stylesheet"></head>
-<body class="min-h-screen bg-base-200 p-6"><main class="max-w-3xl mx-auto space-y-6"><a href="/" class="link">Back to OpenVibely</a>{{else}}<div id="organization-container" class="w-full min-w-0 max-w-full flex-none pb-6"><h2 data-page-header class="text-2xl font-bold mb-6">Organization</h2><div id="organization-error" role="alert" tabindex="-1" class="alert alert-error mb-6 hidden"></div>{{end}}
-<section class="card bg-base-100 shadow-sm border border-base-300 mb-6 w-full min-w-0"><div class="card-body min-w-0"><h3 class="card-title text-lg">{{if .Joining}}Join {{.Org.Name}}{{else}}General{{end}}</h3>
-{{if .Joining}}
+<body class="min-h-screen bg-base-200 p-6"><main class="max-w-3xl mx-auto space-y-6"><a href="/" class="link">Back to OpenVibely</a>
+<section class="card bg-base-100 shadow-sm border border-base-300 mb-6 w-full min-w-0"><div class="card-body min-w-0"><h3 class="card-title text-lg">Join {{.Org.Name}}</h3>
 <p>Joining does not grant access to projects. A project owner or organization admin must grant you a project role.</p>
 {{if .Error}}<p role="alert" class="text-sm text-error">{{.Error}}</p>{{end}}
 <form id="org-join-form" method="post" action="/invite" class="space-y-4"><input type="hidden" name="token" value="{{.Token}}">
@@ -293,24 +293,55 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
     validate();
 })();
 </script>{{end}}
-{{else}}
-{{if not .Admin}}<p class="font-medium">{{.Org.Name}}</p>{{end}}
-<p class="text-sm opacity-60">Signed in as {{.Principal.Username}} · {{.Principal.Role}}</p>
-<p class="text-sm opacity-60 mb-4">Members need an explicit role on each project. Organization admins and owners can access all projects.</p>
-{{if .AuthOff}}<p class="text-sm text-warning mb-4">Authentication is off. Anyone who can reach this app acts as the owner. Enable authentication before inviting people.</p>{{end}}
-{{if .Admin}}<form method="post" action="/organization" hx-post="/organization" hx-target="#main-content" class="flex flex-wrap items-end gap-3"><label class="form-control w-full max-w-md"><span class="label"><span class="label-text">Organization name</span></span><input class="input input-bordered input-sm w-full" name="name" value="{{.Org.Name}}" maxlength="100" required></label><button class="btn btn-primary btn-sm" type="submit">Save name</button></form>{{end}}
-</div></section>
-<section class="card bg-base-100 shadow-sm border border-base-300 mb-6 w-full min-w-0"><div class="card-body min-w-0"><h2 class="card-title text-lg">Members</h2>
-<p class="text-sm opacity-60 mb-4">Manage organization membership and roles.</p><div class="overflow-x-auto w-full"><table class="table table-sm w-full"><thead><tr><th>Member</th><th>Role</th><th class="text-right">Actions</th></tr></thead><tbody>{{range .Members}}<tr><td class="font-medium">{{.Username}}</td><td><span class="badge badge-sm badge-ghost">{{.Role}}</span></td><td>
-{{if and $.Admin $.Local (or (eq $.Principal.Role "owner") (eq .Role "member"))}}<form method="post" action="/organization/members/{{.UserID}}" hx-post="/organization/members/{{.UserID}}" hx-target="#main-content" class="flex items-center justify-end gap-2"><select aria-label="New role for {{.Username}}" name="role" class="select select-bordered select-sm" {{if or (eq .UserID $.LastOwnerID) (ne $.Principal.Role "owner")}}disabled{{end}}><option value="member" {{if eq .Role "member"}}selected{{end}}>Member</option>{{if eq $.Principal.Role "owner"}}<option value="admin" {{if eq .Role "admin"}}selected{{end}}>Admin</option><option value="owner" {{if eq .Role "owner"}}selected{{end}}>Owner</option>{{end}}</select><button class="btn btn-sm" name="action" value="role" {{if or (eq .UserID $.LastOwnerID) (ne $.Principal.Role "owner")}}disabled{{end}}>Save role</button><button class="btn btn-ghost btn-sm text-error" name="action" value="remove" {{if eq .UserID $.LastOwnerID}}disabled{{end}}>Remove</button></form>{{if eq .UserID $.LastOwnerID}}<p class="text-xs opacity-60 text-right mt-2">Promote another owner before changing this owner’s role or removing them.</p>{{else if ne $.Principal.Role "owner"}}<p class="text-xs opacity-60 text-right mt-2">Only owners can change roles.</p>{{end}}{{end}}</td></tr>{{end}}</tbody></table></div>
-</div></section>
-{{if .Admin}}<section class="card bg-base-100 shadow-sm border border-base-300 mb-6 w-full min-w-0"><div class="card-body min-w-0"><h2 class="card-title text-lg">Invitations</h2>
-{{if .Local}}<p class="text-sm opacity-60 mb-4">Links expire in seven days and work once. Anyone with the link can join.</p><form method="post" action="/organization/invitations" hx-post="/organization/invitations" hx-target="#main-content" class="flex flex-wrap items-center gap-2 mb-4"><select name="role" aria-label="Invitation role" class="select select-bordered select-sm"><option value="member">Member</option>{{if eq .Principal.Role "owner"}}<option value="admin">Admin</option>{{end}}</select><button class="btn btn-primary btn-sm" type="submit">Create invite link</button></form>
-{{if .InviteURL}}<div id="organization-invite-link" class="chat-markdown mb-4"><p class="text-sm mb-2">Share this link (shown only once)</p><pre class="relative"><code>{{.InviteURL}}</code></pre></div>{{end}}
-<div class="overflow-x-auto w-full"><table class="table table-sm w-full"><thead><tr><th>Role</th><th>Status</th><th class="text-right">Actions</th></tr></thead><tbody>{{range .Invitations}}<tr><td>{{.Role}}</td><td> {{if .Used}}Accepted{{else if .Revoked}}Revoked{{else if le .ExpiresAt $.Now}}Expired{{else}}Pending{{end}}</td><td class="text-right">{{if and (not .Used) (not .Revoked) (gt .ExpiresAt $.Now)}}<form method="post" action="/organization/invitations/{{.ID}}/revoke" hx-post="/organization/invitations/{{.ID}}/revoke" hx-target="#main-content"><button class="btn btn-sm" type="submit" {{if and (ne $.Principal.Role "owner") (ne .CreatedBy $.Principal.UserID)}}disabled title="Only the invitation creator or an owner can revoke this invitation"{{end}}>Revoke</button></form>{{end}}</td></tr>{{else}}<tr><td colspan="3" class="text-sm opacity-60 py-6 text-center">No invitations yet.</td></tr>{{end}}</tbody></table></div>
-{{else}}<p>{{if .AuthOff}}Enable local authentication to create invitations.{{else}}Hosted invitations are managed through workspace settings when hosted teams support is available.{{end}}</p>{{end}}
-</div></section>{{end}}{{end}}
-{{if .Joining}}</main></body></html>{{else}}</div>{{end}}`))
+</div></section></main></body></html>{{else}}
+<div id="organization-container" class="focused-settings" data-org="{{.Org.ID}}" hx-sync="this:drop" hx-history="false">
+<h1>Manage organization</h1>
+<div id="organization-error" role="alert" tabindex="-1" class="text-error hidden"></div>
+<h2>General</h2>
+<form id="organization-settings" method="post" action="/organization" hx-post="/organization" hx-target="#main-content" class="setting-row">
+<div><label for="org-name">Organization name</label><div class="muted">Signed in as {{.Principal.Username}} · {{.Principal.Role}}</div></div>
+{{if .Admin}}
+<input type="hidden" name="org_id" value="{{.Org.ID}}">
+<input type="hidden" name="original_name" value="{{.Org.Name}}">
+<input class="input input-bordered" id="org-name" name="name" value="{{.Org.Name}}" maxlength="100" required>
+{{else}}<span id="org-name">{{.Org.Name}}</span>{{end}}
+</form>
+{{if .AuthOff}}<p class="text-warning">Authentication is off. Anyone who can reach this app acts as the owner. Enable authentication before inviting people.</p>{{end}}
+<h2>Members</h2>
+<p class="muted">Owners and admins can access every project. Members need a role on each project they use.</p>
+{{range .Members}}
+<div class="setting-row">
+<div>{{.Username}}{{if eq .UserID $.Principal.UserID}} <span class="muted">(you)</span>{{end}}</div>
+{{if and $.Admin $.Local (or (eq $.Principal.Role "owner") (eq .Role "member"))}}
+<form method="post" action="/organization/members/{{.UserID}}" hx-post="/organization/members/{{.UserID}}" hx-target="#main-content" class="org-actions" data-immediate>
+<select class="select select-bordered select-sm" aria-label="New role for {{.Username}}" data-member="{{.UserID}}" data-original="{{.Role}}" {{if or (eq .UserID $.LastOwnerID) (ne $.Principal.Role "owner")}}disabled{{end}}>
+<option value="member" {{if eq .Role "member"}}selected{{end}}>Member</option>
+{{if eq $.Principal.Role "owner"}}<option value="admin" {{if eq .Role "admin"}}selected{{end}}>Admin</option><option value="owner" {{if eq .Role "owner"}}selected{{end}}>Owner</option>{{end}}
+</select>
+<button class="btn btn-ghost btn-xs btn-square text-error" aria-label="Remove {{.Username}} from organization" title="Remove member" name="action" value="remove" {{if eq .UserID $.LastOwnerID}}disabled{{end}}>
+<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+</button></form>
+{{else}}<span>{{.Role}}</span>{{end}}
+</div>
+{{end}}
+{{if and .Local .Admin}}{{if ne .Principal.Role "owner"}}<p class="muted">Only owners can change roles.</p>{{else if .LastOwnerID}}<p class="muted">Promote another owner before changing this owner’s role or removing them.</p>{{end}}{{end}}
+{{if .Admin}}
+<h2>Invitations</h2>
+{{if .Local}}
+<form method="post" action="/organization/invitations" hx-post="/organization/invitations" hx-target="#main-content" class="setting-row" data-immediate>
+<div>Invite by link<div class="muted">Each link works once and expires after seven days. Anyone with the link can join.</div></div>
+<div class="org-actions"><select name="role" aria-label="Invitation role" class="select select-bordered select-sm"><option value="member">Member</option>{{if eq .Principal.Role "owner"}}<option value="admin">Admin</option>{{end}}</select><button class="btn btn-primary btn-sm" type="submit">Create invite link</button></div></form>
+{{if .InviteURL}}<div id="organization-invite-link" class="chat-markdown"><p class="muted">Share this link (shown only once)</p><pre class="relative"><code>{{.InviteURL}}</code></pre></div>{{end}}
+{{range .Invitations}}
+<div class="setting-row"><div>{{if eq .Role "admin"}}Admin{{else}}Member{{end}} invitation</div>
+<div class="org-actions"><span class="muted">{{if .Used}}Accepted{{else if .Revoked}}Revoked{{else if le .ExpiresAt $.Now}}Expired{{else}}Pending{{end}}</span>
+{{if and (not .Used) (not .Revoked) (gt .ExpiresAt $.Now)}}<form method="post" action="/organization/invitations/{{.ID}}/revoke" hx-post="/organization/invitations/{{.ID}}/revoke" hx-target="#main-content" data-immediate><button class="btn btn-sm" type="submit" {{if and (ne $.Principal.Role "owner") (ne .CreatedBy $.Principal.UserID)}}disabled title="Only the invitation creator or an owner can revoke this invitation"{{end}}>Revoke</button></form>{{end}}</div></div>
+{{else}}<p class="muted">No invitations yet.</p>{{end}}
+{{else}}<p class="muted">{{if .AuthOff}}Enable local authentication to create invitations.{{else}}Hosted invitations are managed through workspace settings when hosted teams support is available.{{end}}</p>{{end}}
+<div class="settings-footer"><span class="muted" role="status" id="org-feedback"></span><button class="btn btn-primary" type="submit" form="organization-settings">Save changes</button></div>
+{{end}}
+</div>
+{{end}}`))
 
 func (h *Handler) renderOrganization(c echo.Context, data organizationPageData) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
@@ -408,7 +439,21 @@ func (h *Handler) RenameOrganization(c echo.Context) error {
 	if name == "" || len(name) > 100 {
 		return echo.NewHTTPError(http.StatusBadRequest, "organization name must be 1–100 bytes")
 	}
-	if err := h.organizationSvc.Store.RenameOrganization(c.Request().Context(), p.UserID, name); err != nil {
+	if orgID := c.FormValue("org_id"); orgID != "" {
+		var roles map[string]persistence.OrgRoleEdit
+		if err := json.Unmarshal([]byte(c.FormValue("roles")), &roles); err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, "Invalid member changes")
+		}
+		if len(roles) > 0 && h.authMode != auth.AuthModeLocal {
+			return echo.NewHTTPError(http.StatusForbidden, "local authentication is required for member changes")
+		}
+		if err := h.organizationSvc.Store.SaveOrganizationSettings(c.Request().Context(), p.UserID, orgID, c.FormValue("original_name"), name, roles); err != nil {
+			return orgActionError(err)
+		}
+		for id := range roles {
+			h.organizationSvc.NotifyMembership(id, p.OrgID)
+		}
+	} else if err := h.organizationSvc.Store.RenameOrganization(c.Request().Context(), p.UserID, name); err != nil {
 		return orgActionError(err)
 	}
 	c.Response().Header().Set("HX-Trigger", "accountChanged")
@@ -448,6 +493,9 @@ func (h *Handler) RevokeOrgInvitation(c echo.Context) error {
 	if err := h.organizationSvc.Store.RevokeInvitation(c.Request().Context(), p.UserID, c.Param("id")); err != nil {
 		return orgActionError(err)
 	}
+	if isHTMX(c) && c.FormValue("inline") == "1" {
+		return h.OrganizationPage(c)
+	}
 	return redirectToOrganization(c)
 }
 func (h *Handler) ChangeOrgMember(c echo.Context) error {
@@ -463,6 +511,9 @@ func (h *Handler) ChangeOrgMember(c echo.Context) error {
 		return orgActionError(err)
 	}
 	h.organizationSvc.NotifyMembership(c.Param("id"), p.OrgID)
+	if remove && c.Param("id") != p.UserID && isHTMX(c) && c.FormValue("inline") == "1" {
+		return h.OrganizationPage(c)
+	}
 	return redirectToOrganization(c)
 }
 func (h *Handler) OrgInvitePage(c echo.Context) error {
