@@ -27,6 +27,7 @@ const (
 	xReconnect    = "x_reauthorize"
 	xStreamAuth   = "x_stream_auth"
 	xStreamBudget = "x_stream_budget"
+	xStreamCap    = "x_stream_cap"
 )
 
 // Posting-only accounts can be assigned to projects without an inbound route.
@@ -89,4 +90,48 @@ func (s *AlertService) xAccountAlert(ctx context.Context, project string, c chan
 		a.Message = "Mention intake is paused, but X has not confirmed removal of the mention subscription. OpenVibely retries temporary failures automatically. If X rejects the request, check the app credentials and reconnect the account or remove the subscription directly in X."
 	}
 	return s.createOperationalAlert(ctx, a, source, "/alerts")
+}
+
+// Unlike incident alerts, this configuration warning belongs to the user.
+// Remember delivery even after the user deletes the Alert.
+func (r *xRuntime) warnStreamCap(ctx context.Context, g persistence.XGrant, charges int64) {
+	minimum := charges * g.Estimate
+	if r.alerts == nil || (g.Cap >= minimum && g.AppCap >= minimum) {
+		return
+	}
+	o, err := r.db.Inbound(ctx, r.c.ID, "", r.c.Account)
+	if err != nil || o.Revision != r.c.Revision {
+		return
+	}
+	key := xStreamCap + ":" + r.c.ID
+	marker := key + ":" + o.Project
+	settings := r.base.settingsRepo
+	seen, err := settings.Get(ctx, marker)
+	if err != nil {
+		applog.Infof("[x] failed to check streaming limit warning for %s: %v", r.c.ID, err)
+		return
+	}
+	if seen != "" {
+		return
+	}
+	limit := "account and shared app limits"
+	if g.AppCap >= minimum {
+		limit = "account limit"
+	} else if g.Cap >= minimum {
+		limit = "shared app limit"
+	}
+	name := r.c.Account
+	if xHandle.MatchString(r.c.DisplayName) {
+		name = "@" + r.c.DisplayName
+	}
+	a := &models.Alert{ProjectID: o.Project, Source: xStreamCap, IdempotencyKey: key, Severity: models.SeverityWarning,
+		Title:   "X spending limit too low for streaming on " + name,
+		Message: fmt.Sprintf("Streaming setup and one mention need at least %d estimated charges (%d micro-USD). Increase the %s to at least that amount or use polling. Your spending limits remain in effect.", charges, minimum, limit)}
+	if err := r.alerts.createOperationalAlert(ctx, a, xStreamCap, "/alerts"); err != nil {
+		applog.Infof("[x] failed to create streaming limit warning for %s: %v", r.c.ID, err)
+		return
+	}
+	if err := settings.Set(context.WithoutCancel(ctx), marker, "1"); err != nil {
+		applog.Infof("[x] failed to remember streaming limit warning for %s: %v", r.c.ID, err)
+	}
 }

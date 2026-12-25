@@ -890,6 +890,8 @@ dispatch({alert_source:'x_stream_budget', alert_title:'X charges may continue', 
 assert.deepEqual(alerts[1], ['X charges may continue','warning','',{toastKey:'x-stream:a2',clickURL:'/alerts?project_id=p%261'}]);
 dispatch({alert_source:'x_reauthorize', alert_title:'Reconnect X', alert_id:'a3', project_id:'p&1'},target);
 assert.deepEqual(alerts[2], ['Reconnect X','warning','',{toastKey:'x-stream:a3',clickURL:'/alerts?project_id=p%261'}]);
+dispatch({alert_source:'x_stream_cap', alert_title:'X spending limit too low', alert_id:'a4', project_id:'p&1'},target);
+assert.deepEqual(alerts[3], ['X spending limit too low','warning','',{toastKey:'x-stream:a4',clickURL:'/alerts?project_id=p%261'}]);
 assert.deepEqual(style('cancelled'), {alertClass:'alert-warning', statusLabel:'Cancelled'});
 assert.deepEqual(style('completed'), {alertClass:'alert-success', statusLabel:'Completed'});
 assert.deepEqual(style('failed'), {alertClass:'alert-error', statusLabel:'Failed'});

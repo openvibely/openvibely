@@ -104,6 +104,16 @@ func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToke
 	if err != nil {
 		return err
 	}
+	// The lookup is already charged. Count it, one mention and only the
+	// setup requests this account needs. Compare full caps, not balances.
+	charges := int64(2)
+	if s == nil {
+		charges++
+	}
+	if id == "" {
+		charges++
+	}
+	r.warnStreamCap(ctx, g, charges)
 	if id == "" {
 		body := map[string]any{"event_type": "post.mention.create", "filter": map[string]string{"user_id": r.c.Account}, "tag": "ov-" + r.c.ID}
 		var created struct {
