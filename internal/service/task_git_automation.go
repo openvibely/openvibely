@@ -148,7 +148,7 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 		}
 		// Prepare the range under the writer lock, release it for the model call,
 		// then repeat publication checks before using the generated content.
-		var draft automaticPRDraft
+		var draft prDraft
 		publish := func() error {
 			fresh, err := ws.taskRepo.GetByID(ctx, id)
 			if err != nil || fresh == nil || fresh.Status != models.StatusRunning || fresh.GitAutoRun != e.ID || fresh.ProjectID != t.ProjectID || fresh.WorktreeBranch != t.WorktreeBranch || fresh.WorktreePath != t.WorktreePath || fresh.MergeTargetBranch != t.MergeTargetBranch || issue == nil && (fresh.GitAutoAction != t.GitAutoAction || fresh.GitAutoTrigger != t.GitAutoTrigger) {
@@ -160,7 +160,7 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 		if err := WithRepositoryMutation(p.RepoPath, publish); err != nil || draft.base == "" {
 			return err
 		}
-		ws.llmSvc.generateAutomaticPR(ctx, t, e, &draft)
+		ws.llmSvc.generatePRContent(ctx, t, e, &draft)
 		return WithRepositoryMutation(p.RepoPath, publish)
 	}()
 	if err != nil {
@@ -265,7 +265,7 @@ func (ws *WorktreeService) RecoverGitActions(ctx context.Context) error {
 	return nil
 }
 
-func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Project, t *models.Task, issue *persistence.AutomationGitHubIssueTaskProvenance, draft *automaticPRDraft) error {
+func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Project, t *models.Task, issue *persistence.AutomationGitHubIssueTaskProvenance, draft *prDraft) error {
 	s := ws.llmSvc
 	if s == nil || s.taskPullRequestRepo == nil || (issue != nil && s.githubIssueRuntime == nil) {
 		return errors.New("Connect GitHub to create a pull request.")

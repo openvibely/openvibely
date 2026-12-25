@@ -14,7 +14,9 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCreateTaskPullRequest_RequiresWorktreeBranch(t *testing.T) {
@@ -441,10 +443,25 @@ func TestCreateTaskPullRequest_CreatesAndPersistsPR(t *testing.T) {
 func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	h.SetTaskPullRequestRepo(db.TaskPullRequests)
+	writer := models.LLMConfig{Name: "PR writer", Provider: models.ProviderTest, Model: "test-model", IsDefault: true}
+	require.NoError(t, db.LLMConfigs.Create(t.Context(), &writer))
+	h.llmSvc = service.NewLLMService(db.LLMConfigs, nil, nil, nil, nil, nil)
+	mock := &testutil.MockLLMCaller{}
+	prCalls := 0
+	mock.OnCall = func(_ context.Context, call testutil.MockLLMCall) {
+		if strings.Contains(call.Prompt, "git commit subject") {
+			mock.Response = `{"title":"Add analytics template"}`
+			return
+		}
+		prCalls++
+		mock.Response = `{"title":"Show model usage","body":"## Summary\n- Add a usage breakdown.\n\n## Testing\n- Results unavailable."}`
+	}
+	h.llmSvc.SetLLMCaller(mock)
 	var publishedReq service.GitHubPublishBranchRequest
+	var created service.GitHubCreatePullRequestRequest
 	h.SetGitHubService(&fakeGitHubService{
 		resolveRepoFn: func(_ context.Context, repoURL, repoPath string) (*service.GitHubRepoRef, error) {
-			return &service.GitHubRepoRef{Owner: "openvibely", Name: "openvibely", CloneURL: "https://github.com/openvibely/openvibely.git", HTMLURL: "https://github.com/openvibely/openvibely"}, nil
+			return &service.GitHubRepoRef{Owner: "openvibely", Name: "openvibely", FullName: "openvibely/openvibely", CloneURL: "https://github.com/openvibely/openvibely.git", HTMLURL: "https://github.com/openvibely/openvibely"}, nil
 		},
 		publishBranchFn: func(_ context.Context, repo *service.GitHubRepoRef, publishReq service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
 			publishedReq = publishReq
@@ -453,7 +470,11 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 		findPRFn: func(_ context.Context, repo *service.GitHubRepoRef, branch string) (*service.GitHubPullRequest, error) {
 			return nil, nil
 		},
+		getPullRequestFn: func(context.Context, *service.GitHubRepoRef, int) (*service.GitHubPullRequest, error) {
+			return &service.GitHubPullRequest{Number: 78, URL: "https://github.com/openvibely/openvibely/pull/78", State: "open", HeadRef: created.Head, HeadRepoFullName: "openvibely/openvibely", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
+		},
 		createPRFn: func(_ context.Context, repo *service.GitHubRepoRef, createReq service.GitHubCreatePullRequestRequest) (*service.GitHubPullRequest, error) {
+			created = createReq
 			return &service.GitHubPullRequest{Number: 78, URL: "https://github.com/openvibely/openvibely/pull/78", State: "open", HeadRef: createReq.Head, HeadRepoFullName: "openvibely/openvibely", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
 		},
 	})
@@ -468,6 +489,8 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 	runGit(t, repoDir, "add", "README.md")
 	runGit(t, repoDir, "commit", "-m", "base")
 	runGit(t, repoDir, "checkout", "-b", "task/pr-prep")
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("committed change\n"), 0644))
+	runGit(t, repoDir, "commit", "-am", "Document usage")
 	if err := os.WriteFile(filepath.Join(repoDir, "analytics.templ"), []byte("model usage breakdown\n"), 0644); err != nil {
 		t.Fatalf("write analytics template: %v", err)
 	}
@@ -490,6 +513,12 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d (%s)", rec.Code, rec.Body.String())
 	}
+	require.Equal(t, 1, prCalls)
+	require.True(t, mock.LastAgentRequest().DisableTools)
+	require.Contains(t, mock.LastCall().Prompt, "+committed change")
+	require.Contains(t, mock.LastCall().Prompt, "model usage breakdown")
+	require.Equal(t, "Show model usage", created.Title)
+	require.Contains(t, created.Body, "Add a usage breakdown.")
 	if status := runGit(t, repoDir, "status", "--porcelain"); !strings.Contains(status, "?? analytics.templ") {
 		t.Fatalf("expected local worktree to remain dirty after API branch publish, got %q", status)
 	}
@@ -502,6 +531,13 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 	if strings.Contains(publishedReq.CommitMessage, "Task updates") || strings.Contains(publishedReq.CommitMessage, "Create PR") {
 		t.Fatalf("expected no static task PR-prep wording, got %q", publishedReq.CommitMessage)
 	}
+
+	req = httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/pull-request", nil)
+	req.Header.Set("HX-Request", "true")
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Contains(t, rec.Header().Get("HX-Trigger"), "GitHub PR already exists (#78)")
+	require.Equal(t, 1, prCalls, "existing PR descriptions should not be regenerated")
 }
 
 func TestCreateTaskPullRequest_ReusesExistingTaskPR(t *testing.T) {

@@ -956,11 +956,18 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 	}
 
 	var eligibilityReason string
-	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, service.OpenTaskPullRequestOptions{
+	opts := service.OpenTaskPullRequestOptions{
 		DiffSummary:   h.pullRequestDiffSummary(ctx, task),
 		TargetRepoURL: a.TargetRepo,
 		Base:          a.Base,
-	}, func() (*models.Project, *models.Task, error) {
+	}
+	// Keep model calls outside the repository lease. Publication revalidates the task below.
+	if h.llmSvc != nil && task.Status != models.StatusRunning && task.WorktreePath != "" {
+		if existing, err := h.taskPullRequestRepo.GetByTaskID(ctx, task.ID); err == nil && (existing == nil || !service.IsOpenPullRequestState(existing.PRState)) {
+			opts.Title, opts.Body = h.llmSvc.GenerateManualPR(ctx, task, opts.Base)
+		}
+	}
+	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, opts, func() (*models.Project, *models.Task, error) {
 		currentTask, loadErr := h.taskSvc.GetByID(ctx, a.TaskID)
 		if loadErr != nil || currentTask == nil {
 			eligibilityReason = "Task not found."
