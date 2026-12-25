@@ -720,7 +720,8 @@ func (h *Handler) publishTaskMerge(ctx context.Context, taskID, repoPath, method
 	review := h.savedDiffOutput(ctx, fresh.ID)
 	files, added, removed := diffCounts(review)
 	published := &events.TaskEvent{
-		Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
+		ActorUserID: models.ActorUserID(ctx),
+		Type:        events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
 		Merge: &events.MergeNotification{
 			MergeRevision: revision, ConfirmationKey: confirmation, Method: method, TargetBranch: targetBranch,
 			HasWorktree:    new(fresh.WorktreeBranch != "" || fresh.WorktreePath != ""),

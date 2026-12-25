@@ -42,7 +42,7 @@ func TestExecuteTaskEditsRefreshesBlockedChildChainConfigAndActivationCreatesGra
 		},
 	}
 	notifications := 0
-	taskSvc.SetTaskChainChangedHook(func(changed *models.Task) {
+	taskSvc.SetTaskChainChangedHook(func(_ context.Context, changed *models.Task) {
 		notifications++
 		require.Equal(t, parent.ID, changed.ID)
 		saved, err := taskRepo.GetByID(ctx, changed.ID)

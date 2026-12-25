@@ -27,6 +27,7 @@ const (
 
 // ChatEvent represents a chat event for real-time updates
 type ChatEvent struct {
+	ActorUserID     string                 `json:"actor_user_id,omitempty" remote:"raw"` // verified actor on the originating server
 	AudienceUserID  string                 `json:"-"`
 	RemoteUserID    string                 `json:"-"` // local owner of the remote socket that delivered the event
 	Type            ChatEventType          `json:"type"`

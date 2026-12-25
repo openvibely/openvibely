@@ -170,7 +170,7 @@ func (h *Handler) acceptSwarmChildFollowup(ctx context.Context, task *models.Tas
 	}
 	exec := admission.Execution
 	task = admission.Task
-	if err := h.startDirectTaskFollowup(task, streamingResponseParams{
+	if err := h.startDirectTaskFollowup(ctx, task, streamingResponseParams{
 		PrincipalID:      principalIDFromContext(ctx),
 		ExecID:           exec.ID,
 		TaskID:           task.ID,
