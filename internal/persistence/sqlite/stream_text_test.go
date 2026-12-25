@@ -48,7 +48,7 @@ func TestInitialReplayBatchRollbackAndRetry(t *testing.T) {
 	for _, size := range []int{1, 140} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			db, repo, owner := conversationTestRepo(t)
-			ctx := context.Background()
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 			items := make([]any, size)
 			for i := range items {
 				items[i] = map[string]any{"role": "assistant", "content": fmt.Sprintf("message %d", i)}
@@ -116,7 +116,7 @@ func TestRawStreamUsesDedicatedWriter(t *testing.T) {
 // optimistic revision checks and uncertain-commit retry semantics.
 func TestEncodedReplayBatchConflictRollbackAndRetry(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	initial := models.ConversationChange{Lane: models.ConversationProvider, ItemID: "item", Operation: models.ConversationPut, Payload: json.RawMessage(`"old"`), MutationID: "first"}
 	saved, err := repo.AppendEncodedReplayChanges(ctx, owner, []models.ConversationChange{initial})
 	require.NoError(t, err)

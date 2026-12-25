@@ -165,7 +165,7 @@ func TestDisplayLivePlanRemainsOutsideWindow(t *testing.T) {
 func TestDisplayPlanSpansStructuredAndLiveOutput(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
 	c := conversationChange("prefix", "prefix", `{"type":"text","text":"<proposed_"}`)
-	_, err := repo.AppendConversationChanges(t.Context(), owner, []models.ConversationChange{c})
+	_, err := repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, []models.ConversationChange{c})
 	require.NoError(t, err)
 	require.NoError(t, repo.AppendOutput(t.Context(), owner.ExecutionID, "plan>approval</proposed_plan>"))
 	page, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1)

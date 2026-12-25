@@ -37,7 +37,7 @@ func recorderStore(t *testing.T) (*sqlite.ExecutionRepo, models.ConversationOwne
 
 func TestRecorderSkipsUnchangedEncodingAndPreservesMutableResults(t *testing.T) {
 	repo, owner := recorderStore(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	r := transcript.NewRecorder(repo, owner)
 	header := transcript.ReplayHeader{Format: "envelope", ItemsKey: "responses_input"}
 	tool := map[string]any{"results": []any{"one"}}
@@ -109,7 +109,7 @@ func TestRecorderFailedSaveDoesNotAdvanceRecovery(t *testing.T) {
 		t.Run(map[bool]string{false: "rollback", true: "uncertain-commit"}[uncertain], func(t *testing.T) {
 			repo, owner := recorderStore(t)
 			store := &failingStore{ConversationStore: repo}
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			r := transcript.NewRecorder(store, owner)
 			header := transcript.ReplayHeader{Format: "array"}
 			if err := r.Save(ctx, header, []any{"before"}); err != nil {
@@ -143,7 +143,7 @@ func TestRecorderFailedSaveDoesNotAdvanceRecovery(t *testing.T) {
 
 func TestRecorderCompactionShrinkRegrowAndRestart(t *testing.T) {
 	repo, owner := recorderStore(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	r := transcript.NewRecorder(repo, owner)
 	header := transcript.ReplayHeader{Format: "array"}
 	for _, items := range [][]any{{"one", "two", "three"}, {"summary"}, {"summary", "new"}} {
@@ -172,7 +172,7 @@ func TestRecorderChangedSuffixRecovery(t *testing.T) {
 			repo, owner := recorderStore(t)
 			store := &failingStore{ConversationStore: repo}
 			r := transcript.NewRecorder(store, owner)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			header := transcript.ReplayHeader{Format: "array"}
 			save := func(items []any, first int) {
 				t.Helper()

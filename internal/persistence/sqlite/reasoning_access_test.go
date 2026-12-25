@@ -61,6 +61,13 @@ func TestReasoningAccess(t *testing.T) {
 	read(member, map[string]string{})
 	deny(member, "ec")
 	read(server, map[string]string{"ea": "A", "eb": "edited", "ec": "personal"})
+	for _, denied := range []context.Context{ctx, member, persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)} {
+		for _, readReplay := range []func(context.Context, []string) (map[string][]models.ExecutionReplayMessage, error){repo.ReplayRowsByExecutionIDs, repo.ReplayMessagesByExecutionIDs, repo.ReplayContinuationRowsByExecutionIDs} {
+			hidden, err := readReplay(denied, []string{"eb"})
+			require.NoError(t, err)
+			require.Empty(t, hidden)
+		}
+	}
 	rows, err := repo.ReplayRowsByExecutionIDs(owner, []string{"eb"})
 	require.NoError(t, err)
 	require.Len(t, rows["eb"], 1)

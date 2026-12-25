@@ -15,7 +15,7 @@ import (
 func TestExchangeBoundaryAcrossProviderFormats(t *testing.T) {
 	for _, format := range []string{"responses_delta", "messages", "array"} {
 		t.Run(format, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 			stores := teststores.New(t).Stores
 			task := &models.Task{ProjectID: "default", Title: "exchange", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 			require.NoError(t, stores.Tasks.Create(ctx, task))
@@ -60,7 +60,7 @@ func TestExchangeBoundaryAcrossProviderFormats(t *testing.T) {
 }
 
 func TestExchangePreservesCapturedHistoryAcrossSteeringCommit(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "steering", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))
