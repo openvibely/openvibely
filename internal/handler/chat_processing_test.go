@@ -9283,3 +9283,36 @@ func TestSendToTaskDeliveryModes(t *testing.T) {
 		})
 	}
 }
+
+func TestSendToTaskReportsImmediateFollowupFailure(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Follow-up startup")
+	for _, status := range []models.ExecutionStatus{models.ExecFailed, models.ExecCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			task := createTask(t, h, project.ID, string(status), func(task *models.Task) {
+				task.Category = models.CategoryCompleted
+				task.Status = models.StatusCompleted
+				task.AgentID = &agent.ID
+			})
+			var execID string
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				if params.updateWorkDone != nil {
+					defer params.updateWorkDone()
+				}
+				execID = params.ExecID
+				require.NoError(t, h.execRepo.Complete(ctx, execID, status, "", "stopped during setup", 0, 0))
+				return nil
+			}
+			out, err := h.executeSendToTaskTool(ctx, streamingResponseParams{ProjectID: project.ID}, []byte(`{"task_id":"`+task.ID+`","message":"correction","mode":"steer"}`))
+			require.NoError(t, err)
+			var result map[string]any
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			require.Equal(t, false, result["ok"])
+			require.Equal(t, string(status), result["status"])
+			require.Equal(t, "stopped during setup", result["error"])
+			require.Equal(t, execID, result["execution_id"])
+		})
+	}
+}

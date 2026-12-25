@@ -73,3 +73,20 @@ func SteerTaskInput(ctx context.Context, execs persistence.ExecutionStore, input
 	}
 	return input, nil
 }
+
+// FollowupStartupStatus checks the execution claimed by a fallback follow-up.
+// The input is marked applied before worktree setup and other startup steps.
+func FollowupStartupStatus(ctx context.Context, execs persistence.ExecutionStore, id string) (status, message string) {
+	execution, err := execs.GetByID(persistence.WithExecutionPayload(ctx, persistence.ExecutionError), id)
+	if err != nil || execution == nil {
+		return "unknown", "Follow-up was admitted but its execution status could not be verified"
+	}
+	switch execution.Status {
+	case models.ExecFailed, models.ExecCancelled:
+		return string(execution.Status), execution.ErrorMessage
+	case models.ExecCompleted:
+		return "completed", ""
+	default:
+		return "started", ""
+	}
+}
