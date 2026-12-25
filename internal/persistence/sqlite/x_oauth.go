@@ -143,7 +143,7 @@ func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int6
 	})
 }
 func (s *ChannelStore) XRotate(ctx context.Context, g persistence.XGrant, b []byte) error {
-	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET sealed=?,version=version+1 WHERE connection=? AND version=? AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled AND revision=?)`, b, g.C.ID, g.Version, g.C.ID, g.C.Revision))
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET sealed=?,version=version+1 WHERE connection=? AND version=? AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled=? AND revision=? AND (enabled OR (x_grants.subscription<>'' AND length(x_grants.sealed)>0)))`, b, g.C.ID, g.Version, g.C.ID, g.C.Enabled, g.C.Revision))
 }
 func (s *ChannelStore) XReserve(ctx context.Context, g persistence.XGrant, cost int64) error {
 	if cost <= 0 || cost > g.Cap || cost > g.AppCap {
@@ -183,8 +183,8 @@ func (s *ChannelStore) XLimits(ctx context.Context, client, account string) (map
 
 func (s *ChannelStore) XProblem(ctx context.Context, g persistence.XGrant, msg string) error {
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET problem=? WHERE connection=? AND version=? AND problem<>'reauthorize'
- AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled AND revision=?)
- AND EXISTS(SELECT 1 FROM x_apps WHERE client=x_grants.client AND sealed=?)`, msg, g.C.ID, g.Version, g.C.ID, g.C.Revision, g.App))
+ AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled=? AND revision=? AND (enabled OR (x_grants.subscription<>'' AND length(x_grants.sealed)>0)))
+ AND EXISTS(SELECT 1 FROM x_apps WHERE client=x_grants.client AND sealed=?)`, msg, g.C.ID, g.Version, g.C.ID, g.C.Enabled, g.C.Revision, g.App))
 }
 
 // A single INSERT serializes competing attempts, content checks and the
@@ -327,4 +327,25 @@ func (s *ChannelStore) TryAcquireOAuthRefreshLease(ctx context.Context, id, owne
 func (s *ChannelStore) ReleaseOAuthRefreshLease(ctx context.Context, id, owner string) error {
 	_, err := execBoundSQLite(ctx, s.db, `DELETE FROM channel_refresh_leases WHERE connection=? AND owner=?`, id, owner)
 	return err
+}
+
+// The subscription itself is the durable cleanup marker. Disconnect clears the
+// grant, while re-enabling assigns responsibility back to the live runtime.
+func (s *ChannelStore) XPendingRemovals(ctx context.Context) ([]channel.Origin, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id,c.revision,coalesce((SELECT min(project_id) FROM channel_assignments WHERE connection_id=c.id AND active),'')
+ FROM x_grants g JOIN channel_connections c ON c.id=g.connection
+ WHERE NOT c.enabled AND g.subscription<>'' AND length(g.sealed)>0 AND g.problem<>'reauthorize'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []channel.Origin
+	for rows.Next() {
+		var o channel.Origin
+		if err := rows.Scan(&o.ConnectionID, &o.Revision, &o.Project); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }

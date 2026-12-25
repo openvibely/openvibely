@@ -118,7 +118,9 @@ Organization administrators can use `POST /channels/x/accounts?project_id=PROJEC
 
 After verifying the outcome on X, send `{"Operation":"reconcile","Connection":"ID","Revision":1,"Attempt":"ATTEMPT_FROM_LIST","Outcome":"not_sent"}` only for a confirmed unsent write. For a confirmed success, replace `not_sent` with the numeric X result ID. Reconciliation updates the local record without contacting X or resending the request. Older unresolved records without project information remain blocked and cannot be resolved through this endpoint.
 
-Use `POST /channels/x/accounts?project_id=PROJECT` with `Connection`, `Revision` and `Operation` set to `test`, `default` (include `Default`), `disable`, `enable`, `reconnect` or `disconnect`. Testing identity can incur charges. Disable stops local use. Disconnect removes the local grant and attempts remote revocation. Check `revoked` and `unsubscribed`, remove any remaining Activity subscriptions in X and revoke access directly in X if needed. Shared app credentials remain for other accounts.
+Use `POST /channels/x/accounts?project_id=PROJECT` with `Connection`, `Revision` and `Operation` set to `test`, `default` (include `Default`), `disable`, `enable`, `reconnect` or `disconnect`. Testing identity can incur charges. Disable stops local use immediately. If X cannot remove the mention subscription, a toast and an Alert warn that charges may continue. Cleanup retries after 1, 2, 4, 8, 16 and 32 seconds, then every minute, respecting longer rate limits. Pending cleanup resumes after restart and stops when you enable the account. OpenVibely can refresh the disabled grant for this cleanup only. If X rejects the refresh grant as invalid, reauthorize the account or remove the subscription directly in X.
+
+Disconnect removes the local grant and attempts remote revocation. Check `revoked` and `unsubscribed`, remove any remaining Activity subscriptions in X and revoke access directly in X if needed. Shared app credentials remain for other accounts.
 
 ## Legacy migration
 

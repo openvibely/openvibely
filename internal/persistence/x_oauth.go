@@ -50,6 +50,7 @@ type XStore interface {
 	XRotate(context.Context, XGrant, []byte) error
 	XReserve(context.Context, XGrant, int64) error
 	XResumeAt(context.Context, XGrant) (int64, error)
+	XPendingRemovals(context.Context) ([]channel.Origin, error)
 	XSubscription(context.Context, channel.Connection, string) error
 	XGap(context.Context, channel.Connection) error
 	XLimit(context.Context, string, string, string, int64) error

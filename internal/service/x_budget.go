@@ -70,16 +70,7 @@ func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g 
 				r.streamAlert(ctx, xStreamBudget, false)
 			} else {
 				r.streamAlert(ctx, xStreamBudget, true)
-				wait := delay
-				var limit channel.RetryAfter
-				if errors.As(err, &limit) && limit.Delay > wait {
-					wait = limit.Delay
-				}
-				retryAt = time.Now().Add(wait)
-				delay *= 2
-				if delay > time.Minute {
-					delay = time.Minute
-				}
+				retryAt, delay = xRemovalBackoff(delay, err)
 			}
 		}
 		var retry <-chan time.Time
@@ -113,4 +104,17 @@ func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g 
 			return nil
 		}
 	}
+}
+
+func xRemovalBackoff(delay time.Duration, err error) (time.Time, time.Duration) {
+	wait := delay
+	var limit channel.RetryAfter
+	if errors.As(err, &limit) && limit.Delay > wait {
+		wait = limit.Delay
+	}
+	delay *= 2
+	if delay > time.Minute {
+		delay = time.Minute
+	}
+	return time.Now().Add(wait), delay
 }
