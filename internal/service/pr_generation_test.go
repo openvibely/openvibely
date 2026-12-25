@@ -21,7 +21,7 @@ func TestAutomaticPRGeneration(t *testing.T) {
 	svc := NewLLMService(db.LLMConfigs, nil, nil, nil, nil, nil)
 	task := &models.Task{Title: "Standalone Bug Finder", Prompt: "Find a bug", WorktreeBranch: "scheduled"}
 	e := &models.Execution{Output: "[Tool shell done]\nprivate tool data\n[/Tool]\n\nRetry tests passed."}
-	const valid = `{"title":"Avoid retrying rate limits","body":"## Summary\n- Stop retries on HTTP 429.\n\n## Testing\n- Retry tests passed."}`
+	const valid = `{"title":"Avoid retrying rate limits","body":"## Summary\n- Stop retries on HTTP 429.\n\n## Testing\n- Test results unavailable."}`
 	for _, tc := range []struct {
 		name, output string
 		err          error
@@ -51,9 +51,9 @@ func TestAutomaticPRGeneration(t *testing.T) {
 				return
 			}
 			require.Equal(t, "Avoid retrying rate limits", d.Title)
-			require.Contains(t, d.Body, "Retry tests passed.")
+			require.Contains(t, d.Body, "Test results unavailable.")
 			prompt := mock.LastCall().Prompt
-			require.Contains(t, prompt, "Retry tests passed.")
+			require.NotContains(t, prompt, "Retry tests passed.")
 			require.NotContains(t, prompt, "private tool data")
 			require.NotContains(t, prompt, task.Prompt)
 			require.Contains(t, prompt, "+return false")
@@ -69,10 +69,10 @@ func TestAutomaticPRFallbackSkipsGenericSubjects(t *testing.T) {
 	draft := prepareAutomaticPR(t.Context(), task, "main", "refs", "1 file changed", false)
 	require.Equal(t, "Update retry.go", draft.Title)
 	require.Contains(t, draft.Body, "`git diff --check` passed")
-	prompt := draft.prompt(task.WorktreeBranch, "Retry tests passed.")
+	prompt := draft.prompt(task.WorktreeBranch)
 	require.NotContains(t, prompt, "Verified check:")
 	require.NotContains(t, prompt, "git diff --check")
-	require.Contains(t, prompt, "Retry tests passed.")
+	require.NotContains(t, prompt, "Retry tests passed.")
 	writeAndCommitTestFile(t, dir, "retry.go", "two", "Respect rate limits")
 	writeAndCommitTestFile(t, dir, "retry.go", "three", "Update changes")
 	writeAndCommitTestFile(t, dir, "retry.go", "four", "Fixes #99")
@@ -121,14 +121,14 @@ func TestPRWriterConfig(t *testing.T) {
 
 func TestPRContextBudget(t *testing.T) {
 	d := automaticPRDraft{base: "main", heading: "Testing", changes: "+patch" + strings.Repeat("字", 40000)}
-	prompt := d.prompt("feature", strings.Repeat("é", 12000))
+	prompt := d.prompt("feature")
 	_, data, ok := strings.Cut(prompt, "\n\n")
 	require.True(t, ok)
 	require.True(t, utf8.ValidString(data))
 	require.Equal(t, 30000, utf8.RuneCountInString(data))
 	require.Contains(t, data, "Base: main\nHead: feature")
 	require.Contains(t, data, "+patch")
-	require.Equal(t, 10000, strings.Count(data, "é"))
+	require.Greater(t, strings.Count(data, "字"), 29000)
 }
 
 func TestPRFileListWhenPatchTooLarge(t *testing.T) {
@@ -137,7 +137,7 @@ func TestPRFileListWhenPatchTooLarge(t *testing.T) {
 	writeAndCommitTestFile(t, dir, "large.txt", strings.Repeat("line\n", 21000), "Add a large fixture")
 	d := prepareAutomaticPR(t.Context(), &models.Task{WorktreePath: dir}, "main", "refs", "1 file changed", false)
 	require.Equal(t, "Changed files only:\nlarge.txt", d.changes)
-	require.Contains(t, d.prompt("large", ""), d.changes)
+	require.Contains(t, d.prompt("large"), d.changes)
 }
 
 func TestPRTitleAndLocalizedSections(t *testing.T) {
