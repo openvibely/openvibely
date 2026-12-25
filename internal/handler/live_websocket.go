@@ -89,6 +89,10 @@ type liveCommand struct {
 	Action *remote.Action `json:"action,omitempty"`
 }
 
+func (cmd liveCommand) orgScoped() bool {
+	return cmd.Op == "account_usage" || cmd.Op == "organization"
+}
+
 // One-shot reads authorize inside the worker so a remote lookup cannot
 // block streaming or the connection loop. Access changes cancel the read.
 func (cmd liveCommand) oneShotRead() bool {
@@ -443,7 +447,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		projects := map[string]bool{}
 		all := false
 		for _, sub := range subscriptions {
-			if sub.command.Op == "account_usage" {
+			if sub.command.orgScoped() {
 				continue
 			}
 			projects[sub.command.ProjectID] = true
@@ -732,7 +736,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription limit reached"})
 				continue
 			}
-			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "execution_discovery" && cmd.Op != "computer" && cmd.Op != "account_usage" && cmd.Op != "page" && !cmd.oneShotRead() {
+			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "execution_discovery" && cmd.Op != "computer" && !cmd.orgScoped() && cmd.Op != "page" && !cmd.oneShotRead() {
 				return nil
 			}
 			if !authorized() {
@@ -742,12 +746,12 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			// Existing subscriptions remain registered throughout this check.
 			if projectWatch != nil {
 				projects := map[string]bool{}
-				if cmd.Op != "account_usage" {
+				if !cmd.orgScoped() {
 					projects[cmd.ProjectID] = true
 				}
 				all := models.IsAggregateProject(cmd.ProjectID)
 				for _, sub := range subscriptions {
-					if sub.command.Op == "account_usage" {
+					if sub.command.orgScoped() {
 						continue
 					}
 					projects[sub.command.ProjectID] = true
@@ -775,7 +779,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
 					continue
 				}
-			} else if cmd.Op != "account_usage" && !cmd.oneShotRead() {
+			} else if !cmd.orgScoped() && !cmd.oneShotRead() {
 				visible[cmd.ProjectID] = true
 			}
 			if cmd.Op == "live" && !cmd.LocalOnly && cmd.PromptTaskIDs != nil {
@@ -845,6 +849,23 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 						}
 					} else {
 						emit(liveFrame{Event: "done", Data: result})
+					}
+				} else if cmd.Op == "organization" {
+					joins := h.organizationSvc.WatchJoins(principal.OrgID)
+					defer joins.Close()
+					if !emit(liveFrame{Event: "subscribed"}) {
+						return
+					}
+					for {
+						select {
+						case <-subctx.Done():
+							return
+						case <-joins.C():
+							joins.Drain()
+							if !h.liveSubscriptionAllowed(subctx, cmd) || !emit(liveFrame{Event: "invitation_accepted"}) {
+								return
+							}
+						}
 					}
 				} else if cmd.Op == "execution_discovery" {
 					h.streamDiscovery(subctx, cmd, emit)
@@ -983,7 +1004,7 @@ func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) b
 	if cmd.Op == "execution_discovery" {
 		return h.execRepo != nil && cmd.TaskID == "" && !cmd.LocalOnly
 	}
-	if cmd.Op == "account_usage" {
+	if cmd.orgScoped() {
 		if h.organizationSvc == nil {
 			return false
 		}
@@ -991,8 +1012,11 @@ func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) b
 		if !ok || principal.UserID == "" || principal.OrgID == "" {
 			return false
 		}
+		if cmd.Op == "organization" && (principal.OrgID == "" || cmd.ProjectID != "" || cmd.LocalOnly) {
+			return false
+		}
 		user, err := h.organizationSvc.Store.UserByID(ctx, principal.UserID)
-		return err == nil && user != nil && !user.Disabled && user.IsOrgAdmin()
+		return err == nil && user != nil && !user.Disabled && user.IsOrgAdmin() && (cmd.Op != "organization" || user.OrgID == principal.OrgID)
 	}
 
 	if cmd.ProjectID == "" || h.projectRepo == nil {

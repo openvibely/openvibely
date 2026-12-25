@@ -153,69 +153,120 @@ func (r *OrganizationRepo) RenameOrganization(ctx context.Context, actor, name s
 		return err
 	})
 }
-func (r *OrganizationRepo) ChangeMember(ctx context.Context, actor, id, role string, remove bool) error {
-	if !remove && role != "owner" && role != "admin" && role != "member" {
-		return persistence.ErrOrgDenied
-	}
+
+// Compare only edited fields so independent changes can be saved together.
+func (r *OrganizationRepo) SaveOrganizationSettings(ctx context.Context, actor, orgID, originalName, name string, roles map[string]persistence.OrgRoleEdit) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		actorRole, err := orgActor(ctx, tx, actor)
 		if err != nil {
 			return err
 		}
-		var old string
-		if err := tx.QueryRowContext(ctx, `SELECT role FROM org_memberships WHERE org_id=? AND user_id=?`, activeOrg(ctx), id).Scan(&old); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return persistence.ErrNotFound
-			}
-			return err
-		}
-		if actorRole != "owner" && (old != "member" || (!remove && role != "member")) {
+		if orgID != activeOrg(ctx) || (len(roles) > 0 && actorRole != "owner") {
 			return persistence.ErrOrgDenied
 		}
-		if old == "owner" && (remove || role != "owner") {
-			var count int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM org_memberships m JOIN users u ON m.user_id=u.id WHERE m.org_id=? AND m.role='owner' AND u.disabled=0 AND u.id<>?`, activeOrg(ctx), id).Scan(&count); err != nil {
+		if name != originalName {
+			result, err := tx.ExecContext(ctx, `UPDATE organizations SET name=? WHERE id=? AND name=?`, name, orgID, originalName)
+			if err != nil {
 				return err
 			}
-			if count == 0 {
-				return persistence.ErrLastOwner
+			n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return persistence.ErrOrgConflict
 			}
 		}
-		if remove {
-			// Public local sign-in still requires the default membership.
-			if activeOrg(ctx) == models.DefaultOrgID {
-				if err := protectLastServerAdmin(ctx, tx, id); err != nil {
+		// Promote first so a change of ownership never leaves the org without an owner.
+		for _, promote := range []bool{true, false} {
+			for id, edit := range roles {
+				if (edit.After == "owner") != promote {
+					continue
+				}
+				if edit.Before == "" {
+					return persistence.ErrOrgConflict
+				}
+				if err := changeOrgMember(ctx, tx, actor, actorRole, id, edit.Before, edit.After, false); err != nil {
 					return err
 				}
 			}
-			_, err = tx.ExecContext(ctx, `DELETE FROM org_memberships WHERE org_id=? AND user_id=?`, activeOrg(ctx), id)
-		} else {
-			_, err = tx.ExecContext(ctx, `UPDATE org_memberships SET role=? WHERE org_id=? AND user_id=?`, role, activeOrg(ctx), id)
 		}
+		return nil
+	})
+}
+func (r *OrganizationRepo) ChangeMember(ctx context.Context, actor, id, role string, remove bool) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		actorRole, err := orgActor(ctx, tx, actor)
 		if err != nil {
 			return err
 		}
-		// Outstanding invitations must not survive removal/demotion of their issuer.
-		if remove || (old == "owner" && role == "admin") || (old != "member" && role == "member") {
-			if _, err = tx.ExecContext(ctx, `UPDATE org_invitations SET revoked=1 WHERE org_id=? AND created_by=? AND used=0 AND (? OR role='admin')`, activeOrg(ctx), id, remove || role == "member"); err != nil {
+		return changeOrgMember(ctx, tx, actor, actorRole, id, "", role, remove)
+	})
+}
+func changeOrgMember(ctx context.Context, tx sqlExecutor, actor, actorRole, id, expected, role string, remove bool) error {
+	if !remove && role != "owner" && role != "admin" && role != "member" {
+		return persistence.ErrOrgDenied
+	}
+	var err error
+	var old string
+	if err := tx.QueryRowContext(ctx, `SELECT role FROM org_memberships WHERE org_id=? AND user_id=?`, activeOrg(ctx), id).Scan(&old); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			if expected != "" {
+				return persistence.ErrOrgConflict
+			}
+			return persistence.ErrNotFound
+		}
+		return err
+	}
+	if expected != "" && old != expected {
+		return persistence.ErrOrgConflict
+	}
+	if actorRole != "owner" && (old != "member" || (!remove && role != "member")) {
+		return persistence.ErrOrgDenied
+	}
+	if old == "owner" && (remove || role != "owner") {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM org_memberships m JOIN users u ON m.user_id=u.id WHERE m.org_id=? AND m.role='owner' AND u.disabled=0 AND u.id<>?`, activeOrg(ctx), id).Scan(&count); err != nil {
+			return err
+		}
+		if count == 0 {
+			return persistence.ErrLastOwner
+		}
+	}
+	if remove {
+		// Public local sign-in still requires the default membership.
+		if activeOrg(ctx) == models.DefaultOrgID {
+			if err := protectLastServerAdmin(ctx, tx, id); err != nil {
 				return err
 			}
 		}
-		if remove {
-			// Do not restore old project grants if this user later rejoins the org.
-			if _, err = tx.ExecContext(ctx, `INSERT INTO project_audit_events(project_id,actor_user_id,action,target_id,details)
+		_, err = tx.ExecContext(ctx, `DELETE FROM org_memberships WHERE org_id=? AND user_id=?`, activeOrg(ctx), id)
+	} else {
+		_, err = tx.ExecContext(ctx, `UPDATE org_memberships SET role=? WHERE org_id=? AND user_id=?`, role, activeOrg(ctx), id)
+	}
+	if err != nil {
+		return err
+	}
+	// Outstanding invitations must not survive removal/demotion of their issuer.
+	if remove || (old == "owner" && role == "admin") || (old != "member" && role == "member") {
+		if _, err = tx.ExecContext(ctx, `UPDATE org_invitations SET revoked=1 WHERE org_id=? AND created_by=? AND used=0 AND (? OR role='admin')`, activeOrg(ctx), id, remove || role == "member"); err != nil {
+			return err
+		}
+	}
+	if remove {
+		// Do not restore old project grants if this user later rejoins the org.
+		if _, err = tx.ExecContext(ctx, `INSERT INTO project_audit_events(project_id,actor_user_id,action,target_id,details)
 				SELECT pm.project_id,?,'project.member.removed_with_org',pm.user_id,json_object('before',pm.role,'after','')
 				FROM project_members pm JOIN project_organizations po ON po.project_id=pm.project_id
 				WHERE pm.user_id=? AND po.org_id=?`, actor, id, activeOrg(ctx)); err != nil {
-				return err
-			}
-			if _, err = tx.ExecContext(ctx, `DELETE FROM project_members WHERE user_id=? AND project_id IN (SELECT project_id FROM project_organizations WHERE org_id=?)`, id, activeOrg(ctx)); err != nil {
-				return err
-			}
-			_, err = tx.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id=? AND org_id=?`, id, activeOrg(ctx))
+			return err
 		}
-		return err
-	})
+		if _, err = tx.ExecContext(ctx, `DELETE FROM project_members WHERE user_id=? AND project_id IN (SELECT project_id FROM project_organizations WHERE org_id=?)`, id, activeOrg(ctx)); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id=? AND org_id=?`, id, activeOrg(ctx))
+	}
+	return err
 }
 func (r *OrganizationRepo) CreateInvitation(ctx context.Context, actor, id, hash, role string, expires int64) error {
 	if role != "admin" && role != "member" {
@@ -260,13 +311,15 @@ func (r *OrganizationRepo) RevokeInvitation(ctx context.Context, actor, id strin
 		if err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE org_invitations SET revoked=1 WHERE id=? AND org_id=? AND (?='owner' OR created_by=?)`, id, activeOrg(ctx), role, actor)
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
-		if err == nil && n == 0 {
+		// Acceptance and revocation share the same write lock. Never mark a used link revoked.
+		var used bool
+		err = tx.QueryRowContext(ctx, `UPDATE org_invitations SET revoked=CASE WHEN used=0 THEN 1 ELSE revoked END
+            WHERE id=? AND org_id=? AND (?='owner' OR created_by=?) RETURNING used`, id, activeOrg(ctx), role, actor).Scan(&used)
+		if errors.Is(err, sql.ErrNoRows) {
 			return persistence.ErrNotFound
+		}
+		if used {
+			return persistence.ErrInvitationAccepted
 		}
 		return err
 	})
