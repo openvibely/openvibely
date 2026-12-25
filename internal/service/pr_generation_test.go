@@ -20,17 +20,16 @@ func TestAutomaticPRGeneration(t *testing.T) {
 	agent := models.LLMConfig{Name: "Writer", Provider: models.ProviderTest, Model: "test-model", IsDefault: true}
 	require.NoError(t, db.LLMConfigs.Create(ctx, &agent))
 	svc := NewLLMService(db.LLMConfigs, nil, nil, nil, nil, nil)
-	task := &models.Task{Title: "Standalone Bug Finder", Prompt: "Find a bug", WorktreeBranch: "scheduled"}
+	task := &models.Task{Title: "Avoid retrying rate limits", Prompt: "Find a bug", WorktreeBranch: "scheduled"}
 	e := &models.Execution{Output: "[Tool shell done]\nprivate tool data\n[/Tool]\n\nRetry tests passed."}
 	const valid = `{"title":"Avoid retrying rate limits","body":"## Summary\n- Stop retries on HTTP 429.\n\n## Testing\n- Test results unavailable."}`
 	for _, tc := range []struct {
 		name, output string
 		err          error
 	}{
-		{"success", valid, nil},
+		{"same title as task", valid, nil},
 		{"timeout", valid, context.DeadlineExceeded},
 		{"invalid JSON", "not JSON", nil},
-		{"generic title", strings.Replace(valid, "Avoid retrying rate limits", task.Title, 1), nil},
 		{"missing tests", strings.Replace(valid, "## Testing", "Other", 1), nil},
 		{"untrusted issue", strings.Replace(valid, "Stop retries", "Closes #456", 1), nil},
 		{"multiline title", strings.Replace(valid, "Avoid", `Avoid\n`, 1), nil},
@@ -47,11 +46,11 @@ func TestAutomaticPRGeneration(t *testing.T) {
 			d := automaticPRDraft{prContent: fallback, heading: "Testing", changes: "+return false"}
 			svc.generateAutomaticPR(ctx, task, e, &d)
 			require.Equal(t, 1, mock.CallCount())
-			if tc.name != "success" {
+			if tc.name != "same title as task" {
 				require.Equal(t, fallback, d.prContent)
 				return
 			}
-			require.Equal(t, "Avoid retrying rate limits", d.Title)
+			require.Equal(t, task.Title, d.Title)
 			require.Contains(t, d.Body, "Test results unavailable.")
 			prompt := mock.LastCall().Prompt
 			require.NotContains(t, prompt, "Retry tests passed.")
@@ -143,15 +142,15 @@ func TestPRFileListWhenPatchTooLarge(t *testing.T) {
 
 func TestPRTitleAndLocalizedSections(t *testing.T) {
 	const localized = `{"title":"Corriger les tentatives","body":"## Résumé\n- Correction.\n\n## Tests\n- Vérifiés."}`
-	_, ok := parsePRContent(localized, "Testing", "Recurring")
+	_, ok := parsePRContent(localized, "Testing")
 	require.True(t, ok)
-	_, ok = parsePRContent(localized, "Validation", "Recurring")
+	_, ok = parsePRContent(localized, "Validation")
 	require.False(t, ok)
 	for _, tc := range []struct {
 		title string
 		valid bool
 	}{{strings.Repeat("é", 119), true}, {strings.Repeat("é", 120), false}, {"Fix retries.", false}} {
-		_, ok := parsePRContent(strings.Replace(localized, "Corriger les tentatives", tc.title, 1), "Testing", "Recurring")
+		_, ok := parsePRContent(strings.Replace(localized, "Corriger les tentatives", tc.title, 1), "Testing")
 		require.Equal(t, tc.valid, ok)
 	}
 }
@@ -168,7 +167,7 @@ func TestPRBodyCharacterLimit(t *testing.T) {
 	} {
 		output, err := json.Marshal(prContent{Title: "Improve retry handling", Body: tc.body})
 		require.NoError(t, err)
-		_, ok := parsePRContent(string(output), "Testing", "Recurring")
+		_, ok := parsePRContent(string(output), "Testing")
 		require.Equal(t, tc.valid, ok)
 	}
 }
