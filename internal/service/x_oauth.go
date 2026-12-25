@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/oauthrefresh"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -440,6 +441,9 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 	}
 	res, err := x.client.Do(req)
 	if err != nil {
+		if method == http.MethodGet && !httpretry.IsRetryableNetworkError(err) {
+			return channel.ErrTerminal
+		}
 		return errXTransport
 	}
 	defer res.Body.Close()
@@ -458,7 +462,9 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 	if cleanup && res.StatusCode == http.StatusNotFound {
 		return errXSubscriptionNotFound
 	}
-	if res.StatusCode >= 500 || res.StatusCode == 408 || res.StatusCode == 409 {
+	// A failed write may already have reached X, even on a server error
+	// that the shared read policy would not retry.
+	if httpretry.IsRetryableStatus(res.StatusCode) || res.StatusCode == http.StatusConflict || (method != http.MethodGet && res.StatusCode >= 500) {
 		return errXTransport
 	}
 	if res.StatusCode == http.StatusBadRequest && req.URL.Query().Has("pagination_token") && strings.HasSuffix(req.URL.Path, "/mentions") {

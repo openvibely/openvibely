@@ -130,13 +130,11 @@ func TestXDisabledCleanup(t *testing.T) {
 }
 
 func TestXRemovalBackoff(t *testing.T) {
-	delay := time.Second
-	for _, seconds := range []int{1, 2, 4, 8, 16, 32, 60, 60} {
-		before := time.Now()
-		next, d := xRetryBackoff(delay, channel.ErrUnavailable)
-		require.WithinDuration(t, before.Add(time.Duration(seconds)*time.Second), next, 100*time.Millisecond)
-		delay = d
+	for attempt, seconds := range []int{1, 2, 4, 8, 16, 32, 60, 60} {
+		wait := xRetryWait(attempt, channel.ErrUnavailable)
+		require.InDelta(t, seconds, wait.Seconds(), float64(seconds)*0.1)
 	}
+	require.Equal(t, 6*time.Minute, xRetryWait(12, channel.RetryAfter{Delay: 6 * time.Minute}))
 }
 
 func TestXUnconfirmedSubscriptionCleanup(t *testing.T) {

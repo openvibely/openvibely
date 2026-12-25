@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -269,7 +270,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 		}
 	}
 	// Bound the lifetime of an active write below the reconciliation delay.
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, httpclient.XWriteTimeout)
 	defer cancel()
 	// The queue and approval system claim their own work. Each dispatch
 	// gets a fresh identity, even when a caller repeats operation_id.

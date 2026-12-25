@@ -56,7 +56,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 	pollHealthy, catchUp := false, false
 	var retry, pollTimer <-chan time.Time
 	reason := ""
-	delay := time.Second
+	attempt := 0
 	joined, listening := false, false
 	fallback := func(err error) {
 		r.leaveStream()
@@ -65,14 +65,8 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		recovery.retry = nil
 		_ = r.db.XGap(ctx, r.c)
 		reason = "X Activity stream unavailable"
-		wait := delay
-		if delay < time.Minute {
-			delay *= 2
-			if delay > time.Minute {
-				delay = time.Minute
-			}
-		}
-		var limited channel.RetryAfter
+		wait := xRetryWait(attempt, err)
+		attempt++
 		switch {
 		case errors.Is(err, errXNoBearer):
 			retryAt = time.Time{}
@@ -83,8 +77,6 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		case errors.Is(err, channel.ErrTerminal), errors.Is(err, errXUnauthorized):
 			reason = "X Activity access or subscription unavailable"
 			wait = 15 * time.Minute
-		case errors.As(err, &limited) && limited.Delay > wait:
-			wait = limited.Delay
 		}
 		retryAt = time.Now().Add(wait)
 		retry = time.After(wait)
@@ -121,7 +113,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			retry, pollTimer = nil, nil
 			pollHealthy, catchUp = false, false
 			recovery = xGapRecovery{}
-			delay = time.Second
+			attempt = 0
 			continue
 		}
 		if !listening {
@@ -196,7 +188,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 						}
 						recovery.active = true
 					}
-					recovery.delay = time.Second
+					recovery.attempt = 0
 					recovery.retry = time.After(0)
 				}
 			}
@@ -223,7 +215,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				joined = false
 				retryAt = time.Time{}
 				retry = time.After(0)
-				delay = time.Second
+				attempt = 0
 				continue
 			}
 			if joined {
@@ -243,7 +235,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				r.resetBearer(r.c, r.bearerID)
 			}
 			if joined {
-				delay = time.Second
+				attempt = 0
 			}
 			if !gen.Pulse() {
 				return channel.ErrConflict

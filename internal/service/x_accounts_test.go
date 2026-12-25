@@ -1239,7 +1239,7 @@ func TestXPollRejectedMentionCheckpoint(t *testing.T) {
 
 func TestXGapRecoveryStops(t *testing.T) {
 	for _, err := range []error{nil, channel.ErrTerminal} {
-		g := xGapRecovery{cursor: "103", active: true, delay: time.Second}
+		g := xGapRecovery{cursor: "103", active: true}
 		g.schedule(channel.RetryAfter{Delay: 6 * time.Minute})
 		require.NotNil(t, g.retry)
 		require.True(t, g.active)
@@ -1339,4 +1339,30 @@ func TestXOverlappingAppSetup(t *testing.T) {
 	require.NoError(t, err)
 	_, err = stale()
 	require.ErrorIs(t, err, channel.ErrConflict)
+}
+
+func TestXRecoveryHTTPRetryPolicy(t *testing.T) {
+	ctx, r, api, _ := setupXPoll(t)
+	calls := 0
+	api.Hook = func(req *http.Request) (int, string) {
+		calls++
+		if calls <= 8 {
+			return http.StatusServiceUnavailable, "{}"
+		}
+		return http.StatusBadRequest, "{}"
+	}
+	g := xGapRecovery{cursor: "103", active: true}
+	for i := 1; i <= 8; i++ {
+		err := r.pollMentionsFrom(ctx, "poll", &g.cursor)
+		require.ErrorIs(t, err, errXTransport)
+		g.schedule(err)
+		require.NotNil(t, g.retry)
+		require.Equal(t, i, g.attempt)
+		require.Equal(t, i, calls, "one budgeted request per scheduled attempt")
+	}
+	err := r.pollMentionsFrom(ctx, "poll", &g.cursor)
+	require.ErrorIs(t, err, errXRejected)
+	g.schedule(err)
+	require.Zero(t, g)
+	require.Equal(t, 9, calls)
 }

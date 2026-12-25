@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/httpclient"
+	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
@@ -163,12 +165,12 @@ func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant
 		failure = err
 		return
 	}
-	req, _ := http.NewRequestWithContext(ctx, "GET", xAPIBaseURL+"/2/activity/stream", nil)
+	streamCtx, touch, stop := httpclient.WithActivityTimeout(ctx, httpclient.XStreamIdleTimeout)
+	defer stop()
+	req, _ := http.NewRequestWithContext(streamCtx, "GET", xAPIBaseURL+"/2/activity/stream", nil)
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	client := *x.client
 	client.Timeout = 0
-	watch := time.AfterFunc(90*time.Second, s.cancel)
-	defer watch.Stop()
 	res, err := client.Do(req)
 	if err != nil {
 		return
@@ -178,7 +180,7 @@ func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant
 		failure = err
 		return
 	}
-	if res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != 429 && res.StatusCode != 408 {
+	if res.StatusCode >= 400 && !httpretry.IsRetryableStatus(res.StatusCode) {
 		failure = channel.ErrTerminal
 	}
 	if res.StatusCode == 401 || res.StatusCode == 403 {
@@ -196,7 +198,7 @@ func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant
 	scan := bufio.NewScanner(res.Body)
 	scan.Buffer(nil, 1<<20)
 	for scan.Scan() {
-		watch.Reset(90 * time.Second)
+		touch(httpclient.XStreamIdleTimeout)
 		var line struct{ Data xActivity }
 		if len(bytes.TrimSpace(scan.Bytes())) == 0 {
 			continue
