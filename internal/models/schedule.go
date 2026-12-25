@@ -220,11 +220,17 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 		s.LocalTime = ""
 	}
 	s.RunAt, s.RepeatType, s.RepeatInterval = anchor, repeat, interval
+	return s.WithMatchingMoves(moves, now)
+}
+
+// WithMatchingMoves keeps moves whose original slots belong to the new rule.
+// The caller supplies the moves in the schedule's timezone.
+func (s Schedule) WithMatchingMoves(moves map[int64]int64, now time.Time) Schedule {
 	s.OccurrenceMoves = nil
 	// A run completed early still suppresses its original slot if that
 	// slot belongs to the new series. ComputeNextRun ignores past destinations.
 	for original, actual := range moves {
-		if original < anchor.Unix() {
+		if original < s.RunAt.Unix() {
 			continue
 		}
 		slot := s.nextRegularRun(time.Unix(original, -1))
@@ -236,7 +242,7 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 		}
 	}
 	// A shorter interval can introduce a run before the moved occurrence.
-	if repeat != RepeatOnce {
+	if s.RepeatType != RepeatOnce {
 		s.NextRun = s.ComputeNextRun(now)
 	}
 	return s

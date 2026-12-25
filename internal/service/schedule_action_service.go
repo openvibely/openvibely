@@ -423,6 +423,7 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		}
 		schedule.RunAt = *original.NextRun
 	}
+	now := time.Now()
 	startChanged := req.Time != "" || timezoneChanged || weekdayChanged
 	if startChanged {
 		oldLocal := schedule.WallAnchor()
@@ -445,7 +446,10 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		loc := schedule.Location()
 		if weekdayChanged {
 			target, _ := scheduleActionWeekday(req.Days[0]) // validated above
-			schedule.RunAt = nextScheduleActionWeekday(time.Now().In(loc), target, hour, minute).UTC()
+			if timezoneChanged && original.RepeatType != models.RepeatOnce {
+				schedule.OccurrenceMoves = original.WithRecurringTimezone(schedule.Timezone, now).OccurrenceMoves
+			}
+			schedule.RunAt = nextScheduleActionWeekday(now.In(loc), target, hour, minute, schedule.OccurrenceMoves).UTC()
 			changes = append(changes, "days→"+req.Days[0])
 		} else if convertingToOnce && req.Time == "" {
 			schedule.RunAt = models.ResolveScheduleWallTime(oldLocal, loc).UTC()
@@ -473,9 +477,9 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 	cadenceOnly := cadenceChanged && !startChanged && original.NextRun != nil && repeatType != models.RepeatOnce
 	zoneEdit := timezoneChanged && req.Time == "" && !weekdayChanged && original.RepeatType != models.RepeatOnce && repeatType != models.RepeatOnce && original.NextRun != nil
 	if zoneEdit {
-		*schedule = original.WithTimezoneAndCadence(req.Timezone, repeatType, schedule.RepeatInterval, time.Now())
+		*schedule = original.WithTimezoneAndCadence(req.Timezone, repeatType, schedule.RepeatInterval, now)
 	} else if cadenceOnly {
-		*schedule = original.WithCadence(repeatType, schedule.RepeatInterval, time.Now())
+		*schedule = original.WithCadence(repeatType, schedule.RepeatInterval, now)
 	}
 	if req.Enabled != nil {
 		schedule.Enabled = *req.Enabled
@@ -516,7 +520,9 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		}
 		return nil
 	}
-	if timeChanged && !cadenceOnly && !zoneEdit {
+	if weekdayChanged {
+		*schedule = schedule.WithMatchingMoves(schedule.OccurrenceMoves, now)
+	} else if timeChanged && !cadenceOnly && !zoneEdit {
 		if !schedule.RepeatType.IsCalendarRepeat() {
 			schedule.LocalTime = ""
 		}
@@ -828,10 +834,14 @@ func (r *ScheduleActionResult) CreationMessage(days []string) string {
 		r.Task.Title, r.Task.ID, r.Schedule.WallAnchor().Format("15:04"), repeat, when.Format("2006-01-02 15:04:05 MST"), zone)
 }
 
-func nextScheduleActionWeekday(now time.Time, target time.Weekday, hour, minute int) time.Time {
+func nextScheduleActionWeekday(now time.Time, target time.Weekday, hour, minute int, moves map[int64]int64) time.Time {
 	offset := int(target-now.Weekday()+7) % 7
 	wall := time.Date(now.Year(), now.Month(), now.Day()+offset, hour, minute, 0, 0, time.UTC)
 	next := models.ResolveScheduleWallTime(wall, now.Location())
+	// Today's original slot may have passed while its moved run is still pending.
+	if moved, ok := moves[next.Unix()]; ok && moved > now.Unix() {
+		return next
+	}
 	if !next.After(now) {
 		return models.ResolveScheduleWallTime(wall.AddDate(0, 0, 7), now.Location())
 	}
