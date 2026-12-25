@@ -228,6 +228,12 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}
 	_, err = db.Resolve(ctx, p.ID, "x", "")
 	require.Error(t, err)
+	require.NoError(t, env.XAuth.Create(ctx, &models.XAuthorizedUser{ProjectID: p.ID, XUserID: "77", ApplicationUserID: models.BootstrapUserID}))
+	for _, v := range accounts {
+		o, err := db.Resolve(ctx, p.ID, "x", v.Connection.ID)
+		require.NoError(t, err)
+		require.NoError(t, db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: "77", RunAs: models.BootstrapUserID}, false))
+	}
 	change := channel.Changes{Provider: "x"}
 	snap, err := db.Permissions(ctx, p.ID, []channel.Changes{change}, false)
 	require.NoError(t, err)
