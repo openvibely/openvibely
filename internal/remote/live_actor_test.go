@@ -36,4 +36,9 @@ func TestLiveEventActorSurvivesRemoteForwarding(t *testing.T) {
 	c.publish(Frame{Event: string(events.TaskProjectionChanged), Data: data})
 	require.Equal(t, []string{remoteid.ID(c.serverID, id)}, task.TaskIDs)
 	require.Equal(t, user, task.ActorUserID)
+
+	data, err = json.Marshal(events.TaskEvent{Type: events.MentionToast, PageInstanceID: id})
+	require.NoError(t, err)
+	c.publish(Frame{Event: string(events.MentionToast), Data: data})
+	require.Equal(t, remoteid.ID(c.serverID, id), task.PageInstanceID)
 }
