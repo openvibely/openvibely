@@ -74,6 +74,12 @@ var actWebhookUpdate = defineAction("webhook.update", ownWebhookMutation, func(h
 		return nil, err
 	}
 
+	if a.Secret != "" {
+		if len(a.Secret) != 64 || !webhookCredentialHex.MatchString(a.Secret) {
+			return nil, statusErr(http.StatusBadRequest, "invalid webhook secret")
+		}
+		w.Secret, w.ReplaceSecret = a.Secret, true
+	}
 	if err := h.webhookRepo.Update(ctx, w); err != nil {
 		return nil, statusErr(http.StatusInternalServerError, "failed to update webhook")
 	}
