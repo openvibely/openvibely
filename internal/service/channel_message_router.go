@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/openvibely/openvibely/internal/channel"
 
@@ -19,7 +20,13 @@ import (
 )
 
 // outboundContentError returns only local validation messages safe for human review.
-func outboundContentError(platform, text string) string {
+func outboundContentError(platform, targetKind, text string) string {
+	if platform == "x" && targetKind == "user" {
+		if utf8.RuneCountInString(text) > 10_000 {
+			return "X direct messages are limited to 10,000 characters. Shorten the message before approval."
+		}
+		return ""
+	}
 	if platform == "x" && xWeightedPostLength(text) > xMaxWeightedPostLength {
 		return fmt.Sprintf("X posts are limited to %d weighted characters. Shorten the message before approval.", xMaxWeightedPostLength)
 	}

@@ -47,7 +47,7 @@ func (s *AlertService) PublicationReviewOptions(ctx context.Context, a *models.A
 	options.ReviewStale = !current
 	options.CanRecover = !unclaimed && current
 	if options.CanRecover || unclaimed {
-		options.ContentError = outboundContentError(a.Publication.Target.Platform, a.Body)
+		options.ContentError = outboundContentError(a.Publication.Target.Platform, a.Publication.Target.TargetKind, a.Body)
 	}
 	return options
 }
@@ -74,7 +74,7 @@ func (s *AlertService) reviewPublication(ctx context.Context, project, id, revis
 		if a == nil || a.Publication == nil || a.Publication.Revision != revision {
 			return errors.New("publication changed or unavailable")
 		}
-		if problem := outboundContentError(a.Publication.Target.Platform, a.Body); problem != "" {
+		if problem := outboundContentError(a.Publication.Target.Platform, a.Publication.Target.TargetKind, a.Body); problem != "" {
 			return errors.New(problem)
 		}
 		t := a.Publication.Target
@@ -211,7 +211,7 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 		result := SendMessageResult{}
 		reviewCtx := withChannelActor(ctx, p.ApprovedBy)
 		// A queued approval may predate content validation at review time.
-		switch validation := outboundContentError(t.Platform, a.Body); {
+		switch validation := outboundContentError(t.Platform, t.TargetKind, a.Body); {
 		case validation != "":
 			problem, retryable = validation, true
 		case ctx.Err() != nil || router == nil:

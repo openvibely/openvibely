@@ -182,7 +182,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			return fail
 		}
 		if a.Kind == "user" {
-			if !has("dm.write") || !has("dm.read") || !slices.Contains(r.opts.DMOptIn, a.Target) || !xNumeric.MatchString(a.Target) || strings.TrimSpace(a.Body) == "" {
+			if outboundContentError("x", a.Kind, a.Body) != "" || !has("dm.write") || !has("dm.read") || !slices.Contains(r.opts.DMOptIn, a.Target) || !xNumeric.MatchString(a.Target) || strings.TrimSpace(a.Body) == "" {
 				return fail
 			}
 			path = "/dm_conversations/with/" + a.Target + "/messages"
