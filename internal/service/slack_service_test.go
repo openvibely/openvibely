@@ -534,11 +534,11 @@ func TestSlackService_SocketEventFirstTurnAttachmentPersistenceFailureRedelivery
 	require.NoError(t, err)
 	require.Len(t, attachments, 1)
 	require.FileExists(t, attachments[0].FilePath)
-	require.Contains(t, source.References(context.Background()), "evidence.txt")
+	require.Contains(t, source.References(testOrgContext(t)), "evidence.txt")
 	require.Equal(t, 2, loads, "successful handoff must refresh the existing source")
 	svc.handleSocketEvent(testOrgContext(t), nil, event)
 	require.Equal(t, 2, downloads, "duplicate events must not download again")
-	require.Contains(t, source.References(context.Background()), "evidence.txt")
+	require.Contains(t, source.References(testOrgContext(t)), "evidence.txt")
 	require.Equal(t, 2, loads, "duplicate events must not invalidate the source")
 }
 

@@ -14,13 +14,23 @@ func TestMigration270ResourceOwnership(t *testing.T) {
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 269))
-	_, err := db.Exec(`INSERT INTO user_github_connections(user_id,pat) VALUES('local-owner','legacy');INSERT INTO tasks(id,title,project_id,category) VALUES('old','old','__all_projects__','chat')`)
+	_, err := db.Exec(`INSERT INTO user_github_connections(user_id,pat) VALUES('local-owner','legacy');
+		INSERT INTO tasks(id,title,project_id,category) VALUES('old','old','__all_projects__','chat');
+		INSERT INTO insight_reports (project_id, report_date, summary) VALUES ('__all_projects__','2026-10-29','legacy report');
+		INSERT INTO insights (project_id, type, title) VALUES ('__all_projects__','bug_pattern','legacy insight')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 270))
 	var owner, token string
 	require.NoError(t, db.QueryRow(`SELECT chat_org_id,pat FROM tasks JOIN organization_github_connections ON chat_org_id=org_id WHERE tasks.id='old'`).Scan(&owner, &token))
 	require.Equal(t, "default", owner)
 	require.Equal(t, "legacy", token)
+	var summary, title string
+	require.NoError(t, db.QueryRow(`SELECT org_id, summary FROM insight_reports`).Scan(&owner, &summary))
+	require.Equal(t, "default", owner)
+	require.Equal(t, "legacy report", summary)
+	require.NoError(t, db.QueryRow(`SELECT org_id, title FROM insights`).Scan(&owner, &title))
+	require.Equal(t, "default", owner)
+	require.Equal(t, "legacy insight", title)
 	require.NoError(t, goose.DownTo(db, ".", 269))
 	require.NoError(t, db.QueryRow(`SELECT pat FROM user_github_connections WHERE user_id='local-owner'`).Scan(&token))
 	require.Equal(t, "legacy", token)
@@ -34,6 +44,13 @@ func TestMigration270ResourceOwnership(t *testing.T) {
 	require.Error(t, goose.DownTo(db, ".", 269))
 	require.NoError(t, db.QueryRow(`SELECT chat_org_id FROM tasks WHERE id='old'`).Scan(&owner))
 	require.Equal(t, "second", owner)
+	_, err = db.Exec(`UPDATE tasks SET chat_org_id='default' WHERE id='old';
+		INSERT INTO insight_reports (project_id, report_date, org_id, scope_project_ids) VALUES ('__all_projects__','2026-10-30','second','[]')`)
+	require.NoError(t, err)
+	require.ErrorContains(t, goose.DownTo(db, ".", 269), "CHECK constraint failed")
+	_, err = db.Exec(`DELETE FROM insight_reports WHERE org_id='second'`)
+	require.NoError(t, err)
+	require.NoError(t, goose.DownTo(db, ".", 269))
 }
 
 func TestMigration270WorkspacePreferencesBlockDowngrade(t *testing.T) {
@@ -66,7 +83,7 @@ func TestMigration270OrganizationReferences(t *testing.T) {
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 270))
-	for _, table := range []string{"tasks", "thread_inputs", "project_audit_events", "agents", "agent_configs", "provider_connections", "oauth_connections", "channel_connections", "organization_settings", "organization_github_connections"} {
+	for _, table := range []string{"tasks", "thread_inputs", "project_audit_events", "agents", "agent_configs", "provider_connections", "oauth_connections", "channel_connections", "organization_settings", "organization_github_connections", "insight_reports", "insights"} {
 		column := "org_id"
 		if table == "tasks" || table == "thread_inputs" {
 			column = "chat_org_id"

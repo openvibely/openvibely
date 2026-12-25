@@ -24,11 +24,11 @@ func TestComputerViewerDisconnectProtectsOtherControllers(t *testing.T) {
 	if err := svc.repo.SetEnabled(ctx, project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	tokenA, leaveA, err := svc.RegisterViewer(t.Context(), project.ID, "alice", "a", true)
+	tokenA, leaveA, err := svc.RegisterViewer(testOrgContext(t), project.ID, "alice", "a", true)
 	require.NoError(t, err)
-	tokenB, leaveB, err := svc.RegisterViewer(t.Context(), project.ID, "bob", "b", true)
+	tokenB, leaveB, err := svc.RegisterViewer(testOrgContext(t), project.ID, "bob", "b", true)
 	require.NoError(t, err)
-	_, _, err = svc.RegisterViewer(t.Context(), project.ID, "alice", "b", true)
+	_, _, err = svc.RegisterViewer(testOrgContext(t), project.ID, "alice", "b", true)
 	require.Error(t, err, "another user cannot replace a viewer")
 	require.NoError(t, svc.ForwardViewerInput(project.ID, "a", tokenA, func() error { return nil }))
 	require.NoError(t, svc.ForwardViewerInput(project.ID, "b", tokenB, func() error { return nil }))
@@ -89,7 +89,7 @@ func TestComputerViewerForwardingAndRevocation(t *testing.T) {
 	guard := &viewerReadGuard{ProjectComputerStore: svc.repo}
 	svc.repo = guard
 	cancelled := false
-	token, detach, err := svc.RegisterViewer(t.Context(), project.ID, "user", "session", true, func() { cancelled = true })
+	token, detach, err := svc.RegisterViewer(testOrgContext(t), project.ID, "user", "session", true, func() { cancelled = true })
 	require.NoError(t, err)
 	defer detach()
 	require.Equal(t, 1, guard.reads)
@@ -101,13 +101,13 @@ func TestComputerViewerForwardingAndRevocation(t *testing.T) {
 	require.Equal(t, 100, writes)
 	require.Equal(t, 1, guard.reads, "input must not query the database")
 	guard.forbidden = false
-	require.NoError(t, svc.SetTaskEnabled(t.Context(), project.ID, false))
+	require.NoError(t, svc.SetTaskEnabled(testOrgContext(t), project.ID, false))
 	require.True(t, cancelled)
 	require.Error(t, svc.ForwardViewerInput(project.ID, "session", token, func() error { t.Fatal("revoked input forwarded"); return nil }))
-	_, _, err = svc.RegisterViewer(t.Context(), project.ID, "user", "new", true)
+	_, _, err = svc.RegisterViewer(testOrgContext(t), project.ID, "user", "new", true)
 	require.Error(t, err, "disabled desktop must reject reconnect")
-	require.NoError(t, svc.SetTaskEnabled(t.Context(), project.ID, true))
-	fresh, leave, err := svc.RegisterViewer(t.Context(), project.ID, "user", "session", true)
+	require.NoError(t, svc.SetTaskEnabled(testOrgContext(t), project.ID, true))
+	fresh, leave, err := svc.RegisterViewer(testOrgContext(t), project.ID, "user", "session", true)
 	require.NoError(t, err)
 	defer leave()
 	require.Error(t, svc.ForwardViewerInput(project.ID, "session", token, func() error { t.Fatal("old token forwarded"); return nil }))
@@ -158,7 +158,7 @@ func TestComputerViewerProjectDisableRevokesAllTaskControllers(t *testing.T) {
 
 func TestComputerViewerRevocationWaitsForInflightInput(t *testing.T) {
 	_, svc, project, _ := computerParityFixture(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{}`) })
-	token, leave, err := svc.RegisterViewer(t.Context(), project.ID, "user", "session", true)
+	token, leave, err := svc.RegisterViewer(testOrgContext(t), project.ID, "user", "session", true)
 	require.NoError(t, err)
 	defer leave()
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -167,7 +167,7 @@ func TestComputerViewerRevocationWaitsForInflightInput(t *testing.T) {
 		written <- svc.ForwardViewerInput(project.ID, "session", token, func() error { close(entered); <-release; return nil })
 	}()
 	<-entered
-	go func() { revoked <- svc.SetTaskEnabled(t.Context(), project.ID, false) }()
+	go func() { revoked <- svc.SetTaskEnabled(testOrgContext(t), project.ID, false) }()
 	select {
 	case err := <-revoked:
 		close(release)
@@ -182,7 +182,7 @@ func TestComputerViewerRevocationWaitsForInflightInput(t *testing.T) {
 
 func TestComputerViewerRevocationCancelsBlockedWrite(t *testing.T) {
 	_, svc, project, _ := computerParityFixture(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{}`) })
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	defer cancel()
 	token, leave, err := svc.RegisterViewer(ctx, project.ID, "user", "session", true, cancel)
 	require.NoError(t, err)
@@ -193,7 +193,7 @@ func TestComputerViewerRevocationCancelsBlockedWrite(t *testing.T) {
 	}()
 	<-entered
 	revoked := make(chan error, 1)
-	go func() { revoked <- svc.SetTaskEnabled(t.Context(), project.ID, false) }()
+	go func() { revoked <- svc.SetTaskEnabled(testOrgContext(t), project.ID, false) }()
 	select {
 	case err := <-revoked:
 		require.NoError(t, err)

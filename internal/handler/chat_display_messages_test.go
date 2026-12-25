@@ -27,7 +27,7 @@ func TestResponsesRemainContinuous(t *testing.T) {
 					require.NoError(t, err)
 					changes = append(changes, models.ConversationChange{ItemID: fmt.Sprintf("display:%02d", i), Position: int64(i), Lane: models.ConversationDisplay, Operation: models.ConversationPut, Payload: raw, MutationID: fmt.Sprintf("msg-%d", i)})
 				}
-				_, err := h.execRepo.AppendConversationChanges(t.Context(), models.ConversationOwner{ExecutionID: execution.ID}, changes)
+				_, err := h.execRepo.AppendConversationChanges(targetOwnerContext(t), models.ConversationOwner{ExecutionID: execution.ID}, changes)
 				require.NoError(t, err)
 				require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), execution.ID, status, "", "terminal error", 0, 0))
 				path := "/tasks/" + task.ID

@@ -2373,7 +2373,8 @@ func TestHandler_WorkersPage_DoesNotContainChatRootSelector(t *testing.T) {
 }
 
 func TestHandler_WorkerLimitJSONSave(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
+	h, e, _, stores := setupTestHandlerWithStores(t)
+	require.NoError(t, stores.Organizations.InitializeServerAdmin(t.Context(), true))
 	project := createProject(t, h, "Worker limits")
 	path := "/workers/projects/" + project.ID + "/limit"
 	post := func(url, limit string, code int) {
@@ -2391,7 +2392,7 @@ func TestHandler_WorkerLimitJSONSave(t *testing.T) {
 	post("/workers", "4", http.StatusOK)
 	post(path, "3", http.StatusOK)
 	post(path, "5", http.StatusBadRequest)
-	stored, err := h.projectSvc.GetByID(context.Background(), project.ID)
+	stored, err := h.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored.MaxWorkers)
 	require.Equal(t, 3, *stored.MaxWorkers)
@@ -7451,7 +7452,7 @@ func TestHandler_TaskThreadSend_PickerSnapshotDoesNotReplaceLaterSelection(t *te
 
 func TestHandler_TaskThreadSend_PickerSnapshotDoesNotReplaceLaterEffort(t *testing.T) {
 	h, e, agents := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, agents, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderOpenAI
 		a.Model = "gpt-5.5"
@@ -7704,7 +7705,7 @@ func TestHandler_TaskThreadSelectModel_PersistsSwarmParent(t *testing.T) {
 
 func TestHandler_GetTaskThread_LoadsAttachments(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Provider = "anthropic"; a.Model = "claude-sonnet-4-5-20250929" })
 	project := createProject(t, h, "Attachment Test")
 	task := createTask(t, h, project.ID, "Attachment Task", func(tk *models.Task) { tk.AgentID = &agent.ID })
@@ -8474,7 +8475,7 @@ func TestHandler_GetTaskThread_DraftClearLogic_DoesNotTreatPollingGetAsSend(t *t
 
 func TestHandler_GetTaskThread_RunningPlaceholder_NoLiteralThinkingText(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Temperature = 1.0 })
 	project := createProject(t, h, "Thread Running Placeholder Project")
 	task := createTask(t, h, project.ID, "Thread Running Placeholder Task", func(tk *models.Task) {
@@ -8502,7 +8503,7 @@ func TestHandler_GetTaskThread_RunningPlaceholder_NoLiteralThinkingText(t *testi
 
 func TestHandler_GetTaskThread_RunningWithPartialOutput_ShowsStreamingDots(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Temperature = 1.0 })
 	project := createProject(t, h, "Thread Running Partial Output Project")
 	task := createTask(t, h, project.ID, "Thread Running Partial Output Task", func(tk *models.Task) {

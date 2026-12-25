@@ -1697,7 +1697,7 @@ func issueCodesHandler(candidate models.AutomationDraftCandidate, drafts *servic
 
 func TestAutomationBuilderConfiguresGoalsForOwnedAndImplementationTasks(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation task goals").Build()
 	automationRepo := tc.stores.Automations
 	registry := service.NewAutomationAdapterRegistry()

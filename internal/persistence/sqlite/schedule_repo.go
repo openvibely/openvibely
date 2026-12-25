@@ -596,7 +596,7 @@ func (r *ScheduleRepo) ToggleEnabledForTask(ctx context.Context, id, taskID stri
 	err := scanSchedule(queryRowBoundSQLite(ctx, r.db,
 		`UPDATE schedules
 		 SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END, updated_at = datetime('now')
-		 WHERE id = ? AND task_id = ?
+		 WHERE id = ? AND task_id = ? AND `+scheduleAccess(ctx, true)+`
 		   AND (enabled = 1 OR repeat_type <> ? OR next_run IS NOT NULL)
 		 RETURNING id, task_id, run_at, timezone, local_time, occurrence_moves, repeat_type, repeat_interval, enabled, clear_context_on_start,
 		           next_run, last_run, created_at, updated_at`,

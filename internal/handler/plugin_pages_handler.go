@@ -337,22 +337,34 @@ func (h *Handler) PluginAsset(c echo.Context) error {
 	if !ok {
 		return pluginNotFound()
 	}
-	// The capability replaces cookie authentication only for static assets.
-	// Recheck its issuing user so disabling an account revokes asset access too.
-	if h.organizationSvc != nil {
-		if !strings.HasPrefix(hd.PrincipalID, "user:") {
+	// The capability replaces cookie authentication only for its static assets.
+	ctx := c.Request().Context()
+	if h.projectAccessSvc != nil {
+		var err error
+		if strings.HasPrefix(hd.PrincipalID, "user:") {
+			ctx, err = h.projectAccessSvc.ResourceActor(ctx, "project", hd.ProjectID, hd.ProjectID, strings.TrimPrefix(hd.PrincipalID, "user:"))
+			if err != nil {
+				return pluginNotFound()
+			}
+		}
+		ctx, err = h.pagePrincipalContext(ctx, hd.PrincipalID, hd.ProjectID, authz.View)
+		if err != nil {
 			return pluginNotFound()
 		}
-		user, err := h.organizationSvc.Store.UserByID(c.Request().Context(), strings.TrimPrefix(hd.PrincipalID, "user:"))
-		if err != nil || user == nil || user.Disabled || user.Role == "" {
-			return pluginNotFound()
+	} else {
+		if h.organizationSvc != nil {
+			if !strings.HasPrefix(hd.PrincipalID, "user:") {
+				return pluginNotFound()
+			}
+			user, err := h.organizationSvc.Store.UserByID(ctx, strings.TrimPrefix(hd.PrincipalID, "user:"))
+			if err != nil || user == nil || user.Disabled || user.Role == "" {
+				return pluginNotFound()
+			}
 		}
+		ctx = persistence.WithServerMaintenance(ctx)
 	}
-	r, err := h.pagePlugins.Resolve(c.Request().Context(), hd.InstanceID, hd.ProjectID)
+	r, err := h.pagePlugins.Resolve(ctx, hd.InstanceID, hd.ProjectID)
 	if err != nil {
-		return pluginNotFound()
-	}
-	if _, err := h.pagePrincipalContext(c.Request().Context(), hd.PrincipalID, hd.ProjectID, authz.View); err != nil {
 		return pluginNotFound()
 	}
 	rel := c.Param("*")

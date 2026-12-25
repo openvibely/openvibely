@@ -22,7 +22,7 @@ func TestAttachmentRepo_CreateUsesDedicatedWriter(t *testing.T) {
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
 	defer unregister()
 
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	if _, err := connections.Writer.ExecContext(ctx, `
 		INSERT INTO projects(id, name) VALUES ('attachment-project', 'Attachment project');
 		INSERT INTO tasks(id, project_id, title, category, status)
@@ -92,7 +92,7 @@ func TestAttachmentRepo_GetByID(t *testing.T) {
 		t.Fatalf("Create() error: %v", err)
 	}
 
-	retrieved, err := repo.GetByID(context.Background(), att.ID)
+	retrieved, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), att.ID)
 	if err != nil {
 		t.Fatalf("GetByID() error: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestAttachmentRepo_ListByTask(t *testing.T) {
 		t.Fatalf("Create() error: %v", err)
 	}
 
-	attachments, err := repo.ListByTask(context.Background(), task.ID)
+	attachments, err := repo.ListByTask(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), task.ID)
 	if err != nil {
 		t.Fatalf("ListByTask() error: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestAttachmentRepo_Delete(t *testing.T) {
 		t.Fatalf("Delete() error: %v", err)
 	}
 
-	retrieved, err := repo.GetByID(context.Background(), att.ID)
+	retrieved, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), att.ID)
 	if err != nil {
 		t.Fatalf("GetByID() error: %v", err)
 	}
@@ -270,12 +270,12 @@ func TestAttachmentRepo_DeleteByTask(t *testing.T) {
 		t.Fatalf("Create() error: %v", err)
 	}
 
-	err := repo.DeleteByTask(context.Background(), task.ID)
+	err := repo.DeleteByTask(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), task.ID)
 	if err != nil {
 		t.Fatalf("DeleteByTask() error: %v", err)
 	}
 
-	attachments, err := repo.ListByTask(context.Background(), task.ID)
+	attachments, err := repo.ListByTask(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), task.ID)
 	if err != nil {
 		t.Fatalf("ListByTask() error: %v", err)
 	}
@@ -387,7 +387,7 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 	}
 
 	// Run cleanup
-	count, err := repo.CleanupOrphanedFiles(context.Background(), uploadsDir)
+	count, err := repo.CleanupOrphanedFiles(persistence.WithServerMaintenance(t.Context()), uploadsDir)
 	if err != nil {
 		t.Fatalf("CleanupOrphanedFiles() error: %v", err)
 	}
@@ -435,7 +435,7 @@ func TestAttachmentRepo_CleanupOrphanedFiles_NoUploadsDir(t *testing.T) {
 	uploadsDir := filepath.Join(tmpDir, "nonexistent")
 
 	// Should not error when uploads directory doesn't exist
-	count, err := repo.CleanupOrphanedFiles(context.Background(), uploadsDir)
+	count, err := repo.CleanupOrphanedFiles(persistence.WithServerMaintenance(t.Context()), uploadsDir)
 	if err != nil {
 		t.Fatalf("CleanupOrphanedFiles() should not error on nonexistent dir: %v", err)
 	}
@@ -467,7 +467,7 @@ func TestAttachmentRepo_CleanupOrphanedFiles_EmptyDatabase(t *testing.T) {
 	}
 
 	// Run cleanup with empty database (all files are orphaned)
-	count, err := repo.CleanupOrphanedFiles(context.Background(), uploadsDir)
+	count, err := repo.CleanupOrphanedFiles(persistence.WithServerMaintenance(t.Context()), uploadsDir)
 	if err != nil {
 		t.Fatalf("CleanupOrphanedFiles() error: %v", err)
 	}

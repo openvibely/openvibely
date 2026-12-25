@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -463,7 +462,7 @@ func TestTaskGoalContext_StatusToolGuidanceMatchesAgentGrants(t *testing.T) {
 		t.Fatalf("set goal: %v", err)
 	}
 
-	ungranted := tc.handler.taskGoalContext(context.Background(), task.ID, &models.Agent{Tools: []string{"send_to_task"}})
+	ungranted := tc.handler.taskGoalContext(targetOwnerContext(t), task.ID, &models.Agent{Tools: []string{"send_to_task"}})
 	if !strings.Contains(ungranted, "protected Goal Agent") {
 		t.Fatalf("ungranted guidance should defer status evaluation to Goal Agent, got:\n%s", ungranted)
 	}
@@ -471,7 +470,7 @@ func TestTaskGoalContext_StatusToolGuidanceMatchesAgentGrants(t *testing.T) {
 		t.Fatalf("ungranted guidance advertised status tools, got:\n%s", ungranted)
 	}
 
-	granted := tc.handler.taskGoalContext(context.Background(), task.ID, &models.Agent{Tools: []string{"mark_task_goal_achieved"}})
+	granted := tc.handler.taskGoalContext(targetOwnerContext(t), task.ID, &models.Agent{Tools: []string{"mark_task_goal_achieved"}})
 	if !strings.Contains(granted, "explicitly granted these goal status tools: mark_task_goal_achieved") {
 		t.Fatalf("granted guidance missing exact status-tool instruction, got:\n%s", granted)
 	}

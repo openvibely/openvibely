@@ -93,7 +93,7 @@ func TestChatAttachmentRepo_CleanupOrphanedFiles_NoUploadsDir(t *testing.T) {
 	repo := NewChatAttachmentRepo(db)
 
 	uploadsDir := filepath.Join(t.TempDir(), "missing-uploads")
-	count, err := repo.CleanupOrphanedFiles(context.Background(), uploadsDir)
+	count, err := repo.CleanupOrphanedFiles(persistence.WithServerMaintenance(t.Context()), uploadsDir)
 	if err != nil {
 		t.Fatalf("CleanupOrphanedFiles() should not error on nonexistent dir: %v", err)
 	}

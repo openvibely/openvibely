@@ -885,10 +885,24 @@ func TestProviderContextCompactionFallback_RetainsUserMessagesWithinUTF8Budget(t
 	}
 }
 
+func seedContextUsageExecution(t *testing.T, env *teststores.Env, ctx context.Context, project, id string) {
+	t.Helper()
+	task := &models.Task{ProjectID: project, Title: id, Category: models.CategoryChat, Status: models.StatusCompleted}
+	if err := env.Tasks.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Executions.Create(ctx, &models.Execution{ID: id, TaskID: task.ID, Status: models.ExecCompleted}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReportedContextUsagePersistsAndTriggersNextTurn(t *testing.T) {
 	storeEnv := teststores.New(t)
 	repo := storeEnv.Stores.Executions
 	ctx := testOrgContext(t)
+	for _, id := range []string{"previous", "next"} {
+		seedContextUsageExecution(t, storeEnv, ctx, models.DefaultOrgID, id)
+	}
 	first := llmcontracts.AgentRequest{Ctx: ctx, Operation: llmcontracts.OperationStreaming, ChatMode: models.ChatModeOrchestrate, ProjectID: "default", ExecID: "previous", Agent: models.LLMConfig{ID: "usage-model", Provider: models.ProviderOpenAICompatible, ContextWindow: 10000}, Message: "short"}
 	adapter := providerAdapterFunc(func(req llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
 		return llmcontracts.AgentResult{Output: "done", Usage: llmcontracts.Usage{LastContextTokens: 9500, TotalTokens: 900000}}, nil
@@ -951,6 +965,7 @@ func TestAnthropicCheckpointOnlyFollowupBudget(t *testing.T) {
 			env := teststores.New(t)
 			repo := env.Executions
 			ctx := checkpointProjectContext(t, env, "checkpoint-followup")
+			seedContextUsageExecution(t, env, ctx, "checkpoint-followup", "source")
 			agent := models.LLMConfig{ID: "model", Provider: models.ProviderAnthropic, Model: "claude-opus-5-5", ContextWindow: 200000}
 			state := `{"version":1,"messages":[{"role":"assistant","content":[{"type":"compaction","content":"NATIVE_ONLY_FACT ` + strings.Repeat("x", 274000) + `"},{"type":"text","text":"NATIVE_CONTINUATION"}]}]}`
 			req := llmcontracts.AgentRequest{

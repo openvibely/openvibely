@@ -123,7 +123,7 @@ func TestDisplayByteWindowsRoundTripAndIsolation(t *testing.T) {
 func TestDisplayByteWindowOversizedBlockAndStreaming(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
 	output := "```text\n" + strings.Repeat("oversized ", 300000) + "\n```"
-	require.NoError(t, repo.AppendOutput(t.Context(), owner.ExecutionID, output))
+	require.NoError(t, repo.AppendOutput(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID, output))
 	running, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1024)
 	require.NoError(t, err)
 	require.Equal(t, output, running.Text)

@@ -2291,6 +2291,9 @@ func TestInstallationActiveQuestionsExcludeAnsweredHistory(t *testing.T) {
 	model := createThreadInputLLMConfig(t, ctx, db)
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecFailed}
 	require.NoError(t, NewExecutionRepo(db).Create(ctx, execution))
+	otherTask := createThreadInputTask(t, ctx, db, other.ID)
+	otherExecution := &models.Execution{TaskID: otherTask.ID, AgentConfigID: model.ID, Status: models.ExecFailed}
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, otherExecution))
 	repo := NewChatInputRequestRepo(db)
 	now := time.Now().UTC()
 	for _, tc := range []struct {
@@ -2314,7 +2317,11 @@ func TestInstallationActiveQuestionsExcludeAnsweredHistory(t *testing.T) {
 		if tc.expired {
 			expires = now.Add(-time.Hour)
 		}
-		require.NoError(t, repo.Create(ctx, persistence.ChatInputRequestRecord{ID: tc.id, ProjectID: tc.project, ExecutionID: execution.ID, QuestionsJSON: payload, ExpiresAt: expires}))
+		origin := execution.ID
+		if tc.project == other.ID {
+			origin = otherExecution.ID
+		}
+		require.NoError(t, repo.Create(ctx, persistence.ChatInputRequestRecord{ID: tc.id, ProjectID: tc.project, ExecutionID: origin, QuestionsJSON: payload, ExpiresAt: expires}))
 		_, err := db.Exec(`UPDATE chat_input_requests SET status=? WHERE id=?`, tc.status, tc.id)
 		require.NoError(t, err)
 	}

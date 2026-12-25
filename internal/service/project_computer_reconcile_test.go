@@ -67,7 +67,7 @@ func TestDeletedDesktopReconciliationRetriesAfterRestart(t *testing.T) {
 	defer backend.Close()
 	provider := &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: backend.URL, Token: "secret"}}
 	svc := NewProjectComputerService(db.Projects, provider)
-	require.NoError(t, svc.repo.Configure(t.Context(), project.ID, "local"))
+	require.NoError(t, svc.repo.Configure(testOrgContext(t), project.ID, "local"))
 	if err := svc.repo.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -75,11 +75,11 @@ func TestDeletedDesktopReconciliationRetriesAfterRestart(t *testing.T) {
 	require.NoError(t, svc.repo.SetEnabled(testOrgContext(t), project.ID, false))
 	// A database failure must not be treated as an empty task list.
 	broken := NewProjectComputerService(cleanupProjectStore{db.Projects}, provider)
-	require.ErrorContains(t, broken.reconcileDeletedDesktops(t.Context(), project.ID), "database unavailable")
+	require.ErrorContains(t, broken.reconcileDeletedDesktops(testOrgContext(t), project.ID), "database unavailable")
 	mu.Lock()
 	require.Zero(t, attempts)
 	mu.Unlock()
-	require.Error(t, svc.reconcileDeletedDesktops(t.Context(), project.ID))
+	require.Error(t, svc.reconcileDeletedDesktops(testOrgContext(t), project.ID))
 	mu.Lock()
 	require.Equal(t, 1, attempts)
 	require.True(t, running[orphan])
@@ -87,8 +87,8 @@ func TestDeletedDesktopReconciliationRetriesAfterRestart(t *testing.T) {
 	mu.Unlock()
 	// A fresh service has no remembered deletion queue. It still rediscovers it.
 	restarted := NewProjectComputerService(db.Projects, provider)
-	require.NoError(t, restarted.reconcileDeletedDesktops(t.Context(), project.ID))
-	require.NoError(t, restarted.reconcileDeletedDesktops(t.Context(), project.ID))
+	require.NoError(t, restarted.reconcileDeletedDesktops(testOrgContext(t), project.ID))
+	require.NoError(t, restarted.reconcileDeletedDesktops(testOrgContext(t), project.ID))
 	mu.Lock()
 	defer mu.Unlock()
 	require.Equal(t, 2, attempts)

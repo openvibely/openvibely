@@ -29,9 +29,9 @@ func TestComputerUnusedProjectDeletionWithoutDocker(t *testing.T) {
 			computer := NewProjectComputerService(db.Projects, provisioner)
 			task := &models.Task{ProjectID: project.ID, Title: "Ordinary task", Category: models.CategoryCompleted, Status: models.StatusCompleted, Priority: 1}
 			require.NoError(t, db.Tasks.Create(testOrgContext(t), task))
-			require.Nil(t, computer.RuntimeTools(t.Context(), project.ID, task.ID))
+			require.Nil(t, computer.RuntimeTools(testOrgContext(t), project.ID, task.ID))
 			if attempted {
-				require.Error(t, computer.Start(t.Context(), project.ID))
+				require.Error(t, computer.Start(testOrgContext(t), project.ID))
 			}
 			state, err := computer.Get(testOrgContext(t), project.ID)
 			require.NoError(t, err)
@@ -166,11 +166,11 @@ func TestComputerCleanupFailurePreservesProjectForRetry(t *testing.T) {
 		return nil
 	}}
 	computer := NewProjectComputerService(db.Projects, p)
-	require.NoError(t, db.Projects.Computers().Configure(t.Context(), project.ID, "local"))
-	if err := db.Projects.Computers().SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, db.Projects.Computers().Configure(testOrgContext(t), project.ID, "local"))
+	if err := db.Projects.Computers().SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, db.Projects.Computers().MarkCleanupRequired(t.Context(), project.ID))
+	require.NoError(t, db.Projects.Computers().MarkCleanupRequired(testOrgContext(t), project.ID))
 	projects := NewProjectService(db.Projects)
 	projects.SetProjectComputerService(computer)
 	require.ErrorContains(t, projects.Delete(testOrgContext(t), project.ID), "retry project deletion")

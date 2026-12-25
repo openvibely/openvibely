@@ -53,7 +53,7 @@ func TestGoalServiceCurrentPermissions(t *testing.T) {
 		t.Run(name, func(t *testing.T) { require.ErrorIs(t, attempt(), authz.ErrDenied) })
 	}
 	require.False(t, callback)
-	unchanged, err := env.TaskGoals.GetByTaskID(ctx, task.ID)
+	unchanged, err := env.TaskGoals.GetByTaskID(owner, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, goal.GoalID, unchanged.GoalID)
 	require.Equal(t, models.TaskGoalStatusActive, unchanged.Status)
@@ -106,7 +106,7 @@ func TestGoalSavedCreatorSurvivesTaskReassignment(t *testing.T) {
 	_, err = svc.MarkAchieved(owner, task.ID, goal.GoalID, "done")
 	require.ErrorIs(t, err, authz.ErrDenied)
 	require.False(t, called)
-	stored, err := env.TaskGoals.GetByTaskID(ctx, task.ID)
+	stored, err := env.TaskGoals.GetByTaskID(owner, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.TaskGoalStatusActive, stored.Status)
 	// A deliberate replacement is a new goal, not a silent identity transfer.

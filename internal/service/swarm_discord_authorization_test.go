@@ -285,7 +285,7 @@ func TestParentFollowupFirstPlannerRejectsLateRevocationWithoutPartialState(t *t
 	after, err := env.Tasks.GetByID(owner, parent.ID)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	planner, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	planner, err := env.Tasks.FindSwarmChildByRole(owner, parent.ID, models.SwarmRolePlanner)
 	require.NoError(t, err)
 	require.Nil(t, planner)
 
@@ -299,7 +299,7 @@ func TestParentFollowupFirstPlannerRejectsLateRevocationWithoutPartialState(t *t
 	require.NoError(t, err)
 	require.Equal(t, 2, cfg.Generation)
 	require.Equal(t, models.StatusBlocked, after.Status)
-	planner, err = env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	planner, err = env.Tasks.FindSwarmChildByRole(owner, parent.ID, models.SwarmRolePlanner)
 	require.NoError(t, err)
 	require.NotNil(t, planner)
 	planner, err = env.Tasks.GetByID(owner, planner.ID)

@@ -142,7 +142,7 @@ func TestInstallationLateAnswerContinuesWithoutFollowupQueue(t *testing.T) {
 			if _, err := h.execRepo.RecoverPreRestartRunningTaskExecutions(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := h.execRepo.RecoverStaleRunningTaskExecutions(ctx); err != nil {
+			if _, err := h.execRepo.RecoverStaleRunningTaskExecutions(persistence.WithServerMaintenance(ctx)); err != nil {
 				t.Fatal(err)
 			}
 			saved, err := h.chatInputRequestRepo.Get(ctx, question.ID)
@@ -612,7 +612,7 @@ func TestInstallationOldInterruptedQuestionDoesNotFailNewTaskOnRestart(t *testin
 			if _, err := h.execRepo.RecoverPreRestartRunningTaskExecutions(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := h.execRepo.RecoverStaleRunningTaskExecutions(ctx); err != nil {
+			if _, err := h.execRepo.RecoverStaleRunningTaskExecutions(persistence.WithServerMaintenance(ctx)); err != nil {
 				t.Fatal(err)
 			}
 			recovered, err := h.taskRepo.GetByID(ctx, task.ID)
@@ -729,7 +729,7 @@ func TestInstallationCommittedAnswerRecoveredWithoutHTTPDelivery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err = h.persistChatInputRequest(ctx, question); err != nil {
+				if err = h.persistChatInputRequest(owner, question); err != nil {
 					t.Fatal(err)
 				}
 				answer, _ := json.Marshal([]chatInputRequestAnswer{{QuestionID: "install", Label: label}})
@@ -744,7 +744,7 @@ func TestInstallationCommittedAnswerRecoveredWithoutHTTPDelivery(t *testing.T) {
 				if _, err = h.execRepo.RecoverPreRestartRunningTaskExecutions(ctx); err != nil {
 					t.Fatal(err)
 				}
-				if _, err = h.execRepo.RecoverStaleRunningTaskExecutions(ctx); err != nil {
+				if _, err = h.execRepo.RecoverStaleRunningTaskExecutions(persistence.WithServerMaintenance(ctx)); err != nil {
 					t.Fatal(err)
 				}
 				seedPendingInstallationTranscript(t, h, execution.ID, question.ID)
@@ -986,7 +986,7 @@ func TestInstallationClaimedContinuationFailsNormallyOnRestart(t *testing.T) {
 				if count, err := h.execRepo.RecoverPreRestartRunningTaskExecutions(ctx); err != nil || count != 1 {
 					t.Fatalf("recovery count=%d error=%v", count, err)
 				}
-				if _, err = h.execRepo.RecoverStaleRunningTaskExecutions(ctx); err != nil {
+				if _, err = h.execRepo.RecoverStaleRunningTaskExecutions(persistence.WithServerMaintenance(ctx)); err != nil {
 					t.Fatal(err)
 				}
 				starts := 0
@@ -1100,7 +1100,7 @@ func TestInstallationRestartRequeuesUndeliveredSteering(t *testing.T) {
 				if _, err = h.execRepo.RecoverPreRestartRunningTaskExecutions(ctx); err != nil {
 					t.Fatal(err)
 				}
-				if _, err = h.execRepo.RecoverStaleRunningTaskExecutions(ctx); err != nil {
+				if _, err = h.execRepo.RecoverStaleRunningTaskExecutions(persistence.WithServerMaintenance(ctx)); err != nil {
 					t.Fatal(err)
 				}
 				saved, err := h.threadInputRepo.GetByID(ctx, steering.ID)

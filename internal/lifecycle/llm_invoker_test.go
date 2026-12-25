@@ -218,7 +218,7 @@ func TestLLMHookInvoker_PreservesLegacyProviderModelSlug(t *testing.T) {
 
 func TestRunner_GoalHookAfterConfiguredModelDeletionUsesDefault(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	llmRepo := env.LLMConfigs
 	agentRepo := env.Agents
 	lifecycleRepo := env.Lifecycle

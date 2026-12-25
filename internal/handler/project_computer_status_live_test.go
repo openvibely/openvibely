@@ -25,7 +25,7 @@ func TestComputerStatusUsesExistingLiveWebSocket(t *testing.T) {
 	require.Equal(t, false, initial["enabled"])
 	require.NoError(t, svc.SetEnabled(targetOwnerContext(t), "default", true))
 	client.next(t, cmd.ID, "computer_status")
-	scoped, err := svc.ForTask(t.Context(), "default", exec.TaskID)
+	scoped, err := svc.ForTask(targetOwnerContext(t), "default", exec.TaskID)
 	require.NoError(t, err)
 	require.NoError(t, scoped.SetTaskEnabled(targetOwnerContext(t), "default", true))
 	for {

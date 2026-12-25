@@ -14,7 +14,7 @@ import (
 func TestTaskPullRequestRepoGetByIssueNumber(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskPullRequestRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name, description, repo_path, repo_url) VALUES ('proj-pr-issue', 'PR Issue Project', '', '/tmp/repo', 'https://github.com/openvibely/openvibely')`); err != nil {
 		t.Fatalf("insert project: %v", err)
@@ -56,7 +56,7 @@ func TestTaskPullRequestRepoGetByIssueNumber(t *testing.T) {
 func TestTaskPullRequestRepoSetNeedsRepublish(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskPullRequestRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name, description, repo_path, repo_url) VALUES ('proj-pr-publish', 'PR Publish Project', '', '/tmp/repo', 'https://github.com/openvibely/openvibely')`); err != nil {
 		t.Fatalf("insert project: %v", err)

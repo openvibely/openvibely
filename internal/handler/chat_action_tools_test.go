@@ -1847,7 +1847,7 @@ func TestListTasksRuntimeTool_WebAndAPIExecutableAndPlanExposed(t *testing.T) {
 		if handler == nil {
 			t.Fatalf("list_tasks handler missing on surface=%s", surface)
 		}
-		out, err := handler(context.Background(), json.RawMessage(`{"query":"issue 25"}`))
+		out, err := handler(targetOwnerContext(t), json.RawMessage(`{"query":"issue 25"}`))
 		if err != nil {
 			t.Fatalf("list_tasks handler failed on surface=%s: %v", surface, err)
 		}
@@ -3226,7 +3226,7 @@ func TestListTasksStrictNullFiltersPreserveBacklogResults(t *testing.T) {
 	for _, input := range []string{`{"category":"backlog"}`, `{"category":"backlog","query":null,"status":null,"merge_status":null,"limit":null,"offset":null}`} {
 		normalized, err := toolschema.ValidateArguments(source, nil, json.RawMessage(input))
 		require.NoError(t, err)
-		out, err := handler(context.Background(), normalized)
+		out, err := handler(targetOwnerContext(t), normalized)
 		require.NoError(t, err)
 		require.Contains(t, out, pending.ID)
 		require.Contains(t, out, failed.ID)

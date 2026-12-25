@@ -36,7 +36,7 @@ func TestTaskResourcePermissionMatrix(t *testing.T) {
 	agent := createAgent(t, h.llmConfigRepo)
 	execution := createExec(t, h, task.ID, agent.ID)
 	attachment := &models.Attachment{TaskID: task.ID, FileName: "test.txt", FilePath: "/not-opened", MediaType: "text/plain"}
-	require.NoError(t, tc.stores.Attachments.Create(ctx, attachment))
+	require.NoError(t, tc.stores.Attachments.Create(targetOwnerContext(t), attachment))
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, Content: "queued"}
 	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(targetOwnerContext(t), input))
 	cases := []struct {

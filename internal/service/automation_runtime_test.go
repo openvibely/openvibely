@@ -66,7 +66,7 @@ func buildAutomationRuntimeFixture(t *testing.T, stores *teststores.Env, adapter
 
 func (f automationRuntimeFixture) invocationStatus(t *testing.T, invocationID string) string {
 	t.Helper()
-	invocation, err := f.repo.GetAutomationInvocation(context.Background(), f.project.ID, f.definition.Automation.ID, invocationID)
+	invocation, err := f.repo.GetAutomationInvocation(testOrgContext(t), f.project.ID, f.definition.Automation.ID, invocationID)
 	require.NoError(t, err)
 	require.NotNil(t, invocation)
 	return string(invocation.Status)
@@ -74,7 +74,7 @@ func (f automationRuntimeFixture) invocationStatus(t *testing.T, invocationID st
 
 func (f automationRuntimeFixture) workItemStatus(t *testing.T, workItemID string) string {
 	t.Helper()
-	item, err := f.repo.GetAutomationWorkItem(context.Background(), f.project.ID, f.definition.Automation.ID, workItemID)
+	item, err := f.repo.GetAutomationWorkItem(testOrgContext(t), f.project.ID, f.definition.Automation.ID, workItemID)
 	require.NoError(t, err)
 	require.NotNil(t, item)
 	return string(item.Status)

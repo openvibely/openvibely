@@ -167,7 +167,7 @@ func TestDisplayPlanSpansStructuredAndLiveOutput(t *testing.T) {
 	c := conversationChange("prefix", "prefix", `{"type":"text","text":"<proposed_"}`)
 	_, err := repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, []models.ConversationChange{c})
 	require.NoError(t, err)
-	require.NoError(t, repo.AppendOutput(t.Context(), owner.ExecutionID, "plan>approval</proposed_plan>"))
+	require.NoError(t, repo.AppendOutput(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID, "plan>approval</proposed_plan>"))
 	page, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1)
 	require.NoError(t, err)
 	require.Equal(t, "<proposed_plan>approval</proposed_plan>\n", page.Plan)

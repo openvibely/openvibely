@@ -102,7 +102,7 @@ func TestLiveWebSocketTaskQuestions(t *testing.T) {
 		ID: "continue", Question: "Continue?", Options: []chatInputRequestOption{{Label: "Yes", Description: "Continue"}, {Label: "No", Description: "Stop"}},
 	}})
 	require.NoError(t, err)
-	require.NoError(t, tc.handler.persistChatInputRequest(t.Context(), question))
+	require.NoError(t, tc.handler.persistChatInputRequest(targetOwnerContext(t), question))
 	client := dialLive(t, server.URL)
 	cmd := liveCommand{Op: "task_snapshot", ID: "allowed", Mode: "questions", ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID}
 	client.send(t, cmd)

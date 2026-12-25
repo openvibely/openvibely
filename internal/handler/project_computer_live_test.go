@@ -63,7 +63,7 @@ func TestProjectComputerLiveViewer(t *testing.T) {
 	h := &Handler{taskRepo: db.Tasks, broadcaster: events.NewBroadcaster(), projectRepo: repo, projectSvc: service.NewProjectService(repo), computerSvc: service.NewProjectComputerService(repo, fixture)}
 	h.computerSvc.SetAttachmentDirectory(t.TempDir())
 	h.computerSvc.SetBroadcaster(h.broadcaster)
-	scoped, err := h.computerSvc.ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := h.computerSvc.ForTask(targetOwnerContext(t), project.ID, task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

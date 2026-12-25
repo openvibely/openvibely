@@ -37,14 +37,14 @@ func TestComputerNativeStreamPreservesTicketScopeWithCachedQuery(t *testing.T) {
 			}))
 			defer bridge.Close()
 			h.computerSvc = service.NewProjectComputerService(h.projectRepo, liveComputerFixture{service.ComputerConnection{Endpoint: bridge.URL, Token: "fixture"}})
-			scopedComputer, scopeErr := h.computerSvc.ForTask(t.Context(), project.ID, task.ID)
+			scopedComputer, scopeErr := h.computerSvc.ForTask(targetOwnerContext(t), project.ID, task.ID)
 			require.NoError(t, scopeErr)
-			if err := scopedComputer.SetEnabled(t.Context(), project.ID, true); err != nil {
+			if err := scopedComputer.SetEnabled(targetOwnerContext(t), project.ID, true); err != nil {
 				t.Fatal(err)
 			}
-			require.NoError(t, scopedComputer.SetTaskEnabled(t.Context(), project.ID, true))
-			require.NoError(t, h.projectRepo.Computers().Configure(t.Context(), project.ID, "local"))
-			if err := h.projectRepo.Computers().SetEnabled(t.Context(), project.ID, true); err != nil {
+			require.NoError(t, scopedComputer.SetTaskEnabled(targetOwnerContext(t), project.ID, true))
+			require.NoError(t, h.projectRepo.Computers().Configure(targetOwnerContext(t), project.ID, "local"))
+			if err := h.projectRepo.Computers().SetEnabled(targetOwnerContext(t), project.ID, true); err != nil {
 				t.Fatal(err)
 			}
 			h.SetDesktopMode(true)
@@ -57,7 +57,7 @@ func TestComputerNativeStreamPreservesTicketScopeWithCachedQuery(t *testing.T) {
 			server := httptest.NewServer(e)
 			defer server.Close()
 			h.SetComputerDesktopBackendURL(server.URL)
-			ticket, err := h.issueComputerTicket(t.Context(), project.ID, "view", task.ID, "native-viewer-12345")
+			ticket, err := h.issueComputerTicket(targetOwnerContext(t), project.ID, "view", task.ID, "native-viewer-12345")
 			require.NoError(t, err)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()

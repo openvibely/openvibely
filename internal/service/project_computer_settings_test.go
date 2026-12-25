@@ -38,7 +38,7 @@ func TestComputerResourceSettings(t *testing.T) {
 		}
 	}}
 	svc := NewProjectComputerService(db.Projects, p)
-	defaults, err := svc.ResourceSettings(t.Context(), project.ID)
+	defaults, err := svc.ResourceSettings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.DefaultComputerResources(), defaults)
 	for _, bad := range []models.ComputerResources{{CPUs: 0, MemoryGiB: 4, PidsLimit: 4096}, {CPUs: 2, MemoryGiB: 0, PidsLimit: 4096}, {CPUs: 2, MemoryGiB: 4, PidsLimit: -1}, {CPUs: 65, MemoryGiB: 4, PidsLimit: 4096}} {
@@ -46,11 +46,11 @@ func TestComputerResourceSettings(t *testing.T) {
 	}
 	custom := models.ComputerResources{CPUs: 3, MemoryGiB: 6, PidsLimit: 8192}
 	require.NoError(t, svc.SetResourceSettings(testOrgContext(t), project.ID, custom))
-	saved, err := svc.ResourceSettings(t.Context(), project.ID)
+	saved, err := svc.ResourceSettings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, custom, saved)
 	// A fresh service reads the durable per-project settings.
-	saved, err = NewProjectComputerService(db.Projects, p).ResourceSettings(t.Context(), project.ID)
+	saved, err = NewProjectComputerService(db.Projects, p).ResourceSettings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, custom, saved)
 	running = true
@@ -59,7 +59,7 @@ func TestComputerResourceSettings(t *testing.T) {
 	require.NoError(t, svc.SetResourceSettings(testOrgContext(t), project.ID, custom))
 	failure = true
 	require.ErrorContains(t, svc.SetResourceSettings(testOrgContext(t), project.ID, defaults), "Docker unavailable")
-	saved, err = svc.ResourceSettings(t.Context(), project.ID)
+	saved, err = svc.ResourceSettings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, custom, saved)
 }
@@ -133,7 +133,7 @@ func TestComputerSettingsSaveTogether(t *testing.T) {
 	require.Equal(t, initial, saved)
 	task := &models.Task{ProjectID: project.ID, Title: "Quality viewer", Status: models.StatusPending, Category: models.CategoryActive, Priority: 2}
 	require.NoError(t, db.Tasks.Create(testOrgContext(t), task))
-	scoped, err := svc.ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := svc.ForTask(testOrgContext(t), project.ID, task.ID)
 	require.NoError(t, err)
 	state, err := scoped.Get(testOrgContext(t), project.ID)
 	require.NoError(t, err)
@@ -145,9 +145,9 @@ func TestComputerSettingsSaveTogether(t *testing.T) {
 	bad = initial
 	bad.Resources.CPUs = 3
 	bad.IdleMinutes = 120
-	require.NoError(t, db.Projects.Computers().Reserve(t.Context(), project.ID, "agent"))
+	require.NoError(t, db.Projects.Computers().Reserve(testOrgContext(t), project.ID, "agent"))
 	require.Error(t, svc.SaveSettings(testOrgContext(t), project.ID, bad))
-	require.NoError(t, db.Projects.Computers().Release(t.Context(), project.ID, "agent"))
+	require.NoError(t, db.Projects.Computers().Release(testOrgContext(t), project.ID, "agent"))
 	saved, err = svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, initial, saved, "failed CPU change must not persist idle changes")
@@ -158,7 +158,7 @@ func TestComputerSettingsSaveTogether(t *testing.T) {
 	saved, err = svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, initial, saved)
-	require.NoError(t, db.Projects.Computers().Reserve(t.Context(), project.ID, "agent"))
+	require.NoError(t, db.Projects.Computers().Reserve(testOrgContext(t), project.ID, "agent"))
 	bad = initial
 	bad.Enabled = false
 	bad.IdleMinutes = 15
@@ -166,7 +166,7 @@ func TestComputerSettingsSaveTogether(t *testing.T) {
 	saved, err = svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, initial, saved, "busy disable must not persist other fields")
-	require.NoError(t, db.Projects.Computers().Release(t.Context(), project.ID, "agent"))
+	require.NoError(t, db.Projects.Computers().Release(testOrgContext(t), project.ID, "agent"))
 	running = false
 	exists = false
 	initial.Enabled = false

@@ -4437,13 +4437,14 @@ func TestTaskService_UpdateStatusPendingStartsSwarmPlanner(t *testing.T) {
 
 func assertPlannerSubmittedForParent(t *testing.T, taskRepo persistence.TaskStore, workerSvc *WorkerService, parentID string) {
 	t.Helper()
-	planner, err := taskRepo.FindSwarmChildByRole(context.Background(), parentID, models.SwarmRolePlanner)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	planner, err := taskRepo.FindSwarmChildByRole(ctx, parentID, models.SwarmRolePlanner)
 	require.NoError(t, err)
 	require.NotNil(t, planner)
 	assert.Equal(t, models.CategoryActive, planner.Category)
 	assert.Equal(t, models.StatusPending, planner.Status)
 
-	storedParent, err := taskRepo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), parentID)
+	storedParent, err := taskRepo.GetByID(ctx, parentID)
 	require.NoError(t, err)
 	require.NotNil(t, storedParent)
 	assert.Equal(t, models.CategoryActive, storedParent.Category)

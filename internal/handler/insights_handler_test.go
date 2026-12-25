@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -32,7 +31,7 @@ func createHandlerTestInsight(t *testing.T, repo persistence.InsightsStore, proj
 		Evidence:   "{}",
 		Confidence: 0.8,
 	}
-	if err := repo.CreateInsight(context.Background(), insight); err != nil {
+	if err := repo.CreateInsight(targetOwnerContext(t), insight); err != nil {
 		t.Fatalf("create insight: %v", err)
 	}
 	return insight

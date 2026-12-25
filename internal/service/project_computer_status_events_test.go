@@ -97,7 +97,7 @@ func TestComputerReadyUsesSingleInspectionAndPreservesImageChecks(t *testing.T) 
 	inspections = 0
 	require.False(t, svc.Ready(testOrgContext(t), project.ID))
 	require.Equal(t, 1, inspections)
-	_, err := svc.Connection(t.Context(), project.ID)
+	_, err := svc.Connection(testOrgContext(t), project.ID)
 	require.NoError(t, err, "cleanup must still resolve old containers")
 	image = "current-image"
 	isolation = ""

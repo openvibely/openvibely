@@ -127,7 +127,7 @@ func TestUploadAttachment_Success(t *testing.T) {
 		t.Fatalf("expected updated attachment list with uploaded file, body=%s", rec.Body.String())
 	}
 
-	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+	attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list attachments: %v", err)
 	}
@@ -664,7 +664,7 @@ func TestTaskAttachmentUploadsRejectOversizedFilesAcrossSurfaces(t *testing.T) {
 				return
 			}
 
-			attachments, err := tc.attachmentRepo.ListByTask(context.Background(), taskID)
+			attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), taskID)
 			if err != nil {
 				t.Fatalf("list attachments: %v", err)
 			}
@@ -837,7 +837,7 @@ func TestUploadAttachment_OversizedMultipartRequestIsBoundedBeforePersistence(t 
 		t.Fatalf("read full oversized body: read=%d total=%d", body.bytesRead, totalSize)
 	}
 
-	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+	attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list attachments: %v", err)
 	}
@@ -1213,7 +1213,7 @@ func TestUploadAttachment_ListFailureDoesNotAllocateCollidingDestination(t *test
 		MediaType: "text/plain",
 		FileSize:  int64(len("stale bytes")),
 	}
-	if err := tc.attachmentRepo.Create(context.Background(), stale); err != nil {
+	if err := tc.attachmentRepo.Create(targetOwnerContext(t), stale); err != nil {
 		t.Fatalf("create stale attachment row: %v", err)
 	}
 	if err := os.Remove(stalePath); err != nil {
@@ -1230,7 +1230,7 @@ func TestUploadAttachment_ListFailureDoesNotAllocateCollidingDestination(t *test
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("list failure status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+	attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list attachments after failure: %v", err)
 	}
@@ -1305,7 +1305,7 @@ func TestDeleteAttachment_Success(t *testing.T) {
 		MediaType: "text/plain",
 		FileSize:  4,
 	}
-	if err := tc.attachmentRepo.Create(context.Background(), attachment); err != nil {
+	if err := tc.attachmentRepo.Create(targetOwnerContext(t), attachment); err != nil {
 		t.Fatalf("create attachment: %v", err)
 	}
 
@@ -1315,7 +1315,7 @@ func TestDeleteAttachment_Success(t *testing.T) {
 		t.Fatalf("expected updated empty attachment list, body=%s", rec.Body.String())
 	}
 
-	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+	attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list attachments: %v", err)
 	}
@@ -1404,7 +1404,7 @@ func TestTaskFilesTabIncludesGeneratedOutputs(t *testing.T) {
 	task := tc.CreateTask(project.ID).Build()
 	execution := tc.CreateExecution(task.ID, "").Build()
 	file := &models.GeneratedFile{ProjectID: project.ID, ExecutionID: execution.ID, FileName: "report.docx", FilePath: filepath.Join(t.TempDir(), "report.docx"), MediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", FileSize: 42}
-	if err := tc.attachmentRepo.CreateGeneratedFile(context.Background(), file); err != nil {
+	if err := tc.attachmentRepo.CreateGeneratedFile(targetOwnerContext(t), file); err != nil {
 		t.Fatal(err)
 	}
 	rec := tc.HTTP().Get("/tasks/" + task.ID + "/attachments?project_id=" + url.QueryEscape(project.ID)).Execute()
@@ -1454,7 +1454,7 @@ func TestTaskAttachmentUploadRejectsTooManyFilesBeforePersistence(t *testing.T) 
 		t.Fatalf("expected 400 for %d files, got %d; body=%s", len(files), rec.Code, rec.Body.String())
 	}
 	assertTaskAttachmentLimitToast(t, rec, len(files))
-	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+	attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list attachments: %v", err)
 	}
@@ -1481,7 +1481,7 @@ func TestTaskAttachmentUploadAcceptsExactlyMaxFilesPerRequest(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for %d files, got %d; body=%s", len(files), rec.Code, rec.Body.String())
 	}
-	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+	attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list attachments: %v", err)
 	}
@@ -1587,7 +1587,7 @@ func TestTaskAttachmentAggregateByteLimitAppliesWithinFileCount(t *testing.T) {
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected 413 for oversized aggregate body, got %d; body=%s", rec.Code, rec.Body.String())
 	}
-	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+	attachments, err := tc.attachmentRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list attachments: %v", err)
 	}

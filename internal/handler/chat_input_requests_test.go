@@ -49,15 +49,23 @@ func TestRequestUserInputToolWebOnlyRegistryAndHandler(t *testing.T) {
 	require.NoError(t, chatcontrol.ValidateHandlerCoverage(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, false, tc.handler.chatActionHandlers(streamingResponseParams{}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)))
 }
 
+func createInputRequestTestExecution(t *testing.T, h *Handler, projectID string) *models.Execution {
+	t.Helper()
+	agent := createAgent(t, h.llmConfigRepo)
+	task := createTask(t, h, projectID, "Interactive chat", func(task *models.Task) { task.Category = models.CategoryChat })
+	return createExec(t, h, task.ID, agent.ID, func(execution *models.Execution) { execution.Status = models.ExecRunning })
+}
+
 func TestRequestUserInputToolPublishesSSEAndReturnsAnswer(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Interactive answers").Build()
+	execution := createInputRequestTestExecution(t, tc.handler, project.ID)
 	cb := events.NewChatBroadcaster()
 	tc.handler.SetChatBroadcaster(cb)
 	sub, err := cb.SubscribeProject(project.ID)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(targetOwnerContext(t))
 	defer cancel()
 	resultCh := make(chan struct {
 		out string
@@ -65,7 +73,7 @@ func TestRequestUserInputToolPublishesSSEAndReturnsAnswer(t *testing.T) {
 	}, 1)
 	input := json.RawMessage(`{"questions":[{"id":"create","question":"Should I create a task for this?","options":[{"label":"Create task","description":"Create the task now."},{"label":"Not now","description":"Do not create a task."}]}]}`)
 	go func() {
-		out, err := tc.handler.executeRequestUserInputTool(ctx, streamingResponseParams{ProjectID: project.ID, ExecID: "exec-1", Surface: chatcontrol.SurfaceWeb}, input)
+		out, err := tc.handler.executeRequestUserInputTool(ctx, streamingResponseParams{ProjectID: project.ID, ExecID: execution.ID, Surface: chatcontrol.SurfaceWeb}, input)
 		resultCh <- struct {
 			out string
 			err error
@@ -80,7 +88,7 @@ func TestRequestUserInputToolPublishesSSEAndReturnsAnswer(t *testing.T) {
 	}
 	require.Equal(t, events.ChatUserInputRequested, evt.Type)
 	require.Equal(t, project.ID, evt.ProjectID)
-	require.Equal(t, "exec-1", evt.ExecID)
+	require.Equal(t, execution.ID, evt.ExecID)
 	require.NotNil(t, evt.InputRequest)
 	require.Len(t, evt.InputRequest.Questions, 1)
 	require.Equal(t, "Should I create a task for this?", evt.InputRequest.Questions[0].Question)
@@ -127,6 +135,7 @@ func TestRequestUserInputAnswerResumesProviderToolLoopAndAllowsAffirmativeCreate
 	h, e, _ := setupTestHandler(t)
 	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Interactive continuation")
+	execution := createInputRequestTestExecution(t, h, project.ID)
 	cb := events.NewChatBroadcaster()
 	h.SetChatBroadcaster(cb)
 	sub, err := cb.SubscribeProject(project.ID)
@@ -198,9 +207,9 @@ func TestRequestUserInputAnswerResumesProviderToolLoopAndAllowsAffirmativeCreate
 	}()
 
 	defs := chatcontrol.ToolDefsForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, true)
-	rt := &llmcontracts.RuntimeTools{Definitions: defs, Executor: h.chatActionExecutor(streamingResponseParams{ProjectID: project.ID, ExecID: "exec-loop", Agent: agent, ChatMode: models.ChatModeOrchestrate, Surface: chatcontrol.SurfaceWeb}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)}
+	rt := &llmcontracts.RuntimeTools{Definitions: defs, Executor: h.chatActionExecutor(streamingResponseParams{ProjectID: project.ID, ExecID: execution.ID, Agent: agent, ChatMode: models.ChatModeOrchestrate, Surface: chatcontrol.SurfaceWeb}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)}
 	adapter := llmopenai_compatible.New(nil, nil)
-	result, err := adapter.Call(llmcontracts.WithRuntimeTools(ctx, rt), llmcontracts.AgentRequest{Operation: llmcontracts.OperationStreaming, Message: "Maybe create a task", Agent: agent, ExecID: "exec-loop", ProjectID: project.ID, ChatMode: models.ChatModeOrchestrate}, "")
+	result, err := adapter.Call(llmcontracts.WithRuntimeTools(ctx, rt), llmcontracts.AgentRequest{Operation: llmcontracts.OperationStreaming, Message: "Maybe create a task", Agent: agent, ExecID: execution.ID, ProjectID: project.ID, ChatMode: models.ChatModeOrchestrate}, "")
 	require.NoError(t, err)
 	require.Contains(t, result.Output, "Created after affirmative answer.")
 	require.Equal(t, int32(3), requests.Load())
@@ -331,15 +340,16 @@ func TestChatInputRequestProjectPreflightPreservesBlankAndUnknownResponses(t *te
 func TestRequestUserInputCancellationAndTimeout(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Cancelled").Build()
+	execution := createInputRequestTestExecution(t, tc.handler, project.ID)
 	cb := events.NewChatBroadcaster()
 	tc.handler.SetChatBroadcaster(cb)
 	sub, err := cb.SubscribeProject(project.ID)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(targetOwnerContext(t))
 	resultCh := make(chan error, 1)
 	go func() {
-		_, err := tc.handler.executeRequestUserInputTool(ctx, streamingResponseParams{ProjectID: project.ID, ExecID: "exec-cancel", Surface: chatcontrol.SurfaceWeb}, json.RawMessage(`{"questions":[{"id":"q","question":"Continue?","options":[{"label":"Yes","description":"Continue"},{"label":"No","description":"Stop"}]}]}`))
+		_, err := tc.handler.executeRequestUserInputTool(ctx, streamingResponseParams{ProjectID: project.ID, ExecID: execution.ID, Surface: chatcontrol.SurfaceWeb}, json.RawMessage(`{"questions":[{"id":"q","question":"Continue?","options":[{"label":"Yes","description":"Continue"},{"label":"No","description":"Stop"}]}]}`))
 		resultCh <- err
 	}()
 	select {
@@ -380,12 +390,14 @@ func TestChatPageRendersInputRequestClientControls(t *testing.T) {
 func TestChatPageServerRendersPendingInputRequestCard(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Server card").Build()
-	pending, err := tc.handler.chatInputRequests.create(project.ID, "exec-server", []chatInputRequestQuestion{{
+	execution := createInputRequestTestExecution(t, tc.handler, project.ID)
+	pending, err := tc.handler.chatInputRequests.create(project.ID, execution.ID, []chatInputRequestQuestion{{
 		ID:       "create",
 		Question: "<img src=x onerror=alert(1)> Create?",
 		Options:  []chatInputRequestOption{{Label: "Yes", Description: "Create <b>now</b>"}, {Label: "No", Description: "Skip"}},
 	}})
 	require.NoError(t, err)
+	require.NoError(t, tc.handler.persistChatInputRequest(targetOwnerContext(t), pending))
 
 	for _, htmx := range []bool{false, true} {
 		client := tc.HTTP()
@@ -394,7 +406,7 @@ func TestChatPageServerRendersPendingInputRequestCard(t *testing.T) {
 		}
 		body := client.Get("/chat?project_id=" + project.ID).Execute().Body.String()
 		require.Contains(t, body, `id="chat-input-request-`+pending.ID+`"`)
-		require.Contains(t, body, `data-chat-input-exec-id="exec-server"`)
+		require.Contains(t, body, `data-chat-input-exec-id="`+execution.ID+`"`)
 		require.Contains(t, body, `data-option-label="Yes"`)
 		require.Contains(t, body, "Recommended")
 		require.Contains(t, body, "&lt;img src=x onerror=alert(1)&gt; Create?")

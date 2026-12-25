@@ -83,7 +83,7 @@ func TestPageProjectPermissionMatrix(t *testing.T) {
 			if role != "admin" {
 				require.NotContains(t, nav.Body.String(), env.inB.ID)
 			}
-			resolved, err := env.mgr.Resolve(t.Context(), env.inA.ID, env.projA.ID)
+			resolved, err := env.mgr.Resolve(targetOwnerContext(t), env.inA.ID, env.projA.ID)
 			require.NoError(t, err)
 			hd, err := env.mgr.IssueHandle(resolved, "user:"+p.UserID)
 			require.NoError(t, err)
@@ -186,7 +186,7 @@ func TestPageEventsCloseOnProjectRevocation(t *testing.T) {
 	env, p := setupPageAccess(t)
 	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
 	require.NoError(t, env.h.projectAccessSvc.SetMember(owner, env.projA.ID, p.UserID, "viewer"))
-	resolved, err := env.mgr.Resolve(t.Context(), env.inA.ID, env.projA.ID)
+	resolved, err := env.mgr.Resolve(targetOwnerContext(t), env.inA.ID, env.projA.ID)
 	require.NoError(t, err)
 	hd, err := env.mgr.IssueHandle(resolved, "user:"+p.UserID)
 	require.NoError(t, err)
@@ -214,13 +214,13 @@ func TestPageEventsCloseOnProjectRevocation(t *testing.T) {
 func TestPageViewerReadDoesNotWriteState(t *testing.T) {
 	env, p := setupPageAccess(t)
 	require.NoError(t, env.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, env.projA.ID, p.UserID, "viewer"))
-	resolved, err := env.mgr.Resolve(t.Context(), env.inA.ID, env.projA.ID)
+	resolved, err := env.mgr.Resolve(targetOwnerContext(t), env.inA.ID, env.projA.ID)
 	require.NoError(t, err)
-	before, err := env.stores.PagePlugins.GetInstance(t.Context(), env.inA.ID)
+	before, err := env.stores.PagePlugins.GetInstance(targetOwnerContext(t), env.inA.ID)
 	require.NoError(t, err)
-	_, err = pageintegration.Run(t.Context(), env.mgr.Integration(resolved), pageintegration.Caller{PrincipalID: "user:" + p.UserID}, "get_report", json.RawMessage(`{}`))
+	_, err = pageintegration.Run(models.WithPrincipal(t.Context(), p), env.mgr.Integration(resolved), pageintegration.Caller{PrincipalID: "user:" + p.UserID}, "get_report", json.RawMessage(`{}`))
 	require.NoError(t, err)
-	after, err := env.stores.PagePlugins.GetInstance(t.Context(), env.inA.ID)
+	after, err := env.stores.PagePlugins.GetInstance(targetOwnerContext(t), env.inA.ID)
 	require.NoError(t, err)
 	require.Equal(t, before.StateJSON, after.StateJSON)
 }
@@ -235,7 +235,7 @@ func TestPageInstallationRecoveryRechecksProjectAccess(t *testing.T) {
 	original := env.starts[len(env.starts)-1]
 	question, err := env.h.chatInputRequests.create(env.projA.ID, original.ExecID, []chatInputRequestQuestion{{ID: "install", Question: "Install dependencies?", Options: []chatInputRequestOption{{Label: "Install dependencies"}, {Label: "Not now"}}}}, &persistence.ChatInstallationRequest{Manifest: json.RawMessage(`{}`), ChatMode: string(models.ChatModeOrchestrate)})
 	require.NoError(t, err)
-	require.NoError(t, env.h.persistChatInputRequest(t.Context(), question))
+	require.NoError(t, env.h.persistChatInputRequest(models.WithPrincipal(t.Context(), p), question))
 	record, err := env.h.chatInputRequestRepo.Resolve(models.WithPrincipal(t.Context(), p), question.ID, env.projA.ID, `[{"question_id":"install","label":"Not now"}]`)
 	require.NoError(t, err)
 	require.NotNil(t, record)

@@ -24,12 +24,17 @@ func (r *ChatInputRequestRepo) Create(ctx context.Context, rec persistence.ChatI
 	if r == nil || r.db == nil {
 		return fmt.Errorf("chat input request repository unavailable")
 	}
-	_, err := execBoundSQLite(ctx, r.db, `
+	result, err := execBoundSQLite(ctx, r.db, `
 		INSERT INTO chat_input_requests (id, project_id, execution_id, questions_json, expires_at)
 		SELECT ?, ?, ?, ?, ?
-		WHERE EXISTS (SELECT 1 FROM executions WHERE id = ?)`, strings.TrimSpace(rec.ID), strings.TrimSpace(rec.ProjectID), strings.TrimSpace(rec.ExecutionID), rec.QuestionsJSON, rec.ExpiresAt.UTC(), strings.TrimSpace(rec.ExecutionID))
+		WHERE EXISTS (SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id WHERE e.id=?3 AND t.project_id=?2 AND `+scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)+`)`, strings.TrimSpace(rec.ID), strings.TrimSpace(rec.ProjectID), strings.TrimSpace(rec.ExecutionID), rec.QuestionsJSON, rec.ExpiresAt.UTC())
 	if err != nil {
 		return fmt.Errorf("creating chat input request: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return persistence.ErrProjectDenied
 	}
 	return nil
 }

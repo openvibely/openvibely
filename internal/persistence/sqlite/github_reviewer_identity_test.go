@@ -95,7 +95,7 @@ func TestGitHubMappedReviewerSurvivesCleanupAndRejectsRebinding(t *testing.T) {
 	require.NoError(t, NewExecutionRepo(db).Create(owner, source))
 	admission := models.WithGitHubFeedbackExecution(owner, models.GitHubFeedbackExecution{TaskID: task.ID, ExecutionID: source.ID, RequireIdentity: true})
 	pr := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42, PRURL: "https://github.com/example/repo/pull/42"}
-	require.NoError(t, NewTaskPullRequestRepo(db).Upsert(ctx, pr))
+	require.NoError(t, NewTaskPullRequestRepo(db).Upsert(owner, pr))
 	f := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "review", AuthorLogin: "reviewer", AuthorUserID: 123, ProviderHost: "github.com", CreatedAt: time.Now()}
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "revise", AgentConfigID: agent.ID}
 	repo := NewGitHubPRFeedbackRepo(db)

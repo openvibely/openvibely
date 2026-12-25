@@ -74,7 +74,7 @@ func TestLiveTasksPaneInspectorModelOverrides(t *testing.T) {
 	model := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 	task := createTask(t, env.Handler, "default", "Inspector model", func(tk *models.Task) { tk.AgentID = &model.ID; tk.Status = models.StatusCompleted })
 	effort, tier := "high", "priority"
-	require.NoError(t, env.Handler.taskRepo.SetModelOverrides(t.Context(), task.ID, *model, &effort, &tier))
+	require.NoError(t, env.Handler.taskRepo.SetModelOverrides(targetOwnerContext(t), task.ID, *model, &effort, &tier))
 
 	client, next := watchTaskState(t, env.Handler, "default")
 	next()
@@ -604,7 +604,7 @@ func TestLiveTasksDeletedModelReplacementInChrome(t *testing.T) {
 	old := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Name = "Retired"; m.IsDefault = false })
 	task := createTask(t, h, "default", "Live replacement", func(tk *models.Task) { tk.AgentID = &old.ID; tk.Status = models.StatusCompleted })
 	effort, tier := "high", "priority"
-	require.NoError(t, h.taskRepo.SetModelOverrides(t.Context(), task.ID, *replacement, &effort, &tier))
+	require.NoError(t, h.taskRepo.SetModelOverrides(targetOwnerContext(t), task.ID, *replacement, &effort, &tier))
 	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
  const p=document.getElementById('task-thread-form-agent-select');
  await wait(()=>p?._ovModelState && !p.disabled && window.openVibelyTasks?.tasks.has('`+task.ID+`'));

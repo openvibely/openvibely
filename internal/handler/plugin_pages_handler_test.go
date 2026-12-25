@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -194,7 +193,7 @@ func TestPluginBridge_ButtonAndAgentToolShareOperation(t *testing.T) {
 	if !strings.Contains(p.SystemContext, "North region, March") || !strings.Contains(p.SystemContext, "untrusted_page_context") {
 		t.Fatalf("explicit page context missing from turn:\n%s", p.SystemContext)
 	}
-	out, _, isErr, err := p.RuntimeTools.Executor(context.Background(), pageintegration.ToolName("refresh_data"), json.RawMessage(`{}`))
+	out, _, isErr, err := p.RuntimeTools.Executor(targetOwnerContext(t), pageintegration.ToolName("refresh_data"), json.RawMessage(`{}`))
 	if err != nil || isErr {
 		t.Fatalf("agent refresh tool failed: %s %v", out, err)
 	}
@@ -202,7 +201,7 @@ func TestPluginBridge_ButtonAndAgentToolShareOperation(t *testing.T) {
 	if rep.Revision != 3 {
 		t.Fatalf("agent tool did not run the page's operation: revision %d", rep.Revision)
 	}
-	snap, err := env.mgr.Store().GetTurnContext(context.Background(), p.ExecID)
+	snap, err := env.mgr.Store().GetTurnContext(targetOwnerContext(t), p.ExecID)
 	if err != nil || !strings.Contains(snap, "North region") {
 		t.Fatalf("turn context not persisted: %q %v", snap, err)
 	}
@@ -216,7 +215,7 @@ func TestPluginBridge_ButtonAndAgentToolShareOperation(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("stop = %d", rec.Code)
 	}
-	taskID, _ := env.mgr.Store().GetConversationTask(context.Background(), env.inA.ID)
+	taskID, _ := env.mgr.Store().GetConversationTask(targetOwnerContext(t), env.inA.ID)
 	task, _ := env.h.taskRepo.GetByID(targetOwnerContext(t), taskID)
 	if task == nil || task.ProjectID != env.projA.ID || task.Status == models.StatusRunning {
 		t.Fatalf("conversation task not persisted/stopped: %+v", task)
@@ -268,7 +267,7 @@ func TestPluginSettings_DisableRemovesFromNavAndBlocksAPI(t *testing.T) {
 	env := setupPluginPages(t)
 	handle := env.openPage(t, env.inA)
 	rec := env.do(t, http.MethodPost, "/settings/plugin-pages/instances/"+env.inA.ID+"/disable?project_id="+env.projB.ID, "", map[string]string{"HX-Request": "true"})
-	if in, _ := env.mgr.Store().GetInstance(context.Background(), env.inA.ID); !in.Enabled {
+	if in, _ := env.mgr.Store().GetInstance(targetOwnerContext(t), env.inA.ID); !in.Enabled {
 		t.Fatalf("instance disabled from another project's settings (status %d)", rec.Code)
 	}
 	rec = env.do(t, http.MethodPost, "/settings/plugin-pages/instances/"+env.inA.ID+"/disable?project_id="+env.projA.ID, "", map[string]string{"HX-Request": "true"})
@@ -336,7 +335,7 @@ func TestPluginAsset_CookieFreeCapabilityWithAuthentication(t *testing.T) {
 					t.Fatalf("protected route %s: %d", target, rec.Code)
 				}
 			}
-			resolved, err := env.mgr.Resolve(t.Context(), env.inA.ID, env.inA.ProjectID)
+			resolved, err := env.mgr.Resolve(targetOwnerContext(t), env.inA.ID, env.inA.ProjectID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -447,11 +446,11 @@ func TestPluginDisableCancelsOnlyOwningConversation(t *testing.T) {
 			if err != nil || other.Status != models.ExecRunning {
 				t.Fatalf("other execution affected: %+v %v", other, err)
 			}
-			taskID, err := env.mgr.Store().GetConversationTask(t.Context(), env.inA.ID)
+			taskID, err := env.mgr.Store().GetConversationTask(targetOwnerContext(t), env.inA.ID)
 			if err != nil || taskID != a.TaskID {
 				t.Fatal("disable removed saved conversation")
 			}
-			if err := env.mgr.Enable(t.Context(), env.inA.ID); err != nil {
+			if err := env.mgr.Enable(targetOwnerContext(t), env.inA.ID); err != nil {
 				t.Fatal(err)
 			}
 			send(env.inA)
@@ -504,7 +503,7 @@ func TestPluginNavigationRetiresSubscriptionNotConversation(t *testing.T) {
 		t.Fatalf("leaked %d subscriptions", n)
 	}
 	env.openPage(t, env.inA)
-	taskID, err := env.mgr.Store().GetConversationTask(t.Context(), env.inA.ID)
+	taskID, err := env.mgr.Store().GetConversationTask(targetOwnerContext(t), env.inA.ID)
 	if err != nil || taskID != started.TaskID {
 		t.Fatal("navigation lost conversation")
 	}

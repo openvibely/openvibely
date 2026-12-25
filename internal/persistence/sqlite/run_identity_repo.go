@@ -168,6 +168,8 @@ func (r *ProjectAccessRepo) RunScope(ctx context.Context, kind, id string) (stri
 func resourceScope(ctx context.Context, db sqlExecutor, kind, id string) (string, string, error) {
 	var query string
 	switch kind {
+	case "project":
+		query = `SELECT project_id,org_id FROM project_organizations WHERE project_id=?`
 	case "task", "input", "execution":
 		table := "tasks"
 		if kind == "input" {

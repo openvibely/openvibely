@@ -24,7 +24,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			auth := NewGitHubAuthRepo(db)
 			require.NoError(t, auth.UpsertAuthorizedActor(ctx, reviewer))
 			pr := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42, PRURL: "https://github.com/example/repo/pull/42", PRState: "open"}
-			require.NoError(t, NewTaskPullRequestRepo(db).Upsert(ctx, pr))
+			require.NoError(t, NewTaskPullRequestRepo(db).Upsert(owner, pr))
 			input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, RunExecutionID: execution.ID, Content: "revise"}
 			feedback := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "review", AuthorLogin: "reviewer", Body: "revise", CreatedAt: time.Now()}
 			recorded, err := NewGitHubPRFeedbackRepo(db).RecordForwardedAndQueue(owner, feedback, input)

@@ -8,11 +8,12 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 func createAsyncToolCallFixture(t *testing.T, repo *OpenAIAsyncToolCallRepo, projectID, taskID, execID, callID string, deadline time.Time) *models.OpenAIAsyncToolCall {
 	t.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	call, err := repo.CreatePending(ctx, &models.OpenAIAsyncToolCall{
 		ProjectID:     projectID,
 		TaskID:        taskID,
@@ -77,7 +78,7 @@ func TestExecutionCancellationCancelsOpenAIAsyncToolCalls(t *testing.T) {
 
 func TestOpenAIAsyncToolCallRepoLifecycleTransitions(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectID := "async-project"
 	taskID := "async-task"
 	execID := "async-exec"
@@ -139,7 +140,7 @@ func TestOpenAIAsyncToolCallRepoLifecycleTransitions(t *testing.T) {
 
 func TestOpenAIAsyncToolCallRepoFailureExpiryCancellationAndStale(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectID := "async-project-2"
 	taskID := "async-task-2"
 	execID := "async-exec-2"
@@ -200,4 +201,58 @@ func TestOpenAIAsyncToolCallRepoFailureExpiryCancellationAndStale(t *testing.T) 
 	if got.Status != models.OpenAIAsyncToolCallCancelled {
 		t.Fatalf("cancelled state = %+v", got)
 	}
+}
+
+func TestAsyncToolCallOwnership(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewOpenAIAsyncToolCallRepo(db)
+	now := time.Now().UTC()
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	_, err := db.Exec(`
+		INSERT INTO organizations VALUES ('second','Second');
+		INSERT INTO org_memberships VALUES ('second','local-owner','owner');
+		INSERT INTO tasks(id,title,project_id,category) VALUES ('task','Task','default','active');
+		INSERT INTO executions(id,task_id,status) VALUES ('execution','task','running');`)
+	require.NoError(t, err)
+	active := createAsyncToolCallFixture(t, repo, "default", "task", "execution", "active", now.Add(time.Hour))
+	expired := createAsyncToolCallFixture(t, repo, "default", "task", "execution", "expired", now.Add(-time.Hour))
+	for _, ctx := range []context.Context{
+		t.Context(), persistence.WithMaintenanceOrg(t.Context(), "second"),
+		models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"}),
+	} {
+		got, err := repo.GetByExecutionCallID(ctx, "execution", "active")
+		require.NoError(t, err)
+		require.Nil(t, got)
+		calls, err := repo.ListRecoverableByExecution(ctx, "execution", now, 10)
+		require.NoError(t, err)
+		require.Empty(t, calls)
+		claimed, err := repo.ClaimRecoverableForRun(ctx, active.ID, now)
+		require.NoError(t, err)
+		require.False(t, claimed)
+		require.NoError(t, repo.MarkCompleted(ctx, active.ID, "denied", false, now))
+		require.NoError(t, repo.MarkStale(ctx, active.ID, "denied", now))
+		cancelled, err := repo.CancelByExecution(ctx, "execution", "denied", now)
+		require.NoError(t, err)
+		require.Zero(t, cancelled)
+		updated, err := repo.ExpireDue(ctx, now)
+		require.NoError(t, err)
+		require.Zero(t, updated)
+		_, err = repo.CreatePending(ctx, active)
+		require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	}
+	got, err := repo.GetByExecutionCallID(owner, "execution", "active")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, models.OpenAIAsyncToolCallPending, got.Status)
+	require.Empty(t, got.Result)
+	mismatched := *got
+	mismatched.TaskID = "other-task"
+	_, err = repo.CreatePending(owner, &mismatched)
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	updated, err := repo.ExpireDue(owner, now)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, updated)
+	got, err = repo.GetByExecutionCallID(owner, "execution", expired.CallID)
+	require.NoError(t, err)
+	require.Equal(t, models.OpenAIAsyncToolCallExpired, got.Status)
 }

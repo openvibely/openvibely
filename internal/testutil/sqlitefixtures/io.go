@@ -216,7 +216,7 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 		} else if strings.Contains(q, "from projects") && strings.Contains(q, "order by is_default desc, name asc") && projectQuery != "select id, name, is_default from projects order by is_default desc, name asc, id asc" {
 			stats.ProjectOtherOrderedReads++
 		}
-		if q == "select project_id, count(*) from tasks where category = 'active' and status in ('pending', 'queued') group by project_id" {
+		if strings.HasPrefix(q, "select project_id, count(*) from tasks where category = 'active' and status in ('pending', 'queued')") && strings.HasSuffix(q, "group by project_id") {
 			stats.PendingProjectCountReads++
 		}
 		if strings.Contains(q, "from agents") && !strings.Contains(q, "system_prompt") && !strings.Contains(q, "description") && strings.Contains(q, "select id, name,") {

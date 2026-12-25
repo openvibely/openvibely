@@ -86,6 +86,9 @@ func (r *ExecutionRepo) AppendOutput(ctx context.Context, id, output string) err
 		return nil
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
+		}
 		for rest := output; len(rest) > 0; {
 			n := min(32<<10, len(rest))
 			for n < len(rest) && !utf8.RuneStart(rest[n]) {
@@ -125,6 +128,9 @@ func (r *ExecutionRepo) FinalizeOutput(ctx context.Context, id, output string) e
 }
 func (r *ExecutionRepo) replaceRunningOutput(ctx context.Context, id, output, operation string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
+		}
 		var state models.ExecutionStatus
 		err := tx.QueryRowContext(ctx, `SELECT status FROM executions WHERE id=?`, id).Scan(&state)
 		if err == sql.ErrNoRows {

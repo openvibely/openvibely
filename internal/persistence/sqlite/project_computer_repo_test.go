@@ -18,7 +18,7 @@ func TestComputerReservationSurvivesServiceRestartAndExpires(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := projects.Computers()
-	if err := repo.Configure(t.Context(), p.ID, "local"); err != nil {
+	if err := repo.Configure(defaultProjectFixtureContext(t.Context()), p.ID, "local"); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.Reserve(t.Context(), p.ID, "first"); err != nil {
@@ -31,7 +31,7 @@ func TestComputerReservationSurvivesServiceRestartAndExpires(t *testing.T) {
 	if err := restarted.Release(t.Context(), p.ID, "second"); err != nil {
 		t.Fatal(err)
 	}
-	state, err := repo.Get(t.Context(), p.ID)
+	state, err := repo.Get(defaultProjectFixtureContext(t.Context()), p.ID)
 	if err != nil || state.Owner != "first" {
 		t.Fatalf("%+v %v", state, err)
 	}
@@ -41,13 +41,13 @@ func TestComputerReservationSurvivesServiceRestartAndExpires(t *testing.T) {
 	if err := restarted.Reserve(t.Context(), p.ID, "second"); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Configure(t.Context(), "nonexistent", "local"); err == nil {
+	if err := repo.Configure(defaultProjectFixtureContext(t.Context()), "nonexistent", "local"); err == nil {
 		t.Fatal("accepted missing project")
 	}
 	if _, err := db.ExecContext(t.Context(), `DELETE FROM projects WHERE id=?`, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.Get(t.Context(), p.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := repo.Get(defaultProjectFixtureContext(t.Context()), p.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)
 	}
 }
@@ -59,7 +59,7 @@ func TestTaskComputerSessionPersistsLoginAndCascades(t *testing.T) {
 	if err := projects.Create(defaultProjectFixtureContext(t.Context()), project); err != nil {
 		t.Fatal(err)
 	}
-	if err := projects.Computers().Configure(t.Context(), project.ID, "local"); err != nil {
+	if err := projects.Computers().Configure(defaultProjectFixtureContext(t.Context()), project.ID, "local"); err != nil {
 		t.Fatal(err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Task", Category: models.CategoryActive, Status: models.StatusPending, Priority: 1}
@@ -77,7 +77,7 @@ func TestTaskComputerSessionPersistsLoginAndCascades(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := restarted.Get(t.Context(), project.ID)
+	state, err := restarted.Get(defaultProjectFixtureContext(t.Context()), project.ID)
 	if err != nil || !state.Held || state.HandoffKind != "request_browser_login" {
 		t.Fatal("private login not preserved", err)
 	}
@@ -99,7 +99,7 @@ func TestTaskComputerSessionPersistsLoginAndCascades(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), `DELETE FROM tasks WHERE id=?`, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scoped.Get(t.Context(), project.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := scoped.Get(defaultProjectFixtureContext(t.Context()), project.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("session survived task deletion", err)
 	}
 }

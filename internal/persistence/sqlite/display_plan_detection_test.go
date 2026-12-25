@@ -88,7 +88,7 @@ func TestDisplayPlanEveryOpeningTagSplit(t *testing.T) {
 func TestDisplayClosedLivePlanSkipsOrdinaryRefresh(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
 	requirePlan := "<proposed_plan>approval</proposed_plan>"
-	if err := repo.AppendOutput(t.Context(), owner.ExecutionID, requirePlan); err != nil {
+	if err := repo.AppendOutput(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID, requirePlan); err != nil {
 		t.Fatal(err)
 	}
 	counter := &planReadCounter{DB: db}

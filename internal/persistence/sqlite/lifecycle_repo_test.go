@@ -1058,7 +1058,7 @@ func TestLifecycleRepo_ListExecutionsForTask_NewestFirst(t *testing.T) {
 
 func TestLifecycleRepo_ListExecutionsForTaskQueryPlanUsesTaskStartedIndex(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	plan := explainLifecycleRepoQueryPlan(t, db, listExecutionsForTaskSQL, "task-plan")
+	plan := explainLifecycleRepoQueryPlan(t, db, fmt.Sprintf(listExecutionsForTaskSQL, taskResourcePredicate(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "lifecycle_executions.task_id", false)), "task-plan")
 	if !strings.Contains(plan, "idx_lifecycle_executions_task_started") {
 		t.Fatalf("lifecycle list plan = %q, want task started index", plan)
 	}
@@ -1184,7 +1184,7 @@ func TestLifecycleRepo_ListExecutionsForTaskPage_BoundedKeysetAndDirection(t *te
 
 func TestLifecycleRepo_ListExecutionsForTaskPage_LimitAndQueryPlan(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	plan := explainLifecycleRepoQueryPlan(t, db, listExecutionsForTaskPageSQL, "large-page-task", 51)
+	plan := explainLifecycleRepoQueryPlan(t, db, fmt.Sprintf(listExecutionsForTaskPageSQL, taskResourcePredicate(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "lifecycle_executions.task_id", false)), "large-page-task", 51)
 	if !strings.Contains(plan, "idx_lifecycle_executions_task_started") {
 		t.Fatalf("lifecycle page plan = %q, want task started index", plan)
 	}
@@ -1195,7 +1195,7 @@ func TestLifecycleRepo_ListExecutionsForTaskPage_LimitAndQueryPlan(t *testing.T)
 		"older": listExecutionsForTaskOlderPageSQL,
 		"newer": listExecutionsForTaskNewerPageSQL,
 	} {
-		plan := explainLifecycleRepoQueryPlan(t, db, query, "large-page-task", "large-page-task", "cursor", 51)
+		plan := explainLifecycleRepoQueryPlan(t, db, fmt.Sprintf(query, taskResourcePredicate(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "lifecycle_executions.task_id", false)), "large-page-task", "large-page-task", "cursor", 51)
 		if !strings.Contains(plan, "idx_lifecycle_executions_task_started") || strings.Contains(plan, "USE TEMP B-TREE FOR ORDER BY") {
 			t.Fatalf("lifecycle %s page plan = %q, want task started index without temporary sort", name, plan)
 		}

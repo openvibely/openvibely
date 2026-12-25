@@ -547,14 +547,14 @@ func TestWebLocalServicesDisabledComposerAndSubmission(t *testing.T) {
 		}
 	}
 	local.enabled = false
-	before, err := stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
+	before, err := stores.Tasks.CountByProjectAndCategory(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks?project_id="+models.AllProjectsID+"&from=new&thread=1", url.Values{"destination_project": {project.ID}, "message": {"1+1"}, "category": {"active"}}))
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "Local services are disabled")
 	require.NotContains(t, rec.Body.String(), "preparing for an update")
-	after, err := stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
+	after, err := stores.Tasks.CountByProjectAndCategory(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, before, after, "rejected draft must not create a failed task")
 }

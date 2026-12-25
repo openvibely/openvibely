@@ -193,7 +193,7 @@ func TestHandlerLoadTaskReviewComments_PreservesOptionalReadContract(t *testing.
 	h, _, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Review comment loader")
 	task := createTask(t, h, project.ID, "Review comment loader task")
 	reviewRepo := db.ReviewComments

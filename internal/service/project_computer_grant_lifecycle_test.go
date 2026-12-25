@@ -105,23 +105,23 @@ func TestComputerGrantRevocationContinuesPastUnavailableDesktop(t *testing.T) {
 	require.NoError(t, origin.repo.RecordChromeInstall(testOrgContext(t), project.ID, grant.ID))
 	other := &models.Task{ProjectID: project.ID, Title: "Other", Status: models.StatusCompleted, Category: models.CategoryCompleted, Priority: 1}
 	require.NoError(t, db.Tasks.Create(testOrgContext(t), other))
-	scoped, err := origin.ForTask(t.Context(), project.ID, other.ID)
+	scoped, err := origin.ForTask(testOrgContext(t), project.ID, other.ID)
 	require.NoError(t, err)
-	if err := scoped.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := scoped.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
+	require.NoError(t, scoped.SetTaskEnabled(testOrgContext(t), project.ID, true))
 	require.NoError(t, scoped.repo.RecordChromeInstall(testOrgContext(t), project.ID, grant.ID))
 	installs, err := origin.repo.ChromeInstallations(testOrgContext(t), project.ID, grant.ID)
 	require.NoError(t, err)
 	require.Len(t, installs, 2)
 	blockedPath = "/desktops/" + ComputerDesktopID(installs[0]) + "/browser"
-	require.Error(t, origin.RevokeChromeGrant(t.Context(), project.ID, grant.ID))
+	require.Error(t, origin.RevokeChromeGrant(testOrgContext(t), project.ID, grant.ID))
 	require.True(t, cleared["/desktops/"+ComputerDesktopID(installs[1])+"/browser"])
 	remaining, err := origin.repo.ChromeInstallations(testOrgContext(t), project.ID, grant.ID)
 	require.NoError(t, err)
 	require.Equal(t, installs[:1], remaining)
 	blockedPath = ""
-	require.NoError(t, origin.RevokeChromeGrant(t.Context(), project.ID, grant.ID))
+	require.NoError(t, origin.RevokeChromeGrant(testOrgContext(t), project.ID, grant.ID))
 	require.True(t, cleared["/desktops/"+ComputerDesktopID(task.ID)+"/browser"])
 }

@@ -379,22 +379,22 @@ func (h *Handler) startNextQueuedPageTurn(ctx context.Context, binding pageinteg
 	if h.threadInputRepo == nil {
 		return
 	}
-	ctx, done, err := binding.Begin(ctx)
+	// Recovery needs the page binding before it can restore the queued sender.
+	inventory, done, err := binding.Begin(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		return
 	}
 	defer done()
 	lock := persistence.LockTaskLifecycle(binding.LockKey())
 	defer lock()
-	integration, err := binding.Resolve(ctx)
+	integration, err := binding.Resolve(inventory)
 	if err != nil || integration.Ref().Key() != binding.Page.Key() {
 		return
 	}
-	taskID, err := binding.Store.TaskID(ctx)
+	taskID, err := binding.Store.TaskID(inventory)
 	if err != nil || taskID == "" {
 		return
 	}
-	inventory := persistence.WithServerMaintenance(ctx)
 	active, err := h.pageChatActiveExecution(inventory, taskID)
 	if err != nil || active != nil {
 		return
@@ -403,13 +403,13 @@ func (h *Handler) startNextQueuedPageTurn(ctx context.Context, binding pageinteg
 	if err != nil || queued == nil {
 		return
 	}
-	_ = h.launchQueuedPageInput(ctx, binding, queued)
+	_ = h.launchQueuedPageInput(inventory, binding, queued)
 }
 
 // The caller holds the page lifetime and lifecycle lock for the selected input.
 func (h *Handler) launchQueuedPageInput(ctx context.Context, binding pageintegration.Conversation, queued *models.ThreadInput) error {
 	taskID := queued.TaskID
-	raw, err := binding.Store.QueuedContext(ctx, queued.ID)
+	raw, err := binding.Store.QueuedContext(persistence.WithServerMaintenance(ctx), queued.ID)
 	if err != nil {
 		return err
 	}

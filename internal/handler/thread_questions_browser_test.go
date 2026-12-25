@@ -56,7 +56,7 @@ func seedThreadQuestions(t *testing.T, h *Handler, project, agent string, n int,
 			raw = `{"kind":"skill_installation","questions":` + raw + `,"installation":{"manifest":{"platform":"test","dependencies":[{"name":"sample"}]}}}`
 		}
 		id := persistence.NewID()
-		require.NoError(t, h.chatInputRequestRepo.Create(t.Context(), persistence.ChatInputRequestRecord{ID: id, ProjectID: project, ExecutionID: ex.ID, QuestionsJSON: raw, ExpiresAt: time.Now().Add(time.Hour)}))
+		require.NoError(t, h.chatInputRequestRepo.Create(targetOwnerContext(t), persistence.ChatInputRequestRecord{ID: id, ProjectID: project, ExecutionID: ex.ID, QuestionsJSON: raw, ExpiresAt: time.Now().Add(time.Hour)}))
 		if i%5 == 2 {
 			_, err := h.chatInputRequestRepo.Resolve(targetOwnerContext(t), id, project, "[]")
 			require.NoError(t, err)

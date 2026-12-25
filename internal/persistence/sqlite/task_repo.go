@@ -564,7 +564,7 @@ func (r *TaskRepo) ListAutomationReusableTasks(ctx context.Context, projectID st
 		limit = 50
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT id, project_id, title, category, status
-		FROM tasks WHERE project_id = ? AND category IN ('backlog','scheduled','active')
+		FROM tasks WHERE project_id = ? AND category IN ('backlog','scheduled','active') AND `+accessibleProjectPredicate(ctx, "project_id", true)+`
 		ORDER BY title ASC, id ASC LIMIT ?`, projectID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("listing reusable automation tasks: %w", err)
@@ -2426,7 +2426,8 @@ func (r *TaskRepo) SearchByTitle(ctx context.Context, projectID string, titleQue
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+taskSelectColumns+`
 		 FROM tasks WHERE project_id = ? AND category != 'chat' AND category != 'page_chat'
-		 AND instr(task_title_casefold(title), task_title_casefold(?)) > 0
+		 AND `+accessibleProjectPredicate(ctx, "project_id", false)+`
+         AND instr(task_title_casefold(title), task_title_casefold(?)) > 0
 		 ORDER BY
 		   CASE WHEN task_title_casefold(title) = task_title_casefold(?) THEN 0
 		        WHEN instr(task_title_casefold(title), task_title_casefold(?)) = 1 THEN 1
@@ -2485,7 +2486,7 @@ func escapeSQLLikePatternLiteral(value string) string {
 // relevance (exact, then prefix, then contains) and then by updated_at DESC with a
 // task id tiebreaker; without a query, results are ordered by updated_at DESC, id ASC.
 func (r *TaskRepo) ListTasksForDiscovery(ctx context.Context, projectID string, filter persistence.TaskDiscoveryFilter) ([]models.Task, int, error) {
-	where := `project_id = ? AND category != 'chat' AND category != 'page_chat'`
+	where := `project_id = ? AND category != 'chat' AND category != 'page_chat' AND ` + accessibleProjectPredicate(ctx, "project_id", false)
 	args := []any{projectID}
 
 	query := strings.TrimSpace(filter.Query)
@@ -2584,7 +2585,7 @@ func (r *TaskRepo) GetTaskForSwarmInspection(ctx context.Context, projectID, tas
 	if projectID == "" {
 		return nil, fmt.Errorf("getting swarm inspection task: project id is required")
 	}
-	where := `project_id = ? AND category != 'chat' AND category != 'page_chat'`
+	where := `project_id = ? AND category != 'chat' AND category != 'page_chat' AND ` + workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")
 	args := []any{projectID}
 	if taskID != "" {
 		where += ` AND id = ?`
@@ -2606,6 +2607,7 @@ func (r *TaskRepo) ListSwarmChildrenForInspection(ctx context.Context, projectID
 		 FROM tasks t
 		 WHERE project_id = ? AND parent_task_id = ? AND category != 'chat' AND category != 'page_chat'
 		   AND swarm_role IN ('planner','worker','reviewer','merger','integrator')
+		   AND `+taskChildReadPredicate(ctx, "t")+`
 		 ORDER BY swarm_sequence ASC,
 		 CASE swarm_role WHEN 'planner' THEN 0 WHEN 'worker' THEN 1 WHEN 'reviewer' THEN 2 WHEN 'merger' THEN 3 WHEN 'integrator' THEN 3 ELSE 9 END,
 		 created_at ASC, id ASC`, strings.TrimSpace(projectID), strings.TrimSpace(parentTaskID))
@@ -2983,13 +2985,18 @@ func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+func taskChildReadPredicate(ctx context.Context, table string) string {
+	return workspaceChatPredicate(ctx, table+".project_id", table+".chat_owner_user_id") +
+		" AND " + taskResourcePredicate(ctx, table+".parent_task_id", false)
+}
+
 // FindChainChildByParent finds an ordinary chained child task for the given parent task ID.
 // Returns nil, nil if no child exists. Swarm children are excluded because they
 // are orchestrated by separate swarm lifecycle code.
 func (r *TaskRepo) FindChainChildByParent(ctx context.Context, parentTaskID string) (*models.Task, error) {
 	row := r.db.QueryRowContext(ctx,
 		`SELECT `+taskSelectColumns+`
-		 FROM tasks WHERE parent_task_id = ? AND swarm_role = ''
+		 FROM tasks WHERE parent_task_id = ? AND swarm_role = '' AND `+taskChildReadPredicate(ctx, "tasks")+`
 		 ORDER BY created_at ASC, id ASC
 		 LIMIT 1`,
 		parentTaskID)
@@ -3010,7 +3017,7 @@ func (r *TaskRepo) FindChainChildByParent(ctx context.Context, parentTaskID stri
 func (r *TaskRepo) FindBlockedChildByParent(ctx context.Context, parentTaskID string) (*models.Task, error) {
 	row := r.db.QueryRowContext(ctx,
 		`SELECT `+taskSelectColumns+`
-		 FROM tasks WHERE parent_task_id = ? AND status = ?
+		 FROM tasks WHERE parent_task_id = ? AND status = ? AND `+taskChildReadPredicate(ctx, "tasks")+`
 		 LIMIT 1`,
 		parentTaskID, models.StatusBlocked)
 
@@ -3095,6 +3102,7 @@ func listSwarmChildren(ctx context.Context, db sqlExecutor, parentTaskID string)
 	rows, err := db.QueryContext(ctx,
 		`SELECT `+swarmChildTaskSelectColumns+`
 				 FROM tasks WHERE parent_task_id = ? AND swarm_role IN ('planner','worker','reviewer','merger','integrator')
+				 AND `+taskChildReadPredicate(ctx, "tasks")+`
 				 ORDER BY swarm_sequence ASC,
 				 CASE swarm_role WHEN 'planner' THEN 0 WHEN 'worker' THEN 1 WHEN 'reviewer' THEN 2 WHEN 'merger' THEN 3 WHEN 'integrator' THEN 3 ELSE 9 END,
 				 created_at ASC`, parentTaskID)
@@ -3121,11 +3129,12 @@ func (r *TaskRepo) FindSwarmChildByRole(ctx context.Context, parentTaskID string
 		return r.getOneSwarmChild(ctx,
 			`SELECT `+swarmChildTaskSelectColumns+`
 				 FROM tasks WHERE parent_task_id = ? AND swarm_role IN ('merger','integrator')
+				 AND `+taskChildReadPredicate(ctx, "tasks")+`
 				 ORDER BY swarm_sequence ASC, CASE swarm_role WHEN 'merger' THEN 0 WHEN 'integrator' THEN 1 ELSE 9 END, created_at ASC LIMIT 1`, parentTaskID)
 	}
 	return r.getOneSwarmChild(ctx,
 		`SELECT `+swarmChildTaskSelectColumns+`
-				 FROM tasks WHERE parent_task_id = ? AND swarm_role = ?
+				 FROM tasks WHERE parent_task_id = ? AND swarm_role = ? AND `+taskChildReadPredicate(ctx, "tasks")+`
 				 ORDER BY swarm_sequence ASC, created_at ASC LIMIT 1`, parentTaskID, role)
 }
 
@@ -3313,7 +3322,7 @@ func (r *TaskRepo) ListWithSchedulesByProject(ctx context.Context, projectID str
 // ordinary scheduled, and swarm-child rows must not change the status shown by
 // clients that previously counted rendered task cards.
 func (r *TaskRepo) CountProjectStatus(ctx context.Context, projectID string) (persistence.ProjectTaskStatusCounts, error) {
-	const query = `
+	query := `
 		SELECT
 			COALESCE(SUM(CASE WHEN t.category = 'active'
 				AND t.status NOT IN ('failed', 'cancelled')
@@ -3339,7 +3348,7 @@ func (r *TaskRepo) CountProjectStatus(ctx context.Context, projectID string) (pe
 				AND COALESCE(t.swarm_role, '') NOT IN ('planner', 'worker', 'reviewer', 'merger', 'integrator')
 			THEN 1 ELSE 0 END), 0)
 		FROM tasks t
-		WHERE t.project_id = ?`
+		WHERE t.project_id = ? AND ` + workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")
 
 	var counts persistence.ProjectTaskStatusCounts
 	if err := r.db.QueryRowContext(ctx, query, projectID).Scan(&counts.ActiveTasks, &counts.QueuedTasks, &counts.FailedTasks); err != nil {
@@ -3350,7 +3359,7 @@ func (r *TaskRepo) CountProjectStatus(ctx context.Context, projectID string) (pe
 
 func (r *TaskRepo) CountByProjectAndCategory(ctx context.Context, projectID string) (map[string]int, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT category, COUNT(*) FROM tasks WHERE project_id = ? GROUP BY category`, projectID)
+		`SELECT category, COUNT(*) FROM tasks WHERE project_id = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+` GROUP BY category`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("counting tasks: %w", err)
 	}
@@ -3372,8 +3381,11 @@ func (r *TaskRepo) CountByProjectAndCategory(ctx context.Context, projectID stri
 // execution for each project. This includes ordinary active pending tasks and
 // active queued tasks that are blocked behind task-thread FIFO/capacity.
 func (r *TaskRepo) CountPendingByProject(ctx context.Context) (map[string]int, error) {
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT project_id, COUNT(*) FROM tasks WHERE category = 'active' AND status IN ('pending', 'queued') GROUP BY project_id`)
+	query := `SELECT project_id, COUNT(*) FROM tasks WHERE category = 'active' AND status IN ('pending', 'queued')`
+	if scope := workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"); scope != "1=1" {
+		query += " AND " + scope
+	}
+	rows, err := r.db.QueryContext(ctx, query+` GROUP BY project_id`)
 	if err != nil {
 		return nil, fmt.Errorf("counting pending tasks by project: %w", err)
 	}
@@ -3395,7 +3407,7 @@ func (r *TaskRepo) CountPendingByProject(ctx context.Context) (map[string]int, e
 func (r *TaskRepo) CountPendingForProject(ctx context.Context, projectID string) (int, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND category = 'active' AND status IN ('pending', 'queued')`, projectID).Scan(&count)
+		`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND category = 'active' AND status IN ('pending', 'queued') AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), projectID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("counting pending tasks for project: %w", err)
 	}
@@ -3482,7 +3494,7 @@ func (r *TaskRepo) MoveCompletedActiveToCompleted(ctx context.Context, projectID
 // ListByCategory returns all tasks in a specific category across all projects.
 func (r *TaskRepo) ListByCategory(ctx context.Context, category models.TaskCategory) ([]models.Task, error) {
 	query := `SELECT ` + taskSelectColumns + `
-		 FROM tasks WHERE category = ?
+		 FROM tasks WHERE category = ? AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id") + `
 		 ORDER BY display_order ASC, created_at ASC`
 
 	rows, err := r.db.QueryContext(ctx, query, category)
@@ -4107,9 +4119,10 @@ func (r *TaskRepo) HasNonTerminalDescendants(ctx context.Context, parentID strin
 	var count int
 	err := r.db.QueryRowContext(ctx,
 		`WITH RECURSIVE descendants(id) AS (
-			SELECT id FROM tasks WHERE parent_task_id = ?
+			SELECT id FROM tasks WHERE parent_task_id = ? AND `+taskChildReadPredicate(ctx, "tasks")+`
 			UNION ALL
 			SELECT t.id FROM tasks t JOIN descendants d ON t.parent_task_id = d.id
+			WHERE `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`
 		)
 		SELECT COUNT(*) FROM tasks WHERE id IN (SELECT id FROM descendants) AND status NOT IN ('completed', 'failed', 'cancelled')`,
 		parentID).Scan(&count)
@@ -4192,7 +4205,7 @@ func updateXOriginWithExecutor(ctx context.Context, exec sqlExecutor, id string)
 func (r *TaskRepo) CountRunningByProject(ctx context.Context, projectID string) (int, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status = 'running'`, projectID).Scan(&count)
+		`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status = 'running' AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), projectID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("counting running tasks by project: %w", err)
 	}
@@ -4270,7 +4283,7 @@ func (r *TaskRepo) CompleteExecutionSuccess(ctx context.Context, executionID, ou
 // UpdateGeneratedTitle changes only the title, and only while the original
 // provisional title and prompt still match. Never overwrite execution state.
 func (r *TaskRepo) UpdateGeneratedTitle(ctx context.Context, id, expectedTitle, expectedPrompt, title string) (bool, error) {
-	result, err := execBoundSQLite(ctx, r.db, `UPDATE tasks SET title = ?, updated_at = datetime('now') WHERE id = ? AND title = ? AND prompt = ? AND title_explicitly_set = 0`, title, id, expectedTitle, expectedPrompt)
+	result, err := execBoundSQLite(ctx, r.db, `UPDATE tasks SET title = ?, updated_at = datetime('now') WHERE id = ? AND title = ? AND prompt = ? AND title_explicitly_set = 0 AND `+inputWritePredicate(ctx), title, id, expectedTitle, expectedPrompt)
 	if err != nil {
 		return false, err
 	}

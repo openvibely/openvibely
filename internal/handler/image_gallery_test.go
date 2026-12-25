@@ -28,7 +28,7 @@ func TestImageGalleryAttachmentAccess(t *testing.T) {
 	path := filepath.Join(uploadsDir, "image.png")
 	require.NoError(t, os.WriteFile(path, []byte("image"), 0600))
 	att := &models.Attachment{TaskID: task.ID, FileName: "image.png", FilePath: path, MediaType: "image/png"}
-	require.NoError(t, tc.handler.attachmentRepo.Create(context.Background(), att))
+	require.NoError(t, tc.handler.attachmentRepo.Create(targetOwnerContext(t), att))
 	rec := tc.HTTP().Get("/attachments/" + att.ID + "/download?project_id=" + p.ID).Execute()
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "image", rec.Body.String())
@@ -83,7 +83,7 @@ func TestNewTaskMessageImagesRemainInAttachmentPanel(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	id := rec.Header().Get("X-Created-Task-ID")
 	require.NotEmpty(t, id)
-	effort, err := h.taskRepo.ModelEffort(context.Background(), id, *agent)
+	effort, err := h.taskRepo.ModelEffort(targetOwnerContext(t), id, *agent)
 	require.NoError(t, err)
 	require.Equal(t, "high", effort)
 	executions, err := h.execRepo.ListByTask(targetOwnerContext(t), id)
@@ -170,7 +170,7 @@ func TestDeferredTaskImagesRemainAvailable(t *testing.T) {
 
 				require.NotContains(t, rec.Body.String(), "No attachments")
 			}
-			taskFiles, err := h.attachmentRepo.ListByTask(context.Background(), id)
+			taskFiles, err := h.attachmentRepo.ListByTask(targetOwnerContext(t), id)
 			require.NoError(t, err)
 			require.Len(t, taskFiles, 1)
 			require.FileExists(t, taskFiles[0].FilePath)

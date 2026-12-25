@@ -31,7 +31,7 @@ func TestNewTaskComputerOptInIsSavedBeforeExecution(t *testing.T) {
 			tasks, err := h.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 			require.NoError(t, err)
 			require.Len(t, tasks, 1)
-			scoped, err := h.computerSvc.ForTask(t.Context(), project.ID, tasks[0].ID)
+			scoped, err := h.computerSvc.ForTask(targetOwnerContext(t), project.ID, tasks[0].ID)
 			require.NoError(t, err)
 			state, err := scoped.Get(targetOwnerContext(t), project.ID)
 			require.NoError(t, err)

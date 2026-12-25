@@ -72,7 +72,7 @@ func TestHandler_GetTaskStatusCountsUsesOnlyCompactProjectPredicates(t *testing.
 
 	req := httptest.NewRequest(http.MethodGet, "/api/tasks/status-counts?project_id="+project.ID, nil)
 	rec := httptest.NewRecorder()
-	require.NoError(t, tc.handler.GetTaskStatusCounts(tc.echo.NewContext(req, rec)))
+	require.NoError(t, tc.handler.GetTaskStatusCounts(tc.echo.NewContext(req.WithContext(ctx), rec)))
 	require.Equal(t, http.StatusOK, rec.Code)
 	var response TaskStatusCountsResponse
 	require.NoError(t, json.NewDecoder(rec.Body).Decode(&response))
@@ -80,7 +80,7 @@ func TestHandler_GetTaskStatusCountsUsesOnlyCompactProjectPredicates(t *testing.
 
 	emptyReq := httptest.NewRequest(http.MethodGet, "/api/tasks/status-counts?project_id="+empty.ID, nil)
 	emptyRec := httptest.NewRecorder()
-	require.NoError(t, tc.handler.GetTaskStatusCounts(tc.echo.NewContext(emptyReq, emptyRec)))
+	require.NoError(t, tc.handler.GetTaskStatusCounts(tc.echo.NewContext(emptyReq.WithContext(ctx), emptyRec)))
 	var emptyResponse TaskStatusCountsResponse
 	require.NoError(t, json.NewDecoder(emptyRec.Body).Decode(&emptyResponse))
 	require.Equal(t, TaskStatusCountsResponse{}, emptyResponse)
@@ -94,7 +94,7 @@ func TestHandler_GetTaskStatusCountsUsesOnlyCompactProjectPredicates(t *testing.
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/api/tasks/status-counts?project_id="+test.projectID, nil)
 		rec := httptest.NewRecorder()
-		require.NoError(t, tc.handler.GetTaskStatusCounts(tc.echo.NewContext(req, rec)))
+		require.NoError(t, tc.handler.GetTaskStatusCounts(tc.echo.NewContext(req.WithContext(ctx), rec)))
 		require.Equal(t, http.StatusOK, rec.Code)
 		var got TaskStatusCountsResponse
 		require.NoError(t, json.NewDecoder(rec.Body).Decode(&got))
@@ -103,7 +103,7 @@ func TestHandler_GetTaskStatusCountsUsesOnlyCompactProjectPredicates(t *testing.
 
 	badReq := httptest.NewRequest(http.MethodGet, "/api/tasks/status-counts", nil)
 	badRec := httptest.NewRecorder()
-	badErr := tc.handler.GetTaskStatusCounts(tc.echo.NewContext(badReq, badRec))
+	badErr := tc.handler.GetTaskStatusCounts(tc.echo.NewContext(badReq.WithContext(ctx), badRec))
 	var httpErr *echo.HTTPError
 	require.ErrorAs(t, badErr, &httpErr)
 	require.Equal(t, http.StatusBadRequest, httpErr.Code)

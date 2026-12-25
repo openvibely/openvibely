@@ -10,6 +10,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 var mutationTestCounter int
@@ -17,11 +18,11 @@ var mutationTestCounter int
 func TestAgentMutationRepo_CreateAndFetch(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentMutationRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	row := &models.AgentConfigMutation{
 		TaskRunID:           "run-1",
-		ProjectID:           "proj-1",
+		ProjectID:           "default",
 		TargetType:          models.MutationTargetSkill,
 		TargetKey:           "backend/verify",
 		Action:              "create",
@@ -59,12 +60,12 @@ func TestAgentMutationRepo_CreateAndFetch(t *testing.T) {
 func TestAgentMutationRepo_IdempotencyOnlyAppliesToApplied(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentMutationRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	// A blocked row may share the same idempotency key with a future applied
 	// row; only two applied rows must collide.
 	blocked := &models.AgentConfigMutation{
-		TargetType: models.MutationTargetSkill, Action: "create",
+		ProjectID: "default", TargetType: models.MutationTargetSkill, Action: "create",
 		ValidationStatus: models.MutationStatusBlocked,
 		IdempotencyKey:   "shared-key",
 	}
@@ -73,7 +74,7 @@ func TestAgentMutationRepo_IdempotencyOnlyAppliesToApplied(t *testing.T) {
 	}
 	// Insert a second blocked row with the same key — should still succeed.
 	if err := repo.Create(ctx, &models.AgentConfigMutation{
-		TargetType: models.MutationTargetSkill, Action: "patch",
+		ProjectID: "default", TargetType: models.MutationTargetSkill, Action: "patch",
 		ValidationStatus: models.MutationStatusBlocked,
 		IdempotencyKey:   "shared-key",
 	}); err != nil {
@@ -82,7 +83,7 @@ func TestAgentMutationRepo_IdempotencyOnlyAppliesToApplied(t *testing.T) {
 
 	// Now an applied row with the same key must succeed once.
 	if err := repo.Create(ctx, &models.AgentConfigMutation{
-		TargetType: models.MutationTargetSkill, Action: "create",
+		ProjectID: "default", TargetType: models.MutationTargetSkill, Action: "create",
 		ValidationStatus: models.MutationStatusApplied,
 		IdempotencyKey:   "shared-key",
 	}); err != nil {
@@ -90,7 +91,7 @@ func TestAgentMutationRepo_IdempotencyOnlyAppliesToApplied(t *testing.T) {
 	}
 	// A second applied row with the same key must fail (uniqueness).
 	if err := repo.Create(ctx, &models.AgentConfigMutation{
-		TargetType: models.MutationTargetSkill, Action: "create",
+		ProjectID: "default", TargetType: models.MutationTargetSkill, Action: "create",
 		ValidationStatus: models.MutationStatusApplied,
 		IdempotencyKey:   "shared-key",
 	}); err == nil {
@@ -179,7 +180,7 @@ func TestAgentMutationRepo_ListForTask(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 	if err := repo.Create(ctx, &models.AgentConfigMutation{
-		TargetType: models.MutationTargetSkill, Action: "patch",
+		ProjectID: "default", TargetType: models.MutationTargetSkill, Action: "patch",
 		ValidationStatus: models.MutationStatusApplied,
 	}); err != nil {
 		t.Fatalf("insert no task: %v", err)
@@ -191,4 +192,46 @@ func TestAgentMutationRepo_ListForTask(t *testing.T) {
 	if len(rows) != 1 || rows[0].Action != "create" {
 		t.Fatalf("ListForTask result: %+v", rows)
 	}
+}
+
+func TestAgentMutationRepoScopesAuditToStoredOwner(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewAgentMutationRepo(db)
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	_, err := db.Exec(`
+		INSERT INTO organizations VALUES ('second','Second');
+		INSERT INTO org_memberships VALUES ('second','local-owner','owner');
+		INSERT INTO tasks(id,title,project_id,category) VALUES ('task','Task','default','active'), ('unrelated','Unrelated','default','active');
+		INSERT INTO lifecycle_executions(id,task_id,when_slot) VALUES ('run','task','after_complete');`)
+	require.NoError(t, err)
+	mutation := models.AgentConfigMutation{
+		TaskID: "task", LifecycleExecutionID: "run", TargetType: models.MutationTargetSkill,
+		Action: "patch", IdempotencyKey: "audit", ProposedPayloadJSON: `{"content":"saved"}`,
+	}
+	require.NoError(t, repo.Create(owner, &mutation))
+	require.Equal(t, "default", mutation.ProjectID)
+	for _, ctx := range []context.Context{
+		t.Context(), persistence.WithMaintenanceOrg(t.Context(), "second"),
+		models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"}),
+	} {
+		records, err := repo.ListForTask(ctx, "task")
+		require.NoError(t, err)
+		require.Empty(t, records)
+		records, err = repo.ListForExecution(ctx, "run")
+		require.NoError(t, err)
+		require.Empty(t, records)
+		_, err = repo.FindAppliedByIdempotencyKey(ctx, "audit")
+		require.ErrorIs(t, err, persistence.ErrNotFound)
+		newRecord := mutation
+		newRecord.IdempotencyKey = "denied"
+		require.ErrorIs(t, repo.Create(ctx, &newRecord), persistence.ErrProjectDenied)
+	}
+	mismatched := mutation
+	mismatched.TaskID = "unrelated"
+	mismatched.IdempotencyKey = "mismatched"
+	require.ErrorIs(t, repo.Create(owner, &mismatched), persistence.ErrProjectDenied)
+	require.NoError(t, NewTaskRepo(db, nil).Delete(owner, "task"))
+	retained, err := repo.FindAppliedByIdempotencyKey(owner, "audit")
+	require.NoError(t, err)
+	require.Equal(t, mutation.ProposedPayloadJSON, retained.ProposedPayloadJSON)
 }

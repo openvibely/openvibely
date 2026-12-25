@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +26,7 @@ func restartPageTest(t *testing.T, env *pluginTestEnv) {
 	require.NoError(t, err)
 	_, err = env.h.execRepo.RecoverPreRestartRunningTaskExecutions(t.Context())
 	require.NoError(t, err)
-	_, err = env.h.execRepo.RecoverStaleRunningTaskExecutions(t.Context())
+	_, err = env.h.execRepo.RecoverStaleRunningTaskExecutions(persistence.WithServerMaintenance(t.Context()))
 	require.NoError(t, err)
 }
 func sendPageTest(t *testing.T, env *pluginTestEnv, in *models.PagePluginInstance, message string) {
@@ -91,7 +90,7 @@ func TestPageInstallationContinuationRetainsPageAcrossRestart(t *testing.T) {
 	original := env.starts[0]
 	question, err := env.h.chatInputRequests.create(env.projA.ID, original.ExecID, []chatInputRequestQuestion{{ID: "install", Question: "Install dependencies?", Options: []chatInputRequestOption{{Label: "Install dependencies"}, {Label: "Not now"}}}}, &persistence.ChatInstallationRequest{Manifest: json.RawMessage(`{}`), ChatMode: string(models.ChatModeOrchestrate)})
 	require.NoError(t, err)
-	require.NoError(t, env.h.persistChatInputRequest(t.Context(), question))
+	require.NoError(t, env.h.persistChatInputRequest(targetOwnerContext(t), question))
 	record, err := env.h.chatInputRequestRepo.Resolve(targetOwnerContext(t), question.ID, env.projA.ID, `[{"question_id":"install","label":"Not now"}]`)
 	require.NoError(t, err)
 	require.NotNil(t, record)
@@ -111,7 +110,7 @@ func TestPageInstallationContinuationRetainsPageAcrossRestart(t *testing.T) {
 	require.True(t, next.TaskScopedChat)
 	require.NotNil(t, next.PageConversation)
 	require.NotNil(t, next.RuntimeTools)
-	_, handled, isError, err := next.RuntimeTools.Executor(context.Background(), pageintegration.ToolName("get_report"), json.RawMessage(`{}`))
+	_, handled, isError, err := next.RuntimeTools.Executor(targetOwnerContext(t), pageintegration.ToolName("get_report"), json.RawMessage(`{}`))
 	require.NoError(t, err)
 	require.True(t, handled)
 	require.False(t, isError)
@@ -142,7 +141,7 @@ func TestPageQueueRecoveryRejectsRemovedSubmittingUser(t *testing.T) {
 	require.NoError(t, err)
 	env.h.SetOrganizationService(org)
 	env.h.SetProjectAccessService(service.NewProjectAccessService(env.stores.ProjectAccess))
-	resolved, err := env.mgr.Resolve(t.Context(), env.inA.ID, env.projA.ID)
+	resolved, err := env.mgr.Resolve(models.WithPrincipal(t.Context(), actor.Principal), env.inA.ID, env.projA.ID)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/page/chat", nil)
 	req = req.WithContext(models.WithPrincipal(req.Context(), actor.Principal))

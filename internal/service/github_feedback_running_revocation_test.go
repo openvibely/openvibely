@@ -29,7 +29,7 @@ func TestGitHubReviewerRemovalDeniesNextStart(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, recorded)
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, IsFollowup: true}
-	require.NoError(t, env.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(ctx, input.ID, execution, task.AgentID, &model))
+	require.NoError(t, env.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(owner, input.ID, execution, task.AgentID, &model))
 	require.NoError(t, env.Executions.MarkRunning(owner, execution.ID))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
@@ -66,7 +66,7 @@ func TestGitHubMappedReviewerRebindingDeniesNextStart(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, recorded)
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, IsFollowup: true}
-	require.NoError(t, env.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(ctx, input.ID, execution, task.AgentID, &model))
+	require.NoError(t, env.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(owner, input.ID, execution, task.AgentID, &model))
 	require.NoError(t, env.Executions.MarkRunning(owner, execution.ID))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)

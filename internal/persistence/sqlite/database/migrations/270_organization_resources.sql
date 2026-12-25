@@ -18,6 +18,10 @@ ALTER TABLE agent_configs ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default' REFE
 ALTER TABLE provider_connections ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default' REFERENCES organizations(id) ON DELETE RESTRICT;
 ALTER TABLE oauth_connections ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default' REFERENCES organizations(id) ON DELETE RESTRICT;
 ALTER TABLE channel_connections ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default' REFERENCES organizations(id) ON DELETE RESTRICT;
+ALTER TABLE insight_reports ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default' REFERENCES organizations(id) ON DELETE RESTRICT;
+ALTER TABLE insight_reports ADD COLUMN scope_project_ids TEXT;
+ALTER TABLE insights ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default' REFERENCES organizations(id) ON DELETE RESTRICT;
+ALTER TABLE insights ADD COLUMN scope_project_ids TEXT;
 DROP INDEX idx_thread_inputs_recover_chat_project;
 CREATE INDEX idx_thread_inputs_recover_chat_project
 ON thread_inputs(scope, input_status, input_mode, project_id, run_execution_id, chat_owner_user_id, chat_org_id)
@@ -54,6 +58,8 @@ INSERT OR ROLLBACK INTO downgrade_guard SELECT chat_org_id FROM tasks WHERE chat
  UNION SELECT org_id FROM provider_connections UNION SELECT org_id FROM oauth_connections
  UNION SELECT org_id FROM channel_connections UNION SELECT org_id FROM organization_settings
  UNION SELECT org_id FROM organization_github_connections
+ UNION SELECT org_id FROM insight_reports
+ UNION SELECT org_id FROM insights
  UNION SELECT org_id FROM project_audit_events WHERE org_id IS NOT NULL
  -- Non-default workspace preferences are namespaced by preferenceKey.
  UNION SELECT 'workspace' FROM user_preferences WHERE key GLOB 'workspace:*:ui.*';
@@ -75,6 +81,10 @@ DROP INDEX configs_org;
 DROP INDEX agents_org;
 DROP INDEX idx_agents_key_unique;
 CREATE UNIQUE INDEX idx_agents_key_unique ON agents(key) WHERE key <> '';
+ALTER TABLE insights DROP COLUMN scope_project_ids;
+ALTER TABLE insights DROP COLUMN org_id;
+ALTER TABLE insight_reports DROP COLUMN scope_project_ids;
+ALTER TABLE insight_reports DROP COLUMN org_id;
 ALTER TABLE channel_connections DROP COLUMN org_id;
 ALTER TABLE oauth_connections DROP COLUMN org_id;
 ALTER TABLE provider_connections DROP COLUMN org_id;

@@ -83,7 +83,7 @@ func TestPublishFileDurabilityOwnershipAndExplicitContext(t *testing.T) {
 	require.Empty(t, file.Display)
 	orphan := filepath.Join(svc.taskSvc.uploadsDir, "generated", "orphan.txt")
 	require.NoError(t, os.WriteFile(orphan, []byte("orphan"), 0600))
-	removed, err := attachments.CleanupOrphanedFiles(ctx, svc.taskSvc.uploadsDir)
+	removed, err := attachments.CleanupOrphanedFiles(persistence.WithServerMaintenance(t.Context()), svc.taskSvc.uploadsDir)
 	require.NoError(t, err)
 	require.Equal(t, 1, removed, "only the unregistered file should be removed")
 	data, err := os.ReadFile(file.FilePath)

@@ -45,7 +45,7 @@ func TestNamingAsyncIndependentAndPreservesManualRename(t *testing.T) {
 	b := models.Task{ProjectID: "default", Title: "Second request", Prompt: "Second request", Category: models.CategoryBacklog, Status: models.StatusPending}
 	require.NoError(t, store.Create(testOrgContext(t), &a))
 	require.NoError(t, store.Create(testOrgContext(t), &b))
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	cancel() // Finishing the HTTP request must not cancel naming.
 	svc.NameTaskAsync(ctx, a, &agent)
 	svc.NameTaskAsync(ctx, b, &agent)

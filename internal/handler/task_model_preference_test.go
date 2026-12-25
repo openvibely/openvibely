@@ -38,7 +38,7 @@ func TestTaskModelPreferenceInChrome(t *testing.T) {
 	})
 	task := createTask(t, h, "default", "Existing task")
 	effort := "medium"
-	require.NoError(t, h.taskRepo.SetModelOverrides(t.Context(), task.ID, *a, &effort, nil))
+	require.NoError(t, h.taskRepo.SetModelOverrides(targetOwnerContext(t), task.ID, *a, &effort, nil))
 	const setup = `
  const picker=document.getElementById('task-thread-form-agent-select');
  await wait(()=>picker?._ovModelState && !picker.disabled);
@@ -384,7 +384,7 @@ func TestTaskModelPreferenceAcrossTasksInChrome(t *testing.T) {
 	b := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-5.5"; m.Name = "Other" })
 	task := createTask(t, h, "default", "Original", func(tk *models.Task) { tk.AgentID = &a.ID })
 	effort, tier := "low", "default"
-	require.NoError(t, h.taskRepo.SetModelOverrides(t.Context(), task.ID, *a, &effort, &tier))
+	require.NoError(t, h.taskRepo.SetModelOverrides(targetOwnerContext(t), task.ID, *a, &effort, &tier))
 	runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
  const picker=()=>document.getElementById('task-thread-form-agent-select');
  const first=picker();await wait(()=>first?._ovModelState && !first.disabled);
@@ -1311,7 +1311,7 @@ func TestInspectorModelRollbackAfterReopenInChrome(t *testing.T) {
 	})
 	task := createTask(t, h, "default", "Immediate model", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Status = models.StatusCompleted })
 	effort, tier := "high", "priority"
-	require.NoError(t, h.taskRepo.SetModelOverrides(t.Context(), task.ID, *a, &effort, &tier))
+	require.NoError(t, h.taskRepo.SetModelOverrides(targetOwnerContext(t), task.ID, *a, &effort, &tier))
 	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
  const first='`+a.ID+`',second='`+b.ID+`';
  const picker=document.getElementById('task-thread-form-agent-select');

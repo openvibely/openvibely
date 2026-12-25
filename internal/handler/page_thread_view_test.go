@@ -75,7 +75,7 @@ func TestTaskThreadSendRejectsPageConversations(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env := setupPluginPages(t)
 			env.openPage(t, env.inA)
-			taskID, err := env.mgr.Store().GetConversationTask(t.Context(), env.inA.ID)
+			taskID, err := env.mgr.Store().GetConversationTask(targetOwnerContext(t), env.inA.ID)
 			require.NoError(t, err)
 			require.NotEmpty(t, taskID)
 			if disabled {
@@ -112,7 +112,7 @@ func TestPageBindingRejectsAllRawTaskRoutes(t *testing.T) {
 		t.Run(string(category), func(t *testing.T) {
 			env := setupPluginPages(t)
 			env.openPage(t, env.inA)
-			id, err := env.mgr.Store().GetConversationTask(t.Context(), env.inA.ID)
+			id, err := env.mgr.Store().GetConversationTask(targetOwnerContext(t), env.inA.ID)
 			require.NoError(t, err)
 			require.NoError(t, env.mgr.Disable(t.Context(), env.inA.ID))
 			require.NoError(t, env.h.taskRepo.UpdateCategory(targetOwnerContext(t), id, category))

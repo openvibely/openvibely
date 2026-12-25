@@ -1170,21 +1170,21 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	} else if recovered > 0 {
 		applog.Infof("recovered %d interrupted task-thread execution(s)", recovered)
 	}
-	if recovered, recoverErr := execRepo.RecoverStaleRunningTaskExecutions(context.Background()); recoverErr != nil {
+	if recovered, recoverErr := execRepo.RecoverStaleRunningTaskExecutions(persistence.WithServerMaintenance(context.Background())); recoverErr != nil {
 		applog.Infof("warning: failed to recover stale running task executions: %v", recoverErr)
 	} else if recovered > 0 {
 		applog.Infof("recovered %d stale running task execution(s)", recovered)
 	}
 
 	// Clean up orphaned attachment files
-	if count, cleanErr := attachmentRepo.CleanupOrphanedFiles(context.Background(), filepath.Join(cfg.AppDataDir, "uploads")); cleanErr != nil {
+	if count, cleanErr := attachmentRepo.CleanupOrphanedFiles(persistence.WithServerMaintenance(context.Background()), filepath.Join(cfg.AppDataDir, "uploads")); cleanErr != nil {
 		applog.Infof("warning: failed to cleanup orphaned attachments: %v", cleanErr)
 	} else if count > 0 {
 		applog.Infof("cleaned up %d orphaned attachment files", count)
 	}
 
 	// Clean up orphaned chat attachment files
-	if count, cleanErr := chatAttachmentRepo.CleanupOrphanedFiles(context.Background(), filepath.Join(cfg.AppDataDir, "uploads")); cleanErr != nil {
+	if count, cleanErr := chatAttachmentRepo.CleanupOrphanedFiles(persistence.WithServerMaintenance(context.Background()), filepath.Join(cfg.AppDataDir, "uploads")); cleanErr != nil {
 		applog.Infof("warning: failed to cleanup orphaned chat attachments: %v", cleanErr)
 	} else if count > 0 {
 		applog.Infof("cleaned up %d orphaned chat attachment files", count)

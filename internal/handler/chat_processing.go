@@ -1839,7 +1839,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 		}
 		completed.ProjectID = task.ProjectID
 		if task.Category == models.CategoryPageChat {
-			binding, err := h.recoverPageConversation(ctx, task)
+			binding, err := h.recoverPageConversation(inventory, task)
 			if err != nil {
 				applog.Infof("[page-chat] queue routing task=%s: %v", task.ID, err)
 				return

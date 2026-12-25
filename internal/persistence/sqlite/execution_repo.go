@@ -1058,7 +1058,7 @@ func (r *ExecutionRepo) RecoverStaleRunningTaskExecutions(ctx context.Context) (
 	staleTaskPredicate := `
 			t.category != 'chat'
 			AND (t.status NOT IN ('queued', 'running')
-			     OR t.category NOT IN ('active', 'scheduled', 'page_chat'))`
+			     OR t.category NOT IN ('active', 'scheduled', 'page_chat')) AND ` + scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)
 	if _, err := execBoundSQLite(ctx, r.db, `
 		UPDATE thread_inputs
 		SET input_mode = 'queued', turn_id = NULL, expected_turn_id = NULL, updated_at = datetime('now')
@@ -1128,6 +1128,7 @@ func (r *ExecutionRepo) findActiveTaskExecution(ctx context.Context, taskID, exc
 			 FROM executions e
 			 JOIN tasks t ON t.id = e.task_id
 			 WHERE e.task_id = ? AND e.id != ? AND e.status = 'running'
+			   AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`
 			   AND `+categoryPredicate+` AND t.status IN ('queued', 'running')
 			 ORDER BY e.started_at DESC, e.rowid DESC LIMIT 1`, taskID, excludeExecID))
 	if err == sql.ErrNoRows {
@@ -1163,6 +1164,7 @@ func (r *ExecutionRepo) hasActiveTaskExecution(ctx context.Context, taskID, excl
 			 FROM executions e
 			 JOIN tasks t ON t.id = e.task_id
 			 WHERE e.task_id = ? AND e.id != ? AND e.status = 'running'
+			   AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`
 			   AND `+categoryPredicate+` AND t.status IN ('queued', 'running')`, taskID, excludeExecID).Scan(&count)
 	if err != nil {
 		return false, fmt.Errorf("checking active task execution: %w", err)

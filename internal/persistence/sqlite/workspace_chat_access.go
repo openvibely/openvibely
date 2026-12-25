@@ -34,6 +34,11 @@ func scopedChatTaskPredicate(ctx context.Context, projectColumn, ownerColumn str
 	return "((" + project + " AND " + projectColumn + "!='__all_projects__') OR (" + projectColumn + "='__all_projects__' AND " + personal + "))"
 }
 
+// taskResourcePredicate scopes records that refer to their owning task.
+func taskResourcePredicate(ctx context.Context, taskColumn string, edit bool) string {
+	return `EXISTS (SELECT 1 FROM tasks owner_task WHERE owner_task.id=` + taskColumn + ` AND ` + scopedChatTaskPredicate(ctx, "owner_task.project_id", "owner_task.chat_owner_user_id", edit) + `)`
+}
+
 func workspaceExecutionPredicate(ctx context.Context) string {
 	return "EXISTS (SELECT 1 FROM tasks chat_task WHERE chat_task.id=e.task_id AND " + workspaceChatPredicate(ctx, "chat_task.project_id", "chat_task.chat_owner_user_id") + ")"
 }

@@ -233,7 +233,7 @@ func TestInsightsRepo_ProjectScopedMutations(t *testing.T) {
 
 func TestInsightsRepo_ExistingInsight(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := defaultProjectFixtureContext(t.Context())
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)
@@ -275,7 +275,7 @@ func TestInsightsRepo_ExistingInsight(t *testing.T) {
 
 func TestInsightsRepo_Reports(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := defaultProjectFixtureContext(t.Context())
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)
