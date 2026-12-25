@@ -5124,6 +5124,35 @@ func TestTaskRepo_ObservedDeletionSkipsCleanupAfterStatusChange(t *testing.T) {
 	}
 }
 
+func TestDeleteBlockedChildrenAfterSwarmPromotion(t *testing.T) {
+	ctx := t.Context()
+	repo := NewTaskRepo(testutil.NewTestDB(t), nil)
+	lead := &models.Task{ProjectID: "default", Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning}
+	if err := repo.Create(ctx, lead); err != nil {
+		t.Fatal(err)
+	}
+	followup := &models.Task{ProjectID: lead.ProjectID, ParentTaskID: &lead.ID, Title: "Follow-up", Category: models.CategoryBacklog, Status: models.StatusBlocked}
+	started := &models.Task{ProjectID: lead.ProjectID, ParentTaskID: &lead.ID, Title: "Started", Category: models.CategoryActive, Status: models.StatusRunning}
+	worker := &models.Task{ProjectID: lead.ProjectID, ParentTaskID: &lead.ID, Title: "Worker", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	for _, task := range []*models.Task{followup, started, worker} {
+		if err := repo.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.DeleteBlockedChildrenByParent(ctx, lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	if child, err := repo.GetByID(ctx, followup.ID); err != nil || child != nil {
+		t.Fatalf("blocked follow-up was not removed: %v", err)
+	}
+	for _, task := range []*models.Task{started, worker} {
+		child, err := repo.GetByID(ctx, task.ID)
+		if err != nil || child == nil || child.ParentTaskID == nil || *child.ParentTaskID != lead.ID {
+			t.Errorf("lost or detached %s: %v", task.Title, err)
+		}
+	}
+}
+
 func TestDeleteBlockedChildrenStopsAtProtectedTasks(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)

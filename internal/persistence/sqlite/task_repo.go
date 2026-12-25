@@ -3174,7 +3174,8 @@ func (r *TaskRepo) FindBlockedChildByParent(ctx context.Context, parentTaskID st
 // child keeps its own descendants, even when its parent is removed.
 func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTaskID string) error {
 	const chain = `WITH RECURSIVE chain(id, project_id) AS (
-     SELECT id, project_id FROM tasks WHERE id = ?1 AND swarm_role = ''
+     SELECT id, project_id FROM tasks WHERE id = ?1
+       AND (swarm_role = '' OR (swarm_role = 'swarm_parent' AND swarm_status = 'dynamic'))
      UNION
      SELECT t.id, t.project_id FROM chain c
      JOIN tasks t ON t.parent_task_id = c.id AND t.project_id = c.project_id
