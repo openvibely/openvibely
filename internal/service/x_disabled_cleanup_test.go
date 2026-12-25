@@ -183,7 +183,7 @@ func TestXUnconfirmedSubscriptionCleanup(t *testing.T) {
 				}
 				return 200, `{"data":[{"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-idle","subscription_id":"123"}]}`
 			}
-			require.ErrorIs(t, runtime.(*xRuntime).joinStream(ctx, g, token), errXTransport)
+			require.ErrorIs(t, runtime.(*xRuntime).joinStream(ctx, g, token, false), errXTransport)
 			g, err = x.db.XLoad(ctx, g.C.ID)
 			require.NoError(t, err)
 			require.NoError(t, x.db.XReserve(ctx, g, g.Cap-g.Used))

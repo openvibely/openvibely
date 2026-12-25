@@ -785,7 +785,7 @@ func TestXStreamHundredReceivers(t *testing.T) {
 		require.NoError(t, err)
 		defer rt.Close()
 		wg.Go(func() {
-			if err := rt.(*xRuntime).joinStream(ctx, g, token); err != nil {
+			if err := rt.(*xRuntime).joinStream(ctx, g, token, false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -858,7 +858,7 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	r := rt.(*xRuntime)
 	r.lease = "first"
 	defer r.Close()
-	require.NoError(t, r.joinStream(ctx, g, token))
+	require.NoError(t, r.joinStream(ctx, g, token, false))
 	var w *io.PipeWriter
 	select {
 	case w = <-api.Streams:

@@ -396,6 +396,8 @@ func TestXStreamCapWarning(t *testing.T) {
 		{"shared", 10, 3, "shared app limit"},
 		{"both", 2, 2, "account and shared app limits"},
 		{"exact", 4, 4, ""},
+		{"reconnect", 3, 10, "$0.000004"},
+		{"rejoin", 10, 2, "$0.000003"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := teststores.New(t)
@@ -420,6 +422,24 @@ func TestXStreamCapWarning(t *testing.T) {
 			require.NoError(t, err)
 			defer b.Unsubscribe(sub)
 			r.alerts.broadcaster = b
+			if tc.name == "reconnect" || tc.name == "rejoin" {
+				api.Hook = func(req *http.Request) (int, string) {
+					if req.URL.Path == "/2/activity/subscriptions" {
+						return 200, `{"data":[{"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-receiver","subscription_id":"11"}]}`
+					}
+					return 503, "{}"
+				}
+				if tc.name == "rejoin" {
+					r.streams[c.Scope] = &xStream{bearerID: xDigest("app-bearer"), members: map[string]*xRuntime{"other": {}}}
+				}
+				require.NoError(t, r.joinStream(ctx, g, token, true))
+				defer r.leaveStream()
+				rows, err := r.alerts.ListByProject(ctx, project.ID, 10)
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Contains(t, rows[0].Message, tc.want)
+				return
+			}
 			// Normal spending must not trigger a configuration warning.
 			if tc.want == "" {
 				require.NoError(t, db.XReserve(ctx, g, 2))
@@ -435,17 +455,17 @@ func TestXStreamCapWarning(t *testing.T) {
 			}
 			pollOnly := g
 			pollOnly.App = x.seal(appLabel(c), xApp{})
-			require.ErrorIs(t, r.joinStream(ctx, pollOnly, token), errXNoBearer)
+			require.ErrorIs(t, r.joinStream(ctx, pollOnly, token, false), errXNoBearer)
 			require.Empty(t, sub)
 			if tc.name == "shared" {
 				// Joining a shared stream only needs three charges.
 				r.streams[c.Scope] = &xStream{}
-				require.ErrorIs(t, r.joinStream(ctx, g, token), errXRejected)
+				require.ErrorIs(t, r.joinStream(ctx, g, token, false), errXRejected)
 				require.Empty(t, sub)
 				delete(r.streams, c.Scope)
 				require.NoError(t, env.Fixtures.ExpireXCosts(ctx, c.ID))
 			}
-			require.ErrorIs(t, r.joinStream(ctx, g, token), errXRejected)
+			require.ErrorIs(t, r.joinStream(ctx, g, token, false), errXRejected)
 			if tc.want == "" {
 				require.Empty(t, sub)
 				return
@@ -471,7 +491,7 @@ func TestXStreamCapWarning(t *testing.T) {
 			r2.SetAlertService(r.alerts)
 			restart := &xRuntime{XAccounts: r2, c: g.C}
 			require.NoError(t, env.Fixtures.ExpireXCosts(ctx, c.ID))
-			require.ErrorIs(t, restart.joinStream(ctx, g, token), errXRejected)
+			require.ErrorIs(t, restart.joinStream(ctx, g, token, false), errXRejected)
 			rows, err = r.alerts.ListByProject(ctx, project.ID, 10)
 			require.NoError(t, err)
 			require.Empty(t, rows)
