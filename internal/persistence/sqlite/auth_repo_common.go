@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 // countRows returns the number of rows in table. errLabel is used only in
@@ -18,6 +19,15 @@ func countRows(ctx context.Context, db *sql.DB, table, errLabel string) (int, er
 		return 0, fmt.Errorf("count %s: %w", errLabel, err)
 	}
 	return count, nil
+}
+
+// Legacy sender lists belong to the default organization. Internal legacy
+// listeners keep their default scope before they resolve an application user.
+func countLegacySenders(ctx context.Context, db *sql.DB, table, errLabel string) (int, error) {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return 0, nil
+	}
+	return countRows(ctx, db, table, errLabel)
 }
 
 func countAny(ctx context.Context, db *sql.DB, table, errLabel string) (bool, error) {
@@ -221,6 +231,9 @@ func (h singleIdentifierAllowlist[T]) normalizedIdentity(identity string) string
 }
 
 func (h singleIdentifierAllowlist[T]) List(ctx context.Context) ([]T, error) {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return nil, nil
+	}
 	return listAuthorizedUsers(ctx, h.db, h.table, h.identityColumn, h.listErrLabel, h.scanErrLabel,
 		func(rows *sql.Rows) (T, error) {
 			return h.scan(rows)
@@ -232,6 +245,9 @@ func (h singleIdentifierAllowlist[T]) ListByProject(ctx context.Context, project
 }
 
 func (h singleIdentifierAllowlist[T]) GetByID(ctx context.Context, id string) (*T, error) {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return nil, nil
+	}
 	return getAuthorizedUserByID(ctx, h.db, h.table, h.identityColumn, h.getErrLabel, id,
 		func(row *sql.Row) (T, error) {
 			return h.scan(row)
@@ -263,6 +279,9 @@ func (h singleIdentifierAllowlist[T]) IsAuthorizedForProject(ctx context.Context
 }
 
 func (h singleIdentifierAllowlist[T]) Create(ctx context.Context, projectID, identity, displayName, addedBy string, mapping models.ChannelSenderMapping) (string, string, time.Time, error) {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return "", "", time.Time{}, persistence.ErrProjectDenied
+	}
 	identity = h.normalizedIdentity(identity)
 	var id string
 	var addedAt time.Time
@@ -298,6 +317,9 @@ func (h singleIdentifierAllowlist[T]) Create(ctx context.Context, projectID, ide
 
 // Table names are repository constants, never request input.
 func deleteChannelAllowlist(ctx context.Context, db *sql.DB, table, projectID, id string) error {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return persistence.ErrProjectDenied
+	}
 	return withImmediateTx(ctx, db, func(tx sqlExecutor) error {
 		var old string
 		if err := tx.QueryRowContext(ctx, `SELECT application_user_id FROM `+table+` WHERE id=?`, id).Scan(&old); err != nil {

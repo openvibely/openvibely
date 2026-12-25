@@ -553,7 +553,7 @@ func explainUsageQueryPlan(t *testing.T, db *sql.DB, query string, args ...any) 
 
 func TestUsageRepo_FractionalQueryBoundsKeepBoundaryEventInCorrectWindow(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewUsageRepo(db)
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id,name) VALUES ('usage-frac-project','Usage fractional')`); err != nil {
 		t.Fatal(err)
