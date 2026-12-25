@@ -384,12 +384,6 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "pluginCatalogLoading = Boolean(isLoading)") {
 		t.Errorf("expected agents page to track plugin catalog loading state")
 	}
-	if !strings.Contains(body, "var pluginStateRequestToken = (window.pluginStateRequestToken || 0) + 1") {
-		t.Errorf("expected agents page to track plugin state request sequencing token")
-	}
-	if !strings.Contains(body, "var pluginStateLoadInFlight = 0") {
-		t.Errorf("expected agents page to track concurrent plugin state load count")
-	}
 	if !strings.Contains(body, "class=\"toggle toggle-sm toggle-primary agent-plugin-checkbox\"") {
 		t.Errorf("expected installed plugin rows to use toggle switch controls")
 	}
@@ -426,17 +420,11 @@ func TestHandler_ListAgents_IncludesGenerateUI(t *testing.T) {
 	if !strings.Contains(body, "if (runtimeStatus === 'failed') runtimeDotClass = 'bg-error/90'") {
 		t.Errorf("expected installed plugin rows to map failed runtime status to red indicator")
 	}
-	if !strings.Contains(body, "if (requestToken !== pluginStateRequestToken)") {
-		t.Errorf("expected plugin state loads to ignore stale request responses")
-	}
 	if !strings.Contains(body, "const suppressDiscoveryWarningToast = options && options.suppressDiscoveryWarningToast === true") {
 		t.Errorf("expected plugin state loader to support suppressing discovery warning toasts for action-scoped flows")
 	}
 	if !strings.Contains(body, "if (showToasts && !suppressDiscoveryWarningToast && agentPluginState.error && window.showToast)") {
 		t.Errorf("expected plugin state loader to gate discovery warning toasts by suppression flag")
-	}
-	if !strings.Contains(body, "pluginStateLoadInFlight = Math.max(0, pluginStateLoadInFlight - 1)") {
-		t.Errorf("expected plugin state loads to clear loading state only when all requests complete")
 	}
 	if !strings.Contains(body, "const runtimeErrText = runtimeStatus === 'failed' && runtimeError") {
 		t.Errorf("expected failed runtime status to generate error text for display")

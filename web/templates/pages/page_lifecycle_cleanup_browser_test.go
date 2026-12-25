@@ -45,17 +45,33 @@ window.addEventListener('load', async function() {
     const target=document.getElementById('agents-container');
     const modal=document.getElementById('agent_modal'),form=document.getElementById('agent_form');
     modal.showModal();
+    let signal;
+    window.fetch=(_,options)=>new Promise((resolve,reject)=>{
+     signal=options.signal;
+     signal.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')),{once:true});
+    });
+    const first=loadPluginState(true),oldSignal=signal;
+    const second=loadPluginState(true);
+    check(oldSignal?.aborted,'superseded catalog request still running');
+    await first;
+    check(!signal.aborted && pluginCatalogLoading,'old request cleared new loading state');
     const xhr=Object.assign(new EventTarget(),{status:204});
     form.dispatchEvent(new CustomEvent('htmx:beforeRequest',{bubbles:true,detail:{elt:form,xhr}}));
     xhr.dispatchEvent(new Event('load'));
     check(!modal.open,'save left editor open on visit '+visit+' errors='+errors.join(';'));
+    // Chrome may defer the native close event until after the virtual time budget.
+    modal.dispatchEvent(new Event('close'));
+    check(signal.aborted,'closing editor left catalog request running');
+    await second;
+    check(!pluginCatalogLoading,'catalog still busy after close');
     error(target);check(toasts===2*visit+1,'duplicate or missing Agents error handler visit='+visit+' count='+toasts+' errors='+errors.join(';'));
     document.getElementById('agent_modal').close();
     // A card-list-only update must not remove the page's error handler.
     htmx.swap(document.getElementById('agents-card-list'),'<p>No agents</p>',{swapStyle:'innerHTML',settleDelay:0});
     error(target);check(toasts===2*(visit+1),'list refresh removed Agents handler');
-    document.getElementById('agent_modal').close();
+    loadPluginState(true);
     htmx.swap(main,'<p>Tasks</p>',{swapStyle:'innerHTML',settleDelay:0});await wait();
+    check(signal.aborted,'page cleanup left catalog request running');
     error(target);check(toasts===2*(visit+1),'Agents handler survived page cleanup');
    } else {
     check(document.querySelector('[data-analytics-preview]'),'Analytics did not initialize');
