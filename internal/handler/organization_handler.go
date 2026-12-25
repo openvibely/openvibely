@@ -338,7 +338,7 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
 {{if and (not .Used) (not .Revoked) (gt .ExpiresAt $.Now)}}<form method="post" action="/organization/invitations/{{.ID}}/revoke" hx-post="/organization/invitations/{{.ID}}/revoke" hx-target="#main-content" data-immediate><button class="btn btn-sm" type="submit" {{if and (ne $.Principal.Role "owner") (ne .CreatedBy $.Principal.UserID)}}disabled title="Only the invitation creator or an owner can revoke this invitation"{{end}}>Revoke</button></form>{{end}}</div></div>
 {{else}}<p class="muted">No invitations yet.</p>{{end}}
 {{else}}<p class="muted">{{if .AuthOff}}Enable local authentication to create invitations.{{else}}Hosted invitations are managed through workspace settings when hosted teams support is available.{{end}}</p>{{end}}
-<div class="settings-footer"><span class="muted" role="status" id="org-feedback"></span><button class="btn btn-primary" type="submit" form="organization-settings">Save changes</button></div>
+<div class="settings-footer"><span class="muted" role="status" id="org-feedback"></span><button class="btn btn-primary" type="submit" form="organization-settings" disabled>Save changes</button></div>
 {{end}}
 </div>
 {{end}}`))
