@@ -2679,7 +2679,7 @@ func (h *Handler) recheckSwarmAfterInputCancellation(ctx context.Context, input 
 	if task == nil || task.ParentTaskID == nil || !models.IsSwarmChildRole(task.SwarmRole) {
 		return
 	}
-	if task.Status != models.StatusCompleted && task.Status != models.StatusFailed {
+	if task.Status != models.StatusCompleted && task.Status != models.StatusFailed && task.Status != models.StatusCancelled {
 		return
 	}
 	if err := h.swarmSvc.RecomputeParentStatus(ctx, *task.ParentTaskID); err != nil {
