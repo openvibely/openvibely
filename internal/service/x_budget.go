@@ -41,12 +41,22 @@ func (x *XAccounts) wakeBudget(g persistence.XGrant) {
 	}
 }
 
+func (r *xRuntime) intakeAllowed(ctx context.Context, g persistence.XGrant) (bool, error) {
+	if !r.opts.Intake || xBudgetExhausted(g) {
+		return false, nil
+	}
+	return r.db.XListening(ctx, r.c.ID)
+}
+
 // Keep the lease alive without polling X. The stored subscription ID survives
 // a restart and is cleared only after X confirms removal.
-func (r *xRuntime) waitForBudget(ctx context.Context, gen channel.Generation, g persistence.XGrant, tick <-chan time.Time) error {
+func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g persistence.XGrant, tick <-chan time.Time) error {
 	delay := time.Second
 	var retryAt time.Time
-	for xBudgetExhausted(g) {
+	if g.Subscription == "" {
+		r.streamAlert(ctx, xStreamBudget, false)
+	}
+	for {
 		if g.C.Revision != r.c.Revision || !g.C.Enabled {
 			return channel.ErrConflict
 		}
@@ -56,6 +66,7 @@ func (r *xRuntime) waitForBudget(ctx context.Context, gen channel.Generation, g 
 				err = r.unsubscribe(ctx, current, t, r.c.Revision)
 			}
 			if err == nil {
+				g.Subscription = ""
 				r.streamAlert(ctx, xStreamBudget, false)
 			} else {
 				r.streamAlert(ctx, xStreamBudget, true)
@@ -85,12 +96,21 @@ func (r *xRuntime) waitForBudget(ctx context.Context, gen channel.Generation, g 
 				return channel.ErrConflict
 			}
 		}
+		// Outbound-only consent cannot change without a new runtime.
+		if !r.opts.Intake && g.Subscription == "" {
+			continue
+		}
 		var err error
 		g, err = r.db.XLoad(ctx, r.c.ID)
 		if err != nil {
 			return err
 		}
+		allowed, err := r.intakeAllowed(ctx, g)
+		if err != nil {
+			return err
+		}
+		if allowed {
+			return nil
+		}
 	}
-	r.streamAlert(ctx, xStreamBudget, false)
-	return nil
 }

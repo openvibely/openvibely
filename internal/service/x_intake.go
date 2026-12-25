@@ -58,7 +58,6 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 	reason := ""
 	delay := time.Second
 	joined, listening := false, false
-	initial := true
 	fallback := func(err error) {
 		r.leaveStream()
 		joined = false
@@ -93,56 +92,41 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		}
 	}
 	for {
-		enabled := false
-		var err error
-		if r.opts.Intake {
-			g, e := r.db.XLoad(ctx, r.c.ID)
-			if e != nil {
-				return e
-			}
-			if g.C.Revision != r.c.Revision || !g.C.Enabled {
-				return channel.ErrConflict
-			}
-			if xBudgetExhausted(g) {
-				r.leaveStream()
-				r.setFallback("", time.Time{}, false)
-				r.streamAlert(ctx, xStreamAuth, false)
-				_ = r.db.XGap(ctx, r.c)
-				if e = r.waitForBudget(ctx, gen, g, tick.C); e != nil {
-					return e
-				}
-				listening, joined = false, false
-				retry, pollTimer = nil, nil
-				pollHealthy = false
-				delay = time.Second
-			}
-			if initial {
-				// A previous process may have stopped after cleanup or during the pause.
-				r.streamAlert(ctx, xStreamBudget, false)
-				initial = false
-			}
-			enabled, err = r.db.XListening(ctx, r.c.ID)
+		g, e := r.db.XLoad(ctx, r.c.ID)
+		if e != nil {
+			return e
 		}
+		if g.C.Revision != r.c.Revision || !g.C.Enabled {
+			return channel.ErrConflict
+		}
+		enabled, err := r.intakeAllowed(ctx, g)
 		if err != nil {
 			return err
 		}
-		if !enabled && listening {
-			r.streamAlert(ctx, xStreamAuth, false)
+		if !enabled {
 			r.leaveStream()
 			r.setFallback("", time.Time{}, false)
-			joined = false
-			retry = nil
-			pollTimer = nil
-			pollHealthy = false
-			if g, t, e := r.token(ctx, r.c); e == nil {
-				r.unsubscribe(ctx, g, t, r.c.Revision)
+			r.streamAlert(ctx, xStreamAuth, false)
+			if r.opts.Intake && xBudgetExhausted(g) {
+				_ = r.db.XGap(ctx, r.c)
 			}
+			// A replacement runtime starts detached but may inherit an active
+			// subscription from before reauthorization or a process restart.
+			if e = r.waitForIntake(ctx, gen, g, tick.C); e != nil {
+				return e
+			}
+			listening, joined = false, false
+			retry, pollTimer = nil, nil
+			pollHealthy = false
+			delay = time.Second
+			continue
 		}
-		if enabled && !listening {
+		if !listening {
+			r.streamAlert(ctx, xStreamBudget, false)
 			// Recover committed mentions even if no more frames arrive.
 			r.wakeInbox()
 		}
-		if enabled && !joined && (!listening || (retry != nil && !time.Now().Before(retryAt))) {
+		if !joined && (!listening || (retry != nil && !time.Now().Before(retryAt))) {
 			retry = nil
 			g, t, e := r.token(ctx, r.c)
 			if e != nil {
@@ -155,8 +139,8 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				r.setFallback("", time.Time{}, false)
 			}
 		}
-		listening = enabled
-		if enabled && !joined && pollTimer == nil {
+		listening = true
+		if !joined && pollTimer == nil {
 			err = r.pollMentions(ctx, gen.Lease)
 			pollHealthy = err == nil
 			pollTimer = time.After(time.Minute)
@@ -185,7 +169,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		case <-retry:
 			continue
 		case err := <-r.ended:
-			if err == errXBearerChanged && listening {
+			if err == errXBearerChanged {
 				if joined {
 					_ = r.db.XGap(ctx, r.c)
 				}
@@ -199,30 +183,25 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				fallback(err)
 			}
 		case <-tick.C:
-			if listening {
-				g, _, err := r.token(ctx, r.c)
-				if err != nil {
-					return err
-				}
-				// A different server sharing the store can rotate the app too.
-				var app xApp
-				if err := r.unseal(appLabel(r.c), g.App, &app); err != nil {
-					return err
-				}
-				if r.bearerID != xDigest(app.Bearer) {
-					r.resetBearer(r.c, r.bearerID)
-				}
-				if joined {
-					delay = time.Second
-				}
+			g, _, err := r.token(ctx, r.c)
+			if err != nil {
+				return err
+			}
+			// A different server sharing the store can rotate the app too.
+			var app xApp
+			if err := r.unseal(appLabel(r.c), g.App, &app); err != nil {
+				return err
+			}
+			if r.bearerID != xDigest(app.Bearer) {
+				r.resetBearer(r.c, r.bearerID)
+			}
+			if joined {
+				delay = time.Second
 			}
 			if !gen.Pulse() {
 				return channel.ErrConflict
 			}
 		case <-r.inboxReady:
-			if !listening {
-				continue
-			}
 			if err := r.processNextMention(ctx); err != nil {
 				// A concurrent reservation can consume the remaining balance.
 				if g, e := r.db.XLoad(ctx, r.c.ID); e == nil && xBudgetExhausted(g) {

@@ -68,6 +68,8 @@ If `AppBearer` is omitted or streaming fails, OpenVibely uses the account's OAut
 
 If X denies stream or subscription access (HTTP 401 or 403), a warning toast opens the project’s Alerts page when clicked. Each affected account gets one warning until streaming recovers. Omitting the app bearer intentionally uses polling without this warning.
 
+Reauthorizing with `Intake` set to `false` or disabling inbound permissions stops polling and removes the saved mention subscription for that account. Posting and other accounts on the same stream remain available. If removal fails, OpenVibely warns you that charges may continue and retries with backoff.
+
 Both paths check the author, Run as binding and current permissions. Self-posts, reposts, deliveries over five minutes old and duplicate posts on that connection do not run commands.
 
 OpenVibely saves streamed mentions in an encrypted SQLite inbox for each receiving account before processing them. On restart it resumes pending mentions in arrival order and rechecks sender access, project permissions and the five-minute age limit. The receipt, checkpoint, chat work and inbox removal commit together. Disconnecting the account or revoking its project assignment discards pending mentions. Events lost before SQLite commits can still leave gaps.

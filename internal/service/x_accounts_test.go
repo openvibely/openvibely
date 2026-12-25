@@ -86,9 +86,16 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, err)
 	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
 	longPoll := strings.Repeat("Review this release. ", 17) + "Do not publish. Draft only."
-	var allowPoll, rejectNext, throttleNext, privateFollow atomic.Bool
+	var allowPoll, rejectNext, throttleNext, privateFollow, failRemoval atomic.Bool
+	var removals atomic.Int32
 	polls := make(chan string, 8)
 	api.Hook = func(req *http.Request) (int, string) {
+		if req.Method == http.MethodDelete && req.URL.Path == "/2/activity/subscriptions/11" {
+			removals.Add(1)
+			if failRemoval.Load() {
+				return 503, "{}"
+			}
+		}
 		if req.Method == http.MethodPost && req.URL.Path == "/2/users/11/following" && privateFollow.Swap(false) {
 			return 200, `{"data":{"following":false,"pending_follow":true}}`
 		}
@@ -182,6 +189,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	defer manager.Shutdown(ctx)
 	router.ConfigureConnections(db, manager, db.Authorize)
 	x = NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+	x.SetAlertService(NewAlertService(env.Alerts, nil))
 	require.NoError(t, router.ReloadConnections(ctx))
 	waitStream := func() *io.PipeWriter {
 		t.Helper()
@@ -341,7 +349,30 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "timeline"}).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "quote", Text: "quote", Post: "101", User: "77"}).OK)
 	require.NotEqual(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:88", Message: "no opt-in"}).Error)
-	disconnected, err := x.Manage(ctx, p.ID, XManage{Operation: "disconnect", Connection: first, Revision: 1})
+	// Reauthorize account 11 for posting only. Account 22 keeps the same stream.
+	failRemoval.Store(true)
+	link, err = x.Begin(ctx, p.ID, "browser", XConnect{Client: "app", Connection: first, Revision: 1, Cap: 200, Estimate: 1, XOptions: XOptions{AutomationConsent: true, Scopes: []string{"tweet.write"}}})
+	require.NoError(t, err)
+	redirect, err = url.Parse(link)
+	require.NoError(t, err)
+	api.Bind("11", redirect.Query().Get("code_challenge"))
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", redirect.Query().Get("state"), "11")
+	require.NoError(t, err)
+	warning := func() bool {
+		rows, e := env.Alerts.ListByProject(ctx, p.ID, 50)
+		return e == nil && slices.ContainsFunc(rows, func(a models.Alert) bool { return a.Source == xStreamBudget })
+	}
+	require.Eventually(t, warning, 4*time.Second, 20*time.Millisecond)
+	require.True(t, send(first, "outbound only").OK)
+	failRemoval.Store(false)
+	require.Eventually(t, func() bool {
+		v, e := db.XLoad(ctx, first)
+		return e == nil && v.Subscription == "" && removals.Load() >= 2 && !warning()
+	}, 5*time.Second, 20*time.Millisecond)
+	require.Empty(t, api.Streams)
+	event("22", second, "104")
+	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "104" }, 3*time.Second, 10*time.Millisecond)
+	disconnected, err := x.Manage(ctx, p.ID, XManage{Operation: "disconnect", Connection: first, Revision: 2})
 	require.Equal(t, map[string]bool{"disconnected": true, "revoked": true, "unsubscribed": true}, disconnected)
 	require.NoError(t, err)
 	require.False(t, send(first, "disabled").OK)
