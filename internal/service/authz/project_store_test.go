@@ -92,3 +92,21 @@ func TestProjectStoreFiltersEveryProjectionAndGuardsMutations(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, deleted)
 }
+
+func TestProjectStoreWorktreeInventory(t *testing.T) {
+	env := teststores.New(t)
+	store := authz.NewProjectStore(env.Projects, &authz.Authorizer{Store: env.ProjectAccess})
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	project := &models.Project{Name: "Cleanup fixture", RepoPath: t.TempDir()}
+	require.NoError(t, store.Create(owner, project))
+
+	maintenance := persistence.WithServerMaintenance(t.Context())
+	repos, err := store.WorktreeRepositories(maintenance)
+	require.NoError(t, err)
+	require.Contains(t, repos[models.DefaultOrgID], project.RepoPath)
+	_, err = store.WorktreeRepositories(owner)
+	require.ErrorIs(t, err, persistence.ErrOrgDenied)
+
+	cleanup := service.NewWorktreeService(env.Tasks, store, env.Settings)
+	require.NoError(t, cleanup.CleanupMergedWorktrees(maintenance))
+}

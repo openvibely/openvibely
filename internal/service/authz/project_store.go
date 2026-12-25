@@ -151,3 +151,11 @@ func (s *ProjectStore) ProjectWorkerLimit(ctx context.Context, id string) (int, 
 	}
 	return reader.ProjectWorkerLimit(ctx, id)
 }
+
+func (s *ProjectStore) WorktreeRepositories(ctx context.Context) (map[string][]string, error) {
+	inventory, ok := s.store.(persistence.WorktreeInventory)
+	if !ok || !persistence.ServerMaintenance(ctx) {
+		return nil, persistence.ErrOrgDenied
+	}
+	return inventory.WorktreeRepositories(ctx)
+}
