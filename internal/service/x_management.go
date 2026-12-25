@@ -125,6 +125,9 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		}
 		return nil, x.db.XReconcile(ctx, project, g.C, in.Attempt, in.Outcome)
 	case "default":
+		if in.Default && len(g.Token) == 0 {
+			return nil, channel.ErrUnavailable
+		}
 		a, err := x.db.Assignment(ctx, project, id)
 		if err != nil || !a.Active {
 			return nil, channel.ErrUnavailable

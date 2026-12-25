@@ -146,7 +146,7 @@ func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int6
 			return err
 		}
 		if op == "disconnect" {
-			if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET grant_revision=revision+1,revision=revision+1 WHERE connection_id=?`, id); err != nil {
+			if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET is_default=0,grant_revision=revision+1,revision=revision+1 WHERE connection_id=?`, id); err != nil {
 				return err
 			}
 			return channelChange(q.ExecContext(ctx, `UPDATE x_grants SET sealed=x'',version=version+1,problem='disconnected' WHERE connection=?`, id))
