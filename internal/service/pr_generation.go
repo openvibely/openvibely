@@ -24,22 +24,23 @@ type prContent struct {
 type automaticPRDraft struct {
 	prContent
 	base, refs, heading string
-	changes, check      string
+	changes             string
 }
 
 // Only the publisher may supply issue-closing references, using verified provenance.
 var prClosingDirective = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s*:?\s*(?:[\w.-]+/[\w.-]+)?(?:#\d|https?://)`)
 
 func prepareAutomaticPR(ctx context.Context, t *models.Task, base, refs, shortStat string, linked bool) automaticPRDraft {
-	d := automaticPRDraft{base: base, refs: refs, heading: "Testing", check: "`git diff --check` passed."}
+	d := automaticPRDraft{base: base, refs: refs, heading: "Testing"}
 	if linked {
 		d.heading = "Validation"
 	}
 	dir := t.WorktreePath
 	ref := "refs/heads/" + base
 	span := ref + "...HEAD"
+	check := "`git diff --check` passed."
 	if _, err := defaultRunGit(ctx, dir, nil, "diff", "--check", span, "--"); err != nil {
-		d.check = "`git diff --check` did not pass."
+		check = "`git diff --check` did not pass."
 	}
 	var commits string
 	log, err := defaultRunGit(ctx, dir, nil, "log", "--no-merges", "-50", "--format=%s", ref+"..HEAD", "--")
@@ -75,7 +76,7 @@ func prepareAutomaticPR(ctx context.Context, t *models.Task, base, refs, shortSt
 		d.Title = util.Truncate("Update "+strings.TrimSpace(file), 97)
 		summary = []string{"- " + strings.TrimSpace(shortStat)}
 	}
-	d.Body = fmt.Sprintf("## Summary\n%s\n\n```text\n%s\n```\n\n## %s\n- %s", strings.Join(summary, "\n"), strings.ReplaceAll(stats, "```", "` ` `"), d.heading, d.check)
+	d.Body = fmt.Sprintf("## Summary\n%s\n\n```text\n%s\n```\n\n## %s\n- %s", strings.Join(summary, "\n"), strings.ReplaceAll(stats, "```", "` ` `"), d.heading, check)
 	cmd := gitidentity.Command(ctx, "diff", "--no-ext-diff", "--no-textconv", "--no-color", span, "--")
 	cmd.Dir = dir
 	limiter := gitdiff.NewLimiter()
@@ -114,7 +115,7 @@ func (d automaticPRDraft) prompt(head, output string) string {
 	if d.heading == "Validation" {
 		headings = "Use the exact headings ## Summary and ## Validation in every language for the linked issue workflow."
 	}
-	context := fmt.Sprintf("Base: %s\nHead: %s\nVerified check: %s\nFinal response:\n%s\nChanges:\n", d.base, head, d.check, limitPRText(response, 10_000))
+	context := fmt.Sprintf("Base: %s\nHead: %s\nFinal response:\n%s\nChanges:\n", d.base, head, limitPRText(response, 10_000))
 	return `Write a pull request for reviewers. Make no tool calls. Return only a JSON object with string fields "title" and "body".
 Match the primary language of the supplied context, defaulting to English.
 Start the single-line title with an action verb. Describe the specific change in fewer than 120 characters without trailing punctuation.
