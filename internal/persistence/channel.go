@@ -8,6 +8,11 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
+type AlertUploads interface {
+	SetAlertUploads(string)
+	SweepAlertUploads(context.Context) error
+}
+
 // ChannelStore is internal. Mutations require the caller to enforce credential
 // ownership and organization authority. Never expose Desired to project clients.
 type ChannelStore interface {

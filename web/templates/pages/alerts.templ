@@ -579,7 +579,18 @@ templ AlertDetailWithState(alert models.Alert,state CardListState, options model
  <a class="btn btn-sm btn-outline mb-3" href={ templ.SafeURL(link) }>View account usage</a>
  }
  }
-	if alert.Publication != nil {
+	if m := alert.Attachment; m != nil {
+ <div class="min-w-0 max-w-full space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
+  <div class="rounded-box border border-base-300 p-3 space-y-2">
+   <p><strong>Destination</strong> { m.Destination }</p>
+   <strong>Exact public message</strong>
+   <pre class="whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-sans" dir="auto">{ m.Text }</pre>
+   <div data-image-gallery-group>
+    @components.ImageAttachmentRow(m.FileName,m.FileSize,m.MediaType,"/alerts/"+url.PathEscape(alert.ID)+"/attachment?project_id="+url.QueryEscape(alert.ProjectID),"","")
+   </div>
+  </div>
+ </div>
+ } else if alert.Publication != nil {
  @publicationReview(alert, *alert.Publication,state, options)
  } else if alert.IsFollowup() {
     <div class="space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>

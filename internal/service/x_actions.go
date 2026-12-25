@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/pkg/attachment"
 )
 
 // Public post interactions carry both the reviewed author (Target) and post
@@ -205,7 +205,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			return fail
 		}
 	case "media":
-		if !has("media") || len(a.Media) != 1 {
+		if !has("media") || len(a.Media) != 1 || (a.ReviewedMedia != nil && (persistence.ChannelReview(ctx) == "" || attachment.ReviewDigest(a.ReviewedMedia) != a.Media[0])) {
 			return fail
 		}
 	case "reply":
@@ -305,7 +305,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 				payload["quote_tweet_id"] = a.Thread
 			}
 			if op == "media" {
-				media, err := r.upload(ctx, g, t, a.Media[0], o.Project, check)
+				media, err := r.upload(ctx, g, t, a, o.Project, check)
 				if err != nil {
 					_ = r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, "")
 					return channel.Result{}
@@ -373,21 +373,30 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	result.OK = true
 	return result
 }
-func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, encoded, project string, check func() error) (string, error) {
-	data, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(data) > 16<<20 {
+func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, a channel.Action, project string, check func() error) (string, error) {
+	var media attachment.Prepared
+	var err error
+	if a.ReviewedMedia != nil {
+		media, err = attachment.PrepareReviewMedia(a.ReviewedMedia)
+	} else {
+		media, err = attachment.DecodeReviewMedia(a.Media[0])
+	}
+	if err != nil {
 		return "", channel.ErrUnavailable
 	}
-	mime := http.DetectContentType(data)
+	data, mime := media.Data, media.MediaType
 	category := "tweet_image"
-	switch mime {
-	case "image/jpeg", "image/png":
-	case "video/mp4":
+	if mime == "video/mp4" {
 		category = "tweet_video"
-	default:
-		return "", channel.ErrUnavailable
 	}
-	w := persistence.XWrite{Project: project, Operation: "upload", ID: "upload/" + rand.Text(), Fingerprint: xDigest("upload/" + r.c.ID + encoded)}
+	// Preserve the original upload fingerprint without building a second
+	// base64 copy of a reviewed video in memory.
+	hash := sha256.New()
+	hash.Write([]byte("upload/" + r.c.ID))
+	encoder := base64.NewEncoder(base64.StdEncoding, hash)
+	_, _ = encoder.Write(data)
+	_ = encoder.Close()
+	w := persistence.XWrite{Project: project, Operation: "upload", ID: "upload/" + rand.Text(), Fingerprint: fmt.Sprintf("%x", hash.Sum(nil))}
 	var response struct {
 		Data struct {
 			ID   string

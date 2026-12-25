@@ -37,6 +37,8 @@ type Origin struct {
 	Revision, Assignment                                int64
 }
 type Action struct {
+	// ReviewedMedia is an in-memory snapshot only. Media carries its immutable digest.
+	ReviewedMedia                                  []byte `json:"-"`
 	OperationID                                    string `json:",omitempty"`
 	DiscordConversation                            string `json:",omitempty"` // Original channel ID when resolved to a DM recipient.
 	Origin                                         Origin

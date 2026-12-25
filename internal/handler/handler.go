@@ -24,11 +24,13 @@ import (
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/update"
+	"github.com/openvibely/openvibely/pkg/filecontent"
 	"github.com/openvibely/openvibely/web/static"
 	echoSwagger "github.com/swaggo/echo-swagger"
 )
 
 type Handler struct {
+	alertVideoThumbnails       filecontent.VideoThumbnails
 	taskPreferences            taskPreferenceHub
 	remoteCatalogs             taskPreferenceHub
 	recentMerges               mergeConfirmations
@@ -1309,6 +1311,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/chat/input-requests/:id/open", h.OpenChatInputRequest)
 	e.GET("/alerts", h.ListAlerts)
 	e.GET("/alerts/:id/details", h.GetAlertDetail)
+	e.GET("/alerts/:id/attachment", h.DownloadAlertAttachment)
+	e.POST("/alerts/:id/attachment", h.saveDesktopFile(h.DownloadAlertAttachment))
 	e.POST("/alerts/:id/read", h.MarkAlertRead)
 	e.POST("/alerts/:id/approve", h.ApproveAlert)
 	e.POST("/alerts/:id/reject", h.RejectAlert)

@@ -564,6 +564,10 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	logStartupPhase("database")
 	// Stores
 	localStores := backend.Stores()
+	alertUploads, _ := localStores.ChannelConnections.(persistence.AlertUploads)
+	if alertUploads != nil {
+		alertUploads.SetAlertUploads(uploadsPath)
+	}
 	remoteHub := &remote.Hub{OnTask: broadcaster.Publish, OnChat: chatBroadcaster.Publish}
 	stores := remote.Wrap(localStores, &remote.Router{Hub: remoteHub})
 	remoteExecutor := &remote.Executor{
@@ -1196,6 +1200,22 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 
 	// Start background services
 	srvCtx, srvCancel := context.WithCancel(ctx)
+	if alertUploads != nil {
+		go func() {
+			tick := time.NewTicker(15 * time.Minute)
+			defer tick.Stop()
+			for {
+				if err := alertUploads.SweepAlertUploads(srvCtx); err != nil && srvCtx.Err() == nil {
+					applog.Infof("warning: alert attachment cleanup failed: %v", err)
+				}
+				select {
+				case <-srvCtx.Done():
+					return
+				case <-tick.C:
+				}
+			}
+		}()
+	}
 	guestBootstrap := false
 	if bootstrap, ok := localStores.LLMConfigs.(interface {
 		BootstrapManagedProvider(context.Context, bool) error

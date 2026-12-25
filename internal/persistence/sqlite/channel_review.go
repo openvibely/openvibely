@@ -10,6 +10,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/pkg/attachment"
 )
 
 func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (int64, error) {
@@ -111,11 +112,28 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 			}
 			return nil
 		}
+		var media attachment.Prepared
+		reviewID := persistence.ChannelReview(ctx)
+		if a.ReviewedMedia != nil && (reviewID == "" || len(a.Media) != 1 || attachment.ReviewDigest(a.ReviewedMedia) != a.Media[0]) {
+			return channel.ErrUnavailable
+		}
+		if decision == channel.ErrReview && o.Provider == "x" && a.Operation == "media" && reviewID == "" {
+			if len(a.Media) != 1 {
+				return channel.ErrUnavailable
+			}
+			var err error
+			media, err = attachment.DecodeReviewMedia(a.Media[0])
+			if err != nil {
+				return err
+			}
+			// The file is owned by this alert. Bind its digest into the immutable review.
+			a.Media = []string{attachment.ReviewDigest(media.Data)}
+		}
 		raw, err := json.Marshal(persistence.ReviewedAction{Action: a, Issue: issue})
 		if err != nil {
 			return err
 		}
-		if id := persistence.ChannelReview(ctx); id != "" {
+		if id := reviewID; id != "" {
 			if decision != channel.ErrReview {
 				return channel.ErrUnavailable
 			}
@@ -142,9 +160,18 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 			return err
 		}
 		_, err = q.ExecContext(ctx, `INSERT INTO channel_reviews(alert_id,payload,revision,expires) VALUES(?,?,?,unixepoch()+86400)`, id, string(raw), rev)
+		if err != nil {
+			return err
+		}
 		pendingID = id
-		return err
+		if media.Data != nil {
+			return s.saveAlertFile(ctx, q, id, media)
+		}
+		return nil
 	})
+	if err != nil && pendingID != "" {
+		s.releaseAlertFile(ctx, pendingID)
+	}
 	if err == nil && pendingID != "" {
 		if s.broadcaster != nil {
 			s.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: a.Origin.Project, AlertID: pendingID})
@@ -185,6 +212,9 @@ func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (r
 			if !valid || body != display || current != rev || decision != channel.ErrReview {
 				return channel.ErrConflict
 			}
+			if err := s.restoreAlertFile(ctx, q, id, &review.Action); err != nil {
+				return err
+			}
 		case "rejected", "dismissed":
 		default:
 			return channel.ErrInvalidPolicy
@@ -194,6 +224,9 @@ func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (r
 		}
 		return channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=?,reviewer=? WHERE alert_id=? AND outcome='pending'`, state, p.UserID, id))
 	})
+	if err == nil && handled && state != "approved" && len(review.Media) > 0 {
+		s.releaseAlertFile(ctx, id)
+	}
 	return
 }
 func (s *ChannelStore) FinishReview(ctx context.Context, id string, result channel.Result) error {
@@ -203,12 +236,16 @@ func (s *ChannelStore) FinishReview(ctx context.Context, id string, result chann
 	} else if result.MessageID == "" && (result.Blocked || result.SafeToRetry) {
 		state = "blocked"
 	}
-	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=? WHERE alert_id=? AND outcome IN ('approved','unknown')`, state, id)); err != nil {
 			return err
 		}
 		return channelChange(q.ExecContext(ctx, `UPDATE alerts SET message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, "Channel delivery outcome: "+state, id))
 	})
+	if err == nil && state != "unknown" {
+		s.releaseAlertFile(ctx, id)
+	}
+	return err
 }
 
 // Render untrusted message text literally inside the Alerts Markdown viewer.

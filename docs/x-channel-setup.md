@@ -94,6 +94,12 @@ Enable the relevant `actions.*` and `outbound.*` permissions. Verify restricted 
 
 Review the exact account, target and content in Alerts. Expired, rejected or stale approvals cannot authorize a send. Follow [X's automation rules](https://help.x.com/en/rules-and-policies/x-automation). AI reply bots require prior written authorization from X. The consent fields are administrator attestations. Keep evidence of opt-in, honor opt-outs promptly by disabling access and updating consent, and avoid duplicate or substantially similar posts across accounts. OpenVibely blocks identical public text across an organization or the same X account for 24 hours, ignoring case and extra whitespace. This local safeguard does not imply X permits reposting after 24 hours. Each account may reply only once per interaction. Human review remains necessary for similarity and context. Automated likes, bulk engagement, encrypted XChat and inbound DM automation are unavailable.
 
+### Review a media post
+
+When media posting requires approval, open **Alerts → Inspect notification**. Project owners and maintainers can check the X account, exact post text and file size. Select the thumbnail to open the image or play the video. The upload supplies no filename, so the preview uses `media.jpg`, `media.png` or `media.mp4`.
+
+OpenVibely stores the file under `uploads/alerts/{alert_id}/` and binds its SHA-256 digest to the review. A missing or changed file blocks approval. Delivery, a confirmed failure, rejection or dismissal releases the file and thumbnail. If delivery is uncertain, the file stays until the 24-hour review deadline. Cleanup runs at startup and every 15 minutes for expired or deleted reviews. Cleanup never retries a post.
+
 ## Costs and recovery
 
 Amounts are micro-US dollars over a rolling 24 hours. `Estimate` is an operator-supplied allowance per API request or received mention. Allow for multiple results, uploads, lookups, reconnects and partial failures. `Cap` applies to one account and `AppCap` to the whole app. Concurrent reservations share the limits. `Used`, `AppUsed` and `Paused` show estimates and the next window change. X can bill stream deliveries before local processing. Estimates cannot guarantee the invoice. Set provider-side limits too.
