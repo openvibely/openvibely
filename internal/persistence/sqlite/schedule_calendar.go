@@ -533,18 +533,33 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string,
 	}
 	now := time.Now()
 	// Remove the source windows together so adjacent skips can shift onto each other.
-	rows, err := exec.QueryContext(ctx, `DELETE FROM schedule_skips
- WHERE project_id=? AND schedule_id=? AND restored=0 AND end_at>?
- RETURNING start_at,end_at`, project, id, now.Unix())
-	if err != nil {
-		return err
+	takeWindows := func(restored bool) ([]models.ScheduleSkip, error) {
+		rows, err := exec.QueryContext(ctx, `DELETE FROM schedule_skips
+ WHERE project_id=? AND schedule_id=? AND restored=? AND end_at>?
+ RETURNING start_at,end_at`, project, id, restored, now.Unix())
+		if err != nil {
+			return nil, err
+		}
+		return readScheduleSkipWindows(rows, id)
 	}
-	skips, err := readScheduleSkipWindows(rows, id)
+	skips, err := takeWindows(false)
 	if err != nil {
 		return err
 	}
 	if cadenceChanged {
 		skips = originalSkippedRuns(old, skips)
+		// Only previously restored runs may bypass the project blackout.
+		// Keep them at absolute times before applying any timezone shift to skips.
+		restores, err := takeWindows(true)
+		if err != nil {
+			return err
+		}
+		for _, run := range originalSkippedRuns(old, restores) {
+			run.Restored = true
+			if _, err := changeScheduleSkip(ctx, exec, project, run, true); err != nil {
+				return err
+			}
+		}
 	}
 	for _, skip := range skips {
 		if old.Timezone != zone {

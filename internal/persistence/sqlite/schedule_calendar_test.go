@@ -1114,3 +1114,31 @@ func TestScheduleOriginalSkippedRunsIncludesMovedSlots(t *testing.T) {
 	s.RepeatType, s.RepeatInterval, s.OccurrenceMoves = models.RepeatSeconds, 1, nil
 	require.Equal(t, windows, originalSkippedRuns(s, windows))
 }
+
+func TestScheduleCadenceRestoresOnlyOriginalRuns(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	now := nine.Add(-time.Hour)
+	s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, NextRun: &nine, RepeatType: models.RepeatMinutes, RepeatInterval: 30, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &s))
+	hour := models.ScheduleSkip{StartAt: nine.Unix(), EndAt: nine.Add(time.Hour).Unix()}
+	_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{hour}}, now)
+	require.NoError(t, err)
+	hour.ScheduleID = s.ID
+	_, err = repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "restore", Skips: []models.ScheduleSkip{hour}}, now)
+	require.NoError(t, err)
+	updated := s.WithCadence(models.RepeatMinutes, 15, now)
+	require.NoError(t, repo.UpdateForTask(ctx, &updated, task.ID))
+	for i := 0; i <= 60; i += 15 {
+		at := nine.Add(time.Duration(i) * time.Minute)
+		suppressed, until, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+		require.NoError(t, err)
+		require.Equal(t, i%30 != 0, suppressed, at.String())
+		if suppressed {
+			require.False(t, until.After(at.Add(15*time.Minute)), "dispatch must stop before the next restored run")
+		}
+	}
+}
