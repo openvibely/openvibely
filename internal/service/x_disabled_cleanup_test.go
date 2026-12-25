@@ -205,3 +205,63 @@ func TestXUnconfirmedSubscriptionCleanup(t *testing.T) {
 		})
 	}
 }
+
+func TestXDeleteNotFoundRequiresConfirmation(t *testing.T) {
+	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
+	o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
+	require.NoError(t, err)
+	require.NoError(t, x.db.XSubscription(ctx, g.C, "11"))
+	require.NoError(t, x.db.XReserve(ctx, g, g.Cap-g.Used))
+	deletes, lookups := 0, 0
+	api.Hook = func(req *http.Request) (int, string) {
+		if req.Method == http.MethodDelete {
+			deletes++
+			require.Equal(t, "/2/activity/subscriptions/11", req.URL.Path)
+			if deletes == 1 {
+				return 200, `{"data":`
+			} // lost deletion response
+			return 404, `{}`
+		}
+		require.Equal(t, http.MethodGet, req.Method)
+		require.Equal(t, "/2/activity/subscriptions", req.URL.Path)
+		require.Equal(t, "11", req.URL.Query().Get("user_id"))
+		lookups++
+		switch lookups {
+		case 1:
+			return 503, `{}`
+		case 2:
+			return 200, `{"data":[{"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-idle","subscription_id":"11"}]}`
+		case 3:
+			return 200, `{"data":[{"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"another-app","subscription_id":"22"}],"meta":{"next_token":"next"}}`
+		default:
+			require.Equal(t, "next", req.URL.Query().Get("pagination_token"))
+			return 200, `{"data":[]}`
+		}
+	}
+	_, err = x.Manage(ctx, o.Project, XManage{Operation: "disable", Connection: g.C.ID, Revision: g.C.Revision})
+	require.NoError(t, err)
+	var warning string
+	for i := 0; i < 3; i++ {
+		alerts, err := x.alerts.ListByProject(ctx, o.Project, 10)
+		require.NoError(t, err)
+		require.Len(t, alerts, 1)
+		if i == 0 {
+			warning = alerts[0].ID
+		}
+		require.Equal(t, warning, alerts[0].ID)
+		pending, err := x.db.XPendingRemovals(ctx)
+		require.NoError(t, err)
+		require.Len(t, pending, 1)
+		restart := NewXAccounts(x.db, x.base, xfixture.Key, xfixture.Redirect, api)
+		restart.SetAlertService(x.alerts)
+		require.Equal(t, i == 2, restart.retryDisabledCleanup(ctx, pending[0]).IsZero())
+	}
+	require.Equal(t, 4, deletes)
+	require.Equal(t, 4, lookups)
+	after, err := x.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Empty(t, after.Subscription)
+	alerts, err := x.alerts.ListByProject(ctx, o.Project, 10)
+	require.NoError(t, err)
+	require.Empty(t, alerts)
+}
