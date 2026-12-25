@@ -37,7 +37,7 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 	buildReaders := func(callCtx context.Context) *llmcontracts.RuntimeTools {
 		// Rebuild the authorized scopes together so project overrides and newly
 		// created skills take effect before the next read in this execution.
-		catalog, err := agentskills.BuildAgentCatalog(task.ID, s.globalSkillRoot, projectRoot, agent.Key)
+		catalog, err := agentskills.BuildAgentCatalogContext(callCtx, task.ID, s.globalSkillRoot, projectRoot, agent.Key)
 		if err != nil {
 			catalog = agentskills.NewCatalog(task.ID, nil)
 		}
@@ -45,7 +45,7 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 		// their dependencies or wait for permission to install document tools.
 		var readers *llmcontracts.RuntimeTools
 		if agentExplicitlyAllowsAnyTool(agent, "skills_list", "agent_list", "agent_view") {
-			catalog = mergeSkillCatalogs(task.ID+":skill-tools", s.standaloneSkillCatalog(task, projectRoot), catalog)
+			catalog = mergeSkillCatalogs(task.ID+":skill-tools", s.standaloneSkillCatalog(callCtx, task, projectRoot), catalog)
 			readers = agentskills.FilteredSkillRuntimeTools(catalog, s.globalSkillRoot, projectRoot, inspector, func(path string) bool {
 				return curatorMayInspectSkill(s.globalSkillRoot, path)
 			})
@@ -92,11 +92,11 @@ func curatorMayInspectSkill(globalRoot, skillPath string) bool {
 	return !builtinskills.IsBundledFileFold(rel)
 }
 
-func (s *LLMService) standaloneSkillCatalog(task models.Task, projectRoot string) *agentskills.Catalog {
+func (s *LLMService) standaloneSkillCatalog(ctx context.Context, task models.Task, projectRoot string) *agentskills.Catalog {
 	if s == nil {
 		return nil
 	}
-	catalog, err := agentskills.BuildCatalog(task.ID+":standalone-skills", s.globalSkillRoot, projectRoot)
+	catalog, err := agentskills.BuildCatalogContext(ctx, task.ID+":standalone-skills", s.globalSkillRoot, projectRoot)
 	if err != nil {
 		return nil
 	}

@@ -11,20 +11,21 @@ const fileReadTimeout = 30 * time.Second
 
 var errFileReadTimeout = fmt.Errorf("file read timed out after %s: %w", fileReadTimeout, context.DeadlineExceeded)
 
-// RunFileRead gives a read_file operation one deadline, including formatting.
+// RunFileRead gives a file read one deadline, including formatting.
 // An earlier caller deadline or cancellation takes precedence.
-func RunFileRead(ctx context.Context, read func(context.Context) (string, error)) (string, error) {
+func RunFileRead[T any](ctx context.Context, read func(context.Context) (T, error)) (T, error) {
+	var zero T
 	ctx, cancel := context.WithTimeoutCause(ctx, fileReadTimeout, errFileReadTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return zero, err
 	}
 	out, err := read(ctx)
 	if stopped := ctx.Err(); stopped != nil {
 		if context.Cause(ctx) == errFileReadTimeout {
-			return "", errFileReadTimeout
+			return zero, errFileReadTimeout
 		}
-		return "", stopped
+		return zero, stopped
 	}
 	return out, err
 }

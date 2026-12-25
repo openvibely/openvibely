@@ -1,6 +1,7 @@
 package agentskills
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/skilldeps"
+	"github.com/openvibely/openvibely/pkg/agenttools"
 	"github.com/openvibely/openvibely/pkg/toolschema"
 )
 
@@ -120,7 +122,7 @@ func skillRuntimeTools(catalog *Catalog, globalRoot, projectRoot string, inspect
 			switch strings.ToLower(strings.TrimSpace(name)) {
 			case "skill_view":
 				ctx = skilldeps.WithSkillViewArguments(ctx, input)
-				body, err := resolveSkillView(catalog, input)
+				view, err := resolveSkillView(ctx, catalog, input, prepareDependencies)
 				if err == nil && prepareDependencies {
 					if project, prompt := skilldeps.ApprovalFromContext(ctx); prompt != nil {
 						ctx = skilldeps.WithApproval(ctx, project, func(callCtx context.Context, request skilldeps.InstallationRequest) error {
@@ -135,38 +137,29 @@ func skillRuntimeTools(catalog *Catalog, globalRoot, projectRoot string, inspect
 							}
 							_ = json.Unmarshal(input, &selection) // Already validated by resolveSkillView.
 							main, _ := json.Marshal(selection)
-							if _, err := resolveSkillView(catalog, main); err != nil {
+							if _, err := resolveSkillView(callCtx, catalog, main, false); err != nil {
 								return fmt.Errorf("skill_view could not read this skill because access is no longer available. Continue without this skill.")
 							}
 							return nil
 						})
 					}
-					var support struct {
-						Handle   string `json:"handle"`
-						FilePath string `json:"file_path"`
+					if view.activation != "" {
+						_, err = prepareSkillView(ctx, view.activation)
+					} else {
+						view.body, err = prepareSkillView(ctx, view.body)
 					}
-					if json.Unmarshal(input, &support) == nil && support.FilePath != "" {
-						activation, _ := json.Marshal(map[string]string{"handle": support.Handle})
-						mainBody, loadErr := resolveSkillView(catalog, activation)
-						if loadErr == nil {
-							_, loadErr = prepareSkillView(ctx, mainBody)
-						}
-						if loadErr != nil {
-							return loadErr.Error(), true, true, nil
-						}
-					}
-
-					body, err = prepareSkillView(ctx, body)
 				}
 				if err != nil {
 					return err.Error(), true, true, nil
 				}
-				return body, true, false, nil
+				return view.body, true, false, nil
 			case "skills_list":
 				if !includeLibraryTools {
 					break
 				}
-				body, err := resolveSkillsListFiltered(globalRoot, projectRoot, input, includePath)
+				body, err := agenttools.RunFileRead(ctx, func(ctx context.Context) (string, error) {
+					return resolveSkillsListFiltered(ctx, globalRoot, projectRoot, input, includePath)
+				})
 				if err != nil {
 					return err.Error(), true, true, nil
 				}
@@ -213,91 +206,45 @@ func FilteredSkillRuntimeTools(catalog *Catalog, globalRoot, projectRoot string,
 	return skillRuntimeTools(catalog, globalRoot, projectRoot, inspector, true, false, includePath)
 }
 
-func resolveSkillsListFiltered(globalRoot, projectRoot string, input json.RawMessage, includePath func(string) bool) (string, error) {
+func resolveSkillsListFiltered(ctx context.Context, globalRoot, projectRoot string, input json.RawMessage, includePath func(string) bool) (string, error) {
 	scope := parseScope(input)
 	var out strings.Builder
-	hits := 0
-	if (scope == "global" || scope == "all") && globalRoot != "" {
-		skillsDir := filepath.Join(globalRoot, SkillsDir)
-		if body, ok := filteredIndexBodyWithFilter(SkillsIndexPath(globalRoot), skillsDir, "", includePath); ok {
-			fmt.Fprintf(&out, "=== global ===\n%s\n", strings.TrimRight(body, "\n"))
-			hits++
+	// Collect handles during the index scan. A project entry supersedes the
+	// global handle even when the project skill is disabled.
+	handles := make(map[string]bool)
+	for _, source := range []struct{ scope, root string }{{"global", globalRoot}, {"project", projectRoot}} {
+		if source.root == "" || (scope != "all" && scope != source.scope) {
+			continue
 		}
-	}
-	if (scope == "project" || scope == "all") && projectRoot != "" {
-		skillsDir := filepath.Join(projectRoot, SkillsDir)
-		if body, ok := filteredIndexBodyWithFilter(SkillsIndexPath(projectRoot), skillsDir, "", includePath); ok {
-			if hits > 0 {
-				out.WriteString("\n")
-			}
-			fmt.Fprintf(&out, "=== project ===\n%s\n", strings.TrimRight(body, "\n"))
-			hits++
+		body, err := filteredIndexBody(ctx, SkillsIndexPath(source.root), filepath.Join(source.root, SkillsDir), "", includePath, handles)
+		if err != nil {
+			return "", fmt.Errorf("skills_list: %w", err)
 		}
+		if body == "" {
+			continue
+		}
+		if out.Len() > 0 {
+			out.WriteString("\n")
+		}
+		fmt.Fprintf(&out, "=== %s ===\n%s\n", source.scope, strings.TrimRight(body, "\n"))
 	}
-	if hits == 0 {
+	if out.Len() == 0 {
 		return "(no top-level skills/SKILLS.md found for the requested scope)", nil
 	}
-	handles, err := standaloneViewHandlesFromCatalogFiltered(scope, globalRoot, projectRoot, includePath)
-	if err != nil {
-		return "", err
+	var names []string
+	for name, enabled := range handles {
+		if enabled {
+			names = append(names, name)
+		}
 	}
-	if len(handles) > 0 {
+	if len(names) > 0 {
+		sort.Strings(names)
 		out.WriteString("\n\n=== view_handles ===\n")
-		for _, handle := range handles {
-			fmt.Fprintf(&out, "- %s\n", handle)
+		for _, name := range names {
+			fmt.Fprintf(&out, "- standalone:%s\n", name)
 		}
 	}
 	return out.String(), nil
-}
-
-func standaloneViewHandlesFromCatalogFiltered(scope, globalRoot, projectRoot string, includePath func(string) bool) ([]string, error) {
-	useGlobal := scope == "global" || scope == "all"
-	useProject := scope == "project" || scope == "all"
-	catalogGlobal := ""
-	catalogProject := ""
-	if useGlobal {
-		catalogGlobal = globalRoot
-	}
-	if useProject {
-		catalogProject = projectRoot
-	}
-	catalog, err := BuildCatalog("skills-list", catalogGlobal, catalogProject)
-	if err != nil {
-		return nil, fmt.Errorf("skills_list: build view handles: %w", err)
-	}
-	var handles []string
-	for _, entry := range catalog.Entries() {
-		if includePath != nil && !includePath(entry.AbsolutePath) {
-			continue
-		}
-		for _, handle := range qualifiedSkillHandles(entry) {
-			if strings.HasPrefix(handle, "standalone:") {
-				handles = append(handles, handle)
-			}
-		}
-	}
-	return uniqueSortedStrings(handles), nil
-}
-
-func uniqueSortedStrings(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(values))
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func parseScope(input json.RawMessage) string {
@@ -323,50 +270,72 @@ func isValidSkillViewHandle(handle string) bool {
 	return handleShape.MatchString(handle) || qualifiedSkillViewHandleShape.MatchString(handle)
 }
 
-func resolveSkillView(catalog *Catalog, input json.RawMessage) (string, error) {
-	var params struct {
-		Handle   string `json:"handle"`
-		FilePath string `json:"file_path"`
-	}
-	if err := json.Unmarshal(input, &params); err != nil {
-		return "", fmt.Errorf("skill_view: invalid input: %w", err)
-	}
-	handle := strings.TrimSpace(params.Handle)
-	if !isValidSkillViewHandle(handle) {
-		return "", fmt.Errorf("skill_view: handle %q is not a valid skill_view handle", handle)
-	}
-	entry, ok, ambiguous := catalog.ResolveSkillHandle(handle)
-	if ambiguous {
-		return "", fmt.Errorf("skill_view: handle %q is ambiguous in this turn; use a qualified handle such as standalone:%s or agent:<agent>/%s", handle, handle, handle)
-	}
-	if !ok {
-		return "", fmt.Errorf("skill_view: handle %q is not in this turn's authorized index", handle)
-	}
-	if skillDisabledOnDisk(entry.AbsolutePath) {
-		return "", fmt.Errorf("skill_view: skill is disabled")
-	}
-	if strings.TrimSpace(params.FilePath) != "" {
-		return resolveSkillSupportFile(entry, params.FilePath)
-	}
-	body, err := os.ReadFile(entry.AbsolutePath)
-	if err != nil {
-		return "", fmt.Errorf("skill_view: read %q: %w", handle, err)
-	}
-	skillDir := filepath.Dir(entry.AbsolutePath)
-	view := skillViewResponse{
-		Handle:      handle,
-		Source:      string(entry.Source),
-		AgentKey:    entry.AgentKey,
-		Body:        substituteSkillDirTokens(string(body), skillDir),
-		SkillDir:    skillDir,
-		ScriptsDir:  filepath.Join(skillDir, "scripts"),
-		LinkedFiles: listLinkedSupportFiles(skillDir),
-	}
-	encoded, err := json.MarshalIndent(view, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("skill_view: encode %q: %w", handle, err)
-	}
-	return string(encoded), nil
+// A support-file request can also require the main skill for dependency setup.
+// Keep approval and installation outside the filesystem deadline.
+type skillRead struct{ body, activation string }
+
+func resolveSkillView(ctx context.Context, catalog *Catalog, input json.RawMessage, activate bool) (skillRead, error) {
+	return agenttools.RunFileRead(ctx, func(ctx context.Context) (skillRead, error) {
+		var params struct {
+			Handle   string `json:"handle"`
+			FilePath string `json:"file_path"`
+		}
+		if err := json.Unmarshal(input, &params); err != nil {
+			return skillRead{}, fmt.Errorf("skill_view: invalid input: %w", err)
+		}
+		handle := strings.TrimSpace(params.Handle)
+		if !isValidSkillViewHandle(handle) {
+			return skillRead{}, fmt.Errorf("skill_view: handle %q is not a valid skill_view handle", handle)
+		}
+		entry, ok, ambiguous := catalog.ResolveSkillHandle(handle)
+		if ambiguous {
+			return skillRead{}, fmt.Errorf("skill_view: handle %q is ambiguous in this turn; use a qualified handle such as standalone:%s or agent:<agent>/%s", handle, handle, handle)
+		}
+		if !ok {
+			return skillRead{}, fmt.Errorf("skill_view: handle %q is not in this turn's authorized index", handle)
+		}
+		support := strings.TrimSpace(params.FilePath) != ""
+		if support && !activate {
+			if skillDisabledOnDisk(ctx, entry.AbsolutePath) {
+				return skillRead{}, fmt.Errorf("skill_view: skill is disabled")
+			}
+			body, err := resolveSkillSupportFile(ctx, entry, params.FilePath)
+			return skillRead{body: body}, err
+		}
+		enabled, err := skillPreference(ctx, entry.AbsolutePath)
+		if err != nil {
+			return skillRead{}, fmt.Errorf("skill_view: read preference: %w", err)
+		}
+		if enabled != nil && !*enabled {
+			return skillRead{}, fmt.Errorf("skill_view: skill is disabled")
+		}
+		body, err := agenttools.ReadRegularFile(ctx, entry.AbsolutePath)
+		if err != nil {
+			return skillRead{}, fmt.Errorf("skill_view: read %q: %w", handle, err)
+		}
+		if enabled == nil && disabledByHeader(bytes.NewReader(body)) {
+			return skillRead{}, fmt.Errorf("skill_view: skill is disabled")
+		}
+		skillDir := filepath.Dir(entry.AbsolutePath)
+		view := skillViewResponse{
+			Handle:      handle,
+			Source:      string(entry.Source),
+			AgentKey:    entry.AgentKey,
+			Body:        substituteSkillDirTokens(string(body), skillDir),
+			SkillDir:    skillDir,
+			ScriptsDir:  filepath.Join(skillDir, "scripts"),
+			LinkedFiles: listLinkedSupportFiles(ctx, skillDir),
+		}
+		encoded, err := json.MarshalIndent(view, "", "  ")
+		if err != nil {
+			return skillRead{}, fmt.Errorf("skill_view: encode %q: %w", handle, err)
+		}
+		if support {
+			content, err := resolveSkillSupportFile(ctx, entry, params.FilePath)
+			return skillRead{body: content, activation: string(encoded)}, err
+		}
+		return skillRead{body: string(encoded)}, nil
+	})
 }
 
 type skillViewResponse struct {
@@ -396,7 +365,7 @@ type skillSupportFileResponse struct {
 	Content  string `json:"content"`
 }
 
-func resolveSkillSupportFile(entry Entry, requested string) (string, error) {
+func resolveSkillSupportFile(ctx context.Context, entry Entry, requested string) (string, error) {
 	rel, err := cleanSupportFilePath(requested)
 	if err != nil {
 		return "", fmt.Errorf("skill_view: %w", err)
@@ -406,7 +375,7 @@ func resolveSkillSupportFile(entry Entry, requested string) (string, error) {
 	if err := ensureInsideSkillDir(skillDir, abs); err != nil {
 		return "", fmt.Errorf("skill_view: %w", err)
 	}
-	data, err := os.ReadFile(abs)
+	data, err := agenttools.ReadRegularFile(ctx, abs)
 	if err != nil {
 		return "", fmt.Errorf("skill_view: read support file %q: %w", rel, err)
 	}
@@ -417,13 +386,16 @@ func resolveSkillSupportFile(entry Entry, requested string) (string, error) {
 	return string(encoded), nil
 }
 
-func listLinkedSupportFiles(skillDir string) map[string][]string {
+func listLinkedSupportFiles(ctx context.Context, skillDir string) map[string][]string {
 	out := map[string][]string{}
 	for _, kind := range []string{"references", "templates", "scripts", "assets"} {
 		root := filepath.Join(skillDir, kind)
 		var files []string
 		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+			if ctx.Err() != nil {
+				return filepath.SkipAll
+			}
+			if err != nil || d.IsDir() || (d.Type() != 0 && d.Type()&os.ModeSymlink == 0) {
 				return nil
 			}
 			rel, err := filepath.Rel(root, path)
