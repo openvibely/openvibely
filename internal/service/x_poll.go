@@ -57,6 +57,24 @@ type xGapRecovery struct {
 	retry  <-chan time.Time
 }
 
+// Pin the first request before live handoffs resume. A failure before the
+// first response has no page token to save, even though the gap is still open.
+func (r *xRuntime) pinRecovery(ctx context.Context, lease string) (string, error) {
+	cursor, saved, err := r.db.Checkpoint(ctx, r.c.ID)
+	if err != nil || strings.HasPrefix(saved, "x-poll:") {
+		return cursor, err
+	}
+	state := xPollState{Since: cursor}
+	if cursor == "" && r.opts.ConnectedAt.IsZero() {
+		if start, ok := strings.CutPrefix(saved, "x-start:"); ok {
+			state.Start = start
+		} else {
+			state.Start = time.Now().UTC().Format(time.RFC3339)
+		}
+	}
+	return cursor, r.savePollState(ctx, lease, &state)
+}
+
 func (g *xGapRecovery) schedule(err error) {
 	next, delay := xRetryBackoff(g.delay, err)
 	if err == nil || errors.Is(err, channel.ErrTerminal) {

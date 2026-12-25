@@ -190,7 +190,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				if catchUp {
 					catchUp, pollHealthy, pollTimer = false, false, nil
 					if !recovery.active {
-						recovery.cursor, _, err = r.db.Checkpoint(ctx, r.c.ID)
+						recovery.cursor, err = r.pinRecovery(ctx, gen.Lease)
 						if err != nil {
 							return err
 						}
