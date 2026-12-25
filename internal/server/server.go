@@ -1216,7 +1216,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		hostedPendingStore = auth.NewPendingStore(srvCtx, time.Now)
 	}
 
-	llmSvc.ProjectComputerService().StartIdleMaintenance(srvCtx)
 	backend.StartMaintenance(srvCtx)
 	updateDrain.StartExpirySupervisor(srvCtx)
 	workerSvc.Start(srvCtx)
@@ -1345,7 +1344,11 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	discordSvc.SetStartGate(local.Enabled)
 	xSvc.SetStartGate(local.Enabled)
 	if db, ok := localStores.ChannelConnections.(persistence.XStore); ok {
-		h.SetXAccounts(service.NewXAccounts(db, xSvc, os.Getenv("OV_X_GRANT_KEY"), os.Getenv("OV_X_REDIRECT_URI"), nil))
+		accounts := service.NewXAccounts(db, xSvc, os.Getenv("OV_X_GRANT_KEY"), os.Getenv("OV_X_REDIRECT_URI"), nil)
+		h.SetXAccounts(accounts)
+		if accounts != nil {
+			oauthRefreshSvc.RegisterChannel(accounts.RefreshGrants)
+		}
 		go func() {
 			tick := time.NewTicker(15 * time.Second)
 			defer tick.Stop()
@@ -1482,6 +1485,8 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 
 	boundAddr := ln.Addr().String()
 
+	// Handler initialization must finish wiring the broadcaster before maintenance.
+	llmSvc.ProjectComputerService().StartIdleMaintenance(srvCtx)
 	sharedAccountUsage.Start()
 	oauthRefreshSvc.SetAfterRefresh(h.RefreshProviderCatalogs)
 	oauthRefreshSvc.Start(srvCtx)

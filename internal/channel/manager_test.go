@@ -360,3 +360,25 @@ func TestChannelDiscordDestination(t *testing.T) {
 	require.True(t, m.Send(ctx, a, check).OK)
 	require.Equal(t, a, f.writes[1])
 }
+
+func TestChannelTemporaryRefreshOutlastsStartupRetries(t *testing.T) {
+	m := NewManager(1, nil)
+	m.backoff = time.Millisecond
+	defer m.Shutdown(context.Background())
+	var attempts, active atomic.Int32
+	ready := make(chan Generation, 1)
+	m.Register("x", func(ctx context.Context, c Connection) (Runtime, error) {
+		if attempts.Add(1) <= 9 {
+			return nil, ErrRefreshPending
+		}
+		active.Add(1)
+		return &fake{c, &active, ready}, nil
+	})
+	require.NoError(t, m.Reload([]Connection{{ID: "idle", Account: "11", Scope: "app", Provider: "x", CredentialRef: "fixture", Enabled: true, Revision: 1}}))
+	select {
+	case <-ready:
+		require.EqualValues(t, 10, attempts.Load())
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh retries stopped")
+	}
+}

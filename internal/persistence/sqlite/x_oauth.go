@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -141,7 +142,8 @@ func (s *ChannelStore) XPause(ctx context.Context, client string, until int64) e
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_apps SET paused=max(paused,?) WHERE client=?`, until, client))
 }
 func (s *ChannelStore) XProblem(ctx context.Context, g persistence.XGrant, msg string) error {
-	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET problem=? WHERE connection=? AND version=?`, msg, g.C.ID, g.Version))
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET problem=? WHERE connection=? AND version=? AND problem<>'reauthorize'
+ AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled AND revision=?)`, msg, g.C.ID, g.Version, g.C.ID, g.C.Revision))
 }
 func (s *ChannelStore) XEffect(ctx context.Context, id, key, outcome string) error {
 	if outcome == "" {
@@ -214,4 +216,18 @@ func (s *ChannelStore) XResumeAt(ctx context.Context, g persistence.XGrant) (int
 
 func (s *ChannelStore) XSubscription(ctx context.Context, c channel.Connection, id string) error {
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET subscription=? WHERE connection=? AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND revision=?)`, id, c.ID, c.ID, c.Revision))
+}
+
+func (s *ChannelStore) TryAcquireOAuthRefreshLease(ctx context.Context, id, owner string, now time.Time, duration time.Duration) (bool, error) {
+	result, err := execBoundSQLite(ctx, s.db, `INSERT INTO channel_refresh_leases(connection,owner,expires) VALUES(?,?,?)
+ ON CONFLICT(connection) DO UPDATE SET owner=excluded.owner,expires=excluded.expires WHERE expires<=?`, id, owner, now.Add(duration).UnixMilli(), now.UnixMilli())
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+func (s *ChannelStore) ReleaseOAuthRefreshLease(ctx context.Context, id, owner string) error {
+	_, err := execBoundSQLite(ctx, s.db, `DELETE FROM channel_refresh_leases WHERE connection=? AND owner=?`, id, owner)
+	return err
 }
