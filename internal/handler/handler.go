@@ -925,6 +925,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.PUT("/projects/:id", h.UpdateProject)
 	e.DELETE("/projects/:id", h.DeleteProject)
 	e.GET("/projects/:id/edit", h.EditProjectDialog)
+	e.GET("/projects/:id/repository-sync", h.RepositorySync)
+	e.POST("/projects/:id/repository-sync", h.RepositorySync)
 	e.GET("/projects/:id/sharing", h.ProjectSharing)
 	e.POST("/projects/:id/sharing", h.UpdateProjectSharing)
 	e.GET("/computer", h.ProjectComputerSelectedPage)

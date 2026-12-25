@@ -1409,6 +1409,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	// calls. Without this, provider tooling runs in the OpenVibely server
 	// directory instead of the project's configured directory.
 	workDir := ""
+	var automaticSync *models.Project
 	repoDir := "" // original repo dir (for worktree setup and post-execution)
 	managedWorktree := false
 	startupWorktreeContext := ""
@@ -1436,6 +1437,9 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 				s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 				return exec, llmcontracts.ChatContext{}, fmt.Errorf("repo path missing: %s", errMsg)
 			}
+			if project.RepositorySync.Trigger == models.SyncBeforeTask {
+				automaticSync = project
+			}
 			repoDir = project.RepoPath
 			workDir = project.RepoPath
 			applog.Debugf("[agent-svc] ExecuteTaskWithAgent using project workDir=%s", workDir)
@@ -1448,8 +1452,14 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	// Built-in agents that intentionally write directly to project-owned scoped
 	// directories, such as memory consolidation, disable runtime worktrees in
 	// their agent config.
-	if useRuntimeWorktree && s.worktreeSvc != nil && repoDir != "" && task.Category != models.CategoryChat && IsGitRepo(repoDir) {
-		wtPath, wtBranch, wtErr := s.worktreeSvc.SetupWorktree(ctx, &task, repoDir)
+	if s.worktreeSvc != nil && repoDir != "" && task.Category != models.CategoryChat && (automaticSync != nil || (useRuntimeWorktree && IsGitRepo(repoDir))) {
+		var wtPath, wtBranch string
+		var wtErr error
+		if useRuntimeWorktree {
+			wtPath, wtBranch, wtErr = s.worktreeSvc.SetupWorktree(ctx, &task, repoDir)
+		} else {
+			_, wtErr = s.worktreeSvc.SyncRepository(ctx, automaticSync, automaticSync.RepositorySync)
+		}
 		if wtErr != nil {
 			errMsg := fmt.Sprintf("setting up isolated task worktree: %v", wtErr)
 			applog.Infof("[agent-svc] ExecuteTaskWithAgent worktree setup failed task=%s; refusing to use main repo: %v", task.ID, wtErr)

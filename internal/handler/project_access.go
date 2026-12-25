@@ -77,7 +77,7 @@ func (h *Handler) projectAccessBoundary(next echo.HandlerFunc) echo.HandlerFunc 
 				case http.MethodPut:
 					permission = authz.Manage
 				}
-			case "/projects/:id/edit", "/projects/:id/reclone":
+			case "/projects/:id/edit", "/projects/:id/repository-sync", "/projects/:id/reclone":
 				permission = authz.Manage
 			}
 			if permission != "" {

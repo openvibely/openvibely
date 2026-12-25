@@ -68,13 +68,14 @@ func (ws *WorktreeService) WithRepositoryMutation(repoDir string, mutate func() 
 
 // WorktreeService manages git worktrees for task isolation.
 type WorktreeService struct {
-	gitWorker    *WorkerService
-	taskRepo     persistence.TaskStore
-	projectRepo  persistence.ProjectStore
-	settingsRepo persistence.SettingsStore
-	llmSvc       *LLMService
-	taskGoalSvc  *TaskGoalService
-	onAutoMerge  func(ctx context.Context, taskID, repoDir, targetBranch string)
+	gitWorker       *WorkerService
+	syncCredentials *GitHubService
+	taskRepo        persistence.TaskStore
+	projectRepo     persistence.ProjectStore
+	settingsRepo    persistence.SettingsStore
+	llmSvc          *LLMService
+	taskGoalSvc     *TaskGoalService
+	onAutoMerge     func(ctx context.Context, taskID, repoDir, targetBranch string)
 }
 
 // repositoryMutationLeases is process-wide because handler, worker, and
@@ -89,6 +90,9 @@ func NewWorktreeService(taskRepo persistence.TaskStore, projectRepo persistence.
 		settingsRepo: settingsRepo,
 	}
 }
+
+// SetSyncCredentials supplies the owning server's Git identity for repository fetches.
+func (ws *WorktreeService) SetSyncCredentials(github *GitHubService) { ws.syncCredentials = github }
 
 // SetLLMService sets the LLM service for AI-assisted conflict resolution.
 func (ws *WorktreeService) SetLLMService(llmSvc *LLMService) {
@@ -220,8 +224,26 @@ func (ws *WorktreeService) SetupFollowupWorktree(ctx context.Context, task *mode
 
 func (ws *WorktreeService) setupWorktree(ctx context.Context, task *models.Task, repoDir string, continueFromCurrentTarget bool) (worktreePath string, branchName string, err error) {
 	err = ws.WithRepositoryMutation(repoDir, func() error {
+		// Keep fetch, target update and creation under the same writer lock.
+		// Network waits must not hold the worktree lifecycle lock.
+		syncBranch := ""
+		if ws.projectRepo != nil && task.ProjectID != "" {
+			project, loadErr := ws.projectRepo.GetByID(ctx, task.ProjectID)
+			if loadErr != nil {
+				return fmt.Errorf("loading repository sync settings: %w", loadErr)
+			}
+			if project != nil && project.RepositorySync.Trigger == models.SyncBeforeTask {
+				if project.RepoPath != repoDir {
+					return errors.New("project checkout changed before sync")
+				}
+				if _, syncErr := ws.syncRepositoryLocked(ctx, project, project.RepositorySync); syncErr != nil {
+					return fmt.Errorf("repository sync: %w", syncErr)
+				}
+				syncBranch = project.RepositorySync.Branch
+			}
+		}
 		var setupErr error
-		worktreePath, branchName, setupErr = ws.setupWorktreeUnlocked(ctx, task, repoDir, continueFromCurrentTarget)
+		worktreePath, branchName, setupErr = ws.setupWorktreeUnlocked(ctx, task, repoDir, continueFromCurrentTarget, syncBranch)
 		return setupErr
 	})
 	return worktreePath, branchName, err
@@ -287,7 +309,7 @@ func CreateTaskCheckout(ctx context.Context, repoDir, worktreePath, branchName, 
 	return nil
 }
 
-func (ws *WorktreeService) setupWorktreeUnlocked(ctx context.Context, task *models.Task, repoDir string, continueFromCurrentTarget bool) (worktreePath string, branchName string, err error) {
+func (ws *WorktreeService) setupWorktreeUnlocked(ctx context.Context, task *models.Task, repoDir string, continueFromCurrentTarget bool, syncBranch string) (worktreePath string, branchName string, err error) {
 	lock := worktreeLifecycleLock(repoDir)
 	lock.Lock()
 	defer lock.Unlock()
@@ -296,6 +318,9 @@ func (ws *WorktreeService) setupWorktreeUnlocked(ctx context.Context, task *mode
 	}
 
 	baseRef := ws.resolveWorktreeBaseRef(ctx, task, repoDir, continueFromCurrentTarget)
+	if syncBranch != "" && task.BaseCommitSHA == "" && task.BaseBranch == "" && task.MergeTargetBranch == "" && ws.getGlobalMergeTarget(ctx) == "" {
+		baseRef = syncBranch
+	}
 	if baseRef == "" {
 		return "", "", fmt.Errorf("could not resolve base ref for task %s", task.ID)
 	}

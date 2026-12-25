@@ -172,6 +172,17 @@ To update an existing project:
 2. Open the tab's context menu and choose `Project Settings`, or use the selector's settings control.
 3. Update fields and save.
 
+## Sync a repository
+
+Open **Project Settings → Repository Sync** (**Sync** on mobile). You need permission to manage the project. Choose a remote and an existing local branch. OpenVibely fetches the branch of the same name from that remote. The defaults are `origin` when available, the repository's default branch, **Fast-forward only**, and **Manual only**.
+
+Use the refresh icon to sync the displayed selection immediately. Choose **Save** to keep your settings. To update the branch before new tasks start, including webhook tasks, select **Before every task** and save. A failed automatic sync stops task startup. Switch back to **Manual only** to disable it.
+
+- **Fast-forward only** stops if the local branch has commits missing from the remote or the selected checkout has tracked edits.
+- **Mirror upstream** resets the selected branch to the remote commit. It can discard local commits, including unpushed merges. If checked out, it also discards tracked edits and can remove untracked files in the way. Automatic mirror asks for confirmation when you save and runs without further prompts.
+
+Existing task worktrees keep their own commits. Explicit task targets still take precedence when creating a worktree.
+
 ## Switch Projects
 
 Project tabs can be dragged to reorder them. Open tabs, their order, and each project's last page are restored across restarts. Use Command/Ctrl+Shift+Left or Right to switch tabs and Command/Ctrl+Shift+K to open the project menu.
