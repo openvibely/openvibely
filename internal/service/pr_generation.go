@@ -46,11 +46,13 @@ func (s *LLMService) GenerateManualPR(ctx context.Context, t *models.Task, base 
 	if base == "" {
 		base = GetDefaultBranchContext(ctx, dir)
 	}
-	localBase := t.MergeTargetBranch
-	if localBase == "" {
-		localBase = base
-	}
+	localBase := base
 	mergeBase, err := defaultRunGit(ctx, dir, nil, "merge-base", "refs/heads/"+localBase, "HEAD")
+	// An upstream target may have no local branch. Keep the task's local baseline in that case.
+	if err != nil && t.MergeTargetBranch != "" && t.MergeTargetBranch != base {
+		localBase = t.MergeTargetBranch
+		mergeBase, err = defaultRunGit(ctx, dir, nil, "merge-base", "refs/heads/"+localBase, "HEAD")
+	}
 	if err != nil {
 		return "", ""
 	}
