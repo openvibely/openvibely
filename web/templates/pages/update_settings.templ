@@ -2,6 +2,7 @@ package pages
 
 import (
  "net/url"
+ "github.com/openvibely/openvibely/internal/buildinfo"
  "github.com/openvibely/openvibely/internal/models"
  "github.com/openvibely/openvibely/internal/update"
  "github.com/openvibely/openvibely/web/templates/layout"
@@ -24,49 +25,58 @@ templ UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapsho
  #update-settings-content .btn{font-size:12px;height:32px;min-height:32px;font-weight:500;border-radius:7px;padding:0 14px}
  </style>
  <h1 style="margin-bottom:5px">App updates</h1>
- <div class="setting-row" style="flex-wrap:wrap;gap:12px">
-  <div class="label-copy">
-   <div>Version { snapshot.CurrentVersion }</div>
-   <div id="update-check-result" class="muted" role="status">
-    if snapshot.Distribution == "source" {
-     Update checks are unavailable for source builds.
-    }
+ if snapshot.Distribution == buildinfo.DistributionHosted {
+  <div class="setting-row">
+   <div class="label-copy">
+    <div>Version { snapshot.CurrentVersion }</div>
+    <div class="muted">Your host manages updates automatically.</div>
    </div>
   </div>
-  <button type="button" class="btn btn-outline" disabled?={ snapshot.Distribution == "source" }
-   hx-post={ "/settings/updates?project_id=" + url.QueryEscape(projectID) } hx-vals='{"action":"check"}'
-   hx-target="#update-check-result" hx-disabled-elt="this"
-   hx-on::before-request="event.detail.target.textContent = 'Checking for updates…'"
-   hx-on::after-request="if (event.detail.successful) window.refreshGlobalSystemUpdateIndicators?.(); else event.detail.target.textContent = 'Could not check for updates. Please try again.'"
-  >Check for updates</button>
- </div>
- <form method="post" action={ templ.SafeURL("/settings/updates?project_id=" + url.QueryEscape(projectID)) } hx-post={ "/settings/updates?project_id=" + url.QueryEscape(projectID) } hx-target="#update-settings-content" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
-  <div class="setting-row">
-   <div class="label-copy"><label for="automatic-updates">Automatic updates</label><div class="muted">Download and install new versions automatically.</div></div>
-   <input id="automatic-updates" name="automatic_updates" value="true" type="checkbox" class="toggle toggle-sm" checked?={ snapshot.AutomaticUpdates }/>
+ } else {
+  <div class="setting-row" style="flex-wrap:wrap;gap:12px">
+   <div class="label-copy">
+    <div>Version { snapshot.CurrentVersion }</div>
+    <div id="update-check-result" class="muted" role="status">
+     if snapshot.Distribution == "source" {
+      Update checks are unavailable for source builds.
+     }
+    </div>
+   </div>
+   <button type="button" class="btn btn-outline" disabled?={ snapshot.Distribution == "source" }
+    hx-post={ "/settings/updates?project_id=" + url.QueryEscape(projectID) } hx-vals='{"action":"check"}'
+    hx-target="#update-check-result" hx-disabled-elt="this"
+    hx-on::before-request="event.detail.target.textContent = 'Checking for updates…'"
+    hx-on::after-request="if (event.detail.successful) window.refreshGlobalSystemUpdateIndicators?.(); else event.detail.target.textContent = 'Could not check for updates. Please try again.'"
+   >Check for updates</button>
   </div>
-  if !snapshot.AutomaticUpdatesSupported {
-   <p class="muted" role="status">Automatic installation is unavailable for this installation.</p>
-  }
-  if snapshot.ConfigurationError != "" {
-   <p class="text-error">{ snapshot.ConfigurationError }</p>
-  }
-  if message != "" {
-   <span hidden data-update-settings-error>{ message }</span>
-  }
-  <div class="settings-footer">
-   if saved {
-    <span class="text-xs opacity-60" role="status">Update settings saved.</span>
+  <form method="post" action={ templ.SafeURL("/settings/updates?project_id=" + url.QueryEscape(projectID)) } hx-post={ "/settings/updates?project_id=" + url.QueryEscape(projectID) } hx-target="#update-settings-content" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
+   <div class="setting-row">
+    <div class="label-copy"><label for="automatic-updates">Automatic updates</label><div class="muted">Download and install new versions automatically.</div></div>
+    <input id="automatic-updates" name="automatic_updates" value="true" type="checkbox" class="toggle toggle-sm" checked?={ snapshot.AutomaticUpdates }/>
+   </div>
+   if !snapshot.AutomaticUpdatesSupported {
+    <p class="muted" role="status">Automatic installation is unavailable for this installation.</p>
    }
-   <button class="btn btn-primary" type="submit">Save changes</button>
-  </div>
- </form>
- <script>
- (()=>{
-  const root=document.getElementById('update-settings-content');if(!root||root.dataset.bound)return;root.dataset.bound='true';
-  const error=root.querySelector('[data-update-settings-error]');if(error)window.showToast?.(error.textContent,'error');
- })();
- </script>
+   if snapshot.ConfigurationError != "" {
+    <p class="text-error">{ snapshot.ConfigurationError }</p>
+   }
+   if message != "" {
+    <span hidden data-update-settings-error>{ message }</span>
+   }
+   <div class="settings-footer">
+    if saved {
+     <span class="text-xs opacity-60" role="status">Update settings saved.</span>
+    }
+    <button class="btn btn-primary" type="submit">Save changes</button>
+   </div>
+  </form>
+  <script>
+  (()=>{
+   const root=document.getElementById('update-settings-content');if(!root||root.dataset.bound)return;root.dataset.bound='true';
+   const error=root.querySelector('[data-update-settings-error]');if(error)window.showToast?.(error.textContent,'error');
+  })();
+  </script>
+ }
  </div>
 }
 
