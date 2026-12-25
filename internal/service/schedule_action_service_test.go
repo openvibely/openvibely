@@ -978,14 +978,21 @@ func TestScheduleActionModifySpringForward(t *testing.T) {
 	}
 }
 
+func TestNextScheduleActionWeekdayPendingMove(t *testing.T) {
+	nine := time.Date(2040, 1, 6, 9, 0, 0, 0, time.UTC)
+	moves := map[int64]int64{nine.Unix(): nine.Add(2 * time.Hour).Unix()}
+	require.Equal(t, nine, nextScheduleActionWeekday(nine.Add(time.Hour), nine.Weekday(), 9, 0, moves))
+	require.Equal(t, nine.AddDate(0, 0, 7), nextScheduleActionWeekday(nine.Add(3*time.Hour), nine.Weekday(), 9, 0, moves))
+}
+
 func TestNextScheduleActionWeekdaySpringForward(t *testing.T) {
 	loc, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	sunday := time.Date(2036, 3, 9, 3, 0, 0, 0, loc)
 	for _, now := range []time.Time{sunday.AddDate(0, 0, -1), sunday} {
-		require.Equal(t, sunday.Add(30*time.Minute), nextScheduleActionWeekday(now, time.Sunday, 2, 30))
+		require.Equal(t, sunday.Add(30*time.Minute), nextScheduleActionWeekday(now, time.Sunday, 2, 30, nil))
 	}
-	require.Equal(t, time.Date(2036, 3, 16, 2, 30, 0, 0, loc), nextScheduleActionWeekday(sunday.Add(time.Hour), time.Sunday, 2, 30))
+	require.Equal(t, time.Date(2036, 3, 16, 2, 30, 0, 0, loc), nextScheduleActionWeekday(sunday.Add(time.Hour), time.Sunday, 2, 30, nil))
 }
 
 func TestScheduleActionFirstRunInDSTGap(t *testing.T) {
@@ -1015,6 +1022,47 @@ func TestScheduleActionFirstRunInDSTGap(t *testing.T) {
 				return
 			}
 			require.Equal(t, want, next.In(saved.Location()).Format("2006-01-02 15:04"))
+		})
+	}
+}
+
+func TestScheduleActionModifyNamedWeekdayPreservesMatchingMoves(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	project := &models.Project{Name: "Chat recurrence"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Review", Prompt: "Review changes", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	svc := NewScheduleActionService(env.Tasks, env.Schedules)
+	now := time.Now().UTC()
+	nine := time.Date(now.Year(), now.Month(), now.Day()+1, 9, 0, 0, 0, time.UTC)
+	days := []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
+	for _, tc := range []struct {
+		name   string
+		offset int
+		zone   string
+	}{
+		{"next day", 0, "UTC"}, {"different day", 1, "UTC"}, {"different timezone", 1, "America/Los_Angeles"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+			require.NoError(t, env.Schedules.Create(ctx, s))
+			require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, project.ID, []string{s.ID}, func(row *models.Schedule) error {
+				return row.MoveOccurrences([]int64{nine.Unix(), nine.AddDate(0, 0, 1).Unix()}, func(at time.Time) time.Time { return at.Add(2 * time.Hour) }, now)
+			}))
+			day := nine.AddDate(0, 0, tc.offset)
+			_, err := svc.Modify(ctx, project.ID, ModifyScheduleRequest{ScheduleID: s.ID, Repeat: "weekly", Timezone: tc.zone, Days: []string{days[day.Weekday()]}})
+			require.NoError(t, err)
+			saved, err := env.Schedules.GetByID(ctx, s.ID)
+			require.NoError(t, err)
+			loc, err := time.LoadLocation(tc.zone)
+			require.NoError(t, err)
+			anchor := time.Date(day.Year(), day.Month(), day.Day(), 9, 0, 0, 0, loc)
+			moved := anchor.Add(2 * time.Hour).UTC()
+			following := anchor.AddDate(0, 0, 7).UTC()
+			require.Equal(t, map[int64]int64{anchor.Unix(): moved.Unix()}, saved.OccurrenceMoves)
+			require.Equal(t, &moved, saved.NextRun)
+			require.Equal(t, &following, saved.ComputeNextRun(moved))
 		})
 	}
 }
