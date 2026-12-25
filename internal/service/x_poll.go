@@ -262,8 +262,8 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 		}
 		token = result.Meta.Next
 		if token != "" && seen[token] {
+			// A repeated token ends this batch without replaying earlier pages.
 			token = ""
-			pageErr = errXInvalidPage
 		}
 		state.Token = token
 		if partial {

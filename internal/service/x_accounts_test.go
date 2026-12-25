@@ -1087,8 +1087,6 @@ func TestXPollPagination(t *testing.T) {
 					switch mode {
 					case "resume", "expired":
 						return 503, "{}"
-					case "repeated":
-						return 200, `{"meta":{"next_token":"page9"}}`
 					}
 				}
 				if mode == "expired" && len(requests) == 10 {
@@ -1097,11 +1095,13 @@ func TestXPollPagination(t *testing.T) {
 				next := ""
 				if page < 9 {
 					next = fmt.Sprintf("page%d", page+1)
+				} else if mode == "repeated" {
+					next = token
 				}
 				return 200, fmt.Sprintf(`{"data":[{"id":"%d","author_id":"77","conversation_id":"99","text":"hello","created_at":%q}],"meta":{"next_token":%q}}`, 110-page, time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), next)
 			}
 			err = r.pollMentions(ctx, "poll")
-			if mode != "complete" {
+			if mode == "resume" || mode == "expired" {
 				require.Error(t, err)
 				require.Len(t, requests, 9)
 				queued, e := r.base.threadInputRepo.ListPendingForChat(ctx, origin.Project)
@@ -1138,7 +1138,17 @@ func TestXPollPagination(t *testing.T) {
 			case "expired":
 				require.Equal(t, []string{"page9", ""}, requests[9:11])
 			case "repeated":
-				require.Equal(t, "", requests[9])
+				require.Len(t, requests, 9)
+				api.Hook = func(req *http.Request) (int, string) {
+					q := req.URL.Query()
+					require.Equal(t, "109", q.Get("since_id"))
+					require.Empty(t, q.Get("pagination_token"))
+					return 200, `{"data":[{"id":"110","author_id":"77","conversation_id":"99","text":"new command","created_at":"2025-01-01T00:00:00Z"}]}`
+				}
+				require.NoError(t, r.pollMentions(ctx, "poll"))
+				queued, err = r.base.threadInputRepo.ListPendingForChat(ctx, origin.Project)
+				require.NoError(t, err)
+				require.Len(t, queued, 9)
 			}
 		})
 	}
