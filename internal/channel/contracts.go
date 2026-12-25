@@ -54,14 +54,17 @@ func (a Action) discordThreadReply() bool {
 		o.AdmissionTarget != "" && o.AdmissionTarget != o.Conversation
 }
 
+const MediaUploadFailureMessage = "Media upload failed. Post was not sent."
+
 type Result struct {
-	OK, SafeToRetry bool
-	PendingReview   bool
-	PendingFollow   bool   `json:",omitempty"`
-	Blocked         bool   // Confirmed rejection before a provider write.
-	Data            []byte // Typed JSON response from a managed request.
-	MessageID       string
-	RetryAfter      time.Duration // Provider delay for confirmed retryable failures.
+	OK, SafeToRetry   bool
+	PendingReview     bool
+	MediaUploadFailed bool   `json:",omitempty"`
+	PendingFollow     bool   `json:",omitempty"`
+	Blocked           bool   // Confirmed rejection before a provider write.
+	Data              []byte // Typed JSON response from a managed request.
+	MessageID         string
+	RetryAfter        time.Duration // Provider delay for confirmed retryable failures.
 }
 type Policy func(context.Context, Action) error
 

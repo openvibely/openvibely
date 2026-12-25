@@ -88,6 +88,9 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 			return echo.NewHTTPError(403)
 		}
 		out := h.channelMessageRouter.XAction(ctx, project, in)
+		if out.MediaUploadFailed {
+			return echo.NewHTTPError(http.StatusBadGateway, channel.MediaUploadFailureMessage)
+		}
 		if out.Blocked && !out.PendingReview {
 			return echo.NewHTTPError(403, "X action blocked")
 		}

@@ -86,6 +86,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, err)
 	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
 	longPoll := strings.Repeat("Review this release. ", 17) + "Do not publish. Draft only."
+	var rejectUpload, losePostResponse atomic.Bool
 	var allowPoll, rejectNext, throttleNext, privateFollow, failRemoval atomic.Bool
 	var removals atomic.Int32
 	polls := make(chan string, 8)
@@ -98,6 +99,12 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		}
 		if req.Method == http.MethodPost && req.URL.Path == "/2/users/11/following" && privateFollow.Swap(false) {
 			return 200, `{"data":{"following":false,"pending_follow":true}}`
+		}
+		if req.URL.Path == "/2/media/upload/81/finalize" && rejectUpload.Swap(false) {
+			return 400, `{}`
+		}
+		if req.URL.Path == "/2/tweets" && losePostResponse.Swap(false) {
+			return 201, `{"data":`
 		}
 		if req.URL.Path == "/2/tweets" && throttleNext.Swap(false) {
 			return 429, `{"limit_scope":"user","retry_after":1}`
@@ -344,8 +351,20 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	mediaChange.Edits = []channel.Edit{{IDs: []string{""}, Field: "actions.media", Op: "mode", Mode: "ask"}}
 	_, err = router.Permissions(ctx, p.ID, []channel.Changes{mediaChange}, true)
 	require.NoError(t, err)
-	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "approved image", Media: "iVBORw0KGgo="}).PendingReview)
+	image := XAction{Connection: first, Operation: "media", Text: "approved image", Media: "iVBORw0KGgo="}
+	rejectUpload.Store(true)
+	beforeUpload := len(api.Writes)
+	require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
+	approveWithMessage("Media upload failed. Post was not sent.")
+	require.Len(t, api.Writes, beforeUpload)
+	require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
 	approve()
+	require.Equal(t, []string{"11:approved image"}, api.Writes[beforeUpload:])
+	image.Text = "lost media post response"
+	losePostResponse.Store(true)
+	require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
+	approveWithMessage("Channel delivery outcome: unknown")
+	require.False(t, losePostResponse.Load())
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "video", Media: "AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t"}).PendingReview)
 	approve()
 	privateFollow.Store(true)
