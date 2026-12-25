@@ -77,6 +77,7 @@ type AlertAttachment struct {
 
 type Alert struct {
 	Attachment           *AlertAttachment     `json:"attachment,omitempty"`
+	PageInstanceID       string               `json:"page_instance_id,omitempty"`
 	Publication          *AlertPublication    `json:"publication,omitempty"`
 	ID                   string               `json:"id"`
 	ProjectID            string               `json:"project_id"`
@@ -110,6 +111,7 @@ type Alert struct {
 // Full body text and structured metadata are intentionally available only from
 // Alert detail lookups.
 type AlertSummary struct {
+	PageInstanceID       string               `json:"page_instance_id,omitempty"`
 	IsPublication        bool                 `json:"is_publication,omitempty"`
 	ID                   string               `json:"id"`
 	ProjectID            string               `json:"project_id"`

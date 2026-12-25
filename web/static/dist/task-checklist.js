@@ -525,6 +525,8 @@
         const menu = box.querySelector('.ov-menu');
         const controls = box.lastElementChild.lastElementChild;
         const cluster = form.querySelector('[id="' + CSS.escape(form.id + '-action-cluster') + '"]');
+        const mention = cluster.querySelector('[data-mention-trigger]');
+        if (main && mention) controls.append(mention.cloneNode(true));
         const attach = cluster.querySelector('label').cloneNode(true);
         const files = cluster.querySelector('input[type=file]').cloneNode();
         attach.htmlFor = files.id = 'ov-mini-files';
