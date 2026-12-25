@@ -2,12 +2,14 @@ package sqlite
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -88,10 +90,10 @@ func TestXWriteAttemptAndContentGuards(t *testing.T) {
 	a, b := connect("11"), connect("22")
 	post := persistence.XWrite{ID: "one", Fingerprint: "text"}
 	require.NoError(t, s.XReserveWrite(ctx, a, post))
-	require.NoError(t, s.XFinishWrite(ctx, a.ID, post.ID, "100"))
+	require.NoError(t, s.XFinishWrite(ctx, a.ID, post, "100"))
 	reply := persistence.XWrite{ID: "two", Project: project, Operation: "reply", Fingerprint: "text"}
 	require.NoError(t, s.XReserveWrite(ctx, b, reply))
-	require.NoError(t, s.XFinishWrite(ctx, b.ID, reply.ID, "101"))
+	require.NoError(t, s.XFinishWrite(ctx, b.ID, reply, "101"))
 	reply.ID, reply.Fingerprint = "pending", "new"
 	require.NoError(t, s.XReserveWrite(ctx, b, reply))
 	pending, err := s.XUnconfirmedWrites(ctx, project, b)
@@ -106,7 +108,7 @@ func TestXWriteAttemptAndContentGuards(t *testing.T) {
 	post.ID = "four"
 	post.Fingerprint = "new"
 	require.Error(t, s.XReserveWrite(ctx, b, post)) // unconfirmed even after a restart
-	require.Error(t, s.XFinishWrite(ctx, a.ID, reply.ID, ""))
+	require.Error(t, s.XFinishWrite(ctx, a.ID, reply, ""))
 	pending, err = s.XUnconfirmedWrites(ctx, project, b)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
@@ -125,7 +127,7 @@ func TestXWriteAttemptAndContentGuards(t *testing.T) {
 	require.NoError(t, s.XReconcile(ctx, project, b, pending[0].Attempt, "102"))
 	reply.ID, reply.Fingerprint = "five", "other text"
 	require.NoError(t, s.XReserveWrite(ctx, b, reply))
-	require.Error(t, s.XFinishWrite(ctx, b.ID, "pending", ""))
+	require.Error(t, s.XFinishWrite(ctx, b.ID, persistence.XWrite{ID: "pending"}, ""))
 }
 
 func TestXRotateSharedApp(t *testing.T) {
@@ -343,4 +345,45 @@ func TestXToggleAndReauthorizationPreserveRestrictedOutboundTargets(t *testing.T
 	require.ErrorIs(t, check(live, "follow", "public", "77"), channel.ErrUnavailable)
 	_, err = verifiedMember(ctx, db, project, "receiver-22", "outbound.user", channel.Member{ID: "77"})
 	require.Error(t, err)
+}
+
+func TestXThreadProgressSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "thread.db")
+	db, err := database.New(path)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
+	project := createThreadInputProject(t, ctx, db).ID
+	s := NewChannelStore(db)
+	c := channel.Connection{ID: "one", Scope: "app", Account: "11", OwnerID: models.DefaultOrgID}
+	require.NoError(t, s.XCommit(ctx, project, persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}, false, false))
+	_, err = db.Exec(`INSERT INTO alerts(id,project_id,title,decision_state) VALUES('thread',?,'Review x thread','approved')`, project)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO channel_reviews(alert_id,payload,revision,expires,outcome) VALUES('thread','{}',1,unixepoch()+3600,'unknown')`)
+	require.NoError(t, err)
+	ctx = persistence.WithChannelReview(ctx, "thread")
+	// Interrupt dispatch without calling FinishReview, then reload from disk.
+	restart := func(expected string) {
+		t.Helper()
+		require.NoError(t, db.Close())
+		reopened, err := database.New(path)
+		require.NoError(t, err)
+		db = reopened
+		s = NewChannelStore(db)
+		var message string
+		require.NoError(t, db.QueryRow(`SELECT message FROM alerts WHERE id='thread'`).Scan(&message))
+		require.Equal(t, expected, message)
+		_, _, err = s.Review(ctx, project, "thread", "approved")
+		require.ErrorIs(t, err, channel.ErrConflict)
+	}
+	w := persistence.XWrite{ID: "first", Project: project, Operation: "thread", Fingerprint: "a", Thread: []channel.PostOutcome{channel.PostUnknown, channel.PostSkipped, channel.PostSkipped}}
+	require.NoError(t, s.XReserveWrite(ctx, c, w))
+	w.Thread[0] = channel.PostPublished
+	require.NoError(t, s.XFinishWrite(ctx, c.ID, w, "901"))
+	restart("X thread — 1 of 3 tweets published\nTweet 1 — Published\nTweet 2 — Not attempted\nTweet 3 — Not attempted")
+	w.ID, w.Fingerprint, w.Thread[1] = "second", "b", channel.PostUnknown
+	require.NoError(t, s.XReserveWrite(ctx, c, w))
+	restart("X thread — 1 of 3 tweets confirmed\nTweet 1 — Published\nTweet 2 — Delivery unknown\nTweet 3 — Not attempted")
+	w.ID = "retry"
+	require.Error(t, s.XReserveWrite(ctx, c, w))
 }

@@ -294,7 +294,14 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 		}
 		// Reserve before spending on the write or uploading its media. A
 		// conflicting attempt may have reached X, so never signal safe retry.
+		if len(result.Thread) > 0 {
+			w.Thread = result.Thread
+			w.Thread[i] = channel.PostUnknown
+		}
 		if err := r.db.XReserveWrite(ctx, r.c, w); err != nil {
+			if len(w.Thread) > 0 {
+				w.Thread[i] = channel.PostSkipped
+			}
 			result.Blocked = false
 			return result
 		}
@@ -310,7 +317,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 				media, err := r.upload(ctx, g, t, a, o.Project, check)
 				if err != nil {
 					// Only the upload may be uncertain. No public post was attempted.
-					_ = r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, "")
+					_ = r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w, "")
 					return channel.Result{Blocked: true, MediaUploadFailed: true}
 				}
 				payload["media"] = map[string][]string{"media_ids": {media}}
@@ -333,16 +340,17 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			attempted = true
 			return nil
 		})
-		if len(result.Thread) > 0 && attempted {
-			result.Thread[i] = channel.PostUnknown
-			if xRejected(err) {
-				result.Thread[i] = channel.PostRejected
-			}
-		}
 		if err != nil {
+			if len(w.Thread) > 0 {
+				if !attempted {
+					w.Thread[i] = channel.PostSkipped
+				} else if xRejected(err) {
+					w.Thread[i] = channel.PostRejected
+				}
+			}
 			if attempted && !xRejected(err) {
 				result.Blocked = false
-			} else if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, "") != nil {
+			} else if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w, "") != nil {
 				result.Blocked = false
 			} else if len(result.Thread) == 0 {
 				return xSendFailure(ctx, a, err)
@@ -381,7 +389,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 		if len(result.Thread) > 0 {
 			result.Thread[i] = channel.PostPublished
 		}
-		if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, id) != nil {
+		if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w, id) != nil {
 			return result
 		}
 		result.PendingFollow = op == "follow" && d.PendingFollow
@@ -438,7 +446,7 @@ func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, a
 			return nil
 		})
 		if method == "POST" && ((attempted && xRejected(err)) || (!attempted && path != "/initialize")) {
-			_ = r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, "")
+			_ = r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w, "")
 		}
 		return err
 	}
@@ -456,7 +464,7 @@ func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, a
 	if err = call("POST", "/"+id+"/finalize", nil, &response); err != nil {
 		return "", err
 	}
-	if err := r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, id); err != nil {
+	if err := r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w, id); err != nil {
 		return "", err
 	}
 	for n := 0; n < 12; n++ {

@@ -232,20 +232,40 @@ func (s *ChannelStore) XReserveWrite(ctx context.Context, c channel.Connection, 
 	if w.ID == "" || w.Fingerprint == "" {
 		return channel.ErrUnavailable
 	}
-	return channelChange(execBoundSQLite(ctx, s.db, `INSERT INTO x_effects(key,connection,fingerprint,project_id,operation,attempt)
+	return s.execXWrite(ctx, w, `INSERT INTO x_effects(key,connection,fingerprint,project_id,operation,attempt)
  SELECT ?1,?2,?3,?4,?5,lower(hex(randomblob(16))) WHERE NOT EXISTS (
  SELECT 1 FROM x_effects e JOIN channel_connections c ON c.id=e.connection
  WHERE e.fingerprint=?3 AND c.account=?6 AND e.outcome='unknown'
- ) ON CONFLICT DO NOTHING`, w.ID, c.ID, w.Fingerprint, w.Project, w.Operation, c.Account))
+ ) ON CONFLICT DO NOTHING`, w.ID, c.ID, w.Fingerprint, w.Project, w.Operation, c.Account)
 }
 
 // An empty outcome releases only a confirmed unsent attempt. Ambiguous
 // responses must leave the reservation untouched.
-func (s *ChannelStore) XFinishWrite(ctx context.Context, id, key, outcome string) error {
+func (s *ChannelStore) XFinishWrite(ctx context.Context, id string, w persistence.XWrite, outcome string) error {
 	if outcome == "" {
-		return channelChange(execBoundSQLite(ctx, s.db, `DELETE FROM x_effects WHERE key=? AND connection=? AND outcome='unknown'`, key, id))
+		return s.execXWrite(ctx, w, `DELETE FROM x_effects WHERE key=? AND connection=? AND outcome='unknown'`, w.ID, id)
 	}
-	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_effects SET outcome=? WHERE key=? AND connection=? AND outcome='unknown'`, outcome, key, id))
+	return s.execXWrite(ctx, w, `UPDATE x_effects SET outcome=? WHERE key=? AND connection=? AND outcome='unknown'`, outcome, w.ID, id)
+}
+
+// Commit the Alert and the write together. Keep the consumed review in its
+// non-replayable 'unknown' state until FinishReview closes the whole thread.
+func (s *ChannelStore) execXWrite(ctx context.Context, w persistence.XWrite, query string, args ...any) error {
+	review := persistence.ChannelReview(ctx)
+	if review == "" || len(w.Thread) == 0 {
+		return channelChange(execBoundSQLite(ctx, s.db, query, args...))
+	}
+	_, message := (channel.Result{Thread: w.Thread}).ThreadReport()
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		if err := channelChange(q.ExecContext(ctx, query, args...)); err != nil {
+			return err
+		}
+		// An Alert removed during the request must not erase a confirmed receipt.
+		_, err := q.ExecContext(ctx, `UPDATE alerts SET message=?,updated_at=CURRENT_TIMESTAMP
+ WHERE id=? AND project_id=? AND decision_state='approved'
+ AND EXISTS(SELECT 1 FROM channel_reviews WHERE alert_id=alerts.id AND outcome='unknown')`, message, review, w.Project)
+		return err
+	})
 }
 
 // Allow time for in-flight requests to finish. Each reservation gets a fresh
