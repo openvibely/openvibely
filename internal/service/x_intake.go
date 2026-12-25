@@ -39,15 +39,49 @@ func (x *XAccounts) open(ctx context.Context, c channel.Connection) (channel.Run
 func (r *xRuntime) Identity() (string, string) { return r.c.Scope, r.c.Account }
 func (r *xRuntime) Close()                     { r.leaveStream() }
 
-// The timer checks local policy and lease health only. X Activity is the
-// exclusive source of inbound events. The manager backs off on stream loss.
+// Intake can degrade independently of the account's outbound runtime.
 func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 	if r.opts.Intake {
 		defer func() { _ = r.db.XGap(context.WithoutCancel(ctx), r.c) }()
 	}
+	defer r.setFallback("", time.Time{})
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
-	joined := false
+	var retryAt time.Time
+	var retry, pollTimer <-chan time.Time
+	reason := ""
+	delay := time.Second
+	joined, listening := false, false
+	fallback := func(err error) {
+		r.leaveStream()
+		joined = false
+		_ = r.db.XGap(ctx, r.c)
+		reason = "X Activity stream unavailable"
+		wait := delay
+		if delay < time.Minute {
+			delay *= 2
+			if delay > time.Minute {
+				delay = time.Minute
+			}
+		}
+		var limited channel.RetryAfter
+		switch {
+		case errors.Is(err, errXNoBearer):
+			retryAt = time.Time{}
+			retry = nil
+			reason = "App bearer token missing"
+			r.setFallback(reason, retryAt)
+			return
+		case errors.Is(err, channel.ErrTerminal), errors.Is(err, errXUnauthorized):
+			reason = "X Activity access or subscription unavailable"
+			wait = 15 * time.Minute
+		case errors.As(err, &limited) && limited.Delay > wait:
+			wait = limited.Delay
+		}
+		retryAt = time.Now().Add(wait)
+		retry = time.After(wait)
+		r.setFallback(reason, retryAt)
+	}
 	for {
 		enabled := false
 		var err error
@@ -57,38 +91,67 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		if err != nil {
 			return err
 		}
-		if enabled && !joined {
-			g, t, err := r.token(ctx, r.c)
-			if err != nil {
-				return err
-			}
-			if err = r.joinStream(ctx, g, t); err != nil {
-				return err
-			}
-			joined = true
-		} else if !enabled && joined {
+		if !enabled && listening {
 			r.leaveStream()
+			r.setFallback("", time.Time{})
 			joined = false
+			retry = nil
+			pollTimer = nil
 			if g, t, e := r.token(ctx, r.c); e == nil {
 				r.unsubscribe(ctx, g, t, r.c.Revision)
+			}
+		}
+		if enabled && !joined && (!listening || (retry != nil && !time.Now().Before(retryAt))) {
+			retry = nil
+			g, t, e := r.token(ctx, r.c)
+			if e != nil {
+				return e
+			}
+			if e = r.joinStream(ctx, g, t); e != nil {
+				fallback(e)
+			} else {
+				joined = true
+				r.setFallback("", time.Time{})
+			}
+		}
+		listening = enabled
+		if enabled && !joined && pollTimer == nil {
+			err = r.pollMentions(ctx, gen.Lease)
+			pollTimer = time.After(time.Minute)
+			if err != nil {
+				r.setFallback(reason+". Mention poll failed", retryAt)
+				if errors.Is(err, channel.ErrConflict) {
+					return err
+				}
+			} else {
+				r.setFallback(reason, retryAt)
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-pollTimer:
+			pollTimer = nil
+		case <-retry:
+			continue
 		case err := <-r.ended:
-			return err
-		case <-tick.C:
 			if joined {
+				fallback(err)
+			}
+		case <-tick.C:
+			if listening {
 				if _, _, err := r.token(ctx, r.c); err != nil {
 					return err
+				}
+				if joined {
+					delay = time.Second
 				}
 			}
 			if !gen.Pulse() {
 				return channel.ErrConflict
 			}
 		case tweet := <-r.incoming:
-			if !joined {
+			if !listening {
 				continue
 			}
 			if err := r.acceptStream(ctx, gen.Lease, tweet); err != nil {
@@ -100,6 +163,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		}
 	}
 }
+
 func (r *xRuntime) acceptStream(ctx context.Context, lease string, t XTweet) error {
 	g, _, err := r.token(ctx, r.c)
 	if err != nil {

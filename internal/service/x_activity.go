@@ -51,8 +51,11 @@ func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToke
 		return nil
 	}
 	var app xApp
-	if r.unseal(appLabel(r.c), g.App, &app) != nil || app.Bearer == "" {
+	if r.unseal(appLabel(r.c), g.App, &app) != nil {
 		return channel.ErrTerminal
+	}
+	if app.Bearer == "" {
+		return errXNoBearer
 	}
 	// Only subscribe when the user-context listing confirms no existing match.
 	var list struct {
