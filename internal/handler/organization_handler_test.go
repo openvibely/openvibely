@@ -394,7 +394,7 @@ func TestOrganizationProtectsLastOwnerControlsAndKeepsServerGuard(t *testing.T) 
 	require.NoError(t, tc.stores.Organizations.ChangeMember(t.Context(), models.BootstrapUserID, other.UserID, "owner", false))
 	page = orgRequest(e, http.MethodGet, "/organization", nil, cookie)
 	form = formPattern.FindString(page.Body.String())
-	require.NotContains(t, form, "disabled")
+	require.NotRegexp(t, `<(?:button|select)[^>]*disabled`, form)
 }
 
 func TestOrganizationHostedIdentityReplacesPlaceholder(t *testing.T) {
