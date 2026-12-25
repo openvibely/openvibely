@@ -516,6 +516,13 @@ func (s *TaskService) Update(ctx context.Context, t *models.Task) error {
 	return s.updateTask(ctx, t, false)
 }
 
+func (s *TaskService) UpdateChainConfig(ctx context.Context, id, config string) error {
+	if err := s.requireBoardTask(ctx, id); err != nil {
+		return err
+	}
+	return s.repo.UpdateDetailProperty(ctx, id, "chain_config", config)
+}
+
 func (s *TaskService) UpdatePreservingTitle(ctx context.Context, t *models.Task) error {
 	return s.updateTask(ctx, t, true)
 }

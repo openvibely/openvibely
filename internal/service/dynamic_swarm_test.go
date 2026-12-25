@@ -138,6 +138,28 @@ func TestDynamicSwarmConcurrentLimit(t *testing.T) {
 	require.NoError(t, env.Tasks.Create(ctx, &child))
 }
 
+func TestDynamicSwarmChainSavePreservesPromotion(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	svc := NewTaskService(env.Tasks, nil, nil)
+	lead := models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	// Workflow loaded the standalone task before its first worker started.
+	stale, err := svc.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.NoError(t, stale.SetChainConfig(&models.ChainConfiguration{Enabled: true, Trigger: "on_completion"}))
+	worker := models.Task{ProjectID: lead.ProjectID, Title: "Worker", Status: models.StatusRunning, Category: models.CategoryActive, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &worker))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusFailed))
+	require.NoError(t, svc.UpdateChainConfig(ctx, stale.ID, stale.ChainConfig))
+	current, err := svc.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Equal(t, stale.ChainConfig, current.ChainConfig)
+	require.Equal(t, models.SwarmRoleParent, current.SwarmRole)
+	require.Equal(t, models.DynamicSwarm, current.SwarmStatus)
+	require.True(t, current.HoldSharedGit())
+}
+
 func TestDynamicSwarmManualRerunLimit(t *testing.T) {
 	env := teststores.New(t)
 	ctx := t.Context()

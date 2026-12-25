@@ -1200,6 +1200,8 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 		return r.UpdateAgentID(ctx, id, value)
 	case "agent_definition_id":
 		query = "UPDATE tasks SET agent_definition_id = NULLIF(?, ''), updated_at = datetime('now') WHERE id = ?"
+	case "chain_config":
+		query = "UPDATE tasks SET chain_config = ?, updated_at = datetime('now') WHERE id = ?"
 	case "priority":
 		query = "UPDATE tasks SET priority = ?, updated_at = datetime('now') WHERE id = ?"
 	case "tag":

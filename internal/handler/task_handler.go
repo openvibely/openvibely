@@ -3160,7 +3160,7 @@ var actTaskChain = defineAction("task.chain", ownTaskRef[taskChainArgs], func(h 
 		applog.Infof("[handler] UpdateTaskChainConfig error serializing config: %v", err)
 		return nil, statusErr(http.StatusBadRequest, "invalid chain configuration")
 	}
-	if err := h.taskSvc.UpdatePreservingTitle(ctx, task); err != nil {
+	if err := h.taskSvc.UpdateChainConfig(ctx, taskID, task.ChainConfig); err != nil {
 		applog.Infof("[handler] UpdateTaskChainConfig error updating task: %v", err)
 		return nil, err
 	}
