@@ -554,6 +554,9 @@ func (c *Coordinator) check(ctx context.Context, mode checkMode) error {
 	if checked || release != nil {
 		if !sameRelease {
 			c.staged = nil
+		} else if staged, ok := c.staged.(VerifiedRelease); ok && sameStagedRelease(&staged, release) {
+			// Docker stages metadata. Manual checks skip Stage, so renew it here.
+			c.staged = *release
 		}
 		c.release = release
 	} else if c.release != nil && (!c.releaseIsNewerThanCurrent(c.release) || !c.releaseIsUnexpired(c.release)) {
