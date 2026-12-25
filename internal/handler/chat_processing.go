@@ -1424,7 +1424,7 @@ func (h *Handler) requeuePendingSteeringForExecution(ctx context.Context, execID
 	if h.threadInputRepo == nil || execID == "" {
 		return
 	}
-	requeued, err := h.threadInputRepo.RequeuePendingSteeringForExecution(steeringCleanupContext(ctx), execID)
+	requeued, err := h.threadInputRepo.CloseWorkerSteering(steeringCleanupContext(ctx), execID)
 	if err != nil {
 		applog.Infof("[handler] processStreamingResponse exec=%s error requeueing pending steering after failed model call: %v", execID, err)
 		return
@@ -1451,8 +1451,12 @@ func (h *Handler) taskInputAuthor(name string) string {
 
 func (h *Handler) publishTaskInputQueued(input models.ThreadInput) {
 	if h.broadcaster != nil && input.TaskID != "" {
+		kind := events.TaskThreadInputQueued
+		if input.InputMode == models.ThreadInputModeSteering {
+			kind = events.TaskThreadInputSteered
+		}
 		h.broadcaster.Publish(events.TaskEvent{
-			Type:           events.TaskThreadInputQueued,
+			Type:           kind,
 			AuthorName:     h.taskInputAuthor(input.AuthorName),
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
@@ -2704,6 +2708,7 @@ func parseCompletionOptions(options ...interface{}) (int, service.ChannelReplyCo
 func (h *Handler) completeWithCancellation(execID, taskID, output string, tokensUsed int, durationMs int64, telegramMessageID int, channelReply ...service.ChannelReplyContext) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	h.requeuePendingSteeringForExecution(ctx, execID)
 	if err := h.execRepo.Complete(ctx, execID, models.ExecCancelled, output, "cancelled", tokensUsed, durationMs); err != nil {
 		applog.Infof("[handler] completeWithCancellation exec=%s error completing cancelled execution: %v", execID, err)
 	} else {
@@ -2970,6 +2975,7 @@ func (h *Handler) completeWithFailure(_ context.Context, execID, taskID, errorMe
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	h.requeuePendingSteeringForExecution(ctx, execID)
 	if err := h.execRepo.Complete(ctx, execID, models.ExecFailed, "", errorMessage, 0, durationMs); err != nil {
 		applog.Infof("[handler] completeWithFailure exec=%s error completing execution: %v", execID, err)
 	} else {
@@ -3011,6 +3017,7 @@ func (h *Handler) completeWithFailureAndOutput(_ context.Context, execID, taskID
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	h.requeuePendingSteeringForExecution(ctx, execID)
 	if err := h.execRepo.Complete(ctx, execID, models.ExecFailed, output, errorMessage, tokensUsed, durationMs); err != nil {
 		applog.Infof("[handler] completeWithFailureAndOutput exec=%s error completing execution: %v", execID, err)
 	} else {
@@ -4394,11 +4401,28 @@ func (h *Handler) buildTaskFollowupQueuedInput(task *models.Task, agentID, messa
 	}
 }
 
+func setTaskInputEmailContext(input *models.ThreadInput, origin string, reply service.ChannelReplyContext) {
+	if origin == models.TaskOriginEmail && strings.TrimSpace(reply.EmailFrom) != "" {
+		input.EmailFrom = reply.EmailFrom
+		input.EmailMessageID = reply.EmailMessageID
+		input.EmailReferences = reply.EmailReferences
+		input.EmailSubject = reply.EmailSubject
+		input.EmailSessionKey = reply.EmailSessionKey
+	}
+}
+
 func (h *Handler) enqueueTaskThreadInput(ctx context.Context, taskID, message, origin, originAgent string, channelReply ...service.ChannelReplyContext) (*models.ThreadInput, error) {
 	return h.enqueueTaskThreadInputConfigured(ctx, taskID, message, origin, originAgent, nil, channelReply...)
 }
 
 func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, message, origin, originAgent string, configure func(*models.ThreadInput), channelReply ...service.ChannelReplyContext) (*models.ThreadInput, error) {
+	return h.enqueueTaskMessage(ctx, taskID, message, origin, originAgent, configure, false, channelReply...)
+}
+
+// Receipt only. Never persist this status on a thread input.
+const taskInputStartupUnknown models.ThreadInputStatus = "unknown"
+
+func (h *Handler) enqueueTaskMessage(ctx context.Context, taskID, message, origin, originAgent string, configure func(*models.ThreadInput), reportStart bool, channelReply ...service.ChannelReplyContext) (*models.ThreadInput, error) {
 	if h.threadInputRepo == nil {
 		return nil, fmt.Errorf("thread input queue is unavailable")
 	}
@@ -4463,13 +4487,7 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 	if configure != nil {
 		configure(queued)
 	}
-	if origin == models.TaskOriginEmail && strings.TrimSpace(reply.EmailFrom) != "" {
-		queued.EmailFrom = reply.EmailFrom
-		queued.EmailMessageID = reply.EmailMessageID
-		queued.EmailReferences = reply.EmailReferences
-		queued.EmailSubject = reply.EmailSubject
-		queued.EmailSessionKey = reply.EmailSessionKey
-	}
+	setTaskInputEmailContext(queued, origin, reply)
 	automationContext, hasAutomationContext := service.AutomationContextFromContext(ctx)
 	if !hasAutomationContext && origin == models.TaskOriginSystemAgent && originAgent == models.AgentSystemKindGoal && h.automationGraphSvc != nil {
 		derivedContext, contextErr := h.automationGraphSvc.ContextForTask(ctx, task.ProjectID, task.ID)
@@ -4516,7 +4534,20 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 	if shouldPromote, promoteErr := h.shouldPromoteQueuedInput(ctx, task, queued); promoteErr != nil {
 		applog.Infof("[handler] enqueueTaskThreadInput task=%s input=%s promotion recheck skipped: %v", task.ID, queued.ID, promoteErr)
 	} else if shouldPromote || (!queueBehindFirstTurn && queued.RunExecutionID == "") {
-		go h.PromoteQueuedTaskThreadInput(task.ID)
+		if reportStart {
+			// Wait only for admission, never for the model. Another input may be first in line.
+			h.PromoteQueuedTaskThreadInput(task.ID)
+			if saved, err := h.threadInputRepo.GetByID(ctx, queued.ID); err == nil && saved != nil {
+				if saved.InputStatus == models.ThreadInputCancelled {
+					return nil, fmt.Errorf("follow-up cancelled before startup")
+				}
+				return saved, nil
+			}
+			// Promotion may have already started the follow-up. Only acceptance is certain.
+			return &models.ThreadInput{ID: queued.ID, InputMode: queued.InputMode, InputStatus: taskInputStartupUnknown}, nil
+		} else {
+			go h.PromoteQueuedTaskThreadInput(task.ID)
+		}
 	}
 	return queued, nil
 }
