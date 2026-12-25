@@ -847,7 +847,6 @@ var paramNames = map[string]map[string][]string{
 		"ReleaseExpiredEditHolds":                  {},
 		"RenewEditHold":                            {"id", "tokens"},
 		"RequeuePendingSteering":                   {"ids", "runExecutionID"},
-		"RequeuePendingSteeringForExecution":       {"runExecutionID"},
 		"RestorePreparedSteering":                  {"ids", "runExecutionID", "expectedTurnID"},
 		"RetireAttachmentSessionIfUnowned":         {"sessionID"},
 		"SetEditHold":                              {"id", "hold", "tokens"},
@@ -6227,13 +6226,6 @@ func (s *ThreadInputStore) RequeuePendingSteering(ctx context.Context, a1 []stri
 		return
 	}
 	return s.local.RequeuePendingSteering(ctx, a1, a2)
-}
-
-func (s *ThreadInputStore) RequeuePendingSteeringForExecution(ctx context.Context, a1 string) (r0 []models.ThreadInput, r1 error) {
-	if s.r.Remote(ctx, "ThreadInputs", "RequeuePendingSteeringForExecution", []any{a1}, func() []any { r0, r1 = s.local.RequeuePendingSteeringForExecution(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.RequeuePendingSteeringForExecution(ctx, a1)
 }
 
 func (s *ThreadInputStore) RestorePreparedSteering(ctx context.Context, a1 []string, a2 string, a3 string) (r0 error) {

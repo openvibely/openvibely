@@ -1172,7 +1172,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:               "send_to_task",
-		Description:        "Send a follow-up message to a task thread.",
+		Description:        "Send a task message. Use mode=steer when asked to steer or correct the running turn. If the turn cannot take steering, the message becomes a normal follow-up. Check the returned delivery status. Omit mode or use queue for a normal follow-up.",
 		Domain:             DomainTasks,
 		Access:             AccessWrite,
 		Sensitivity:        SensitivityNormal,
@@ -1192,6 +1192,7 @@ var registry = []ActionDef{
 					Type: "string"},
 				"origin_agent": {
 					Type: "string"},
+				"mode": {Type: "string", Enum: []any{"queue", "steer"}, Description: "Defaults to queue. Steer targets the active turn. Undelivered messages carry over as follow-ups."},
 			},
 			Required:             []string{"message"},
 			AdditionalProperties: toolschema.Pointer(false),
