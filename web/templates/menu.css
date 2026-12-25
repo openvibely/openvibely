@@ -167,6 +167,8 @@
   border-bottom: 1px solid var(--ov-border-subtle, #414753);
   flex-shrink: 0;
 }
+/* Actions loaded with search results share the panel's full-width divider. */
+.ov-menu-list > .ov-menu-create-row:first-child { margin: -6px -6px 6px; }
 /* No separator or empty results padding when only the create action remains. */
 .inspector-picker:not(:has(.ov-menu-list [data-options]:not([hidden]) button[data-value]:not([hidden]))) > .ov-menu-create-row {
   border-bottom: 0;
