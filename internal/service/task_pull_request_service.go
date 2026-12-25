@@ -39,7 +39,7 @@ type TaskPullRequestService struct {
 	taskCommitStatRepo persistence.TaskCommitStatStore
 }
 
-var errReplacementDraftNeeded = errors.New("closed pull request needs a new draft")
+var errReplacementDraftNeeded = errors.New("pull request needs a new draft")
 
 type OpenTaskPullRequestOptions struct {
 	closingIssueRef         string
@@ -47,7 +47,8 @@ type OpenTaskPullRequestOptions struct {
 	TargetRepoURL           string
 	Title                   string
 	Body                    string
-	BodyForCreationOnly     bool // Generated drafts must never replace an existing PR description.
+	BodyForCreationOnly     bool                                                         // Generated drafts must never replace an existing PR description.
+	GenerateDraft           func(context.Context, *models.Task, string) (string, string) `json:"-"`
 	Base                    string
 	Draft                   bool
 	DiffSummary             string
@@ -81,6 +82,10 @@ func (s *TaskPullRequestService) SetTaskCommitStatRepo(repo persistence.TaskComm
 
 func IsOpenPullRequestState(state string) bool {
 	return strings.EqualFold(strings.TrimSpace(state), "open")
+}
+
+func isClosedPullRequest(pr *GitHubPullRequest) bool {
+	return pr != nil && (pr.Merged || strings.EqualFold(pr.State, "closed") || strings.EqualFold(pr.State, "merged"))
 }
 
 func ValidateTaskPullRequestLiveState(project *models.Project, task *models.Task, repoRef *GitHubRepoRef, pr *GitHubPullRequest) error {
@@ -285,9 +290,9 @@ func (s *TaskPullRequestService) openForTaskWithRepositoryMutation(ctx context.C
 		return nil, fmt.Errorf("project has no repository path configured")
 	}
 	var result *OpenTaskPullRequestResult
-	err := WithRepositoryMutation(project.RepoPath, func() error {
+	currentTask := task
+	publish := func() error {
 		currentProject := project
-		currentTask := task
 		if validate != nil {
 			var err error
 			currentProject, currentTask, err = validate()
@@ -298,7 +303,15 @@ func (s *TaskPullRequestService) openForTaskWithRepositoryMutation(ctx context.C
 		var err error
 		result, err = s.openForTask(ctx, currentProject, currentTask, opts)
 		return err
-	})
+	}
+	err := WithRepositoryMutation(project.RepoPath, publish)
+	if errors.Is(err, errReplacementDraftNeeded) && opts.GenerateDraft != nil {
+		// Generate outside the lease, then revalidate before the only push.
+		opts.Title, opts.Body = opts.GenerateDraft(ctx, currentTask, opts.Base)
+		opts.BodyForCreationOnly = true
+		opts.GenerateDraft = nil
+		err = WithRepositoryMutation(project.RepoPath, publish)
+	}
 	return result, err
 }
 
@@ -351,6 +364,11 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		return nil, publicationError("Could not read the saved PR record.", fmt.Errorf("checking existing pull request: %w", err))
 	}
 
+	needsDraft := opts.GenerateDraft != nil && task.WorktreePath != "" && opts.Title == "" && opts.Body == ""
+	if needsDraft && existingPR == nil {
+		return nil, errReplacementDraftNeeded
+	}
+
 	repoPathForResolution := ""
 	if strings.TrimSpace(project.RepoURL) == "" {
 		repoPathForResolution = project.RepoPath
@@ -384,6 +402,21 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		}
 		if existingPR.BaseBranch != "" {
 			opts.Base = existingPR.BaseBranch
+		}
+		if needsDraft {
+			live, err := s.github.GetPullRequest(ctx, repoRef, existingPR.PRNumber)
+			if err != nil {
+				return nil, fmt.Errorf("checking linked pull request #%d: %w", existingPR.PRNumber, err)
+			}
+			if live == nil || live.Number != existingPR.PRNumber {
+				return nil, fmt.Errorf("could not verify linked pull request #%d", existingPR.PRNumber)
+			}
+			if isClosedPullRequest(live) {
+				return nil, errReplacementDraftNeeded
+			}
+			if err := ValidateTaskPullRequestLiveState(project, task, headRepo, live); err != nil {
+				return nil, err
+			}
 		}
 	} else if strings.TrimSpace(opts.TargetRepoURL) != "" {
 		repoRef, err = SameHostGitHubRepo(opts.TargetRepoURL, headRepo)
@@ -424,7 +457,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if err != nil {
 			return nil, publicationError("Could not fetch the linked PR from GitHub.", fmt.Errorf("checking linked pull request #%d: %w", number, err))
 		}
-		if opts.followupPR > 0 && livePR != nil && (strings.EqualFold(livePR.State, "closed") || strings.EqualFold(livePR.State, "merged")) {
+		if opts.followupPR > 0 && isClosedPullRequest(livePR) {
 			if livePR.Number != number || validatePullRequestSource(project, task, headRepo, livePR) != nil {
 				return nil, publicationError("The previous PR source changed.", errRemotePRChanged)
 			}
