@@ -12,7 +12,7 @@ import (
 func TestSkillReadCancellation(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "demo", "instructions")
-	catalog, err := BuildCatalog("test", root, "")
+	catalog, err := BuildCatalogContext(t.Context(), "test", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}

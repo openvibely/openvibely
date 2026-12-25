@@ -10,15 +10,11 @@ import (
 	"github.com/openvibely/openvibely/pkg/agenttools"
 )
 
-// RenderAvailableSkillsMarkdown returns the literal contents of top-level
+// RenderAvailableSkillsMarkdownContext returns the literal contents of top-level
 // skills/SKILLS.md index files (global + project), wrapped with a short
 // instruction header and fenced inside <available_skills>...</available_skills>.
 // The model uses the index to discover skills and loads their instructions
 // through skill_view.
-func RenderAvailableSkillsMarkdown(globalRoot, projectRoot string) string {
-	return RenderAvailableSkillsMarkdownContext(context.Background(), globalRoot, projectRoot)
-}
-
 func RenderAvailableSkillsMarkdownContext(ctx context.Context, globalRoot, projectRoot string) string {
 	out, _ := agenttools.RunFileRead(ctx, func(ctx context.Context) (string, error) {
 		var sb strings.Builder
@@ -178,13 +174,8 @@ func readSkillsIndexSectionFiltered(ctx context.Context, indexPath, skillsDir, a
 	return out.String()
 }
 
-// RenderCatalogMarkdown lists the effective permitted entries once, including
+// RenderCatalogMarkdownContext lists the effective permitted entries once, including
 // project overrides, without loading skill instruction bodies.
-func RenderCatalogMarkdown(catalog *Catalog) string {
-	out, _ := RenderCatalogMarkdownContext(context.Background(), catalog)
-	return out
-}
-
 func RenderCatalogMarkdownContext(ctx context.Context, catalog *Catalog) (string, error) {
 	return agenttools.RunFileRead(ctx, func(ctx context.Context) (string, error) {
 		return renderCatalogMarkdown(ctx, catalog), nil

@@ -16,7 +16,7 @@ func TestSkillReadsRejectPipes(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			main := writeSkill(t, root, "demo", "instructions")
-			catalog, err := BuildCatalog("test", root, "")
+			catalog, err := BuildCatalogContext(t.Context(), "test", root, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +49,7 @@ func TestSkillReadsRejectPipes(t *testing.T) {
 						t.Errorf("skill_view = %q, %v", out, err)
 					}
 				}
-				fresh, err := BuildCatalog("test", root, "")
+				fresh, err := BuildCatalogContext(t.Context(), "test", root, "")
 				if kind == "index" {
 					if err == nil || !strings.Contains(err.Error(), "named pipe") {
 						t.Errorf("catalog error = %v", err)
@@ -59,11 +59,11 @@ func TestSkillReadsRejectPipes(t *testing.T) {
 						t.Errorf("skills_list = %q, %v", out, err)
 					}
 					ReadSkillsIndexMeta(path)
-					RenderCatalogMarkdown(catalog)
+					RenderCatalogMarkdownContext(t.Context(), catalog)
 				} else if err != nil || (len(fresh.Entries()) != 0 && kind != "support") {
 					t.Errorf("unexpected catalog: %v, %v", fresh, err)
 				}
-				RenderAvailableSkillsMarkdown(root, "")
+				RenderAvailableSkillsMarkdownContext(t.Context(), root, "")
 			}()
 			select {
 			case <-done:
