@@ -71,8 +71,8 @@ templ workerSettingsContent(maxWorkers int, totalRunning int, queueSize int, pro
 			#worker-settings-content .settings-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:24px }
 			#worker-settings-content .btn { height:32px; min-height:32px; font-size:12px; border-radius:7px; white-space:nowrap }
 			#worker-settings-content .btn:disabled { opacity:.55 }
-			#worker-settings-content table { width:100%; table-layout:fixed; border-collapse:collapse; margin-top:10px }
-			#worker-settings-content tr, #global-row { border-bottom:1px solid oklch(var(--bc)/.07) }
+			#worker-settings-content table { width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0; margin-top:10px }
+			#worker-settings-content tr, #global-row { background:linear-gradient(oklch(var(--bc)/.07) 0 0) bottom / 100% 1px no-repeat }
 			#worker-settings-content th { height:34px; font-size:12px; font-weight:400; opacity:.6 }
 			#worker-settings-content td { height:54px; overflow-wrap:anywhere }
 			#model-stats-tbody td { height:47px }
@@ -125,18 +125,17 @@ templ workerSettingsContent(maxWorkers int, totalRunning int, queueSize int, pro
 					field.disabled = saving;
 					field.dataset.unlimited = String(value(field) === 0);
 					if (field === global) continue;
-					// An unchanged legacy cap above the saved ceiling must not block unrelated edits.
-					const previous = Number(global.defaultValue);
-					const stale = !changed(field) && previous > 0 && value(field) > previous && ceiling >= previous;
-					if (ceiling > 0 && !stale) field.max = ceiling;
+					// The scheduler caps existing project limits. Only edited limits go through project validation.
+					if (ceiling > 0 && (changed(field) || value(field) <= ceiling)) field.max = ceiling;
 					else field.removeAttribute('max');
 				}
 				const dirty = fields.some(changed);
-				const over = fields.some(f => f.validity.rangeOverflow);
+				const capped = ceiling > 0 && fields.some(f => f !== global && value(f) > ceiling);
 				const invalid = fields.some(f => !f.validity.valid);
 				save.disabled = saving || !dirty || invalid;
-				feedback.textContent = saving ? 'Saving…' : over ? 'Lower project limits to match the global limit.' :
-					invalid ? 'Enter whole numbers of 0 or more.' : message || (dirty ? 'Unsaved changes' : '');
+				feedback.textContent = saving ? 'Saving…' : fields.some(f => f.validity.rangeOverflow) ? 'Edited project limits cannot exceed the global limit.' :
+					invalid ? 'Enter whole numbers of 0 or more.' : message || (dirty && capped ?
+						'Some project limits exceed the global limit. The global limit takes precedence.' : dirty ? 'Unsaved changes' : '');
 			}
 			form.addEventListener('input', () => { message = ''; update(); });
 
@@ -300,7 +299,7 @@ templ workerState(running int, limit int, over bool) {
 	}
 	<span class="worker-state" data-state={ state }
 		if over {
-			title="Exceeds global limit; lower this cap"
+			title="The global limit takes precedence."
 		}
 	>{ state }</span>
 }

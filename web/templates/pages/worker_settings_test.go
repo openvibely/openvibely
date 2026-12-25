@@ -75,7 +75,7 @@ func TestWorkerSettingsContentSupportsHighLimitsAndReportsStaleProjectCaps(t *te
 		`id="limit-input-project-over"`,
 		`value="50"`,
 		`max="25"`,
-		"Exceeds global limit; lower this cap",
+		"The global limit takes precedence.",
 	} {
 		if !strings.Contains(html, required) {
 			t.Fatalf("high-limit UI contract missing %q", required)
@@ -190,7 +190,13 @@ window.addEventListener('DOMContentLoaded', function() {
     edit(globalInput,'');
     if (getComputedStyle(globalInput.nextElementSibling).display==='none' || firstProjectInput.hasAttribute('max')) fail('unlimited global limit');
     globalInput.stepUp(); edit(globalInput,globalInput.value);
-    if (globalInput.value!=='1' || !save.disabled) fail('invalid project limits can save');
+    const status = document.querySelector('.settings-footer [role=status]');
+    if (globalInput.value!=='1' || save.disabled || !status.textContent.includes('takes precedence')) fail('existing limits blocked lower global cap');
+    edit(firstProjectInput,2);
+    if (!save.disabled || !firstProjectInput.validity.rangeOverflow) fail('invalid edited project limit can save');
+    edit(firstProjectInput,25);
+    edit(globalInput,'');
+    if (save.disabled || status.textContent.includes('takes precedence')) fail('unlimited cap still warns');
     edit(globalInput,25);
     if (!save.disabled) fail('reverted form can save');
     edit(globalInput,30); edit(firstProjectInput,29);
@@ -260,6 +266,10 @@ window.addEventListener('DOMContentLoaded', function() {
     // A later update following a successful response must also win.
     workerListener({data:snapshot.outerHTML+document.getElementById('model-stats-tbody').outerHTML});
     if(firstProjectInput.value!=='24' || !save.disabled) fail('post-save live limit ignored');
+    edit(globalInput,1);
+    save.click();
+    await waitFor(()=>globalInput.defaultValue==='1' && !globalInput.disabled,'lowered global limit');
+    if(firstProjectInput.value!=='24' || !save.disabled) fail('global save changed project limit');
     const beforeLeave=closed;
     htmx.swap('#main-content', '<div>Other settings</div>', {swapStyle:'innerHTML'});
     if(workerListener || closed!==beforeLeave+1) fail('leaving page did not unsubscribe');
@@ -318,7 +328,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	defer func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if got := strings.Join(requests, ","); got != "/workers=30,/workers/projects/project-00/limit=29,/workers/projects/project-00/limit=29,/workers/projects/project-00/limit=0" {
+		if got := strings.Join(requests, ","); got != "/workers=30,/workers/projects/project-00/limit=29,/workers/projects/project-00/limit=29,/workers/projects/project-00/limit=0,/workers=1" {
 			t.Errorf("unexpected requests %s", got)
 		}
 	}()
