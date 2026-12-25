@@ -98,8 +98,18 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	var recoveryCalls atomic.Int32
 	var gapMention, allowPoll, rejectNext, throttleNext, privateFollow, failRemoval atomic.Bool
 	var removals atomic.Int32
+	var rejoining atomic.Bool
+	lookup, resume := make(chan struct{}), make(chan struct{})
 	polls := make(chan string, 8)
 	api.Hook = func(req *http.Request) (int, string) {
+		if req.Method == http.MethodGet && req.URL.Path == "/2/activity/subscriptions" && req.URL.Query().Get("user_id") == "11" && rejoining.Swap(false) {
+			close(lookup)
+			select {
+			case <-resume:
+			case <-req.Context().Done():
+				return 503, "{}"
+			}
+		}
 		if req.Method == http.MethodDelete && req.URL.Path == "/2/activity/subscriptions/11" {
 			removals.Add(1)
 			if failRemoval.Load() {
@@ -151,6 +161,11 @@ func TestXAccountsDurableRouting(t *testing.T) {
 			polls <- id
 			if id == "11" {
 				if req.URL.Query().Get("since_id") == "105" {
+					select {
+					case <-resume:
+						return 200, fmt.Sprintf(`{"data":[{"id":"106","author_id":"77","conversation_id":"99","text":"during reauthorization","created_at":%q}]}`, time.Now().UTC().Format(time.RFC3339))
+					default:
+					}
 					return 200, `{"data":[]}`
 				}
 				if req.URL.Query().Get("since_id") != "101" {
@@ -501,9 +516,35 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "timeline"}).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "quote", Text: "quote", Post: "101", User: "77"}).OK)
 	require.NotEqual(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:88", Message: "no opt-in"}).Error)
+	// Hold subscription lookup while the other account keeps the shared stream live.
+	link, err = x.Begin(ctx, p.ID, "browser", XConnect{Client: "app", Connection: first, Revision: 1, Cap: 200, Estimate: 1, XOptions: XOptions{Intake: true, AutomationConsent: true, Scopes: []string{"tweet.write"}}})
+	require.NoError(t, err)
+	redirect, err = url.Parse(link)
+	require.NoError(t, err)
+	api.Bind("11", redirect.Query().Get("code_challenge"))
+	rejoining.Store(true)
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", redirect.Query().Get("state"), "11")
+	require.NoError(t, err)
+	select {
+	case <-lookup:
+	case <-time.After(3 * time.Second):
+		t.Fatal("account did not rejoin")
+	}
+	event("11", first, "106")
+	_, err = io.WriteString(w, "\n") // Ensure the reader finished the previous frame.
+	close(resume)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, first); return cursor == "106" }, 3*time.Second, 10*time.Millisecond)
+	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 6)
+	require.Equal(t, "during reauthorization", queued[5].Content)
+	require.Equal(t, first, queued[5].ConnectionID)
+	event("11", first, "106")
+	require.Empty(t, api.Streams)
 	// Reauthorize account 11 for posting only. Account 22 keeps the same stream.
 	failRemoval.Store(true)
-	link, err = x.Begin(ctx, p.ID, "browser", XConnect{Client: "app", Connection: first, Revision: 1, Cap: 200, Estimate: 1, XOptions: XOptions{AutomationConsent: true, Scopes: []string{"tweet.write"}}})
+	link, err = x.Begin(ctx, p.ID, "browser", XConnect{Client: "app", Connection: first, Revision: 2, Cap: 200, Estimate: 1, XOptions: XOptions{AutomationConsent: true, Scopes: []string{"tweet.write"}}})
 	require.NoError(t, err)
 	redirect, err = url.Parse(link)
 	require.NoError(t, err)
@@ -527,11 +568,11 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, recoveryCalls.Load())
-	require.Len(t, queued, 6, "stream replay must not repeat the recovered mention")
+	require.Len(t, queued, 7, "stream replay must not repeat the recovered mention")
 	// Rotate the shared app via the posting-only account. Only the listener should catch up.
 	bearer := "replacement-bearer"
 	api.SetStreamBearer(bearer)
-	_, err = x.Manage(ctx, p.ID, XManage{Operation: "rotate_app", Connection: first, Revision: 2, AppRevision: xDigest(string(g.App)), AppBearer: &bearer})
+	_, err = x.Manage(ctx, p.ID, XManage{Operation: "rotate_app", Connection: first, Revision: 3, AppRevision: xDigest(string(g.App)), AppBearer: &bearer})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "107" }, 3*time.Second, 10*time.Millisecond)
 	require.Len(t, api.Streams, 1)
@@ -541,16 +582,16 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "108" }, 3*time.Second, 10*time.Millisecond)
 	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
 	require.NoError(t, err)
-	require.Len(t, queued, 8)
-	require.Equal(t, "during rotation", queued[6].Content)
-	require.Equal(t, second, queued[6].ConnectionID)
-	_, err = x.Manage(ctx, p.ID, XManage{Operation: "default", Connection: first, Revision: 2, Default: true})
+	require.Len(t, queued, 9)
+	require.Equal(t, "during rotation", queued[7].Content)
+	require.Equal(t, second, queued[7].ConnectionID)
+	_, err = x.Manage(ctx, p.ID, XManage{Operation: "default", Connection: first, Revision: 3, Default: true})
 	require.NoError(t, err)
-	disconnected, err := x.Manage(ctx, p.ID, XManage{Operation: "disconnect", Connection: first, Revision: 2})
+	disconnected, err := x.Manage(ctx, p.ID, XManage{Operation: "disconnect", Connection: first, Revision: 3})
 	require.Equal(t, map[string]bool{"disconnected": true, "revoked": true, "unsubscribed": true}, disconnected)
 	require.NoError(t, err)
 	require.False(t, send(first, "disabled").OK)
-	_, err = x.Manage(ctx, p.ID, XManage{Operation: "default", Connection: first, Revision: 3, Default: true})
+	_, err = x.Manage(ctx, p.ID, XManage{Operation: "default", Connection: first, Revision: 4, Default: true})
 	require.ErrorIs(t, err, channel.ErrUnavailable)
 	_, err = x.Manage(ctx, p.ID, XManage{Operation: "default", Connection: second, Revision: b.Revision, Default: true})
 	require.NoError(t, err)
