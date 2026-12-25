@@ -22,6 +22,27 @@ func NewProjectAccessService(store persistence.ProjectAccessStore) *ProjectAcces
 func (s *ProjectAccessService) Require(ctx context.Context, id string, p authz.Permission) error {
 	return s.authorizer.Require(ctx, id, p)
 }
+
+// WebhookRunAs checks the saved user in the endpoint project's organization.
+// Signed webhook requests have no browser session to supply that scope.
+func (s *ProjectAccessService) WebhookRunAs(ctx context.Context, projectID, userID string) (context.Context, error) {
+	if userID == "" {
+		return nil, authz.ErrDenied
+	}
+	project, err := s.store.Get(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if project == nil || project.OrgID == "" {
+		return nil, authz.ErrDenied
+	}
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: userID, OrgID: project.OrgID})
+	if err := s.Require(ctx, projectID, authz.Manage); err != nil {
+		return nil, err
+	}
+	return ctx, nil
+}
+
 func (s *ProjectAccessService) Watch(userID string) *AccessWatch {
 	return s.changes.watch(userID)
 }

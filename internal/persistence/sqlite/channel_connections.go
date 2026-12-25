@@ -9,13 +9,17 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-type ChannelStore struct{ db *sql.DB }
+type ChannelStore struct {
+	db          *sql.DB
+	broadcaster *events.Broadcaster
+}
 
-func NewChannelStore(db *sql.DB) *ChannelStore { return &ChannelStore{db} }
+func NewChannelStore(db *sql.DB) *ChannelStore { return &ChannelStore{db: db} }
 func channelChange(res sql.Result, err error) error {
 	if err != nil {
 		return err
@@ -170,6 +174,31 @@ func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id st
 	}
 	return o, nil
 }
+
+// ResolveWebhook uses the authenticated endpoint ID, independent of project defaults.
+// Only projects without any managed webhook assignments retain legacy admission.
+func (s *ChannelStore) ResolveWebhook(ctx context.Context, project, endpoint string) (channel.Origin, error) {
+	o := channel.Origin{Project: project, Provider: "webhook", Account: endpoint}
+	var matches int
+	err := s.db.QueryRowContext(ctx, `WITH endpoints AS (
+   SELECT c.id,c.scope,c.revision,a.grant_revision,
+          (c.account=? AND c.enabled=1 AND a.active=1) AS matched
+   FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+   WHERE a.project_id=? AND a.provider='webhook' AND c.legacy=0
+ ) SELECT id,scope,revision,grant_revision,sum(matched) OVER ()
+   FROM endpoints ORDER BY matched DESC LIMIT 1`, endpoint, project).Scan(&o.ConnectionID, &o.Scope, &o.Revision, &o.Assignment, &matches)
+	if err == sql.ErrNoRows {
+		return o, nil
+	}
+	if err != nil {
+		return channel.Origin{}, err
+	}
+	if matches != 1 {
+		return channel.Origin{}, channel.ErrUnavailable
+	}
+	return o, nil
+}
+
 func (s *ChannelStore) Inbound(ctx context.Context, id, conversation, route string) (channel.Origin, error) {
 	return inboundChannel(ctx, s.db, id, conversation, route)
 }
@@ -247,6 +276,17 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 		current, err := inboundChannel(ctx, q, o.ConnectionID, o.Conversation, e.Route)
 		if err != nil || !current.Matches(o) {
 			return channel.ErrConflict
+		}
+		// Recheck inside the receipt transaction if a policy has been saved since
+		// the adapter verified the event. Legacy projects have no policy document.
+		var configured bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_permissions WHERE project_id=? AND provider=?)`, o.Project, o.Provider).Scan(&configured); err != nil {
+			return err
+		}
+		if configured {
+			if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}); err != nil {
+				return err
+			}
 		}
 		res, err := q.ExecContext(ctx, `INSERT INTO channel_receipts(connection_id,kind,event_id,project_id,work_id) VALUES(?,?,?,?,'') ON CONFLICT DO NOTHING`, o.ConnectionID, e.Kind, e.ID, o.Project)
 		if err != nil {

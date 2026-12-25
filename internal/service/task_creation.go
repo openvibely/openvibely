@@ -1098,9 +1098,12 @@ type ViewThreadRequest struct {
 
 // SendToTaskRequest represents a request to send a message to a task's thread.
 type SendToTaskRequest struct {
-	TaskID  string `json:"task_id"` // Required: task ID to send to
-	Title   string `json:"title"`   // Optional: task title for fuzzy search
-	Message string `json:"message"` // Required: message to send
+	Mode        TaskDeliveryMode `json:"mode,omitempty"`
+	Origin      string           `json:"origin,omitempty"`
+	OriginAgent string           `json:"origin_agent,omitempty"`
+	TaskID      string           `json:"task_id"` // Required: task ID to send to
+	Title       string           `json:"title"`   // Optional: task title for fuzzy search
+	Message     string           `json:"message"` // Required: message to send
 }
 
 // ScheduleTaskRequest represents a typed request to schedule a task.

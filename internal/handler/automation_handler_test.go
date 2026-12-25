@@ -4166,18 +4166,51 @@ func TestAutomationSendToTaskPersistsCausalBindingsWithQueuedInput(t *testing.T)
 	active := models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: task.Prompt}
 	require.NoError(t, tc.execRepo.Create(ctx, &active))
 	causalCtx := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: project.ID, Bindings: []models.AutomationBinding{binding}})
-	output, err := tc.handler.executeSendToTaskTool(causalCtx, streamingResponseParams{ProjectID: project.ID, TaskID: task.ID, IsTaskFollowup: true},
-		json.RawMessage(fmt.Sprintf(`{"task_id":%q,"message":"continue causal work"}`, task.ID)))
+	params := streamingResponseParams{ProjectID: project.ID, TaskID: task.ID, IsTaskFollowup: true}
+	invalid := binding
+	invalid.AutomationID = "wrong-automation"
+	deniedCtx := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: project.ID, Bindings: []models.AutomationBinding{invalid}})
+	_, err = tc.handler.executeSendToTaskTool(deniedCtx, params, json.RawMessage(`{"task_id":"current","message":"unauthorized","mode":"steer"}`))
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	pending, err := tc.handler.threadInputRepo.ListPendingForTask(ctx, task.ID)
 	require.NoError(t, err)
-	var result struct {
-		QueuedMessageID string `json:"queued_message_id"`
+	require.Empty(t, pending)
+
+	send := func(mode service.TaskDeliveryMode, expectedStatus string) string {
+		t.Helper()
+		payload, err := json.Marshal(service.SendToTaskRequest{TaskID: task.ID, Message: "continue causal work", Mode: mode})
+		require.NoError(t, err)
+		output, err := tc.handler.executeSendToTaskTool(causalCtx, params, payload)
+		require.NoError(t, err)
+		var result struct {
+			MessageID       string `json:"message_id"`
+			QueuedMessageID string `json:"queued_message_id"`
+			Status          string `json:"status"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(output), &result))
+		require.Equal(t, expectedStatus, result.Status)
+		require.NotEmpty(t, result.MessageID)
+		if expectedStatus == "queued" {
+			require.Equal(t, result.MessageID, result.QueuedMessageID)
+		}
+		return result.MessageID
 	}
-	require.NoError(t, json.Unmarshal([]byte(output), &result))
-	require.NotEmpty(t, result.QueuedMessageID)
-	loaded, err := automationRepo.ContextForThreadInput(ctx, project.ID, result.QueuedMessageID)
+	checkBinding := func(id string) {
+		t.Helper()
+		loaded, err := automationRepo.ContextForThreadInput(ctx, project.ID, id)
+		require.NoError(t, err)
+		require.Len(t, loaded.Bindings, 1)
+		require.Equal(t, item.ID, loaded.Bindings[0].WorkItemID)
+	}
+	checkBinding(send("", "queued"))
+	id := send(service.DeliverySteer, "steered")
+	checkBinding(id)
+	recovered, err := tc.handler.threadInputRepo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
-	require.Len(t, loaded.Bindings, 1)
-	require.Equal(t, item.ID, loaded.Bindings[0].WorkItemID)
+	require.Len(t, recovered, 1)
+	require.Equal(t, id, recovered[0].ID)
+	checkBinding(id)
+	checkBinding(send(service.DeliverySteer, "queued"))
 }
 
 type handlerAutomationExternalProvider struct {

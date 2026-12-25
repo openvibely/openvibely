@@ -17,6 +17,7 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/lifecycle"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	llmnormalize "github.com/openvibely/openvibely/internal/llm/normalize"
 	llmoutput "github.com/openvibely/openvibely/internal/llm/output"
@@ -1518,6 +1519,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 	}
 
+	CaptureHookBaseline(ctx, workDir, exec.ID)
 	if agentDef != nil && len(agentDef.ToolConfig.ScopedFiles) > 0 {
 		// Scoped Files directories are configured project-relative and resolved
 		// against the effective execution root. Agents using runtime worktrees get
@@ -2083,7 +2085,7 @@ func (s *LLMService) requeuePendingTaskSteeringForExecution(ctx context.Context,
 	if s.threadInputRepo == nil {
 		return
 	}
-	requeued, err := s.threadInputRepo.RequeuePendingSteeringForExecution(ctx, execID)
+	requeued, err := s.threadInputRepo.CloseWorkerSteering(context.WithoutCancel(ctx), execID)
 	if err != nil {
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error requeueing pending steering: %v", execID, err)
 		return
@@ -2448,6 +2450,9 @@ func (s *LLMService) callAgentDirectWithDefinitionMode(ctx context.Context, mess
 	adapter, err := s.ensureRoutingStrategy().resolveAdapter(agent.Provider)
 	if err != nil {
 		return "", 0, err
+	}
+	if hook, ok := lifecycle.HookAgentFromContext(ctx); ok && hook.ReadOnlyCheckout && !supportsRuntimeChatActionTools(agent) {
+		return "", 0, fmt.Errorf("read-only worktree hooks require a model with runtime tools")
 	}
 	callCtx := ctx
 	if agentDef != nil && AgentAllowsTool(agentDef, models.AgentToolScopedFiles) && len(agentDef.ToolConfig.ScopedFiles) > 0 && !disableTools {

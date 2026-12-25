@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/lifecycle"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	llmmixture "github.com/openvibely/openvibely/internal/llm/mixture"
 	"github.com/openvibely/openvibely/internal/models"
@@ -662,7 +663,10 @@ func buildChannelThreadActionHandlers(opts channelThreadActionHandlerOptions) ma
 			if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 				return "", err
 			}
-			result := runChannelSendToTaskAction(ctx, opts, req)
+			result, err := runChannelSendToTaskAction(ctx, opts, req)
+			if err != nil {
+				return "", err
+			}
 			if opts.ResultAdapter != nil {
 				return opts.ResultAdapter(result)
 			}
@@ -716,15 +720,41 @@ func runChannelViewTaskThread(ctx context.Context, taskRepo persistence.TaskStor
 	return strings.TrimSpace(formatThreadTranscriptWithTotal(task, executions, total, offset)), nil
 }
 
-func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHandlerOptions, req SendToTaskRequest) string {
-	if strings.TrimSpace(req.TaskID) == "" && strings.TrimSpace(req.Title) == "" {
-		return "send_to_task requires task_id or title."
+func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHandlerOptions, req SendToTaskRequest) (string, error) {
+	if req.Mode != DeliverySteer && strings.TrimSpace(req.TaskID) == "" && strings.TrimSpace(req.Title) == "" {
+		return "send_to_task requires task_id or title.", nil
 	}
 	task, err := resolveChannelTaskReference(ctx, opts.TaskRepo, opts.ProjectID, req.TaskID, req.Title)
 	if err != nil {
-		return fmt.Sprintf("Error resolving task: %v", err)
+		if req.Mode == DeliverySteer {
+			return "", err
+		}
+		return fmt.Sprintf("Error resolving task: %v", err), nil
+	}
+	if req.Mode == DeliverySteer {
+		admission, err := opts.ChannelMessageRouter.FollowupContext(ctx, opts.ReplyContext)
+		if err != nil {
+			return "", err
+		}
+		input, err := SteerTaskInput(admission, opts.ExecRepo, opts.ThreadInputRepo, task, req.Message, opts.Source, opts.NewQueuedInput)
+		if err != nil {
+			return "", err
+		}
+		if input != nil {
+			if opts.OnTaskInputQueued != nil {
+				opts.OnTaskInputQueued(*input)
+			}
+			if input.InputMode == models.ThreadInputModeQueued {
+				if promote, _ := shouldPromoteChannelTaskInput(ctx, opts.ExecRepo, task, input); promote && opts.QueuedTaskThreadPromoter != nil {
+					go opts.QueuedTaskThreadPromoter(task.ID)
+				}
+				return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. mode=queue message_id=%s", task.Title, task.ID, input.ID), nil
+			}
+			return fmt.Sprintf("Steering accepted [TASK_ID:%s] mode=steer message_id=%s", task.ID, input.ID), nil
+		}
 	}
 	sendOpts := channelTaskThreadSendOptions{
+		Mode:                     req.Mode,
 		Router:                   opts.ChannelMessageRouter,
 		Platform:                 opts.Platform,
 		ProjectID:                opts.ProjectID,
@@ -747,7 +777,7 @@ func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHan
 	if opts.ConfigureSendOptions != nil {
 		opts.ConfigureSendOptions(&sendOpts)
 	}
-	return runChannelTaskThreadSend(ctx, task, sendOpts)
+	return runChannelTaskThreadSend(ctx, task, sendOpts), nil
 }
 
 func buildChannelContextModeActionHandlers(opts channelContextModeActionHandlerOptions) map[string]chatcontrol.RuntimeActionHandler {
@@ -2903,6 +2933,7 @@ func BuildAlertRuntimeActionHandlers(opts AlertRuntimeOptions) map[string]chatco
 		},
 		"create_notification": func(ctx context.Context, input json.RawMessage) (string, error) {
 			var req struct {
+				Action    string         `json:"action"`
 				ProjectID string         `json:"project_id"`
 				Type      string         `json:"type"`
 				Title     string         `json:"title"`
@@ -2957,6 +2988,33 @@ func BuildAlertRuntimeActionHandlers(opts AlertRuntimeOptions) map[string]chatco
 			if opts.CallerTaskID != "" {
 				sourceTaskID := opts.CallerTaskID
 				a.SourceTaskID = &sourceTaskID
+			}
+			switch req.Action {
+			case "", "create_task":
+			case "follow_up":
+				if err := requireCaller(); err != nil {
+					return "", err
+				}
+				if _, automation := AutomationContextFromContext(ctx); automation {
+					return "", errors.New("automation notifications use their configured approval workflow")
+				}
+				a.Body = strings.TrimSpace(a.Body)
+				if a.Body == "" {
+					return "", errors.New("follow_up requires instructions in body")
+				}
+				execID := llmcontracts.ArtifactExecutionIDFromContext(ctx)
+				if lifecycle.IsInsideHook(ctx) {
+					execID = lifecycleTurnFromContext(ctx).TaskExecutionID
+					if execID == "" {
+						return "", errors.New("follow_up requires a source task execution")
+					}
+				}
+				if execID != "" {
+					a.ExecutionID = &execID
+				}
+				a.IdempotencyKey = models.AlertFollowupPrefix
+			default:
+				return "", errors.New("invalid notification action")
 			}
 			created, err := opts.AlertSvc.CreateActionable(ctx, a)
 			if err != nil {

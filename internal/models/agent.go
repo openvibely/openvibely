@@ -2,10 +2,11 @@ package models
 
 import "time"
 
-// AgentModelOption represents one selectable model override in the Agent modal.
+// AgentModelOption provides the saved value and display labels for an agent model override.
 type AgentModelOption struct {
-	Value string
-	Label string
+	Value      string
+	Label      string
+	BadgeLabel string
 }
 
 // MCPServerConfig defines an MCP server connection for an agent.
@@ -223,5 +224,6 @@ var AllAgentTools = []string{
 	"skill_view", "skills_list", "agent_list", "agent_view", "skill_manage", "skill_import", "agent_skill_manage",
 	"memory_view", "memory_save", "memory_delete",
 	"send_message",
+	"view_task_thread", "worktree_diff",
 	"create_alert", "create_notification", "list_alerts", "get_alert", "decide_alert", "claim_alert", "create_alert_implementation_task", "link_alert_implementation_task", "complete_alert_processing", "fail_alert_processing", "release_alert_claim",
 	"github_create_issue", "github_get_issue", "github_get_project_inbox", "github_is_actor_authorized", "github_list_my_assigned_issues", "github_list_assigned_issues", "github_list_assigned_issues_with_prs", "github_comment_on_issue", "github_add_issue_labels", "github_close_issue", "github_open_pull_request", "github_replace_pull_request_branch", "github_forward_pr_feedback_to_tasks", "send_to_task", "set_task_goal", "clear_task_goal", "get_task_goal", "pause_task_goal", "resume_task_goal", "mark_task_goal_achieved", "report_task_goal_blocked"}
