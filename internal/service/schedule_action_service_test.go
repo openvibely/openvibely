@@ -1123,6 +1123,7 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 	}{
 		{"same rule explicit", models.RepeatDaily, 1, ModifyScheduleRequest{Time: "09:00"}, nine, nine.AddDate(0, 0, 1)},
 		{"weekly explicit", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly", Time: "09:00"}, nine, nine.AddDate(0, 0, 7)},
+		{"weekly explicit with timezone", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly", Time: "09:00", Timezone: "America/Los_Angeles"}, nine.Add(8 * time.Hour), nine.AddDate(0, 0, 7).Add(8 * time.Hour)},
 		{"weekday explicit", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly", Days: []string{"mon"}, Time: "09:00"}, nine, nine.AddDate(0, 0, 7)},
 		{"weekly and timezone", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly", Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.AddDate(0, 0, 7).Add(8 * time.Hour)},
 		{"six hours timezone", models.RepeatHours, 6, ModifyScheduleRequest{Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.Add(14 * time.Hour)},
@@ -1137,6 +1138,11 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 			require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, project.ID, []string{s.ID}, func(stored *models.Schedule) error {
 				return stored.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return eleven }, time.Now())
 			}))
+			if tc.edit.Time != "" {
+				skip := models.ScheduleSkip{ScheduleID: s.ID, StartAt: eleven.Unix(), EndAt: eleven.Unix() + 1}
+				_, err := env.Schedules.ApplyCalendarAction(ctx, project.ID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{skip}}, time.Now())
+				require.NoError(t, err)
+			}
 			tc.edit.ScheduleID = s.ID
 			_, err := svc.Modify(ctx, project.ID, tc.edit)
 			require.NoError(t, err)
@@ -1154,6 +1160,17 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 			}
 			require.Equal(t, &tc.next, saved.NextRun)
 			require.Equal(t, &tc.following, saved.ComputeNextRun(tc.next))
+			if tc.edit.Time != "" {
+				skipped, err := env.Schedules.AdvanceSuppressedOccurrence(ctx, *saved, tc.next)
+				require.NoError(t, err)
+				require.True(t, skipped)
+				saved, err = env.Schedules.GetByID(ctx, s.ID)
+				require.NoError(t, err)
+				require.Equal(t, &tc.following, saved.NextRun)
+				skipped, err = env.Schedules.AdvanceSuppressedOccurrence(ctx, *saved, tc.following)
+				require.NoError(t, err)
+				require.False(t, skipped)
+			}
 		})
 	}
 	t.Run("weekly at an explicit time uses the upcoming day of an ongoing series", func(t *testing.T) {

@@ -473,7 +473,9 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 					return nil, nil, fmt.Errorf("schedule for node %q no longer targets the task bound to that same node", write.NodeKey)
 				}
 			} else {
-				if err := updateScheduleSkips(ctx, conn, scheduleID, write.Timezone, write.RepeatType, write.RepeatInterval); err != nil {
+				updated := models.Schedule{ID: scheduleID, Timezone: write.Timezone, LocalTime: write.LocalTime, RunAt: write.RunAt,
+					RepeatType: write.RepeatType, RepeatInterval: write.RepeatInterval, OccurrenceMoves: write.OccurrenceMoves}
+				if err := updateScheduleSkips(ctx, conn, updated); err != nil {
 					return nil, nil, err
 				}
 				next := write.RunAt
