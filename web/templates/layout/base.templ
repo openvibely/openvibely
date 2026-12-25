@@ -714,6 +714,12 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                 :root[data-theme="light"] .ov-provider-icon-light { display: inline; }
                 :root[data-theme="light"] .ov-provider-icon-dark { display: none; }
                 #kanban-board .card[hidden] { display: none !important; }
+				/* Keep the hit target fixed through mouseup. Only the label and icon press in. */
+				.btn:active:is(:hover, :focus) { transform:none; }
+				@media (prefers-reduced-motion:no-preference) {
+					:where(.btn > span, .btn > svg, .btn > img) { transition:scale .2s cubic-bezier(0,0,.2,1); }
+					.btn:active:hover:not(.ov-changes-split > *, #project-selector-trigger) > :is(span, svg, img) { scale:var(--btn-focus-scale, .97); }
+				}
 				/* Disable DaisyUI button-pop animation on initial render.
 				   Without this, HTMX swaps cause all newly-inserted .btn elements
 				   to play the pop animation simultaneously. The :active click
@@ -1966,10 +1972,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						border-bottom-right-radius: 6px;
 					}
 					:is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
-					:is(#diff-btn-split,[data-diff-id=diff-btn-split]),
-					#changes-split-settings [data-changes-mode],
-					#composer-changes-split-settings [data-changes-mode],
-					[data-changes-settings] [data-changes-mode] {
+					:is(#diff-btn-split,[data-diff-id=diff-btn-split]) {
 						height: 28px;
 						min-height: 28px;
 						padding: 0 11px;
@@ -1980,51 +1983,33 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease;
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode],
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode],
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode] {
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]) {
 						background: var(--ov-surface-code, #111418) !important;
 						color: rgba(166, 173, 187, 0.72) !important;
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) {
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active) {
 						background: var(--ov-menu-surface, #1D232A) !important;
 						color: #c9d0db !important;
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]).btn-active,
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active,
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode].btn-active,
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode].btn-active,
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode].btn-active {
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active {
 						background: #2f3540 !important;
 						color: #ffffff !important;
 						font-weight: 600;
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode],
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode],
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode] {
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]) {
 						background: var(--ov-l-surface-active, #E8E8E8) !important;
 						color: var(--ov-l-text-muted, #616161) !important;
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) {
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active) {
 						background: var(--ov-l-surface-hover, #F2F2F2) !important;
 						color: var(--ov-l-text, #3B3B3B) !important;
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]).btn-active,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode].btn-active,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode].btn-active,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode].btn-active {
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active {
 						background: var(--ov-l-border-contrast, #CCCCCC) !important;
 						color: var(--ov-l-text-strong, #1F1F1F) !important;
 						font-weight: 600;
@@ -2164,7 +2149,6 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					}
 					:is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):focus-visible,
 					:is(#diff-btn-split,[data-diff-id=diff-btn-split]):focus-visible,
-					[data-changes-settings] [data-changes-mode]:focus-visible,
 					#review-toolbar .ov-review-submit:focus-visible,
 					.ov-changes-action-btn:focus-visible {
 						position: relative;
@@ -2175,7 +2159,6 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):focus-visible,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):focus-visible,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:focus-visible,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:focus-visible,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) .ov-changes-action-btn:focus-visible {
 						outline-color: rgba(31, 31, 31, 0.45);
@@ -2184,7 +2167,6 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					@media (prefers-reduced-motion: reduce) {
 						:is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
 						:is(#diff-btn-split,[data-diff-id=diff-btn-split]),
-						[data-changes-settings] [data-changes-mode],
 						#review-toolbar .ov-review-submit,
 						.ov-changes-action-btn {
 							transition: none;
@@ -3376,25 +3358,13 @@ box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.45) !important;
 }
 [data-ov-theme-layer="custom"] .ov-changes-toolbar-divider { background: var(--ov-subtle-border, var(--ov-border)); }
 [data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
-[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]),
-[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode],
-[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode],
-[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode] { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
+[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]) { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
 [data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
-[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
-[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) { filter: brightness(1.08); }
+[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active) { filter: brightness(1.08); }
 [data-theme="light"][data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
-[data-theme="light"][data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
-[data-theme="light"][data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-[data-theme="light"][data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
-[data-theme="light"][data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) { filter: brightness(0.94); }
+[data-theme="light"][data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active) { filter: brightness(0.94); }
 [data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]).btn-active,
-[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active,
-[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode].btn-active,
-[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode].btn-active,
-[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode].btn-active { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; font-weight: 600; }
+[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; font-weight: 600; }
 [data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
 [data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:hover:not(:disabled) { filter: brightness(1.1); }
 [data-theme="light"][data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:hover:not(:disabled) { filter: brightness(0.94); }
