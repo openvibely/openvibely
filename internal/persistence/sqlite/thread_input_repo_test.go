@@ -2224,6 +2224,10 @@ func TestInstallationResultSavedAtomicallyWithCompletion(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, executions.MarkRunning(ctx, followup.ID))
 
+			hidden, err := repo.LoadInstallationContinuation(t.Context(), project.ID, followup.ID, "")
+			require.NoError(t, err)
+			require.Nil(t, hidden)
+
 			record, err := repo.LoadInstallationContinuation(ctx, project.ID, followup.ID, "")
 			require.NoError(t, err)
 			require.NotNil(t, record)
@@ -2783,6 +2787,8 @@ func TestPrivateChatInputRequestVisibility(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	_, err := db.Exec(`INSERT INTO organizations VALUES ('second','Second');
  INSERT INTO org_memberships VALUES ('second','local-owner','owner');
+ INSERT INTO users(id,username) VALUES('bob','bob');
+ INSERT INTO org_memberships VALUES('default','bob','member');
  INSERT INTO tasks(id,title,project_id,category,chat_org_id,chat_owner_user_id) VALUES
  ('a','a','__all_projects__','chat','default','local-owner'),('b','b','__all_projects__','chat','second','local-owner');
  INSERT INTO executions(id,task_id,status) VALUES ('ea','a','completed'),('eb','b','completed')`)
@@ -2795,6 +2801,11 @@ func TestPrivateChatInputRequestVisibility(t *testing.T) {
 	}
 	check := func(ctx context.Context, want string) {
 		t.Helper()
+		for _, id := range []string{"ea", "eb"} {
+			rec, err := repo.Get(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, id == want, rec != nil)
+		}
 		batch, err := repo.ListByExecutions(ctx, models.AllProjectsID, []string{"ea", "eb"})
 		require.NoError(t, err)
 		active, err := repo.ListActiveByProject(ctx, models.AllProjectsID, now)
@@ -2808,6 +2819,7 @@ func TestPrivateChatInputRequestVisibility(t *testing.T) {
 		require.Equal(t, want, batch[0].ExecutionID)
 	}
 	check(t.Context(), "")
+	check(models.WithPrincipal(t.Context(), models.Principal{UserID: "bob", OrgID: models.DefaultOrgID}), "")
 	check(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "ea")
 	second := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
 	check(second, "eb")

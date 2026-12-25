@@ -109,7 +109,7 @@ func (h *Handler) RecoverQueuedInputs(ctx context.Context) {
 		// Use the normal recovered-question handler for answers committed before
 		// a restart but never delivered to the old broker. The fixed TTL gives
 		// the original creation time without SQLite timestamp precision loss.
-		records, err := h.chatInputRequestRepo.ListInstallationAnswersAwaitingChatRecovery(ctx, h.chatInputRequests.startedAt.Add(chatInputRequestTTL))
+		records, err := h.chatInputRequestRepo.ListInstallationAnswersAwaitingChatRecovery(persistence.WithServerMaintenance(ctx), h.chatInputRequests.startedAt.Add(chatInputRequestTTL))
 		if err != nil {
 			applog.Infof("[handler] RecoverQueuedInputs answered question recovery: %v", err)
 		} else {

@@ -372,7 +372,7 @@ func (h *Handler) startInstallationContinuations(ctx context.Context, project, t
 	if h.chatInputRequestRepo == nil || h.execRepo == nil || h.taskRepo == nil {
 		return
 	}
-	records, err := h.chatInputRequestRepo.ListReadyInstallationAnswers(ctx, project, taskID)
+	records, err := h.chatInputRequestRepo.ListReadyInstallationAnswers(persistence.WithServerMaintenance(ctx), project, taskID)
 	if err != nil {
 		applog.Infof("[handler] installation answers: %v", err)
 		return
