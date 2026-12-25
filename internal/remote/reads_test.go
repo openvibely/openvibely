@@ -82,7 +82,7 @@ var writeMethods = map[string][]string{
 		"Create", "Delete", "DeleteByTask", "DeleteForProject", "UpdateText", "UpdateTextForProject",
 	},
 	"Schedules": {
-		"AdvanceSuppressedOccurrence", "ApplyCalendarAction", "CalendarState", "Create", "Delete", "DeleteOrphan",
+		"AdvanceRecurringIfCurrent", "AdvanceSuppressedOccurrence", "ApplyCalendarAction", "CalendarState", "Create", "Delete", "DeleteOrphan",
 		"SetEnabledForTask", "ToggleEnabledForTask", "Update", "UpdateBatchForProject", "UpdateClearContextOnStart",
 		"UpdateForTask", "UpdateNextRunIfCurrent",
 	},

@@ -173,6 +173,7 @@ func TestBrowserFunctional_ChatComposerShortcutsInChrome(t *testing.T) {
   if (records[5].Form.message[0] !== 'idle modifier click fallback') fail('idle modifier-click fallback lost or changed its draft');
   if (records[6].Form.expected_turn_id[0] !== 'active-turn') fail('keyboard steer omitted expected-turn guard');
   if (records[7].Form.expected_turn_id[0] !== 'active-turn') fail('click steer omitted expected-turn guard');
+  if (records[0].Form.schedule_timezone?.[0] !== Intl.DateTimeFormat().resolvedOptions().timeZone) fail('send omitted browser timezone');
   if (records[7].Form.attachment_session_id[0] !== 'session-1') fail('steer omitted attachment session');
   if (records[9].Form.message[0] !== 'transition idle enter fallback') fail('active-to-idle Enter fallback lost or changed its draft');
   if (records[10].Form.message[0] !== 'transition idle click fallback') fail('active-to-idle click fallback lost or changed its draft');

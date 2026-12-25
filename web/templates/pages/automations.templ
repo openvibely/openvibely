@@ -976,7 +976,8 @@ func automationLiveCardFields(graph models.AutomationLiveGraph, node models.Auto
 	var config map[string]any
 	if json.Unmarshal([]byte(node.ConfigJSON), &config) != nil || len(config) == 0 { return nil }
 	if base, ok := graph.ScheduleBaseline[node.NodeKey]; ok {
-		config["run_at"] = base.RunAt
+		if base.Timezone!="" {config["timezone"]=base.Timezone}
+ config["run_at"] = base.RunAt
 		if base.NextRun != "" { config["run_at"] = base.NextRun }
 		config["repeat_type"] = string(base.RepeatType)
 		config["repeat_interval"] = base.RepeatInterval
@@ -1138,13 +1139,17 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 							}
 							if node.Type == models.AutomationNodeTrigger && automationDraftHasConfig(node, "run_at") {
 								<div data-automation-schedule-fields hidden
+									if _, linked := page.Result.Candidate.ScheduleBaseline[node.Key]; !linked {
+										data-new-schedule
+									}
 									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.NextRunExact != "" {
 										data-next-run-exact={ base.NextRunExact }
 									}
-									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.RunAt == automationDraftStringConfig(node, "run_at") {
+									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && !base.StartEdited && base.RunAt == automationDraftStringConfig(node, "run_at") {
 										data-next-run={ base.NextRun }
 									}
 								>
+									<input type="hidden" name={ "node_" + node.Key + "_timezone" } value={ automationDraftStringConfig(node, "timezone") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_run_at" } value={ automationDraftStringConfig(node, "run_at") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_repeat_type" } value={ automationDraftStringConfig(node, "repeat_type") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_repeat_interval" } value={ fmt.Sprint(automationDraftIntConfig(node, "repeat_interval")) }/>
@@ -2424,12 +2429,25 @@ yamlViewport.scrollTop = 0;
 						graphButton && graphButton.addEventListener('click', function() { previewYAMLThenSelect('graph'); });
 						yamlButton && yamlButton.addEventListener('click', function() { selectAutomationBuilderView('yaml'); });
 
-							renderEdges(); syncCandidate(false);
+							// Initialize both save paths before the first draft snapshot, even if the picker never opens.
+							var defaultedTimezone = false;
+							builder.querySelectorAll('[data-new-schedule] input[name$="_timezone"]').forEach(function(field) {
+								var node = nodeCandidate(field.closest('[data-automation-node-detail]').dataset.automationNodeDetail);
+								if (!node || !node.config || node.config.timezone || field.value) return;
+								var zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+								if (zone) {
+									node.config.timezone = field.value = zone;
+									defaultedTimezone = true;
+								}
+							});
+							var initialView = builder.querySelector('[data-automation-initial-view]');
+							renderEdges();
+							// Refresh the serialized draft without overwriting a restored YAML edit.
+							syncCandidate(defaultedTimezone && initialView?.value !== 'yaml');
 							if (builder.dataset.selectedNode) {
                                 nodePanel.open(builder.dataset.selectedNode, false);
                                 if (builder.dataset.focusNode === 'true') requestAnimationFrame(function() { if (builder.isConnected) { nodePanel.open(builder.dataset.selectedNode, true); } });
                             }
-							var initialView = builder.querySelector('[data-automation-initial-view]');
 							if (initialView && ['details', 'yaml'].includes(initialView.value)) selectAutomationBuilderView(initialView.value);
                             // Compare the editable data, not focus or input events: graph edits
                             // and programmatic field updates must also protect shortcut navigation.

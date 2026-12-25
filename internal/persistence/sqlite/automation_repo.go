@@ -665,7 +665,7 @@ func (r *AutomationRepo) loadDefinition(ctx context.Context, q queryer, a models
 	}
 	edgeRows.Close()
 	resourceRows, err := q.QueryContext(ctx, `SELECT adr.id, adr.project_id, adr.automation_id, adr.version_id, adr.node_id, n.node_key, adr.resource_type, adr.resource_id, adr.relation, adr.created_at,
-		s.run_at, s.next_run, s.repeat_type, s.repeat_interval, s.clear_context_on_start
+		s.run_at, COALESCE(s.timezone,''), COALESCE(s.local_time,''), s.next_run, s.repeat_type, s.repeat_interval, s.clear_context_on_start
 		FROM automation_definition_resources adr JOIN automation_nodes n ON n.id = adr.node_id
 		LEFT JOIN schedules s ON adr.resource_type = 'schedule' AND s.id = adr.resource_id
 			AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = s.task_id AND t.project_id = adr.project_id)
@@ -676,26 +676,32 @@ func (r *AutomationRepo) loadDefinition(ctx context.Context, q queryer, a models
 	defer resourceRows.Close()
 	for resourceRows.Next() {
 		var resource models.AutomationDefinitionResource
+		var timezone, localTime string
 		var runAt, nextRun sql.NullTime
 		var repeat sql.NullString
 		var interval sql.NullInt64
 		var clear sql.NullBool
 		if err := resourceRows.Scan(&resource.ID, &resource.ProjectID, &resource.AutomationID, &resource.VersionID, &resource.NodeID, &resource.NodeKey, &resource.ResourceType, &resource.ResourceID, &resource.Relation, &resource.CreatedAt,
-			&runAt, &nextRun, &repeat, &interval, &clear); err != nil {
+			&runAt, &timezone, &localTime, &nextRun, &repeat, &interval, &clear); err != nil {
 			return nil, err
 		}
 		if runAt.Valid {
 			if def.ScheduleBaseline == nil {
 				def.ScheduleBaseline = make(map[string]models.AutomationScheduleBaseline)
 			}
-			base := models.AutomationScheduleBaseline{
-				RunAt:      runAt.Time.Local().Format("2006-01-02T15:04"),
+			schedule := models.Schedule{Timezone: timezone, LocalTime: localTime, RepeatType: models.RepeatType(repeat.String), RunAt: runAt.Time}
+			loc := schedule.Location()
+			base := models.AutomationScheduleBaseline{Timezone: timezone,
+				RunAt:      schedule.WallAnchor().Format("2006-01-02T15:04"),
 				RepeatType: models.RepeatType(repeat.String), RepeatInterval: int(interval.Int64),
 				ClearContextOnStart: clear.Bool,
 			}
 			if nextRun.Valid {
-				base.NextRun = nextRun.Time.Local().Format("2006-01-02T15:04")
-				base.NextRunExact = nextRun.Time.Local().Format(time.RFC3339Nano)
+				base.NextRun = nextRun.Time.In(loc).Format("2006-01-02T15:04")
+				if nextRun.Time.Equal(runAt.Time) {
+					base.NextRun = base.RunAt
+				}
+				base.NextRunExact = nextRun.Time.In(loc).Format(time.RFC3339Nano)
 			}
 			def.ScheduleBaseline[resource.NodeKey] = base
 		}
@@ -778,10 +784,10 @@ func (r *AutomationRepo) ProjectTaskResource(ctx context.Context, projectID, tas
 // found is false when the schedule is missing or owned by another project.
 func (r *AutomationRepo) ProjectScheduleResource(ctx context.Context, projectID, scheduleID string) (persistence.AutomationScheduleResource, bool, error) {
 	var resource persistence.AutomationScheduleResource
-	err := r.db.QueryRowContext(ctx, `SELECT s.task_id, s.run_at, s.repeat_type, s.repeat_interval, s.clear_context_on_start
+	err := r.db.QueryRowContext(ctx, `SELECT s.task_id, s.run_at, s.timezone, s.local_time, s.repeat_type, s.repeat_interval, s.clear_context_on_start
 		FROM schedules s JOIN tasks t ON t.id = s.task_id
 		WHERE s.id = ? AND t.project_id = ?`, scheduleID, projectID).
-		Scan(&resource.TaskID, &resource.RunAt, &resource.RepeatType, &resource.RepeatInterval, &resource.ClearContextOnStart)
+		Scan(&resource.TaskID, &resource.RunAt, &resource.Timezone, &resource.LocalTime, &resource.RepeatType, &resource.RepeatInterval, &resource.ClearContextOnStart)
 	if errors.Is(err, sql.ErrNoRows) {
 		return persistence.AutomationScheduleResource{}, false, nil
 	}

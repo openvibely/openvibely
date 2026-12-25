@@ -534,6 +534,11 @@ func (r *AutomationRepo) ClaimScheduledOccurrence(ctx context.Context, schedule 
 		return nil, nil, persistence.ErrAutomationScheduleChanged
 	}
 
+	nextRun, err = currentScheduleNextRun(ctx, conn, schedule, now)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	if existing, dispatch, err := loadInvocationForOccurrence(ctx, conn, schedule.ID, occurrenceKey); err != nil {
 		return nil, nil, err
 	} else if existing != nil {
