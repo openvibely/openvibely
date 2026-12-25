@@ -35,7 +35,12 @@
         preview.hidden = true;
         const title = element('div', 'ov-prompt-preview-title');
         const excerpt = element('div', 'ov-prompt-preview-excerpt');
-        preview.append(title, excerpt);
+        const loading = element('div', 'ov-prompt-preview-loading');
+        loading.setAttribute('role', 'status');
+        loading.setAttribute('aria-label', 'Loading preview');
+        for (let i = 0; i < 4; i++) loading.append(element('span', 'composer-action-skeleton'));
+        loading.hidden = true;
+        preview.append(loading, title, excerpt);
         nav.append(rail, preview);
         host.append(nav);
         let entries = [], hover = null, timer = null, dismissTimer = null, frame = null, waveFrame = null, waveTime = 0, drag = null, suppressClick = false;
@@ -151,24 +156,26 @@
             if (!entry.target?.isConnected && history && entry.execID) {
                 const item = history.items.find(item => item.id === entry.execID);
                 const cached = item?.preview;
-                title.textContent = cached?.prompt || entry.label;
-                excerpt.textContent = cached ? cached.response || '' : 'Loading preview…';
-                excerpt.hidden = !excerpt.textContent;
+                renderPreview(entry, cached);
                 if (!cached) {
                     if (deferFetch && !item?.pending) timer = setTimeout(() => loadPreview(entry), 150);
                     else loadPreview(entry);
                 }
-                preview.hidden = false;
-                entry.marker.setAttribute('aria-describedby', preview.id);
-                positionPreview(entry);
                 return;
             }
-            title.textContent = entry.label;
             const pair = entry.target?.closest('[data-execution-pair]');
             const response = pair?.querySelector('.chat-bubble-assistant-msg .chat-bubble-inner');
-            excerpt.textContent = (response ? (window.getChatPromptPreview?.(response) || response.querySelector('.chat-markdown')?.innerText ||
+            const text = (response ? (window.getChatPromptPreview?.(response) || response.querySelector('.chat-markdown')?.innerText ||
                 (response.querySelector('.chat-stream-content') ? '' : response.innerText)) : '').trim().slice(0, 240);
-            history?.remember?.(entry.execID, entry.label, excerpt.textContent);
+            history?.remember?.(entry.execID, entry.label, text);
+            renderPreview(entry, {prompt: entry.label, response: text});
+        }
+        function renderPreview(entry, data) {
+            if (disposed || hover !== entry) return;
+            loading.hidden = !!data;
+            title.hidden = !data;
+            title.textContent = data?.prompt || entry.label;
+            excerpt.textContent = data?.response || '';
             excerpt.hidden = !excerpt.textContent;
             preview.hidden = false;
             entry.marker.setAttribute('aria-describedby', preview.id);
@@ -176,14 +183,8 @@
         }
         function loadPreview(entry) {
             timer = null;
-            history.preview(entry.execID).then(data => {
-                if (disposed || hover !== entry) return;
-                title.textContent = data.prompt || entry.label;
-                excerpt.textContent = data.response || '';
-                excerpt.hidden = !excerpt.textContent;
-                positionPreview(entry);
-            }).catch(() => {
-                if (!disposed && hover === entry) excerpt.textContent = 'Preview unavailable. Hover again to retry.';
+            history.preview(entry.execID).then(data => renderPreview(entry, data)).catch(() => {
+                renderPreview(entry, {response: 'Preview unavailable. Hover again to retry.'});
             });
         }
         function positionPreview(entry) {
