@@ -38,7 +38,10 @@ type XConnect struct {
 	Default, Migrate                      bool
 	XOptions
 }
-type xApp struct{ Secret, Bearer string }
+type xApp struct {
+	Secret, Bearer string
+	Initial        bool `json:",omitempty"` // Only the first credential set may be shared by overlapping setups.
+}
 type xToken struct {
 	Access  string `json:"access_token"`
 	Refresh string `json:"refresh_token"`
@@ -151,7 +154,7 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 	if err != nil {
 		return "", err
 	}
-	creds := xApp{in.Secret, in.AppBearer}
+	creds := xApp{Secret: in.Secret, Bearer: in.AppBearer, Initial: true}
 	if app == nil {
 		cap = in.AppCap
 		app = x.seal(appLabel(c), creds)
@@ -183,6 +186,20 @@ func (x *XAccounts) CallbackOrigin(scheme, host string) bool {
 	u, err := url.Parse(x.redirect)
 	return err == nil && scheme == u.Scheme && host == u.Host
 }
+
+// Concurrent first-time setups independently seal the same credentials with random
+// nonces. Reuse the winner's ciphertext so XCommit can still fence later rotations.
+func (x *XAccounts) reuseInitialApp(g *persistence.XGrant, current []byte, cap int64) bool {
+	var proposed, saved xApp
+	label := appLabel(g.C)
+	if g.C.Revision != 0 || cap != g.AppCap || x.unseal(label, g.App, &proposed) != nil ||
+		x.unseal(label, current, &saved) != nil || !saved.Initial || saved != proposed {
+		return false
+	}
+	g.App = current
+	return true
+}
+
 func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code string) (string, error) {
 	actor, _ := models.PrincipalFromContext(ctx)
 	u, _ := url.Parse(x.redirect)
@@ -209,11 +226,11 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	}
 	// A rotation invalidates consent started with the old app credentials.
 	// Fail before exchanging the code, even when another server rotated it.
-	current, _, err := x.db.XApp(ctx, p.org, c.Scope)
+	current, cap, err := x.db.XApp(ctx, p.org, c.Scope)
 	if err != nil {
 		return "", err
 	}
-	if current != nil && !bytes.Equal(current, g.App) {
+	if current != nil && !bytes.Equal(current, g.App) && !x.reuseInitialApp(&g, current, cap) {
 		return "", channel.ErrConflict
 	}
 	var t xToken
@@ -238,7 +255,18 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	if !x.base.startAllowed() {
 		return "", channel.ErrUnavailable
 	}
-	if err = x.db.XCommit(ctx, p.project, g, p.def, p.migrate); err != nil {
+	err = x.db.XCommit(ctx, p.project, g, p.def, p.migrate)
+	if current == nil && errors.Is(err, channel.ErrConflict) {
+		// Another callback may have created the app during the token exchange.
+		saved, limit, loadErr := x.db.XApp(ctx, p.org, c.Scope)
+		if loadErr != nil {
+			return "", loadErr
+		}
+		if saved != nil && x.reuseInitialApp(&g, saved, limit) {
+			err = x.db.XCommit(ctx, p.project, g, p.def, p.migrate)
+		}
+	}
+	if err != nil {
 		return "", err
 	}
 	if c.Revision != 0 {
