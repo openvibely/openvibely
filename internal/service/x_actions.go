@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -314,7 +313,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 				payload["quote_tweet_id"] = a.Thread
 			}
 			if op == "media" {
-				media, err := r.upload(ctx, g, t, a, o.Project, check)
+				media, err := r.upload(ctx, g, t, a, check)
 				if err != nil {
 					// Only the upload may be uncertain. No public post was attempted.
 					_ = r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w, "")
@@ -398,7 +397,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	result.OK = true
 	return result
 }
-func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, a channel.Action, project string, check func() error) (string, error) {
+func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, a channel.Action, check func() error) (string, error) {
 	var media attachment.Prepared
 	var err error
 	if a.ReviewedMedia != nil {
@@ -414,14 +413,6 @@ func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, a
 	if mime == "video/mp4" {
 		category = "tweet_video"
 	}
-	// Preserve the original upload fingerprint without building a second
-	// base64 copy of a reviewed video in memory.
-	hash := sha256.New()
-	hash.Write([]byte("upload/" + r.c.ID))
-	encoder := base64.NewEncoder(base64.StdEncoding, hash)
-	_, _ = encoder.Write(data)
-	_ = encoder.Close()
-	w := persistence.XWrite{Project: project, Operation: "upload", ID: "upload/" + rand.Text(), Fingerprint: fmt.Sprintf("%x", hash.Sum(nil))}
 	var response struct {
 		Data struct {
 			ID   string
@@ -432,23 +423,9 @@ func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, a
 		}
 	}
 	call := func(method, path string, body, out any) error {
-		attempted := false
-		err := r.request(ctx, g, t, method, "/media/upload"+path, body, out, func() error {
-			if err := check(); err != nil {
-				return err
-			}
-			if path == "/initialize" {
-				if err := r.db.XReserveWrite(ctx, r.c, w); err != nil {
-					return err
-				}
-			}
-			attempted = true
-			return nil
-		})
-		if method == "POST" && ((attempted && xRejected(err)) || (!attempted && path != "/initialize")) {
-			_ = r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w, "")
-		}
-		return err
+		// Uploading cannot publish a post. Only the caller's post reservation
+		// needs to guard against uncertain delivery.
+		return r.request(ctx, g, t, method, "/media/upload"+path, body, out, check)
 	}
 	if err = call("POST", "/initialize", map[string]any{"media_type": mime, "media_category": category, "total_bytes": len(data)}, &response); err != nil || !xNumeric.MatchString(response.Data.ID) {
 		return "", errXTransport
@@ -462,9 +439,6 @@ func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, a
 		i++
 	}
 	if err = call("POST", "/"+id+"/finalize", nil, &response); err != nil {
-		return "", err
-	}
-	if err := r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w, id); err != nil {
 		return "", err
 	}
 	for n := 0; n < 12; n++ {

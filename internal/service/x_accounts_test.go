@@ -93,7 +93,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, db.XCommit(ctx, p.ID, reconnected, false, false))
 	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
 	longPoll := strings.Repeat("Review this release. ", 17) + "Do not publish. Draft only."
-	var rejectUpload, losePostResponse atomic.Bool
+	var rejectUpload, timeoutUpload, losePostResponse atomic.Bool
 	var threadFailure, threadCalls atomic.Int32
 	var allowPoll, rejectNext, throttleNext, privateFollow, failRemoval atomic.Bool
 	var removals atomic.Int32
@@ -107,6 +107,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		}
 		if req.Method == http.MethodPost && req.URL.Path == "/2/users/11/following" && privateFollow.Swap(false) {
 			return 200, `{"data":{"following":false,"pending_follow":true}}`
+		}
+		if req.URL.Path == "/2/media/upload/81/append" && timeoutUpload.Swap(false) {
+			return http.StatusRequestTimeout, `{}`
 		}
 		if req.URL.Path == "/2/media/upload/81/finalize" && rejectUpload.Swap(false) {
 			return 400, `{}`
@@ -398,11 +401,14 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		threadFailure.Store(0)
 	}
 	image := XAction{Connection: first, Operation: "media", Text: "approved image", Media: "iVBORw0KGgo="}
-	rejectUpload.Store(true)
 	beforeUpload := len(api.Writes)
-	require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
-	approveWithMessage("Media upload failed. Post was not sent.")
-	require.Len(t, api.Writes, beforeUpload)
+	for _, failure := range []*atomic.Bool{&rejectUpload, &timeoutUpload} {
+		failure.Store(true)
+		require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
+		approveWithMessage("Media upload failed. Post was not sent.")
+		require.False(t, failure.Load())
+		require.Len(t, api.Writes, beforeUpload)
+	}
 	require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
 	approve()
 	require.Equal(t, []string{"11:approved image"}, api.Writes[beforeUpload:])
@@ -411,6 +417,10 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
 	approveWithMessage("Channel delivery outcome: unknown")
 	require.False(t, losePostResponse.Load())
+	// A lost response from the post itself must still prevent a resend.
+	require.True(t, router.XAction(ctx, p.ID, image).PendingReview)
+	approveWithMessage("Channel delivery outcome: unknown")
+	require.Len(t, api.Writes, beforeUpload+1)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "video", Media: "AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t"}).PendingReview)
 	approve()
 	privateFollow.Store(true)
