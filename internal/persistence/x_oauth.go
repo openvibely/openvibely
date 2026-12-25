@@ -18,6 +18,7 @@ type XGrant struct {
 // XWrite identifies one attempt and guards against repeating an unresolved write.
 type XWrite struct {
 	ID, Fingerprint, Project, Operation string
+	Thread                              []channel.PostOutcome // Current progress for a reviewed multi-post write.
 }
 
 type XUnconfirmed struct {
@@ -57,7 +58,7 @@ type XStore interface {
 	XAssignedProjects(context.Context, string) ([]string, error)
 	XProblem(context.Context, XGrant, string) error
 	XReserveWrite(context.Context, channel.Connection, XWrite) error
-	XFinishWrite(context.Context, string, string, string) error
+	XFinishWrite(context.Context, string, XWrite, string) error
 	XCheck(context.Context, channel.Action) error
 	XListening(context.Context, string) (bool, error)
 }

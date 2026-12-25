@@ -112,6 +112,13 @@ func TestXAccountsDurableRouting(t *testing.T) {
 			return 400, `{}`
 		}
 		if req.URL.Path == "/2/tweets" && threadFailure.Load() != 0 && threadCalls.Add(1) == 2 {
+			// The second request is still in flight. The final review update has not run.
+			alerts, err := env.Alerts.ListByProject(ctx, p.ID, 20)
+			if err != nil || !slices.ContainsFunc(alerts, func(v models.Alert) bool {
+				return v.Message == "X thread — 1 of 3 tweets confirmed\nTweet 1 — Published\nTweet 2 — Delivery unknown\nTweet 3 — Not attempted"
+			}) {
+				t.Errorf("missing in-flight thread progress: %v", err)
+			}
 			if threadFailure.Load() == 403 {
 				return 403, "{}"
 			}
