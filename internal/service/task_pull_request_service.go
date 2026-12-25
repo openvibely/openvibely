@@ -671,6 +671,14 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	}
 	created := false
 	if pr == nil {
+		// A manual retry must recognize our push if replacement creation fails.
+		// Leave an open PR's saved head untouched until it passes verification.
+		if !opts.automatic && existingPR != nil && opts.expectedHeadSHA != "" && existingPR.PublishedHeadSHA != publishedHeadSHA {
+			existingPR.PublishedHeadSHA = publishedHeadSHA
+			if err := s.repo.Upsert(context.WithoutCancel(ctx), existingPR); err != nil {
+				return nil, fmt.Errorf("saving the published branch head before PR creation: %w", err)
+			}
+		}
 		pr, err = s.github.CreatePullRequest(ctx, repoRef, createReq)
 		if err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "pull request already exists") {
