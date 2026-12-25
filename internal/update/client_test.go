@@ -426,6 +426,20 @@ func TestCheckIfDueRecoversFromFutureScheduleTimestamps(t *testing.T) {
 		}
 	})
 
+	t.Run("short retries recover after a 12-hour clock correction", func(t *testing.T) {
+		for _, count := range []int{1, 2} {
+			requests, failures = 0, 0
+			ahead := corrected.Add(12 * time.Hour)
+			state := persistedClientState{Failures: count, NextAttempt: ahead.Add(time.Duration(count) * time.Minute)}
+			if err := newClient(ahead).saveState(state); err != nil {
+				t.Fatal(err)
+			}
+			if _, checked, err := newClient(corrected).CheckIfDue(context.Background(), current); err != nil || !checked || requests != 1 {
+				t.Errorf("failures=%d checked=%v err=%v requests=%d", count, checked, err, requests)
+			}
+		}
+	})
+
 	t.Run("legitimate three-failure cooldown still skips network", func(t *testing.T) {
 		requests, failures = 0, 0
 		if err := newClient(corrected).saveState(persistedClientState{Failures: 3, NextAttempt: corrected.Add(24 * time.Hour)}); err != nil {

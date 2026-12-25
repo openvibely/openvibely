@@ -225,7 +225,13 @@ func sanitizeScheduleTimes(state *persistedClientState, now time.Time) {
 	if state.LastSuccessfulCheck.After(now.Add(scheduleClockTolerance)) {
 		state.LastSuccessfulCheck = time.Time{}
 	}
-	if state.NextAttempt.After(now.Add(maxScheduleDelay)) {
+	maxDelay := maxScheduleDelay
+	if state.Failures == 1 || state.Failures == 2 {
+		// Match recordFailure's short backoff and maximum jitter.
+		delay := time.Duration(state.Failures) * time.Minute
+		maxDelay = delay + delay/4 + scheduleClockTolerance
+	}
+	if state.NextAttempt.After(now.Add(maxDelay)) {
 		state.NextAttempt = time.Time{}
 	}
 }
