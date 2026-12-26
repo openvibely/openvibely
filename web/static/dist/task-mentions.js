@@ -428,10 +428,12 @@
         // A result from the previous query must never win a quick Enter.
         let pendingKey = false;
         let previewing = false;
+        let navigatedPreview = false;
         let pasted = false;
         search.addEventListener('input', event => {
             pasted = event.inputType === 'insertFromPaste';
             pendingKey = false;
+            navigatedPreview = false;
             results.inert = true;
             window.htmx.trigger(search, 'htmx:abort');
             // Keep the preview clickable, while rapid Enter/Tab and pasted titles
@@ -487,6 +489,13 @@
         }, {signal:events.signal});
         search.addEventListener('keydown', event => {
             if (event.isComposing) return;
+            // Let the shared selector confirm an explicitly chosen preview row.
+            // Bare Enter still asks the server to resolve ambiguous queries.
+            if (previewing && !results.inert && !event.defaultPrevented &&
+                !event.altKey && !event.metaKey && !event.ctrlKey && event.keyCode !== 229) {
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') navigatedPreview = true;
+                if (navigatedPreview && (event.key === 'Enter' || event.key === 'Tab')) return;
+            }
             if ((event.key === 'Enter' || event.key === 'Tab') && (previewing || results.inert || !results.childElementCount)) {
                 event.preventDefault();
                 // A single matching row in the complete task menu can be picked

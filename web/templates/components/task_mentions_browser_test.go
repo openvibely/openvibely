@@ -121,6 +121,16 @@ window.SpeechRecognition = class {
  check(!mentionList.inert && options.length===10 && options[1].dataset.searchableSelectorId==='t11','did not restore multiple matches');
  options[1].click();
  check(!dialog.open && input.value==='[Task 11](ov://task/t11) ','clicked wrong preview row');
+ // Explicit navigation must commit the highlighted preview before a refresh
+ // can substitute its own first result.
+ for(const confirm of ['Enter','Tab']) {
+  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+  const search=$('#task-mention-search');
+  set(search,'Task 1');key(search,'ArrowDown');
+  check(mentionList.querySelector('[data-selector-active]')?.dataset.searchableSelectorId==='t11','second result not selected');
+  key(search,confirm);
+  check(!dialog.open && document.activeElement===input && input.value==='[Task 11](ov://task/t11) ','lost highlighted task on '+confirm);
+ }
  // Let the server decide if more than one task matches a rapid confirmation.
  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  const fast=$('#task-mention-search');
