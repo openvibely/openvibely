@@ -61,8 +61,14 @@ window.SpeechRecognition = class {
  check(searchTop()===openingTop,'mention search jumped when results loaded: '+openingTop+' to '+searchTop());
  check(!dialog.querySelector('[data-mention-username]') && $('#task-mention-search').placeholder==='Search Tasks','project Chat exposed people');
  key($('#task-mention-search'),'Escape');await wait(()=>!dialog.open);
+ const previousList=mentionList.querySelector('[data-complete-task-list]');
+ input.form.querySelector('[data-mention-trigger]').click();
+ check(dialog.open && previousList && mentionList.contains(previousList) && !mentionList.inert,'same editor lost its recent tasks');
+ await wait(()=>!mentionList.contains(previousList) && dialog.querySelector('[data-selector-active]'));
+ key($('#task-mention-search'),'Escape');await wait(()=>!dialog.open);
  const trigger=thread.form.querySelector('[data-mention-trigger]');
  set(thread,'Review this');thread.setSelectionRange(7,11);trigger.focus();trigger.click();
+ check(!mentionList.childElementCount,'reused tasks in a different editor');
  await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
  check(thread.value==='Review this','opening toolbar picker changed draft');
  set($('#task-mention-search'),'alice');key($('#task-mention-search'),'Escape');
