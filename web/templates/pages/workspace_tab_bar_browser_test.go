@@ -31,21 +31,15 @@ import (
 // fixture makes navigation/persistence deterministic; handler execution coverage
 // is separate from this UI interaction regression.
 func TestBrowserFunctional_WorkspaceTabDeletionDuringSwitch(t *testing.T) {
-	for _, scenario := range []string{"delete-switch-success", "delete-switch-failure", "delete-switch-last", "delete-switch-last-failure"} {
-		t.Run(scenario, func(t *testing.T) { runWorkspaceTabBar(t, scenario) })
-	}
+	runWorkspaceTabCases(t, "", "delete-switch-success", "delete-switch-failure", "delete-switch-last", "delete-switch-last-failure")
 }
 
 func TestBrowserFunctional_WorkspaceTabMoveDuringSwitch(t *testing.T) {
-	for _, scenario := range []string{"external-switch-success", "external-switch-failure", "external-switch-retirement-success", "external-switch-retirement-failure", "external-switch-recovery-success", "external-switch-recovery-failure"} {
-		t.Run(scenario, func(t *testing.T) { runWorkspaceTabBar(t, scenario) })
-	}
+	runWorkspaceTabCases(t, "", "external-switch-success", "external-switch-failure", "external-switch-retirement-success", "external-switch-retirement-failure", "external-switch-recovery-success", "external-switch-recovery-failure")
 }
 
 func TestBrowserFunctional_WorkspaceTabProjectClose(t *testing.T) {
-	for _, scenario := range []string{"close-project-task", "close-project-reload", "close-project-unrelated", "close-project-active", "close-project-unsaved", "close-project-background"} {
-		t.Run(scenario, func(t *testing.T) { runWorkspaceTabBar(t, scenario) })
-	}
+	runWorkspaceTabCases(t, "", "close-project-task", "close-project-reload", "close-project-unrelated", "close-project-active", "close-project-unsaved", "close-project-background")
 }
 
 func TestBrowserFunctional_WorkspaceTabParkedInspector(t *testing.T) {
@@ -73,9 +67,7 @@ func TestBrowserFunctional_WorkspaceTabStructure(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabRapidSwitch(t *testing.T) {
-	for _, scenario := range []string{"rapid-task", "rapid-split", "rapid-cycle"} {
-		t.Run(scenario, func(t *testing.T) { runWorkspaceTabBar(t, scenario) })
-	}
+	runWorkspaceTabCases(t, "", "rapid-task", "rapid-split", "rapid-cycle")
 }
 
 func TestBrowserFunctional_WorkspaceTabFailedSwitch(t *testing.T) {
@@ -93,9 +85,7 @@ func TestBrowserFunctional_WorkspaceTabDropLeft(t *testing.T) {
 func TestBrowserFunctional_WorkspaceTabBar(t *testing.T) { runWorkspaceTabBar(t, "") }
 
 func TestBrowserFunctional_WorkspaceTabWebLaunch(t *testing.T) {
-	for _, mode := range []string{"web-project", "web-search", "web-filter", "web-tab"} {
-		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
-	}
+	runWorkspaceTabCases(t, "", "web-project", "web-search", "web-filter", "web-tab")
 }
 
 func checkSplitLayout(t *testing.T, b *composerFocusCDP) {
@@ -167,15 +157,11 @@ window.sendFits=()=>[splitBar.previousElementSibling,splitBar.nextElementSibling
 }
 
 func TestBrowserFunctional_WorkspaceTabDesktopLaunch(t *testing.T) {
-	for _, mode := range []string{"desktop-split", "desktop-single", "desktop-project", "desktop-explicit-new", "web-new"} {
-		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
-	}
+	runWorkspaceTabCases(t, "", "desktop-split", "desktop-single", "desktop-project", "desktop-explicit-new", "web-new")
 }
 
 func TestBrowserFunctional_WorkspaceTabSettingsUpdate(t *testing.T) {
-	for _, mode := range []string{"settings-delete", "settings-move", "settings-delete-browser", "settings-move-browser", "settings-move-retained", "settings-last", "settings-from-analytics", "settings-from-startup"} {
-		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
-	}
+	runWorkspaceTabCases(t, "", "settings-delete", "settings-move", "settings-delete-browser", "settings-move-browser", "settings-move-retained", "settings-last", "settings-from-analytics", "settings-from-startup")
 }
 
 func TestBrowserFunctional_WorkspaceTabSettingsReturn(t *testing.T) {
@@ -205,9 +191,7 @@ func TestBrowserFunctional_WorkspaceTabNewTaskDrop(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabDelayedTitle(t *testing.T) {
-	for _, scenario := range []string{"delayed-title", "delayed-title-load"} {
-		t.Run(scenario, func(t *testing.T) { runWorkspaceTabBar(t, scenario) })
-	}
+	runWorkspaceTabCases(t, "", "delayed-title", "delayed-title-load")
 }
 
 func TestBrowserFunctional_WorkspaceTabShortcutDuringSwitch(t *testing.T) {
@@ -227,15 +211,11 @@ func TestBrowserFunctional_WorkspaceTabLastVisitedFromProject(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabKeyboardClose(t *testing.T) {
-	for _, side := range []string{"left", "right"} {
-		t.Run(side, func(t *testing.T) { runWorkspaceTabBar(t, "keyboard-"+side) })
-	}
+	runWorkspaceTabCases(t, "keyboard-", "left", "right")
 }
 
 func TestBrowserFunctional_WorkspaceTabTaskMenu(t *testing.T) {
-	for _, side := range []string{"left", "right"} {
-		t.Run(side, func(t *testing.T) { runWorkspaceTabBar(t, "task-menu-"+side) })
-	}
+	runWorkspaceTabCases(t, "task-menu-", "left", "right")
 }
 
 func TestBrowserFunctional_WorkspaceTabSidebarEdit(t *testing.T) {
@@ -247,27 +227,19 @@ func TestBrowserFunctional_WorkspaceTabSidebarHover(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabSidebarDeletion(t *testing.T) {
-	for _, origin := range []string{"schedule", "tasks"} {
-		t.Run(origin, func(t *testing.T) { runWorkspaceTabBar(t, "sidebar-delete-"+origin) })
-	}
+	runWorkspaceTabCases(t, "sidebar-delete-", "schedule", "tasks")
 }
 
 func TestBrowserFunctional_WorkspaceTabDeletion(t *testing.T) {
-	for _, side := range []string{"left", "right", "hidden", "history-project", "drag-tab", "drag-row", "drag-target"} {
-		t.Run(side, func(t *testing.T) { runWorkspaceTabBar(t, side) })
-	}
+	runWorkspaceTabCases(t, "", "left", "right", "hidden", "history-project", "drag-tab", "drag-row", "drag-target")
 }
 
 func TestBrowserFunctional_WorkspaceTabMoveBackClosed(t *testing.T) {
-	for _, mode := range []string{"return-confirmed", "return-live"} {
-		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
-	}
+	runWorkspaceTabCases(t, "", "return-confirmed", "return-live")
 }
 
 func TestBrowserFunctional_WorkspaceTabMoveDuringDrag(t *testing.T) {
-	for _, mode := range []string{"drag-move-press", "drag-move-press-other", "drag-move-tab", "drag-move-row", "drag-move-target"} {
-		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
-	}
+	runWorkspaceTabCases(t, "", "drag-move-press", "drag-move-press-other", "drag-move-tab", "drag-move-row", "drag-move-target")
 }
 
 func TestBrowserFunctional_WorkspaceTabPanelRetry(t *testing.T) {
@@ -275,23 +247,17 @@ func TestBrowserFunctional_WorkspaceTabPanelRetry(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabSidebarHandoff(t *testing.T) {
-	for _, mode := range []string{"sidebar-handoff", "sidebar-handoff-delayed", "sidebar-handoff-navigated"} {
-		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
-	}
+	runWorkspaceTabCases(t, "", "sidebar-handoff", "sidebar-handoff-delayed", "sidebar-handoff-navigated")
 }
 
 func TestBrowserFunctional_WorkspaceTabHandoff(t *testing.T) { runWorkspaceTabBar(t, "handoff") }
 
 func TestBrowserFunctional_WorkspaceTabMoveAlreadyOpen(t *testing.T) {
-	for _, mode := range []string{"external-duplicate-retirement", "external-duplicate-reconnect", "external-duplicate-empty-retirement", "external-duplicate-empty-reconnect"} {
-		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
-	}
+	runWorkspaceTabCases(t, "", "external-duplicate-retirement", "external-duplicate-reconnect", "external-duplicate-empty-retirement", "external-duplicate-empty-reconnect")
 }
 
 func TestBrowserFunctional_WorkspaceTabExternalMove(t *testing.T) {
-	for _, mode := range []string{"external-import", "external-retirement", "external-reconnect", "external-inactive", "external-inactive-existing", "external-missed"} {
-		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
-	}
+	runWorkspaceTabCases(t, "", "external-import", "external-retirement", "external-reconnect", "external-inactive", "external-inactive-existing", "external-missed")
 }
 
 func TestBrowserFunctional_WorkspaceTabFollowupResume(t *testing.T) {
@@ -337,14 +303,29 @@ func checkWorkspaceFollowupResume(b *composerFocusCDP) {
 	b.waitFor("terminal state without a second subscription", `String(replyStreams.length===1 && document.getElementById('chat-execution-followup')?.dataset.execStatus==='completed' && document.getElementById('streaming-dots-resume-followup')?.classList.contains('hidden'))`, "true")
 }
 
-func runWorkspaceTabBar(t *testing.T, deletedSide string) {
+func runWorkspaceTabCases(t *testing.T, prefix string, scenarios ...string) {
+	t.Helper()
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "workspace-tab-bar")
+	for _, scenario := range scenarios {
+		t.Run(scenario, func(t *testing.T) { runWorkspaceTabFixture(t, prefix+scenario, runPage) })
+	}
+}
+
+func runWorkspaceTabBar(t *testing.T, mode string) {
+	t.Helper()
+	chrome := chatNavigationChromePath(t)
+	runWorkspaceTabFixture(t, mode, func(t *testing.T, url string, run func(*composerFocusCDP)) {
+		runComposerFocusCDP(t, chrome, url, "workspace-tab-bar", run)
+	})
+}
+
+func runWorkspaceTabFixture(t *testing.T, deletedSide string, runPage func(*testing.T, string, func(*composerFocusCDP))) {
 	taskMenu := strings.HasPrefix(deletedSide, "task-menu-")
 	resumeFollowup := deletedSide == "split-stream"
 	splitMenu := deletedSide == "split-menu"
 	if resumeFollowup || splitMenu {
 		deletedSide = "split-sidebar"
 	}
-	chrome := chatNavigationChromePath(t)
 	var mu sync.Mutex
 	saved := ""
 	startURL := "/tasks?project_id=p1"
@@ -821,7 +802,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		}
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
+	runPage(t, server.URL+startURL, func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", fmt.Sprintf(`String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===%d)`, len(tasks)), "true")
 		if deletedSide == "split-mention" {
