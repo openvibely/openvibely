@@ -1494,6 +1494,12 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				pointer-events: none;
 			}
 
+			/* Put narrow-screen navigation targets in place before the next tap.
+			   The backdrop keeps its fade and the desktop rail is unchanged. */
+			@media (max-width: 1023px) {
+				.drawer:not(.drawer-open) .drawer-side > #sidebar { transition: none; }
+			}
+
 			/* Sidebar collapse toggle button */
 			.sidebar-toggle-btn .panel-toggle-fill { fill: none; }
 			.sidebar-toggle-btn[aria-expanded="true"] .panel-toggle-fill { fill: currentColor; }
