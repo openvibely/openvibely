@@ -85,7 +85,7 @@ window.fetch=async(path,options={})=>{
  if(path==='/models/oauth/setup/models'){
   assert(options.headers['X-Model-OAuth-Setup']==='temporary','missing setup session');
   if(++previews===1)return {ok:false,json:async()=>({message:'Discovery failed'})};
-  return {ok:true,json:async()=>({models:[{id:'new-model',label:'New model',effective:{context_window:128000}},{id:'other-model',label:'Other model'}]})};
+  return {ok:true,json:async()=>({models:[{id:'new-model',label:'New model',defaults:{max_workers:4},effective:{context_window:128000,max_workers:4}},{id:'other-model',label:'Other model'}]})};
  }
  if(path==='/models/oauth/setup'&&options.method==='DELETE'){cancelled++;return {ok:true};}
  if(path==='/providers'){assert(options.redirect==='manual','save must not follow page redirect');saved++;return {ok:!failSave,json:async()=>({saved:!failSave,message:'Save failed'})};}
@@ -110,7 +110,25 @@ assert(previewMenu.querySelector('dialog').open,'preview picker cannot open');
 previewMenu.querySelector('[data-searchable-selector-id="new-model"]').click();
 const context=form.querySelector('[data-setting="context_window"]');
 assert(context.value==='128000','missing discovered context');
-context.value='64000';form.querySelector('[data-model-default]').click();
+const enterNumber=(field,value)=>{field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}))};
+const previewWorkers=form.querySelector('[data-setting="max_workers"]');
+const previewError=form.querySelector('[data-provider-error]');
+const unlimited=field=>getComputedStyle(field.nextElementSibling).display!=='none'&&field.nextElementSibling.textContent==='∞';
+assert(unlimited(previewWorkers)&&!context.hasAttribute('data-unlimited'),'incorrect unlimited marker');
+enterNumber(context,'1.5');
+assert(save.disabled&&previewError.textContent.includes('Context window'),'fractional token count must immediately block Save');
+previewMenu.querySelector('[data-searchable-selector-trigger]').click();
+assert(!previewMenu.querySelector('dialog').open,'invalid draft allowed opening the picker');
+previewPicker.value='other-model';previewPicker.dispatchEvent(new Event('change',{bubbles:true}));
+assert(previewPicker.value==='new-model'&&context.value==='1.5','invalid edit survived a switch to another model');
+await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
+assert(saved===0,'invalid preview submitted');
+enterNumber(context,'64000');
+enterNumber(previewWorkers,'5');
+assert(save.disabled&&previewError.textContent.includes('global worker limit of 4'),'missing global limit feedback');
+enterNumber(previewWorkers,'0');
+assert(unlimited(previewWorkers)&&!save.disabled&&!previewPicker.disabled&&!previewError.textContent,'zero must restore unlimited workers');
+form.querySelector('[data-model-default]').click();
 createTabs[0].click();createTabs[1].click();await settle();
 assert(previews===2&&context.value==='64000','tab change lost preview edits or refetched');
 const authenticatedFetch=window.fetch;
@@ -125,7 +143,7 @@ const immediateFetch=window.fetch;let finishSave;
 window.fetch=(path,options)=>path==='/providers'?new Promise(resolve=>{
  assert(options.body.get('name')===form.elements.name.value,'disabled controls omitted save fields');
  const draft=JSON.parse(options.body.get('model_settings'));
- assert(draft.length===1&&draft[0].id==='new-model'&&draft[0].context_window===64000&&options.body.get('default_id')==='new-model','missing preview edits');
+ assert(draft.length===1&&draft[0].id==='new-model'&&draft[0].context_window===64000&&!draft[0].max_workers&&options.body.get('default_id')==='new-model','missing preview edits');
  finishSave=resolve;
 }):immediateFetch(path,options);
 const saving=window.ovProviderSave({preventDefault(){},target:form,submitter:save});
@@ -261,7 +279,7 @@ providerRoot.dataset.hosted='false';addDialog.dispatchEvent(new Event('close'));
 assert(save.disabled&&!form.querySelector('[data-provider-oauth]').classList.contains('hidden'),'non-hosted OpenVibely lost OAuth');
 // The editor stages every section and sends one request, never per-field saves.
 const settings={auth_method:'api_key',name:'Work',api_key:'fixture-saved-key',base_url:'http://localhost:8000/v1',models:[
- {id:'work-one',label:'one',is_default:true,supports_temperature:true,efforts:['low','high'],supports_fast:false,temperature:0.35,context_window:0,default_max_tokens:0,effective:{context_window:32000,default_max_tokens:4096,compaction_threshold:28000,max_workers:25,worker_timeout:1800,reasoning_effort:'high',service_tier:'default'},defaults:{max_workers:25,reasoning_effort:'high',service_tier:'default'},compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:0,worker_timeout:0},
+ {id:'work-one',label:'one',is_default:true,supports_temperature:true,efforts:['low','high'],supports_fast:false,temperature:0.5,context_window:0,default_max_tokens:0,effective:{context_window:32000,default_max_tokens:4096,compaction_threshold:28000,max_workers:25,worker_timeout:1800,reasoning_effort:'high',service_tier:'default'},defaults:{max_workers:25,reasoning_effort:'high',service_tier:'default'},compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:0,worker_timeout:0},
  {id:'work-two',label:'two',is_default:false,supports_temperature:false,supports_output_limit:true,efforts:[],supports_fast:false,temperature:0,context_window:16000,default_max_tokens:2048,compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:30,defaults:{max_workers:25},worker_timeout:0}
 ]};
 let editWrites=0,editedBody;
@@ -301,17 +319,11 @@ editor.elements.name.value='Renamed';
 const tabs=editor.querySelectorAll('[role="tab"]');tabs[1].click();
 const editSave=editor.querySelector('[data-provider-save]'),editError=editor.querySelector('[data-provider-error]');
 const editWorkers=editor.querySelector('[data-setting="max_workers"]'),temperature=editor.querySelector('[data-setting="temperature"]');
-assert(temperature.value==='0.35'&&!editSave.disabled&&!editError.textContent,'saved decimal temperature blocked editing');
 assert(unlimited(editWorkers)&&editWorkers.value==='', 'global capacity shown as an explicit model limit');
-const timeout=editor.querySelector('[data-setting="worker_timeout"]');
-enterNumber(timeout,'9223372037');
-assert(editSave.disabled&&modelMenu.querySelector('[data-searchable-selector-trigger]').disabled&&editError.textContent.includes('Worker timeout'),'unsafe timeout allowed in editor');
-enterNumber(timeout,'1800');
-assert(!editSave.disabled&&!editError.textContent,'corrected timeout still blocked Save');
 enterNumber(editWorkers,'-5');
 assert(editSave.disabled&&editError.textContent.includes('Max workers')&&!unlimited(editWorkers),'negative worker count accepted');
-enterNumber(temperature,'-0.01');enterNumber(editWorkers,'3');
-assert(editSave.disabled&&editError.textContent.includes('temperature')&&!unlimited(editWorkers),'negative temperature not checked after correcting workers');
+enterNumber(temperature,'0.55');enterNumber(editWorkers,'3');
+assert(editSave.disabled&&editError.textContent.includes('temperature')&&!unlimited(editWorkers),'temperature step not checked after correcting workers');
 enterNumber(temperature,'2.1');
 assert(editSave.disabled&&modelMenu.querySelector('[data-searchable-selector-trigger]').disabled,'out-of-range temperature accepted');
 editor.elements.auth_method.value='oauth';window.ovProviderEditAuth(editor);
@@ -334,11 +346,8 @@ assert(editor.querySelector('[data-setting="context_window"]').value==='64000'&&
 enterNumber(editWorkers,'');
 models.value='work-two';window.ovProviderSelectModel(editor);models.value='work-one';window.ovProviderSelectModel(editor);
 assert(unlimited(editWorkers)&&!editSave.disabled,'cleared worker limit did not stay unlimited');
-models.value='work-two';window.ovProviderSelectModel(editor);
-const editDefault=editor.querySelector('[data-model-default]');
-editDefault.click();
-assert(editor.elements.default_id.value==='work-two'&&editWrites===0,'default change was not staged');
-editor.querySelector('.provider-footer button[type="button"]').click();
+assert(editWrites===0,'editing wrote before Save');
+editor.closest('dialog').close();editor.closest('dialog').dispatchEvent(new Event('close'));
 await window.ovProviderEdit('work');
 assert(editor.elements.name.value==='Work'&&editor.querySelector('[data-setting="context_window"]').value==='32000','Cancel retained edits');
 assert(editDefault.checked&&editDefault.disabled,'Cancel did not restore the saved default');

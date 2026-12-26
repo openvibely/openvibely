@@ -136,6 +136,7 @@
     form.querySelector('[data-provider-model]').replaceChildren();
     const fields = form.querySelector('[data-preview-fields]');
     fields.hidden = fields.disabled = true;
+    validateModelNumbers(form);
     const retry = form.querySelector('[data-preview-retry]');
     retry.hidden = true;
     retry.textContent = 'Retry';
@@ -190,7 +191,7 @@
     form.querySelector('[data-provider-endpoint]').classList.toggle('hidden', !local);
     form.querySelector('[data-provider-oauth]').classList.toggle('hidden', !needsOAuth);
     form.querySelector('[data-provider-google]')?.classList.toggle('hidden', kind !== 'gemini');
-    form.querySelector('[data-provider-save]').disabled = needsOAuth && !form.elements.oauth_setup_session.value;
+    updateSave(form, !needsOAuth || !!form.elements.oauth_setup_session.value);
     if (!form._models && auth.value === 'oauth') form.querySelector('[data-preview-status]').textContent = needsOAuth ? connectToPreview : '';
     syncFormSelects(form);
   };
@@ -292,9 +293,10 @@
       if (!current()) return;
       if (!result.models?.length) throw Error('No models available for this account.');
       form._previewID = result.preview_id || '';
-      populateModels(form, result.models);
       const fields = form.querySelector('[data-preview-fields]');
-      fields.hidden = fields.disabled = false;
+      fields.disabled = false;
+      populateModels(form, result.models);
+      fields.hidden = false;
       message.textContent = '';
     } catch (error) {
       if (!current()) return;
@@ -365,20 +367,17 @@
     const ceiling = Number(workers.dataset.ceiling);
     const modelEdited = () => [...form.querySelectorAll('[data-setting]:enabled')].some(input =>
       String(settingValue(input)) !== input.dataset.displayValue);
-    const applyCeiling = ceiling > 0 && ceiling < Number.MAX_SAFE_INTEGER &&
-      (Number(workers.dataset.displayValue) <= ceiling || modelEdited());
-    workers.max = applyCeiling ? ceiling : Number.MAX_SAFE_INTEGER;
+    if (ceiling > 0 && (Number(workers.dataset.displayValue) <= ceiling || modelEdited())) workers.max = ceiling;
+    else workers.removeAttribute('max');
     const invalid = form._selectedModel && form.querySelector('input[data-setting]:invalid');
     const picker = form.querySelector('[data-provider-model]');
     const error = form.querySelector('[data-provider-error]');
     if (invalid) {
       const label = invalid.closest('label').querySelector('.label-text').textContent;
-      if (invalid.dataset.setting === 'temperature') {
-        error.textContent = 'Enter a temperature from 0 to 2.';
-      } else if (invalid === workers && applyCeiling && workers.validity.rangeOverflow) {
+      if (invalid === workers && workers.validity.rangeOverflow) {
         error.textContent = 'Max workers cannot exceed the global worker limit of ' + workers.max + '.';
-      } else if (invalid.validity.rangeOverflow) {
-        error.textContent = label + ' cannot exceed ' + invalid.max + '.';
+      } else if (invalid.dataset.setting === 'temperature') {
+        error.textContent = 'Enter a temperature from 0 to 2 in steps of 0.1.';
       } else {
         error.textContent = label + ' must be a whole number of 0 or more.';
       }
@@ -398,19 +397,7 @@
     form.querySelectorAll('[data-setting]').forEach(input => {
       if (input.disabled) return;
       const value = settingValue(input);
-      if (String(value) === input.dataset.displayValue) return;
-      const key = input.dataset.setting;
-      model[key] = value;
-      model.dirty = true;
-      input.dataset.displayValue = String(value);
-      if (input.type !== 'number' || !model.effective || !model.defaults) return;
-      if (value === 0) model.effective[key] = model.defaults[key];
-      // Only the server knows the automatic limits for a custom window.
-      for (const limit of ['default_max_tokens', 'compaction_threshold']) {
-        if (key === 'context_window' || (key === limit && value === 0)) {
-          model.effective[limit] = model.context_window ? null : model.defaults[limit];
-        }
-      }
+      if (String(value) !== input.dataset.displayValue) { model[input.dataset.setting] = value; model.dirty = true; input.dataset.displayValue = String(value); }
     });
   }
   api.Thinking = function(form) {
@@ -467,7 +454,6 @@
         input.value = model.max_workers || '';
         input.dataset.ceiling = model.defaults?.max_workers || 0;
       } else input.value = model[input.dataset.setting] || model.effective?.[input.dataset.setting] || (input.dataset.setting === 'temperature' ? 0 : '');
-      if (input.type === 'number') input.placeholder = model.effective?.[input.dataset.setting] === null ? 'Automatic' : '';
       input.dataset.displayValue = String(settingValue(input));
       if (input.tagName === 'SELECT') [...input.options].forEach(option => { option.dataset.default = String(option.value === model.defaults?.[input.dataset.setting]); });
     });
@@ -539,6 +525,7 @@
       form.querySelector('[data-preview-retry]').hidden = false;
     }
     if (form._models && !form._providerSaved) {
+      if (!validateModelNumbers(form)) return;
       captureModel(form);
       form.elements.model_settings.value = JSON.stringify(form._models.filter(m => m.dirty));
     }
@@ -671,18 +658,6 @@
   });
   root.querySelectorAll('form[data-provider-create],form[data-provider-edit]').forEach(form => {
     syncFormSelects(form);
-    form.querySelectorAll('input[type="number"][data-setting]:not([max])').forEach(input => {
-      input.max = Number.MAX_SAFE_INTEGER;
-    });
-    // Reveal the tab before the browser focuses the first invalid field.
-    form.addEventListener('invalid', event => {
-      const field = event.target;
-      const panel = field.closest('[data-provider-section]');
-      if (!panel?.hidden) return;
-      api.Tab(form.querySelector('[aria-controls="' + panel.id + '"]'), panel.dataset.providerSection);
-      const label = {name:'Provider name', api_key:'API key', base_url:'Server URL'}[field.name];
-      if (field.validity.valueMissing && label) window.showToast?.(label + ' is required.', 'error');
-    }, true);
     form.addEventListener('input', event => {
       if (event.target.matches('input[data-setting]')) validateModelNumbers(form);
     });
