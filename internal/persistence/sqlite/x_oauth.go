@@ -92,6 +92,51 @@ func (s *ChannelStore) XLoad(ctx context.Context, id string) (g persistence.XGra
  FROM channel_connections c JOIN x_grants g ON g.connection=c.id JOIN x_apps a ON a.client=g.client AND a.owner=c.owner_id WHERE c.id=? AND c.provider='x' AND a.client=c.scope`, id).Scan(&c.OwnerID, &c.Scope, &c.Account, &c.DisplayName, &c.Config, &c.Enabled, &c.Revision, &g.App, &g.Token, &g.Version, &g.AppCap, &g.Cap, &g.Estimate, &g.Problem, &g.Subscription, &g.LastGap, &g.Used, &g.AppUsed)
 	return
 }
+func applyXAssignments(ctx context.Context, q sqlExecutor, files *staleFiles, project, id string, settings *persistence.XSettings) error {
+	seen := map[string]bool{}
+	for _, a := range settings.Assignments {
+		if seen[a.Project] || a.Project == "" || (!a.Active && (a.Project == project || a.Default || a.Revision == 0)) || (a.Project != project && a.Default) {
+			return channel.ErrInvalidPolicy
+		}
+		seen[a.Project] = true
+		if err := assignChannel(ctx, q, files, a.Project, id, a.Active, a.Default, a.Revision); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Management-only saves must not rotate credentials or restart an unchanged grant.
+func (s *ChannelStore) XSaveSettings(ctx context.Context, project string, g persistence.XGrant) error {
+	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
+		c := g.C
+		org, err := xAdmin(ctx, q, project, c.ID)
+		if err != nil {
+			return err
+		}
+		var rev int64
+		if err := q.QueryRowContext(ctx, `SELECT c.revision FROM channel_connections c JOIN x_grants g ON g.connection=c.id WHERE c.id=? AND length(g.sealed)>0`, c.ID).Scan(&rev); err != nil || rev != c.Revision || g.Settings == nil {
+			return channel.ErrConflict
+		}
+		if g.PendingAppCap != 0 {
+			if err := setXAppCap(ctx, q, org, g, g.PendingAppCap); err != nil {
+				return err
+			}
+		}
+		if err := applyXAssignments(ctx, q, files, project, c.ID, g.Settings); err != nil {
+			return err
+		}
+		if enabled := g.Settings.Enabled; enabled != nil && *enabled != c.Enabled {
+			op := "disable"
+			if *enabled {
+				op = "enable"
+			}
+			return switchX(ctx, q, files, c.ID, c.Revision, op)
+		}
+		return nil
+	})
+}
+
 func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistence.XGrant, def, migrate bool) error {
 	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
 		c := g.C
@@ -137,10 +182,17 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 				}
 			}
 		} else {
+			var enabled *bool
+			if g.Settings != nil {
+				if err := applyXAssignments(ctx, q, files, project, id, g.Settings); err != nil {
+					return err
+				}
+				enabled = g.Settings.Enabled
+			}
 			// Reconnect a cleared grant, but preserve an explicit pause on a saved account.
 			if err = channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET revision=revision+1,
- enabled=enabled OR EXISTS(SELECT 1 FROM x_grants WHERE connection=channel_connections.id AND length(sealed)=0),
- display_name=?,config=? WHERE id=? AND revision=? AND scope=? AND account=?`, c.DisplayName, c.Config, id, c.Revision, c.Scope, c.Account)); err != nil {
+ enabled=COALESCE(?,enabled OR EXISTS(SELECT 1 FROM x_grants WHERE connection=channel_connections.id AND length(sealed)=0)),
+ display_name=?,config=? WHERE id=? AND revision=? AND scope=? AND account=?`, enabled, c.DisplayName, c.Config, id, c.Revision, c.Scope, c.Account)); err != nil {
 				return err
 			}
 			if _, err = q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, id); err != nil {
@@ -184,42 +236,46 @@ func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int6
 		if _, err := xAdmin(ctx, q, project, id); err != nil {
 			return err
 		}
-		// Repeating enable must not invalidate pending reviews or the listener lease.
-		if op == "enable" {
-			var active bool
-			if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_connections c
-				JOIN x_grants g ON g.connection=c.id WHERE c.id=? AND c.revision=? AND c.enabled AND length(g.sealed)>0)`, id, rev).Scan(&active); err != nil {
-				return err
-			}
-			if active {
-				return nil
-			}
-		}
-		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET enabled=?,revision=revision+1 WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM x_grants WHERE connection=? AND length(sealed)>0)`, op == "enable", id, rev, id)); err != nil {
-			return err
-		}
-		if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, id); err != nil {
-			return err
-		}
-		if op == "disable" || op == "disconnect" {
-			if err := files.recheckX(ctx, q, "", id, 0, 0); err != nil {
-				return err
-			}
-		}
-		if op == "enable" || op == "disable" {
-			if _, err := q.ExecContext(ctx, `UPDATE x_grants SET problem='' WHERE connection=? AND problem=?`, id, persistence.XCleanupRejected); err != nil {
-				return err
-			}
-			return preserveXVerification(ctx, q, id, rev)
-		}
-		if op == "disconnect" {
-			if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET is_default=0,grant_revision=revision+1,revision=revision+1 WHERE connection_id=?`, id); err != nil {
-				return err
-			}
-			return channelChange(q.ExecContext(ctx, `UPDATE x_grants SET sealed=x'',version=version+1,problem='disconnected' WHERE connection=?`, id))
-		}
-		return nil
+		return switchX(ctx, q, files, id, rev, op)
 	})
+}
+
+func switchX(ctx context.Context, q sqlExecutor, files *staleFiles, id string, rev int64, op string) error {
+	// Repeating enable must not invalidate pending reviews or the listener lease.
+	if op == "enable" {
+		var active bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_connections c
+				JOIN x_grants g ON g.connection=c.id WHERE c.id=? AND c.revision=? AND c.enabled AND length(g.sealed)>0)`, id, rev).Scan(&active); err != nil {
+			return err
+		}
+		if active {
+			return nil
+		}
+	}
+	if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET enabled=?,revision=revision+1 WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM x_grants WHERE connection=? AND length(sealed)>0)`, op == "enable", id, rev, id)); err != nil {
+		return err
+	}
+	if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, id); err != nil {
+		return err
+	}
+	if op == "disable" || op == "disconnect" {
+		if err := files.recheckX(ctx, q, "", id, 0, 0); err != nil {
+			return err
+		}
+	}
+	if op == "enable" || op == "disable" {
+		if _, err := q.ExecContext(ctx, `UPDATE x_grants SET problem='' WHERE connection=? AND problem=?`, id, persistence.XCleanupRejected); err != nil {
+			return err
+		}
+		return preserveXVerification(ctx, q, id, rev)
+	}
+	if op == "disconnect" {
+		if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET is_default=0,grant_revision=revision+1,revision=revision+1 WHERE connection_id=?`, id); err != nil {
+			return err
+		}
+		return channelChange(q.ExecContext(ctx, `UPDATE x_grants SET sealed=x'',version=version+1,problem='disconnected' WHERE connection=?`, id))
+	}
+	return nil
 }
 func (s *ChannelStore) XRotate(ctx context.Context, g persistence.XGrant, b []byte) error {
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET sealed=?,version=version+1 WHERE connection=? AND version=? AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled=? AND revision=? AND (enabled OR (x_grants.subscription<>'' AND length(x_grants.sealed)>0)))`, b, g.C.ID, g.Version, g.C.ID, g.C.Enabled, g.C.Revision))

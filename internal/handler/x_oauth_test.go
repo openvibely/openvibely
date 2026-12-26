@@ -275,6 +275,42 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		list, err = h.xAccounts.List(ctx, p.ID)
 		require.NoError(t, err)
 		require.Len(t, list, 2)
+		// A stale destination must roll back the default and shared cap too.
+		before, err := db.XLoad(ctx, op.Connection)
+		require.NoError(t, err)
+		enabled := false
+		op.Operation = "save_settings"
+		op.AppRevision, op.AppCap = accounts[0].AppRevision, 1200
+		op.Settings = &persistence.XSettings{Enabled: &enabled, Assignments: []persistence.XAssignmentEdit{
+			{Project: p.ID, Active: true, Default: true, Revision: accounts[0].Assignment.Revision},
+			{Project: other.ID, Active: true, Revision: 1},
+		}}
+		apply(409)
+		unchanged, err := db.XLoad(ctx, op.Connection)
+		require.NoError(t, err)
+		require.True(t, unchanged.C.Enabled)
+		require.Equal(t, before.AppCap, unchanged.AppCap)
+		op.Settings.Assignments[1].Revision = 2
+		apply(200)
+		after, err := db.XLoad(ctx, op.Connection)
+		require.NoError(t, err)
+		require.False(t, after.C.Enabled)
+		require.Equal(t, op.AppCap, after.AppCap)
+		require.Equal(t, before.Version, after.Version)
+		a, err := db.Assignment(ctx, p.ID, op.Connection)
+		require.NoError(t, err)
+		require.True(t, a.Default)
+		enabled = true
+		op.Revision = after.C.Revision
+		op.AppRevision, op.AppCap = "", 0
+		op.Settings.Assignments = []persistence.XAssignmentEdit{{Project: other.ID, Revision: 3}}
+		apply(200)
+		after, err = db.XLoad(ctx, op.Connection)
+		require.NoError(t, err)
+		require.True(t, after.C.Enabled)
+		a, err = db.Assignment(ctx, other.ID, op.Connection)
+		require.NoError(t, err)
+		require.False(t, a.Active)
 		return
 	}
 	if failure == "revoked" {

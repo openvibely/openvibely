@@ -41,6 +41,7 @@ type xAccountConfig struct {
 	ConnectedAt time.Time
 }
 type XConnect struct {
+	Settings                              *persistence.XSettings
 	AppRevision                           string // Present only when changing the shared limit with the grant.
 	Client, Secret, AppBearer, Connection string
 	Revision, AppCap, Cap, Estimate       int64
@@ -158,7 +159,7 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 	probeCap, probeEstimate := in.Cap, in.Estimate
 	if in.Connection != "" {
 		old, err := x.db.XLoad(ctx, in.Connection)
-		if err != nil || old.C.Revision != in.Revision || old.C.Scope != in.Client || in.AppRevision != "" && len(old.Token) == 0 {
+		if err != nil || old.C.Revision != in.Revision || old.C.Scope != in.Client || (in.Settings != nil || in.AppRevision != "") && len(old.Token) == 0 {
 			return "", channel.ErrConflict
 		}
 		c = old.C
@@ -182,7 +183,10 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 	if cap < probeEstimate || cap > 1e12 {
 		return "", channel.ErrInvalidPolicy
 	}
-	g := persistence.XGrant{C: c, App: app, AppCap: cap, Cap: in.Cap, Estimate: in.Estimate}
+	if in.Settings != nil && in.Connection == "" {
+		return "", channel.ErrInvalidPolicy
+	}
+	g := persistence.XGrant{C: c, App: app, AppCap: cap, Cap: in.Cap, Estimate: in.Estimate, Settings: in.Settings}
 	if in.AppRevision != "" {
 		if in.Connection == "" || in.AppRevision != xAppRevision(g) {
 			return "", channel.ErrConflict
@@ -334,6 +338,9 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	}
 	if c.Revision != 0 {
 		x.reconnectAlert(context.WithoutCancel(ctx), *c, false)
+	}
+	if g.Settings != nil {
+		return c.ID, x.reloadSettings(ctx, p.project, g)
 	}
 	return c.ID, x.router.ReloadConnections(ctx)
 }

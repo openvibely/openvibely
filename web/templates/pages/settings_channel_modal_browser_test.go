@@ -29,7 +29,7 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    const x = field('x_config_modal'), form = x.querySelector('[data-x-form]').elements;
    const connect = x.querySelector('[form="x-consent"]');
    assert(!x.querySelector('[data-op="set_app_cap"]'), 'Duplicate limit save');
-   const account = {Connection:{ID:'one', Scope:'app', DisplayName:'company'}, Options:{}, Assignment:{}, Cap:100, Estimate:1, AppRevision:"original", AppCap:1000, Problem:'disconnected'};
+   const account = {Connection:{ID:'one', Revision:3, Scope:'app', DisplayName:'company'}, Options:{}, Assignment:{Default:false, Revision:2}, Cap:100, Estimate:1, AppRevision:"original", AppCap:1000, Problem:'disconnected'};
    const originalFetch = window.fetch;
    window.fetch = async () => Response.json([account]);
    x.openAccount();await wait();
@@ -63,6 +63,29 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    change(form.AppCap,'2000');connect.click();await wait();
    assert(requests.length===3 && requests[2].url.includes('oauth/start') && requests[2].body.AppRevision==='updated' && requests[2].body.AppCap===2000 && requests[2].body.Cap===200,'Combined save failed');
    assert(form.AppCap.value==='2000' && form.Cap.value==='200','Failed request erased draft');
+   assert(!x.querySelector('[data-op="toggle"],[data-op="default"],[data-op="assign"]'), 'Immediate controls remain');
+   form.destination.add(new Option('Other project','other'));
+   window.fetch = async (url, options) => {
+     if (!options?.body) return Response.json([account]);
+     const body=JSON.parse(options.body);
+     if(body.Operation==='assignment')return Response.json({Active:false,Revision:4});
+     requests.push({url,body});
+     return Response.json({message:'Simulated stale save'},{status:409});
+   };
+   const selectOther=async()=>{form.destination.value='other';form.destination.dispatchEvent(new Event('change'));await wait();};
+   form.Enabled.click();form.Default.click();await selectOther();form.Assigned.click();
+   assert(requests.length===3 && form.Cap.value==='200' && form.AppCap.value==='2000','Editing controls discarded the draft');
+   x.querySelector('.modal-action button[type="button"]').click();await wait();
+   x.openAccount('one','connected');await wait();await selectOther();
+   assert(requests.length===3 && form.Enabled.checked && !form.Default.checked && !form.Assigned.checked && form.Cap.value==='100','Cancel persisted edits');
+   form.Enabled.click();form.Default.click();form.Assigned.click();
+   assert(connect.textContent==='Save','Management edits require Save');
+   connect.click();await wait();
+   const local=requests[3].body;
+   assert(local.Operation==='save_settings' && local.Settings.Enabled===false && local.Settings.Assignments.length===2,'Expected one management save without OAuth');
+   assert(local.Settings.Assignments[0].Default && local.Settings.Assignments[1].Revision===4 && local.Settings.Assignments[1].Active,'Dropped assignment edits');
+   change(form.Cap,'250');connect.click();await wait();
+   assert(requests[4].url.includes('oauth/start') && requests[4].body.Cap===250 && JSON.stringify(requests[4].body.Settings)===JSON.stringify(local.Settings),'OAuth lost management edits');
    window.openVibelyConfirm=confirm;
    x.close();await wait();
    window.fetch = async (_, options) => {

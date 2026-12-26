@@ -10,9 +10,9 @@
     message = $('[data-x-message]');
   let accounts = [],
     current,
-    assignment,
     generation = 0,
     selectedCard;
+  const assignments = new Map();
   const selection = (a) => `channel:x:${a.Connection.Revision}:${a.Connection.ID}`;
   const op = (name) => $(`[data-op="${name}"]`);
   const params = () => '?project_id=' + encodeURIComponent(project.value);
@@ -59,9 +59,22 @@
   }
   const save = $('[form="x-consent"]');
   let originalAccount, checkingApp = false;
+  function pendingSettings() {
+    if (!current || current.Problem === 'disconnected') return;
+    const edits = [];
+    if (f.Default.checked !== !!current.Assignment.Default)
+      edits.push({ Project: project.value, Revision: current.Assignment.Revision, Active: true, Default: f.Default.checked });
+    for (const [Project, a] of assignments) {
+      if (a.checked !== a.Active) edits.push({ Project, Revision: a.Revision, Active: a.checked });
+    }
+    const settings = {};
+    if (edits.length) settings.Assignments = edits;
+    if (f.Enabled.checked !== current.Connection.Enabled) settings.Enabled = f.Enabled.checked;
+    if (Object.keys(settings).length) return settings;
+  }
   function updateSave() {
     save.disabled = fields.disabled || fields.hidden || checkingApp;
-    const unchanged = current && f.AppCap.valueAsNumber === current.AppCap &&
+    const unchanged = current && !pendingSettings() && f.AppCap.valueAsNumber === current.AppCap &&
       JSON.stringify(accountSettings()) === originalAccount;
     save.textContent = unchanged ? 'Reconnect X' : 'Save';
   }
@@ -104,7 +117,8 @@
     const off = !a || a.Problem === 'disconnected';
     for (const name of ['controls', 'assignment', 'verify', 'authors']) $(`[data-x-${name}]`).hidden = off;
     f.destination.value = '';
-    op('assign').disabled = true;
+    assignments.clear();
+    f.Assigned.parentElement.hidden = true;
     for (const option of f.destination.options) option.hidden = option.value === project.value;
     $('[data-x-permissions]').href = '/channels/permissions' + params();
     $('[data-x-verify] input').value = '';
@@ -116,11 +130,11 @@
     for (const key of ['DMOptIn', 'ReplyOptIn']) f[key].value = (a?.Options[key] || []).join(', ');
     for (const box of form.querySelectorAll('input[type=checkbox]'))
       box.checked = box.name === 'Scopes' ? !!a?.Options.Scopes?.includes(box.value) : !!a?.Options[box.name];
-    f.Default.parentElement.hidden = !!a;
+    f.Default.parentElement.hidden = !!a && off;
+    f.Default.checked = !!a?.Assignment.Default;
+    f.Enabled.checked = !!a?.Connection.Enabled;
     originalAccount = JSON.stringify(accountSettings());
     updateSave();
-    op('toggle').textContent = a?.Connection.Enabled ? 'Disable' : 'Enable';
-    op('default').textContent = a?.Assignment.Default ? 'Unset default' : 'Make default';
     $('[data-x-usage]').textContent = a ? `Account ${a.Used} · App ${a.AppUsed}` : '';
     const state = a?.Streaming
       ? 'Streaming'
@@ -190,10 +204,11 @@
     };
     for (const name of ['Secret', 'AppBearer']) if (f[name].value) payload[name] = f[name].value;
     for (const name of ['Estimate', 'Cap']) payload[name] = f[name].valueAsNumber;
-    for (const name of ['Intake', 'Responses', 'WrittenApproval', 'AutomationConsent', 'Default'])
+    for (const name of ['Intake', 'Responses', 'WrittenApproval', 'AutomationConsent'])
       payload[name] = f[name].checked;
     for (const name of ['ReplyOptIn', 'DMOptIn'])
       payload[name] = f[name].value.split(/[\s,]+/).filter(Boolean);
+    if (!current) payload.Default = f.Default.checked;
     return payload;
   }
   form.onsubmit = (e) => {
@@ -213,19 +228,35 @@
     )
       return notify('Responses require mentions, written approval and tweet.write.', true);
     run(async (active) => {
-      if (limitChanged) {
-        if (!(await window.openVibelyConfirm('Change the limit for every account using this app?')) || !active()) return;
-        if (!accountChanged) {
-          const result = await manage('set_app_cap', { AppRevision: current.AppRevision, AppCap: payload.AppCap });
-          if (!active()) return;
-          for (const a of accounts) {
-            if (a.Connection.Scope === current.Connection.Scope) Object.assign(a, result);
-          }
-          notify('Shared limit saved.');
-          return;
-        }
-        payload.AppRevision = current.AppRevision;
+      const settings = pendingSettings();
+      const warnings = [];
+      if (limitChanged) warnings.push('Change the limit for every account using this app?');
+      if (settings?.Enabled === false) warnings.push(`Disable @${current.Connection.DisplayName} for all projects?`);
+      for (const edit of settings?.Assignments || []) {
+        if (edit.Project === project.value) continue;
+        const name = Array.from(f.destination.options).find((o) => o.value === edit.Project).text;
+        warnings.push(`${edit.Active ? 'Assign' : 'Unassign'} @${current.Connection.DisplayName} · ${name}?`);
       }
+      if (warnings.length && (!(await window.openVibelyConfirm(warnings.join('\n'))) || !active())) return;
+      const limit = limitChanged ? { AppRevision: current.AppRevision, AppCap: payload.AppCap } : {};
+      if (!accountChanged && settings) {
+        const result = await manage('save_settings', { Settings: settings, ...limit });
+        if (!active()) return;
+        if (result.ReloadFailed) return notify('Settings saved, but connections failed to reload. Refresh Channels.', true);
+        location.reload();
+        return;
+      }
+      if (!accountChanged && limitChanged) {
+        const result = await manage('set_app_cap', limit);
+        if (!active()) return;
+        for (const a of accounts) {
+          if (a.Connection.Scope === current.Connection.Scope) Object.assign(a, result);
+        }
+        notify('Shared limit saved.');
+        return;
+      }
+      if (settings) payload.Settings = settings;
+      if (limitChanged) payload.AppRevision = current.AppRevision;
       const result = await api('oauth/start', payload);
       if (!active()) return;
       const redirect = new URL(result.url),
@@ -238,43 +269,33 @@
       location.assign(redirect.href);
     });
   };
+  f.Assigned.oninput = () => {
+    assignments.get(f.destination.value).checked = f.Assigned.checked;
+  };
   f.destination.onchange = () => {
-    op('assign').disabled = true;
-    if (!f.destination.value) return;
+    const Project = f.destination.value;
+    f.Assigned.parentElement.hidden = true;
+    if (!Project) return;
     run(async (active) => {
-      const result = await manage('assignment', { Project: f.destination.value });
-      if (!active()) return;
-      assignment = result;
-      op('assign').textContent = result.Active ? 'Unassign' : 'Assign';
-      op('assign').disabled = false;
+      if (!assignments.has(Project)) {
+        const a = await manage('assignment', { Project });
+        if (!active()) return;
+        assignments.set(Project, { ...a, checked: a.Active });
+      }
+      f.Assigned.checked = assignments.get(Project).checked;
+      f.Assigned.parentElement.hidden = false;
     });
   };
   for (const b of modal.querySelectorAll('[data-op]'))
     b.onclick = () =>
       run(async (active) => {
-        let operation = b.dataset.op,
-          extra = {};
-        if (operation === 'toggle') operation = current.Connection.Enabled ? 'disable' : 'enable';
-        if (operation === 'default')
-          extra = { Default: !current.Assignment.Default, AssignmentRevision: current.Assignment.Revision };
-        if (operation === 'assign')
-          extra = {
-            Project: f.destination.value,
-            Active: !assignment.Active,
-            AssignmentRevision: assignment.Revision,
-          };
+        const operation = b.dataset.op;
+        let extra = {};
         if (operation === 'verify')
           extra = {
             Field: $('[data-x-verify] select').value,
             Handle: $('[data-x-verify] input').value.trim(),
           };
-        if (['disable', 'assign'].includes(operation)) {
-          const text =
-            operation === 'assign'
-              ? `${b.textContent} @${current.Connection.DisplayName} · ${f.destination.selectedOptions[0].text}?`
-              : `Disable @${current.Connection.DisplayName} for all projects?`;
-          if (!(await window.openVibelyConfirm(text)) || !active()) return;
-        }
         const result = await manage(operation, extra);
         if (!active()) return;
         if (operation === 'test') return notify('Verified @' + current.Connection.DisplayName);
@@ -287,7 +308,6 @@
                   ? ' · Bind sender and verify again'
                   : ''),
           );
-        location.reload();
       });
   let pending;
   try {

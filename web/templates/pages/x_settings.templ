@@ -25,8 +25,7 @@ templ xConsentForm(project string, projects []models.Project) {
 			<label data-x-account>Account<select class="select select-bordered select-sm w-full" name="account"><option value="">New account</option></select></label>
 			<div data-x-controls class="flex flex-wrap gap-2">
 				<button type="button" class="btn btn-sm" data-op="test">Test</button>
-				<button type="button" class="btn btn-sm" data-op="toggle"></button>
-				<button type="button" class="btn btn-sm" data-op="default"></button>
+				<label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" name="Enabled"/> Enabled</label>
 				<a class="btn btn-sm" data-x-permissions>Permissions</a>
 			</div>
 			<div data-x-assignment class="flex flex-wrap gap-2">
@@ -38,7 +37,7 @@ templ xConsentForm(project string, projects []models.Project) {
 						}
 					}
 				</select>
-				<button type="button" class="btn btn-sm" disabled data-op="assign">Assign</button>
+				<label class="flex items-center gap-2" hidden><input type="checkbox" name="Assigned" class="checkbox checkbox-sm"/> Assigned</label>
 			</div>
 			<div class="divider">OAuth 2.0 with PKCE</div>
 			<label>Client ID<input class="input input-bordered w-full" name="Client" list="x-apps" required/></label>

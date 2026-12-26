@@ -1520,6 +1520,8 @@ func TestXCombinedLimitAndAccountSave(t *testing.T) {
 	o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
 	require.NoError(t, err)
 	in := XConnect{Client: g.C.Scope, Connection: g.C.ID, Revision: g.C.Revision, AppRevision: xAppRevision(g), AppCap: 900, Cap: 850, Estimate: 800}
+	enabled := false
+	in.Settings = &persistence.XSettings{Enabled: &enabled, Assignments: []persistence.XAssignmentEdit{{Project: o.Project, Active: true, Default: true, Revision: 1}}}
 	begin := func() string {
 		t.Helper()
 		link, err := x.Begin(ctx, o.Project, "browser", in)
@@ -1536,6 +1538,10 @@ func TestXCombinedLimitAndAccountSave(t *testing.T) {
 		require.Equal(t, limit, saved.AppCap)
 		require.Equal(t, account, saved.Cap)
 		require.Equal(t, revision, saved.C.Revision)
+		a, err := x.db.Assignment(ctx, o.Project, g.C.ID)
+		require.NoError(t, err)
+		require.Equal(t, revision == g.C.Revision, saved.C.Enabled)
+		require.Equal(t, revision != g.C.Revision, a.Default)
 	}
 	// The new estimate exceeds the old shared limit, but fits both proposed limits.
 	invalid := in
@@ -1563,7 +1569,10 @@ func TestXCombinedLimitAndAccountSave(t *testing.T) {
 	require.Equal(t, g.Used+g.Estimate, saved.Used, "verification uses the active estimate")
 
 	// A proposed increase cannot fund verification when the active budget is exhausted.
-	require.NoError(t, x.db.XReserve(ctx, saved, saved.Cap-saved.Used))
+	probe := saved
+	probe.C.Revision = 0 // OAuth verification also runs on disabled accounts.
+	require.NoError(t, x.db.XReserve(ctx, probe, saved.Cap-saved.Used))
+	in.Settings = nil
 	in.Revision, in.AppRevision = saved.C.Revision, xAppRevision(saved)
 	in.Cap, in.AppCap, in.Estimate = 1000, 1200, 1
 	state = begin()
