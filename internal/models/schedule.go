@@ -234,12 +234,46 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 			}
 		}
 	}
+	if repeat == RepeatMonthly && s.RepeatType == RepeatMonthly && ValidateScheduleRepeatInterval(interval) == nil && anchor.In(s.Location()).Day() < s.WallAnchor().Day() {
+		return s.withClampedMonthlyCadence(anchor, interval, now)
+	}
 	s.LocalTime = ScheduleLocalTime(repeat, s.WallAnchor().Format("15:04"), anchor.In(s.Location()))
 	if !s.RepeatType.IsCalendarRepeat() {
 		s.LocalTime = ""
 	}
 	s.RunAt, s.RepeatType, s.RepeatInterval = anchor, repeat, interval
 	return s.WithMatchingMoves(moves, now)
+}
+
+// A clamped date cannot encode the intended day in RunAt. Step back on
+// the new cadence to a month that can, keeping the pending month in phase.
+func (s Schedule) withClampedMonthlyCadence(pending time.Time, interval int, now time.Time) Schedule {
+	loc, rule := s.Location(), s.WallAnchor()
+	local := pending.In(loc)
+	months := (local.Year()-rule.Year())*12 + int(local.Month()-rule.Month())
+	best := AddMonthsClamped(rule, months)
+	// The month pattern repeats within 12 steps. For annual February
+	// schedules the best possible day is the 29th in a leap year.
+	for step := 1; step <= 12 && best.Day() < rule.Day(); step++ {
+		candidate := AddMonthsClamped(rule, months-step*interval)
+		if candidate.Day() > best.Day() {
+			best = candidate
+		}
+	}
+	s.RunAt = ResolveScheduleWallTime(best, loc).UTC()
+	s.LocalTime = ScheduleLocalTime(RepeatMonthly, rule.Format("15:04"), s.RunAt.In(loc))
+	s.RepeatInterval = interval
+	updated := s.WithMatchingMoves(s.OccurrenceMoves, now)
+	// As with a westward timezone change, suppress newly exposed slots
+	// before the pending start so neither execution nor the calendar adds runs.
+	for slot := updated.nextRegularRun(now); slot != nil && slot.Before(pending); slot = updated.nextRegularRun(*slot) {
+		if updated.OccurrenceMoves == nil {
+			updated.OccurrenceMoves = make(map[int64]int64)
+		}
+		updated.OccurrenceMoves[slot.Unix()] = now.Unix()
+	}
+	updated.NextRun = updated.ComputeNextRun(now)
+	return updated
 }
 
 // WithExplicitStart restores the selected start while retaining later moves
