@@ -50,6 +50,11 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
 	t.Helper()
 	chrome := chatNavigationChromePath(t)
 	projects := []models.Project{{ID: "one", Name: "One"}, {ID: "two", Name: "Two"}}
+	// Compact mode folds the tool output and needs more rows to scroll.
+	repeats := 20
+	if mode == "compact" {
+		repeats = 40
+	}
 	var updated, earlierRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -73,7 +78,7 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
 			return
 		}
 		task := &models.Task{ID: id, ProjectID: id, Title: id, Status: models.StatusCompleted, Category: models.CategoryCompleted}
-		executions := []models.Execution{{ID: "exec-" + id, TaskID: id, Status: models.ExecCompleted, PromptSent: "Read the project", Output: strings.Repeat("A formatted **response**.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 60) + "Final answer", StartedAt: time.Unix(1, 0)}}
+		executions := []models.Execution{{ID: "exec-" + id, TaskID: id, Status: models.ExecCompleted, PromptSent: "Read the project", Output: strings.Repeat("A formatted **response**.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", repeats) + "Final answer", StartedAt: time.Unix(1, 0)}}
 		if earlier {
 			// A transcript shorter than the viewport must not page older messages by itself.
 			executions[0].Output = "A formatted **response**.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\nFinal answer"
@@ -207,6 +212,9 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
  }
  requestAnimationFrame(frame);
  try {
+  // Keep the fixture tall enough for a full viewport of scroll travel
+  // in both display modes, without repeatedly hydrating excess tool rows.
+  if(!` + earlierJS + ` && messages().scrollHeight < 2*messages().clientHeight)throw Error('Transcript too short for scroll restoration');
   // Leave while reading, first for an uncached destination, then a retained one.
   if(messages().id==='task-thread-messages'&&!` + earlierJS + `){
    for(const warm of [false,true]){
