@@ -2,6 +2,7 @@
 // their remote server prefix. Each signed-in document owns its own cache.
 (() => {
     'use strict';
+    const foldDelay = 320;
     const cache = new Map();
     const threadSelector = '#task-thread-view, [data-task-thread-view]';
     const messagesSelector = ':is(#task-thread-messages, [data-thread-role="task-thread-messages"])';
@@ -87,7 +88,7 @@
         refresh(s);
         clearTimeout(s.timer);
         s.timer = null;
-        if (debounce) s.timer = setTimeout(() => { s.timer = null; flush(s); }, 320);
+        if (debounce) s.timer = setTimeout(() => { s.timer = null; flush(s); }, foldDelay);
         else flush(s);
     }
     async function flush(s) {
@@ -262,7 +263,13 @@
                     this.innerHTML = `<button class="ov-list-head" type="button"><svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none"><path d="m1 4 2 2 3-4M8 4h11M1 10l2 2 3-4M8 10h11M1 16h4m3 0h11"/></svg>Checklist<span></span>${arrow}</button><div class="ov-list-items"></div><button type="button" class="btn btn-ghost btn-xs">Save failed · Retry</button>`;
                     this.head = this.firstElementChild;
                     this.list = this.head.nextElementSibling;
-                    this.head.onclick = () => edit(s, {collapsed: !s.view.collapsed}, true);
+                    this.head.onclick = () => {
+                        // Save the first toggle immediately, then coalesce the rest of a burst.
+                        const now = performance.now();
+                        const defer = s.edits.length > 0 || now < s.foldQuietUntil;
+                        s.foldQuietUntil = now + foldDelay;
+                        edit(s, {collapsed: !s.view.collapsed}, defer);
+                    };
                     this.lastElementChild.onclick = () => flush(s);
                     this.rows = new Map();
                 }
