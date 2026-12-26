@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/pkg/gitidentity"
 )
@@ -187,7 +188,7 @@ func (ws *WorktreeService) syncRepositoryLocked(ctx context.Context, p *models.P
 	if ws.settingsRepo != nil {
 		data, _ := json.Marshal(syncRecord{Fingerprint: p.RepositorySyncFingerprint(), Remote: s.Remote, Branch: s.Branch, At: at})
 		if err := ws.settingsRepo.Set(ctx, "repository_sync.last."+p.ID, string(data)); err != nil {
-			return at, errors.New("Repository synced, but the timestamp could not be saved.")
+			applog.Infof("[worktree] repository synced but could not save timestamp for project %s: %v", p.ID, err)
 		}
 	}
 	return at, nil
