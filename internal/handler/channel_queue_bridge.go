@@ -46,7 +46,8 @@ func (h *Handler) PromoteQueuedChatInput(projectID string) {
 		}
 		seen := make(map[models.Principal]bool)
 		for _, input := range inputs {
-			scoped, err := h.projectAccessSvc.ResourceActor(context.Background(), "input", input.ID, projectID, input.AuthorUserID)
+			userID := h.followupUserID(input.AuthorUserID)
+			scoped, err := h.projectAccessSvc.ResourceActor(context.Background(), "input", input.ID, projectID, userID)
 			if err != nil {
 				continue
 			}
@@ -55,7 +56,7 @@ func (h *Handler) PromoteQueuedChatInput(projectID string) {
 				continue
 			}
 			seen[actor] = true
-			ctx, err := h.followupUserContext(scoped, input.AuthorUserID)
+			ctx, err := h.followupUserContext(scoped, userID)
 			if err != nil {
 				continue
 			}

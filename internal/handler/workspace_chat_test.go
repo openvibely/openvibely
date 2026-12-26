@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -262,4 +264,37 @@ func TestWorkspaceChatIdleAfterInsertRestoresQueuedSender(t *testing.T) {
 	stored, err := h.threadInputRepo.GetByID(owner, other.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+}
+
+func TestWorkspaceChatRecoveryWithoutSavedAuthor(t *testing.T) {
+	for _, mode := range []auth.AuthMode{auth.AuthModeDisabled, auth.AuthModeLocal, auth.AuthModeHostedSSO} {
+		t.Run(string(mode), func(t *testing.T) {
+			h, _, configs, stores := setupTestHandlerWithStores(t)
+			h.SetAuthMode(mode)
+			h.SetRunIdentityStore(stores.RunIdentities)
+			h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+			h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "queue-test"))
+			input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: models.AllProjectsID, AgentConfigID: createAgent(t, configs).ID, Content: "legacy message"}
+			require.NoError(t, h.threadInputRepo.CreateQueued(testOrgContext(t), input))
+			require.Empty(t, input.AuthorUserID)
+			caller := testutil.NewMockLLMCaller()
+			caller.Response = "Done"
+			h.llmSvc.SetLLMCaller(caller)
+			h.RecoverQueuedInputs(t.Context())
+			stored, err := h.threadInputRepo.GetByID(targetOwnerContext(t), input.ID)
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			if mode != auth.AuthModeDisabled {
+				require.Zero(t, caller.CallCount())
+				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+				return
+			}
+			require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
+			require.Eventually(t, func() bool {
+				run, err := h.execRepo.GetByID(targetOwnerContext(t), stored.RunExecutionID)
+				return err == nil && run != nil && run.Status == models.ExecCompleted && run.PromptSent == input.Content
+			}, 3*time.Second, 10*time.Millisecond)
+			require.Equal(t, 1, caller.CallCount())
+		})
+	}
 }
