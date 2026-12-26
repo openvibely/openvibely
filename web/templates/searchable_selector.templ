@@ -45,7 +45,7 @@ templ SearchableSelector(config SearchableSelectorConfig) {
 							hx-get={ config.SearchURL }
 							hx-include="closest [data-breadcrumb-selector]"
 							if config.ID == "task-mention" {
-                                hx-trigger="input delay:200ms, search"
+                                hx-trigger="search"
                             } else {
                                 hx-trigger="input changed delay:200ms, search"
                             }
