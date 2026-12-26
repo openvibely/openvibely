@@ -2,6 +2,7 @@ package pages
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -50,19 +51,20 @@ func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
 				return
 			}
 		}
+		// Navigation and context disposal can cancel an obsolete refresh.
+		// Finish rendering into the buffer so template errors still fail the test.
+		renderCtx := context.WithoutCancel(r.Context())
 		var rendered bytes.Buffer
 		var err error
 		if r.Header.Get("HX-Request") == "true" {
-			err = content.Render(r.Context(), &rendered)
+			err = content.Render(renderCtx, &rendered)
 		} else {
-			err = layout.Base("Uploads", []models.Project{project}, project.ID).Render(templ.WithChildren(r.Context(), content), &rendered)
+			err = layout.Base("Uploads", []models.Project{project}, project.ID).Render(templ.WithChildren(renderCtx, content), &rendered)
 		}
 		if err != nil {
 			t.Error(err)
 			return
 		}
-		// Navigation can cancel a background refresh. Check template rendering
-		// independently of delivery to a browser that may already have left.
 		_, _ = w.Write(rendered.Bytes())
 	}))
 	defer server.Close()
