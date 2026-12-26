@@ -112,6 +112,15 @@ window.SpeechRecognition = class {
    check(!dialog.open && document.activeElement===input,'unique task did not complete immediately');
    await wait(()=>!dialog.open);check(input.value==='[Tab expansion](ov://task/t2) ','stale search result '+input.value);
  }
+ // Browse multiple matching rows immediately, including after broadening the query.
+ set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ set($('#task-mention-search'),'Task 19');
+ check(!mentionList.inert && mentionList.querySelectorAll('[data-searchable-selector-option]').length===1,'did not narrow list');
+ set($('#task-mention-search'),'Task 1');
+ const options=mentionList.querySelectorAll('[data-searchable-selector-option]');
+ check(!mentionList.inert && options.length===10 && options[1].dataset.searchableSelectorId==='t11','did not restore multiple matches');
+ options[1].click();
+ check(!dialog.open && input.value==='[Task 11](ov://task/t11) ','clicked wrong preview row');
  // Let the server decide if more than one task matches a rapid confirmation.
  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  const fast=$('#task-mention-search');

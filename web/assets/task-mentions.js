@@ -427,12 +427,20 @@
         }
         // A result from the previous query must never win a quick Enter.
         let pendingKey = false;
+        let previewing = false;
         let pasted = false;
         search.addEventListener('input', event => {
             pasted = event.inputType === 'insertFromPaste';
             pendingKey = false;
             results.inert = true;
             window.htmx.trigger(search, 'htmx:abort');
+            // Keep the preview clickable, while rapid Enter/Tab and pasted titles
+            // still follow the existing server confirmation rules.
+            previewing = !people && scope === project && root.mentionScopeCurrent() &&
+                picker.previewMention?.(root);
+            if (previewing && !pasted && !event.isComposing && !/[^ -~]|[%_]/.test(search.value)) {
+                results.inert = false;
+            }
             clearTimeout(searchTimer);
             searchTimer = setTimeout(() => {
                 searchTimer = null;
@@ -444,6 +452,7 @@
             if (people) event.detail.parameters.people = '1';
         }, {signal:events.signal});
         root.addEventListener('htmx:afterSwap', () => {
+            previewing = false;
             results.inert = false;
             if (!dialog.open) return;
             const rows = Array.from(results.querySelectorAll('[data-searchable-selector-option]'));
@@ -478,7 +487,7 @@
         }, {signal:events.signal});
         search.addEventListener('keydown', event => {
             if (event.isComposing) return;
-            if ((event.key === 'Enter' || event.key === 'Tab') && (results.inert || !results.childElementCount)) {
+            if ((event.key === 'Enter' || event.key === 'Tab') && (previewing || results.inert || !results.childElementCount)) {
                 event.preventDefault();
                 // A single matching row in the complete task menu can be picked
                 // directly during the debounce. Never guess across people,

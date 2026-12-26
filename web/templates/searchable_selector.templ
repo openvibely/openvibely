@@ -101,7 +101,7 @@ templ searchableSelectorScript() {
 	@searchableSelectorScriptOnce.Once() {
 	<script>
 		(function() {
-			var controllerVersion = 35;
+			var controllerVersion = 36;
 			var previousController = window.openVibelySearchableSelectorController;
 			document.querySelectorAll('[data-searchable-selector-search]').forEach(function(input) { input.type = 'text'; });
 			document.querySelectorAll('[data-project-selector-clear]').forEach(function(control) { control.remove(); });
@@ -178,14 +178,14 @@ templ searchableSelectorScript() {
             // Preview matches only while the complete, unfiltered server response
             // is mounted. HTMX still refreshes results and checks access as usual.
             const taskSections = new WeakMap();
-            function previewTasks(root, fresh) {
-                if (root?.dataset.searchableSelectorKind !== 'Task') return;
+            function previewTasks(root, fresh, mention) {
+                if (!mention && root?.dataset.searchableSelectorKind !== 'Task') return;
                 const list = root.querySelector('[data-complete-task-list]');
                 if (!list) return;
                 const state = nodes(root);
                 if (!state.dialog.open) return;
                 let sections = taskSections.get(list);
-                if (fresh) {
+                if (fresh || (mention && !sections)) {
                     sections = [];
                     for (const row of list.children) {
                         if (row.hasAttribute('data-breadcrumb-selector-section')) {
@@ -196,7 +196,7 @@ templ searchableSelectorScript() {
                         }
                     }
                     taskSections.set(list, sections);
-                    if (!state.search.value) return;
+                    if (fresh && !state.search.value) return;
                 }
                 if (!sections) return;
                 // SQLite LOWER folds ASCII and LIKE interprets % and _.
@@ -223,6 +223,7 @@ templ searchableSelectorScript() {
                 list.parentElement.scrollTop = 0;
                 reconcileHighlight(root, true);
                 position(root);
+                return true;
             }
             listen(document, 'input', function(event) {
                 if (event.target.matches?.('[data-breadcrumb-selector-search]')) previewTasks(rootFor(event.target));
@@ -557,7 +558,7 @@ templ searchableSelectorScript() {
 			listen(window, 'resize', function() { document.querySelectorAll('[data-searchable-selector]').forEach(position); });
 			listen(document, 'scroll', function(event) { if (rootFor(event.target) && event.target.closest('[data-searchable-selector-dialog]')) return; document.querySelectorAll('[data-searchable-selector]').forEach(position); }, true);
 			listen(window, 'popstate', function() { document.querySelectorAll('[data-searchable-selector-dialog][open]').forEach(function(dialog) { close(rootFor(dialog), false); }); });
-			window.openVibelySearchableSelector = { sync: syncLocal, filter: applyLocalFilter, position: position, highlight: highlight, close: close };
+			window.openVibelySearchableSelector = { sync: syncLocal, filter: applyLocalFilter, previewMention: root => previewTasks(root, false, true), position: position, highlight: highlight, close: close };
 		})();
 	</script>
 	}
