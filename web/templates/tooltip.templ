@@ -15,7 +15,7 @@ templ Tooltips() {
   if (window.openVibelyTooltip) return;
   var tip=document.createElement('div');tip.id='ov-shared-tooltip';tip.className='ov-tooltip';tip.setAttribute('role','tooltip');tip.hidden=true;tip.setAttribute('popover','manual');document.body.appendChild(tip);
   var pressing=false,pressedPinned=null;
-  var suppressRestoredFocus=false;
+  var suppressRestoredFocus=false,tabFocus=false;
   var pending=null,pendingPoint=null,showTimer=null,warmUntil=0;
   function cancelPending(){clearTimeout(showTimer);showTimer=null;pending=null;pendingPoint=null;}
   function leave(){if(active)warmUntil=performance.now()+300;cancelPending();}
@@ -127,20 +127,31 @@ templ Tooltips() {
    if(e.relatedTarget&&active.contains(e.relatedTarget)){clearTimeout(timer);return;}
    leave();clearTimeout(timer);timer=setTimeout(function(){if(active&&(active.matches(':hover')||tip.matches(':hover')))return;close();},100);
   });
-  function dismissOnPress(e){if(!pressing)pressedPinned=pinned&&active&&active.contains(e.target)?active:null;warmUntil=0;dismissed=trigger(e.target)||active;pressing=true;close();}
+  function dismissOnPress(e){tabFocus=false;if(!pressing)pressedPinned=pinned&&active&&active.contains(e.target)?active:null;warmUntil=0;dismissed=trigger(e.target)||active;pressing=true;close();}
   document.addEventListener('pointerdown',dismissOnPress,true);
   document.addEventListener('mousedown',dismissOnPress,true);
   function releasePress(){pressing=false;}
   window.addEventListener('pointerup',releasePress,true);
   window.addEventListener('mouseup',releasePress,true);
   document.addEventListener('pointercancel',function(){pressedPinned=null;releasePress();},true);
-  window.addEventListener('blur',function(){warmUntil=0;pressedPinned=null;releasePress();close();});
+  window.addEventListener('blur',function(){tabFocus=false;warmUntil=0;pressedPinned=null;releasePress();close();});
   document.addEventListener('dragstart',function(){warmUntil=0;close();},true);
-  document.addEventListener('focusin',function(e){if(suppressRestoredFocus||blocked(e.target)){if(!pinned)close();return;}var el=trigger(e.target);if(el)requestShow(el);});
+  document.addEventListener('focusin',function(e){
+   var byTab=tabFocus;
+   tabFocus=false;
+   if(suppressRestoredFocus||blocked(e.target)){if(!pinned)close();return;}
+   var el=trigger(e.target);
+   if(!el)return;
+   // Icon-only controls have no visible name until their hint appears.
+   // Keep the dwell delay for pointer hover and ordinary focus changes.
+   if(byTab&&el===e.target&&el.matches('button[aria-label],a[aria-label]')&&!el.textContent.trim())show(el,textFor(el),false);
+   else requestShow(el);
+  });
+  document.addEventListener('keyup',function(e){if(e.key==='Tab')tabFocus=false;},true);
   document.addEventListener('focusout',function(e){if(pending&&pending.contains(e.target)&&!pending.contains(e.relatedTarget))cancelPending();if(!pinned&&active&&active.contains(e.target)&&!active.contains(e.relatedTarget)&&!active.matches(':hover')){leave();close();}});
   document.addEventListener('click',function(e){var el=trigger(e.target),wasPinned=pressedPinned;pressedPinned=null;if(el&&el.matches('[data-model-help],[data-model-setting-help]')){if(wasPinned===el||(active===el&&pinned))close();else show(el,textFor(el),true);}else if(!tip.contains(e.target))close();});
   // Only deliberate Tab navigation re-enables focus hints after keyboard actions.
-  document.addEventListener('keydown',function(e){if(e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){suppressRestoredFocus=false;dismissed=null;}else {suppressRestoredFocus=true;cancelPending();}if(e.ctrlKey||e.metaKey||e.altKey){warmUntil=0;close();}if(e.key==='Escape'&&active){if(pinned){e.preventDefault();e.stopPropagation();}close();}},true);
+  document.addEventListener('keydown',function(e){tabFocus=e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&!e.altKey;if(tabFocus){suppressRestoredFocus=false;dismissed=null;}else {suppressRestoredFocus=true;cancelPending();}if(e.ctrlKey||e.metaKey||e.altKey){warmUntil=0;close();}if(e.key==='Escape'&&active){if(pinned){e.preventDefault();e.stopPropagation();}close();}},true);
   // Focusing an off-screen control scrolls it into view; keyboard hints stay anchored while their owner remains visible.
   function focusHintInView(owner){if(pinned||(active?pointer:pendingPoint)||!owner.contains(document.activeElement))return false;var r=owner.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth;}
   document.addEventListener('scroll',function(e){var owner=active||pending;if(owner&&!tip.contains(e.target)&&(e.target===document||(e.target instanceof Element&&e.target.contains(owner)))){if(focusHintInView(owner)){position();return;}close();}},true);window.addEventListener('resize',close);
