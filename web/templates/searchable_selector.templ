@@ -176,18 +176,23 @@ templ searchableSelectorScript() {
                 if (openAbove) top = Math.max(margin, trigger.top - gap - dialog.offsetHeight);
 				dialog.style.top = top + 'px';
 			}
-            // Preview matches only while the complete, unfiltered server response
+            // Preview matches only while the complete server response
             // is mounted. HTMX still refreshes results and checks access as usual.
             const taskSections = new WeakMap();
-            function previewTasks(root, fresh, mention) {
+            function previewTasks(root, fresh, mention, search) {
                 if (!mention && root?.dataset.searchableSelectorKind !== 'Task') return;
-                const list = root.querySelector('[data-complete-task-list]');
+                const list = root.querySelector('[data-complete-task-list], [data-complete-task-search]');
                 if (!list) return;
                 const state = nodes(root);
                 if (!state.dialog.open) return;
-                let sections = taskSections.get(list);
-                if (fresh || (mention && !sections)) {
-                    sections = [];
+                let snapshot = taskSections.get(list);
+                if (fresh || (mention && !snapshot)) {
+                    // Only narrow a complete response. The field may already have
+                    // changed while the request was in flight.
+                    const filtered = list.hasAttribute('data-complete-task-search');
+                    const base = filtered ? search?.trim() : '';
+                    if (filtered && (!base || /[^ -~]|[%_]/.test(base))) return;
+                    const sections = [];
                     for (const row of list.children) {
                         if (row.hasAttribute('data-breadcrumb-selector-section')) {
                             sections.push({heading:row, label:row.textContent, items:[]});
@@ -196,21 +201,38 @@ templ searchableSelectorScript() {
                             sections[sections.length-1].items.push({row, name:title.replace(/[A-Z]/g, c => c.toLowerCase())});
                         }
                     }
-                    taskSections.set(list, sections);
-                    if (fresh && !state.search.value) return;
+                    const query = base.toLowerCase();
+                    // The server ranks prefix hits before substring hits. If
+                    // these would mix during refinement, we cannot reconstruct
+                    // the original recency order within a new rank.
+                    if (filtered && sections.some(({items}) => {
+                        const ranks = new Set(items.filter(({row}) => row.getAttribute('aria-current') !== 'true')
+                            .map(({name}) => name === query ? 0 : name.startsWith(query) ? 1 : 2));
+                        return ranks.size > 1;
+                    })) return;
+                    snapshot = {sections, query};
+                    taskSections.set(list, snapshot);
+                    if (fresh && (mention || state.search.value.trim().toLowerCase() === query)) return;
                 }
-                if (!sections) return;
+                if (!snapshot) return;
+                const {sections, query} = snapshot;
                 // SQLite LOWER folds ASCII and LIKE interprets % and _.
                 // Defer other patterns to the authoritative query.
                 let q = state.search.value.trim();
                 q = /[^ -~]|[%_]/.test(q) ? '' : q.toLowerCase();
+                // Restore the server's rows on widening or unsupported input.
+                // No result survives the next replacement or dialog closure.
+                // The mention picker keeps results inert while a broader query
+                // needs the server. Never accept a partial set of candidates.
+                if (mention && !q.includes(query)) return;
+                if (!q.includes(query)) q = query;
                 const rank = item => item.row.getAttribute('aria-current') === 'true' ? -1 :
                     item.name === q ? 0 : item.name.startsWith(q) ? 1 : 2;
                 const rows = [];
                 for (const {heading, label, items} of sections) {
                     const matches = items.filter(item => item.name.includes(q));
                     if (!matches.length) continue;
-                    if (q) matches.sort((a,b) => rank(a)-rank(b));
+                    if (q !== query) matches.sort((a,b) => rank(a)-rank(b));
                     heading.firstElementChild.textContent = q && label === 'Recent' ? 'Matches' : label;
                     rows.push(heading, ...matches.map(item => item.row));
                 }
@@ -280,7 +302,7 @@ templ searchableSelectorScript() {
             function open(root, event) { if (root) selectorMenu(root).open(event); }
 			function hideSelector(root) {
 				var state = nodes(root);
-                taskSections.delete(root.querySelector('[data-complete-task-list]'));
+                taskSections.delete(root.querySelector('[data-complete-task-list], [data-complete-task-search]'));
                 // Native dialog closure restores focus synchronously. Suppress the
                 // return outline before that focus event, not afterward.
                 if (state.button && root.__selectorKeyboard) {
@@ -539,7 +561,7 @@ templ searchableSelectorScript() {
 					if (previous?.matches('[data-searchable-selector-fixed-action]')) previous.remove();
 					var action = target.querySelector(':scope > [data-searchable-selector-fixed-action]');
 					if (action) target.before(action);
-                    previewTasks(root, true);
+                    previewTasks(root, true, !!root.mentionAnchor, event.detail.requestConfig?.parameters?.search);
 				}
 				var status = root.querySelector('[data-searchable-selector-status]');
 				reconcileHighlight(root, false);

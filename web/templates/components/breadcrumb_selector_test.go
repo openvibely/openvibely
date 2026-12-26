@@ -214,8 +214,13 @@ func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInCh
 	    if(filter('nobody')!=='') throw new Error('unmatched task is still selectable');
 	    if(filter('SSE')!=='one') throw new Error('current task missing');
 	    if(filter('_')!=='one,two') throw new Error('unsupported query narrowed locally');
-	    input.value='Other';
-	    input.dispatchEvent(new Event('input', {bubbles:true}));
+	    filter('Ot');
+	    await waitFor(function(){ return results.firstElementChild!==beforeSearch; });
+	    beforeSearch=results.firstElementChild;
+	    if(filter('Other t')!=='two' || !results.querySelector('[data-selector-active][href="/tasks/two"]')) throw new Error('settled search did not narrow before debounce');
+	    if(filter('o')!=='two,three') throw new Error('widening resurrected rows from the old list');
+	    if(filter('Ot_')!=='two,three') throw new Error('wildcard narrowed locally');
+	    filter('Other');
 	    await waitFor(function(){ return results.firstElementChild!==beforeSearch; });
 	    if(results.querySelector('[data-breadcrumb-selector-option]') || !results.querySelector('[data-breadcrumb-selector-empty]')) throw new Error('stale task remained after server removal');
 	    document.body.setAttribute('data-test-result','pass');
@@ -235,7 +240,13 @@ func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInCh
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(htmx2011)
 		case "/results":
-			if r.URL.Query().Get("search") == "Other" {
+			if r.URL.Query().Get("search") == "Ot" {
+				items := []models.BreadcrumbSelectorItem{
+					{ID: "two", Name: "Other task", URL: "/tasks/two"},
+					{ID: "three", Name: "Other issue", URL: "/tasks/three"},
+				}
+				_ = BreadcrumbSelectorResults("Task", "one", items, false, true, "project-1").Render(r.Context(), w)
+			} else if r.URL.Query().Get("search") == "Other" {
 				_ = BreadcrumbSelectorResults("Task", "one", nil, false, true, "project-1").Render(r.Context(), w)
 			} else if resultRequests.Add(1) == 1 {
 				_, _ = fmt.Fprint(w, beforeResults)
@@ -481,12 +492,17 @@ func TestBreadcrumbPreviewOnlyForCompleteTaskLists(t *testing.T) {
 		{"Task", "p", false, false, true},
 		{"Task", "p", true, false, false},
 		{"Task", "p", false, true, false},
+		{"Task", "p", true, true, false},
+		{"Task", models.AllProjectsID, false, true, false},
 		{"Task", models.AllProjectsID, false, false, false},
 		{"Automation", "p", false, false, false},
 	} {
 		var out bytes.Buffer
 		if err := BreadcrumbSelectorResults(tc.kind, "", []models.BreadcrumbSelectorItem{{ID: "1", Name: "one"}}, tc.more, tc.active, tc.project).Render(context.Background(), &out); err != nil {
 			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "data-complete-task-search") != (tc.active && !tc.more && tc.project == "p" && tc.kind == "Task") {
+			t.Errorf("unexpected refinement marker for %+v", tc)
 		}
 		if strings.Contains(out.String(), "data-complete-task-list") != tc.preview {
 			t.Errorf("unexpected preview marker for %+v", tc)
