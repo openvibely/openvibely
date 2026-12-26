@@ -309,7 +309,9 @@ jobs:
       - name: Test native Wails desktop scrolling and alignment
         env:
           OPENVIBELY_RUN_NATIVE_UI: "1"
-        run: go test ./internal/handler -run '^(TestTaskNativeWheelPagingInWails|TestNativePanelScrollIsolationInWails|TestNativeDesktopTaskListAlignment)$' -count=1 -timeout 1020s
+        # Give every WebKit host a live session bus, as in the navigation step.
+        # The earlier dbus-run-session exits with its own go test process.
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session --' || '' }} go test ./internal/handler -run '^(TestTaskNativeWheelPagingInWails|TestNativePanelScrollIsolationInWails|TestNativeDesktopTaskListAlignment)$' -v -count=1 -timeout 1020s
 
       - name: Test native composer file drops on Linux
         if: runner.os == 'Linux'
