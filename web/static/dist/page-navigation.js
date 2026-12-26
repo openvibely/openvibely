@@ -27,6 +27,13 @@
         cancelPageNavigation();
         clearPageLoading();
     };
+    // HTMX opens a separate XHR on a history miss, bypassing htmx:configRequest.
+    document.addEventListener('htmx:historyCacheMiss', function(event) {
+        const {xhr, path} = event.detail;
+        if (!xhr || !path || !chatVersion || !window.ovInitChatComposer || !window.cleanAssistantMessages || !window.ovModelPicker) return;
+        const dest = new URL(path, location.href);
+        if (dest.origin === location.origin && dest.pathname === '/chat') xhr.setRequestHeader('X-OV-Chat-Scripts', chatVersion);
+    });
     document.addEventListener('htmx:beforeRequest', function(event) {
         const detail = event.detail;
         if (event.defaultPrevented || !detail.target || detail.target.id !== 'main-content') return;

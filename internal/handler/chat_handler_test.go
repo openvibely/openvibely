@@ -24,6 +24,7 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -3372,6 +3373,29 @@ func TestHandler_Chat_FullPageVsHTMXPartial(t *testing.T) {
 	// Both must contain the chat content
 	assert.Contains(t, fullBody, ">Chat<")
 	assert.Contains(t, htmxBody, ">Chat<")
+}
+
+func TestHandler_Chat_HistoryRestoresDraftEditor(t *testing.T) {
+	_, e, _ := setupTestHandler(t)
+	for _, version := range []string{"", "stale", templateui.ChatScriptVersion()} {
+		req := httptest.NewRequest(http.MethodGet, "/chat", nil)
+		req.Header.Set("HX-History-Restore-Request", "true")
+		req.Header.Set("HX-Request", "true")
+		req.Header.Set("X-OV-Chat-Scripts", version)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+		body := rec.Body.String()
+		for _, marker := range []string{"<title>Chat - OpenVibely</title>", `id="main-content" hx-history-elt`, `id="message-input"`} {
+			require.True(t, strings.Contains(body, marker), "missing %s", marker)
+		}
+		require.False(t, strings.Contains(body, static.URL("app.css")))
+		require.Equal(t, version != templateui.ChatScriptVersion(), strings.Contains(body, static.InlineChatScript("chat-composer.js")))
+		if version == templateui.ChatScriptVersion() {
+			require.True(t, strings.Contains(body, "window.ovInitChatComposer();"))
+		}
+	}
 }
 
 // TestHandler_ChatSend_WithImageAttachment_AnthropicAgent verifies that sending a message
