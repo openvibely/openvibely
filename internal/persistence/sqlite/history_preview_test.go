@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestListRecentExecutionsPreview(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	check := func() {
 		t.Helper()
 		full, err := repo.GetDisplayExecution(ctx, owner.ExecutionID)
@@ -85,10 +86,11 @@ SELECT id,0,'display','display:'||x,x,'put',
 			_, err = db.Exec(`UPDATE conversation_items SET snapshot_sequence=sequence WHERE mutation_id LIKE 'fixture%'`)
 			require.NoError(b, err)
 			repo := NewUpcomingRepo(db)
+			ctx := persistence.WithMaintenanceOrg(b.Context(), models.DefaultOrgID)
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				rows, err := repo.ListRecentExecutions(b.Context(), "default", time.Unix(0, 0))
+				rows, err := repo.ListRecentExecutions(ctx, "default", time.Unix(0, 0))
 				if err != nil || len(rows) != 100 || len(rows[0].Execution.Output) != historyOutputPreviewLen {
 					b.Fatalf("unexpected previews: rows=%d err=%v", len(rows), err)
 				}
