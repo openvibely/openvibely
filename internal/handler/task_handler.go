@@ -564,6 +564,8 @@ func (h *Handler) renderNewTask(c echo.Context) error {
 		agentDefs = h.listTaskFormAgentDefinitions(ctx, projectID, nil)
 	}
 	if isHTMX(c) {
+		// A draft can depend on the requesting tab’s installed scripts.
+		c.Response().Header().Set("Cache-Control", "private, no-store")
 		return render(c, http.StatusOK, pages.NewTaskContent(project, nil, agentDefs, projects...))
 	}
 	return render(c, http.StatusOK, pages.NewTask(projects, project, nil, agentDefs))

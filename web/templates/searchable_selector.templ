@@ -99,6 +99,7 @@ templ searchableSelectorScript() {
  [data-searchable-selector-trigger][data-selector-return-focus] { outline: none !important; }
  </style>
 	@searchableSelectorScriptOnce.Once() {
+	@TaskInitializer() {
 	<script>
 		(function() {
 			var controllerVersion = 34;
@@ -506,6 +507,7 @@ templ searchableSelectorScript() {
 			window.openVibelySearchableSelector = { sync: syncLocal, filter: applyLocalFilter, position: position, highlight: highlight, close: close };
 		})();
 	</script>
+	}
 	}
 }
 

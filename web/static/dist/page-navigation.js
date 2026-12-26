@@ -8,8 +8,11 @@
         const detail = event.detail;
         if (detail.verb !== 'get' || detail.target?.id !== 'main-content' || !chatScriptsReady()) return;
         const dest = new URL(detail.path, location.href);
-        if (dest.origin === location.origin && dest.pathname === '/chat') {
+        if (dest.origin === location.origin && (dest.pathname === '/chat' || dest.pathname === '/tasks/new')) {
             detail.headers['X-OV-Chat-Scripts'] = chatVersion;
+            if (dest.pathname === '/tasks/new' && window.ovTaskInitializers) {
+                detail.headers['X-OV-Task-Initializers'] = Object.keys(window.ovTaskInitializers).slice(-8).join(',');
+            }
         }
     });
     // One owner for full-page fragment navigation, including sidebar links.
