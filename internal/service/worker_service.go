@@ -31,6 +31,8 @@ type preparedAutomationDispatch struct {
 }
 
 type WorkerService struct {
+	slotMu           sync.Mutex
+	slotReleased     chan struct{}
 	capacityWatchers sync.Map // chan struct{} -> struct{}
 	runIdentities    persistence.RunIdentityStore
 	runOrganizations persistence.OrganizationStore
@@ -1383,6 +1385,11 @@ func (w *WorkerService) tryAcquireProjectSlot(projectID string) bool {
 
 // releaseProjectSlot releases a concurrency slot after task completion.
 func (w *WorkerService) releaseProjectSlot(projectID string) {
+	w.undoProjectSlot(projectID)
+	w.notifySlotRelease()
+}
+
+func (w *WorkerService) undoProjectSlot(projectID string) {
 	if counterI, ok := w.projectRunning.Load(projectID); ok {
 		counter := counterI.(*int32)
 		atomic.AddInt32(counter, -1)
@@ -1480,6 +1487,7 @@ func (w *WorkerService) releaseModelSlot(agentConfigID string) {
 		counter := counterI.(*int32)
 		atomic.AddInt32(counter, -1)
 		w.capacityChanged()
+		w.notifySlotRelease()
 	}
 }
 
@@ -1536,7 +1544,9 @@ func (w *WorkerService) tryAcquireWorkerSlotsLocked(projectID, agentConfigID str
 		return false
 	}
 	if !w.tryAcquireModelSlot(agentConfigID) {
-		w.releaseProjectSlot(projectID)
+		// This reservation was never available to other combined waiters.
+		// Broadcasting its rollback would make blocked models wake each other.
+		w.undoProjectSlot(projectID)
 		return false
 	}
 	return true
@@ -1551,19 +1561,43 @@ func (w *WorkerService) tryAcquireWorkerSlots(projectID, agentConfigID string, r
 	return w.tryAcquireWorkerSlotsLocked(projectID, agentConfigID)
 }
 
+// Only real releases wake blocked follow-ups. WatchCapacity also reports
+// acquisitions and temporary reservations made while checking model limits.
+func (w *WorkerService) notifySlotRelease() {
+	w.slotMu.Lock()
+	if w.slotReleased != nil {
+		close(w.slotReleased)
+		w.slotReleased = nil
+	}
+	w.slotMu.Unlock()
+}
+
 func (w *WorkerService) acquireWorkerSlots(ctx context.Context, projectID, agentConfigID string, respectAdmissionGate bool) error {
+	if w.tryAcquireWorkerSlots(projectID, agentConfigID, respectAdmissionGate) {
+		return nil
+	}
+	// Limits and admission can also change without a worker finishing.
+	retry := time.NewTicker(500 * time.Millisecond)
+	defer retry.Stop()
 	for {
+		// Subscribe before retrying so a concurrent release cannot be missed.
+		w.slotMu.Lock()
+		if w.slotReleased == nil {
+			w.slotReleased = make(chan struct{})
+		}
+		released := w.slotReleased
+		w.slotMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if w.tryAcquireWorkerSlots(projectID, agentConfigID, respectAdmissionGate) {
 			return nil
 		}
-		timer := time.NewTimer(500 * time.Millisecond)
 		select {
 		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
 			return ctx.Err()
-		case <-timer.C:
+		case <-released:
+		case <-retry.C:
 		}
 	}
 }
