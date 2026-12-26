@@ -13,7 +13,7 @@ import (
 )
 
 func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "task-new-empty-catalog")
 	for _, tc := range []struct {
 		name                                      string
 		all, concrete, multiple, local, soleLocal bool
@@ -90,7 +90,7 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+workspace.ID, "empty-catalog", func(b *composerFocusCDP) {
+			runPage(t, server.URL+"/tasks/new?project_id="+workspace.ID, func(b *composerFocusCDP) {
 				b.waitFor("ready", `document.readyState`, "complete")
 				b.waitFor("initial catalog", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
 				if !tc.initiallyEmpty {

@@ -16,7 +16,7 @@ import (
 )
 
 func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "conversation-upload")
 	project := models.Project{ID: "first", Name: "First"}
 	var failReturn atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +72,7 @@ func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
 	} {
 		for _, scenario := range []string{"back", "retry", "while-away", "switch"} {
 			t.Run(view.name+"-"+scenario, func(t *testing.T) {
-				runComposerFocusCDP(t, chrome, server.URL+view.url, "upload-"+view.name+scenario, func(b *composerFocusCDP) {
+				runPage(t, server.URL+view.url, func(b *composerFocusCDP) {
 					b.waitFor("ready", `String(document.readyState==='complete'&&!!document.getElementById('`+view.form+`')&&!document.querySelector('.htmx-settling'))`, "true")
 					b.evaluate(`window.composer = () => document.getElementById('` + view.form + `');
 window.owner = composer().dataset.attachmentStateKey;
