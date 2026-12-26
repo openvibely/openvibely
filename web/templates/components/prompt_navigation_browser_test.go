@@ -116,6 +116,12 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         assert(Math.abs(messages.scrollTop-4*292)<5,id+' drag did not scrub');
         rail.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,bubbles:true}));
         rail.children[2].click();assert(Math.abs(messages.scrollTop-4*292)<5,id+' drag release clicked original prompt');
+        // The next marker is 292 px away in a 450 px pane. A stationary
+        // pointer release should land immediately even within one screen.
+        rail.children[5].dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:2,bubbles:true}));
+        rail.dispatchEvent(new PointerEvent('pointerup',{pointerId:2,bubbles:true}));
+        rail.children[5].click();
+        assert(Math.abs(messages.scrollTop-5*292)<5,id+' pointer jump still moving');
         rail.children[18].click();
         if(matchMedia('(prefers-reduced-motion: reduce)').matches)assert(messages.getAnimations({subtree:true}).length===0,id+' reduced motion ignored');
         await until(()=>messages.scrollTop>4500,id+' distant jump failed');

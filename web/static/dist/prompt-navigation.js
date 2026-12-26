@@ -253,7 +253,7 @@
             entry.target = entry.bubble;
             const offset = entry.bubble.getBoundingClientRect().top - messages.getBoundingClientRect().top - messages.clientTop;
             messages.scrollTo({top: messages.scrollTop + offset,
-                behavior: scrub || keyboard || reduced() || Math.abs(offset) > messages.clientHeight ? 'instant' : 'smooth'});
+                behavior: scrub || keyboard || reduced() || Math.abs(offset) > messages.clientHeight / 2 ? 'instant' : 'smooth'});
             if (!scrub && !reduced()) {
                 highlighted?.cancel();
                 highlighted = entry.bubble.animate([{backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)'},
