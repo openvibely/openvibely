@@ -22,7 +22,7 @@ import (
 func TestSummaryReplacementPersistsContextAndUserMetadata(t *testing.T) {
 	store := teststores.New(t)
 	svc := NewLLMService(nil, store.Stores.Executions, nil, nil, nil, nil)
-	ctx := managedcontext.With(context.Background(), "permitted index")
+	ctx := managedcontext.With(testOrgContext(t), "permitted index")
 	ctx = attachmentcontext.With(ctx, "/uploads/report.txt")
 	task := &models.Task{ProjectID: "default", Title: "compaction parity", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	require.NoError(t, store.Stores.Tasks.Create(ctx, task))

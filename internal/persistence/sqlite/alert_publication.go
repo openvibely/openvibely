@@ -189,6 +189,10 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 		p.Account = fmt.Sprintf("%s · %s · %d/%d · policy %d", o.Scope, o.Account, o.Revision, o.Assignment, revision)
 		return nil
 	}
+	// Both pre-migration targets and legacy IDs use the default organization's settings.
+	if err := requireProjectOrg(ctx, c, t.ProjectID, models.DefaultOrgID); err != nil {
+		return err
+	}
 	// Keep historical drafts reviewable without reading retired X secrets.
 	if t.Platform == "x" {
 		p.Account = "X OAuth 2.0 connection required"

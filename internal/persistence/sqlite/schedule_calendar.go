@@ -90,6 +90,11 @@ func (r *ScheduleRepo) CalendarState(ctx context.Context, projectID string) (mod
 // returns an inverse containing only rows actually changed by this action.
 func (r *ScheduleRepo) ApplyCalendarAction(ctx context.Context, projectID string, action models.ScheduleCalendarAction, now time.Time) (models.ScheduleCalendarAction, error) {
 	var inverse models.ScheduleCalendarAction
+	if _, identified := models.PrincipalFromContext(ctx); !identified && !persistence.ServerMaintenance(ctx) {
+		if org, scoped := persistence.MaintenanceOrg(ctx); !scoped || org == "" {
+			return inverse, persistence.ErrProjectDenied
+		}
+	}
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		var err error
 		if models.IsAggregateProject(projectID) {
@@ -136,6 +141,8 @@ func applyCalendarAction(ctx context.Context, exec sqlExecutor, projectID string
 			if err := projectAudit(ctx, exec, projectID, actor.UserID, "schedule.calendar."+action.Action, projectID, string(details)); err != nil {
 				return err
 			}
+		} else if err := requireProjectMutation(ctx, exec, projectID, false); err != nil {
+			return err
 		}
 
 		var exists bool
@@ -508,9 +515,9 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, updated models.S
 	old := models.Schedule{ID: id}
 	var project string
 	err := exec.QueryRowContext(ctx, `SELECT t.project_id,s.timezone,s.run_at,s.local_time,s.monthly_day,s.repeat_type,s.repeat_interval,s.occurrence_moves
- FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=?`, id).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.MonthlyDay, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
+ FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=? AND `+scheduleAccess(ctx, true), id).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.MonthlyDay, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return persistence.ErrNotFound
 	}
 	if err != nil {
 		return err

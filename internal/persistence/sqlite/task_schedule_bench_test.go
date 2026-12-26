@@ -39,15 +39,16 @@ func BenchmarkTaskRepo_ListWithSchedulesByProject(b *testing.B) {
 }
 
 func TestCalendarQuery_NoTempBTreeSort(t *testing.T) {
-	if strings.Contains(strings.ToUpper(scheduleCalendarQuery), "ORDER BY") {
-		t.Fatalf("production calendar query must not globally sort rows: %s", scheduleCalendarQuery)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	query := scheduleCalendarQuery(ctx, "default")
+	if strings.Contains(strings.ToUpper(query), "ORDER BY") {
+		t.Fatalf("production calendar query must not globally sort rows: %s", query)
 	}
 
 	db := testutil.NewTestDB(t)
 	defer db.Close()
 
-	ctx := context.Background()
-	rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+scheduleCalendarQuery, "default")
+	rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, "default")
 	if err != nil {
 		t.Fatalf("failed to explain query plan: %v", err)
 	}
@@ -71,13 +72,13 @@ func TestCalendarQuery_NoTempBTreeSort(t *testing.T) {
 
 func benchmarkListWithSchedulesCalendarQuery(b *testing.B, repo *TaskRepo, projectID string) {
 	b.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	var unboundedPayloadBytes int64
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		tasks, err := repo.listWithSchedulesByProjectQuery(ctx, scheduleCalendarQuery, projectID)
+		tasks, err := repo.ListWithSchedulesByProject(ctx, projectID)
 		if err != nil {
 			b.Fatalf("list schedule calendar tasks: %v", err)
 		}

@@ -20,7 +20,7 @@ func TestAPIGetProjectsUsesCompactProjectionAndPreservesContract(t *testing.T) {
 	env := teststores.New(t, teststores.WithIOCounting())
 	counter := env.IO
 	repo := env.Projects
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	description := strings.Repeat("large project description ", 4096)
 	repoPath := "/workspace/" + strings.Repeat("nested/repository/", 64)
@@ -39,7 +39,7 @@ func TestAPIGetProjectsUsesCompactProjectionAndPreservesContract(t *testing.T) {
 	counter.SetEnabled(true)
 	counter.Reset()
 	rec := httptest.NewRecorder()
-	if err := h.APIGetProjects(e.NewContext(httptest.NewRequest(http.MethodGet, "/api/projects", nil), rec)); err != nil {
+	if err := h.APIGetProjects(e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/api/projects", nil)), rec)); err != nil {
 		t.Fatalf("APIGetProjects: %v", err)
 	}
 	if rec.Code != http.StatusOK {

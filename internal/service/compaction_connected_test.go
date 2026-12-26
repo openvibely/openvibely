@@ -1276,7 +1276,7 @@ func connectedImageAttachment(t *testing.T, dir string) models.Attachment {
 
 // Keep real retry decisions and attempts, but make their timers ready immediately.
 func compactionTestContext() context.Context {
-	return httpretry.WithRetryTimer(context.Background(), func(time.Duration) <-chan time.Time {
+	return httpretry.WithRetryTimer(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), func(time.Duration) <-chan time.Time {
 		ready := make(chan time.Time, 1)
 		ready <- time.Time{}
 		return ready

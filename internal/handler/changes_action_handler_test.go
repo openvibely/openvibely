@@ -47,7 +47,7 @@ func (p *changesGitHubProvider) RepositoryBranches(_ context.Context, repo *serv
 }
 
 func TestChangesActionSettingsDefaultPersistAndScope(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	h, e, _, _ := setupTestHandlerWithStores(t)
 	project := &models.Project{Name: "Contribution", RepoPath: createHandlerTestGitRepo(t), RepoURL: "https://github.com/contributor/fork"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -124,7 +124,7 @@ func TestChangesActionSettingsDefaultPersistAndScope(t *testing.T) {
 }
 
 func TestChangesActionLocalDefaultAndInvalidTarget(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h, e, _, _ := setupTestHandlerWithStores(t)
 	project := &models.Project{Name: "Local", RepoPath: createHandlerTestGitRepo(t)}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -159,7 +159,7 @@ func TestChangesActionLocalDefaultAndInvalidTarget(t *testing.T) {
 }
 
 func TestChangesActionForkRemainsAvailableWhenUpstreamFails(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h, e, _, _ := setupTestHandlerWithStores(t)
 	project := &models.Project{Name: "Partial discovery", RepoPath: createHandlerTestGitRepo(t), RepoURL: "https://github.com/contributor/fork"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -233,7 +233,7 @@ func TestChangesActionForkRemainsAvailableWhenUpstreamFails(t *testing.T) {
 }
 
 func TestChangesActionLocalRebaseEligibilityUsesSelectedTarget(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h, e, _, _ := setupTestHandlerWithStores(t)
 	path := createHandlerTestGitRepo(t)
 	git := func(args ...string) {
@@ -323,14 +323,20 @@ func TestChangesActionLocalRebaseEligibilityUsesSelectedTarget(t *testing.T) {
 }
 
 func TestGitActionInheritancePerUser(t *testing.T) {
-	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := t.Context()
+	h, _, _, stores := setupTestHandlerWithStores(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	project := &models.Project{Name: "Local", RepoPath: createHandlerTestGitRepo(t)}
 	require.NoError(t, h.projectSvc.Create(ctx, project))
 	task := createTask(t, h, project.ID, "First")
-	other := models.WithPrincipal(ctx, models.Principal{UserID: "other"})
+	org := service.NewOrganizationService(stores.Organizations, "secret")
+	invitation, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, invitation, "other", "long-test-password", "")
+	require.NoError(t, err)
+	require.NoError(t, stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, "editor"))
+	other := models.WithPrincipal(ctx, user.Principal)
 	prefs := changesActionPreferences{Mode: "local", Method: "ff", LocalBranch: "main"}
-	_, err := actChangesSettings(h, other, changesSettingsArgs{TaskID: task.ID, Prefs: prefs})
+	_, err = actChangesSettings(h, other, changesSettingsArgs{TaskID: task.ID, Prefs: prefs})
 	require.NoError(t, err)
 	mine := createTask(t, h, project.ID, "Mine")
 	got, err := h.changesActionSettings(ctx, mine.ID)

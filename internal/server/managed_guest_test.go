@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/config"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
@@ -93,7 +95,7 @@ func TestStart_GuestSetupUsesFakeService(t *testing.T) {
 	close(ready)
 	backend := teststores.OpenBackend(t, cfg.DatabasePath, nil)
 	defer backend.Close()
-	waitCtx, stopWaiting := context.WithTimeout(ctx, 10*time.Second)
+	waitCtx, stopWaiting := context.WithTimeout(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), 10*time.Second)
 	defer stopWaiting()
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
@@ -128,7 +130,7 @@ func TestStart_GuestSetupDisabled(t *testing.T) {
 	inst.Shutdown()
 	backend := teststores.OpenBackend(t, cfg.DatabasePath, nil)
 	defer backend.Close()
-	providers, err := backend.Stores().LLMConfigs.ListProviderConnections(context.Background())
+	providers, err := backend.Stores().LLMConfigs.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,14 +144,14 @@ func assertBuiltinNonGuestProvider(t *testing.T, databasePath string) {
 	backend := teststores.OpenBackend(t, databasePath, nil)
 	defer backend.Close()
 	repo := backend.Stores().LLMConfigs
-	providers, err := repo.ListProviderConnections(t.Context())
+	providers, err := repo.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(providers) != 1 || !providers[0].Builtin || providers[0].Guest {
 		t.Fatalf("expected one permanent non-guest provider: %+v", providers)
 	}
-	if err := repo.DeleteProviderConnection(t.Context(), providers[0].ID); err == nil {
+	if err := repo.DeleteProviderConnection(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), providers[0].ID); err == nil {
 		t.Fatal("built-in provider was removable")
 	}
 }

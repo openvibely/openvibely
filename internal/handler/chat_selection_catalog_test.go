@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,7 +19,7 @@ func TestChatAutoSelectionCatalogFallback(t *testing.T) {
 	} {
 		t.Run(retired.Name, func(t *testing.T) {
 			h, _, repo, db := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			teststores.ClearLLMConfigs(t, db.LLMConfigs)
 			require.NoError(t, repo.Create(ctx, &retired))
 			for _, images := range []bool{false, true} {
@@ -52,7 +51,7 @@ func TestAPIChatRejectsUnsupportedOnlyCatalogBeforeSideEffects(t *testing.T) {
 	} {
 		t.Run(retired.Name, func(t *testing.T) {
 			h, e, repo, db := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			teststores.ClearLLMConfigs(t, db.LLMConfigs)
 			require.NoError(t, repo.Create(ctx, &retired))
 			project := createProject(t, h, "Unsupported API chat")

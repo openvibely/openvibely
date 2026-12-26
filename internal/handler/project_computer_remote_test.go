@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
@@ -22,7 +23,7 @@ import (
 // A desktop uses Remote 1's project computer: settings, status, buttons, live
 // status and the screen all come from Remote 1.
 func TestRemoteProjectComputerRunsOnRemote(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(targetOwnerContext(t), 20*time.Second)
 	defer cancel()
 	screen := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true, Subprotocols: []string{"binary"}})
@@ -122,7 +123,7 @@ func TestRemoteProjectComputerRunsOnRemote(t *testing.T) {
 // When the sign-in to Remote 1 expires, every computer request asks the user
 // to sign in again instead of failing with a generic error.
 func TestRemoteProjectComputerAsksToReconnectWhenSignedOut(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(targetOwnerContext(t), 20*time.Second)
 	defer cancel()
 	h, e := setupHubHandler(t)
 	srv, revoked, owner := fakeRemoteOV(t, "secret")
@@ -154,7 +155,7 @@ func TestRemoteProjectComputerAsksToReconnectWhenSignedOut(t *testing.T) {
 		serversRequest(http.MethodPost, "/projects/"+remoteProject+"/computer/start", url.Values{}),
 	} {
 		rec = httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
+		e.ServeHTTP(rec, bootstrapRequest(req))
 		require.Equal(t, http.StatusUnauthorized, rec.Code, req.URL.Path)
 		require.Equal(t, reconnect, rec.Header().Get("HX-Redirect"), req.URL.Path)
 	}
@@ -204,7 +205,7 @@ func TestComputerSettingsIgnoresRemoteNavigationButRejectsRemoteSave(t *testing.
 			}
 		}
 	}
-	require.NoError(t, h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, remoteProject))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, remoteProject))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/settings/computer", nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -213,7 +214,7 @@ func TestComputerSettingsIgnoresRemoteNavigationButRejectsRemoteSave(t *testing.
 }
 
 func TestRemoteProjectEditUsesOwningServerPermissions(t *testing.T) {
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	hub, app := setupHubHandler(t)
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	owner.computerSvc = service.NewProjectComputerService(owner.projectRepo, liveComputerFixture{})
@@ -229,12 +230,12 @@ func TestRemoteProjectEditUsesOwningServerPermissions(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, org.Store.SetServerAdmin(ctx, alice, bob.UserID, true))
 	project := createProject(t, owner, "Original")
-	policy, err := stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.OwnerUserID = bob.UserID
-	require.NoError(t, stores.ProjectAccess.Update(ctx, alice, *policy))
-	require.NoError(t, stores.ProjectAccess.SetMember(ctx, bob.UserID, project.ID, alice, "maintainer"))
-	require.NoError(t, owner.workerRepo.SetMaxWorkers(ctx, 7))
+	require.NoError(t, stores.ProjectAccess.Update(testOrgContext(t), alice, *policy))
+	require.NoError(t, stores.ProjectAccess.SetMember(models.WithPrincipal(ctx, bob.Principal), bob.UserID, project.ID, alice, "maintainer"))
+	require.NoError(t, owner.workerRepo.SetMaxWorkers(testOrgContext(t), 7))
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code, rec.Body.String())

@@ -24,12 +24,17 @@ func (r *ChatInputRequestRepo) Create(ctx context.Context, rec persistence.ChatI
 	if r == nil || r.db == nil {
 		return fmt.Errorf("chat input request repository unavailable")
 	}
-	_, err := execBoundSQLite(ctx, r.db, `
+	result, err := execBoundSQLite(ctx, r.db, `
 		INSERT INTO chat_input_requests (id, project_id, execution_id, questions_json, expires_at)
 		SELECT ?, ?, ?, ?, ?
-		WHERE EXISTS (SELECT 1 FROM executions WHERE id = ?)`, strings.TrimSpace(rec.ID), strings.TrimSpace(rec.ProjectID), strings.TrimSpace(rec.ExecutionID), rec.QuestionsJSON, rec.ExpiresAt.UTC(), strings.TrimSpace(rec.ExecutionID))
+		WHERE EXISTS (SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id WHERE e.id=?3 AND t.project_id=?2 AND `+scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)+`)`, strings.TrimSpace(rec.ID), strings.TrimSpace(rec.ProjectID), strings.TrimSpace(rec.ExecutionID), rec.QuestionsJSON, rec.ExpiresAt.UTC())
 	if err != nil {
 		return fmt.Errorf("creating chat input request: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return persistence.ErrProjectDenied
 	}
 	return nil
 }
@@ -40,7 +45,15 @@ func (r *ChatInputRequestRepo) Get(ctx context.Context, id string) (*persistence
 	}
 	return scanChatInputRequest(r.db.QueryRowContext(ctx, `
 		SELECT id, project_id, execution_id, questions_json, answers_json, status, created_at, expires_at, resolved_at
-		FROM chat_input_requests WHERE id = ?`, strings.TrimSpace(id)))
+		FROM chat_input_requests WHERE id = ? AND `+chatInputRequestAccess(ctx, false), strings.TrimSpace(id)))
+}
+
+// All Projects is shared by every workspace. Check the owning task even when
+// the caller supplies a specific execution ID or a batch of IDs.
+func chatInputRequestAccess(ctx context.Context, edit bool) string {
+	return `EXISTS (SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+		WHERE e.id=chat_input_requests.execution_id AND t.project_id=chat_input_requests.project_id
+		AND ` + scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", edit) + `)`
 }
 
 func (r *ChatInputRequestRepo) ListActiveByProject(ctx context.Context, projectID string, now time.Time) ([]persistence.ChatInputRequestRecord, error) {
@@ -50,7 +63,7 @@ func (r *ChatInputRequestRepo) ListActiveByProject(ctx context.Context, projectI
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, project_id, execution_id, questions_json, answers_json, status, created_at, expires_at, resolved_at
 		FROM chat_input_requests
-		WHERE project_id = ?
+		WHERE project_id = ? AND `+chatInputRequestAccess(ctx, false)+`
 		  AND (expires_at > ? OR json_extract(questions_json,'$.kind')='skill_installation')
 		  AND (status='pending' OR json_extract(questions_json,'$.kind') IS NOT 'skill_installation')
 		ORDER BY created_at ASC, id ASC`, strings.TrimSpace(projectID), now.UTC())
@@ -78,8 +91,16 @@ func (r *ChatInputRequestRepo) Resolve(ctx context.Context, id, projectID, answe
 	if r == nil || r.db == nil {
 		return nil, fmt.Errorf("chat input request repository unavailable")
 	}
+	id, projectID = strings.TrimSpace(id), strings.TrimSpace(projectID)
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		_, err := tx.ExecContext(ctx, `UPDATE chat_input_requests SET status=?,answers_json=?,resolved_at=? WHERE id=? AND project_id=? AND status=?`, string(persistence.ChatInputRequestResolved), answersJSON, time.Now().UTC(), strings.TrimSpace(id), strings.TrimSpace(projectID), string(persistence.ChatInputRequestPending))
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chat_input_requests WHERE id=? AND project_id=? AND `+chatInputRequestAccess(ctx, true)+`)`, id, projectID).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return persistence.ErrProjectDenied
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE chat_input_requests SET status=?,answers_json=?,resolved_at=? WHERE id=? AND project_id=? AND status=?`, string(persistence.ChatInputRequestResolved), answersJSON, time.Now().UTC(), id, projectID, string(persistence.ChatInputRequestPending))
 		if err != nil {
 			return err
 		}
@@ -121,7 +142,9 @@ func (r *ChatInputRequestRepo) ListByExecutions(ctx context.Context, project str
 		marks[i] = "?"
 		args = append(args, id)
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+chatInputColumns+` FROM chat_input_requests WHERE project_id=? AND execution_id IN (`+strings.Join(marks, ",")+`) ORDER BY created_at,id`, args...)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+chatInputColumns+` FROM chat_input_requests
+		WHERE project_id=? AND execution_id IN (`+strings.Join(marks, ",")+`)
+		AND `+chatInputRequestAccess(ctx, false)+` ORDER BY created_at,id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +202,7 @@ func (r *ChatInputRequestRepo) ClaimInstallationAnswer(ctx context.Context, id, 
 }
 
 func (r *ChatInputRequestRepo) claimInstallationAnswer(ctx context.Context, tx sqlExecutor, id, project string, continuation bool, out **persistence.ChatInputRequestRecord) error {
-	rec, e := scanChatInputRequest(tx.QueryRowContext(ctx, `SELECT `+chatInputColumns+` FROM chat_input_requests WHERE id=? AND project_id=?`, id, project))
+	rec, e := scanChatInputRequest(tx.QueryRowContext(ctx, `SELECT `+chatInputColumns+` FROM chat_input_requests WHERE id=? AND project_id=? AND `+chatInputRequestAccess(ctx, true), id, project))
 	if e != nil {
 		return e
 	}
@@ -212,7 +235,15 @@ func (r *ChatInputRequestRepo) claimInstallationAnswer(ctx context.Context, tx s
 		// Leave the answer durable but unclaimed until the current run has saved
 		// its final transcript. Completion notifications try again.
 		var active bool
-		e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id WHERE e.status IN ('running','queued') AND (t.id=? OR (?='chat' AND t.category='chat' AND t.project_id=?)))`, task, category, project).Scan(&active)
+		e = tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+			JOIN tasks original ON original.id=?
+			WHERE e.status IN ('running','queued') AND (t.id=original.id OR (
+				original.category='chat' AND t.category='chat' AND t.project_id=original.project_id
+				AND (t.project_id<>? OR (t.chat_owner_user_id=original.chat_owner_user_id
+					AND t.chat_org_id=original.chat_org_id))
+			))
+		)`, task, models.AllProjectsID).Scan(&active)
 		if e != nil {
 			return e
 		}
@@ -223,7 +254,7 @@ func (r *ChatInputRequestRepo) claimInstallationAnswer(ctx context.Context, tx s
 		if category == "chat" || category == "page_chat" {
 			execution.Status = models.ExecRunning
 		}
-		if e = createExecutionWithExecutor(ctx, tx, execution); e != nil {
+		if e = createIdentifiedExecution(ctx, tx, execution); e != nil {
 			return e
 		}
 		// Reactivate inactive tasks without invoking task-start or replaying the
@@ -244,7 +275,12 @@ func (r *ChatInputRequestRepo) claimInstallationAnswer(ctx context.Context, tx s
 
 func (r *ChatInputRequestRepo) LoadInstallationContinuation(ctx context.Context, project, execution, agent string) (out *persistence.ChatInputRequestRecord, err error) {
 	err = withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		rec, e := scanChatInputRequest(tx.QueryRowContext(ctx, `SELECT `+chatInputColumns+` FROM chat_input_requests q WHERE project_id=? AND status='resolved' AND json_extract(questions_json,'$.kind')='skill_installation' AND json_extract(q.questions_json,'$.installation.continuation_execution_id')=? ORDER BY created_at LIMIT 1`, project, execution))
+		rec, e := scanChatInputRequest(tx.QueryRowContext(ctx, `SELECT `+chatInputColumns+`
+			FROM chat_input_requests
+			WHERE project_id=? AND `+chatInputRequestAccess(ctx, false)+`
+			  AND status='resolved' AND json_extract(questions_json,'$.kind')='skill_installation'
+			  AND json_extract(questions_json,'$.installation.continuation_execution_id')=?
+			ORDER BY created_at LIMIT 1`, project, execution))
 		if e != nil || rec == nil {
 			return e
 		}
@@ -276,25 +312,36 @@ func (r *ChatInputRequestRepo) LoadInstallationContinuation(ctx context.Context,
 // prompt on the execution so later retries use ordinary handling.
 func (r *ChatInputRequestRepo) SaveInstallationContinuationResult(ctx context.Context, questionID, executionID, content string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		var savedExecutionID string
-		err := tx.QueryRowContext(ctx, `SELECT e.id FROM chat_input_requests q JOIN executions e ON e.id=json_extract(q.questions_json,'$.installation.continuation_execution_id') JOIN tasks t ON t.id=e.task_id WHERE q.id=? AND e.id=? AND e.status='running' AND t.status!='cancelled'`, questionID, executionID).Scan(&savedExecutionID)
+		result, err := tx.ExecContext(ctx, `UPDATE chat_input_requests
+			SET questions_json=json_set(questions_json,'$.installation.handled',json('true'),'$.installation.result',?)
+			WHERE id=? AND `+chatInputRequestAccess(ctx, true)+`
+			AND json_extract(questions_json,'$.installation.continuation_execution_id')=?
+			AND EXISTS (SELECT 1 FROM executions original
+				JOIN executions continuation ON continuation.task_id=original.task_id
+				JOIN tasks t ON t.id=original.task_id
+				WHERE original.id=chat_input_requests.execution_id AND continuation.id=?
+				AND continuation.status='running' AND t.status!='cancelled')`, content, questionID, executionID, executionID)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE chat_input_requests SET questions_json=json_set(questions_json,'$.installation.handled',json('true'),'$.installation.result',?) WHERE id=?`, content, questionID)
-		return err
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return sql.ErrNoRows
+		}
+		return nil
 	})
 }
 
 // Find committed answers still blocked by a pre-restart Chat
 // execution. Ordinary task execution recovery already handles task threads.
 func (r *ChatInputRequestRepo) ListInstallationAnswersAwaitingChatRecovery(ctx context.Context, expiresBefore time.Time) ([]persistence.ChatInputRequestRecord, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+chatInputColumns+` FROM chat_input_requests q
- WHERE status='resolved' AND expires_at < ?
+	rows, err := r.db.QueryContext(ctx, `SELECT `+chatInputColumns+` FROM chat_input_requests
+ WHERE `+chatInputRequestAccess(ctx, false)+` AND status='resolved' AND expires_at < ?
  AND json_extract(questions_json,'$.kind')='skill_installation'
  AND COALESCE(json_extract(questions_json,'$.installation.handled'),0)=0
  AND COALESCE(json_extract(questions_json,'$.installation.continuation_execution_id'),'')=''
- AND EXISTS(SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id WHERE e.id=q.execution_id AND e.status IN ('running','queued') AND t.category='chat' AND t.status!='cancelled')
+ AND EXISTS(SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id WHERE e.id=chat_input_requests.execution_id AND e.status IN ('running','queued') AND t.category='chat' AND t.status!='cancelled')
  ORDER BY created_at,id LIMIT 100`, expiresBefore.UTC())
 	if err != nil {
 		return nil, err
@@ -314,7 +361,16 @@ func (r *ChatInputRequestRepo) ListInstallationAnswersAwaitingChatRecovery(ctx c
 // ListReadyInstallationAnswers returns answered questions that have not been
 // claimed by a live tool or a continuation. Scope filters keep completion work local.
 func (r *ChatInputRequestRepo) ListReadyInstallationAnswers(ctx context.Context, project, task string) ([]persistence.ChatInputRequestRecord, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+chatInputColumns+` FROM chat_input_requests q WHERE status='resolved' AND json_extract(questions_json,'$.kind')='skill_installation' AND COALESCE(json_extract(questions_json,'$.installation.handled'),0)=0 AND COALESCE(json_extract(questions_json,'$.installation.continuation_execution_id'),'')='' AND (?='' OR project_id=?) AND (?='' OR EXISTS(SELECT 1 FROM executions e WHERE e.id=q.execution_id AND e.task_id=?)) ORDER BY created_at,id`, project, project, task, task)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+chatInputColumns+`
+		FROM chat_input_requests
+		WHERE `+chatInputRequestAccess(ctx, false)+`
+		  AND status='resolved'
+		  AND json_extract(questions_json,'$.kind')='skill_installation'
+		  AND COALESCE(json_extract(questions_json,'$.installation.handled'),0)=0
+		  AND COALESCE(json_extract(questions_json,'$.installation.continuation_execution_id'),'')=''
+		  AND (?='' OR project_id=?)
+		  AND (?='' OR EXISTS(SELECT 1 FROM executions e WHERE e.id=chat_input_requests.execution_id AND e.task_id=?))
+		ORDER BY created_at,id`, project, project, task, task)
 	if err != nil {
 		return nil, err
 	}
