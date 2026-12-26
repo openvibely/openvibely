@@ -643,6 +643,9 @@ func TestAutomaticGitPublicationStepErrors(t *testing.T) {
 	runGitTest(t, project.RepoPath, "checkout", "-b", task.WorktreeBranch)
 	// Exercise the snapshot API failure messages with an uncommitted edit.
 	require.NoError(t, os.WriteFile(filepath.Join(project.RepoPath, "private-file.txt"), []byte("content"), 0600))
+	// Small text edits go directly into the tree. Include a binary edit so
+	// the upload error case still exercises POST /git/blobs.
+	require.NoError(t, os.WriteFile(filepath.Join(project.RepoPath, "private-file.bin"), []byte{0, 1, 2}, 0600))
 	const baseSHA = "1111111111111111111111111111111111111111"
 	const missing = ` GitHub returned HTTP 404. The resource is missing or inaccessible to the GitHub connection.`
 	const denied = ` GitHub returned HTTP 403. Check repository permissions for the connected GitHub account or app.`
