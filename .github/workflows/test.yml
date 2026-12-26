@@ -199,7 +199,7 @@ jobs:
         env:
           OPENVIBELY_SKIP_BROWSER_TESTS: "1"
         # The timeout covers the whole package, including the handler Chrome integration tests.
-        run: go test ./... -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
+        run: scripts/ci-coverage.sh
 
       - name: Run component functional browser tests
         # Aggregate budget for sequential fixtures; each browser session keeps
