@@ -55,11 +55,12 @@ func TestPackagedUpdateE2E(t *testing.T) {
 	t.Cleanup(func() { manualBuilds.root = "" })
 	switch distribution {
 	case "", "binary":
-		t.Run("binary real app succeeds", testPackagedUpdateE2EBinarySucceeds)
+		archives := make(binaryReleaseArchives)
+		t.Run("binary real app succeeds", archives.testPackagedUpdateE2EBinarySucceeds)
 		t.Run("binary dependency approval survives update", func(t *testing.T) {
-			runBinaryUpdateE2E(t, "0.6.0", "0.6.0", StateSucceeded, binaryE2EDirectLayout, true)
+			archives.runBinaryUpdateE2E(t, "0.6.0", "0.6.0", StateSucceeded, binaryE2EDirectLayout, true)
 		})
-		t.Run("binary real app rolls back", testPackagedUpdateE2EBinaryRollsBack)
+		t.Run("binary real app rolls back", archives.testPackagedUpdateE2EBinaryRollsBack)
 		t.Run("binary real recovery helper succeeds", testPackagedUpdateE2EBinaryRecoverySucceeds)
 		t.Run("binary real recovery helper rolls back", testPackagedUpdateE2EBinaryRecoveryRollsBack)
 	case "desktop":
@@ -97,20 +98,20 @@ func assertPackagedUpdateMatrixTarget(t *testing.T, distribution string) {
 	t.Logf("packaged update matrix target: os=%s arch=%s distribution=%s", runtime.GOOS, runtime.GOARCH, distribution)
 }
 
-func testPackagedUpdateE2EBinarySucceeds(t *testing.T) {
+func (archives binaryReleaseArchives) testPackagedUpdateE2EBinarySucceeds(t *testing.T) {
 	t.Run("direct executable", func(t *testing.T) {
-		runBinaryUpdateE2E(t, "0.6.0", "0.6.0", StateSucceeded, binaryE2EDirectLayout)
+		archives.runBinaryUpdateE2E(t, "0.6.0", "0.6.0", StateSucceeded, binaryE2EDirectLayout)
 	})
 	t.Run("command symlink with unwritable command dir", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Windows production binary installs do not use Unix command symlinks")
 		}
-		runBinaryUpdateE2E(t, "0.6.0", "0.6.0", StateSucceeded, binaryE2ESymlinkLayout)
+		archives.runBinaryUpdateE2E(t, "0.6.0", "0.6.0", StateSucceeded, binaryE2ESymlinkLayout)
 	})
 }
 
-func testPackagedUpdateE2EBinaryRollsBack(t *testing.T) {
-	runBinaryUpdateE2E(t, "0.6.0", "0.7.0", StateRolledBack, binaryE2EDirectLayout)
+func (archives binaryReleaseArchives) testPackagedUpdateE2EBinaryRollsBack(t *testing.T) {
+	archives.runBinaryUpdateE2E(t, "0.6.0", "0.7.0", StateRolledBack, binaryE2EDirectLayout)
 }
 
 func testPackagedUpdateE2EBinaryRecoverySucceeds(t *testing.T) {
@@ -121,6 +122,14 @@ func testPackagedUpdateE2EBinaryRecoveryRollsBack(t *testing.T) {
 	runExecutableRecoveryProcessE2E(t, buildinfo.DistributionBinary, "0.7.0", packagedUpdateOutcomeRolledBack)
 }
 
+// Each suite uses one platform and build configuration. The replacement
+// version identifies the bytes, including the intentionally wrong version
+// used for rollback. Each case signs and serves its own release metadata.
+type binaryReleaseArchives map[string]struct {
+	data               []byte
+	filetype, filename string
+}
+
 type binaryE2EInstallLayout string
 
 const (
@@ -128,7 +137,7 @@ const (
 	binaryE2ESymlinkLayout binaryE2EInstallLayout = "symlink"
 )
 
-func runBinaryUpdateE2E(t *testing.T, releaseVersion, replacementVersion, wantState string, layout binaryE2EInstallLayout, pendingApproval ...bool) {
+func (archives binaryReleaseArchives) runBinaryUpdateE2E(t *testing.T, releaseVersion, replacementVersion, wantState string, layout binaryE2EInstallLayout, pendingApproval ...bool) {
 	t.Helper()
 	root := t.TempDir()
 	current := filepath.Join(root, executableName("openvibely"))
@@ -143,9 +152,7 @@ func runBinaryUpdateE2E(t *testing.T, releaseVersion, replacementVersion, wantSt
 		}
 		t.Cleanup(func() { _ = os.Chmod(commandDir, 0o755) })
 	}
-	replacement := filepath.Join(root, "replacement", executableName("openvibely"))
 	buildServerCommand(t, current, "0.5.0")
-	buildServerCommand(t, replacement, replacementVersion)
 	if layout == binaryE2ESymlinkLayout {
 		if err := os.Symlink(current, launchPath); err != nil {
 			t.Fatal(err)
@@ -154,9 +161,15 @@ func runBinaryUpdateE2E(t *testing.T, releaseVersion, replacementVersion, wantSt
 			t.Fatal(err)
 		}
 	}
-	archive, filetype, filename := packageBinaryArtifact(t, replacement)
+	archive, ok := archives[replacementVersion]
+	if !ok {
+		replacement := filepath.Join(root, "replacement", executableName("openvibely"))
+		buildServerCommand(t, replacement, replacementVersion)
+		archive.data, archive.filetype, archive.filename = packageBinaryArtifact(t, replacement)
+		archives[replacementVersion] = archive
+	}
 	publicKeyFile, privateKey := writeE2ETrustRoot(t, root)
-	updateServer := serveSignedBinaryRelease(t, archive, filetype, filename, releaseVersion, privateKey)
+	updateServer := serveSignedBinaryRelease(t, archive.data, archive.filetype, archive.filename, releaseVersion, privateKey)
 	defer updateServer.Close()
 
 	port := freeTCPPort(t)
