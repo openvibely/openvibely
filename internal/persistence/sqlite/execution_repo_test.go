@@ -184,14 +184,11 @@ func TestExecutionRepo_CreateAndComplete(t *testing.T) {
 	execRepo := NewExecutionRepo(db)
 	ctx := context.Background()
 
-	// Create a task
 	task := &models.Task{ProjectID: "default", Title: "Exec Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	taskRepo.Create(ctx, task)
 
-	// Get default agent
 	agent, _ := agentRepo.GetDefault(ctx)
 
-	// Create execution
 	exec := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: agent.ID,
@@ -205,7 +202,6 @@ func TestExecutionRepo_CreateAndComplete(t *testing.T) {
 		t.Fatal("expected ID to be set")
 	}
 
-	// Complete execution
 	if err := execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "output text", "", 100, 500); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
@@ -213,7 +209,6 @@ func TestExecutionRepo_CreateAndComplete(t *testing.T) {
 		t.Fatalf("ReplaceReasoningReplay: %v", err)
 	}
 
-	// Verify
 	got, err := execRepo.GetByID(ctx, exec.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
@@ -346,7 +341,6 @@ func TestExecutionRepo_CompleteFailedPreservesStreamedOutput(t *testing.T) {
 	// Simulate streaming writer writing partial output during execution
 	execRepo.FinalizeOutput(ctx, exec.ID, streamed)
 
-	// Verify output was written
 	before, _ := execRepo.GetByID(ctx, exec.ID)
 	if before.Output == "" {
 		t.Fatal("expected output to be set before Complete")
@@ -415,7 +409,6 @@ func TestExecutionRepo_ListByTask(t *testing.T) {
 	taskRepo.Create(ctx, task)
 	agent, _ := agentRepo.GetDefault(ctx)
 
-	// Create two executions
 	var executionIDs []string
 	for i := 0; i < 2; i++ {
 		exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "test"}
@@ -457,7 +450,6 @@ func TestExecutionRepo_ListChatHistory(t *testing.T) {
 
 	agent, _ := agentRepo.GetDefault(ctx)
 
-	// Create chat tasks and executions
 	chatMessages := []struct {
 		prompt string
 		output string
@@ -504,7 +496,6 @@ func TestExecutionRepo_ListChatHistory(t *testing.T) {
 	}
 	execRepo.Create(ctx, regularExec)
 
-	// Test ListChatHistory
 	history, err := execRepo.ListChatHistory(ctx, "default", 50)
 	if err != nil {
 		t.Fatalf("ListChatHistory: %v", err)
@@ -526,12 +517,10 @@ func TestExecutionRepo_ListChatHistory(t *testing.T) {
 		t.Errorf("expected third message to be 'What's the weather?', got %q", history[2].PromptSent)
 	}
 
-	// Verify outputs
 	if history[0].Output != "Hi there!" {
 		t.Errorf("expected first output to be 'Hi there!', got %q", history[0].Output)
 	}
 
-	// Test limit parameter
 	limitedHistory, err := execRepo.ListChatHistory(ctx, "default", 2)
 	if err != nil {
 		t.Fatalf("ListChatHistory with limit: %v", err)
@@ -552,7 +541,6 @@ func TestExecutionRepo_IsFollowup(t *testing.T) {
 	taskRepo.Create(ctx, task)
 	agent, _ := agentRepo.GetDefault(ctx)
 
-	// Create a regular execution (not a followup)
 	regularExec := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: agent.ID,
@@ -564,7 +552,6 @@ func TestExecutionRepo_IsFollowup(t *testing.T) {
 		t.Fatalf("Create regular exec: %v", err)
 	}
 
-	// Create a followup execution
 	followupExec := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: agent.ID,
@@ -576,7 +563,6 @@ func TestExecutionRepo_IsFollowup(t *testing.T) {
 		t.Fatalf("Create followup exec: %v", err)
 	}
 
-	// Verify regular execution
 	got, err := execRepo.GetByID(ctx, regularExec.ID)
 	if err != nil {
 		t.Fatalf("GetByID regular: %v", err)
@@ -585,7 +571,6 @@ func TestExecutionRepo_IsFollowup(t *testing.T) {
 		t.Error("expected regular execution to have IsFollowup=false")
 	}
 
-	// Verify followup execution
 	got, err = execRepo.GetByID(ctx, followupExec.ID)
 	if err != nil {
 		t.Fatalf("GetByID followup: %v", err)
@@ -625,7 +610,6 @@ func TestExecutionRepo_ListByTaskChronological(t *testing.T) {
 	taskRepo.Create(ctx, task)
 	agent, _ := agentRepo.GetDefault(ctx)
 
-	// Create executions in order
 	prompts := []string{"first", "second", "third"}
 	for _, p := range prompts {
 		exec := &models.Execution{
@@ -656,7 +640,6 @@ func TestExecutionRepo_ListByTaskChronological(t *testing.T) {
 		t.Errorf("expected third execution to be 'third', got %q", execs[2].PromptSent)
 	}
 
-	// Verify chronological order: first should come before third
 	if execs[0].StartedAt.After(execs[2].StartedAt) {
 		t.Error("expected chronological order: first execution should not be after third")
 	}
@@ -705,7 +688,6 @@ func TestExecutionRepo_ListByTaskChronological_FollowupOrder(t *testing.T) {
 	execRepo.Create(ctx, exec3)
 	execRepo.Complete(ctx, exec3.ID, models.ExecCompleted, "followup 2 output", "", 50, 200)
 
-	// ListByTaskChronological should return in creation order
 	execs, err := execRepo.ListByTaskChronological(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("ListByTaskChronological: %v", err)
@@ -759,18 +741,15 @@ func TestExecutionRepo_DiffOutput(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	// Complete the execution
 	if err := execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "output text", "", 100, 500); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 
-	// Update diff output
 	diffData := "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1,3 +1,4 @@\n package main\n+import \"fmt\"\n func main() {\n }\n"
 	if err := execRepo.UpdateDiffOutput(ctx, exec.ID, diffData); err != nil {
 		t.Fatalf("UpdateDiffOutput: %v", err)
 	}
 
-	// Verify via GetByID
 	got, err := execRepo.GetByID(ctx, exec.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
@@ -803,7 +782,6 @@ func TestExecutionRepo_DiffOutput(t *testing.T) {
 		t.Errorf("ListByTaskChronological: expected DiffOutput to be empty (light query), got %q", chronoExecs[0].DiffOutput)
 	}
 
-	// Verify the targeted diff lookup returns the stored diff.
 	latestDiff, err := execRepo.GetLatestNonEmptyDiffOutput(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("GetLatestNonEmptyDiffOutput: %v", err)
@@ -838,7 +816,6 @@ func TestExecutionRepo_ListByTaskIDs(t *testing.T) {
 	taskRepo.Create(ctx, task1)
 	taskRepo.Create(ctx, task2)
 
-	// Create executions: 2 for task1, 1 for task2
 	for i := 0; i < 2; i++ {
 		exec := &models.Execution{TaskID: task1.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "prompt"}
 		execRepo.Create(ctx, exec)
@@ -846,7 +823,6 @@ func TestExecutionRepo_ListByTaskIDs(t *testing.T) {
 	exec3 := &models.Execution{TaskID: task2.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "prompt"}
 	execRepo.Create(ctx, exec3)
 
-	// Batch load
 	result, err := execRepo.ListByTaskIDs(ctx, []string{task1.ID, task2.ID})
 	if err != nil {
 		t.Fatalf("ListByTaskIDs: %v", err)
@@ -869,7 +845,6 @@ func TestExecutionRepo_ListByTaskIDs(t *testing.T) {
 		t.Errorf("expected 0 executions for task3, got %d", len(result2[task3.ID]))
 	}
 
-	// Empty input
 	result3, err := execRepo.ListByTaskIDs(ctx, []string{})
 	if err != nil {
 		t.Fatalf("ListByTaskIDs empty: %v", err)
@@ -917,7 +892,6 @@ func TestExecutionRepo_MultiTurnOrderingWithReRuns(t *testing.T) {
 		execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "output "+exec.ID, "", 50, 100)
 	}
 
-	// ListByTaskChronological must return in creation order (ASC)
 	execs, err := execRepo.ListByTaskChronological(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("ListByTaskChronological: %v", err)
@@ -926,7 +900,6 @@ func TestExecutionRepo_MultiTurnOrderingWithReRuns(t *testing.T) {
 		t.Fatalf("expected 4 executions, got %d", len(execs))
 	}
 
-	// Verify order matches creation order
 	for i, exec := range execs {
 		if exec.ID != execIDs[i] {
 			t.Errorf("execution %d: expected ID %s, got %s", i, execIDs[i], exec.ID)

@@ -543,7 +543,6 @@ func TestLLMConfigRepo_UpdateOAuthTokens(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	// Update OAuth tokens
 	expiresAt := int64(1900000000000) // Far in the future
 	if err := repo.UpdateOAuthTokens(ctx, a.ID, "access-token-123", "refresh-token-456", expiresAt); err != nil {
 		t.Fatalf("UpdateOAuthTokens: %v", err)
@@ -639,7 +638,6 @@ func TestLLMConfigRepo_ListIncludesOAuthFields(t *testing.T) {
 	repo := NewLLMConfigRepo(db)
 	ctx := context.Background()
 
-	// Create an OAuth config
 	a := &models.LLMConfig{
 		Name:              "OAuth Model",
 		Provider:          models.ProviderAnthropic,

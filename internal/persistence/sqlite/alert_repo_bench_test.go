@@ -202,8 +202,6 @@ func TestAlertListFilteredNewest100UsesProjectOrderIndex(t *testing.T) {
 // BenchmarkAlertListFilteredNewest100 measures the newest-100 project-scoped
 // ListFiltered latency, allocations, and per-iteration median. Run with:
 //
-//	go test ./internal/repository -run '^$' -bench BenchmarkAlertListFilteredNewest100 -benchmem -count=10
-//
 // and compare with benchstat. The p50_ms metric is the explicit per-iteration
 // median required by the acceptance criteria because ns/op is an aggregate mean.
 func BenchmarkAlertListFilteredNewest100(b *testing.B) {
@@ -214,7 +212,6 @@ func BenchmarkAlertListFilteredNewest100(b *testing.B) {
 	filter := models.AlertListFilter{Limit: 100, Offset: 0}
 
 	b.Run("current", func(b *testing.B) {
-		// Warm the query and confirm both shapes return the same rows.
 		warm, err := repo.ListFiltered(ctx, alertBenchTargetProjectID, filter)
 		if err != nil {
 			b.Fatalf("warm list: %v", err)
@@ -363,7 +360,6 @@ const (
 	alertAutomationInboxBenchTargetEvery      = 1000
 	alertAutomationInboxBenchOtherEvery       = 10
 	alertAutomationInboxBenchTargetOwnedRows  = alertAutomationInboxBenchRows / alertAutomationInboxBenchTargetEvery
-	alertAutomationInboxBenchOtherOwnedRows   = alertAutomationInboxBenchRows / alertAutomationInboxBenchOtherEvery
 	alertAutomationInboxBenchLimit            = 50
 )
 

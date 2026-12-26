@@ -59,7 +59,6 @@ func TestAttachmentRepo_GetByID(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 
-	// Create a project first
 	project := &models.Project{
 		Name: "Test Project",
 	}
@@ -67,7 +66,6 @@ func TestAttachmentRepo_GetByID(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Create a task
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Test Task",
@@ -134,7 +132,6 @@ func TestAttachmentRepo_ListByTask(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Create multiple attachments
 	att1 := &models.Attachment{
 		TaskID:    task.ID,
 		FileName:  "screenshot1.png",
@@ -289,7 +286,6 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 
-	// Create a temporary uploads directory for testing
 	tmpDir := t.TempDir()
 	uploadsDir := filepath.Join(tmpDir, "uploads")
 	if err := os.MkdirAll(uploadsDir, 0755); err != nil {
@@ -317,7 +313,6 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Create task directory
 	taskDir := filepath.Join(uploadsDir, task.ID)
 	if err := os.MkdirAll(taskDir, 0755); err != nil {
 		t.Fatalf("failed to create task directory: %v", err)
@@ -366,7 +361,6 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 		t.Fatalf("failed to create orphaned file 2: %v", err)
 	}
 
-	// Verify files exist before cleanup
 	if _, err := os.Stat(trackedFile); os.IsNotExist(err) {
 		t.Fatal("tracked file should exist before cleanup")
 	}
@@ -385,7 +379,6 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Run cleanup
 	count, err := repo.CleanupOrphanedFiles(context.Background(), uploadsDir)
 	if err != nil {
 		t.Fatalf("CleanupOrphanedFiles() error: %v", err)
@@ -399,17 +392,14 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verify tracked file still exists
 	if _, err := os.Stat(trackedFile); os.IsNotExist(err) {
 		t.Error("tracked file should still exist after cleanup")
 	}
 
-	// Verify orphaned file is deleted
 	if _, err := os.Stat(orphanedFile); !os.IsNotExist(err) {
 		t.Error("orphaned file should be deleted after cleanup")
 	}
 
-	// Verify orphaned file 2 is deleted
 	if _, err := os.Stat(orphanedFile2); !os.IsNotExist(err) {
 		t.Error("orphaned file 2 should be deleted after cleanup")
 	}
@@ -429,11 +419,9 @@ func TestAttachmentRepo_CleanupOrphanedFiles_NoUploadsDir(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAttachmentRepo(db)
 
-	// Use a non-existent directory
 	tmpDir := t.TempDir()
 	uploadsDir := filepath.Join(tmpDir, "nonexistent")
 
-	// Should not error when uploads directory doesn't exist
 	count, err := repo.CleanupOrphanedFiles(context.Background(), uploadsDir)
 	if err != nil {
 		t.Fatalf("CleanupOrphanedFiles() should not error on nonexistent dir: %v", err)
@@ -448,7 +436,6 @@ func TestAttachmentRepo_CleanupOrphanedFiles_EmptyDatabase(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAttachmentRepo(db)
 
-	// Create a temporary uploads directory with files
 	tmpDir := t.TempDir()
 	uploadsDir := filepath.Join(tmpDir, "uploads")
 	if err := os.MkdirAll(uploadsDir, 0755); err != nil {
@@ -475,12 +462,10 @@ func TestAttachmentRepo_CleanupOrphanedFiles_EmptyDatabase(t *testing.T) {
 		t.Errorf("expected 1 orphaned file deleted, got %d", count)
 	}
 
-	// Verify file is deleted
 	if _, err := os.Stat(orphanedFile); !os.IsNotExist(err) {
 		t.Error("orphaned file should be deleted")
 	}
 
-	// Verify empty directory is removed
 	if _, err := os.Stat(taskDir); !os.IsNotExist(err) {
 		t.Error("empty task directory should be removed")
 	}

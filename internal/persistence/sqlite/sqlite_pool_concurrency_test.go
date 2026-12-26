@@ -152,7 +152,6 @@ func TestLLMConfigRepoConcurrentFirstCreatesChooseOneDefault(t *testing.T) {
 	errs := make(chan error, 2)
 	var wg sync.WaitGroup
 	for _, name := range []string{"Concurrent Alpha", "Concurrent Beta"} {
-		name := name
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

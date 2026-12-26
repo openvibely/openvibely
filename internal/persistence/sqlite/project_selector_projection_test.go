@@ -113,7 +113,6 @@ func TestProjectRepo_ListSelectorOptions_Ordering(t *testing.T) {
 	if len(opts) < 5 {
 		t.Fatalf("expected at least 5 projects, got %d", len(opts))
 	}
-	// Default project must come first.
 	if !opts[0].IsDefault {
 		t.Errorf("expected first project to be default, got %+v", opts[0])
 	}
@@ -121,7 +120,6 @@ func TestProjectRepo_ListSelectorOptions_Ordering(t *testing.T) {
 		t.Errorf("expected default project id 'default' first, got %q", opts[0].ID)
 	}
 
-	// Collect the non-default order.
 	var names []string
 	var zetaIDs []string
 	for _, o := range opts {
@@ -133,7 +131,6 @@ func TestProjectRepo_ListSelectorOptions_Ordering(t *testing.T) {
 			zetaIDs = append(zetaIDs, o.ID)
 		}
 	}
-	// Alpha before Beta before Zeta.
 	assertOrder(t, names, "Alpha", "Beta")
 	assertOrder(t, names, "Beta", "Zeta")
 	// Equal-name tie-break must be ascending id: dup-1 before dup-2.
@@ -174,8 +171,6 @@ func assertOrder(t *testing.T, names []string, first, second string) {
 	}
 }
 
-// TestProjectRepo_ListSelectorOptions_QueryPlan asserts the order-covering index
-// satisfies the selector ORDER BY without a temp B-tree sort.
 // TestProjectRepo_ListSelectorOptions_Empty verifies an empty workspace returns
 // no rows without error (relevant to fresh installs before the default seed).
 func TestProjectRepo_ListSelectorOptions_Empty(t *testing.T) {

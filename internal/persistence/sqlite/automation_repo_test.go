@@ -146,7 +146,6 @@ func TestAutomationRepoExistsUsesProjectScopedIdentityLookup(t *testing.T) {
 		t.Fatalf("Exists statements = %#v, want one identity-only query", statements)
 	}
 
-	counter.Reset()
 	exists, err = repo.Exists(ctx, otherProject.ID, automationID)
 	if err != nil {
 		t.Fatalf("Exists project-mismatched automation: %v", err)
@@ -154,7 +153,6 @@ func TestAutomationRepoExistsUsesProjectScopedIdentityLookup(t *testing.T) {
 	if exists {
 		t.Fatal("Exists project-mismatched automation = true, want false")
 	}
-	counter.Reset()
 	exists, err = repo.Exists(ctx, project.ID, "missing")
 	if err != nil {
 		t.Fatalf("Exists missing automation: %v", err)

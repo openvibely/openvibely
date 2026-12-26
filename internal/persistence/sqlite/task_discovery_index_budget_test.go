@@ -71,10 +71,9 @@ type taskDiscoveryWriteRun struct {
 }
 
 type taskDiscoveryWritePath struct {
-	name         string
-	operations   int
-	affectedRows int
-	setup        func(testing.TB, *sql.DB, persistence.TaskStore) taskDiscoveryWriteRun
+	name       string
+	operations int
+	setup      func(testing.TB, *sql.DB, persistence.TaskStore) taskDiscoveryWriteRun
 }
 
 const (
@@ -133,12 +132,6 @@ func taskDiscoveryDefaultAgentConfigID(tb testing.TB, db *sql.DB) string {
 
 func seedTaskDiscoveryWritePool(tb testing.TB, db *sql.DB, prefix string, category models.TaskCategory, status models.TaskStatus, updatedAt, parentTaskID string, count int) []string {
 	tb.Helper()
-	if count < 1 {
-		count = 1
-	}
-	if updatedAt == "" {
-		updatedAt = "2020-01-01 00:00:00"
-	}
 	if _, err := db.ExecContext(context.Background(), `
 		WITH RECURSIVE seq(n) AS (
 			SELECT 1
@@ -161,9 +154,6 @@ func seedTaskDiscoveryWritePool(tb testing.TB, db *sql.DB, prefix string, catego
 
 func seedTaskDiscoveryQueuedInputs(tb testing.TB, db *sql.DB, prefix string, count int) []string {
 	tb.Helper()
-	if count < 1 {
-		count = 1
-	}
 	if _, err := db.ExecContext(context.Background(), `
 		WITH RECURSIVE seq(n) AS (
 			SELECT 1
@@ -187,9 +177,6 @@ func seedTaskDiscoveryQueuedInputs(tb testing.TB, db *sql.DB, prefix string, cou
 
 func seedTaskDiscoveryChatInputs(tb testing.TB, db *sql.DB, prefix string, count int) []string {
 	tb.Helper()
-	if count < 1 {
-		count = 1
-	}
 	if _, err := db.ExecContext(context.Background(), `
 		WITH RECURSIVE seq(n) AS (
 			SELECT 1
@@ -229,9 +216,6 @@ func seedTaskDiscoveryRunningExecutions(tb testing.TB, db *sql.DB, prefix string
 
 func seedTaskDiscoveryAlertPool(tb testing.TB, db *sql.DB, prefix string, count int) []string {
 	tb.Helper()
-	if count < 1 {
-		count = 1
-	}
 	if _, err := db.ExecContext(context.Background(), `
 		WITH RECURSIVE seq(n) AS (
 			SELECT 1
@@ -283,8 +267,7 @@ func taskDiscoveryWritePoolRun(tb testing.TB, db *sql.DB, prefix string, categor
 
 func taskDiscoveryTargetWritePath(name string, operation func(context.Context, persistence.TaskStore, string, int) error) taskDiscoveryWritePath {
 	return taskDiscoveryWritePath{
-		name:         name,
-		affectedRows: 1,
+		name: name,
 		setup: func(tb testing.TB, db *sql.DB, taskRepo persistence.TaskStore) taskDiscoveryWriteRun {
 			resetTaskDiscoveryWriteTarget(tb, db)
 			targetID := taskDiscoveryWriteTarget(tb, taskRepo).ID
@@ -299,9 +282,8 @@ func taskDiscoveryTargetWritePath(name string, operation func(context.Context, p
 
 func taskDiscoveryBulkWritePath(name, prefix string, category models.TaskCategory, status models.TaskStatus, operation func(context.Context, persistence.TaskStore) error) taskDiscoveryWritePath {
 	return taskDiscoveryWritePath{
-		name:         name,
-		operations:   taskDiscoveryBulkWriteOperations,
-		affectedRows: taskDiscoveryWritePoolSize,
+		name:       name,
+		operations: taskDiscoveryBulkWriteOperations,
 		setup: func(tb testing.TB, db *sql.DB, taskRepo persistence.TaskStore) taskDiscoveryWriteRun {
 			seedTaskDiscoveryWritePool(tb, db, prefix, category, status, "2020-01-01 00:00:00", "", taskDiscoveryWritePoolSize)
 			return taskDiscoveryWriteRun{
@@ -329,12 +311,8 @@ func seedTaskDiscoveryAutomationFixture(tb testing.TB, db *sql.DB, prefix string
 	tb.Helper()
 	ctx := context.Background()
 	fixture := taskDiscoveryAutomationFixture{
-		prefix:       prefix,
-		automationID: prefix + "automation",
-		taskIDs:      seedTaskDiscoveryWritePool(tb, db, prefix+"task-", category, status, "2020-01-01 00:00:00", "", count),
-	}
-	if len(fixture.taskIDs) == 0 {
-		tb.Fatalf("task discovery Automation fixture has no tasks")
+		prefix:  prefix,
+		taskIDs: seedTaskDiscoveryWritePool(tb, db, prefix+"task-", category, status, "2020-01-01 00:00:00", "", count),
 	}
 	due := time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)
 	fixture.schedule = models.Schedule{
@@ -654,8 +632,7 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			return taskRepo.UpdateCategory(ctx, id, category)
 		}),
 		taskDiscoveryWritePath{
-			name:         "ReorderTask",
-			affectedRows: 2,
+			name: "ReorderTask",
 			setup: func(tb testing.TB, db *sql.DB, taskRepo persistence.TaskStore) taskDiscoveryWriteRun {
 				resetTaskDiscoveryWriteTarget(tb, db)
 				ctx := context.Background()
@@ -768,9 +745,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "AutomationSaveCurrentGraph",
-			operations:   1,
-			affectedRows: 2,
+			name:       "AutomationSaveCurrentGraph",
+			operations: 1,
 			setup: func(tb testing.TB, db *sql.DB, _ persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-save-"
 				automationID := prefix + "automation"
@@ -793,9 +769,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "AutomationResume",
-			operations:   1,
-			affectedRows: 1,
+			name:       "AutomationResume",
+			operations: 1,
 			setup: func(tb testing.TB, db *sql.DB, _ persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-resume-"
 				fixture := seedTaskDiscoveryAutomationResumeFixture(tb, db, prefix)
@@ -813,7 +788,6 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 		},
 		{
 			name: "AutomationSetLifecyclePaused", operations: 1,
-			affectedRows: taskDiscoveryWritePoolSize,
 			setup: func(tb testing.TB, db *sql.DB, _ persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-lifecycle-"
 				fixture := seedTaskDiscoveryAutomationFixture(tb, db, prefix, models.CategoryActive, models.StatusPending, taskDiscoveryWritePoolSize)
@@ -829,9 +803,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "AutomationClaimManualRun",
-			operations:   1,
-			affectedRows: 1,
+			name:       "AutomationClaimManualRun",
+			operations: 1,
 			setup: func(tb testing.TB, db *sql.DB, _ persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-manual-"
 				fixture := seedTaskDiscoveryAutomationFixture(tb, db, prefix, models.CategoryScheduled, models.StatusPending, 1)
@@ -848,9 +821,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "AutomationClaimScheduledOccurrence",
-			operations:   1,
-			affectedRows: 1,
+			name:       "AutomationClaimScheduledOccurrence",
+			operations: 1,
 			setup: func(tb testing.TB, db *sql.DB, _ persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-scheduled-"
 				fixture := seedTaskDiscoveryAutomationFixture(tb, db, prefix, models.CategoryScheduled, models.StatusPending, 1)
@@ -868,9 +840,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "AutomationClaimDispatch",
-			operations:   1,
-			affectedRows: 1,
+			name:       "AutomationClaimDispatch",
+			operations: 1,
 			setup: func(tb testing.TB, db *sql.DB, taskRepo persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-claim-dispatch-"
 				fixture, dispatch := prepareTaskDiscoveryAutomationDispatch(tb, db, prefix)
@@ -888,9 +859,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "AutomationClaimQueuedDispatch",
-			operations:   1,
-			affectedRows: 1,
+			name:       "AutomationClaimQueuedDispatch",
+			operations: 1,
 			setup: func(tb testing.TB, db *sql.DB, taskRepo persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-queued-dispatch-"
 				fixture, dispatch := prepareTaskDiscoveryAutomationDispatch(tb, db, prefix)
@@ -927,7 +897,6 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 		},
 		{
 			name: "AutomationCancelDispatch", operations: 1,
-			affectedRows: 1,
 			setup: func(tb testing.TB, db *sql.DB, _ persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-cancel-dispatch-"
 				fixture, dispatch := prepareTaskDiscoveryAutomationDispatch(tb, db, prefix)
@@ -956,9 +925,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "AutomationCancelPendingDispatch",
-			operations:   1,
-			affectedRows: 1,
+			name:       "AutomationCancelPendingDispatch",
+			operations: 1,
 			setup: func(tb testing.TB, db *sql.DB, _ persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-cancel-pending-"
 				fixture, dispatch := prepareTaskDiscoveryAutomationDispatch(tb, db, prefix)
@@ -981,7 +949,6 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 		},
 		{
 			name: "AutomationFailDispatch", operations: 1,
-			affectedRows: 1,
 			setup: func(tb testing.TB, db *sql.DB, _ persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-fail-dispatch-"
 				fixture, dispatch := prepareTaskDiscoveryAutomationDispatch(tb, db, prefix)
@@ -1002,9 +969,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "AutomationCompleteDispatch",
-			operations:   1,
-			affectedRows: 1,
+			name:       "AutomationCompleteDispatch",
+			operations: 1,
 			setup: func(tb testing.TB, db *sql.DB, taskRepo persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-complete-dispatch-"
 				fixture, dispatch := prepareTaskDiscoveryAutomationDispatch(tb, db, prefix)
@@ -1027,9 +993,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "AutomationCompleteFailedDispatch",
-			operations:   1,
-			affectedRows: 1,
+			name:       "AutomationCompleteFailedDispatch",
+			operations: 1,
 			setup: func(tb testing.TB, db *sql.DB, taskRepo persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-complete-failed-"
 				fixture, dispatch := prepareTaskDiscoveryAutomationDispatch(tb, db, prefix)
@@ -1053,7 +1018,6 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 		},
 		{
 			name: "AutomationActivateChainedTask", operations: 1,
-			affectedRows: 1,
 			setup: func(tb testing.TB, db *sql.DB, taskRepo persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "automation-chain-"
 				fixture := seedTaskDiscoveryAutomationChainFixture(tb, db, prefix)
@@ -1197,9 +1161,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			return err
 		}),
 		{
-			name:         "ExecutionRecoverPreRestartRunningTaskExecutions",
-			operations:   taskDiscoveryBulkWriteOperations,
-			affectedRows: taskDiscoveryWritePoolSize,
+			name:       "ExecutionRecoverPreRestartRunningTaskExecutions",
+			operations: taskDiscoveryBulkWriteOperations,
 			setup: func(tb testing.TB, db *sql.DB, _ persistence.TaskStore) taskDiscoveryWriteRun {
 				prefix := taskDiscoveryWritePoolPrefix + "execution-recovery-"
 				seedTaskDiscoveryRunningExecutions(tb, db, prefix, taskDiscoveryWritePoolSize)
@@ -1242,9 +1205,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "DeleteWithCleanupManifestTerminalizesSwarmChildren",
-			operations:   taskDiscoveryBulkWriteOperations,
-			affectedRows: taskDiscoveryWritePoolSize + 1,
+			name:       "DeleteWithCleanupManifestTerminalizesSwarmChildren",
+			operations: taskDiscoveryBulkWriteOperations,
 			setup: func(tb testing.TB, db *sql.DB, taskRepo persistence.TaskStore) taskDiscoveryWriteRun {
 				parentPrefix := taskDiscoveryWritePoolPrefix + "delete-swarm-parent-"
 				parentIDs := seedTaskDiscoveryWritePool(tb, db, parentPrefix, models.CategoryActive, models.StatusPending, "2020-01-01 00:00:00", "", 1)
@@ -1269,9 +1231,8 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 			},
 		},
 		{
-			name:         "DeleteBlockedChildrenByParent",
-			operations:   taskDiscoveryBulkWriteOperations,
-			affectedRows: taskDiscoveryWritePoolSize,
+			name:       "DeleteBlockedChildrenByParent",
+			operations: taskDiscoveryBulkWriteOperations,
 			setup: func(tb testing.TB, db *sql.DB, taskRepo persistence.TaskStore) taskDiscoveryWriteRun {
 				parentPrefix := taskDiscoveryWritePoolPrefix + "delete-blocked-parent-"
 				parentIDs := seedTaskDiscoveryWritePool(tb, db, parentPrefix, models.CategoryActive, models.StatusPending, "2020-01-01 00:00:00", "", 1)
@@ -1325,7 +1286,6 @@ func TestTaskDiscoveryOrderIndexWriterCoverage(t *testing.T) {
 	defer db.Close()
 
 	for _, path := range taskDiscoveryWritePaths() {
-		path := path
 		t.Run(path.name, func(t *testing.T) {
 			run := path.setup(t, db, taskRepo)
 			if err := run.write(context.Background(), 0); err != nil {
@@ -1348,7 +1308,6 @@ func TestTaskDiscoveryOrderIndexWriterCoverage(t *testing.T) {
 // storage across every distinct task mutation shape in the production repository.
 func BenchmarkTaskDiscoveryIndexWriteBudget(b *testing.B) {
 	for _, path := range taskDiscoveryWritePaths() {
-		path := path
 		b.Run(path.name, func(b *testing.B) {
 			db, taskRepo := newTaskDiscoveryOrderBenchmarkRepo(b, 10000, 128, 128)
 			defer db.Close()

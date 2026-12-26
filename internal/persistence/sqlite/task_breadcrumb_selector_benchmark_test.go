@@ -60,7 +60,6 @@ type breadcrumbSelectorBenchmarkCase struct {
 
 func BenchmarkTaskRepoListBreadcrumbSelector(b *testing.B) {
 	for _, taskCount := range []int{1000, 10000, 100000, 500000} {
-		taskCount := taskCount
 		b.Run(fmt.Sprintf("%d_tasks", taskCount), func(b *testing.B) {
 			db, repo := newBreadcrumbSelectorBenchmarkRepo(b, taskCount)
 			defer db.Close()
@@ -75,7 +74,6 @@ func BenchmarkTaskRepoListBreadcrumbSelector(b *testing.B) {
 				logBreadcrumbSelectorPlanMatrix(b, db, benchmarkCase)
 			}
 			for _, benchmarkCase := range cases {
-				benchmarkCase := benchmarkCase
 				b.Run(benchmarkCase.name, func(b *testing.B) {
 					b.Run("Current", func(b *testing.B) {
 						benchmarkBreadcrumbSelector(b, db, repo, benchmarkCase)
@@ -380,10 +378,6 @@ func breadcrumbSelectorExplain(tb testing.TB, db *sql.DB, query string, args ...
 }
 
 func newBreadcrumbSelectorBenchmarkRepo(tb testing.TB, taskCount int) (*sql.DB, persistence.TaskStore) {
-	return newBreadcrumbSelectorBenchmarkRepoWithSchedules(tb, taskCount, true)
-}
-
-func newBreadcrumbSelectorBenchmarkRepoWithSchedules(tb testing.TB, taskCount int, includeSchedules bool) (*sql.DB, persistence.TaskStore) {
 	tb.Helper()
 	db := testutil.NewTestDB(tb)
 	tx, err := db.BeginTx(context.Background(), nil)
@@ -414,12 +408,6 @@ func newBreadcrumbSelectorBenchmarkRepoWithSchedules(tb testing.TB, taskCount in
 	if err != nil {
 		_ = tx.Rollback()
 		tb.Fatalf("seed %d breadcrumb selector tasks: %v", taskCount, err)
-	}
-	if !includeSchedules {
-		if err := tx.Commit(); err != nil {
-			tb.Fatalf("commit %d-task breadcrumb selector fixture: %v", taskCount, err)
-		}
-		return db, sqlite.NewTaskRepo(db, nil)
 	}
 	_, err = tx.ExecContext(context.Background(), `
 		INSERT INTO schedules (id, task_id, run_at, repeat_type, repeat_interval, enabled, next_run)

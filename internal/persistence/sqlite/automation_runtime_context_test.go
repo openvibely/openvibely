@@ -694,7 +694,6 @@ func TestAutomationRepoTerminalExecutionBearingDispatchFailureConvergesAndAllows
 	schedule := createRuntimeAutomationSchedule(t, ctx, db, fixture, task.ID, fixture.Nodes["trigger"], now.Add(-time.Minute))
 	schedule.RunAt = now.Add(-time.Hour)
 	schedule.RepeatType = models.RepeatHours
-	schedule.RepeatInterval = 1
 	if err := NewScheduleRepo(db).Update(ctx, &schedule); err != nil {
 		t.Fatalf("make dispatch schedule repeating: %v", err)
 	}

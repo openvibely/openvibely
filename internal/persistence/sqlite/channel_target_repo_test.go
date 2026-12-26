@@ -465,7 +465,6 @@ func seedChannelTargetListBenchFixture(tb testing.TB, db *sql.DB, projectID stri
 			platform = "email"
 			targetKind = "email"
 		case 2:
-			platform = "slack"
 		default:
 			platform = "telegram"
 			targetKind = "chat"

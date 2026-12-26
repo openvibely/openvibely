@@ -70,7 +70,6 @@ func BenchmarkListRecentExecutions(b *testing.B) {
 		if len(results) != 100 {
 			b.Fatalf("expected 100 executions, got %d", len(results))
 		}
-		_ = results
 	}
 }
 
@@ -95,7 +94,6 @@ func TestUpcomingRepo_ListRunningTasks(t *testing.T) {
 
 	project := createTestProject(t, projectRepo)
 
-	// Create a running task
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Running Task",
@@ -141,7 +139,6 @@ func TestUpcomingRepo_ListPendingActiveTasks(t *testing.T) {
 	project := createTestProject(t, projectRepo)
 	agent := createTestAgent(t, agentRepo)
 
-	// Create an active pending task with agent
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Pending Active Task",
@@ -478,7 +475,6 @@ func TestUpcomingRepo_ListUpcomingScheduledTasks_PromptPreviewAndScheduleFields(
 		t.Fatalf("expected 1 scheduled task, got %d", len(results))
 	}
 
-	// Bounded prompt projection.
 	if got, want := results[0].Task.Prompt, longPrompt[:200]; got != want {
 		t.Fatalf("expected bounded prompt preview %q, got %q", want, got)
 	}
@@ -523,7 +519,6 @@ func TestUpcomingRepo_ListRecentExecutions(t *testing.T) {
 		t.Fatalf("creating task: %v", err)
 	}
 
-	// Create a completed execution
 	exec := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: agent.ID,
@@ -628,7 +623,6 @@ func TestUpcomingRepo_GetHistorySummary(t *testing.T) {
 		t.Fatalf("creating task: %v", err)
 	}
 
-	// Create 2 successful and 1 failed execution
 	for i := 0; i < 2; i++ {
 		exec := &models.Execution{
 			TaskID:        task.ID,
@@ -684,7 +678,6 @@ func TestUpcomingRepo_GetTaskSummary(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	// Create tasks with different categories, statuses, and priorities
 	tasks := []models.Task{
 		{ProjectID: project.ID, Title: "Active Pending Urgent", Category: models.CategoryActive, Status: models.StatusPending, Priority: 4, Prompt: "p"},
 		{ProjectID: project.ID, Title: "Active Running High", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 3, Prompt: "p"},
@@ -743,7 +736,6 @@ func TestUpcomingRepo_GetTaskSummary(t *testing.T) {
 		t.Errorf("expected TotalPending=7, got %d", summary.TotalPending)
 	}
 
-	// Check status counts
 	// Pending: active(1) + backlog(2) + scheduled(1) = 4
 	if summary.PendingCount != 4 {
 		t.Errorf("expected PendingCount=4, got %d", summary.PendingCount)
@@ -758,7 +750,6 @@ func TestUpcomingRepo_GetTaskSummary(t *testing.T) {
 		t.Errorf("expected FailedCount=1, got %d", summary.FailedCount)
 	}
 
-	// Check category counts
 	// Active: 3 (pending + running + failed)
 	if summary.ActiveCount != 3 {
 		t.Errorf("expected ActiveCount=3, got %d", summary.ActiveCount)
@@ -770,7 +761,6 @@ func TestUpcomingRepo_GetTaskSummary(t *testing.T) {
 		t.Errorf("expected ScheduledCount=1, got %d", summary.ScheduledCount)
 	}
 
-	// Check overdue count
 	if summary.OverdueCount != 1 {
 		t.Errorf("expected OverdueCount=1, got %d", summary.OverdueCount)
 	}

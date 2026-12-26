@@ -16,20 +16,17 @@ func TestTelegramUserProjectRepo_UpdateProject(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	ctx := context.Background()
 
-	// Create two projects
 	project1 := &models.Project{Name: "Project 1"}
 	require.NoError(t, projectRepo.Create(ctx, project1))
 	project2 := &models.Project{Name: "Project 2"}
 	require.NoError(t, projectRepo.Create(ctx, project2))
 
-	// Set user to project 1
 	require.NoError(t, repo.SetUserProject(ctx, "12345", project1.ID))
 
 	projectID, err := repo.GetUserProject(ctx, "12345")
 	require.NoError(t, err)
 	assert.Equal(t, project1.ID, projectID)
 
-	// Update user to project 2
 	require.NoError(t, repo.SetUserProject(ctx, "12345", project2.ID))
 
 	projectID, err = repo.GetUserProject(ctx, "12345")
@@ -48,7 +45,6 @@ func TestTelegramUserProjectRepo_MultipleUsers(t *testing.T) {
 	project2 := &models.Project{Name: "Project B"}
 	require.NoError(t, projectRepo.Create(ctx, project2))
 
-	// Two different users with different projects
 	require.NoError(t, repo.SetUserProject(ctx, "111", project1.ID))
 	require.NoError(t, repo.SetUserProject(ctx, "222", project2.ID))
 
@@ -70,7 +66,6 @@ func TestTelegramUserProjectRepo_DeleteUserProject(t *testing.T) {
 	project := &models.Project{Name: "Delete Test"}
 	require.NoError(t, projectRepo.Create(ctx, project))
 
-	// Set and then delete
 	require.NoError(t, repo.SetUserProject(ctx, "12345", project.ID))
 
 	projectID, err := repo.GetUserProject(ctx, "12345")
@@ -79,7 +74,6 @@ func TestTelegramUserProjectRepo_DeleteUserProject(t *testing.T) {
 
 	require.NoError(t, repo.DeleteUserProject(ctx, "12345"))
 
-	// Should return empty after delete
 	projectID, err = repo.GetUserProject(ctx, "12345")
 	require.NoError(t, err)
 	assert.Equal(t, "", projectID)
@@ -90,7 +84,6 @@ func TestTelegramUserProjectRepo_DeleteNonExistent(t *testing.T) {
 	repo := NewTelegramUserProjectRepo(db)
 	ctx := context.Background()
 
-	// Delete non-existent should not error
 	err := repo.DeleteUserProject(ctx, "nonexistent")
 	require.NoError(t, err)
 }
@@ -109,7 +102,6 @@ func TestTelegramUserProjectRepo_CascadeOnProjectDelete(t *testing.T) {
 	// Delete the project — should cascade
 	require.NoError(t, projectRepo.Delete(ctx, project.ID))
 
-	// User's project preference should be gone
 	projectID, err := repo.GetUserProject(ctx, "12345")
 	require.NoError(t, err)
 	assert.Equal(t, "", projectID)

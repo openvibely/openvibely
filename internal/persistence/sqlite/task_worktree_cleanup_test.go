@@ -63,7 +63,6 @@ func BenchmarkTaskRepoListWithWorktreesCleanupProjection(b *testing.B) {
 	for _, fixture := range fixtures {
 		b.Run(fixture.name, func(b *testing.B) {
 			db := newWorktreeCleanupBenchmarkDB(b, fixture.taskCount, fixture.blobSize)
-			defer db.Close()
 			repo := NewTaskRepo(db, nil)
 
 			b.Run("Repository", func(b *testing.B) {

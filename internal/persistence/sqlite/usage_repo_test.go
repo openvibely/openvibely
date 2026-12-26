@@ -195,7 +195,6 @@ func TestUsageRepo_LocaltimeDayBucketing(t *testing.T) {
 		t.Fatalf("RecordUsageEvent: %v", err)
 	}
 
-	// GetDailyUsage should label the period with the local date.
 	daily, err := repo.GetDailyUsage(ctx, persistence.UsageFilter{})
 	if err != nil {
 		t.Fatalf("GetDailyUsage: %v", err)
@@ -208,7 +207,6 @@ func TestUsageRepo_LocaltimeDayBucketing(t *testing.T) {
 			daily[0].Period, expectedPeriod, eventTime)
 	}
 
-	// GetDailyUsageByModel should label the period with the local date.
 	byModel, err := repo.GetDailyUsageByModel(ctx, persistence.UsageFilter{})
 	if err != nil {
 		t.Fatalf("GetDailyUsageByModel: %v", err)
@@ -221,7 +219,6 @@ func TestUsageRepo_LocaltimeDayBucketing(t *testing.T) {
 			byModel[0].Period, expectedPeriod, eventTime)
 	}
 
-	// GetUsageRateBuckets with group_by=day should label the period with the local date.
 	rate, err := repo.GetUsageRateBuckets(ctx, persistence.UsageFilter{GroupBy: "day"})
 	if err != nil {
 		t.Fatalf("GetUsageRateBuckets: %v", err)
@@ -234,7 +231,6 @@ func TestUsageRepo_LocaltimeDayBucketing(t *testing.T) {
 			rate[0].Period, expectedPeriod, eventTime)
 	}
 
-	// GetUsageRateBucketsByModel with group_by=day should also label by local date.
 	rateByModel, err := repo.GetUsageRateBucketsByModel(ctx, persistence.UsageFilter{GroupBy: "day"})
 	if err != nil {
 		t.Fatalf("GetUsageRateBucketsByModel: %v", err)

@@ -15,7 +15,6 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 	taskRepo := NewTaskRepo(db, events.NewBroadcaster())
 	ctx := context.Background()
 
-	// Create a task to attach comments to
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Review Test Task",
@@ -27,7 +26,6 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 		t.Fatalf("Create task: %v", err)
 	}
 
-	// List should be empty initially
 	comments, err := repo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("ListByTask: %v", err)
@@ -36,7 +34,6 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 		t.Errorf("expected 0 comments, got %d", len(comments))
 	}
 
-	// Count should be 0
 	count, err := repo.CountByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("CountByTask: %v", err)
@@ -45,7 +42,6 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 		t.Errorf("expected count 0, got %d", count)
 	}
 
-	// Create a comment
 	c1 := &models.ReviewComment{
 		TaskID:      task.ID,
 		FilePath:    "main.go",
@@ -64,7 +60,6 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 		t.Error("expected CreatedAt to be populated")
 	}
 
-	// Create another comment on a different file
 	c2 := &models.ReviewComment{
 		TaskID:      task.ID,
 		FilePath:    "handler.go",
@@ -98,7 +93,6 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 	if len(comments) != 3 {
 		t.Fatalf("expected 3 comments, got %d", len(comments))
 	}
-	// handler.go should come before main.go
 	if comments[0].FilePath != "handler.go" {
 		t.Errorf("expected first comment on handler.go, got %s", comments[0].FilePath)
 	}
@@ -109,7 +103,6 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 		t.Errorf("expected third comment on main.go:50, got %s:%d", comments[2].FilePath, comments[2].LineNumber)
 	}
 
-	// Count should be 3
 	count, err = repo.CountByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("CountByTask: %v", err)
@@ -118,7 +111,6 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 		t.Errorf("expected count 3, got %d", count)
 	}
 
-	// Update comment text
 	if err := repo.UpdateText(ctx, c1.ID, "Updated comment text"); err != nil {
 		t.Fatalf("UpdateText: %v", err)
 	}
@@ -130,7 +122,6 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 		t.Errorf("expected updated comment text, got %q", comments[1].CommentText)
 	}
 
-	// Delete a single comment
 	if err := repo.Delete(ctx, c2.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
@@ -142,17 +133,14 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 		t.Errorf("expected 2 comments after delete, got %d", len(comments))
 	}
 
-	// Update non-existent should error
 	if err := repo.UpdateText(ctx, "nonexistent", "nope"); err == nil {
 		t.Error("expected error when updating non-existent comment")
 	}
 
-	// Delete non-existent should error
 	if err := repo.Delete(ctx, "nonexistent"); err == nil {
 		t.Error("expected error when deleting non-existent comment")
 	}
 
-	// Delete all by task
 	if err := repo.DeleteByTask(ctx, task.ID); err != nil {
 		t.Fatalf("DeleteByTask: %v", err)
 	}

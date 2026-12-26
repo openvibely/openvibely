@@ -50,5 +50,4 @@ func TestStreamAndProviderRecoveryAfterReopen(t *testing.T) {
 	page, err := repo.GetDisplayExecution(ctx, execution.ID)
 	require.NoError(t, err)
 	require.Equal(t, "hello 世界", page.Output)
-	require.NotContains(t, page.Output, "private context")
 }

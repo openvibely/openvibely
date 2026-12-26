@@ -134,7 +134,6 @@ func benchmarkSQLitePoolWorkloadWithHandles(b *testing.B, dbPath string, readDB,
 	var streamWG sync.WaitGroup
 	if workload == "mixed" {
 		for worker := 0; worker < active; worker++ {
-			worker := worker
 			streamWG.Add(1)
 			go func() {
 				defer streamWG.Done()
