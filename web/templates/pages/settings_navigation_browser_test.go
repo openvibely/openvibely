@@ -347,6 +347,10 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`document.querySelector('#automatic-updates-form button').click();'save preference'`)
 		waitFor("saved preference", `String(document.querySelector('#automatic-updates-form .settings-footer').textContent.includes('Update settings saved.') && document.querySelector('#automatic-updates-form button').disabled && !document.getElementById('automatic-updates').checked)`, "true")
 		waitFor("save preserves the update result", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely 1.2.3 is available.")
+		// The first save swaps the whole form. The inline script updates the
+		// button immediately, before HTMX binds the new form during settlement.
+		// A native second POST would navigate away from the pending check.
+		waitFor("replacement updates form settled", `String(!!document.querySelector('#automatic-updates-form:not(.htmx-added):not(.htmx-settling)'))`, "true")
 		delayUpdateCheck.Store(true)
 		b.evaluate(`document.querySelector('[hx-target="#update-check-result"]').click();'check again'`)
 		waitFor("check pending", `document.getElementById('update-check-result').textContent`, "Checking for updates…")
