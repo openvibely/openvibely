@@ -43,7 +43,7 @@
             if (!saved) { try { saved = JSON.parse(document.documentElement.dataset.workspaceTabs || 'null'); } catch (_) {} }
             if (window.openVibelyWorkspaceTabs.validate(saved)) {
                 const available = options.available;
-                if (!resumingOrganization || !available) return saved;
+                if (!available) return saved;
                 const clean = window.openVibelyWorkspaceTabs.create(saved);
                 for (const tab of saved.tabs) for (const ref of tab.tasks || []) {
                     if (!available(ref.project_id)) clean.close(tab.id, ref.task_id);

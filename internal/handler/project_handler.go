@@ -698,7 +698,10 @@ func render(c echo.Context, status int, component templ.Component) error {
 		ctx = layout.WithNativeWindow(ctx, h.desktopMode && c.Request().Header.Get("X-OpenVibely-Native-Window") == "1")
 		if !isHTMX(c) {
 			prefs := h.uiPreferences(ctx)
-			if (c.Path() == "/tasks" || c.Path() == "/organization") && c.QueryParam("resume") == "organization" {
+			// Login can return to any page. Reconcile saved tabs on full authenticated
+			// loads, including direct links, without changing the destination URL.
+			resume := (c.Path() == "/tasks" || c.Path() == "/organization") && c.QueryParam("resume") == "organization"
+			if resume || (h.organizationSvc != nil && h.authEnabled()) {
 				prefs.WorkspaceAvailability = h.workspaceAvailability(ctx, servers)
 			}
 			ctx = layout.WithUIPreferences(ctx, prefs)

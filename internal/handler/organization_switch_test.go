@@ -202,8 +202,6 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, "default", user.UserID, "viewer"))
 	invite, err := s.Invite(t.Context(), models.BootstrapUserID, "admin")
 	require.NoError(t, err)
-	login, err := s.NewSession(ctx, user.UserID, time.Hour)
-	require.NoError(t, err)
 	offline := pages.SavedServer{ID: "1234567890abcdef", Name: "Offline", URL: "http://127.0.0.1:1", Enabled: true}
 	require.NoError(t, tc.handler.storeSavedServers(ctx, []pages.SavedServer{offline}))
 	remoteProject := remoteid.ID(offline.ID, "project")
@@ -219,6 +217,7 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
 			{TaskID: remoteid.ID(offline.ID, "keep"), ProjectID: remoteProject},
 			{TaskID: remoteid.ID("aaaaaaaaaaaaaaaa", "drop"), ProjectID: removedProject},
 		}},
+		{ID: "accessible", Kind: "task", Tasks: []models.WorkspaceTaskRef{{TaskID: task.ID, ProjectID: project.ID, Title: task.Title}}},
 		{ID: "stale", Kind: "task", Tasks: []models.WorkspaceTaskRef{{TaskID: "old", ProjectID: "removed", Title: "Revoked task"}}},
 	}})
 	require.NoError(t, err)
@@ -230,9 +229,8 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
 			e.ServeHTTP(w, r)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: auth.DefaultCookieName, Value: login, Path: "/", HttpOnly: true})
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, `<!doctype html><iframe width="1200" height="780" src="/tasks?resume=organization"></iframe><script>
+		io.WriteString(w, `<!doctype html><iframe width="1200" height="780" src="/login"></iframe><script>
  (async()=>{
  const f=document.querySelector('iframe'),win=()=>f.contentWindow,q=s=>f.contentDocument.querySelector(s);
  const wait=async (fn,label)=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,35))}throw Error(label+' '+win().location.href+' '+f.contentDocument.body.innerText.slice(0,300))};
@@ -241,7 +239,12 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  const open=()=>q('#sidebar-user-menu-trigger').click();
  const project='`+project.ID+`';
  try {
+ await wait(()=>q('form[action="/login"]'),'login form');
+ q('[name=username]').value='bob';
+ q('[name=password]').value='bob-long-password';
+ q('form[action="/login"]').requestSubmit();
  await ready('My Organization');assert(q('#account-org-search').hidden,'single search');
+ assert(win().location.pathname==='/tasks/new','login destination');
  assert(q('#project-selector').value===project,'initial project');
  await wait(()=>win().openVibelyTaskTabs,'initial tabs');
  assert(!win().openVibelyTaskTabs.snapshot().tabs.some(t=>t.id==='stale'),'revoked task');
@@ -255,6 +258,7 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  };
  const restored=await reloadSaved();
  assert(!restored.some(t=>t.id==='stale'),'revoked task returned after reload');
+ assert(restored.some(t=>t.id==='accessible'),'accessible task lost after login');
  assert(!JSON.stringify(restored).includes('`+removedProject+`'),'removed server restored');
  assert(restored.some(t=>t.id==='offline') && restored.some(t=>t.id==='shared'),'offline tabs lost');
  const pair=restored.find(t=>t.id==='pair');
