@@ -40,7 +40,7 @@ templ ChannelPermissionsContent(projects []models.Project, project string) {
  [data-permissions] .cp-popup .btn{justify-content:flex-start}
  [data-permissions] .cp-popup .cp-line{margin:6px 0;overflow-wrap:anywhere}
  [data-permissions] .cp-popup .cp-line>:first-child{flex:1;min-width:0}
- [data-permissions] .cp-popup select{max-width:58%}
+ [data-permissions] .cp-popup :is(select,output){max-width:58%}
  [data-permissions] .cp-popup label{display:block;margin:6px}
  [data-permissions] .cp-check{width:19px;height:19px;margin:0}
  @container (max-width:680px){
@@ -73,14 +73,11 @@ templ ChannelPermissionsContent(projects []models.Project, project string) {
 			</label>
 		</div>
 		<template data-users>
-			<select class="select select-sm select-bordered" aria-label="Run as">
-				<option value="">Verified user</option>
-				for _,u:=range models.SenderOptions(ctx).Users {
-					if !u.Disabled {
-						<option value={ u.UserID }>{ u.DisplayName+" ("+u.Username+")" }</option>
-					}
+			for _,u:=range models.SenderOptions(ctx).Users {
+				if !u.Disabled {
+					<span data-user={ u.UserID }>{ u.DisplayName+" ("+u.Username+")" }</span>
 				}
-			</select>
+			}
 		</template>
 		<div class="cp-tabs" role="group" aria-label="Category"><button>Actions</button><button>Inbound</button><button>Outbound</button></div>
 		<div class="cp-tools" data-normal>

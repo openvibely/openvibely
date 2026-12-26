@@ -557,22 +557,48 @@
         multi ? `${label(op)} · ${subset.length} eligible` : `Access list (${v.count})`,
         !multi && a.id && !v.inherits_list ? 'cp-custom' : '',
       );
+      // Only the receiving installation can resolve a new sender. Preview an
+      // ID-only add without staging it or copying one account's user to another.
+      const bindings = new Map();
+      function userLabel(id) {
+        return Array.from($('[data-users]').content.querySelectorAll('[data-user]')).find(
+          (user) => user.dataset.user === id,
+        )?.textContent || id;
+      }
+      async function resolveBinding(id) {
+        const ids = new Set(subset.map((r) => r.a.id));
+        const edits = changes.find((c) => c.provider === p.provider)?.edits || [];
+        const edit = { ids: [...ids], field: key, op: 'add', members: [{ id }] };
+        const [preview] = await request({
+          preview: true,
+          changes: [{ provider: p.provider, version: p.version, edits: [...edits, edit] }],
+        });
+        const values = a.id
+          ? preview.accounts.filter((account) => ids.has(account.id)).map((account) => account.values)
+          : [preview.defaults];
+        const users = new Set(values.map((v) => v[key].members.find((m) => m.id === id).run_as));
+        return users.size === 1 ? userLabel([...users][0]) : 'Varies by account';
+      }
+      async function showBinding(id, output) {
+        try {
+          if (!bindings.has(id)) bindings.set(id, resolveBinding(id));
+          output.value = await bindings.get(id);
+        } catch (e) {
+          bindings.delete(id);
+          output.value = e.message;
+          output.classList.add('text-error');
+        }
+      }
       function draw() {
         entries.replaceChildren();
         members.forEach((m, i) => {
           const row = el('div', null, 'cp-line');
           row.append(el('span', m.id));
           if (key === 'inbound.sender' && op !== 'remove') {
-            const select = $('[data-users]').content.firstElementChild.cloneNode(true);
-            if (m.run_as && !Array.from(select.options).some((o) => o.value === m.run_as))
-              select.add(new Option(m.run_as, m.run_as));
-            select.value = m.run_as || '';
-            select.setAttribute('aria-label', 'Run as for ' + m.id);
-            select.onchange = () => {
-              if (select.value) m.run_as = select.value;
-              else delete m.run_as;
-            };
-            row.append('Run as', select);
+            const binding = el('output', m.run_as ? userLabel(m.run_as) : 'Checking…');
+            binding.setAttribute('aria-label', 'Run as for ' + m.id);
+            row.append('Run as', binding);
+            if (!m.run_as) showBinding(m.id, binding);
           }
           const remove = button('×', () => {
             members.splice(i, 1);

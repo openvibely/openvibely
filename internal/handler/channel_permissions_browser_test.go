@@ -91,11 +91,18 @@ const permissionBrowserChecks = `<script>
  try{
   await wait(()=>q('.cp-field'));click('Inbound');
   const sender=i=>root.querySelectorAll('.cp-fields')[i].querySelectorAll('button')[1];
+  const checkBinding=async()=>{
+    await wait(()=>q('.cp-popup output[aria-label="Run as for 100"]')?.value==='local-owner');
+    assert(!q('.cp-popup select'),'unverified Run as choices');
+  };
   const edit=async(i,mode)=>{
     sender(i).click();
-    if(!mode){q('.cp-popup input').value='100';click('Add');}
+    if(!mode){q('.cp-popup input').value='100';click('Add');await checkBinding();}
     click(mode||'Done');await wait(()=>!root.inert);
   };
+  sender(0).click();q('.cp-popup input').value='999';click('Add');
+  await wait(()=>q('.cp-popup output.text-error')?.value.includes('unverified'));
+  assert(q('[data-save]').hidden,'lookup changed draft');q('.cp-popup').hidePopover();
   click('Defaults');await edit(0,'Access list');click('Accounts');
   await edit(1,'Access list');await edit(2);await edit(3,'Access list');await edit(3);
   for(let i=0;i<4;i++){
@@ -111,13 +118,14 @@ const permissionBrowserChecks = `<script>
   assert(initial===top(),'selection shift');assert(q('[data-bulk]').textContent.includes('24 selected'),'pagination');
   pick('Permission','inbound.sender');pick('Operation','add');click('Edit list');
   const input=q('.cp-popup input');input.value='100';input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+  await checkBinding();
   input.value='10';input.dispatchEvent(new Event('input'));click('Done');
   await wait(()=>!q('[data-save]').hidden);assert(q('[role=status]').textContent.includes('24 accounts'),'count');
   let question=''; window.openVibelyConfirm=async text=>{question=text;return false;};
   pick('Operation','replace');click('Edit list');click('Done');await wait(()=>question.includes('24 accounts'));
   q('.cp-popup').hidePopover();click('Clear');
   assert(initial===top(),'clear shift');click('Next');q('.cp-fields').querySelectorAll('button')[1].click();
-  assert(q('.cp-popup').textContent.includes('100')&&q('.cp-popup [aria-label^="Run as"]').value,'missing Run as');q('.cp-popup').hidePopover();
+  await checkBinding();q('.cp-popup').hidePopover();
   click('Defaults');assert(!q('.cp-check'),'defaults selection');click('Accounts');click('Save changes');await wait(()=>q('[data-save]').hidden);
   click('Actions');q('.cp-field').click();click('Allow');await wait(()=>!q('[data-save]').hidden);
   const [p]=await (await fetch(location.href+'&provider=discord')).json();
