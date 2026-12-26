@@ -33,7 +33,7 @@ func TestCollectionSelectionBrowserContractIsShared(t *testing.T) {
 		`data-card-select-mode`, `data-card-mobile-actions`, `data-card-bulk-confirm`, `if (selectLoaded.checked) state.ids[id] = true`, `selectLoaded.indeterminate`, `selectLoaded.checked`, `data-card-filters-popover`, `const menu = dropdownController(dropdown);`, `if (open) menu.open(); else menu.close(false);`,
 		`data-card-query-secondary`, `data-card-selection-actions`, `data-card-mark-read-selected`,
 		`[data-card-list-toolbar] .dropdown:not(.dropdown-open) > [data-card-filters-popover]`,
-		`absolute left-5 top-8 z-20 hidden md:block`, `[data-card-pagination-root]:has([data-card-list-toolbar]) [data-search-card]:not([data-search-empty-state])`, `padding-left: 2rem`, `alignSelectionGutter(card, gutter)`, `_openVibelyInstallSelectionCards`, `if (!existing[id]) delete state.ids[id]`, `focus({preventScroll: true})`,
+		`absolute left-5 top-8 z-20 hidden md:block`, `[data-card-pagination-root]:has([data-card-list-toolbar]) [data-search-card]:not([data-search-empty-state])`, `padding-left: 2rem`, `_openVibelyInstallSelectionCards`, `if (!existing[id]) delete state.ids[id]`, `focus({preventScroll: true})`,
 		`window.refreshCardListToolbars(nextContainer)`} {
 		require.Contains(t, body, want)
 	}
@@ -187,7 +187,34 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
 	    if (!master.checked || !controls[1].checked || root.querySelector('[data-card-selected-count]').textContent.trim()!==expectedCount) fail(key+' master checkbox did not select its loaded eligible cards');
 	    root.remove();
 	  }
+	  function verifyBatchedSelectionLayout() {
+	    var root=document.createElement('section');
+	    root.setAttribute('data-card-pagination-root','');
+	    root.innerHTML='<div data-card-list-toolbar="batch"></div>';
+	    for (var i=0; i<20; i++) {
+	      root.insertAdjacentHTML('beforeend','<article data-search-card data-card-select-id="'+i+'" data-card-select-eligible="true"><h3>Title</h3></article>');
+	    }
+	    document.querySelector('main').appendChild(root);
+	    // Count reads after DOM mutations instead of asserting a machine-dependent time.
+	    var mutations=new MutationObserver(function() {}), dirtyReads=0;
+	    mutations.observe(root,{attributes:true,childList:true,subtree:true});
+	    root.querySelectorAll('article, h3').forEach(function(node) {
+	      ['getClientRects','getBoundingClientRect'].forEach(function(method) {
+	        var original=node[method];
+	        node[method]=function() {
+	          if (mutations.takeRecords().length) dirtyReads++;
+	          return original.call(node);
+	        };
+	      });
+	    });
+	    window.refreshCardListToolbars(root);
+	    mutations.disconnect();
+	    if (dirtyReads>4) fail('card selection interleaved layout reads with writes '+dirtyReads+' times');
+	    if (root.querySelectorAll('[data-card-selection-gutter][style] input:enabled').length!==20) fail('missing positioned checkboxes');
+	    root.remove();
+	  }
 	  async function run() {    await wait(100);
+	    verifyBatchedSelectionLayout();
     var chip=document.querySelector('[data-card-filter-chip="enabled"]'), clear=document.querySelector('[data-card-clear-filters]');
     if (!chip || !clear || !chip.textContent.includes('Enabled')) fail('server-rendered active filter chip or Clear all is missing');
 	    clear.addEventListener('click', function(event) { event.preventDefault(); window.selectionNavigation=clear.getAttribute('href'); }, {once:true});
