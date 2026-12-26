@@ -91,7 +91,7 @@ func (w *WorkerService) prepareMainModelKnowledge(ctx context.Context, task mode
 	ctx = WithSelectedMemoryHandles(ctx, memoryHandles)
 	canWrite := !chat
 
-	tools = append(tools, memory.RuntimeTools(projectRepoPath(ctx, w.projectRepo, task.ProjectID), true, canWrite))
+	tools = append(tools, memory.RuntimeToolsForDir(projectMemoryDir(ctx, projectRepoPath(ctx, w.projectRepo, task.ProjectID)), true, canWrite))
 	turn := lifecycleTurnFromContext(ctx)
 	turn.Catalog = catalog
 	turn.SkillIndex = "" // Indexes travel as conversation messages, not provider instructions.
@@ -210,8 +210,9 @@ func guardManagedTools(ctx context.Context, rt *llmcontracts.RuntimeTools, repo 
 			callCtx = withManagedFileReadAuthorization(callCtx, repo, task, chat, currentAgent(callCtx))
 			output, handled, failed, err := rt.Executor(callCtx, name, input)
 			if handled && !failed && err == nil && (name == "write_file" || name == "edit_file" || name == "delete_file") && agent != nil && agent.SystemKind == models.AgentSystemKindMemoryCurator {
-				root, _ := memory.SharedRepoMemoryDir(projectRepoPath(callCtx, repo, task.ProjectID))
-				knowledgecache.Invalidate(root)
+				if root := projectMemoryDir(callCtx, projectRepoPath(callCtx, repo, task.ProjectID)); root != "" {
+					knowledgecache.Invalidate(root)
+				}
 			}
 			return output, handled, failed, err
 		}
@@ -292,19 +293,23 @@ func managedFileOperationAllowed(ctx context.Context, repo persistence.ProjectSt
 		suffix = filepath.Join(filepath.Base(path), suffix)
 		path = parent
 	}
-	path = "/" + strings.ToLower(filepath.ToSlash(filepath.Clean(path))) + "/" + strings.ToLower(filepath.ToSlash(filepath.Clean(suppliedPath))) + "/"
-	permissions := projectManagedPermissions(ctx, repo, task.ProjectID)
-	if strings.Contains(path, "/.openvibely/memories/") {
+	if memory.MemoryAncestor(path) != "" || memory.MemoryAncestor(suppliedPath) != "" {
 		// Main turns use scoped memory tools; broad file tools must not bypass
 		// project boundaries or an assigned agent's individual memory grants.
 		if agent == nil || agent.SystemKind != models.AgentSystemKindMemoryCurator {
 			return false
 		}
+		dir := projectMemoryDir(ctx, projectRepoPath(ctx, repo, task.ProjectID))
+		if dir == "" || memory.AssertPathWithin(dir, path) != nil {
+			return false
+		}
+		permissions := projectManagedPermissions(ctx, repo, task.ProjectID)
 		if write {
 			return !chat && permissions.WriteMemories
 		}
 		return permissions.ReadMemories
 	}
+	path = "/" + strings.ToLower(filepath.ToSlash(filepath.Clean(path))) + "/" + strings.ToLower(filepath.ToSlash(filepath.Clean(suppliedPath))) + "/"
 	if strings.Contains(path, "/.openvibely/skills/") || strings.Contains(path, "/.openvibely/agents/") {
 		// Read instructions/support files through skill_view's permitted catalog.
 		return false
@@ -367,7 +372,10 @@ func (w *WorkerService) loadCachedKnowledgeSkills(ctx context.Context, task mode
 	return value.(knowledgeSkills), nil
 }
 func (w *WorkerService) cachedKnowledgeMemories(ctx context.Context, task models.Task) string {
-	root, _ := memory.SharedRepoMemoryDir(projectRepoPath(ctx, w.projectRepo, task.ProjectID))
+	root := projectMemoryDir(ctx, projectRepoPath(ctx, w.projectRepo, task.ProjectID))
+	if root == "" {
+		return ""
+	}
 	value, err := knowledgecache.Shared().GetContext(ctx, "memories:"+task.ProjectID+":"+root, []string{root}, func() (any, error) { return w.readMemoryIndex(ctx, task) })
 	if err != nil {
 		return ""

@@ -222,7 +222,7 @@ func (w *WorkerService) customizeHookTools(ctx context.Context, h models.AgentLi
 		if read && perms.ReadMemories && h.When != models.LifecycleRouteTask {
 			in.Extras = withHookExtra(copyExtras(in.Extras), "available_memories", w.availableMemoryIndex(ctx, task))
 		}
-		mem = memory.RuntimeTools(repo, read && perms.ReadMemories, write && perms.WriteMemories)
+		mem = memory.RuntimeToolsForDir(projectMemoryDir(ctx, repo), read && perms.ReadMemories, write && perms.WriteMemories)
 	}
 	if mem != nil {
 		mem = guardManagedTools(ctx, mem, w.projectRepo, task, false, a)

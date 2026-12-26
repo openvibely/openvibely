@@ -1170,11 +1170,11 @@ func (w *WorkerService) readMemoryIndex(ctx context.Context, task models.Task) (
 	if w == nil || w.projectRepo == nil || task.ProjectID == "" {
 		return "", nil
 	}
-	repoPath := projectRepoPath(ctx, w.projectRepo, task.ProjectID)
-	if repoPath == "" {
+	dir := projectMemoryDir(ctx, projectRepoPath(ctx, w.projectRepo, task.ProjectID))
+	if dir == "" {
 		return "", nil
 	}
-	path := filepath.Join(repoPath, ".openvibely", memory.MemoryDirName, memory.IndexFileName)
+	path := filepath.Join(dir, memory.IndexFileName)
 	data, err := agenttools.RunFileRead(ctx, func(ctx context.Context) ([]byte, error) { return agenttools.ReadRegularFile(ctx, path) })
 	if err != nil {
 		if !os.IsNotExist(err) {

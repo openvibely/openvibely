@@ -81,7 +81,7 @@ func (w *WorkerService) buildTaskMemoryRuntimeTools(ctx context.Context, task mo
 	if strings.TrimSpace(repoPath) == "" {
 		return nil
 	}
-	return memory.SelectedMemoryRuntimeTools(repoPath, memories)
+	return memory.SelectedMemoryRuntimeToolsForDir(projectMemoryDir(ctx, repoPath), memories)
 }
 
 func (w *WorkerService) taskAgentAllowsMemoryView(ctx context.Context, task models.Task) bool {

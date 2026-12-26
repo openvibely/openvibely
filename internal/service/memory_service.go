@@ -115,23 +115,41 @@ func (s *MemoryService) ensureProjectMemoryDir(ctx context.Context, projectID st
 	return s.store.EnsureProject(projectID)
 }
 
+func projectMemoryDir(ctx context.Context, repoPath string) string {
+	base, err := memory.SharedRepoMemoryDir(repoPath)
+	if err != nil {
+		return ""
+	}
+	root := organizationFileRoot(ctx, filepath.Dir(base))
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, memory.MemoryDirName)
+}
+
 func (s *MemoryService) refreshProjectMemoryDir(ctx context.Context, projectID string) error {
 	if s.projectRepo == nil || s.pathResolver == nil {
 		return nil
 	}
 	project, err := s.projectRepo.GetByID(ctx, projectID)
-	if err != nil || project == nil {
+	if err != nil {
 		return err
+	}
+	if project == nil {
+		return fmt.Errorf("memory: project %s not found", projectID)
 	}
 	if strings.TrimSpace(project.RepoPath) == "" {
 		return fmt.Errorf("memory: project %s has no local repo_path", projectID)
 	}
-	if err := migrateLegacyMemoryDir(project.RepoPath); err != nil {
-		return err
+	dir := projectMemoryDir(ctx, project.RepoPath)
+	if dir == "" {
+		return fmt.Errorf("memory: missing organization or repository for project %s", projectID)
 	}
-	dir, err := memory.SharedRepoMemoryDir(project.RepoPath)
-	if err != nil {
-		return err
+	legacyTarget, _ := memory.SharedRepoMemoryDir(project.RepoPath)
+	if dir == legacyTarget {
+		if err := migrateLegacyMemoryDir(project.RepoPath); err != nil {
+			return err
+		}
 	}
 	return s.pathResolver.SetProjectDirOverride(projectID, dir)
 }
