@@ -167,9 +167,16 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		check("no-results sits inside In Progress", `!!document.querySelector('[data-drop-type="status"][data-status="running"] > [data-kanban-no-results]')`)
 		check("native clear button hidden", `Array.from(document.styleSheets).some(sheet => { try { return Array.from(sheet.cssRules).some(rule => (rule.selectorText || '').includes('kanban-search-input::-webkit-search-cancel-button')); } catch (_) { return false; } })`)
 
+		b.evaluate(`window.addEventListener('keydown', () => {
+			const icon = ` + toggle + `, rect = icon.getBoundingClientRect();
+			window.searchIconReady = document.activeElement === icon &&
+				` + width(search) + ` <= 33 &&
+				icon.contains(document.elementFromPoint(rect.left + rect.width/2, rect.top + rect.height/2));
+		}, {once:true}); 'listening'`)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
 		check("Escape clears and collapses", search+`.dataset.open === 'false' && `+input+`.value === '' && `+visible+` === 'alpha,beta,delta,epsilon,gamma'`)
+		check("Escape restores a stationary clickable search icon before the next event", `window.searchIconReady`)
 		check("Escape returns focus to icon", `document.activeElement === `+toggle)
 		check("counts restored", count("active")+` === '2' && `+count("backlog")+` === '2'`)
 		check("Queued restored", queued)

@@ -356,6 +356,8 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 templ kanbanSearch() {
 	<style>
 		#main-content [data-page-header].tasks-page-header { padding-top:5px; padding-bottom:5px; }
+		/* Keep the keyboard focus target still when closing board search. */
+		[data-kanban-search][data-open="false"]:has([data-kanban-search-toggle]:focus-visible) { transition: none; }
 
 	</style>
 	<div data-kanban-search data-open="false" class="kanban-search">
