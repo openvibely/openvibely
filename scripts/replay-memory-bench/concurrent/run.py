@@ -35,7 +35,6 @@ for rep in range(a.first_run,a.first_run+a.runs):
     variants=[('main',a.main_binary),('branch',a.branch_binary)]
     if rep%2==0: variants.reverse()
     variants=[v for v in variants if v[0] in a.variants.split(',')]
-    if not variants: raise ValueError('no selected variants')
     for variant,binary in variants:
      d=root/f'{mode}-{profile}-{workers}-{variant}-{rep}';d.mkdir()
      with (d/'peer.log').open('w') as pl,(d/'app.log').open('w') as al:

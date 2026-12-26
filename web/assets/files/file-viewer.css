@@ -7,7 +7,6 @@
 #image-gallery .result-document{flex:1;min-height:0;margin:0;border:0;border-radius:0;box-shadow:none}
 #image-gallery [data-result-actions]{flex:none}
 
-#image-gallery .image-gallery-viewer>[data-result-content]{width:100%}
 #image-gallery .image-gallery-arrow{flex:none;padding:4px}
 #image-gallery header [data-result-title]{margin:0}
 #image-gallery header [data-gallery-count]{white-space:nowrap}

@@ -216,10 +216,6 @@ fi
 
 ARTIFACTS+=("$SUMS_FILE")
 
-if [[ ${#ARTIFACTS[@]} -eq 0 ]]; then
-    fail "No artifacts found in $DIST_DIR. Run release-build.sh first."
-fi
-
 log "Artifacts to upload (${#ARTIFACTS[@]}):"
 for f in "${ARTIFACTS[@]}"; do
     info "  $(basename "$f")"

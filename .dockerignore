@@ -18,6 +18,4 @@ web/assets/.cache/
 # Development
 .git
 *.md
-!go.mod
-!go.sum
 LICENSE

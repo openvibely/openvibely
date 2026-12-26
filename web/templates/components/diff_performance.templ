@@ -323,7 +323,6 @@ templ diffViewerPerformanceScript() {
       // on requests that started after the latest local refresh.
       if (viewer._diffReviewComments && viewer._diffReviewComments !== reviewCommentsAtStart && window.applyDiffReviewComments) {
        viewer._diffControls.applyDiffReviewComments(replacement, viewer._diffReviewComments);
-       if (!response) html = content.innerHTML;
       }
       // Swap only this card. HTMX preserves its normal cleanup, processing,
       // and afterSwap/afterSettle hooks, including saved collapse state.

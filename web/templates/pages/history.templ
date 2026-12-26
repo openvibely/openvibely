@@ -27,7 +27,6 @@ templ historyContent(history *models.History, currentProjectID string) {
 				<h2 class="text-2xl font-bold">Reflection</h2>
 			</div>
 			<div class="flex items-center gap-2">
-				<!-- Time Range Selector -->
 				<div class="join">
 					<button
 						class={ "join-item btn btn-sm", templ.KV("btn-active", history.TimeRange == models.TimeRangeHour) }
@@ -68,7 +67,6 @@ templ historyContent(history *models.History, currentProjectID string) {
 			</div>
 		</div>
 
-		<!-- AI Summary -->
 		<div id="reflection-summary" class="mb-6">
 			if history.AISummary != "" {
 				<div class="card bg-base-100 shadow-sm border border-base-300">
@@ -90,7 +88,6 @@ templ historyContent(history *models.History, currentProjectID string) {
 			}
 		</div>
 
-		<!-- Summary Stats -->
 		<div class="stats shadow-sm border border-base-300 w-full mb-6 bg-base-100">
 			<div class="stat">
 				<div class="stat-title">Total Executions</div>
@@ -118,12 +115,10 @@ templ historyContent(history *models.History, currentProjectID string) {
 			</div>
 		</div>
 
-		<!-- Project Changes Summary -->
 		if history.ProjectChanges != nil && history.ProjectChanges.Available && history.ProjectChanges.TotalCommits > 0 {
 			@projectChangesSection(history.ProjectChanges)
 		}
 
-		<!-- Execution List -->
 		<h3 class="text-lg font-semibold mb-3 mt-2">Task Executions</h3>
 		if len(history.Executions) == 0 {
 			<div class="text-center py-12">
@@ -178,7 +173,6 @@ templ historyExecutionCard(de models.HistoryExecution, currentProjectID string) 
 	</div>
 }
 templ projectChangesSection(pc *models.ProjectChanges) {
-	<!-- Code Change Stats -->
 	<div class="stats shadow-sm border border-base-300 w-full mb-4 bg-base-100">
 		<div class="stat">
 			<div class="stat-figure text-primary">
@@ -216,9 +210,7 @@ templ projectChangesSection(pc *models.ProjectChanges) {
 		</div>
 	</div>
 
-	<!-- Change Categories + Recent Commits -->
 	<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
-		<!-- Change Categories -->
 		<div class="card bg-base-100 shadow-sm border border-base-300">
 			<div class="card-body p-4">
 				<h3 class="font-semibold text-sm mb-3">Change Categories</h3>
@@ -278,7 +270,6 @@ templ projectChangesSection(pc *models.ProjectChanges) {
 			</div>
 		</div>
 
-		<!-- Recent Commits Timeline -->
 		<div class="card bg-base-100 shadow-sm border border-base-300">
 			<div class="card-body p-4">
 				<h3 class="font-semibold text-sm mb-3">Recent Commits</h3>
@@ -307,7 +298,6 @@ templ projectChangesSection(pc *models.ProjectChanges) {
 		</div>
 	</div>
 
-	<!-- File Types Breakdown -->
 	if len(pc.FileTypes) > 0 {
 		<div class="card bg-base-100 shadow-sm border border-base-300 mb-6">
 			<div class="card-body p-4">

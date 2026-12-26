@@ -1006,9 +1006,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				pluginSearchTerm = '';
 			}
 			const normalizedSearch = pluginSearchTerm.trim().toLowerCase();
-			if (searchInput && searchInput.value !== pluginSearchTerm) {
-				searchInput.value = pluginSearchTerm;
-			}
 			const items = buildPluginCatalogItems();
 			if (items.length === 0) {
 				root.innerHTML = '<p class="text-xs opacity-60">No plugins discovered yet. Add/sync a marketplace first.</p>';
@@ -1029,7 +1026,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				return;
 			}
 
-			// Separate installed and available plugins
 			const installedItems = filteredItems.filter(item => item.installed);
 			const availableItems = filteredItems.filter(item => !item.installed);
 			const runtimeStatusLookup = buildRuntimeStatusLookup();
@@ -1037,7 +1033,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 
 			let html = '';
 
-			// Render installed section
 			if (installedItems.length > 0) {
 				html += '<div class="mb-4"><h4 class="text-xs font-semibold uppercase tracking-wide opacity-50 mb-2">INSTALLED</h4>';
 				html += installedItems.map(item => {
@@ -1065,7 +1060,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 					if (runtimeStatus === 'failed') runtimeTitle = runtimeError ? ('Runtime failed: ' + runtimeError) : 'Runtime failed';
 					if (runtimeStatus && runtimeStatus !== 'running' && runtimeStatus !== 'failed') runtimeTitle = 'Runtime ' + runtimeStatus;
 					let runtimeStatusIndicator = '<span class="inline-flex h-2.5 w-2.5 rounded-full ' + runtimeDotClass + ' shrink-0" role="img" aria-label="' + escapeHtml(runtimeTitle) + '" ' + (runtimeStatus === 'failed' ? 'data-tooltip-disabled' : 'title="' + escapeHtml(runtimeTitle) + '"') + '></span>';
-					// For failed runtime, show error message below the plugin name
 					const runtimeErrText = runtimeStatus === 'failed' && runtimeError
 						? '<p class="text-[11px] text-error mt-1">Runtime: ' + escapeHtml(runtimeError) + '</p>'
 						: '';
@@ -1106,7 +1100,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				html += '</div>';
 			}
 
-			// Render available section
 			if (availableItems.length > 0) {
 				html += '<div class="mb-4"><h4 class="text-xs font-semibold uppercase tracking-wide opacity-50 mb-2">AVAILABLE</h4>';
 				html += availableItems.map(item => {
@@ -1175,7 +1168,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 						: [];
 				}
 				renderPluginMarketplaces();
-				renderPluginCatalog();
 				if (showToasts && !suppressDiscoveryWarningToast && agentPluginState.error && window.showToast) {
 					window.showToast('Plugin discovery warning: ' + String(agentPluginState.error), 'failed');
 				}
@@ -1186,7 +1178,6 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				console.error('loadPluginState', err);
 				agentPluginState = { marketplaces: [], installed: [], available: [], runtime: [] };
 				renderPluginMarketplaces();
-				renderPluginCatalog();
 				if (showToasts && window.showToast) {
 					window.showToast('Could not load plugin state', 'failed');
 				}

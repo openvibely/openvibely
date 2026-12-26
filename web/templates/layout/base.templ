@@ -225,7 +225,6 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						applyTheme(initialThemeID(), { persistLocal: false, persistDB: false });
 					function detectDesktopRuntime() {
 						try {
-							if (typeof window === 'undefined') return false;
 							var serverRuntime = document.documentElement.getAttribute('data-openvibely-runtime');
 							if (serverRuntime === 'desktop') return true;
 							if (window.location && window.location.protocol === 'wails:') return true;
@@ -854,7 +853,6 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 							background-color: hsl(var(--p) / 0.12);
 						}
 						[data-theme="light"] {
-							--ov-schedule-grid-border: hsl(var(--bc) / 0.16);
 							--ov-account-limit-track: #D9D9E3;
 							--ov-account-limit-fill: #646fe4;
 						}
@@ -2314,11 +2312,6 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						border-color: transparent;
 						text-decoration-line: underline;
 					}
-					[data-color-theme="openvibely-light"][data-theme="light"] .btn-outline:hover:where(:not(:disabled):not(.btn-disabled)) {
-						background-color: var(--ov-l-accent);
-						border-color: var(--ov-l-accent);
-						color: #FFFFFF;
-					}
 					[data-color-theme="openvibely-light"][data-theme="light"] .btn-outline.btn-primary:hover {
 						background-color: var(--ov-l-accent-hover);
 						border-color: var(--ov-l-accent-hover);
@@ -3480,7 +3473,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 [data-ov-theme-layer="custom"] [data-automation-yaml-error-line] { text-decoration-color: var(--ov-error) !important; }
 [data-ov-theme-layer="custom"] pre,				[data-ov-theme-layer="custom"] code { color: var(--ov-syntax-foreground); }
 				[data-ov-theme-layer="custom"] pre { background-color: var(--ov-syntax-background); }
-				[data-ov-theme-layer="custom"] .hljs,
 				[data-ov-theme-layer="custom"] .hljs * { color: var(--ov-syntax-foreground); }
 				[data-ov-theme-layer="custom"] .hljs { color: var(--ov-syntax-foreground); background: var(--ov-syntax-background); }
 				[data-ov-theme-layer="custom"] .hljs-comment,
@@ -3589,7 +3581,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-layout="unified"] #task-list-panel { border-right: 1px solid var(--shell-divider); border-image: linear-gradient(transparent, var(--shell-divider) 18%, var(--shell-divider) 82%, transparent) 1; border-radius: var(--shell-page-radius) 0 0 0; }
 				html[data-shell-frame][data-layout="unified"]:not(.task-list-collapsed) #main-content { border-radius: 0; }
 				html[data-shell-frame][data-layout="floating"] #task-list-panel { margin-right: var(--shell-gap); border-radius: var(--shell-page-radius) var(--shell-page-radius) 0 0; }
-				html[data-shell-frame] .sidebar-aside { margin-bottom: 0; height: calc(100dvh - var(--project-titlebar-height, 54px)) !important; }
 				html[data-shell-frame].task-list-collapsed #task-list-panel { display: none; }
 				#task-list-groups { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
                 /* Put sidebar scrollbars in the outer gutter, outside row backgrounds. */
@@ -3982,9 +3973,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							if (window.openVibelyThemes && typeof window.openVibelyThemes.applySystemMode === 'function') window.openVibelyThemes.applySystemMode(e.matches ? 'dark' : 'light');
 						});
 					}
-
-					// Scrollbar gutter and CSS overflow-y: scroll handle layout shifts in modern browsers
-				// No JavaScript workaround needed
 
 				let draggedElement = null;
 
@@ -4596,7 +4584,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						return;
 					}
 
-					// Ignore clicks on buttons, dropdowns, or other interactive elements
 					if (event.target.tagName === 'BUTTON' || event.target.closest('button') || event.target.closest('.dropdown') || event.target.closest('input, label')) {
 						return;
 					}
@@ -4736,7 +4723,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							card.classList.add('dragging');
 							return beginPointerCardMotion(card);
 						});
-						state.motion = state.motions[state.dragCards.indexOf(state.card)];
 					}
 				function refreshTaskPointerDropZone(clientX, clientY) {
 					const state = taskPointerDrag;
@@ -4780,8 +4766,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								endPointerCardMotion(motion);
 								motion.card.classList.remove('dragging');
 							});
-						} else if (state) {
-							endPointerCardMotion(state.motion);
 						}
 						document.querySelectorAll('.dragging').forEach(card => {
 							card.classList.remove('dragging');
@@ -4826,7 +4810,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					const state = taskPointerDrag;
 					if (!state || event.pointerId !== state.pointerId) return;
 					cleanupTaskPointerDrag();
-					draggedTaskIds = [];
 				}
 
 				function handleTaskPointerDown(event) {
@@ -5096,30 +5079,26 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						const taskID = draggedTaskIds[0];
 						const currentCategory = draggedElement.getAttribute('data-task-category');
 
-						// Calculate drop position based on mouse Y position
 						const dropPosition = getDropPosition(event, dropZone);
 						console.log('[drag] DROP POSITION=' + dropPosition);
 
-						// If same category, just reorder
 						if (currentCategory === targetCategory) {
-							if (dropPosition !== null) {
-								htmx.ajax('PATCH', kanbanMutationPath(`/tasks/${taskID}/reorder`), {
-									target: '#kanban-board',
-									swap: 'outerHTML',
-									values: dropPosition
-								});
-							}
+							htmx.ajax('PATCH', kanbanMutationPath(`/tasks/${taskID}/reorder`), {
+								target: '#kanban-board',
+								swap: 'outerHTML',
+								values: dropPosition
+							});
 						} else {
 							// Different category - change category (which will auto-assign new position)
-								beginKanbanMove([taskID], {category: targetCategory}, 'PATCH', `/tasks/${taskID}/category`, { category: targetCategory }, 'Cannot move task to this category');
-							}
-						} else {
+							beginKanbanMove([taskID], {category: targetCategory}, 'PATCH', `/tasks/${taskID}/category`, { category: targetCategory }, 'Cannot move task to this category');
+						}
+					} else {
 						// Multi-select batch category change. Clear selection before HTMX
 						// request hooks snapshot the board, while retaining the payload IDs.
 						const batchTaskIDs = draggedTaskIds.slice();
 						clearSelection();
-							beginKanbanMove(batchTaskIDs, {category: targetCategory}, 'PATCH', `/tasks/batch-category`, { task_ids: batchTaskIDs.join(','), category: targetCategory, project_id: projectID }, 'Cannot move tasks to this category');
-						}
+						beginKanbanMove(batchTaskIDs, {category: targetCategory}, 'PATCH', `/tasks/batch-category`, { task_ids: batchTaskIDs.join(','), category: targetCategory, project_id: projectID }, 'Cannot move tasks to this category');
+					}
 
 					clearSelection();
 				}
@@ -5134,7 +5113,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						return {position: 0}; // Empty zone
 					}
 
-					// Check if we're dragging the last card in the original list
 					const lastCardInZone = allCards[allCards.length - 1];
 					const draggingLastCard = lastCardInZone && draggedTaskIds.includes(lastCardInZone.getAttribute('data-task-id'));
 
@@ -5150,14 +5128,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						const threshold = (draggingLastCard || !isLastCard) ? 1.0 : 0.5;
 						const insertBeforeThreshold = rect.top + rect.height * threshold;
 
-						// If mouse is above the threshold of this card, insert before it
 						// Identify the destination by task, independent of sparse ordering values.
 						if (mouseY < insertBeforeThreshold) {
 							return {before_task_id: card.getAttribute('data-task-id')};
 						}
 					}
 
-					// If we get here, mouse is below all cards, append to end
 					// Identify the last task instead of calculating an index.
 					const lastCard = taskCards[taskCards.length - 1];
 					return {after_task_id: lastCard.getAttribute('data-task-id')};
@@ -5185,12 +5161,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         const sourceZone = draggedElement.closest('.task-drop-zone[data-status]');
                         const currentStatus = sourceZone ? sourceZone.getAttribute('data-status') : draggedElement.getAttribute('data-task-status');
 
-						// Calculate drop position
 						const dropPosition = getDropPosition(event, dropZone);
 						console.log('[drag] DROP POSITION=' + dropPosition);
 
 						if (currentCategory !== 'active') {
-							// Moving from different category to active
 							beginKanbanMove([taskID], {category: 'active', status: targetStatus}, 'PATCH', `/tasks/${taskID}/category`, { category: 'active', target_status: targetStatus }, 'Cannot move task to Active category');
 						} else if (currentStatus !== targetStatus) {
 							// Queued-to-running uses the same durable, stale-fenced admission as
@@ -5201,7 +5175,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								beginKanbanMove([taskID], {category: 'active', status: targetStatus}, 'PATCH', `/tasks/${taskID}/status`, { status: targetStatus }, 'Cannot change task status');
 							}
 						} else if (dropPosition !== null) {
-							// Same category, same status - just reorder
 							htmx.ajax('PATCH', kanbanMutationPath(`/tasks/${taskID}/reorder`), {
 								target: '#kanban-board',
 								swap: 'outerHTML',
@@ -5456,11 +5429,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							closeMenuSubmenus(null, null);
 							if (!savedKanbanInteraction) snapshotKanbanInteraction(event.detail.target);
 							savedScrollPositions.clear();
-							// Save scroll positions of all scrollable drop zones
 							const dropZones = document.querySelectorAll('.category-drop-zone, .task-drop-zone');
 							dropZones.forEach(function(zone, index) {
 								if (zone.scrollTop > 0) {
-									// Use category/status as key if available, otherwise use index
 									const category = zone.getAttribute('data-category');
 									const status = zone.getAttribute('data-status');
 									const key = category || (status ? 'active-' + status : 'zone-' + index);
@@ -5520,7 +5491,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						}
 
 
-						// Restore scroll positions after board is re-rendered
 						if (savedScrollPositions.size > 0) {
 							// Use setTimeout to ensure DOM is fully updated
 							setTimeout(function() {
@@ -5738,12 +5708,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							<span class="text-xl font-bold lg:hidden">OpenVibely</span>
 						</div>
 					</div>
-					<!-- Main Content -->
 					<main id="main-content" class="p-6 flex-1 overflow-y-auto overflow-x-hidden" hx-history-elt>
 						{ children... }
 					</main>
 				</div>
-				<!-- Sidebar -->
 				<div class="drawer-side z-[200] lg:z-auto">
 					<label for="sidebar-toggle" aria-label="close sidebar" class="drawer-overlay z-[190] lg:z-auto"></label>
 					@Sidebar(projects, currentProjectID)
@@ -5751,11 +5719,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				<!-- Apply sidebar collapsed state immediately after insertion; body marker was set before insertion to avoid layout jump. -->
 				<script>
 						(function() {
-								var collapsed = document.documentElement.getAttribute('data-ui-sidebar-collapsed') === 'true';
-								if (collapsed) {
-									var s = document.getElementById('sidebar');
-									if (s) s.classList.add('sidebar-collapsed');
-								}
 								function syncShellFrameRail() {
 									var rail = document.getElementById('sidebar');
 									if (!rail) return;
@@ -5847,7 +5810,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 			<!-- Project dialogs are HTMX-loaded outside the sidebar so native dialog close transitions stay viewport-centered. -->
 			<div id="new-project-container"></div>
 			<div id="project-settings-container"></div>
-			<!-- Toast Notification Container -->
 			<div id="toast-container"></div>
 			<script>
 				function getTopMostOpenModal() {
@@ -6078,7 +6040,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 					container.appendChild(toast);
 
-					// Auto-dismiss after 5 seconds
 					if (!options.sticky) {
 						const autoDismiss = setTimeout(function() {
 							dismissToast(toast);
@@ -6086,7 +6047,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						toast._autoDismiss = autoDismiss;
 					}
 
-					// Limit to 5 visible toasts
 					const toasts = container.querySelectorAll('.toast-notification:not(.toast-dismiss)');
 					if (toasts.length > 5) {
 						dismissToast(toasts[0]);
@@ -6461,7 +6421,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									emptyState.style.display = term ? 'none' : '';
 								}
 
-								// Show/hide no-results message
 							var noResults = container.querySelector('[data-search-no-results]');
 							if (noResults) {
 								noResults.style.display = (term && visibleCount === 0) ? '' : 'none';
@@ -6477,7 +6436,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								} catch (_) {}
 								if (initial !== null) {
 									input.value = initial;
-									storeCardSearchTerm(pageKey, initial);
 								} else {
 									// Restore persisted term once per input instance.
 									var saved = loadCardSearchTerm(pageKey);
@@ -6524,7 +6482,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					window.refreshCardSearches = initAllCardSearches;
 					window.replaceSearchableCardContainer = replaceSearchableCardContainer;
 
-					// Init on page load
 					setTimeout(function() { initAllCardSearches(); }, 0);
 
 					// Re-init after HTMX swaps (handles partial container refreshes)
@@ -7352,7 +7309,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									if (typeof window.refreshCardSearches === 'function') window.refreshCardSearches(state.root);
 									if (typeof state.root._openVibelyInstallSelectionCards === 'function') state.root._openVibelyInstallSelectionCards();
 									state.nextPage = refreshWindow ? Math.max(1, Math.ceil(received / state.pageSize)) : page + 1;
-									state.nextOffset = replace ? received : state.nextOffset + received;
  state.cursor = payload.cursor;
 									state.hasMore = payload.header === null ? received >= state.pageSize : payload.header === 'true';
  var boundary = state.root.querySelector('[data-card-pagination-status]');
@@ -7395,7 +7351,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								list: list,
 								pageSize: pageSize,
 								nextPage: Math.max(1, Math.ceil(initialCardCount / pageSize)),
-								nextOffset: initialCardCount,
  cursor: status && status.getAttribute('data-card-pagination-cursor') || '',
 								hasMore: hasMore,
 								loading: false,

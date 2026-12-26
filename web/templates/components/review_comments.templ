@@ -9,35 +9,33 @@ import (
 // ReviewCommentList renders a list of review comments (used for HTMX responses).
 templ ReviewCommentList(comments []models.ReviewComment, taskID string, projectID string) {
 	<div id="review-comments-list" data-task-id={ taskID } data-comment-count={ fmt.Sprintf("%d", len(comments)) }>
-		if len(comments) > 0 {
-			for _, comment := range comments {
-				<div class="review-comment-item flex items-start gap-2 px-3 py-2 bg-warning/10 border-l-4 border-warning text-xs"
-					data-comment-id={ comment.ID }
-					data-file-path={ comment.FilePath }
-					data-line-number={ fmt.Sprintf("%d", comment.LineNumber) }
-					data-line-type={ comment.LineType }
-				>
-					<div class="flex-1 min-w-0">
-						<div class="flex items-center gap-2 mb-1">
-							<span class="font-semibold opacity-70">{ comment.ReviewedBy }</span>
-							<span class="opacity-40">·</span>
-							<span class="font-mono opacity-50">{ comment.FilePath }:{ fmt.Sprintf("%d", comment.LineNumber) }</span>
-						</div>
-						<p class="whitespace-pre-wrap break-words">{ comment.CommentText }</p>
+		for _, comment := range comments {
+			<div class="review-comment-item flex items-start gap-2 px-3 py-2 bg-warning/10 border-l-4 border-warning text-xs"
+				data-comment-id={ comment.ID }
+				data-file-path={ comment.FilePath }
+				data-line-number={ fmt.Sprintf("%d", comment.LineNumber) }
+				data-line-type={ comment.LineType }
+			>
+				<div class="flex-1 min-w-0">
+					<div class="flex items-center gap-2 mb-1">
+						<span class="font-semibold opacity-70">{ comment.ReviewedBy }</span>
+						<span class="opacity-40">·</span>
+						<span class="font-mono opacity-50">{ comment.FilePath }:{ fmt.Sprintf("%d", comment.LineNumber) }</span>
 					</div>
-					<button
-						class="btn btn-ghost btn-xs opacity-50 hover:opacity-100 flex-shrink-0"
-						hx-delete={ fmt.Sprintf("/reviews/%s?project_id=%s", comment.ID, url.QueryEscape(projectID)) }
-						hx-target="closest .review-comment-item"
-						hx-swap="outerHTML"
-						data-tooltip-disabled aria-label="Remove comment"
-					>
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-						</svg>
-					</button>
+					<p class="whitespace-pre-wrap break-words">{ comment.CommentText }</p>
 				</div>
-			}
+				<button
+					class="btn btn-ghost btn-xs opacity-50 hover:opacity-100 flex-shrink-0"
+					hx-delete={ fmt.Sprintf("/reviews/%s?project_id=%s", comment.ID, url.QueryEscape(projectID)) }
+					hx-target="closest .review-comment-item"
+					hx-swap="outerHTML"
+					data-tooltip-disabled aria-label="Remove comment"
+				>
+					<svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+					</svg>
+				</button>
+			</div>
 		}
 	</div>
 }

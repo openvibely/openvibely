@@ -53,13 +53,6 @@ func cardActionDropdownLabel(config CardActionDropdownConfig) string {
 	return "More actions"
 }
 
-func cardActionDropdownTitle(config CardActionDropdownConfig) string {
-	if config.Title != "" {
-		return config.Title
-	}
-	return cardActionDropdownLabel(config)
-}
-
 templ CardActionDropdown(config CardActionDropdownConfig) {
 	<div
 		data-menu-dropdown

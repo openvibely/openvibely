@@ -513,10 +513,6 @@ templ automationYAMLSharedScript() {
 					if (diagnosticLine && lineNumber === diagnosticLine) rendered = '<span class="decoration-error underline decoration-wavy" style="text-decoration-line: underline; text-decoration-style: wavy; text-decoration-color: var(--ov-error, oklch(var(--er))); text-decoration-thickness: 1px" data-automation-yaml-error-line>' + rendered + '</span>';
 				return rendered;
 			}
-			// renderLineSpan renders one complete, self-contained highlighted line
-			// (indent guide + hanging indent + syntax highlighting + optional fold
-			// summary), identically for every caller so indentation can never
-			// silently diverge between the editable and read-only YAML views.
 			function renderLineSpan(line, lineNumber, options) {
 				options = options || {};
 				var indent = lineIndent(line), hangingIndent = indent ? ' style="padding-left:' + indent + 'ch"' : '', rendered = highlightLine(line, lineNumber, options.diagnosticLine);
@@ -952,7 +948,6 @@ func automationLiveGraphViewBox(nodes []models.AutomationLiveNode) string {
 func automationLiveEdgeNodes(nodes []models.AutomationLiveNode, edge models.AutomationEdge) (models.AutomationLiveNode, models.AutomationLiveNode, bool) { var source, target models.AutomationLiveNode; var foundSource, foundTarget bool; for _, n := range nodes { if n.ID == edge.SourceNodeID { source, foundSource = n, true }; if n.ID == edge.TargetNodeID { target, foundTarget = n, true } }; return source, target, foundSource && foundTarget }
 func automationLiveNodeClass(state string) string { base := "automation-graph-node automation-graph-node--idle"; switch state { case "failed": return "automation-graph-node automation-graph-node--failed"; case "blocked": return "automation-graph-node automation-graph-node--blocked"; case "waiting_human": return "automation-graph-node automation-graph-node--waiting"; case "running": return "automation-graph-node automation-graph-node--running"; case "recently_completed": return "automation-graph-node automation-graph-node--completed" }; return base }
 func automationStateLabel(state string) string { return strings.ReplaceAll(strings.Title(strings.ReplaceAll(state, "_", " ")), "Human", "human") }
-func automationStateDotClass(state string) string { return "automation-state-dot automation-state-dot--" + strings.ReplaceAll(state, "_human", "") }
 func automationStateTextClass(state string) string { return "automation-node-state automation-node-state--" + strings.ReplaceAll(state, "_human", "") }
 func automationNodeCountLabel(c models.AutomationNodeCounts) string { values := []string{}; if c.Running > 0 { values = append(values, fmt.Sprintf("%d running", c.Running)) }; if c.Waiting > 0 { values = append(values, fmt.Sprintf("%d waiting", c.Waiting)) }; if c.Blocked > 0 { values = append(values, fmt.Sprintf("%d blocked", c.Blocked)) }; if c.Failed > 0 { values = append(values, fmt.Sprintf("%d failed", c.Failed)) }; if c.CompletedRecently > 0 { values = append(values, fmt.Sprintf("%d recent", c.CompletedRecently)) }; if len(values) == 0 { return "No active work" }; return strings.Join(values, " · ") }
 func automationLiveNodeAria(node models.AutomationLiveNode) string { return node.Name + ", " + automationStateLabel(node.DisplayState) + ", " + automationNodeCountLabel(node.Counts) }
@@ -1633,21 +1628,16 @@ templ AutomationBuilderContent(page models.AutomationBuilderPage, currentProject
 						}
 						function scrollYAMLFromWheel(event) {
 							if (!yamlEditor || !event.deltaY) return;
-							var scroller = yamlEditor;
-							if (!scroller) return;						var delta = event.deltaY;
-						if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 24;
-						if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= scroller.clientHeight;
-						var previousTop = scroller.scrollTop;
-						scroller.scrollTop += delta;
-						if (scroller.scrollTop !== previousTop) {
-							if (scroller === yamlEditor) syncYAMLHighlightScroll();
-							else {
-								if (yamlLineNumbers) yamlLineNumbers.scrollTop = scroller.scrollTop;
-								if (yamlFoldControls) yamlFoldControls.style.transform = 'translateY(' + (-scroller.scrollTop) + 'px)';
+							var delta = event.deltaY;
+							if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 24;
+							if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= yamlEditor.clientHeight;
+							var previousTop = yamlEditor.scrollTop;
+							yamlEditor.scrollTop += delta;
+							if (yamlEditor.scrollTop !== previousTop) {
+								syncYAMLHighlightScroll();
+								event.preventDefault();
 							}
-							event.preventDefault();
 						}
-					}
 						function automationYAMLValue() { return yamlFoldedLines.size > 0 ? yamlSourceValue : (yamlEditor ? yamlEditor.value : yamlSourceValue); }
 						function setYAMLEditorDisplay(value) {
 							if (!yamlEditor || yamlEditor.value === value) return;
@@ -1655,7 +1645,6 @@ templ AutomationBuilderContent(page models.AutomationBuilderPage, currentProject
 							yamlEditor.value = value;
 							yamlRenderingValue = false;
 						}
-						function escapeYAMLHTML(value) { return yamlShared.escapeHTML(value); }
 						function yamlLineIndent(line) { return yamlShared.lineIndent(line); }
 						function yamlFoldRanges(lines) {
 							var ranges = {};						for (var index = 0; index < lines.length; index++) {
@@ -1946,7 +1935,6 @@ yamlViewport.scrollTop = 0;
 						validateYAMLWhileTyping();
 						yamlEditor.addEventListener('mousedown', function() { window.requestAnimationFrame(updateYAMLActiveRail); });
 						yamlEditor.addEventListener('keyup', updateYAMLActiveRail);
-						yamlEditor.addEventListener('input', updateYAMLActiveRail);
 						yamlEditor.addEventListener('focus', updateYAMLActiveRail);
 						yamlEditor.addEventListener('blur', updateYAMLActiveRail);
 					}					if (yamlFoldControls) yamlFoldControls.addEventListener('click', function(event) {
@@ -2674,19 +2662,12 @@ templ automationGraphThemeStyles() {
 		.automation-node-content strong { display: -webkit-box; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; }
 		.automation-node-content span { font-size: 10px; font-weight: 650; }
 		.automation-node-content small { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: oklch(var(--bc) / 0.65); font-size: 9px; }
-		.automation-state-dot { display: inline-block; width: 0.65rem; height: 0.65rem; border-radius: 9999px; border: 2px solid oklch(var(--bc) / 0.4); }
-		.automation-state-dot--failed { border-color: oklch(var(--er)); background: oklch(var(--er) / 0.35); }
-		.automation-state-dot--blocked { border-color: oklch(var(--wa)); background: oklch(var(--wa) / 0.35); }
-		.automation-state-dot--waiting { border-color: oklch(var(--in)); background: oklch(var(--in) / 0.35); }
-		.automation-state-dot--running { border-color: oklch(var(--p)); background: oklch(var(--p) / 0.35); }
-		.automation-state-dot--recently_completed { border-color: oklch(var(--su)); background: oklch(var(--su) / 0.35); }
 		.automation-node-state--failed { color: oklch(var(--er)); }
 		.automation-node-state--blocked { color: oklch(var(--wa)); }
 		.automation-node-state--waiting { color: oklch(var(--in)); }
 		.automation-node-state--running { color: oklch(var(--p)); }
 		.automation-node-state--recently_completed { color: oklch(var(--su)); }
 		.automation-canvas-shell svg { cursor: grab; }
-		.automation-graph-link { -webkit-user-drag: none; }
 		.automation-canvas-shell svg:active { cursor: grabbing; }
 		.automation-canvas-shell .automation-draft-node { cursor: grab; }
 		.automation-canvas-shell .automation-draft-node:active { cursor: grabbing; }
@@ -2708,7 +2689,6 @@ templ automationGraphThemeStyles() {
 			.automation-edge-delete, .automation-node-delete { cursor: pointer; }
 			.automation-edge-delete:focus-visible, .automation-node-delete:focus-visible { outline: none; }
 			.automation-edge-delete:focus-visible circle, .automation-node-delete:focus-visible circle { stroke: oklch(var(--bc)); stroke-width: 4; }
-			.automation-graph-link:focus-visible .automation-graph-node,
 			.automation-graph-focus:focus-visible .automation-graph-node { stroke-width: 4; }
 				[data-ov-theme-layer="custom"] .automation-graph-edge { stroke: var(--ov-automation-edge); opacity: 1; }
 				[data-ov-theme-layer="custom"] .automation-graph-edge--highlighted,
@@ -2726,22 +2706,11 @@ templ automationGraphThemeStyles() {
 			[data-ov-theme-layer="custom"] .automation-graph-label--muted { fill: var(--ov-text-muted); }
 			[data-ov-theme-layer="custom"] .automation-node-content { color: var(--ov-text); }
 			[data-ov-theme-layer="custom"] .automation-node-content small { color: var(--ov-text-muted); }
-			[data-ov-theme-layer="custom"] .automation-state-dot { border-color: var(--ov-subtle-border); }
-			[data-ov-theme-layer="custom"] .automation-state-dot--failed,
 			[data-ov-theme-layer="custom"] .automation-node-state--failed { border-color: var(--ov-error); color: var(--ov-error); }
-			[data-ov-theme-layer="custom"] .automation-state-dot--blocked,
 			[data-ov-theme-layer="custom"] .automation-node-state--blocked { border-color: var(--ov-warning); color: var(--ov-warning); }
-			[data-ov-theme-layer="custom"] .automation-state-dot--waiting,
 			[data-ov-theme-layer="custom"] .automation-node-state--waiting { border-color: var(--ov-info); color: var(--ov-info); }
-			[data-ov-theme-layer="custom"] .automation-state-dot--running,
 			[data-ov-theme-layer="custom"] .automation-node-state--running { border-color: var(--ov-focus); color: var(--ov-focus); }
-			[data-ov-theme-layer="custom"] .automation-state-dot--recently_completed,
 			[data-ov-theme-layer="custom"] .automation-node-state--recently_completed { border-color: var(--ov-success); color: var(--ov-success); }
-			[data-ov-theme-layer="custom"] .automation-state-dot--failed { background: var(--ov-diff-delete-bg); }
-			[data-ov-theme-layer="custom"] .automation-state-dot--blocked { background: var(--ov-diff-modify-bg); }
-			[data-ov-theme-layer="custom"] .automation-state-dot--waiting,
-			[data-ov-theme-layer="custom"] .automation-state-dot--running { background: var(--ov-selection-bg); }
-			[data-ov-theme-layer="custom"] .automation-state-dot--recently_completed { background: var(--ov-diff-add-bg); }
 			[data-ov-theme-layer="custom"] .automation-connect-handle,
 			[data-ov-theme-layer="custom"] .automation-connect-handle:focus-visible { stroke: var(--ov-focus); }
 			[data-ov-theme-layer="custom"] .automation-connect-handle--input { fill: var(--ov-surface-raised); }
@@ -2758,7 +2727,6 @@ templ automationGraphThemeStyles() {
 			[data-ov-theme-layer="custom"] .automation-node-delete .automation-delete-x { stroke: var(--ov-error-foreground); }
 			[data-ov-theme-layer="custom"] .automation-edge-delete:focus-visible circle,
 			[data-ov-theme-layer="custom"] .automation-node-delete:focus-visible circle,
-			[data-ov-theme-layer="custom"] .automation-graph-link:focus-visible .automation-graph-node,
 			[data-ov-theme-layer="custom"] .automation-graph-focus:focus-visible .automation-graph-node { stroke: var(--ov-focus); }
 				[data-ov-theme-layer="custom"] [data-automation-yaml-panel] { --ov-yaml-indent-dot: var(--ov-yaml-indent-rail); --ov-yaml-indent-active: var(--ov-focus); }		</style>}
 

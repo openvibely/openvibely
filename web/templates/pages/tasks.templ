@@ -53,7 +53,6 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 			<template id="live-swarm">
 				@components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{ID: "__task__", Status: models.StatusCompleted, WorktreeBranch: "preview"}, sample}})
 			</template>
-			<!-- Kanban Board -->
 			@components.KanbanBoard(tasks, project.ID, backlogSort, completedSort, agents, agentDefs, menuStates...)
 			</div>
 		}
@@ -75,7 +74,6 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 					const urlParams = new URLSearchParams(window.location.search);
 					const taskId = urlParams.get('task_id');
 					if (taskId) {
-						// Navigate to the task detail page
 						window.openVibelyNavigate('/tasks/' + taskId);
 					}
 				})();
@@ -231,7 +229,6 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 
 							if (data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied') return;
 
-							// Only refresh if the event is for a task in the current project
 							if (!window.openVibelyProjectInScope(data.project_id, projectID)) return;
 
 						const blocker = isRefreshBlocked();
@@ -241,7 +238,6 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 							return;
 						}
 
-						// Debounce: clear any pending refresh and schedule a new one
 						scheduleRefresh(500);
 					}
 

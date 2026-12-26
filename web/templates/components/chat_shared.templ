@@ -91,21 +91,6 @@ func ChatTranscriptRevision(executions []models.Execution, pendingInputs []model
 	return fmt.Sprintf("%x-%016x", len(executions)+len(pendingInputs), hash)
 }
 
-// jsStringLength returns the JavaScript string.length for a Go string.
-// JS uses UTF-16 encoding, so characters outside the BMP (U+10000+) count as
-// 2 code units (surrogate pair), matching how JS .length works.
-func jsStringLength(s string) int {
-	n := 0
-	for _, r := range s {
-		if r >= 0x10000 {
-			n += 2 // surrogate pair
-		} else {
-			n += 1
-		}
-	}
-	return n
-}
-
 // ChatInputFormConfig holds configuration for the shared chat input form.
 type ChatInputFormConfig struct {
 	FormID                 string
@@ -144,7 +129,6 @@ type ChatInputFormConfig struct {
 	ProjectOpenURL string // optional URL prefix opened with the chosen project ID after a successful send
 }
 
-// chatElementIDs returns derived element IDs based on the form ID prefix.
 func chatAttachmentPreviewID(formID string) string { return formID + "-attachments-preview" }
 func chatAttachmentListID(formID string) string    { return formID + "-attachments-list" }
 func chatSessionInputID(formID string) string      { return formID + "-session-id" }
@@ -551,7 +535,6 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 					// the server accepts the message. Stream discovery alone must preserve
 					// upward-reading intent from this or another browser surface.
 				}
-						// Buffer for accumulating streaming content
 						var textBuffer = '';
 						var streamTextEncoder = window.TextEncoder ? new TextEncoder() : null;
 						function utf8ByteLength(value) { return streamTextEncoder ? streamTextEncoder.encode(value || '').length : unescape(encodeURIComponent(value || '')).length; }
@@ -725,7 +708,6 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 								streamingDots.classList.remove('hidden');
 							}
 
-							// Append to buffer and re-render
 						textBuffer += event.data;
 						renderBufferedOutput(false);
 					};
@@ -746,7 +728,6 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 										completedPair.setAttribute('data-exec-status', terminalStatus);
 										completedPair.setAttribute('hx-preserve', 'true');
 									}
-									// Hide streaming dots
 							if (streamingDots) streamingDots.classList.add('hidden');
 							eventSource.close();
 						removeThreadEventSource(eventSource);
@@ -1760,7 +1741,6 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			}
 			class="chat-input-container rounded-xl p-4 relative min-w-0 max-w-full"
 		>
-			<!-- Drop zone overlay -->
 			<div id={ chatDropOverlayID(config.FormID) } class="hidden absolute inset-0 z-10 rounded-xl border-2 border-dashed border-primary bg-primary/10 flex items-center justify-center pointer-events-none">
 				<div class="flex flex-col items-center gap-2 text-primary">
 					<svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1787,7 +1767,6 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			if config.ShowChangesSummary && config.TaskID != "" {
 				@TaskChangeActivity(config.TaskID)
 			}
-			<!-- File Attachments Preview -->
 			<div id={ chatAttachmentPreviewID(config.FormID) } class="hidden border-b border-base-content/10 -mx-4 px-4 -mt-4 pt-2.5 pb-2.5 mb-3">
 				<div class="flex items-center justify-between mb-1.5">
 					<span class="text-xs font-medium opacity-70" data-attachment-label role="status">Attached Files</span>
@@ -1798,7 +1777,6 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			@ChatComposerQueuedInputRowsForTask(config.PendingInputs, config.QueuedSteerEndpointFor, config.TaskID)
 			<!-- Keep the client-owned paste preview through polling morphs. -->
 			<div id={ config.FormID + "-pasted-text" } data-pasted-text-cards class="flex flex-wrap gap-2 mb-2" hidden></div>
-			<!-- Message editor -->
 			<div>
 				<ov-editor
 					id={ config.InputID }
@@ -1817,7 +1795,6 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					enterkeyhint="send"
 				></ov-editor>
 			</div>
-			<!-- Bottom controls row -->
 			<div class="flex items-center justify-between gap-2 pt-2 min-w-0 max-w-full overflow-hidden">
 				<div data-composer-options class="flex items-center gap-1 min-w-0 flex-1">
                     if config.ProjectDestinations != nil || config.AllowTaskServerMove {
@@ -1934,14 +1911,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             </svg>
                         </button>
                     }
-					<!-- Attachment button -->
 					<label for={ chatFileInputID(config.FormID) } class={ toolbarButtonClass } data-tooltip-disabled aria-label="Attach files">
 						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"></path>
 						</svg>
 					</label>
 					<input type="file" id={ chatFileInputID(config.FormID) } multiple class="hidden"/>
-					<!-- Speech-to-text microphone button -->
 					<button type="button" id={ config.FormID + "-mic-btn" } class={ toolbarButtonClass, "stt-btn" } title="Speech to text" aria-label="Start speech to text">
 						<!-- Mic icon (shown when not recording) -->
 						<svg class="stt-mic-icon h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">

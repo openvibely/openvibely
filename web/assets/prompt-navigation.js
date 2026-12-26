@@ -144,7 +144,6 @@
         function hidePreview() {
             stopWave();
             dismissPreview();
-            entries.forEach(entry => entry.marker.style.removeProperty('--prompt-progress'));
         }
         function showPreview(entry, glide = false, deferFetch = false) {
             clearTimeout(timer);

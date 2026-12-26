@@ -104,7 +104,6 @@ templ TaskChangesWorktreeContentWithView(diffOutput string, task *models.Task, f
 
             </div>
 			@taskChangesStyles()
-			// Diff viewer
 			@components.DiffViewer(diffOutput, task.ID, reviewComments, diffView, changesToolbarActions(task, taskPR, localMergeUnavailable, conflictRecovery))
 		</div>
 	</div>
@@ -185,8 +184,6 @@ templ changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, l
  }
  }
 }
-
-// Helper functions for worktree templates
 
 func mergeStatusOutlivesWorktree(status models.MergeStatus) bool {
 	return status == models.MergeStatusMerged || status == models.MergeStatusFailed || status == models.MergeStatusConflict

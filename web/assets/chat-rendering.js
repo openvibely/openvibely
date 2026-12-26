@@ -772,7 +772,6 @@
 						container.dataset.earlierGestureLocked = 'false';
 						var loader = container.querySelector('[data-earlier-loader="true"]');
 						if (!loader || loader.dataset.loading === 'true') return;
-						if (container.dataset.earlierGestureLocked === 'true') return;
 						container.dataset.earlierGestureLocked = 'true';
 						container.dataset.earlierRequestLoading = 'true';
 						if (window.prepareChatEarlierSwap) window.prepareChatEarlierSwap(loader);
@@ -907,7 +906,6 @@
 			window.finishChatEarlierRequest = function(swapped) {
 				var container = getEarlierContainerForElement(swapped);
 				if (!container) return;
-				container.dataset.earlierRequestLoading = 'false';
 				clearChatEarlierRestoreState(container);
 				setAllEarlierLoadersIdle(container);
 			};
@@ -1250,7 +1248,6 @@
 						? (messagesEl.getAttribute('data-scroll-intent-scope') || '')
 						: '';
 					var currentScope = typeof explicitScope === 'string' ? explicitScope : mountedScope;
-					if (messagesEl && currentScope !== mountedScope) return false;
 					var scopedIntents = window._chatSendScrollIntents[messagesId];
 					var intent = scopedIntents && scopedIntents[chatSendScrollIntentScopeKey(currentScope)];
 					if (!intent) return false;
@@ -2321,7 +2318,6 @@
 								continue;
 							}
 							if (source.length < 64 * 1024 || !window.renderChatMarkdownAsync) continue;
-							if (!source) { segment[targetProperty] = ''; continue; }
 							return window.renderChatMarkdownAsync(source, container).then(function(content) {
 								if (content !== null) segment[targetProperty] = content;
 								return markdownPreparationIndex >= segments.length ? true : false;
@@ -2786,7 +2782,6 @@
 				pendingText = '';
 			}
 
-			// Helper: build tool body grid with IN/OUT rows
 			function collectWebSearchSources(value) {
 				var sources = [];
 				var seen = Object.create(null);

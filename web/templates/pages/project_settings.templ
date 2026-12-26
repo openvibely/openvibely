@@ -169,9 +169,7 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 				} else if projectRepoSource(project) == "github" {
 					<div class="form-control mb-3">
 						<div class="label justify-start gap-3 flex-wrap"><span class="label-text">GitHub URL</span>
- if projectRepoSource(project) == "github" {
  @projectRepoPathHealth(repoPathHealth, true)
- }
  </div>
 							<input type="url" id="edit-project-repo-url" name="repo_url" class="input input-bordered" value={ project.RepoURL } placeholder="https://github.com/owner/repo" required/>
 							<label class="label"><span class="label-text-alt opacity-60">Changing this URL re-clones the repository into managed storage.</span></label>
@@ -180,18 +178,13 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 					<input type="hidden" name="repo_path" value={ project.RepoPath }/>
 					<div id="edit-project-local-fields" class="form-control mb-3" data-project-repo-fields hidden?={ projectRepoSource(project) != "local" }>
 						<div class="label justify-start gap-3 flex-wrap"><span class="label-text">Repository Path (current local)</span>
- if projectRepoSource(project) == "local" {
  @projectRepoPathHealth(repoPathHealth, false)
- }
  </div>
 						<input type="text" class="input input-bordered" value={ project.RepoPath } readonly/>
 						<label class="label"><span class="label-text-alt opacity-70">This existing local path stays unchanged on save. Switch to GitHub URL above to configure a remote repository.</span></label>
 					</div>
 					<div id="edit-project-github-fields" class="form-control mb-3" data-project-repo-fields hidden>
 						<div class="label justify-start gap-3 flex-wrap"><span class="label-text">GitHub URL</span>
- if projectRepoSource(project) == "github" {
- @projectRepoPathHealth(repoPathHealth, true)
- }
  </div>
 							<input type="url" id="edit-project-repo-url" name="repo_url" class="input input-bordered" placeholder="https://github.com/owner/repo"/>
 							<label class="label"><span class="label-text-alt opacity-60">The repository is cloned into managed storage.</span></label>

@@ -19,7 +19,6 @@ test('browser references, credential fields and login evidence',async()=>{
   const old=state;
   await page.evaluate(()=>document.querySelector('#save').outerHTML='<button id="save">Save</button>');
   await assert.rejects(run({action:'click',snapshot:old.snapshot,ref:old.controls.find(c=>c.id==='save').ref}),/changed/);
-  state=await run({action:'read'});
   await page.locator('#password').focus();
   state=await run({action:'read'});
   await assert.rejects(run({action:'press_key',snapshot:state.snapshot,key:'Enter'}),/private login/);

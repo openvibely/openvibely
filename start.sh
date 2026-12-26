@@ -90,9 +90,6 @@ ensure_templ() {
     warn "Installing ${TEMPL_MODULE}@${TEMPL_VERSION}..."
     go install "${TEMPL_MODULE}@${TEMPL_VERSION}"
 
-    gobin="$(go env GOBIN 2>/dev/null || true)"
-    gopath="$(go env GOPATH 2>/dev/null || true)"
-
     if [ -n "$gobin" ] && [ -d "$gobin" ]; then
         export PATH="$gobin:$PATH"
     fi
@@ -139,7 +136,6 @@ fi
 # Check/install templ and ensure it is usable in this shell
 ensure_templ
 
-# Generate templ files
 log "Generating templates..."
 templ generate
 
@@ -147,7 +143,6 @@ templ generate
 log "Building front-end assets..."
 "$SCRIPT_DIR/scripts/build-assets.sh"
 
-# Build
 log "Building..."
 mkdir -p "$BIN_DIR"
 go build -ldflags="-s -w" -o "$BINARY" ./cmd/server

@@ -166,7 +166,6 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 		// hunk a deleted line such as "-- obsolete" appears as "--- obsolete".
 		inHunkBody := currentHunk != nil && hunkCounted && (hunkOldLeft > 0 || hunkNewLeft > 0)
 
-		// Old file path.
 		if !inHunkBody && strings.HasPrefix(line, "--- ") {
 			if currentFile != nil {
 				old := parseGitPath(strings.TrimPrefix(line, "--- "), "a/")
@@ -203,7 +202,6 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 				currentFile.Hunks = append(currentFile.Hunks, *currentHunk)
 			}
 			currentHunk = &DiffHunk{Header: line}
-			// Parse line numbers from hunk header
 			oldLine, newLine = parseHunkHeader(line)
 			hunkOldLeft, hunkNewLeft, hunkCounted = parseHunkCounts(line)
 			continue
@@ -241,8 +239,6 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 				if _, err := fmt.Sscanf(sim, "%d", &v); err == nil {
 					currentFile.SimilarityIndex = v
 				}
-				continue
-			case strings.HasPrefix(line, "dissimilarity index "):
 				continue
 			case strings.HasPrefix(line, "Binary files"):
 				currentFile.IsBinary = true
@@ -327,8 +323,6 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 			})
 			oldLine++
 			newLine++
-		} else if line == `\ No newline at end of file` {
-			continue
 		}
 	}
 
@@ -546,7 +540,6 @@ func commentKey(filePath string, lineNum int, lineType string) string {
 	return fmt.Sprintf("%s:%d:%s", filePath, lineNum, lineType)
 }
 
-// buildCommentMap creates a lookup map from review comments
 func buildCommentMap(comments []models.ReviewComment) map[string][]models.ReviewComment {
 	m := make(map[string][]models.ReviewComment)
 	for _, c := range comments {
@@ -582,7 +575,6 @@ func (target reviewLineTarget) commentKey(filePath string) string {
 	return commentKey(filePath, target.LineNumber, target.LineType)
 }
 
-// lineHasComment checks if a specific line has review comments
 func lineHasComment(commentMap map[string][]models.ReviewComment, filePath string, line DiffLine) bool {
 	target := reviewTargetForDiffLine(line)
 	if !target.CanComment {
@@ -592,7 +584,6 @@ func lineHasComment(commentMap map[string][]models.ReviewComment, filePath strin
 	return ok
 }
 
-// getLineComments returns comments for a specific line
 func getLineComments(commentMap map[string][]models.ReviewComment, filePath string, line DiffLine) []models.ReviewComment {
 	target := reviewTargetForDiffLine(line)
 	if !target.CanComment {
@@ -646,7 +637,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		var templ_7745c5c3_Var3 string
 		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(revision).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 597, Col: 69}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 588, Col: 69}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
 		if templ_7745c5c3_Err != nil {
@@ -659,7 +650,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		var templ_7745c5c3_Var4 string
 		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", len(metas))).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 597, Col: 167}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 588, Col: 167}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
 		if templ_7745c5c3_Err != nil {
@@ -672,7 +663,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		var templ_7745c5c3_Var5 string
 		templ_7745c5c3_Var5, templ_7745c5c3_Err = templruntime.NewAttributeExpression(taskID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 597, Col: 191}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 588, Col: 191}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var5)
 		if templ_7745c5c3_Err != nil {
@@ -685,7 +676,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		var templ_7745c5c3_Var6 string
 		templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(diffViewerStateKey(metas, taskID)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 597, Col: 244}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 588, Col: 244}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
 		if templ_7745c5c3_Err != nil {
@@ -698,7 +689,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		var templ_7745c5c3_Var7 string
 		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(normalizeDiffViewMode(initialView)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 597, Col: 301}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 588, Col: 301}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
 		if templ_7745c5c3_Err != nil {
@@ -711,7 +702,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		var templ_7745c5c3_Var8 string
 		templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d", len(metas)))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 602, Col: 36}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 593, Col: 36}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var8))
 		if templ_7745c5c3_Err != nil {
@@ -724,7 +715,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		var templ_7745c5c3_Var9 string
 		templ_7745c5c3_Var9, templ_7745c5c3_Err = templ.JoinStringErrs(fileCountSuffix(len(metas)))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 602, Col: 72}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 593, Col: 72}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var9))
 		if templ_7745c5c3_Err != nil {
@@ -737,7 +728,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		var templ_7745c5c3_Var10 string
 		templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d added lines, %d deleted lines", totals.Adds, totals.Dels)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 604, Col: 158}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 595, Col: 158}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
 		if templ_7745c5c3_Err != nil {
@@ -750,7 +741,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		var templ_7745c5c3_Var11 string
 		templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprint(totals.Adds))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 605, Col: 74}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 596, Col: 74}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var11))
 		if templ_7745c5c3_Err != nil {
@@ -763,7 +754,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		var templ_7745c5c3_Var12 string
 		templ_7745c5c3_Var12, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprint(totals.Dels))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 606, Col: 74}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 597, Col: 74}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var12))
 		if templ_7745c5c3_Err != nil {
@@ -781,7 +772,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 			var templ_7745c5c3_Var13 string
 			templ_7745c5c3_Var13, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d more file%s not shown", omittedFiles, fileCountSuffix(omittedFiles)))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 609, Col: 142}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 600, Col: 142}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var13))
 			if templ_7745c5c3_Err != nil {
@@ -902,7 +893,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 			var templ_7745c5c3_Var18 string
 			templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(m.Index)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 641, Col: 59}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 632, Col: 59}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var18)
 			if templ_7745c5c3_Err != nil {
@@ -915,7 +906,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 			var templ_7745c5c3_Var19 string
 			templ_7745c5c3_Var19, templ_7745c5c3_Err = templruntime.NewAttributeExpression(m.File.Path).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 641, Col: 90}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 632, Col: 90}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var19)
 			if templ_7745c5c3_Err != nil {
@@ -928,7 +919,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 			var templ_7745c5c3_Var20 string
 			templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(m.Revision).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 641, Col: 124}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 632, Col: 124}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
 			if templ_7745c5c3_Err != nil {
@@ -941,7 +932,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 			var templ_7745c5c3_Var21 string
 			templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(m.CodeRevision).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 641, Col: 162}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 632, Col: 162}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
 			if templ_7745c5c3_Err != nil {
@@ -954,7 +945,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 			var templ_7745c5c3_Var22 string
 			templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(diffStatCounts(m.File).Adds)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 641, Col: 221}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 632, Col: 221}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
 			if templ_7745c5c3_Err != nil {
@@ -967,7 +958,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 			var templ_7745c5c3_Var23 string
 			templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(diffStatCounts(m.File).Dels)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 641, Col: 280}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 632, Col: 280}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
 			if templ_7745c5c3_Err != nil {
@@ -1090,7 +1081,7 @@ func diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, t
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<script>\n\n        window.initializeDiffViewer = window.initializeDiffViewer || function(viewer) {\n            if (!viewer || viewer._diffControls) return;\n            var pane = viewer.closest('[data-task-pane]');\n            if (pane) viewer.dataset.diffNamespace = '--' + Array.from(new TextEncoder().encode(pane.dataset.taskId), function(byte) { return byte.toString(16).padStart(2,'0'); }).join('');\n            window.namespaceDiffElements(viewer,viewer);\n            function element(id) { return window.diffElement(viewer,id); }\n            function diffFileStateBucket() { return window.diffFileStateBucket(viewer); }\n\n\t\t\tfunction toggleDiffFile(idx, deferRefresh) {\n\t\t\t\tvar inlineBody = element('diff-body-' + idx);\n\t\t\t\tvar splitBody = element('diff-body-split-' + idx);\n\t\t\t\tvar chevron = element('diff-chevron-' + idx);\n\t\t\t\tvar chevronSplit = element('diff-chevron-split-' + idx);\n\n\t\t\t\tvar isExpanded = diffFileStateBucket()[idx] !== false;\n\t\t\t\tvar newState = !isExpanded;\n\n\t\t\t\t// When collapsing a card whose sticky header is currently\n\t\t\t\t// pinned to the top of the scroll container, the body shrinks\n\t\t\t\t// while the page stays scrolled, and the sticky header's\n\t\t\t\t// containing-block constraint drags the header off-screen.\n\t\t\t\t// Pre-scroll the page so the card's top aligns with the\n\t\t\t\t// scroller top before the body animates; the header then\n\t\t\t\t// stays put while the body collapses in place.\n\t\t\t\tif (!newState) {\n\t\t\t\t\tvar card = null;\n\t\t\t\t\t[\n\t\t\t\t\t\telement('diff-file-' + idx),\n\t\t\t\t\t\telement('diff-file-split-' + idx)\n\t\t\t\t\t].some(function(candidate) {\n\t\t\t\t\t\tif (!candidate || candidate.getClientRects().length === 0) return false;\n\t\t\t\t\t\tcard = candidate;\n\t\t\t\t\t\treturn true;\n\t\t\t\t\t});\n\n\t\t\t\t\tvar scroller = card && (card.closest(':is(#tab-changes,[id^=tab-changes--])') || document.getElementById('main-content'));\n\t\t\t\t\tif (card && scroller) {\n\t\t\t\t\t\tvar cardTop = card.getBoundingClientRect().top + card.clientTop;\n\t\t\t\t\t\tvar toolbarHeight = viewer ? (parseFloat(viewer.style.getPropertyValue('--diff-toolbar-height')) || 0) : 0;\n\t\t\t\t\t\tvar scrollerTop = scroller.getBoundingClientRect().top + toolbarHeight;\n\t\t\t\t\t\tif (cardTop < scrollerTop) {\n\t\t\t\t\t\t\tscroller.scrollTop -= (scrollerTop - cardTop);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tif (inlineBody) {\n\t\t\t\t\tif (newState) {\n\t\t\t\t\t\tinlineBody.style.maxHeight = inlineBody.scrollHeight + 'px';\n\t\t\t\t\t\tsetTimeout(function() { inlineBody.style.maxHeight = ''; }, 300);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tinlineBody.style.maxHeight = inlineBody.scrollHeight + 'px';\n\t\t\t\t\t\tinlineBody.offsetHeight;\n\t\t\t\t\t\tinlineBody.style.maxHeight = '0';\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tif (splitBody) {\n\t\t\t\t\tif (newState) {\n\t\t\t\t\t\tsplitBody.style.maxHeight = splitBody.scrollHeight + 'px';\n\t\t\t\t\t\tsetTimeout(function() { splitBody.style.maxHeight = ''; }, 300);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tsplitBody.style.maxHeight = splitBody.scrollHeight + 'px';\n\t\t\t\t\t\tsplitBody.offsetHeight;\n\t\t\t\t\t\tsplitBody.style.maxHeight = '0';\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tif (chevron) chevron.classList.toggle('rotate-90', newState);\n\t\t\t\tif (chevronSplit) chevronSplit.classList.toggle('rotate-90', newState);\n\n\t\t\t\tviewer.querySelectorAll('[data-diff-toggle=\"' + idx + '\"]').forEach(function(el) {\n\t\t\t\t\tif (newState) el.removeAttribute('data-collapsed');\n\t\t\t\t\telse el.setAttribute('data-collapsed', '1');\n\t\t\t\t});\n\n\t\t\t\tif (!newState) [element('diff-file-' + idx), element('diff-file-split-' + idx)].forEach(function(card) { if (card) { card.style.minHeight = ''; delete card._diffScrollAnchor; delete card._diffReadingAnchor; } });\n                diffFileStateBucket()[idx] = newState;\n                if (window._setDiffSlotState) [element('diff-file-' + idx), element('diff-file-split-' + idx)].forEach(function(slot) { window._setDiffSlotState(slot,newState); });\n                if (!deferRefresh && window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);\n\t\t\t}\n\n\t\t\tfunction toggleAllDiffFiles(expand) {\n\n                if (!viewer) return;\n                var count = parseInt(viewer.dataset.fileCount || '0');\n                for (var i=0; i<count; i++) {\n                    if ((diffFileStateBucket()[i] !== false) !== expand) toggleDiffFile(i,true);\n                }\n                if (window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);\n            }\n\n\t\t\t// Restore persisted expand/collapse state after initial render and after\n\t\t\t// HTMX swaps. Deferred file-card swaps render expanded by default, so the\n\t\t\t// saved state must be re-applied to the body, chevrons, and header shape.\n\t\t\tfunction restoreFileState() {\n\n\t\t\t\tif (!viewer || !window._diffFileState) return;\n\t\t\t\tvar state = diffFileStateBucket();\n\t\t\t\tvar count = parseInt(viewer.dataset.fileCount || '0');\n\t\t\t\tfor (var i = 0; i < count; i++) {\n\t\t\t\t\tif (state.hasOwnProperty(i)) {\n\t\t\t\t\t\tvar savedExpanded = state[i];\n                        if (window._setDiffSlotState) [element('diff-file-' + i), element('diff-file-split-' + i)].forEach(function(slot) { window._setDiffSlotState(slot,savedExpanded); });\n\t\t\t\t\t\tvar bodies = [\n\t\t\t\t\t\t\telement('diff-body-' + i),\n\t\t\t\t\t\t\telement('diff-body-split-' + i)\n\t\t\t\t\t\t];\n\t\t\t\t\t\tvar chevrons = [\n\t\t\t\t\t\t\telement('diff-chevron-' + i),\n\t\t\t\t\t\t\telement('diff-chevron-split-' + i)\n\t\t\t\t\t\t];\n\t\t\t\t\t\tbodies.forEach(function(body) {\n\t\t\t\t\t\t\tif (!body) return;\n\t\t\t\t\t\t\tbody.style.transition = 'none';\n\t\t\t\t\t\t\tbody.style.maxHeight = savedExpanded ? '' : '0';\n\t\t\t\t\t\t\tbody.offsetHeight;\n\t\t\t\t\t\t\tbody.style.transition = '';\n\t\t\t\t\t\t});\n\t\t\t\t\t\tchevrons.forEach(function(c) {\n\t\t\t\t\t\t\tif (!c) return;\n\t\t\t\t\t\t\tvar previousTransition = c.style.transition;\n\t\t\t\t\t\t\tc.style.transition = 'none';\n\t\t\t\t\t\t\tc.classList.toggle('rotate-90', savedExpanded);\n\t\t\t\t\t\t\tc.style.transition = previousTransition;\n\t\t\t\t\t\t});\n\t\t\t\t\t\tviewer.querySelectorAll('[data-diff-toggle=\"' + i + '\"]').forEach(function(el) {\n\t\t\t\t\t\t\tif (savedExpanded) el.removeAttribute('data-collapsed');\n\t\t\t\t\t\t\telse el.setAttribute('data-collapsed', '1');\n\t\t\t\t\t\t});\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t};\n            restoreFileState();\n\n\t\t\tfunction copyDiffFilePath(ev, button) {\n\t\t\t\tif (ev) {\n\t\t\t\t\tev.preventDefault();\n\t\t\t\t\tev.stopPropagation();\n\t\t\t\t}\n\t\t\t\tvar text = button && button.dataset ? button.dataset.copyPath : '';\n\t\t\t\tif (!text) {\n\t\t\t\t\tif (window.showToast) window.showToast('No file path to copy', 'failed');\n\t\t\t\t\treturn;\n\t\t\t\t}\n\n\t\t\t\tfunction setCopiedState() {\n\t\t\t\t\tif (!button) return;\n\t\t\t\t\tvar originalHTML = button.innerHTML;\n\t\t\t\t\tbutton.classList.add('btn-success');\n\t\t\t\t\tbutton.innerHTML = '<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M5 13l4 4L19 7\"></path></svg>';\n\t\t\t\t\tsetTimeout(function() {\n\t\t\t\t\t\tbutton.classList.remove('btn-success');\n\t\t\t\t\t\tbutton.innerHTML = originalHTML;\n\t\t\t\t\t}, 1200);\n\t\t\t\t}\n\n\t\t\t\tfunction onCopySuccess() {\n\t\t\t\t\tsetCopiedState();\n\t\t\t\t}\n\n\t\t\t\tfunction onCopyFailure() {\n\t\t\t\t\tif (window.showToast) window.showToast('Failed to copy file path', 'failed');\n\t\t\t\t}\n\n\t\t\t\tfunction fallbackCopy() {\n\t\t\t\t\tvar textarea = document.createElement('textarea');\n\t\t\t\t\ttextarea.value = text;\n\t\t\t\t\ttextarea.setAttribute('readonly', '');\n\t\t\t\t\ttextarea.style.position = 'fixed';\n\t\t\t\t\ttextarea.style.opacity = '0';\n\t\t\t\t\tdocument.body.appendChild(textarea);\n\t\t\t\t\ttextarea.select();\n\t\t\t\t\ttextarea.setSelectionRange(0, textarea.value.length);\n\t\t\t\t\ttry {\n\t\t\t\t\t\tif (document.execCommand('copy')) onCopySuccess();\n\t\t\t\t\t\telse onCopyFailure();\n\t\t\t\t\t} catch (e) {\n\t\t\t\t\t\tonCopyFailure();\n\t\t\t\t\t} finally {\n\t\t\t\t\t\tdocument.body.removeChild(textarea);\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tif (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {\n\t\t\t\t\tnavigator.clipboard.writeText(text).then(onCopySuccess).catch(fallbackCopy);\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tfallbackCopy();\n\t\t\t}\n\n\t\t\tfunction persistDiffViewPreference(mode) {\n\t\t\t\ttry {\n\t\t\t\t\tfetch('/ui/preferences', {\n\t\t\t\t\t\tmethod: 'POST',\n\t\t\t\t\t\theaders: { 'Content-Type': 'application/json' },\n\t\t\t\t\t\tbody: JSON.stringify({ diff_view: mode }),\n\t\t\t\t\t\tkeepalive: true\n\t\t\t\t\t}).catch(function() {});\n\t\t\t\t} catch (_) {}\n\t\t\t}\n\n\t\t\tfunction switchDiffView(mode, persist) {\n\t\t\t\tvar inlineEl = element('diff-content-inline');\n\t\t\t\tvar splitEl = element('diff-content-split');\n\t\t\t\tvar btnInline = element('diff-btn-inline');\n\t\t\t\tvar btnSplit = element('diff-btn-split');\n\t\t\t\tif (!inlineEl || !splitEl || !btnInline || !btnSplit) return;\n\n\t\t\t\tvar scroll = window._captureDiffScroll ? window._captureDiffScroll(viewer) : null;\n                if (mode === 'split') {\n\t\t\t\t\tinlineEl.classList.add('hidden');\n\t\t\t\t\tsplitEl.classList.remove('hidden');\n\t\t\t\t\tbtnSplit.classList.add('btn-active');\n\t\t\t\t\tbtnInline.classList.remove('btn-active');\n\t\t\t\t} else {\n\t\t\t\t\tsplitEl.classList.add('hidden');\n\t\t\t\t\tinlineEl.classList.remove('hidden');\n\t\t\t\t\tbtnInline.classList.add('btn-active');\n\t\t\t\t\tbtnSplit.classList.remove('btn-active');\n\t\t\t\t}\n\t\t\t\tif (window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);\n\t\t\t\tif (window._restoreDiffScroll) window._restoreDiffScroll(scroll, true, viewer);\n                if (persist !== false) {\n\t\t\t\t\tpersistDiffViewPreference(mode === 'split' ? 'split' : 'inline');\n\t\t\t\t}\n\t\t\t}\n\n\t\t\t// Inline comment functions — always active, no review mode toggle needed\n\t\t\tfunction closeReviewForm(formRow) {\n\t\t\t\tif (!formRow) return;\n\t\t\t\tvar lineRow = findLineRowForComment(formRow);\n\t\t\t\tif (lineRow) lineRow.classList.remove('diff-review-line-open');\n\t\t\t\tif (formRow.dataset.mode === 'edit') {\n\t\t\t\t\tfindInlineCommentRows(lineRow).forEach(function(commentRow) {\n\t\t\t\t\t\tcommentRow.style.display = '';\n\t\t\t\t\t});\n\t\t\t\t\tif (formRow.dataset.deleted) { formRow.remove(); return; }\n\t\t\t\t\tvar restoredRow = buildInlineCommentRow({\n\t\t\t\t\t\tid: formRow.dataset.commentId || '',\n\t\t\t\t\t\tfilePath: formRow.dataset.filePath || '',\n\t\t\t\t\t\tlineNum: formRow.dataset.lineNum || '',\n\t\t\t\t\t\tlineType: formRow.dataset.lineType || '',\n\t\t\t\t\t\tcommentText: formRow.dataset.originalText || ''\n\t\t\t\t\t}, formRow.dataset.reviewLayout || 'inline');\n\t\t\t\t\tformRow.replaceWith(restoredRow);\n\t\t\t\t\tfocusReviewCommentEditButton(restoredRow);\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tformRow.remove();\n\t\t\t}\n\n\t\t\tfunction closeOpenReviewForms(exceptForm) {\n\n\t\t\t\tif (!viewer) return;\n\t\t\t\tviewer.querySelectorAll('.review-comment-form').forEach(function(formRow) {\n\t\t\t\t\tif (formRow !== exceptForm) {\n\t\t\t\t\t\tcloseReviewForm(formRow);\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction reviewFormInnerHtml(submitLabel) {\n\t\t\t\treturn '<div class=\"review-comment-shell rounded-lg border border-base-300 bg-base-100 p-3\">' +\n\t\t\t\t\t'<textarea class=\"review-comment-textarea block w-full font-sans bg-transparent text-base-content placeholder:text-base-content/50\" placeholder=\"Add review comment...\" rows=\"2\" autofocus style=\"resize: none;\"></textarea>' +\n\t\t\t\t\t'<div class=\"review-comment-actions mt-3 flex items-center justify-end gap-2\">' +\n\t\t\t\t\t'<button type=\"button\" class=\"btn btn-sm btn-ghost review-cancel-btn\">Cancel</button>' +\n\t\t\t\t\t'<button type=\"button\" class=\"btn btn-sm btn-success review-submit-btn\">' + escapeHtml(submitLabel || 'Comment') + '</button>' +\n\t\t\t\t\t'</div>' +\n\t\t\t\t\t'</div>';\n\t\t\t}\n\n\t\t\tfunction buildReviewFormRow(options) {\n\t\t\t\tvar formRow = document.createElement('tr');\n\t\t\t\tformRow.className = 'review-comment-form';\n\t\t\t\tformRow.dataset.mode = options.mode || 'new';\n\t\t\t\tformRow.dataset.commentId = options.commentId || '';\n\t\t\t\tformRow.dataset.filePath = options.filePath || '';\n\t\t\t\tformRow.dataset.lineNum = options.lineNum || '';\n\t\t\t\tformRow.dataset.lineType = options.lineType || '';\n\t\t\t\tformRow.dataset.reviewLayout = options.layout || 'inline';\n\t\t\t\tformRow.dataset.originalText = options.originalText || '';\n\t\t\t\tif ((options.layout || 'inline') === 'split') {\n\t\t\t\t\tformRow.innerHTML = '<td class=\"diff-line-num px-2 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-content px-3 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-num px-2 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"p-2 bg-base-200\">' + reviewFormInnerHtml(options.submitLabel) + '</td>';\n\t\t\t\t} else {\n\t\t\t\t\tformRow.innerHTML = '<td class=\"diff-line-num px-2 py-0 w-12 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-num px-2 py-0 w-12 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"p-2 bg-base-200\">' + reviewFormInnerHtml(options.submitLabel) + '</td>';\n\t\t\t\t}\n\t\t\t\tvar textarea = formRow.querySelector('textarea');\n\t\t\t\ttextarea.value = options.initialText || '';\n\t\t\t\ttextarea.addEventListener('keydown', function(e) {\n\t\t\t\t\tif (e.key === 'Escape') {\n\t\t\t\t\t\tcloseReviewForm(formRow);\n\t\t\t\t\t} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {\n\t\t\t\t\t\te.preventDefault();\n\t\t\t\t\t\tif (e.repeat) return;\n\t\t\t\t\t\tif (formRow.dataset.mode === 'edit') {\n\t\t\t\t\t\t\tupdateReviewComment(formRow);\n\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\tsubmitReviewComment(options.taskId, options.filePath, options.lineNum, options.lineType, textarea.value, formRow);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t\tformRow.querySelector('.review-submit-btn').addEventListener('click', function() {\n\t\t\t\t\tif (formRow.dataset.mode === 'edit') {\n\t\t\t\t\t\tupdateReviewComment(formRow);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tsubmitReviewComment(options.taskId, options.filePath, options.lineNum, options.lineType, textarea.value, formRow);\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t\tformRow.querySelector('.review-cancel-btn').addEventListener('click', function() {\n\t\t\t\t\tcloseReviewForm(formRow);\n\t\t\t\t});\n\t\t\t\treturn formRow;\n\t\t\t}\n\n\t\t\tfunction openInlineCommentForm(row) {\n\n\t\t\t\tif (!viewer) return;\n\n\t\t\t\tvar filePath = row.dataset.filePath;\n\t\t\t\tvar lineNum = row.dataset.lineNum;\n\t\t\t\tvar lineType = row.dataset.lineType;\n\t\t\t\tvar taskId = viewer.dataset.taskId;\n\n\t\t\t\tif (!filePath || !lineNum || !taskId) return;\n\t\t\t\tvar existingForm = row.nextElementSibling;\n\t\t\t\tif (existingForm && existingForm.classList.contains('review-comment-form')) {\n\t\t\t\t\tcloseReviewForm(existingForm);\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tcloseOpenReviewForms();\n\t\t\t\tvar formRow = buildReviewFormRow({\n\t\t\t\t\tmode: 'new',\n\t\t\t\t\tlayout: row.dataset.reviewLayout || 'inline',\n\t\t\t\t\ttaskId: taskId,\n\t\t\t\t\tfilePath: filePath,\n\t\t\t\t\tlineNum: lineNum,\n\t\t\t\t\tlineType: lineType,\n\t\t\t\t\tsubmitLabel: 'Comment'\n\t\t\t\t});\n\t\t\t\trow.parentNode.insertBefore(formRow, row.nextSibling);\n\t\t\t\trow.classList.add('diff-review-line-open');\n\t\t\t\trequestAnimationFrame(function() {\n\t\t\t\t\tvar textarea = formRow.querySelector('.review-comment-textarea');\n\t\t\t\t\tif (!textarea) return;\n\t\t\t\t\ttextarea.focus();\n\t\t\t\t\ttextarea.setSelectionRange(textarea.value.length, textarea.value.length);\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction handleAddCommentClick(ev) {\n\t\t\t\tev.stopPropagation();\n\t\t\t\tvar btn = ev.target.closest('.diff-add-comment-btn');\n\t\t\t\tif (!btn) return;\n\t\t\t\tvar row = btn.closest('tr.diff-review-line');\n\t\t\t\tif (!row) return;\n\t\t\t\tif (!row.dataset.lineNum || row.dataset.lineNum === '0') return;\n\t\t\t\topenInlineCommentForm(row);\n\t\t\t}\n\n\t\t\tfunction cancelReview() {\n\n\t\t\t\tif (!viewer) return;\n\t\t\t\tvar taskId = viewer.dataset.taskId;\n\t\t\t\tif (!taskId) return;\n\n\t\t\t\t// Delete all comments for this task via the API, then reload the page\n\t\t\t\tfetch(taskReviewURL(taskId), { method: 'GET' })\n\t\t\t\t\t.then(function() {\n\t\t\t\t\t\twindow.location.reload();\n\t\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction escapeHtml(value) {\n\t\t\t\treturn String(value || '')\n\t\t\t\t\t.replace(/&/g, '&amp;')\n\t\t\t\t\t.replace(/</g, '&lt;')\n\t\t\t\t\t.replace(/>/g, '&gt;')\n\t\t\t\t\t.replace(/\\\"/g, '&quot;')\n\t\t\t\t\t.replace(/'/g, '&#39;');\n\t\t\t}\n\n\t\t\tfunction findLineRowForComment(commentRow) {\n\t\t\t\tvar cursor = commentRow ? commentRow.previousElementSibling : null;\n\t\t\t\twhile (cursor) {\n\t\t\t\t\tif (cursor.classList && cursor.classList.contains('diff-review-line')) {\n\t\t\t\t\t\treturn cursor;\n\t\t\t\t\t}\n\t\t\t\t\tcursor = cursor.previousElementSibling;\n\t\t\t\t}\n\t\t\t\treturn null;\n\t\t\t}\n\n\t\t\tfunction findInlineCommentRows(lineRow) {\n\t\t\t\tvar rows = [];\n\t\t\t\tif (!lineRow) return rows;\n\t\t\t\tvar filePath = lineRow.dataset.filePath || '';\n\t\t\t\tvar lineNum = lineRow.dataset.lineNum || '';\n\t\t\t\tvar lineType = lineRow.dataset.lineType || '';\n\t\t\t\tvar cursor = lineRow.nextElementSibling;\n\t\t\t\twhile (cursor) {\n\t\t\t\t\tif (cursor.classList && cursor.classList.contains('diff-review-line')) {\n\t\t\t\t\t\tbreak;\n\t\t\t\t\t}\n\t\t\t\t\tif (cursor.classList && cursor.classList.contains('review-inline-comment')) {\n\t\t\t\t\t\tif (cursor.dataset.filePath === filePath && cursor.dataset.lineNum === lineNum && cursor.dataset.lineType === lineType) {\n\t\t\t\t\t\t\trows.push(cursor);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t\tcursor = cursor.nextElementSibling;\n\t\t\t\t}\n\t\t\t\treturn rows;\n\t\t\t}\n\n\t\t\tfunction extractCreatedComment(html, filePath, lineNum, lineType, fallbackText) {\n\t\t\t\tvar temp = document.createElement('div');\n\t\t\t\ttemp.innerHTML = html;\n\t\t\t\tvar items = temp.querySelectorAll('.review-comment-item');\n\t\t\t\tvar match = null;\n\t\t\t\titems.forEach(function(item) {\n\t\t\t\t\tif (item.dataset.filePath === filePath && item.dataset.lineNumber === String(lineNum) && item.dataset.lineType === lineType) {\n\t\t\t\t\t\tmatch = item;\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t\tif (!match) {\n\t\t\t\t\treturn {\n\t\t\t\t\t\tid: '',\n\t\t\t\t\t\tfilePath: filePath,\n\t\t\t\t\t\tlineNum: String(lineNum),\n\t\t\t\t\t\tlineType: lineType,\n\t\t\t\t\t\tcommentText: fallbackText\n\t\t\t\t\t};\n\t\t\t\t}\n\t\t\t\tvar textEl = match.querySelector('p');\n\t\t\t\treturn {\n\t\t\t\t\tid: match.dataset.commentId || '',\n\t\t\t\t\tfilePath: filePath,\n\t\t\t\t\tlineNum: String(lineNum),\n\t\t\t\t\tlineType: lineType,\n\t\t\t\t\tcommentText: textEl ? textEl.textContent : fallbackText\n\t\t\t\t};\n\t\t\t}\n\n\t\t\tfunction parseReviewCommentsFromListHtml(html) {\n\t\t\t\tvar temp = document.createElement('div');\n\t\t\t\ttemp.innerHTML = html;\n\t\t\t\tvar comments = [];\n\t\t\t\ttemp.querySelectorAll('.review-comment-item').forEach(function(item) {\n\t\t\t\t\tvar textEl = item.querySelector('p');\n\t\t\t\t\tcomments.push({\n\t\t\t\t\t\tid: item.dataset.commentId || '',\n\t\t\t\t\t\tfilePath: item.dataset.filePath || '',\n\t\t\t\t\t\tlineNum: item.dataset.lineNumber || '',\n\t\t\t\t\t\tlineType: item.dataset.lineType || 'new',\n\t\t\t\t\t\tcommentText: textEl ? textEl.textContent : ''\n\t\t\t\t\t});\n\t\t\t\t});\n\t\t\t\treturn comments;\n\t\t\t}\n\n\t\t\tfunction reviewCommentLineKey(filePath, lineNum, lineType) {\n\t\t\t\treturn String(filePath || '') + '::' + String(lineNum || '') + '::' + String(lineType || 'new');\n\t\t\t}\n\n\t\t\tfunction setReviewToolbarEnabled(commentCountOrFlag) {\n\t\t\t\tvar toolbar = element('review-toolbar');\n\t\t\t\tif (!toolbar) return;\n\t\t\t\tvar submitBtn = toolbar.querySelector('button[hx-post]');\n\t\t\t\tif (!submitBtn) return;\n\t\t\t\tvar count = typeof commentCountOrFlag === 'number' ? commentCountOrFlag : (commentCountOrFlag ? 1 : 0);\n\t\t\t\tif (count > 0) {\n\t\t\t\t\tsubmitBtn.removeAttribute('disabled');\n\t\t\t\t} else {\n\t\t\t\t\tsubmitBtn.setAttribute('disabled', 'disabled');\n\t\t\t\t}\n\t\t\t\tvar badge = submitBtn.querySelector('[data-review-comment-count]');\n\t\t\t\tif (badge) {\n\t\t\t\t\tbadge.textContent = String(count);\n\t\t\t\t\tbadge.hidden = count <= 0;\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tfunction applyDiffReviewComments(root, grouped) {\n\t\t\t\t// Preserve the live textarea and restore the latest saved text on Cancel.\n\t\t\t\tvar forms = new Map();\n\t\t\t\troot.querySelectorAll('tr.review-comment-form').forEach(function(form) {\n\t\t\t\t\tforms.set(findLineRowForComment(form), form);\n\t\t\t\t\tif (form.dataset.mode === 'edit') form.dataset.deleted = 'true';\n\t\t\t\t});\n\t\t\t\tvar focusedLine, focusedId;\n\t\t\t\troot.querySelectorAll('tr.review-inline-comment').forEach(function(commentRow) {\n\t\t\t\t\tif (commentRow.contains(document.activeElement) && document.activeElement.matches('.review-edit-btn')) {\n\t\t\t\t\t\tfocusedLine = findLineRowForComment(commentRow);\n\t\t\t\t\t\tfocusedId = commentRow.dataset.commentId;\n\t\t\t\t\t}\n\t\t\t\t\tcommentRow.remove();\n\t\t\t\t});\n\t\t\t\troot.querySelectorAll('tr.diff-review-line').forEach(function(lineRow) {\n\t\t\t\t\tvar form = forms.get(lineRow);\n\t\t\t\t\tif (!form) lineRow.classList.remove('diff-review-line-open');\n\t\t\t\t\tvar key = reviewCommentLineKey(lineRow.dataset.filePath, lineRow.dataset.lineNum, lineRow.dataset.lineType);\n\t\t\t\t\t(grouped[key] || []).forEach(function(comment) {\n\t\t\t\t\t\tif (form && form.dataset.mode === 'edit' && form.dataset.commentId === comment.id) {\n\t\t\t\t\t\t\tform.dataset.originalText = comment.commentText;\n\t\t\t\t\t\t\tdelete form.dataset.deleted;\n\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t}\n\t\t\t\t\t\tinsertInlineCommentRow(lineRow, comment);\n\t\t\t\t\t});\n\t\t\t\t});\n\t\t\t\tif (focusedLine) {\n\t\t\t\t\tfocusReviewCommentEditButton(findInlineCommentRows(focusedLine).find(row => row.dataset.commentId === focusedId));\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tfunction syncReviewCommentsFromListHtml(html) {\n\n\t\t\t\tif (!viewer) return;\n\t\t\t\tvar comments = parseReviewCommentsFromListHtml(html);\n\t\t\t\tvar grouped = {};\n\t\t\t\tcomments.forEach(function(comment) {\n\t\t\t\t\tvar key = reviewCommentLineKey(comment.filePath, comment.lineNum, comment.lineType);\n\t\t\t\t\tif (!grouped[key]) grouped[key] = [];\n\t\t\t\t\tgrouped[key].push(comment);\n\t\t\t\t});\n\n\t\t\t\t// Detached chunks are outside querySelectorAll(viewer), but are\n\t\t\t\t// restored verbatim when scrolling or switching layouts.\n\t\t\t\tvar roots = [viewer];\n\t\t\t\tviewer.querySelectorAll('[data-chunk-index]').forEach(function(chunk) {\n\t\t\t\t\tif (chunk._saved) roots.push(chunk._saved);\n\t\t\t\t});\n\t\t\t\tviewer._diffReviewComments = grouped;\n\t\t\t\troots.forEach(function(root) { applyDiffReviewComments(root, grouped); });\n\n\t\t\t\tsetReviewToolbarEnabled(comments.length);\n\t\t\t}\n\n\t\t\tfunction refreshReviewComments(taskId) {\n\t\t\t\tif (!taskId) return Promise.resolve();\n\t\t\t\t// Keep the refresh scoped to the viewer that issued the mutation.\n\t\t\t\tvar previous = viewer?._diffReviewComments;\n\t\t\t\treturn fetch(taskReviewURL(taskId), {\n\t\t\t\t\theaders: { 'HX-Request': 'true' }\n\t\t\t\t})\n\t\t\t\t.then(function(resp) {\n\t\t\t\t\tif (!resp.ok) throw new Error('failed to load review comments');\n\t\t\t\t\treturn resp.text();\n\t\t\t\t})\n\t\t\t\t.then(function(html) {\n\t\t\t\t\tif (viewer?.isConnected && viewer.dataset.taskId === taskId && previous === viewer._diffReviewComments) syncReviewCommentsFromListHtml(html);\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction renderInlineCommentBox(comment) {\n\t\t\t\tvar text = escapeHtml(comment.commentText || '');\n\t\t\t\treturn '<div class=\"review-inline-comment-box p-2 pl-3 text-xs cursor-text\" data-comment-id=\"' + escapeHtml(comment.id || '') + '\" onclick=\"startEditReviewComment(event)\">' +\n\t\t\t\t\t'<span class=\"review-inline-comment-bar\"></span>' +\n\t\t\t\t\t'<button type=\"button\" class=\"btn btn-circle btn-ghost btn-xs review-edit-btn\" onclick=\"startEditReviewComment(event)\" aria-label=\"Edit review comment\">' +\n\t\t\t\t\t\t'<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z\"></path></svg>' +\n\t\t\t\t\t'</button>' +\n\t\t\t\t\t'<button type=\"button\" class=\"btn btn-circle btn-ghost btn-xs review-delete-btn\" onclick=\"deleteReviewComment(event)\" aria-label=\"Delete review comment\">' +\n\t\t\t\t\t\t'<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M6 18L18 6M6 6l12 12\"></path></svg>' +\n\t\t\t\t\t'</button>' +\n\t\t\t\t\t'<p class=\"review-comment-text whitespace-pre-wrap break-words\">' + text + '</p>' +\n\t\t\t\t\t'</div>';\n\t\t\t}\n\n\t\t\tfunction buildInlineCommentRow(comment, layout) {\n\t\t\t\tvar commentRow = document.createElement('tr');\n\t\t\t\tcommentRow.className = 'review-inline-comment';\n\t\t\t\tcommentRow.dataset.commentId = comment.id || '';\n\t\t\t\tcommentRow.dataset.filePath = comment.filePath || '';\n\t\t\t\tcommentRow.dataset.lineNum = comment.lineNum || '';\n\t\t\t\tcommentRow.dataset.lineType = comment.lineType || '';\n\t\t\t\tcommentRow.dataset.reviewLayout = layout || 'inline';\n\t\t\t\tif ((layout || 'inline') === 'split') {\n\t\t\t\t\tcommentRow.innerHTML = '<td class=\"diff-line-num px-2 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-content px-3 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-num px-2 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"p-0 bg-warning/15 align-top\">' + renderInlineCommentBox(comment) + '</td>';\n\t\t\t\t} else {\n\t\t\t\t\tcommentRow.innerHTML = '<td class=\"diff-line-num px-2 py-0 w-12 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-num px-2 py-0 w-12 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"p-0 bg-warning/15 align-top\">' + renderInlineCommentBox(comment) + '</td>';\n\t\t\t\t}\n\t\t\t\treturn commentRow;\n\t\t\t}\n\n\t\t\tfunction insertInlineCommentRow(lineRow, comment) {\n\t\t\t\tif (!lineRow) return;\n\t\t\t\tvar layout = (lineRow.dataset && lineRow.dataset.reviewLayout) ? lineRow.dataset.reviewLayout : 'inline';\n\t\t\t\tvar commentRow = buildInlineCommentRow({\n\t\t\t\t\tid: comment.id || '',\n\t\t\t\t\tfilePath: lineRow.dataset.filePath || comment.filePath || '',\n\t\t\t\t\tlineNum: lineRow.dataset.lineNum || comment.lineNum || '',\n\t\t\t\t\tlineType: lineRow.dataset.lineType || comment.lineType || '',\n\t\t\t\t\tcommentText: comment.commentText || ''\n\t\t\t\t}, layout);\n\t\t\t\tvar insertionPoint = lineRow;\n\t\t\t\twhile (insertionPoint.nextElementSibling && insertionPoint.nextElementSibling.classList && insertionPoint.nextElementSibling.classList.contains('review-inline-comment')) {\n\t\t\t\t\tinsertionPoint = insertionPoint.nextElementSibling;\n\t\t\t\t}\n\t\t\t\tlineRow.parentNode.insertBefore(commentRow, insertionPoint.nextElementSibling);\n\t\t\t}\n\n\t\t\tfunction startEditReviewComment(ev) {\n\t\t\t\tvar target = ev.target;\n\t\t\t\tif (target && target.closest && target.closest('.review-delete-btn')) {\n\t\t\t\t\tev.stopPropagation();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tev.stopPropagation();\n\t\t\t\tvar row = ev.target.closest('tr.review-inline-comment');\n\t\t\t\tif (!row) return;\n\t\t\t\tcloseOpenReviewForms();\n\t\t\t\tvar lineRow = findLineRowForComment(row);\n\t\t\t\tif (!lineRow) return;\n\n\t\t\t\tif (!viewer || !viewer.dataset) return;\n\t\t\t\tvar textEl = row.querySelector('.review-comment-text');\n\t\t\t\tvar currentText = textEl ? textEl.textContent : '';\n\t\t\t\tfindInlineCommentRows(lineRow).forEach(function(commentRow) {\n\t\t\t\t\tcommentRow.style.display = 'none';\n\t\t\t\t});\n\t\t\t\tvar formRow = buildReviewFormRow({\n\t\t\t\t\tmode: 'edit',\n\t\t\t\t\tlayout: row.dataset.reviewLayout || 'inline',\n\t\t\t\t\ttaskId: viewer.dataset.taskId || '',\n\t\t\t\t\tcommentId: row.dataset.commentId || '',\n\t\t\t\t\tfilePath: row.dataset.filePath || '',\n\t\t\t\t\tlineNum: row.dataset.lineNum || '',\n\t\t\t\t\tlineType: row.dataset.lineType || '',\n\t\t\t\t\tinitialText: currentText,\n\t\t\t\t\toriginalText: currentText,\n\t\t\t\t\tsubmitLabel: 'Update'\n\t\t\t\t});\n\t\t\t\trow.replaceWith(formRow);\n\t\t\t\tlineRow.classList.add('diff-review-line-open');\n\t\t\t\tvar editTextarea = formRow.querySelector('textarea');\n\t\t\t\tif (editTextarea) {\n\t\t\t\t\teditTextarea.focus();\n\t\t\t\t\teditTextarea.setSelectionRange(editTextarea.value.length, editTextarea.value.length);\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tfunction focusReviewCommentEditButton(commentRow) {\n\t\t\t\tvar btn = commentRow && commentRow.querySelector ? commentRow.querySelector('.review-edit-btn') : null;\n\t\t\t\tif (btn) btn.focus();\n\t\t\t}\n\n\t\t\tfunction scopedReviewURL(path) {\n                var detail = viewer.closest('[data-task-workspace-root], #task-detail-content');\n                var projectId = detail && detail.dataset ? detail.dataset.projectId : '';\n                if (!projectId) projectId = new URLSearchParams(window.location.search).get('project_id') || '';\n                return path + (projectId ? '?project_id=' + encodeURIComponent(projectId) : '');\n            }\n\n            function taskReviewURL(taskId) {\n                return scopedReviewURL('/tasks/' + encodeURIComponent(taskId) + '/reviews');\n            }\n\n            function reviewMutationURL(commentId) {\n                return scopedReviewURL('/reviews/' + encodeURIComponent(commentId));\n            }\n\n            function updateReviewComment(formRow) {\n\t\t\t\tif (!formRow) return;\n\n\t\t\t\tvar taskId = viewer && viewer.dataset ? viewer.dataset.taskId : '';\n\t\t\t\tvar commentId = formRow.dataset.commentId;\n\t\t\t\tif (!commentId) return;\n\t\t\t\tvar textarea = formRow.querySelector('textarea');\n\t\t\t\tif (!textarea) return;\n\t\t\t\tvar text = textarea.value.trim();\n\t\t\t\tif (!text) return;\n\t\t\t\tvar formData = new URLSearchParams();\n\t\t\t\tformData.append('comment_text', text);\n\t\t\t\tfetch(reviewMutationURL(commentId), {\n\t\t\t\t\tmethod: 'PATCH',\n\t\t\t\t\theaders: { 'Content-Type': 'application/x-www-form-urlencoded', 'HX-Request': 'true' },\n\t\t\t\t\tbody: formData.toString()\n\t\t\t\t})\n\t\t\t\t.then(async function(resp) {\n\t\t\t\t\tif (await window.openVibelyPermissionErrors?.fetch(resp)) return null;\n\t\t\t\t\tif (!resp.ok) throw new Error('failed to save comment');\n\t\t\t\t\tformRow.dataset.originalText = text;\n\t\t\t\t\tcloseReviewForm(formRow);\n\t\t\t\t\tif (taskId) {\n\t\t\t\t\t\trefreshReviewComments(taskId).catch(function(err) {\n\t\t\t\t\t\t\tconsole.error(err);\n\t\t\t\t\t\t});\n\t\t\t\t\t}\n\t\t\t\t})\n\t\t\t\t.catch(function(err) {\n\t\t\t\t\tconsole.error(err);\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction deleteReviewComment(ev) {\n\t\t\t\tev.stopPropagation();\n\t\t\t\tvar row = ev.target.closest('tr.review-inline-comment, tr.review-comment-form');\n\t\t\t\tif (!row) return;\n\n\t\t\t\tvar taskId = viewer && viewer.dataset ? viewer.dataset.taskId : '';\n\t\t\t\tvar commentId = row.dataset.commentId;\n\t\t\t\tif (!commentId) return;\n\t\t\t\tvar lineRow = findLineRowForComment(row);\n\t\t\t\tfetch(reviewMutationURL(commentId), {\n\t\t\t\t\tmethod: 'DELETE',\n\t\t\t\t\theaders: { 'HX-Request': 'true' }\n\t\t\t\t})\n\t\t\t\t.then(async function(resp) {\n\t\t\t\t\tif (await window.openVibelyPermissionErrors?.fetch(resp)) return null;\n\t\t\t\t\tif (!resp.ok) throw new Error('failed to delete comment');\n\t\t\t\t\trow.remove();\n\t\t\t\t\tif (lineRow) lineRow.classList.remove('diff-review-line-open');\n\t\t\t\t\tif (taskId) {\n\t\t\t\t\t\trefreshReviewComments(taskId).catch(function(err) {\n\t\t\t\t\t\t\tconsole.error(err);\n\t\t\t\t\t\t});\n\t\t\t\t\t}\n\t\t\t\t})\n\t\t\t\t.catch(function(err) {\n\t\t\t\t\tconsole.error(err);\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction submitReviewComment(taskId, filePath, lineNum, lineType, text, formRow) {\n\t\t\t\tif (!formRow || formRow.dataset.saving === 'true' || !text.trim()) return;\n\n\t\t\t\t// Claim this editor before fetch so keyboard and button events share one save.\n\t\t\t\tformRow.dataset.saving = 'true';\n\t\t\t\tvar submitButton = formRow.querySelector('.review-submit-btn');\n\t\t\t\tsubmitButton.disabled = true;\n\n\t\t\t\tvar formData = new URLSearchParams();\n\t\t\t\tformData.append('file_path', filePath);\n\t\t\t\tformData.append('line_number', lineNum);\n\t\t\t\tformData.append('line_type', lineType);\n\t\t\t\tformData.append('comment_text', text);\n\n\t\t\t\tfetch(taskReviewURL(taskId), {\n\t\t\t\t\tmethod: 'POST',\n\t\t\t\t\theaders: { 'Content-Type': 'application/x-www-form-urlencoded', 'HX-Request': 'true' },\n\t\t\t\t\tbody: formData.toString()\n\t\t\t\t})\n\t\t\t\t.then(async function(resp) {\n\t\t\t\t\tif (await window.openVibelyPermissionErrors?.fetch(resp)) return null;\n\t\t\t\t\tif (!resp.ok) throw new Error('failed to add review comment');\n\t\t\t\t\treturn resp.text();\n\t\t\t\t})\n\t\t\t\t.then(function(html) {\n\t\t\t\t\tif (html === null) return;\n\t\t\t\t\tvar row = findLineRowForComment(formRow);\n\t\t\t\t\tvar comment = extractCreatedComment(html, filePath, lineNum, lineType, text);\n\t\t\t\t\tvar layout = formRow.dataset.reviewLayout || (row && row.dataset ? row.dataset.reviewLayout : '') || 'inline';\n\t\t\t\t\tif (comment.id && findInlineCommentRows(row).some(function(item) { return item.dataset.commentId === comment.id; })) {\n\t\t\t\t\t\t// The live update already inserted this comment before the POST returned.\n\t\t\t\t\t\tformRow.remove();\n\t\t\t\t\t} else if (formRow && formRow.parentNode) {\n\t\t\t\t\t\tformRow.replaceWith(buildInlineCommentRow({\n\t\t\t\t\t\t\tid: comment.id || '',\n\t\t\t\t\t\t\tfilePath: filePath,\n\t\t\t\t\t\t\tlineNum: String(lineNum),\n\t\t\t\t\t\t\tlineType: lineType,\n\t\t\t\t\t\t\tcommentText: comment.commentText || text\n\t\t\t\t\t\t}, layout));\n\t\t\t\t\t}\n\t\t\t\t\tif (row) row.classList.remove('diff-review-line-open');\n\t\t\t\t\trefreshReviewComments(taskId).catch(function(err) {\n\t\t\t\t\t\tconsole.error(err);\n\t\t\t\t\t});\n\t\t\t\t})\n\t\t\t\t.catch(function(err) {\n\t\t\t\t\tconsole.error(err);\n\t\t\t\t})\n\t\t\t\t.finally(function() {\n\t\t\t\t\tdelete formRow.dataset.saving;\n\t\t\t\t\tsubmitButton.disabled = false;\n\t\t\t\t});\n\t\t\t}\n\n            viewer._diffControls = {toggleDiffFile: toggleDiffFile, toggleAllDiffFiles: toggleAllDiffFiles, restoreFileState: restoreFileState, copyDiffFilePath: copyDiffFilePath, persistDiffViewPreference: persistDiffViewPreference, switchDiffView: switchDiffView, closeReviewForm: closeReviewForm, closeOpenReviewForms: closeOpenReviewForms, reviewFormInnerHtml: reviewFormInnerHtml, buildReviewFormRow: buildReviewFormRow, openInlineCommentForm: openInlineCommentForm, handleAddCommentClick: handleAddCommentClick, cancelReview: cancelReview, escapeHtml: escapeHtml, findLineRowForComment: findLineRowForComment, findInlineCommentRows: findInlineCommentRows, extractCreatedComment: extractCreatedComment, parseReviewCommentsFromListHtml: parseReviewCommentsFromListHtml, reviewCommentLineKey: reviewCommentLineKey, setReviewToolbarEnabled: setReviewToolbarEnabled, applyDiffReviewComments: applyDiffReviewComments, syncReviewCommentsFromListHtml: syncReviewCommentsFromListHtml, refreshReviewComments: refreshReviewComments, renderInlineCommentBox: renderInlineCommentBox, buildInlineCommentRow: buildInlineCommentRow, insertInlineCommentRow: insertInlineCommentRow, startEditReviewComment: startEditReviewComment, scopedReviewURL: scopedReviewURL, deleteReviewComment: deleteReviewComment, submitReviewComment: submitReviewComment, taskReviewURL: taskReviewURL, reviewMutationURL: reviewMutationURL, updateReviewComment: updateReviewComment};\n            Object.keys(viewer._diffControls).forEach(function(name) {\n                if (name === 'restoreFileState') return;\n                window[name] = function() {\n                    var args = Array.from(arguments);\n                    var source = args.find(function(arg) { return arg && (arg.nodeType || arg.target?.nodeType); });\n                    var owner = window.diffViewerFor(source);\n                    window.initializeDiffViewer(owner);\n                    return owner?._diffControls?.[name]?.apply(null,args);\n                };\n            });\n        };\n        window.initializeDiffViewer(document.currentScript.closest('[data-diff-viewer]'));\n\n\t\t</script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<script>\n\n        window.initializeDiffViewer = window.initializeDiffViewer || function(viewer) {\n            if (!viewer || viewer._diffControls) return;\n            var pane = viewer.closest('[data-task-pane]');\n            if (pane) viewer.dataset.diffNamespace = '--' + Array.from(new TextEncoder().encode(pane.dataset.taskId), function(byte) { return byte.toString(16).padStart(2,'0'); }).join('');\n            window.namespaceDiffElements(viewer,viewer);\n            function element(id) { return window.diffElement(viewer,id); }\n            function diffFileStateBucket() { return window.diffFileStateBucket(viewer); }\n\n\t\t\tfunction toggleDiffFile(idx, deferRefresh) {\n\t\t\t\tvar inlineBody = element('diff-body-' + idx);\n\t\t\t\tvar splitBody = element('diff-body-split-' + idx);\n\t\t\t\tvar chevron = element('diff-chevron-' + idx);\n\t\t\t\tvar chevronSplit = element('diff-chevron-split-' + idx);\n\n\t\t\t\tvar isExpanded = diffFileStateBucket()[idx] !== false;\n\t\t\t\tvar newState = !isExpanded;\n\n\t\t\t\t// When collapsing a card whose sticky header is currently\n\t\t\t\t// pinned to the top of the scroll container, the body shrinks\n\t\t\t\t// while the page stays scrolled, and the sticky header's\n\t\t\t\t// containing-block constraint drags the header off-screen.\n\t\t\t\t// Pre-scroll the page so the card's top aligns with the\n\t\t\t\t// scroller top before the body animates; the header then\n\t\t\t\t// stays put while the body collapses in place.\n\t\t\t\tif (!newState) {\n\t\t\t\t\tvar card = null;\n\t\t\t\t\t[\n\t\t\t\t\t\telement('diff-file-' + idx),\n\t\t\t\t\t\telement('diff-file-split-' + idx)\n\t\t\t\t\t].some(function(candidate) {\n\t\t\t\t\t\tif (!candidate || candidate.getClientRects().length === 0) return false;\n\t\t\t\t\t\tcard = candidate;\n\t\t\t\t\t\treturn true;\n\t\t\t\t\t});\n\n\t\t\t\t\tvar scroller = card && (card.closest(':is(#tab-changes,[id^=tab-changes--])') || document.getElementById('main-content'));\n\t\t\t\t\tif (card && scroller) {\n\t\t\t\t\t\tvar cardTop = card.getBoundingClientRect().top + card.clientTop;\n\t\t\t\t\t\tvar toolbarHeight = viewer ? (parseFloat(viewer.style.getPropertyValue('--diff-toolbar-height')) || 0) : 0;\n\t\t\t\t\t\tvar scrollerTop = scroller.getBoundingClientRect().top + toolbarHeight;\n\t\t\t\t\t\tif (cardTop < scrollerTop) {\n\t\t\t\t\t\t\tscroller.scrollTop -= (scrollerTop - cardTop);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tif (inlineBody) {\n\t\t\t\t\tif (newState) {\n\t\t\t\t\t\tinlineBody.style.maxHeight = inlineBody.scrollHeight + 'px';\n\t\t\t\t\t\tsetTimeout(function() { inlineBody.style.maxHeight = ''; }, 300);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tinlineBody.style.maxHeight = inlineBody.scrollHeight + 'px';\n\t\t\t\t\t\tinlineBody.offsetHeight;\n\t\t\t\t\t\tinlineBody.style.maxHeight = '0';\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tif (splitBody) {\n\t\t\t\t\tif (newState) {\n\t\t\t\t\t\tsplitBody.style.maxHeight = splitBody.scrollHeight + 'px';\n\t\t\t\t\t\tsetTimeout(function() { splitBody.style.maxHeight = ''; }, 300);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tsplitBody.style.maxHeight = splitBody.scrollHeight + 'px';\n\t\t\t\t\t\tsplitBody.offsetHeight;\n\t\t\t\t\t\tsplitBody.style.maxHeight = '0';\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tif (chevron) chevron.classList.toggle('rotate-90', newState);\n\t\t\t\tif (chevronSplit) chevronSplit.classList.toggle('rotate-90', newState);\n\n\t\t\t\tviewer.querySelectorAll('[data-diff-toggle=\"' + idx + '\"]').forEach(function(el) {\n\t\t\t\t\tif (newState) el.removeAttribute('data-collapsed');\n\t\t\t\t\telse el.setAttribute('data-collapsed', '1');\n\t\t\t\t});\n\n\t\t\t\tif (!newState) [element('diff-file-' + idx), element('diff-file-split-' + idx)].forEach(function(card) { if (card) { card.style.minHeight = ''; delete card._diffScrollAnchor; delete card._diffReadingAnchor; } });\n                diffFileStateBucket()[idx] = newState;\n                if (window._setDiffSlotState) [element('diff-file-' + idx), element('diff-file-split-' + idx)].forEach(function(slot) { window._setDiffSlotState(slot,newState); });\n                if (!deferRefresh && window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);\n\t\t\t}\n\n\t\t\tfunction toggleAllDiffFiles(expand) {\n\n                var count = parseInt(viewer.dataset.fileCount || '0');\n                for (var i=0; i<count; i++) {\n                    if ((diffFileStateBucket()[i] !== false) !== expand) toggleDiffFile(i,true);\n                }\n                if (window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);\n            }\n\n\t\t\t// Restore persisted expand/collapse state after initial render and after\n\t\t\t// HTMX swaps. Deferred file-card swaps render expanded by default, so the\n\t\t\t// saved state must be re-applied to the body, chevrons, and header shape.\n\t\t\tfunction restoreFileState() {\n\n\t\t\t\tif (!viewer || !window._diffFileState) return;\n\t\t\t\tvar state = diffFileStateBucket();\n\t\t\t\tvar count = parseInt(viewer.dataset.fileCount || '0');\n\t\t\t\tfor (var i = 0; i < count; i++) {\n\t\t\t\t\tif (state.hasOwnProperty(i)) {\n\t\t\t\t\t\tvar savedExpanded = state[i];\n                        if (window._setDiffSlotState) [element('diff-file-' + i), element('diff-file-split-' + i)].forEach(function(slot) { window._setDiffSlotState(slot,savedExpanded); });\n\t\t\t\t\t\tvar bodies = [\n\t\t\t\t\t\t\telement('diff-body-' + i),\n\t\t\t\t\t\t\telement('diff-body-split-' + i)\n\t\t\t\t\t\t];\n\t\t\t\t\t\tvar chevrons = [\n\t\t\t\t\t\t\telement('diff-chevron-' + i),\n\t\t\t\t\t\t\telement('diff-chevron-split-' + i)\n\t\t\t\t\t\t];\n\t\t\t\t\t\tbodies.forEach(function(body) {\n\t\t\t\t\t\t\tif (!body) return;\n\t\t\t\t\t\t\tbody.style.transition = 'none';\n\t\t\t\t\t\t\tbody.style.maxHeight = savedExpanded ? '' : '0';\n\t\t\t\t\t\t\tbody.offsetHeight;\n\t\t\t\t\t\t\tbody.style.transition = '';\n\t\t\t\t\t\t});\n\t\t\t\t\t\tchevrons.forEach(function(c) {\n\t\t\t\t\t\t\tif (!c) return;\n\t\t\t\t\t\t\tvar previousTransition = c.style.transition;\n\t\t\t\t\t\t\tc.style.transition = 'none';\n\t\t\t\t\t\t\tc.classList.toggle('rotate-90', savedExpanded);\n\t\t\t\t\t\t\tc.style.transition = previousTransition;\n\t\t\t\t\t\t});\n\t\t\t\t\t\tviewer.querySelectorAll('[data-diff-toggle=\"' + i + '\"]').forEach(function(el) {\n\t\t\t\t\t\t\tif (savedExpanded) el.removeAttribute('data-collapsed');\n\t\t\t\t\t\t\telse el.setAttribute('data-collapsed', '1');\n\t\t\t\t\t\t});\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t};\n            restoreFileState();\n\n\t\t\tfunction copyDiffFilePath(ev, button) {\n\t\t\t\tif (ev) {\n\t\t\t\t\tev.preventDefault();\n\t\t\t\t\tev.stopPropagation();\n\t\t\t\t}\n\t\t\t\tvar text = button && button.dataset ? button.dataset.copyPath : '';\n\t\t\t\tif (!text) {\n\t\t\t\t\tif (window.showToast) window.showToast('No file path to copy', 'failed');\n\t\t\t\t\treturn;\n\t\t\t\t}\n\n\t\t\t\tfunction setCopiedState() {\n\t\t\t\t\tvar originalHTML = button.innerHTML;\n\t\t\t\t\tbutton.classList.add('btn-success');\n\t\t\t\t\tbutton.innerHTML = '<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M5 13l4 4L19 7\"></path></svg>';\n\t\t\t\t\tsetTimeout(function() {\n\t\t\t\t\t\tbutton.classList.remove('btn-success');\n\t\t\t\t\t\tbutton.innerHTML = originalHTML;\n\t\t\t\t\t}, 1200);\n\t\t\t\t}\n\n\t\t\t\tfunction onCopySuccess() {\n\t\t\t\t\tsetCopiedState();\n\t\t\t\t}\n\n\t\t\t\tfunction onCopyFailure() {\n\t\t\t\t\tif (window.showToast) window.showToast('Failed to copy file path', 'failed');\n\t\t\t\t}\n\n\t\t\t\tfunction fallbackCopy() {\n\t\t\t\t\tvar textarea = document.createElement('textarea');\n\t\t\t\t\ttextarea.value = text;\n\t\t\t\t\ttextarea.setAttribute('readonly', '');\n\t\t\t\t\ttextarea.style.position = 'fixed';\n\t\t\t\t\ttextarea.style.opacity = '0';\n\t\t\t\t\tdocument.body.appendChild(textarea);\n\t\t\t\t\ttextarea.select();\n\t\t\t\t\ttextarea.setSelectionRange(0, textarea.value.length);\n\t\t\t\t\ttry {\n\t\t\t\t\t\tif (document.execCommand('copy')) onCopySuccess();\n\t\t\t\t\t\telse onCopyFailure();\n\t\t\t\t\t} catch (e) {\n\t\t\t\t\t\tonCopyFailure();\n\t\t\t\t\t} finally {\n\t\t\t\t\t\tdocument.body.removeChild(textarea);\n\t\t\t\t\t}\n\t\t\t\t}\n\n\t\t\t\tif (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {\n\t\t\t\t\tnavigator.clipboard.writeText(text).then(onCopySuccess).catch(fallbackCopy);\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tfallbackCopy();\n\t\t\t}\n\n\t\t\tfunction persistDiffViewPreference(mode) {\n\t\t\t\ttry {\n\t\t\t\t\tfetch('/ui/preferences', {\n\t\t\t\t\t\tmethod: 'POST',\n\t\t\t\t\t\theaders: { 'Content-Type': 'application/json' },\n\t\t\t\t\t\tbody: JSON.stringify({ diff_view: mode }),\n\t\t\t\t\t\tkeepalive: true\n\t\t\t\t\t}).catch(function() {});\n\t\t\t\t} catch (_) {}\n\t\t\t}\n\n\t\t\tfunction switchDiffView(mode, persist) {\n\t\t\t\tvar inlineEl = element('diff-content-inline');\n\t\t\t\tvar splitEl = element('diff-content-split');\n\t\t\t\tvar btnInline = element('diff-btn-inline');\n\t\t\t\tvar btnSplit = element('diff-btn-split');\n\t\t\t\tif (!inlineEl || !splitEl || !btnInline || !btnSplit) return;\n\n\t\t\t\tvar scroll = window._captureDiffScroll ? window._captureDiffScroll(viewer) : null;\n                if (mode === 'split') {\n\t\t\t\t\tinlineEl.classList.add('hidden');\n\t\t\t\t\tsplitEl.classList.remove('hidden');\n\t\t\t\t\tbtnSplit.classList.add('btn-active');\n\t\t\t\t\tbtnInline.classList.remove('btn-active');\n\t\t\t\t} else {\n\t\t\t\t\tsplitEl.classList.add('hidden');\n\t\t\t\t\tinlineEl.classList.remove('hidden');\n\t\t\t\t\tbtnInline.classList.add('btn-active');\n\t\t\t\t\tbtnSplit.classList.remove('btn-active');\n\t\t\t\t}\n\t\t\t\tif (window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);\n\t\t\t\tif (window._restoreDiffScroll) window._restoreDiffScroll(scroll, true, viewer);\n                if (persist !== false) {\n\t\t\t\t\tpersistDiffViewPreference(mode === 'split' ? 'split' : 'inline');\n\t\t\t\t}\n\t\t\t}\n\n\t\t\t// Inline comment functions — always active, no review mode toggle needed\n\t\t\tfunction closeReviewForm(formRow) {\n\t\t\t\tif (!formRow) return;\n\t\t\t\tvar lineRow = findLineRowForComment(formRow);\n\t\t\t\tif (lineRow) lineRow.classList.remove('diff-review-line-open');\n\t\t\t\tif (formRow.dataset.mode === 'edit') {\n\t\t\t\t\tfindInlineCommentRows(lineRow).forEach(function(commentRow) {\n\t\t\t\t\t\tcommentRow.style.display = '';\n\t\t\t\t\t});\n\t\t\t\t\tif (formRow.dataset.deleted) { formRow.remove(); return; }\n\t\t\t\t\tvar restoredRow = buildInlineCommentRow({\n\t\t\t\t\t\tid: formRow.dataset.commentId || '',\n\t\t\t\t\t\tfilePath: formRow.dataset.filePath || '',\n\t\t\t\t\t\tlineNum: formRow.dataset.lineNum || '',\n\t\t\t\t\t\tlineType: formRow.dataset.lineType || '',\n\t\t\t\t\t\tcommentText: formRow.dataset.originalText || ''\n\t\t\t\t\t}, formRow.dataset.reviewLayout || 'inline');\n\t\t\t\t\tformRow.replaceWith(restoredRow);\n\t\t\t\t\tfocusReviewCommentEditButton(restoredRow);\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tformRow.remove();\n\t\t\t}\n\n\t\t\tfunction closeOpenReviewForms(exceptForm) {\n\n\t\t\t\tviewer.querySelectorAll('.review-comment-form').forEach(function(formRow) {\n\t\t\t\t\tif (formRow !== exceptForm) {\n\t\t\t\t\t\tcloseReviewForm(formRow);\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction reviewFormInnerHtml(submitLabel) {\n\t\t\t\treturn '<div class=\"review-comment-shell rounded-lg border border-base-300 bg-base-100 p-3\">' +\n\t\t\t\t\t'<textarea class=\"review-comment-textarea block w-full font-sans bg-transparent text-base-content placeholder:text-base-content/50\" placeholder=\"Add review comment...\" rows=\"2\" autofocus style=\"resize: none;\"></textarea>' +\n\t\t\t\t\t'<div class=\"review-comment-actions mt-3 flex items-center justify-end gap-2\">' +\n\t\t\t\t\t'<button type=\"button\" class=\"btn btn-sm btn-ghost review-cancel-btn\">Cancel</button>' +\n\t\t\t\t\t'<button type=\"button\" class=\"btn btn-sm btn-success review-submit-btn\">' + escapeHtml(submitLabel || 'Comment') + '</button>' +\n\t\t\t\t\t'</div>' +\n\t\t\t\t\t'</div>';\n\t\t\t}\n\n\t\t\tfunction buildReviewFormRow(options) {\n\t\t\t\tvar formRow = document.createElement('tr');\n\t\t\t\tformRow.className = 'review-comment-form';\n\t\t\t\tformRow.dataset.mode = options.mode || 'new';\n\t\t\t\tformRow.dataset.commentId = options.commentId || '';\n\t\t\t\tformRow.dataset.filePath = options.filePath || '';\n\t\t\t\tformRow.dataset.lineNum = options.lineNum || '';\n\t\t\t\tformRow.dataset.lineType = options.lineType || '';\n\t\t\t\tformRow.dataset.reviewLayout = options.layout || 'inline';\n\t\t\t\tformRow.dataset.originalText = options.originalText || '';\n\t\t\t\tif ((options.layout || 'inline') === 'split') {\n\t\t\t\t\tformRow.innerHTML = '<td class=\"diff-line-num px-2 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-content px-3 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-num px-2 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"p-2 bg-base-200\">' + reviewFormInnerHtml(options.submitLabel) + '</td>';\n\t\t\t\t} else {\n\t\t\t\t\tformRow.innerHTML = '<td class=\"diff-line-num px-2 py-0 w-12 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-num px-2 py-0 w-12 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"p-2 bg-base-200\">' + reviewFormInnerHtml(options.submitLabel) + '</td>';\n\t\t\t\t}\n\t\t\t\tvar textarea = formRow.querySelector('textarea');\n\t\t\t\ttextarea.value = options.initialText || '';\n\t\t\t\ttextarea.addEventListener('keydown', function(e) {\n\t\t\t\t\tif (e.key === 'Escape') {\n\t\t\t\t\t\tcloseReviewForm(formRow);\n\t\t\t\t\t} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {\n\t\t\t\t\t\te.preventDefault();\n\t\t\t\t\t\tif (e.repeat) return;\n\t\t\t\t\t\tif (formRow.dataset.mode === 'edit') {\n\t\t\t\t\t\t\tupdateReviewComment(formRow);\n\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\tsubmitReviewComment(options.taskId, options.filePath, options.lineNum, options.lineType, textarea.value, formRow);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t\tformRow.querySelector('.review-submit-btn').addEventListener('click', function() {\n\t\t\t\t\tif (formRow.dataset.mode === 'edit') {\n\t\t\t\t\t\tupdateReviewComment(formRow);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tsubmitReviewComment(options.taskId, options.filePath, options.lineNum, options.lineType, textarea.value, formRow);\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t\tformRow.querySelector('.review-cancel-btn').addEventListener('click', function() {\n\t\t\t\t\tcloseReviewForm(formRow);\n\t\t\t\t});\n\t\t\t\treturn formRow;\n\t\t\t}\n\n\t\t\tfunction openInlineCommentForm(row) {\n\n\t\t\t\tvar filePath = row.dataset.filePath;\n\t\t\t\tvar lineNum = row.dataset.lineNum;\n\t\t\t\tvar lineType = row.dataset.lineType;\n\t\t\t\tvar taskId = viewer.dataset.taskId;\n\n\t\t\t\tif (!filePath || !lineNum || !taskId) return;\n\t\t\t\tvar existingForm = row.nextElementSibling;\n\t\t\t\tif (existingForm && existingForm.classList.contains('review-comment-form')) {\n\t\t\t\t\tcloseReviewForm(existingForm);\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tcloseOpenReviewForms();\n\t\t\t\tvar formRow = buildReviewFormRow({\n\t\t\t\t\tmode: 'new',\n\t\t\t\t\tlayout: row.dataset.reviewLayout || 'inline',\n\t\t\t\t\ttaskId: taskId,\n\t\t\t\t\tfilePath: filePath,\n\t\t\t\t\tlineNum: lineNum,\n\t\t\t\t\tlineType: lineType,\n\t\t\t\t\tsubmitLabel: 'Comment'\n\t\t\t\t});\n\t\t\t\trow.parentNode.insertBefore(formRow, row.nextSibling);\n\t\t\t\trow.classList.add('diff-review-line-open');\n\t\t\t\trequestAnimationFrame(function() {\n\t\t\t\t\tvar textarea = formRow.querySelector('.review-comment-textarea');\n\t\t\t\t\tif (!textarea) return;\n\t\t\t\t\ttextarea.focus();\n\t\t\t\t\ttextarea.setSelectionRange(textarea.value.length, textarea.value.length);\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction handleAddCommentClick(ev) {\n\t\t\t\tev.stopPropagation();\n\t\t\t\tvar btn = ev.target.closest('.diff-add-comment-btn');\n\t\t\t\tif (!btn) return;\n\t\t\t\tvar row = btn.closest('tr.diff-review-line');\n\t\t\t\tif (!row) return;\n\t\t\t\tif (!row.dataset.lineNum || row.dataset.lineNum === '0') return;\n\t\t\t\topenInlineCommentForm(row);\n\t\t\t}\n\n\t\t\tfunction cancelReview() {\n\n\t\t\t\tvar taskId = viewer.dataset.taskId;\n\t\t\t\tif (!taskId) return;\n\n\t\t\t\t// Delete all comments for this task via the API, then reload the page\n\t\t\t\tfetch(taskReviewURL(taskId), { method: 'GET' })\n\t\t\t\t\t.then(function() {\n\t\t\t\t\t\twindow.location.reload();\n\t\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction escapeHtml(value) {\n\t\t\t\treturn String(value || '')\n\t\t\t\t\t.replace(/&/g, '&amp;')\n\t\t\t\t\t.replace(/</g, '&lt;')\n\t\t\t\t\t.replace(/>/g, '&gt;')\n\t\t\t\t\t.replace(/\\\"/g, '&quot;')\n\t\t\t\t\t.replace(/'/g, '&#39;');\n\t\t\t}\n\n\t\t\tfunction findLineRowForComment(commentRow) {\n\t\t\t\tvar cursor = commentRow ? commentRow.previousElementSibling : null;\n\t\t\t\twhile (cursor) {\n\t\t\t\t\tif (cursor.classList && cursor.classList.contains('diff-review-line')) {\n\t\t\t\t\t\treturn cursor;\n\t\t\t\t\t}\n\t\t\t\t\tcursor = cursor.previousElementSibling;\n\t\t\t\t}\n\t\t\t\treturn null;\n\t\t\t}\n\n\t\t\tfunction findInlineCommentRows(lineRow) {\n\t\t\t\tvar rows = [];\n\t\t\t\tif (!lineRow) return rows;\n\t\t\t\tvar filePath = lineRow.dataset.filePath || '';\n\t\t\t\tvar lineNum = lineRow.dataset.lineNum || '';\n\t\t\t\tvar lineType = lineRow.dataset.lineType || '';\n\t\t\t\tvar cursor = lineRow.nextElementSibling;\n\t\t\t\twhile (cursor) {\n\t\t\t\t\tif (cursor.classList && cursor.classList.contains('diff-review-line')) {\n\t\t\t\t\t\tbreak;\n\t\t\t\t\t}\n\t\t\t\t\tif (cursor.classList && cursor.classList.contains('review-inline-comment')) {\n\t\t\t\t\t\tif (cursor.dataset.filePath === filePath && cursor.dataset.lineNum === lineNum && cursor.dataset.lineType === lineType) {\n\t\t\t\t\t\t\trows.push(cursor);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t\tcursor = cursor.nextElementSibling;\n\t\t\t\t}\n\t\t\t\treturn rows;\n\t\t\t}\n\n\t\t\tfunction extractCreatedComment(html, filePath, lineNum, lineType, fallbackText) {\n\t\t\t\tvar temp = document.createElement('div');\n\t\t\t\ttemp.innerHTML = html;\n\t\t\t\tvar items = temp.querySelectorAll('.review-comment-item');\n\t\t\t\tvar match = null;\n\t\t\t\titems.forEach(function(item) {\n\t\t\t\t\tif (item.dataset.filePath === filePath && item.dataset.lineNumber === String(lineNum) && item.dataset.lineType === lineType) {\n\t\t\t\t\t\tmatch = item;\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t\tif (!match) {\n\t\t\t\t\treturn {\n\t\t\t\t\t\tid: '',\n\t\t\t\t\t\tfilePath: filePath,\n\t\t\t\t\t\tlineNum: String(lineNum),\n\t\t\t\t\t\tlineType: lineType,\n\t\t\t\t\t\tcommentText: fallbackText\n\t\t\t\t\t};\n\t\t\t\t}\n\t\t\t\tvar textEl = match.querySelector('p');\n\t\t\t\treturn {\n\t\t\t\t\tid: match.dataset.commentId || '',\n\t\t\t\t\tfilePath: filePath,\n\t\t\t\t\tlineNum: String(lineNum),\n\t\t\t\t\tlineType: lineType,\n\t\t\t\t\tcommentText: textEl ? textEl.textContent : fallbackText\n\t\t\t\t};\n\t\t\t}\n\n\t\t\tfunction parseReviewCommentsFromListHtml(html) {\n\t\t\t\tvar temp = document.createElement('div');\n\t\t\t\ttemp.innerHTML = html;\n\t\t\t\tvar comments = [];\n\t\t\t\ttemp.querySelectorAll('.review-comment-item').forEach(function(item) {\n\t\t\t\t\tvar textEl = item.querySelector('p');\n\t\t\t\t\tcomments.push({\n\t\t\t\t\t\tid: item.dataset.commentId || '',\n\t\t\t\t\t\tfilePath: item.dataset.filePath || '',\n\t\t\t\t\t\tlineNum: item.dataset.lineNumber || '',\n\t\t\t\t\t\tlineType: item.dataset.lineType || 'new',\n\t\t\t\t\t\tcommentText: textEl ? textEl.textContent : ''\n\t\t\t\t\t});\n\t\t\t\t});\n\t\t\t\treturn comments;\n\t\t\t}\n\n\t\t\tfunction reviewCommentLineKey(filePath, lineNum, lineType) {\n\t\t\t\treturn String(filePath || '') + '::' + String(lineNum || '') + '::' + String(lineType || 'new');\n\t\t\t}\n\n\t\t\tfunction setReviewToolbarEnabled(commentCountOrFlag) {\n\t\t\t\tvar toolbar = element('review-toolbar');\n\t\t\t\tif (!toolbar) return;\n\t\t\t\tvar submitBtn = toolbar.querySelector('button[hx-post]');\n\t\t\t\tif (!submitBtn) return;\n\t\t\t\tvar count = typeof commentCountOrFlag === 'number' ? commentCountOrFlag : (commentCountOrFlag ? 1 : 0);\n\t\t\t\tif (count > 0) {\n\t\t\t\t\tsubmitBtn.removeAttribute('disabled');\n\t\t\t\t} else {\n\t\t\t\t\tsubmitBtn.setAttribute('disabled', 'disabled');\n\t\t\t\t}\n\t\t\t\tvar badge = submitBtn.querySelector('[data-review-comment-count]');\n\t\t\t\tif (badge) {\n\t\t\t\t\tbadge.textContent = String(count);\n\t\t\t\t\tbadge.hidden = count <= 0;\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tfunction applyDiffReviewComments(root, grouped) {\n\t\t\t\t// Preserve the live textarea and restore the latest saved text on Cancel.\n\t\t\t\tvar forms = new Map();\n\t\t\t\troot.querySelectorAll('tr.review-comment-form').forEach(function(form) {\n\t\t\t\t\tforms.set(findLineRowForComment(form), form);\n\t\t\t\t\tif (form.dataset.mode === 'edit') form.dataset.deleted = 'true';\n\t\t\t\t});\n\t\t\t\tvar focusedLine, focusedId;\n\t\t\t\troot.querySelectorAll('tr.review-inline-comment').forEach(function(commentRow) {\n\t\t\t\t\tif (commentRow.contains(document.activeElement) && document.activeElement.matches('.review-edit-btn')) {\n\t\t\t\t\t\tfocusedLine = findLineRowForComment(commentRow);\n\t\t\t\t\t\tfocusedId = commentRow.dataset.commentId;\n\t\t\t\t\t}\n\t\t\t\t\tcommentRow.remove();\n\t\t\t\t});\n\t\t\t\troot.querySelectorAll('tr.diff-review-line').forEach(function(lineRow) {\n\t\t\t\t\tvar form = forms.get(lineRow);\n\t\t\t\t\tif (!form) lineRow.classList.remove('diff-review-line-open');\n\t\t\t\t\tvar key = reviewCommentLineKey(lineRow.dataset.filePath, lineRow.dataset.lineNum, lineRow.dataset.lineType);\n\t\t\t\t\t(grouped[key] || []).forEach(function(comment) {\n\t\t\t\t\t\tif (form && form.dataset.mode === 'edit' && form.dataset.commentId === comment.id) {\n\t\t\t\t\t\t\tform.dataset.originalText = comment.commentText;\n\t\t\t\t\t\t\tdelete form.dataset.deleted;\n\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t}\n\t\t\t\t\t\tinsertInlineCommentRow(lineRow, comment);\n\t\t\t\t\t});\n\t\t\t\t});\n\t\t\t\tif (focusedLine) {\n\t\t\t\t\tfocusReviewCommentEditButton(findInlineCommentRows(focusedLine).find(row => row.dataset.commentId === focusedId));\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tfunction syncReviewCommentsFromListHtml(html) {\n\n\t\t\t\tvar comments = parseReviewCommentsFromListHtml(html);\n\t\t\t\tvar grouped = {};\n\t\t\t\tcomments.forEach(function(comment) {\n\t\t\t\t\tvar key = reviewCommentLineKey(comment.filePath, comment.lineNum, comment.lineType);\n\t\t\t\t\tif (!grouped[key]) grouped[key] = [];\n\t\t\t\t\tgrouped[key].push(comment);\n\t\t\t\t});\n\n\t\t\t\t// Detached chunks are outside querySelectorAll(viewer), but are\n\t\t\t\t// restored verbatim when scrolling or switching layouts.\n\t\t\t\tvar roots = [viewer];\n\t\t\t\tviewer.querySelectorAll('[data-chunk-index]').forEach(function(chunk) {\n\t\t\t\t\tif (chunk._saved) roots.push(chunk._saved);\n\t\t\t\t});\n\t\t\t\tviewer._diffReviewComments = grouped;\n\t\t\t\troots.forEach(function(root) { applyDiffReviewComments(root, grouped); });\n\n\t\t\t\tsetReviewToolbarEnabled(comments.length);\n\t\t\t}\n\n\t\t\tfunction refreshReviewComments(taskId) {\n\t\t\t\tif (!taskId) return Promise.resolve();\n\t\t\t\t// Keep the refresh scoped to the viewer that issued the mutation.\n\t\t\t\tvar previous = viewer?._diffReviewComments;\n\t\t\t\treturn fetch(taskReviewURL(taskId), {\n\t\t\t\t\theaders: { 'HX-Request': 'true' }\n\t\t\t\t})\n\t\t\t\t.then(function(resp) {\n\t\t\t\t\tif (!resp.ok) throw new Error('failed to load review comments');\n\t\t\t\t\treturn resp.text();\n\t\t\t\t})\n\t\t\t\t.then(function(html) {\n\t\t\t\t\tif (viewer?.isConnected && viewer.dataset.taskId === taskId && previous === viewer._diffReviewComments) syncReviewCommentsFromListHtml(html);\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction renderInlineCommentBox(comment) {\n\t\t\t\tvar text = escapeHtml(comment.commentText || '');\n\t\t\t\treturn '<div class=\"review-inline-comment-box p-2 pl-3 text-xs cursor-text\" data-comment-id=\"' + escapeHtml(comment.id || '') + '\" onclick=\"startEditReviewComment(event)\">' +\n\t\t\t\t\t'<span class=\"review-inline-comment-bar\"></span>' +\n\t\t\t\t\t'<button type=\"button\" class=\"btn btn-circle btn-ghost btn-xs review-edit-btn\" onclick=\"startEditReviewComment(event)\" aria-label=\"Edit review comment\">' +\n\t\t\t\t\t\t'<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z\"></path></svg>' +\n\t\t\t\t\t'</button>' +\n\t\t\t\t\t'<button type=\"button\" class=\"btn btn-circle btn-ghost btn-xs review-delete-btn\" onclick=\"deleteReviewComment(event)\" aria-label=\"Delete review comment\">' +\n\t\t\t\t\t\t'<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M6 18L18 6M6 6l12 12\"></path></svg>' +\n\t\t\t\t\t'</button>' +\n\t\t\t\t\t'<p class=\"review-comment-text whitespace-pre-wrap break-words\">' + text + '</p>' +\n\t\t\t\t\t'</div>';\n\t\t\t}\n\n\t\t\tfunction buildInlineCommentRow(comment, layout) {\n\t\t\t\tvar commentRow = document.createElement('tr');\n\t\t\t\tcommentRow.className = 'review-inline-comment';\n\t\t\t\tcommentRow.dataset.commentId = comment.id || '';\n\t\t\t\tcommentRow.dataset.filePath = comment.filePath || '';\n\t\t\t\tcommentRow.dataset.lineNum = comment.lineNum || '';\n\t\t\t\tcommentRow.dataset.lineType = comment.lineType || '';\n\t\t\t\tcommentRow.dataset.reviewLayout = layout || 'inline';\n\t\t\t\tif ((layout || 'inline') === 'split') {\n\t\t\t\t\tcommentRow.innerHTML = '<td class=\"diff-line-num px-2 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-content px-3 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-num px-2 py-0 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"p-0 bg-warning/15 align-top\">' + renderInlineCommentBox(comment) + '</td>';\n\t\t\t\t} else {\n\t\t\t\t\tcommentRow.innerHTML = '<td class=\"diff-line-num px-2 py-0 w-12 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"diff-line-num px-2 py-0 w-12 border-r border-base-300 bg-base-200\"></td>' +\n\t\t\t\t\t\t'<td class=\"p-0 bg-warning/15 align-top\">' + renderInlineCommentBox(comment) + '</td>';\n\t\t\t\t}\n\t\t\t\treturn commentRow;\n\t\t\t}\n\n\t\t\tfunction insertInlineCommentRow(lineRow, comment) {\n\t\t\t\tif (!lineRow) return;\n\t\t\t\tvar layout = (lineRow.dataset && lineRow.dataset.reviewLayout) ? lineRow.dataset.reviewLayout : 'inline';\n\t\t\t\tvar commentRow = buildInlineCommentRow({\n\t\t\t\t\tid: comment.id || '',\n\t\t\t\t\tfilePath: lineRow.dataset.filePath || comment.filePath || '',\n\t\t\t\t\tlineNum: lineRow.dataset.lineNum || comment.lineNum || '',\n\t\t\t\t\tlineType: lineRow.dataset.lineType || comment.lineType || '',\n\t\t\t\t\tcommentText: comment.commentText || ''\n\t\t\t\t}, layout);\n\t\t\t\tvar insertionPoint = lineRow;\n\t\t\t\twhile (insertionPoint.nextElementSibling && insertionPoint.nextElementSibling.classList && insertionPoint.nextElementSibling.classList.contains('review-inline-comment')) {\n\t\t\t\t\tinsertionPoint = insertionPoint.nextElementSibling;\n\t\t\t\t}\n\t\t\t\tlineRow.parentNode.insertBefore(commentRow, insertionPoint.nextElementSibling);\n\t\t\t}\n\n\t\t\tfunction startEditReviewComment(ev) {\n\t\t\t\tvar target = ev.target;\n\t\t\t\tif (target && target.closest && target.closest('.review-delete-btn')) {\n\t\t\t\t\tev.stopPropagation();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tev.stopPropagation();\n\t\t\t\tvar row = ev.target.closest('tr.review-inline-comment');\n\t\t\t\tif (!row) return;\n\t\t\t\tcloseOpenReviewForms();\n\t\t\t\tvar lineRow = findLineRowForComment(row);\n\t\t\t\tif (!lineRow) return;\n\n\t\t\t\tif (!viewer || !viewer.dataset) return;\n\t\t\t\tvar textEl = row.querySelector('.review-comment-text');\n\t\t\t\tvar currentText = textEl ? textEl.textContent : '';\n\t\t\t\tfindInlineCommentRows(lineRow).forEach(function(commentRow) {\n\t\t\t\t\tcommentRow.style.display = 'none';\n\t\t\t\t});\n\t\t\t\tvar formRow = buildReviewFormRow({\n\t\t\t\t\tmode: 'edit',\n\t\t\t\t\tlayout: row.dataset.reviewLayout || 'inline',\n\t\t\t\t\ttaskId: viewer.dataset.taskId || '',\n\t\t\t\t\tcommentId: row.dataset.commentId || '',\n\t\t\t\t\tfilePath: row.dataset.filePath || '',\n\t\t\t\t\tlineNum: row.dataset.lineNum || '',\n\t\t\t\t\tlineType: row.dataset.lineType || '',\n\t\t\t\t\tinitialText: currentText,\n\t\t\t\t\toriginalText: currentText,\n\t\t\t\t\tsubmitLabel: 'Update'\n\t\t\t\t});\n\t\t\t\trow.replaceWith(formRow);\n\t\t\t\tlineRow.classList.add('diff-review-line-open');\n\t\t\t\tvar editTextarea = formRow.querySelector('textarea');\n\t\t\t\tif (editTextarea) {\n\t\t\t\t\teditTextarea.focus();\n\t\t\t\t\teditTextarea.setSelectionRange(editTextarea.value.length, editTextarea.value.length);\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tfunction focusReviewCommentEditButton(commentRow) {\n\t\t\t\tvar btn = commentRow && commentRow.querySelector ? commentRow.querySelector('.review-edit-btn') : null;\n\t\t\t\tif (btn) btn.focus();\n\t\t\t}\n\n\t\t\tfunction scopedReviewURL(path) {\n                var detail = viewer.closest('[data-task-workspace-root], #task-detail-content');\n                var projectId = detail && detail.dataset ? detail.dataset.projectId : '';\n                if (!projectId) projectId = new URLSearchParams(window.location.search).get('project_id') || '';\n                return path + (projectId ? '?project_id=' + encodeURIComponent(projectId) : '');\n            }\n\n            function taskReviewURL(taskId) {\n                return scopedReviewURL('/tasks/' + encodeURIComponent(taskId) + '/reviews');\n            }\n\n            function reviewMutationURL(commentId) {\n                return scopedReviewURL('/reviews/' + encodeURIComponent(commentId));\n            }\n\n            function updateReviewComment(formRow) {\n\t\t\t\tif (!formRow) return;\n\n\t\t\t\tvar taskId = viewer && viewer.dataset ? viewer.dataset.taskId : '';\n\t\t\t\tvar commentId = formRow.dataset.commentId;\n\t\t\t\tif (!commentId) return;\n\t\t\t\tvar textarea = formRow.querySelector('textarea');\n\t\t\t\tif (!textarea) return;\n\t\t\t\tvar text = textarea.value.trim();\n\t\t\t\tif (!text) return;\n\t\t\t\tvar formData = new URLSearchParams();\n\t\t\t\tformData.append('comment_text', text);\n\t\t\t\tfetch(reviewMutationURL(commentId), {\n\t\t\t\t\tmethod: 'PATCH',\n\t\t\t\t\theaders: { 'Content-Type': 'application/x-www-form-urlencoded', 'HX-Request': 'true' },\n\t\t\t\t\tbody: formData.toString()\n\t\t\t\t})\n\t\t\t\t.then(async function(resp) {\n\t\t\t\t\tif (await window.openVibelyPermissionErrors?.fetch(resp)) return null;\n\t\t\t\t\tif (!resp.ok) throw new Error('failed to save comment');\n\t\t\t\t\tformRow.dataset.originalText = text;\n\t\t\t\t\tcloseReviewForm(formRow);\n\t\t\t\t\tif (taskId) {\n\t\t\t\t\t\trefreshReviewComments(taskId).catch(function(err) {\n\t\t\t\t\t\t\tconsole.error(err);\n\t\t\t\t\t\t});\n\t\t\t\t\t}\n\t\t\t\t})\n\t\t\t\t.catch(function(err) {\n\t\t\t\t\tconsole.error(err);\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction deleteReviewComment(ev) {\n\t\t\t\tev.stopPropagation();\n\t\t\t\tvar row = ev.target.closest('tr.review-inline-comment, tr.review-comment-form');\n\t\t\t\tif (!row) return;\n\n\t\t\t\tvar taskId = viewer && viewer.dataset ? viewer.dataset.taskId : '';\n\t\t\t\tvar commentId = row.dataset.commentId;\n\t\t\t\tif (!commentId) return;\n\t\t\t\tvar lineRow = findLineRowForComment(row);\n\t\t\t\tfetch(reviewMutationURL(commentId), {\n\t\t\t\t\tmethod: 'DELETE',\n\t\t\t\t\theaders: { 'HX-Request': 'true' }\n\t\t\t\t})\n\t\t\t\t.then(async function(resp) {\n\t\t\t\t\tif (await window.openVibelyPermissionErrors?.fetch(resp)) return null;\n\t\t\t\t\tif (!resp.ok) throw new Error('failed to delete comment');\n\t\t\t\t\trow.remove();\n\t\t\t\t\tif (lineRow) lineRow.classList.remove('diff-review-line-open');\n\t\t\t\t\tif (taskId) {\n\t\t\t\t\t\trefreshReviewComments(taskId).catch(function(err) {\n\t\t\t\t\t\t\tconsole.error(err);\n\t\t\t\t\t\t});\n\t\t\t\t\t}\n\t\t\t\t})\n\t\t\t\t.catch(function(err) {\n\t\t\t\t\tconsole.error(err);\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tfunction submitReviewComment(taskId, filePath, lineNum, lineType, text, formRow) {\n\t\t\t\tif (!formRow || formRow.dataset.saving === 'true' || !text.trim()) return;\n\n\t\t\t\t// Claim this editor before fetch so keyboard and button events share one save.\n\t\t\t\tformRow.dataset.saving = 'true';\n\t\t\t\tvar submitButton = formRow.querySelector('.review-submit-btn');\n\t\t\t\tsubmitButton.disabled = true;\n\n\t\t\t\tvar formData = new URLSearchParams();\n\t\t\t\tformData.append('file_path', filePath);\n\t\t\t\tformData.append('line_number', lineNum);\n\t\t\t\tformData.append('line_type', lineType);\n\t\t\t\tformData.append('comment_text', text);\n\n\t\t\t\tfetch(taskReviewURL(taskId), {\n\t\t\t\t\tmethod: 'POST',\n\t\t\t\t\theaders: { 'Content-Type': 'application/x-www-form-urlencoded', 'HX-Request': 'true' },\n\t\t\t\t\tbody: formData.toString()\n\t\t\t\t})\n\t\t\t\t.then(async function(resp) {\n\t\t\t\t\tif (await window.openVibelyPermissionErrors?.fetch(resp)) return null;\n\t\t\t\t\tif (!resp.ok) throw new Error('failed to add review comment');\n\t\t\t\t\treturn resp.text();\n\t\t\t\t})\n\t\t\t\t.then(function(html) {\n\t\t\t\t\tif (html === null) return;\n\t\t\t\t\tvar row = findLineRowForComment(formRow);\n\t\t\t\t\tvar comment = extractCreatedComment(html, filePath, lineNum, lineType, text);\n\t\t\t\t\tvar layout = formRow.dataset.reviewLayout || (row && row.dataset ? row.dataset.reviewLayout : '') || 'inline';\n\t\t\t\t\tif (comment.id && findInlineCommentRows(row).some(function(item) { return item.dataset.commentId === comment.id; })) {\n\t\t\t\t\t\t// The live update already inserted this comment before the POST returned.\n\t\t\t\t\t\tformRow.remove();\n\t\t\t\t\t} else if (formRow && formRow.parentNode) {\n\t\t\t\t\t\tformRow.replaceWith(buildInlineCommentRow({\n\t\t\t\t\t\t\tid: comment.id || '',\n\t\t\t\t\t\t\tfilePath: filePath,\n\t\t\t\t\t\t\tlineNum: String(lineNum),\n\t\t\t\t\t\t\tlineType: lineType,\n\t\t\t\t\t\t\tcommentText: comment.commentText || text\n\t\t\t\t\t\t}, layout));\n\t\t\t\t\t}\n\t\t\t\t\tif (row) row.classList.remove('diff-review-line-open');\n\t\t\t\t\trefreshReviewComments(taskId).catch(function(err) {\n\t\t\t\t\t\tconsole.error(err);\n\t\t\t\t\t});\n\t\t\t\t})\n\t\t\t\t.catch(function(err) {\n\t\t\t\t\tconsole.error(err);\n\t\t\t\t})\n\t\t\t\t.finally(function() {\n\t\t\t\t\tdelete formRow.dataset.saving;\n\t\t\t\t\tsubmitButton.disabled = false;\n\t\t\t\t});\n\t\t\t}\n\n            viewer._diffControls = {toggleDiffFile: toggleDiffFile, toggleAllDiffFiles: toggleAllDiffFiles, restoreFileState: restoreFileState, copyDiffFilePath: copyDiffFilePath, persistDiffViewPreference: persistDiffViewPreference, switchDiffView: switchDiffView, closeReviewForm: closeReviewForm, closeOpenReviewForms: closeOpenReviewForms, reviewFormInnerHtml: reviewFormInnerHtml, buildReviewFormRow: buildReviewFormRow, openInlineCommentForm: openInlineCommentForm, handleAddCommentClick: handleAddCommentClick, cancelReview: cancelReview, escapeHtml: escapeHtml, findLineRowForComment: findLineRowForComment, findInlineCommentRows: findInlineCommentRows, extractCreatedComment: extractCreatedComment, parseReviewCommentsFromListHtml: parseReviewCommentsFromListHtml, reviewCommentLineKey: reviewCommentLineKey, setReviewToolbarEnabled: setReviewToolbarEnabled, applyDiffReviewComments: applyDiffReviewComments, syncReviewCommentsFromListHtml: syncReviewCommentsFromListHtml, refreshReviewComments: refreshReviewComments, renderInlineCommentBox: renderInlineCommentBox, buildInlineCommentRow: buildInlineCommentRow, insertInlineCommentRow: insertInlineCommentRow, startEditReviewComment: startEditReviewComment, scopedReviewURL: scopedReviewURL, deleteReviewComment: deleteReviewComment, submitReviewComment: submitReviewComment, taskReviewURL: taskReviewURL, reviewMutationURL: reviewMutationURL, updateReviewComment: updateReviewComment};\n            Object.keys(viewer._diffControls).forEach(function(name) {\n                if (name === 'restoreFileState') return;\n                window[name] = function() {\n                    var args = Array.from(arguments);\n                    var source = args.find(function(arg) { return arg && (arg.nodeType || arg.target?.nodeType); });\n                    var owner = window.diffViewerFor(source);\n                    window.initializeDiffViewer(owner);\n                    return owner?._diffControls?.[name]?.apply(null,args);\n                };\n            });\n        };\n        window.initializeDiffViewer(document.currentScript.closest('[data-diff-viewer]'));\n\n\t\t</script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1144,7 +1135,7 @@ func diffFileHeader(f DiffFile, idx int, defaultExpanded bool, splitChevron bool
 			var templ_7745c5c3_Var30 string
 			templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", idx)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1638, Col: 43}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1622, Col: 43}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var30)
 			if templ_7745c5c3_Err != nil {
@@ -1157,7 +1148,7 @@ func diffFileHeader(f DiffFile, idx int, defaultExpanded bool, splitChevron bool
 			var templ_7745c5c3_Var31 string
 			templ_7745c5c3_Var31, templ_7745c5c3_Err = templruntime.NewAttributeExpression(diffFileStatusValue(f.Status)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1639, Col: 50}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1623, Col: 50}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var31)
 			if templ_7745c5c3_Err != nil {
@@ -1203,7 +1194,7 @@ func diffFileHeader(f DiffFile, idx int, defaultExpanded bool, splitChevron bool
 				var templ_7745c5c3_Var32 string
 				templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("diff-chevron-split-%d", idx)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1646, Col: 50}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1630, Col: 50}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var32)
 				if templ_7745c5c3_Err != nil {
@@ -1221,7 +1212,7 @@ func diffFileHeader(f DiffFile, idx int, defaultExpanded bool, splitChevron bool
 				var templ_7745c5c3_Var33 string
 				templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("diff-chevron-%d", idx)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1648, Col: 44}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1632, Col: 44}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var33)
 				if templ_7745c5c3_Err != nil {
@@ -1311,7 +1302,7 @@ func diffFileHeader(f DiffFile, idx int, defaultExpanded bool, splitChevron bool
 		var templ_7745c5c3_Var38 string
 		templ_7745c5c3_Var38, templ_7745c5c3_Err = templ.JoinStringErrs(diffFileStatusLabel(f.Status))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1661, Col: 118}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1645, Col: 118}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var38))
 		if templ_7745c5c3_Err != nil {
@@ -1334,7 +1325,7 @@ func diffFileHeader(f DiffFile, idx int, defaultExpanded bool, splitChevron bool
 		var templ_7745c5c3_Var39 string
 		templ_7745c5c3_Var39, templ_7745c5c3_Err = templ.JoinStringErrs(diffFileDisplayPath(f))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1666, Col: 110}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1650, Col: 110}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var39))
 		if templ_7745c5c3_Err != nil {
@@ -1392,7 +1383,7 @@ func diffFileCopyPathButton(path string) templ.Component {
 			var templ_7745c5c3_Var41 string
 			templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Copy file path " + path).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1678, Col: 39}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1662, Col: 39}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var41)
 			if templ_7745c5c3_Err != nil {
@@ -1405,7 +1396,7 @@ func diffFileCopyPathButton(path string) templ.Component {
 			var templ_7745c5c3_Var42 string
 			templ_7745c5c3_Var42, templ_7745c5c3_Err = templruntime.NewAttributeExpression(path).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1679, Col: 23}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1663, Col: 23}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var42)
 			if templ_7745c5c3_Err != nil {
@@ -1473,7 +1464,7 @@ func diffStatsBadge(f DiffFile) templ.Component {
 			var templ_7745c5c3_Var45 string
 			templ_7745c5c3_Var45, templ_7745c5c3_Err = templruntime.NewAttributeExpression(diffStatsAriaLabel(f)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1693, Col: 128}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1677, Col: 128}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var45)
 			if templ_7745c5c3_Err != nil {
@@ -1486,7 +1477,7 @@ func diffStatsBadge(f DiffFile) templ.Component {
 			var templ_7745c5c3_Var46 string
 			templ_7745c5c3_Var46, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d", diffStatCounts(f).Adds))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1694, Col: 96}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1678, Col: 96}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var46))
 			if templ_7745c5c3_Err != nil {
@@ -1499,7 +1490,7 @@ func diffStatsBadge(f DiffFile) templ.Component {
 			var templ_7745c5c3_Var47 string
 			templ_7745c5c3_Var47, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d", diffStatCounts(f).Dels))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1695, Col: 96}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1679, Col: 96}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var47))
 			if templ_7745c5c3_Err != nil {
@@ -1538,7 +1529,7 @@ func diffFileEmptyBody(f DiffFile) templ.Component {
 		var templ_7745c5c3_Var49 string
 		templ_7745c5c3_Var49, templ_7745c5c3_Err = templ.JoinStringErrs(diffFileSummaryText(f))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1702, Col: 64}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1686, Col: 64}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var49))
 		if templ_7745c5c3_Err != nil {
@@ -1556,7 +1547,7 @@ func diffFileEmptyBody(f DiffFile) templ.Component {
 			var templ_7745c5c3_Var50 string
 			templ_7745c5c3_Var50, templ_7745c5c3_Err = templ.JoinStringErrs(f.OldPath)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1705, Col: 15}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1689, Col: 15}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var50))
 			if templ_7745c5c3_Err != nil {
@@ -1569,7 +1560,7 @@ func diffFileEmptyBody(f DiffFile) templ.Component {
 			var templ_7745c5c3_Var51 string
 			templ_7745c5c3_Var51, templ_7745c5c3_Err = templ.JoinStringErrs(f.Path)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1705, Col: 30}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1689, Col: 30}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var51))
 			if templ_7745c5c3_Err != nil {
@@ -1612,7 +1603,7 @@ func reviewInlineCommentRow(comment models.ReviewComment, filePath string, targe
 		var templ_7745c5c3_Var53 string
 		templ_7745c5c3_Var53, templ_7745c5c3_Err = templruntime.NewAttributeExpression(comment.ID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1714, Col: 30}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1698, Col: 30}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
 		if templ_7745c5c3_Err != nil {
@@ -1625,7 +1616,7 @@ func reviewInlineCommentRow(comment models.ReviewComment, filePath string, targe
 		var templ_7745c5c3_Var54 string
 		templ_7745c5c3_Var54, templ_7745c5c3_Err = templruntime.NewAttributeExpression(filePath).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1715, Col: 27}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1699, Col: 27}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var54)
 		if templ_7745c5c3_Err != nil {
@@ -1638,7 +1629,7 @@ func reviewInlineCommentRow(comment models.ReviewComment, filePath string, targe
 		var templ_7745c5c3_Var55 string
 		templ_7745c5c3_Var55, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", target.LineNumber)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1716, Col: 54}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1700, Col: 54}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var55)
 		if templ_7745c5c3_Err != nil {
@@ -1651,7 +1642,7 @@ func reviewInlineCommentRow(comment models.ReviewComment, filePath string, targe
 		var templ_7745c5c3_Var56 string
 		templ_7745c5c3_Var56, templ_7745c5c3_Err = templruntime.NewAttributeExpression(target.LineType).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1717, Col: 34}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1701, Col: 34}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var56)
 		if templ_7745c5c3_Err != nil {
@@ -1664,7 +1655,7 @@ func reviewInlineCommentRow(comment models.ReviewComment, filePath string, targe
 		var templ_7745c5c3_Var57 string
 		templ_7745c5c3_Var57, templ_7745c5c3_Err = templruntime.NewAttributeExpression(layout).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1718, Col: 29}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1702, Col: 29}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var57)
 		if templ_7745c5c3_Err != nil {
@@ -1692,7 +1683,7 @@ func reviewInlineCommentRow(comment models.ReviewComment, filePath string, targe
 		var templ_7745c5c3_Var58 string
 		templ_7745c5c3_Var58, templ_7745c5c3_Err = templruntime.NewAttributeExpression(comment.ID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1729, Col: 99}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1713, Col: 99}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var58)
 		if templ_7745c5c3_Err != nil {
@@ -1705,7 +1696,7 @@ func reviewInlineCommentRow(comment models.ReviewComment, filePath string, targe
 		var templ_7745c5c3_Var59 string
 		templ_7745c5c3_Var59, templ_7745c5c3_Err = templ.JoinStringErrs(comment.CommentText)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1737, Col: 88}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1721, Col: 88}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var59))
 		if templ_7745c5c3_Err != nil {
@@ -1743,7 +1734,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 		var templ_7745c5c3_Var61 string
 		templ_7745c5c3_Var61, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("diff-file-%d", idx)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1744, Col: 43}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1728, Col: 43}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var61)
 		if templ_7745c5c3_Err != nil {
@@ -1764,7 +1755,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 		var templ_7745c5c3_Var62 string
 		templ_7745c5c3_Var62, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("diff-body-%d", idx)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1747, Col: 40}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1731, Col: 40}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var62)
 		if templ_7745c5c3_Err != nil {
@@ -1802,7 +1793,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 				var templ_7745c5c3_Var63 string
 				templ_7745c5c3_Var63, templ_7745c5c3_Err = templ.JoinStringErrs(hunk.Header)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1760, Col: 96}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1744, Col: 96}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var63))
 				if templ_7745c5c3_Err != nil {
@@ -1842,7 +1833,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 						var templ_7745c5c3_Var66 string
 						templ_7745c5c3_Var66, templ_7745c5c3_Err = templruntime.NewAttributeExpression(f.Path).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1765, Col: 32}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1749, Col: 32}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var66)
 						if templ_7745c5c3_Err != nil {
@@ -1855,7 +1846,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 						var templ_7745c5c3_Var67 string
 						templ_7745c5c3_Var67, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", line.OldNum)).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1766, Col: 55}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1750, Col: 55}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var67)
 						if templ_7745c5c3_Err != nil {
@@ -1868,7 +1859,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 						var templ_7745c5c3_Var68 string
 						templ_7745c5c3_Var68, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", line.NewNum)).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1767, Col: 55}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1751, Col: 55}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var68)
 						if templ_7745c5c3_Err != nil {
@@ -1881,7 +1872,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 						var templ_7745c5c3_Var69 string
 						templ_7745c5c3_Var69, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", lineNumForReview(line))).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1768, Col: 66}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1752, Col: 66}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var69)
 						if templ_7745c5c3_Err != nil {
@@ -1894,7 +1885,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 						var templ_7745c5c3_Var70 string
 						templ_7745c5c3_Var70, templ_7745c5c3_Err = templruntime.NewAttributeExpression(lineTypeForDiff(line.Type)).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1769, Col: 52}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1753, Col: 52}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var70)
 						if templ_7745c5c3_Err != nil {
@@ -1922,7 +1913,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 						var templ_7745c5c3_Var71 string
 						templ_7745c5c3_Var71, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d", line.OldNum))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1773, Col: 43}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1757, Col: 43}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var71))
 						if templ_7745c5c3_Err != nil {
@@ -1937,7 +1928,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 						var templ_7745c5c3_Var72 string
 						templ_7745c5c3_Var72, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d", line.NewNum))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1778, Col: 43}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1762, Col: 43}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var72))
 						if templ_7745c5c3_Err != nil {
@@ -1948,8 +1939,6 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 							return templ_7745c5c3_Err
 						}
 					}
-					if lineHasComment(commentMap, f.Path, line) {
-					}
 					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 113, "<button type=\"button\" class=\"diff-add-comment-btn\" onclick=\"handleAddCommentClick(event)\" data-tooltip-disabled aria-label=\"Add comment\">+</button></td><td class=\"diff-line-content px-3 py-0 whitespace-pre-wrap break-all\"><span class=\"diff-marker select-none opacity-50 inline-block w-4\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
@@ -1957,7 +1946,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 					var templ_7745c5c3_Var73 string
 					templ_7745c5c3_Var73, templ_7745c5c3_Err = templ.JoinStringErrs(lineMarker(line.Type))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1785, Col: 99}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1767, Col: 99}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var73))
 					if templ_7745c5c3_Err != nil {
@@ -1970,7 +1959,7 @@ func inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 					var templ_7745c5c3_Var74 string
 					templ_7745c5c3_Var74, templ_7745c5c3_Err = templ.JoinStringErrs(line.Content)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1785, Col: 122}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1767, Col: 122}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var74))
 					if templ_7745c5c3_Err != nil {
@@ -2027,7 +2016,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 		var templ_7745c5c3_Var76 string
 		templ_7745c5c3_Var76, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("diff-file-split-%d", idx)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1803, Col: 49}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1785, Col: 49}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var76)
 		if templ_7745c5c3_Err != nil {
@@ -2048,7 +2037,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 		var templ_7745c5c3_Var77 string
 		templ_7745c5c3_Var77, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("diff-body-split-%d", idx)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1806, Col: 46}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1788, Col: 46}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var77)
 		if templ_7745c5c3_Err != nil {
@@ -2086,7 +2075,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 				var templ_7745c5c3_Var78 string
 				templ_7745c5c3_Var78, templ_7745c5c3_Err = templ.JoinStringErrs(hunk.Header)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1825, Col: 96}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1807, Col: 96}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var78))
 				if templ_7745c5c3_Err != nil {
@@ -2104,7 +2093,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 					var templ_7745c5c3_Var79 string
 					templ_7745c5c3_Var79, templ_7745c5c3_Err = templruntime.NewAttributeExpression(f.Path).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1830, Col: 32}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1812, Col: 32}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var79)
 					if templ_7745c5c3_Err != nil {
@@ -2117,7 +2106,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 					var templ_7745c5c3_Var80 string
 					templ_7745c5c3_Var80, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", pair.Left.OldNum)).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1831, Col: 60}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1813, Col: 60}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var80)
 					if templ_7745c5c3_Err != nil {
@@ -2130,7 +2119,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 					var templ_7745c5c3_Var81 string
 					templ_7745c5c3_Var81, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", pair.Right.NewNum)).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1832, Col: 61}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1814, Col: 61}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var81)
 					if templ_7745c5c3_Err != nil {
@@ -2143,7 +2132,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 					var templ_7745c5c3_Var82 string
 					templ_7745c5c3_Var82, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%d", lineNumForReview(pair.Right))).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1833, Col: 72}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1815, Col: 72}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var82)
 					if templ_7745c5c3_Err != nil {
@@ -2156,7 +2145,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 					var templ_7745c5c3_Var83 string
 					templ_7745c5c3_Var83, templ_7745c5c3_Err = templruntime.NewAttributeExpression(lineTypeForDiff(pair.Right.Type)).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1834, Col: 58}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1816, Col: 58}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var83)
 					if templ_7745c5c3_Err != nil {
@@ -2210,7 +2199,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 						var templ_7745c5c3_Var86 string
 						templ_7745c5c3_Var86, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d", pair.Left.OldNum))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1840, Col: 48}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1822, Col: 48}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var86))
 						if templ_7745c5c3_Err != nil {
@@ -2265,7 +2254,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 						var templ_7745c5c3_Var89 string
 						templ_7745c5c3_Var89, templ_7745c5c3_Err = templ.JoinStringErrs(pair.Left.Content)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1845, Col: 30}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1827, Col: 30}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var89))
 						if templ_7745c5c3_Err != nil {
@@ -2320,7 +2309,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 						var templ_7745c5c3_Var92 string
 						templ_7745c5c3_Var92, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d", pair.Right.NewNum))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1850, Col: 49}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1832, Col: 49}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var92))
 						if templ_7745c5c3_Err != nil {
@@ -2330,8 +2319,6 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-					}
-					if pair.Right.Type != "empty" && lineHasComment(commentMap, f.Path, pair.Right) {
 					}
 					if pair.Right.Type != "empty" {
 						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 145, "<button type=\"button\" class=\"diff-add-comment-btn\" onclick=\"handleAddCommentClick(event)\" data-tooltip-disabled aria-label=\"Add comment\">+</button>")
@@ -2387,7 +2374,7 @@ func splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID s
 						var templ_7745c5c3_Var95 string
 						templ_7745c5c3_Var95, templ_7745c5c3_Err = templ.JoinStringErrs(pair.Right.Content)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1860, Col: 31}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/diff_viewer.templ`, Line: 1840, Col: 31}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var95))
 						if templ_7745c5c3_Err != nil {
@@ -2651,9 +2638,6 @@ func diffRenderMetaByIndexWithParsedBytes(diffOutput string, fileIndex int) (Dif
 	parsedBytes := 0
 
 	for lineStart := 0; lineStart <= len(diffOutput); {
-		if lineStart == len(diffOutput) {
-			break
-		}
 		lineEnd := strings.IndexByte(diffOutput[lineStart:], '\n')
 		nextLineStart := len(diffOutput)
 		line := diffOutput[lineStart:]
@@ -2691,9 +2675,6 @@ func diffRenderMetaByIndexWithParsedBytes(diffOutput string, fileIndex int) (Dif
 
 func diffRenderMetaFromBlock(block string, fileIndex int) DiffFileRenderMeta {
 	files := ParseDiffOutput(block)
-	if len(files) == 0 {
-		return DiffFileRenderMeta{}
-	}
 	return DiffFileRenderMeta{Index: fileIndex, File: files[0]}
 }
 

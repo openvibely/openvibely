@@ -47,7 +47,6 @@ func TaskBadgeLabels(ctx context.Context, t models.Task, options TaskBadgeOption
 
 func findModelByID(models []models.LLMConfig, agentID *string) *models.LLMConfig {
 	if agentID == nil {
-		// Find default model
 		for _, m := range models {
 			if m.IsDefault {
 				return &m
@@ -341,12 +340,10 @@ templ TaskCard(task models.Task, projectID string, viewingCategory string, llmMo
 		<label data-kanban-checkbox class="hidden absolute top-2 right-2 z-30 flex items-center justify-center h-11 w-11 lg:h-6 lg:w-6" onclick="event.stopPropagation()">
 			<input type="checkbox" class="checkbox checkbox-sm" aria-label={ "Select " + task.Title } onchange="window.kanbanToggleCard(this)"/>
 		</label>
-		<!-- Kebab menu in top right corner -->
 		@CardActionDropdown(CardActionDropdownConfig{WrapperClass: "dropdown dropdown-end absolute top-2 right-14 lg:right-8 z-30", TriggerClass: "btn btn-ghost btn-xs min-h-11 h-11 w-11 p-0 lg:min-h-6 lg:h-6 lg:w-6", MenuClass: "z-[100] w-52 max-w-[calc(100vw-2rem)] translate-x-4", Label: "More actions for " + task.Title, StopPropagation: true, KanbanMenuKey: "task-" + task.ID, TriggerAriaExpanded: "false", TriggerKanbanMenu: true, TriggerTaskCardMenu: true, MenuKanbanContent: true}) {
 			@TaskCardMenuItems(task, projectID, viewingCategory, "#kanban-board", "outerHTML", menuStates...)
 
 			}
-		<!-- X button in top right corner -->
 		<button data-tooltip-disabled aria-label="Delete task"
 			class="btn btn-circle btn-ghost btn-xs min-h-11 h-11 w-11 p-0 lg:min-h-6 lg:h-6 lg:w-6 absolute top-2 right-2 z-10"
 			onclick="event.stopPropagation()"
@@ -399,7 +396,6 @@ templ TaskCard(task models.Task, projectID string, viewingCategory string, llmMo
 							if task.SwarmRole == models.SwarmRoleParent {
 								<span class="badge badge-sm badge-accent badge-outline inline-flex items-center">Swarm</span>
 							}
-						<!-- Model Badge -->
 						if len(llmModels) > 0 {
 							<span class="badge badge-sm badge-outline">
 								{ getModelDisplayName(findModelByID(llmModels, task.AgentID)) }

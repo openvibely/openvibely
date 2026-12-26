@@ -2061,8 +2061,6 @@
                 });
                 catalogObserver.observe(document.body, {childList:true, subtree:true});
                 setTimeout(updateDraftDestinations);
-				// Cancel a waiting Send only after both destination pickers close. Choosing
-                // a server opens the project picker synchronously, preserving that handoff.
                 var destinationPickerObserver = new MutationObserver(function() {
                     if (projectSelect.getAttribute('aria-expanded') !== 'true' && serverSelect?.getAttribute('aria-expanded') !== 'true') projectSendPending = false;
                 });

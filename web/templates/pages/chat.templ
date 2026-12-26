@@ -136,7 +136,6 @@ templ ChatTranscript(chatHistory []models.Execution, chatAttachments map[string]
 			for _, req := range chatInputRequestsWithoutExec(inputRequests, chatHistory) {
 				@ChatInputRequestCard(req)
 			}
-			@components.PendingThreadInputRows(pendingInputs, components.ChatQueuedSteerEndpoint)
 		}
 	</div>
 }
@@ -177,7 +176,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 				</ul>
 			</div>
 		</div>
-		<!-- Chat Messages Container -->
 		<div class="relative flex-1 min-h-0 min-w-0">
 			@ChatTranscript(chatHistory, chatAttachments, currentProjectID, pendingInputs, inputRequests, hasEarlier, windowLimit)
 			@components.ChatLatestMessageButton("chat-messages", "scrollTracker_chat-messages")
@@ -195,7 +193,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 			</div>
 		</div>
 		<div hidden data-cleared-chat={ templ.ToGoHTML(ctx, ChatSocketTranscript(nil, nil, currentProjectID, nil, nil, false, windowLimit)) } data-revision={ components.ChatTranscriptRevision(nil, nil, currentProjectID) }></div>
-		<!-- Message Input Form (shared component) -->
 		{{ destinationScope, destinationChoices := chatConversationDestinations(ctx, currentProjectID) }}
 		@components.ChatInputForm(components.ChatInputFormConfig{
 			FormID:                 "chat-form",
@@ -220,7 +217,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 			PendingInputs:          pendingInputs,
 			QueuedSteerEndpointFor: components.ChatQueuedSteerEndpoint,
 		})
-		<!-- Shared auto-scroll and transcript rendering/cleaning utilities -->
 		@components.ChatAutoScrollScript()
 		@components.ChatStreamingResumeInitScript()
 		<!-- Chat-specific: draft persistence, plan handling, and HTMX swap behavior -->
@@ -274,7 +270,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 				(function() {
 				var chatRoot = document.getElementById('chat-page-root');
 				if (!chatRoot) return;
-				var projectId = chatRoot.getAttribute('data-project-id');
 
 				// Track execution subscription handles so reconnect swaps/navigation
 				// release stale views without closing the shared WebSocket.
@@ -526,23 +521,19 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 			// When omitted the function scans the DOM for the latest completed
 			// assistant bubble (hydration / chat_response_done fallback path).
 			window.evaluatePlanCompletionPrompt = function(completedText) {
-				// Guard: never show mid-stream
 				if (window._chatStreamInProgress) {
 					window.hidePlanCompletionPrompt();
 					return;
 				}
 
-				// Guard: only in plan mode
 				if (window.currentChatModeValue() !== 'plan') {
 					window.hidePlanCompletionPrompt();
 					return;
 				}
 
-				// Resolve text to evaluate
 				var fromCompletedEvent = (typeof completedText === 'string');
 				var text = completedText;
 				if (!fromCompletedEvent) {
-					// Scan DOM for latest completed assistant bubble
 					text = window._getLatestCompletedAssistantText();
 				}
 
@@ -575,7 +566,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 				var chatMessages = document.getElementById('chat-messages');
 				if (!chatMessages) return '';
 				var assistantBubbles = chatMessages.querySelectorAll('.chat-bubble-assistant-msg');
-				if (!assistantBubbles || assistantBubbles.length === 0) return '';
 
 				// Walk newest -> oldest. Return text from the FIRST (newest)
 				// completed bubble with non-empty content. Do NOT continue to
@@ -727,12 +717,10 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 				// Track exec IDs already displayed to avoid duplicates
 				window._chatKnownExecIds = window._chatKnownExecIds || {};
 
-				// Mark already-rendered executions as known
 				document.querySelectorAll('[data-exec-id]').forEach(function(el) {
 					window._chatKnownExecIds[el.getAttribute('data-exec-id')] = true;
 				});
 
-				// Helper: create a user message bubble
 				function createUserBubble(message, source, author) {
 					var bubble = document.createElement('div');
 					bubble.className = 'chat-bubble-user-msg rounded-xl p-4';
@@ -1081,13 +1069,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						document.body.removeEventListener('htmx:beforeSwap', window._chatLiveEventHandlers.beforeSwap);
 					}
 				}
-
-					var cleanupEmptyPendingInputs = function() {
-						var pendingContainer = document.getElementById('pending-thread-inputs');
-						if (pendingContainer) {
-							// CSS handles bottom padding while pending rows exist.
-						}
-					};
 
 					var ensureComposerPendingContainer = function() {
 						var pendingContainer = document.getElementById('pending-thread-inputs');
@@ -1514,7 +1495,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 										var appliedRow = document.getElementById('thread-input-' + data.pending_input_id);
 										if (appliedRow) {
 											appliedRow.remove();
-											cleanupEmptyPendingInputs();
 										}
 									}
 									return;
@@ -1566,11 +1546,9 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 										var pendingRow = document.getElementById('thread-input-' + data.pending_input_id);
 										if (pendingRow) {
 											pendingRow.remove();
-											cleanupEmptyPendingInputs();
 										}
 								}
 
-							// Remove empty state if present
 							var emptyState = chatMessages.querySelector('[data-chat-empty-state]');
 							if (emptyState) emptyState.remove();
 
@@ -1598,7 +1576,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 
 					if (eventType === 'chat_response_done') {
 						if (data.is_task_followup) return;
-						// Guard: only act if we're still on the chat page.
 						if (!document.getElementById('chat-messages')) return;
 
 						// Safety net: if we missed the chat_new_message event (e.g., channel

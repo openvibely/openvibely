@@ -183,22 +183,6 @@ func collectionToolbarConfigWithSelectionState(pageKey string, state CardListSta
 	return config
 }
 
-func collectionToolbarConfigWithSelection(pageKey, projectID, search string, canSelect bool) CardListToolbarConfig {
-	config := collectionToolbarConfig(pageKey, projectID, search)
-	config.CanSelect = canSelect
-	return config
-}
-
-func collectionToolbarConfigWithFilter(pageKey, projectID, search, key, value string) CardListToolbarConfig {
-	config := collectionToolbarConfig(pageKey, projectID, search)
-	for i := range config.Filters {
-		if config.Filters[i].Key == key {
-			config.Filters[i].Value = value
-		}
-	}
-	return config
-}
-
 // CardListToolbar renders the shared collection toolbar and destructive bulk confirmation shell.
 templ CardListToolbar(config CardListToolbarConfig) {
 	<div

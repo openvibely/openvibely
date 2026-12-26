@@ -95,8 +95,6 @@ func ExecutionStatusBadgeClass(status models.ExecutionStatus) string {
 		return "badge-warning"
 	case models.ExecRunning:
 		return "badge-primary"
-	case models.ExecQueued:
-		return "badge-ghost"
 	default:
 		return "badge-ghost"
 	}

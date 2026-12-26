@@ -158,7 +158,6 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 		// hunk a deleted line such as "-- obsolete" appears as "--- obsolete".
 		inHunkBody := currentHunk != nil && hunkCounted && (hunkOldLeft > 0 || hunkNewLeft > 0)
 
-		// Old file path.
 		if !inHunkBody && strings.HasPrefix(line, "--- ") {
 			if currentFile != nil {
 				old := parseGitPath(strings.TrimPrefix(line, "--- "), "a/")
@@ -195,7 +194,6 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 				currentFile.Hunks = append(currentFile.Hunks, *currentHunk)
 			}
 			currentHunk = &DiffHunk{Header: line}
-			// Parse line numbers from hunk header
 			oldLine, newLine = parseHunkHeader(line)
 			hunkOldLeft, hunkNewLeft, hunkCounted = parseHunkCounts(line)
 			continue
@@ -233,8 +231,6 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 				if _, err := fmt.Sscanf(sim, "%d", &v); err == nil {
 					currentFile.SimilarityIndex = v
 				}
-				continue
-			case strings.HasPrefix(line, "dissimilarity index "):
 				continue
 			case strings.HasPrefix(line, "Binary files"):
 				currentFile.IsBinary = true
@@ -319,8 +315,6 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 			})
 			oldLine++
 			newLine++
-		} else if line == `\ No newline at end of file` {
-			continue
 		}
 	}
 
@@ -517,7 +511,6 @@ func commentKey(filePath string, lineNum int, lineType string) string {
 	return fmt.Sprintf("%s:%d:%s", filePath, lineNum, lineType)
 }
 
-// buildCommentMap creates a lookup map from review comments
 func buildCommentMap(comments []models.ReviewComment) map[string][]models.ReviewComment {
 	m := make(map[string][]models.ReviewComment)
 	for _, c := range comments {
@@ -553,7 +546,6 @@ func (target reviewLineTarget) commentKey(filePath string) string {
 	return commentKey(filePath, target.LineNumber, target.LineType)
 }
 
-// lineHasComment checks if a specific line has review comments
 func lineHasComment(commentMap map[string][]models.ReviewComment, filePath string, line DiffLine) bool {
 	target := reviewTargetForDiffLine(line)
 	if !target.CanComment {
@@ -563,7 +555,6 @@ func lineHasComment(commentMap map[string][]models.ReviewComment, filePath strin
 	return ok
 }
 
-// getLineComments returns comments for a specific line
 func getLineComments(commentMap map[string][]models.ReviewComment, filePath string, line DiffLine) []models.ReviewComment {
 	target := reviewTargetForDiffLine(line)
 	if !target.CanComment {
@@ -733,7 +724,6 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 
 			function toggleAllDiffFiles(expand) {
 
-                if (!viewer) return;
                 var count = parseInt(viewer.dataset.fileCount || '0');
                 for (var i=0; i<count; i++) {
                     if ((diffFileStateBucket()[i] !== false) !== expand) toggleDiffFile(i,true);
@@ -796,7 +786,6 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 				}
 
 				function setCopiedState() {
-					if (!button) return;
 					var originalHTML = button.innerHTML;
 					button.classList.add('btn-success');
 					button.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>';
@@ -903,7 +892,6 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 
 			function closeOpenReviewForms(exceptForm) {
 
-				if (!viewer) return;
 				viewer.querySelectorAll('.review-comment-form').forEach(function(formRow) {
 					if (formRow !== exceptForm) {
 						closeReviewForm(formRow);
@@ -971,8 +959,6 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 
 			function openInlineCommentForm(row) {
 
-				if (!viewer) return;
-
 				var filePath = row.dataset.filePath;
 				var lineNum = row.dataset.lineNum;
 				var lineType = row.dataset.lineType;
@@ -1016,7 +1002,6 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 
 			function cancelReview() {
 
-				if (!viewer) return;
 				var taskId = viewer.dataset.taskId;
 				if (!taskId) return;
 
@@ -1171,7 +1156,6 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 
 			function syncReviewCommentsFromListHtml(html) {
 
-				if (!viewer) return;
 				var comments = parseReviewCommentsFromListHtml(html);
 				var grouped = {};
 				comments.forEach(function(comment) {
@@ -1777,8 +1761,6 @@ templ inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID
 										if line.NewNum > 0 {
 											{ fmt.Sprintf("%d", line.NewNum) }
 										}
-										if lineHasComment(commentMap, f.Path, line) {
-										}
 										<button type="button" class="diff-add-comment-btn" onclick="handleAddCommentClick(event)" data-tooltip-disabled aria-label="Add comment">+</button>
 									</td>
 									<td class="diff-line-content px-3 py-0 whitespace-pre-wrap break-all">
@@ -1848,8 +1830,6 @@ templ splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 									<td class={ "diff-line-num text-right px-2 py-0 select-none opacity-40 border-r border-base-300 relative", splitCellBg(pair.Right.Type) }>
 										if pair.Right.Type != "empty" && pair.Right.NewNum > 0 {
 											{ fmt.Sprintf("%d", pair.Right.NewNum) }
-										}
-										if pair.Right.Type != "empty" && lineHasComment(commentMap, f.Path, pair.Right) {
 										}
 										if pair.Right.Type != "empty" {
 											<button type="button" class="diff-add-comment-btn" onclick="handleAddCommentClick(event)" data-tooltip-disabled aria-label="Add comment">+</button>
@@ -2105,9 +2085,6 @@ func diffRenderMetaByIndexWithParsedBytes(diffOutput string, fileIndex int) (Dif
 	parsedBytes := 0
 
 	for lineStart := 0; lineStart <= len(diffOutput); {
-		if lineStart == len(diffOutput) {
-			break
-		}
 		lineEnd := strings.IndexByte(diffOutput[lineStart:], '\n')
 		nextLineStart := len(diffOutput)
 		line := diffOutput[lineStart:]
@@ -2145,9 +2122,6 @@ func diffRenderMetaByIndexWithParsedBytes(diffOutput string, fileIndex int) (Dif
 
 func diffRenderMetaFromBlock(block string, fileIndex int) DiffFileRenderMeta {
 	files := ParseDiffOutput(block)
-	if len(files) == 0 {
-		return DiffFileRenderMeta{}
-	}
 	return DiffFileRenderMeta{Index: fileIndex, File: files[0]}
 }
 
