@@ -109,12 +109,22 @@ window.statusOfUpload = () => JSON.stringify([
 attach('draft.txt');'started'`)
 					b.waitFor("upload started", `String(uploads.length)`, "1")
 					if scenario == "scroll" {
-						b.evaluate(`const messages=document.querySelector(composer().getAttribute('hx-target'));
-// Hold the scroll distance constant while the empty thread hydrates.
-Object.defineProperties(messages, {
-    scrollHeight:{value:3000}, clientHeight:{value:400}, scrollTop:{value:100,writable:true}
-});
-messages.scrollTo=options=>{window.uploadJumped=options.top===3000 && options.behavior==='auto'};
+						b.waitFor("transcript scroll helper loaded", `typeof window.chatAutoScroll?.scrollToBottom`, "function")
+						b.evaluate(`// Isolate the upload target from initial transcript scrolling.
+const messages=document.createElement('div');
+messages.id='upload-scroll-test';
+messages.style.cssText='position:fixed;top:0;left:0;height:150px;width:100px;overflow:auto;scroll-behavior:auto';
+const body=document.createElement('div');
+body.style.height='1500px';
+messages.appendChild(body);
+document.body.appendChild(messages);
+composer().setAttribute('hx-target','#upload-scroll-test');
+const scroll=messages.scrollTo.bind(messages);
+messages.scrollTo=options=>{
+    scroll(options);
+    window.uploadJumped=options.behavior==='auto' && messages.scrollTop>0 &&
+        messages.scrollHeight-messages.scrollTop-messages.clientHeight<2;
+};
 uploads[0].finish(true);'finish'`)
 						b.waitFor("long upload jump reaches latest without animation", `String(!!window.uploadJumped)`, "true")
 						return
