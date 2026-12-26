@@ -62,6 +62,8 @@ type LLMService struct {
 	telegramSvc               *TelegramService
 	slackSvc                  *SlackService
 	discordSvc                *DiscordService
+	xServiceMu                sync.RWMutex
+	xSvc                      *XService
 	llmCaller                 LLMCaller
 	providerAdapters          map[models.LLMProvider]ProviderAdapter
 	routing                   *agentRoutingStrategy
@@ -149,6 +151,14 @@ func (s *LLMService) SetDiscordService(ds *DiscordService) {
 	s.discordSvc = ds
 }
 
+// SetXService sets the current X service used for active-task completion
+// notifications. The Handler updates it when X configuration is replaced.
+func (s *LLMService) SetXService(xSvc *XService) {
+	s.xServiceMu.Lock()
+	s.xSvc = xSvc
+	s.xServiceMu.Unlock()
+}
+
 func (s *LLMService) notifyBackgroundCompletion(ctx context.Context, task models.Task, exec *models.Execution) {
 	output, errMsg := exec.Output, exec.ErrorMessage
 	if s.channelMessageRouter.ForWork(task.ID, exec.ID).HandleReply(ctx, &task, ChannelReplyContext{}, output, errMsg) {
@@ -166,6 +176,12 @@ func (s *LLMService) notifyBackgroundCompletion(ctx context.Context, task models
 	}
 	if s.discordSvc != nil {
 		s.discordSvc.SendTaskCompletionNotification(ctx, task, output, errMsg)
+	}
+	s.xServiceMu.RLock()
+	xSvc := s.xSvc
+	s.xServiceMu.RUnlock()
+	if xSvc != nil {
+		xSvc.SendTaskCompletionNotification(ctx, task, output, errMsg)
 	}
 }
 
@@ -260,9 +276,7 @@ func (s *LLMService) taskSendMessageRuntimeTools(task models.Task, executions ..
 		Definitions: filtered,
 		Executor: chatcontrol.BuildRuntimeToolExecutorForActions(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, map[string]chatcontrol.RuntimeActionHandler{
 			"send_message": func(ctx context.Context, input json.RawMessage) (string, error) {
-				router := s.channelMessageRouter.ForWork(task.ID, executions...).WithAuditContext(string(chatcontrol.SurfaceWeb), "task")
-				router.scheduledRun = task.ScheduledRun
-				return ExecuteSendMessageTool(ctx, router, task.ProjectID, input)
+				return ExecuteSendMessageTool(ctx, s.channelMessageRouter.ForWork(task.ID, executions...).WithAuditContext(string(chatcontrol.SurfaceWeb), "task"), task.ProjectID, input)
 			},
 		}, map[string]bool{"send_message": true}),
 	}
@@ -556,7 +570,6 @@ func (s *LLMService) taskControlRuntimeTools(task models.Task) *llmcontracts.Run
 		}
 	}
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
-		XAccounts:         xAccountsFromRouter(s.channelMessageRouter),
 		OnAgentSaved:      s.taskSvc.notifyAgentSaved,
 		GitHubConnection:  personalGitHubStatusProvider(s.gitCredentials),
 		ProjectID:         task.ProjectID,
