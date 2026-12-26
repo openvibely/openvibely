@@ -185,6 +185,7 @@ func runBinaryUpdateE2E(t *testing.T, releaseVersion, replacementVersion, wantSt
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(),
 		"PORT="+port,
+		packagedE2EValidationTimeoutEnv(wantState),
 		updateIntegrationHelperLogEnv+"="+helperLogPath,
 		"DATABASE_PATH="+filepath.Join(appData, "openvibely.db"),
 		"PROJECT_REPO_ROOT="+filepath.Join(root, "projects"),
@@ -811,6 +812,7 @@ func runDesktopExecutableUpdateE2E(t *testing.T, releaseVersion, replacementVers
 		"OPENVIBELY_UPDATE_PUBLIC_KEY_FILE="+publicKeyFile,
 		"DISABLE_UPDATE_NOTIFICATIONS=false",
 		"OPENVIBELY_DISABLE_INSTALL_ID=1",
+		packagedE2EValidationTimeoutEnv(wantOutcome),
 		updateIntegrationHelperLogEnv+"="+helperLogPath,
 	)
 	cmd.Env = append(cmd.Env, desktopTestEnvironment()...)
