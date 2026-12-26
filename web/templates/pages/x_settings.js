@@ -59,7 +59,7 @@
     const existing = accounts.find((a) => a.Connection.Scope === f.Client.value.trim());
     $('[data-x-secrets]').hidden = !!existing;
     if (existing) f.Secret.value = f.AppBearer.value = '';
-    f.AppCap.readOnly = !!existing && !current;
+    f.AppCap.readOnly = !!existing && op('set_app_cap').hidden;
     f.AppCap.value = existing?.AppCap || '';
   }
   f.Client.oninput = app;

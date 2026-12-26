@@ -26,6 +26,20 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
  const openAll = () => allDialogs.forEach(id => { if (!field(id).open) field(id).show(); });
  const assertOnlyClosed = id => allDialogs.forEach(other => assert(field(other).open === (other !== id), 'Wrong dialog state: ' + other + ' after ' + id));
  try {
+   const x = field('x_config_modal'), form = x.querySelector('[data-x-form]').elements;
+   const saveLimit = x.querySelector('[data-op="set_app_cap"]');
+   const account = {Connection:{ID:'one', Scope:'app', DisplayName:'company'}, Options:{}, Assignment:{}, AppCap:1000, Problem:'disconnected'};
+   const originalFetch = window.fetch;
+   window.fetch = async () => Response.json([account]);
+   x.openAccount();await wait();
+   form.account.value = 'one';form.account.dispatchEvent(new Event('change'));
+   assert(form.AppCap.value === '1000' && form.AppCap.readOnly && saveLimit.hidden, 'Disconnected shared limit must be read-only');
+   x.close();await wait();
+   account.Problem = '';
+   x.openAccount('one','connected');await wait();
+   assert(!form.AppCap.readOnly && !saveLimit.hidden, 'Reconnect did not restore shared limit editing');
+   x.close();await wait();
+   window.fetch = originalFetch;
    const prompt = () => field('delete_channel_confirm_modal').querySelector('p').textContent.trim();
    openDeleteChannelConfirm('@company', '/channels/x/remove?project_id=project-1&selection=account', 'POST');
    assert(prompt() === 'Are you sure you want to disconnect @company from all assigned projects? This action cannot be undone.', prompt());
