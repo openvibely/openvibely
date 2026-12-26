@@ -10,6 +10,7 @@ import (
 	"github.com/openvibely/openvibely/internal/agentskills"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/pkg/managedcontext"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ import (
 func TestMainSkillWritesScopeAndOwnership(t *testing.T) {
 	for _, mode := range []string{"chat", "task", "followup"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			stores := teststores.New(t).Stores
 			project := createChatMemoryProject(t, ctx, stores.Projects)
 			global := t.TempDir()
@@ -110,7 +111,7 @@ func TestMainSkillWritesScopeAndOwnership(t *testing.T) {
 }
 
 func TestScheduledSkillWritersCannotBypassGlobalPermission(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	worker := NewWorkerService(nil, 0, stores.Projects)
@@ -140,7 +141,7 @@ func TestScheduledSkillWritersCannotBypassGlobalPermission(t *testing.T) {
 }
 
 func TestLifecycleLearningWritersRespectGlobalPermission(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	worker := NewWorkerService(nil, 0, stores.Projects)
@@ -150,7 +151,7 @@ func TestLifecycleLearningWritersRespectGlobalPermission(t *testing.T) {
 	actor := &models.Agent{ID: "learning-owner", Key: "learning_owner", Name: "Learning owner", Enabled: true, Scope: models.AgentScopeGlobal}
 	require.NoError(t, stores.Agents.Create(ctx, actor))
 	task := models.Task{ID: "learning", ProjectID: project.ID, AgentDefinitionID: &actor.ID}
-	rt := worker.buildLifecycleRuntimeTools(task, agentskills.NewCatalog(task.ID, nil))
+	rt := worker.buildLifecycleRuntimeTools(ctx, task, agentskills.NewCatalog(task.ID, nil))
 	declaration := "---\nkind: openvibely.agent_skill\nversion: 1\nskill:\n  key: learned\n  name: Learned\n  scope: global\n---\nDurable learning"
 	for _, name := range []string{"skill_manage", "agent_skill_manage"} {
 		t.Run(name, func(t *testing.T) {
@@ -188,7 +189,7 @@ func TestLifecycleLearningWritersRespectGlobalPermission(t *testing.T) {
 }
 
 func TestMaintenanceComposedReaderRefreshesAfterWrites(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	global := t.TempDir()

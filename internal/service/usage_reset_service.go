@@ -36,7 +36,7 @@ func (s *UsageAnalyticsService) consumeUsageReset(ctx context.Context, accountKe
 	if strings.TrimSpace(creditID) == "" || strings.TrimSpace(idempotencyKey) == "" || len(creditID) > 512 || len(idempotencyKey) > 128 {
 		return nil, fmt.Errorf("credit_id and idempotency_key are required and must be bounded")
 	}
-	defer s.accountReads.Forget("resets:" + accountKey)
+	defer s.accountReads.Forget(usageOrganization(ctx) + "\x00resets:" + accountKey)
 	return s.usageResetRequest(ctx, accountKey, creditID, idempotencyKey)
 }
 
@@ -80,7 +80,7 @@ func (s *UsageAnalyticsService) usageResetRequest(ctx context.Context, accountKe
 	if s.llmConfigRepo == nil || accountKey == "" {
 		return nil, fmt.Errorf("connected OAuth account is required")
 	}
-	configs, err := s.llmConfigRepo.List(ctx)
+	configs, err := s.accountUsageConfigs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func normalizeAnthropicResetGrants(raw map[string]any, now time.Time) map[string
 // Concurrent views and monitoring share reads only while in flight, never a cached
 // result. A departing browser must not cancel a background monitor's shared read.
 func (s *UsageAnalyticsService) sharedAccountRead(ctx context.Context, key string, read func(context.Context) (any, error)) (any, error) {
-	result := s.accountReads.DoChan(key, func() (any, error) {
+	result := s.accountReads.DoChan(usageOrganization(ctx)+"\x00"+key, func() (any, error) {
 		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		return read(work)

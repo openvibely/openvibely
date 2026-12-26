@@ -37,7 +37,7 @@ func newAutomationConstraintFixture(t *testing.T, adapterKey string) automationC
 	schedule.RepeatType = models.RepeatHours
 	schedule.RepeatInterval = 1
 	schedule.ClearContextOnStart = true
-	require.NoError(t, stores.Schedules.Update(t.Context(), &schedule))
+	require.NoError(t, stores.Schedules.Update(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &schedule))
 	definition, _, err := service.NewAutomationRegistrationService(stores.Automations, service.NewAutomationAdapterRegistry()).Register(t.Context(), service.AutomationRegistrationRequest{ProjectID: project.ID, AdapterKey: adapterKey, StableKey: "native-sdlc/runtime", Resources: []models.AutomationResourceBinding{{NodeKey: "vision_suggestions", ResourceType: "schedule", ResourceID: schedule.ID}, {NodeKey: "vision_suggestions", ResourceType: "task", ResourceID: task.ID}}})
 	require.NoError(t, err)
 	return automationConstraintFixture{db: db, stores: stores, project: project, task: task, schedule: schedule, definition: definition, repo: stores.Automations, taskRepo: stores.Tasks, schedRepo: stores.Schedules}
@@ -45,15 +45,15 @@ func newAutomationConstraintFixture(t *testing.T, adapterKey string) automationC
 func automationConstraintProject(t *testing.T, repo persistence.ProjectStore, name string) models.Project {
 	t.Helper()
 	p := models.Project{Name: name}
-	require.NoError(t, repo.Create(t.Context(), &p))
+	require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &p))
 	return p
 }
 func automationConstraintTaskAndSchedule(t *testing.T, tasks persistence.TaskStore, schedules persistence.ScheduleStore, projectID, title string) (models.Task, models.Schedule) {
 	t.Helper()
 	task := models.Task{ProjectID: projectID, Title: title, Category: models.CategoryScheduled, Priority: 2, Status: models.StatusPending, Prompt: "visible automation task"}
-	require.NoError(t, tasks.Create(t.Context(), &task))
+	require.NoError(t, tasks.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &task))
 	schedule := models.Schedule{TaskID: task.ID, RunAt: time.Now().UTC().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
-	require.NoError(t, schedules.Create(t.Context(), &schedule))
+	require.NoError(t, schedules.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &schedule))
 	return task, schedule
 }
 func automationConstraintNode(t *testing.T, d *models.AutomationDefinition, key string) models.AutomationNode {
@@ -68,7 +68,7 @@ func automationConstraintNode(t *testing.T, d *models.AutomationDefinition, key 
 }
 func TestAutomationRuntimeCompositeConstraintsAndProjectCascade(t *testing.T) {
 	fixture := newAutomationConstraintFixture(t, service.AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	otherTask, otherSchedule := automationConstraintTaskAndSchedule(t, fixture.taskRepo, fixture.schedRepo, fixture.project.ID, "Other topology")
 	otherDefinition, _, err := service.NewAutomationRegistrationService(fixture.repo, service.NewAutomationAdapterRegistry()).Register(ctx, service.AutomationRegistrationRequest{
 		ProjectID: fixture.project.ID, AdapterKey: service.AutomationAdapterNativeSDLC, StableKey: "native-sdlc/other-topology",
@@ -125,7 +125,7 @@ func TestAutomationRuntimeCompositeConstraintsAndProjectCascade(t *testing.T) {
 
 func TestAutomationRuntimeThreadInputBindingSurvivesPromotion(t *testing.T) {
 	fixture := newAutomationConstraintFixture(t, service.AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	llmRepo := fixture.stores.LLMConfigs
 	agent := models.LLMConfig{Name: "Automation queue", Provider: models.ProviderTest, Model: "test", IsDefault: true}
 	require.NoError(t, llmRepo.Create(ctx, &agent))

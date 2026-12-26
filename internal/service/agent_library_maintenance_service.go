@@ -63,6 +63,7 @@ type AgentLibraryMaintenanceService struct {
 	declarationMu          sync.Mutex
 	declarationCache       map[string]declarationCacheEntry
 	activeProjectRoot      string
+	activeGlobalRoot       string
 	activeProjectRootKnown bool
 	protectedDeclarationMu sync.Mutex
 	protectedDeclarations  map[string]declarationCacheEntry
@@ -126,14 +127,17 @@ func (s *AgentLibraryMaintenanceService) syncRootDeclarations(ctx context.Contex
 		hookStore = s.lifecycleRepo
 	}
 	applier := agentlibrary.NewRepoApplier(s.agentRepo, hookStore)
-	projectChanged := !s.activeProjectRootKnown || s.activeProjectRoot != projectRoot
-	globalResult, err := s.syncRootDeclarationsFromRoot(ctx, s.agentsRootPath, applier, projectChanged, "")
+	roots := AgentFileRoots(ctx, s.agentsRootPath, projectRoot)
+	projectRoot = roots.Project
+	// Reapply cached declarations whenever either resolved root changes.
+	scopeChanged := !s.activeProjectRootKnown || s.activeProjectRoot != projectRoot || s.activeGlobalRoot != roots.Global
+	globalResult, err := s.syncRootDeclarationsFromRoot(ctx, roots.Global, applier, scopeChanged, "")
 	if err != nil {
 		return globalResult.changed, err
 	}
 	changed := globalResult.changed
 	if projectRoot != "" {
-		projectResult, syncErr := s.syncRootDeclarationsFromRoot(ctx, projectRoot, applier, projectChanged || changed, projectID)
+		projectResult, syncErr := s.syncRootDeclarationsFromRoot(ctx, projectRoot, applier, scopeChanged || changed, projectID)
 		if syncErr != nil {
 			return changed, syncErr
 		}
@@ -148,6 +152,7 @@ func (s *AgentLibraryMaintenanceService) syncRootDeclarations(ctx context.Contex
 		changed = changed || restored
 	}
 	s.activeProjectRoot = projectRoot
+	s.activeGlobalRoot = roots.Global
 	s.activeProjectRootKnown = true
 	return changed, nil
 }
@@ -270,10 +275,11 @@ func (s *AgentLibraryMaintenanceService) pruneMissingDeclarationPaths(agentsDir 
 }
 
 func (s *AgentLibraryMaintenanceService) applyCachedGlobalDeclarations(ctx context.Context, applier *agentlibrary.RepoApplier, keys map[string]struct{}) (bool, error) {
-	if len(keys) == 0 || s.agentsRootPath == "" {
+	global := AgentFileRoots(ctx, s.agentsRootPath, "").Global
+	if len(keys) == 0 || global == "" {
 		return false, nil
 	}
-	prefix := filepath.Clean(filepath.Join(s.agentsRootPath, "agents")) + string(os.PathSeparator)
+	prefix := filepath.Clean(filepath.Join(global, "agents")) + string(os.PathSeparator)
 	paths := make([]string, 0)
 	for path, cached := range s.declarationCache {
 		if cached.declaration == nil || !strings.HasPrefix(filepath.Clean(path), prefix) {
@@ -452,26 +458,9 @@ func (s *AgentLibraryMaintenanceService) ensureSkillCuratorAgent(ctx context.Con
 		permissionMode: systemAgentFullPermissions,
 	})
 
-	agent, err := s.agentRepo.GetBySystemKind(ctx, models.AgentSystemKindSkillCurator)
+	agent, err := ensureSystemAgent(ctx, s.agentRepo, want)
 	if err != nil {
 		return nil, err
-	}
-	if agent == nil {
-		agent = want
-		if err := s.agentRepo.Create(ctx, agent); err != nil {
-			return nil, err
-		}
-		if err := s.ensureSystemAgentHooks(ctx, agent.ID, decl); err != nil {
-			return nil, err
-		}
-		return agent, nil
-	}
-
-	changed := applySystemAgentDeclaration(agent, want)
-	if changed {
-		if err := s.agentRepo.Update(ctx, agent); err != nil {
-			return nil, err
-		}
 	}
 	if err := s.ensureSystemAgentHooks(ctx, agent.ID, decl); err != nil {
 		return nil, err
@@ -558,30 +547,9 @@ func (s *AgentLibraryMaintenanceService) ensureGoalAgent(ctx context.Context) (*
 		permissionMode: systemAgentFullPermissions,
 	})
 
-	agent, err := s.agentRepo.GetBySystemKind(ctx, models.AgentSystemKindGoal)
+	agent, err := ensureSystemAgent(ctx, s.agentRepo, want)
 	if err != nil {
 		return nil, err
-	}
-	if agent == nil {
-		agent, err = s.agentRepo.GetByKey(ctx, models.AgentSystemKindGoal)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if agent == nil {
-		agent = want
-		if err := s.agentRepo.Create(ctx, agent); err != nil {
-			return nil, err
-		}
-		if err := s.ensureSystemAgentHooks(ctx, agent.ID, decl); err != nil {
-			return nil, err
-		}
-		return agent, nil
-	}
-	if applySystemAgentDeclaration(agent, want) {
-		if err := s.agentRepo.Update(ctx, agent); err != nil {
-			return nil, err
-		}
 	}
 	if err := s.ensureSystemAgentHooks(ctx, agent.ID, decl); err != nil {
 		return nil, err

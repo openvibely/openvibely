@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,7 +36,7 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 		require.NoError(t, h.execRepo.Create(c, ex))
 		return ex
 	}
-	legacy := create(ctx, "LEGACY SHARED SECRET")
+	legacy := create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "LEGACY SHARED SECRET")
 	admin := create(owner, "ADMIN PERSONAL SECRET")
 	var aliceCtx, bobCtx context.Context
 	var aliceCookie *http.Cookie
@@ -59,6 +61,21 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 			bobCtx = c
 		}
 	}
+
+	t.Run("pending questions by execution", func(t *testing.T) {
+		for ex, actor := range map[*models.Execution]context.Context{alice: aliceCtx, bob: bobCtx} {
+			question := persistence.ChatInputRequestRecord{ID: persistence.NewID(), ProjectID: models.AllProjectsID, ExecutionID: ex.ID,
+				QuestionsJSON: `[{"id":"q","question":"Private question?","options":[{"label":"yes"},{"label":"no"}]}]`, ExpiresAt: time.Now().Add(time.Hour)}
+			require.NoError(t, tc.stores.ChatInputRequests.Create(actor, question))
+			response := orgRequest(app, http.MethodGet, "/chat/input-requests?project_id="+models.AllProjectsID+"&execution_id="+ex.ID, nil, aliceCookie)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			if ex == alice {
+				require.Contains(t, response.Body.String(), question.ID)
+			} else {
+				require.NotContains(t, response.Body.String(), question.ID)
+			}
+		}
+	})
 
 	snapshot, err := h.readTaskSnapshot(aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Chat: true, Mode: "thread"})
 	require.NoError(t, err)
@@ -175,7 +192,7 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("missing private chat clear notification")
 	}
-	history, err = h.execRepo.ListChatHistory(ctx, models.AllProjectsID, 10)
+	history, err = h.execRepo.ListChatHistory(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), models.AllProjectsID, 10)
 	require.NoError(t, err)
 	require.Len(t, history, 4)
 	history, err = h.execRepo.ListChatHistory(aliceCtx, models.AllProjectsID, 10)
@@ -200,5 +217,84 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("missing personal steering event for " + id)
 		}
+	}
+}
+
+func TestWorkspaceChatIdleAfterInsertRestoresQueuedSender(t *testing.T) {
+	h, _, configs, stores := setupTestHandlerWithStores(t)
+	h.SetRunIdentityStore(stores.RunIdentities)
+	h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+	h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "queue-test"))
+	owner := targetOwnerContext(t)
+	require.NoError(t, stores.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	second := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	other := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: models.AllProjectsID, AgentConfigID: createAgent(t, configs).ID, Content: "default org message"}
+	require.NoError(t, h.threadInputRepo.CreateQueued(owner, other))
+	agent := &models.LLMConfig{Name: "Second", Provider: models.ProviderTest, Model: "test", MaxTokens: 4096, IsDefault: true}
+	require.NoError(t, configs.Create(second, agent))
+	task := &models.Task{ProjectID: models.AllProjectsID, Title: "previous", Category: models.CategoryChat, Status: models.StatusRunning, AgentID: &agent.ID}
+	require.NoError(t, h.taskRepo.Create(second, task))
+	run := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning}
+	require.NoError(t, h.execRepo.Create(second, run))
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: models.AllProjectsID, BindActiveTurn: true, RunExecutionID: run.ID, AgentConfigID: agent.ID, Content: "second org message"}
+	require.NoError(t, h.threadInputRepo.CreateQueued(second, input))
+	// Force completion between saving the message and the post-insert idle check.
+	require.NoError(t, h.execRepo.Complete(second, run.ID, models.ExecCompleted, "done", "", 0, 0))
+	started := make(chan streamingResponseParams, 2)
+	h.startStreamingResponseOverride = func(p streamingResponseParams) error { started <- p; return nil }
+	h.promoteChatIfIdleAfterInsert(second, input)
+	select {
+	case p := <-started:
+		if p.updateWorkDone != nil {
+			defer p.updateWorkDone()
+		}
+		require.Equal(t, input.Content, p.Message)
+		require.Equal(t, agent.ID, p.Agent.ID)
+		require.Equal(t, "user:"+models.BootstrapUserID, p.PrincipalID)
+		active, err := h.execRepo.FindLatestActiveChatExecution(second, models.AllProjectsID)
+		require.NoError(t, err)
+		require.NotNil(t, active)
+		require.Equal(t, p.ExecID, active.ID)
+	case <-time.After(2 * time.Second):
+		t.Fatal("idle All Projects message was not started")
+	}
+	applied, err := h.threadInputRepo.GetByID(second, input.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ThreadInputApplied, applied.InputStatus)
+	stored, err := h.threadInputRepo.GetByID(owner, other.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+}
+
+func TestWorkspaceChatRecoveryWithoutSavedAuthor(t *testing.T) {
+	for _, mode := range []auth.AuthMode{auth.AuthModeDisabled, auth.AuthModeLocal, auth.AuthModeHostedSSO} {
+		t.Run(string(mode), func(t *testing.T) {
+			h, _, configs, stores := setupTestHandlerWithStores(t)
+			h.SetAuthMode(mode)
+			h.SetRunIdentityStore(stores.RunIdentities)
+			h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+			h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "queue-test"))
+			input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: models.AllProjectsID, AgentConfigID: createAgent(t, configs).ID, Content: "legacy message"}
+			require.NoError(t, h.threadInputRepo.CreateQueued(testOrgContext(t), input))
+			require.Empty(t, input.AuthorUserID)
+			caller := testutil.NewMockLLMCaller()
+			caller.Response = "Done"
+			h.llmSvc.SetLLMCaller(caller)
+			h.RecoverQueuedInputs(t.Context())
+			stored, err := h.threadInputRepo.GetByID(targetOwnerContext(t), input.ID)
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			if mode != auth.AuthModeDisabled {
+				require.Zero(t, caller.CallCount())
+				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+				return
+			}
+			require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
+			require.Eventually(t, func() bool {
+				run, err := h.execRepo.GetByID(targetOwnerContext(t), stored.RunExecutionID)
+				return err == nil && run != nil && run.Status == models.ExecCompleted && run.PromptSent == input.Content
+			}, 3*time.Second, 10*time.Millisecond)
+			require.Equal(t, 1, caller.CallCount())
+		})
 	}
 }

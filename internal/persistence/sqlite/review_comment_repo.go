@@ -41,12 +41,16 @@ func (r *ReviewCommentRepo) Create(ctx context.Context, c *models.ReviewComment)
 	return err
 }
 
+func reviewTaskAccess(ctx context.Context, edit bool) string {
+	return `EXISTS (SELECT 1 FROM tasks t WHERE t.id=review_comments.task_id AND ` + scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", edit) + `)`
+}
+
 // ListByTask returns all review comments for a task, ordered by file and line number.
 func (r *ReviewCommentRepo) ListByTask(ctx context.Context, taskID string) ([]models.ReviewComment, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT id, task_id, file_path, line_number, line_type, comment_text, reviewed_by, created_at
 		 FROM review_comments
-		 WHERE task_id = ?
+		 WHERE task_id = ? AND `+reviewTaskAccess(ctx, false)+`
 		 ORDER BY file_path ASC, line_number ASC, created_at ASC`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("list review comments: %w", err)
@@ -68,7 +72,7 @@ func (r *ReviewCommentRepo) ListByTask(ctx context.Context, taskID string) ([]mo
 func (r *ReviewCommentRepo) CountByTask(ctx context.Context, taskID string) (int, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM review_comments WHERE task_id = ?`, taskID).Scan(&count)
+		`SELECT COUNT(*) FROM review_comments WHERE task_id = ? AND `+reviewTaskAccess(ctx, false), taskID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count review comments: %w", err)
 	}
@@ -78,7 +82,7 @@ func (r *ReviewCommentRepo) CountByTask(ctx context.Context, taskID string) (int
 // UpdateText updates the comment text of a review comment by ID.
 func (r *ReviewCommentRepo) UpdateText(ctx context.Context, id, commentText string) error {
 	result, err := execBoundSQLite(ctx, r.db,
-		`UPDATE review_comments SET comment_text = ? WHERE id = ?`, commentText, id)
+		`UPDATE review_comments SET comment_text = ? WHERE id = ? AND `+reviewTaskAccess(ctx, true), commentText, id)
 	if err != nil {
 		return fmt.Errorf("update review comment: %w", err)
 	}
@@ -92,7 +96,7 @@ func (r *ReviewCommentRepo) UpdateText(ctx context.Context, id, commentText stri
 // Delete removes a review comment by ID.
 func (r *ReviewCommentRepo) Delete(ctx context.Context, id string) error {
 	result, err := execBoundSQLite(ctx, r.db,
-		`DELETE FROM review_comments WHERE id = ?`, id)
+		`DELETE FROM review_comments WHERE id = ? AND `+reviewTaskAccess(ctx, true), id)
 	if err != nil {
 		return fmt.Errorf("delete review comment: %w", err)
 	}

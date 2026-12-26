@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
@@ -185,12 +186,12 @@ func TestProjectSharingPanelInChrome(t *testing.T) {
 	case <-time.After(60 * time.Second):
 		t.Fatal("project sharing browser test timed out")
 	}
-	policy, err := stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, "org", policy.Visibility)
 	require.Equal(t, "editor", policy.OrgRole)
 	require.Equal(t, member.UserID, policy.OwnerUserID)
-	members, err := stores.ProjectAccess.Members(ctx, project.ID)
+	members, err := stores.ProjectAccess.Members(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	for _, m := range members {
 		require.NotEqual(t, member.UserID, m.UserID, "removed grant persisted")
@@ -216,7 +217,7 @@ func TestProjectSharingTransferPreservesModalInChrome(t *testing.T) {
 	member, err := org.Accept(ctx, token, "browser-member", "long-password-value", "")
 	require.NoError(t, err)
 
-	policyBefore, err := stores.ProjectAccess.Get(ctx, project.ID)
+	policyBefore, err := stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policyBefore.OwnerUserID = member.UserID
 	require.NoError(t, h.projectAccessSvc.Update(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID}), *policyBefore))
@@ -290,12 +291,12 @@ await fetch('/browser-result',{method:'POST',headers:{'X-Browser-Status':Math.ab
 	case <-time.After(60 * time.Second):
 		t.Fatal("project sharing browser test timed out")
 	}
-	policy, err := stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, "org", policy.Visibility)
 	require.Equal(t, "editor", policy.OrgRole)
 	require.Equal(t, models.BootstrapUserID, policy.OwnerUserID)
-	members, err := stores.ProjectAccess.Members(ctx, project.ID)
+	members, err := stores.ProjectAccess.Members(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	for _, m := range members {
 		require.NotEqual(t, member.UserID, m.UserID, "removed grant persisted")
@@ -320,7 +321,7 @@ func TestProjectSettingsSaveAcrossTabsInChrome(t *testing.T) {
 	}})
 	project := createProject(t, h, "Browser Sharing")
 	project.RepoPath = t.TempDir()
-	require.NoError(t, h.projectSvc.Update(ctx, project))
+	require.NoError(t, h.projectSvc.Update(testOrgContext(t), project))
 	token, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
 	member, err := org.Accept(ctx, token, "browser-member", "long-password-value", "")
@@ -436,7 +437,7 @@ await new Promise(r=>setTimeout(r,10000));throw Error('Save did not reload after
 	case <-time.After(60 * time.Second):
 		t.Fatal("project sharing browser test timed out")
 	}
-	members, err := stores.ProjectAccess.Members(ctx, project.ID)
+	members, err := stores.ProjectAccess.Members(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Len(t, members, 1)
 	require.Equal(t, "viewer", members[0].Role)

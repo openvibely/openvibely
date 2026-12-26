@@ -9,6 +9,7 @@ import (
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ func TestNativeCheckpointFollowupCompactionBudget(t *testing.T) {
 	for _, scenario := range []string{"image_checkpoint", "replaced_checkpoint", "overlapping_text_checkpoint", "checkpoint_and_new_text", "genuinely_large_history"} {
 		for _, steered := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/steered=%t", scenario, steered), func(t *testing.T) {
-				ctx := context.Background()
+				ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 				stores := teststores.New(t).Stores
 				agent := models.LLMConfig{Name: "budget model", Provider: models.ProviderOpenAI, Model: "gpt-6-astra", ContextWindow: 40000}
 				require.NoError(t, stores.LLMConfigs.Create(ctx, &agent))

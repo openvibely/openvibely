@@ -14,7 +14,7 @@ import (
 
 func TestComputerTaskDeletionDoesNotBlockOtherTask(t *testing.T) {
 	db := teststores.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(testOrgContext(t), 10*time.Second)
 	defer cancel()
 	project := &models.Project{Name: "Deletion isolation"}
 	require.NoError(t, db.Projects.Create(ctx, project))

@@ -11,6 +11,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/lifecycle"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
@@ -60,7 +61,7 @@ func TestWorkerService_DeregisterCancelOwnedPreservesFollowupCallback(t *testing
 
 func TestWorkerService_GlobalAdmissionUsesActualRunningAcrossProjectCaps(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 
 	projectLimit := 100
@@ -171,7 +172,7 @@ func TestWorkerService_ModelSlotAcquireRelease(t *testing.T) {
 func TestWorkerService_ModelSlotEnforcesLimit(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with max_workers=2
 	agent := &models.LLMConfig{
@@ -225,7 +226,7 @@ func TestWorkerService_ModelSlotEnforcesLimit(t *testing.T) {
 func TestWorkerService_ModelSlotWorkerIsolation(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create two models with max_workers=1 each
 	agentA := &models.LLMConfig{
@@ -287,7 +288,7 @@ func TestWorkerService_ModelSlotWorkerIsolation(t *testing.T) {
 func TestWorkerService_ModelSlotNoLimitWhenZero(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with max_workers=0 (no limit)
 	agent := &models.LLMConfig{
@@ -344,7 +345,7 @@ func TestWorkerService_ModelSlotEmptyIDAlwaysSucceeds(t *testing.T) {
 func TestWorkerService_ModelSlotConcurrentAccess(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	agent := &models.LLMConfig{
 		Name:       "Concurrent Model",
@@ -401,7 +402,7 @@ func TestWorkerService_ResolveAgentConfigID(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a default agent
 	defaultAgent := &models.LLMConfig{
@@ -484,7 +485,7 @@ func TestWorkerService_ScheduledTaskNotDroppedOnRequeue(t *testing.T) {
 	db := teststores.New(t)
 	taskRepo := db.Tasks
 	projectRepo := db.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -527,7 +528,7 @@ func TestWorkerService_ScheduledTaskNotDroppedOnRequeue(t *testing.T) {
 
 	// The worker's re-queue logic checks db for task validity when slot fails.
 	// Verify that a scheduled task would pass the category check.
-	dbTask, err := taskRepo.GetByID(ctx, task.ID)
+	dbTask, err := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 	if err != nil || dbTask == nil {
 		t.Fatalf("GetByID: %v", err)
 	}
@@ -569,7 +570,7 @@ func TestWorkerService_SubmitDeduplicates(t *testing.T) {
 func TestWorkerService_AcquireModelSlotBlocking(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with max_workers=1
 	agent := &models.LLMConfig{
@@ -620,7 +621,7 @@ func TestWorkerService_AcquireModelSlotBlocking(t *testing.T) {
 func TestWorkerService_AcquireModelSlotBlocksAndUnblocks(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with max_workers=1
 	agent := &models.LLMConfig{
@@ -702,7 +703,7 @@ func TestWorkerService_AcquireModelSlotNoLimitNoBlock(t *testing.T) {
 func TestWorkerService_GetModelWorkerTimeout(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with worker_timeout=120
 	agent := &models.LLMConfig{
@@ -771,7 +772,7 @@ func TestWorkerService_GetModelWorkerTimeout(t *testing.T) {
 func TestLLMConfigRepo_MaxWorkers(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	// Create a model with max_workers and worker_timeout
 	config := &models.LLMConfig{
@@ -822,7 +823,7 @@ func TestLLMConfigRepo_MaxWorkers(t *testing.T) {
 func TestLLMConfigRepo_MaxWorkersDefaultZero(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	// Create a model without setting max_workers — should default to 0
 	config := &models.LLMConfig{
@@ -850,7 +851,7 @@ func TestLLMConfigRepo_MaxWorkersDefaultZero(t *testing.T) {
 
 func TestWorkerService_CancelledInitialRunSkipsAfterCompleteHooks(t *testing.T) {
 	env := teststores.New(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	projectRepo := env.Projects
@@ -894,7 +895,7 @@ func TestWorkerService_CancelledInitialRunSkipsAfterCompleteHooks(t *testing.T) 
 	mock.TextOnly = "partial output"
 	taskSvc := NewTaskService(taskRepo, nil, worker)
 	mock.OnCall = func(context.Context, testutil.MockLLMCall) {
-		if err := taskSvc.CancelTask(context.Background(), task.ID); err != nil {
+		if err := taskSvc.CancelTask(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task.ID); err != nil {
 			t.Errorf("CancelTask: %v", err)
 		}
 	}
@@ -906,7 +907,7 @@ func TestWorkerService_CancelledInitialRunSkipsAfterCompleteHooks(t *testing.T) 
 
 	deadline := time.After(2 * time.Second)
 	for {
-		updated, err := taskRepo.GetByID(context.Background(), task.ID)
+		updated, err := taskRepo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task.ID)
 		if err == nil && updated != nil && updated.Status == models.StatusCancelled {
 			break
 		}
@@ -925,7 +926,7 @@ func TestWorkerService_CancelledInitialRunSkipsAfterCompleteHooks(t *testing.T) 
 	if mock.CallCount() != 1 {
 		t.Fatalf("provider call count = %d, want 1", mock.CallCount())
 	}
-	execs, err := execRepo.ListByTask(context.Background(), task.ID)
+	execs, err := execRepo.ListByTask(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task.ID)
 	if err != nil {
 		t.Fatalf("ListByTask: %v", err)
 	}
@@ -936,7 +937,7 @@ func TestWorkerService_CancelledInitialRunSkipsAfterCompleteHooks(t *testing.T) 
 
 func TestWorkerService_NewProjectTasksRespectGlobalLimit(t *testing.T) {
 	env := teststores.New(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	projectRepo := env.Projects
@@ -993,7 +994,7 @@ func TestWorkerService_NewProjectTasksRespectGlobalLimit(t *testing.T) {
 	if got := worker.ProjectRunning(newProject.ID); got != 1 {
 		t.Fatalf("new project running count = %d, want 1", got)
 	}
-	queued, err := taskRepo.GetByID(ctx, tasks[2].ID)
+	queued, err := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), tasks[2].ID)
 	if err != nil {
 		t.Fatalf("Get queued task: %v", err)
 	}
@@ -1008,7 +1009,7 @@ func TestWorkerService_NewProjectTasksRespectGlobalLimit(t *testing.T) {
 func TestWorkerService_TryAcquireProjectSlot(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a project with max_workers=2
 	maxWorkers := 2
@@ -1079,7 +1080,7 @@ func TestWorkerService_TryAcquireProjectSlot(t *testing.T) {
 func TestWorkerService_HasProjectCapacity(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -1159,7 +1160,7 @@ func TestWorkerService_TryAcquireProjectSlot_NoLimit(t *testing.T) {
 func TestWorkerService_AcquireProjectSlotBlocking(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	maxWorkers := 1
 	project := &models.Project{Name: "block-project-test", MaxWorkers: &maxWorkers}
@@ -1203,7 +1204,7 @@ func TestWorkerService_AcquireProjectSlotBlocking(t *testing.T) {
 func TestWorkerService_AcquireProjectSlotBlocksAndUnblocks(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	maxWorkers := 1
 	project := &models.Project{Name: "block-unblock-project", MaxWorkers: &maxWorkers}
@@ -1272,7 +1273,7 @@ func TestWorkerService_AcquireProjectSlotNoLimit(t *testing.T) {
 func TestWorkerService_HasModelCapacity(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a model with max_workers=1
 	agent := &models.LLMConfig{
@@ -1344,7 +1345,7 @@ func TestWorkerService_HasModelCapacity_NoLimit(t *testing.T) {
 // - Worker slots consumed by tasks don't prevent chat from bypassing
 func TestWorkerService_ChatBypassesTaskLimits_TasksStillEnforced(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	llmConfigRepo := env.LLMConfigs
 	projectRepo := env.Projects
@@ -1501,7 +1502,7 @@ func TestWorkerService_DispatchNextPromotesQueuedTasks(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -1586,7 +1587,7 @@ func TestWorkerService_DispatchNextWithoutSlotRelease(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	maxWorkers := 1
 	project := &models.Project{Name: "no-dispatch-test", MaxWorkers: &maxWorkers}
@@ -1649,7 +1650,7 @@ func TestWorkerService_ProjectLimitIncreaseDispatchesQueued(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -1743,7 +1744,7 @@ func TestWorkerService_UnlimitedGlobalAndProjectDispatchQueuedTask(t *testing.T)
 		t.Skip("skipping goroutine-timing test in short mode")
 	}
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
 	workerRepo := env.Workers
@@ -1839,7 +1840,7 @@ func TestWorkerService_ProjectLimitIncreaseNoDispatchWhenGlobalFull(t *testing.T
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -1911,7 +1912,7 @@ func TestWorkerService_ProjectLimitIncreaseFIFOOrder(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project with max_workers=1
 	maxWorkers := 1
@@ -2006,7 +2007,7 @@ func TestWorkerService_ProjectLimitIncreaseFIFOOrder(t *testing.T) {
 
 func TestWorkerService_ReleasesSlotsAfterTaskFailure(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -2056,8 +2057,8 @@ func TestWorkerService_ReleasesSlotsAfterTaskFailure(t *testing.T) {
 	ws.Submit(*second)
 
 	waitForWorkerCondition(t, func() bool {
-		firstTask, _ := taskRepo.GetByID(ctx, first.ID)
-		secondTask, _ := taskRepo.GetByID(ctx, second.ID)
+		firstTask, _ := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), first.ID)
+		secondTask, _ := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), second.ID)
 		return firstTask != nil && firstTask.Status == models.StatusFailed &&
 			secondTask != nil && secondTask.Status == models.StatusFailed &&
 			ws.TotalRunning() == 0 && ws.ProjectRunning(project.ID) == 0 && ws.ModelRunning(agent.ID) == 0 && ws.QueueSize() == 0
@@ -2070,7 +2071,7 @@ func TestWorkerService_ReleasesSlotsAfterTaskFailure(t *testing.T) {
 
 func TestWorkerService_ReleasesSlotsAfterTaskPanic(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -2129,8 +2130,8 @@ func TestWorkerService_ReleasesSlotsAfterTaskPanic(t *testing.T) {
 	ws.Submit(*next)
 
 	waitForWorkerCondition(t, func() bool {
-		panickedTask, _ := taskRepo.GetByID(ctx, panicking.ID)
-		nextTask, _ := taskRepo.GetByID(ctx, next.ID)
+		panickedTask, _ := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), panicking.ID)
+		nextTask, _ := taskRepo.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), next.ID)
 		return panickedTask != nil && panickedTask.Status == models.StatusFailed &&
 			nextTask != nil && nextTask.Status == models.StatusCompleted &&
 			ws.TotalRunning() == 0 && ws.ProjectRunning(project.ID) == 0 && ws.ModelRunning(agent.ID) == 0 && ws.QueueSize() == 0

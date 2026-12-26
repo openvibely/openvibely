@@ -174,7 +174,7 @@ func TestSlackPublisherRevocationAcrossDispatchAndExecution(t *testing.T) {
 	_, err = db.Exec(`UPDATE executions SET status='queued' WHERE id=?`, execution.ID)
 	require.NoError(t, err)
 	require.ErrorIs(t, NewExecutionRepo(db).MarkRunning(owner, execution.ID), persistence.ErrProjectDenied)
-	stored, err := NewExecutionRepo(db).GetByID(ctx, execution.ID)
+	stored, err := NewExecutionRepo(db).GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecQueued, stored.Status)
 }

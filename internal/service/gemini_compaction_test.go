@@ -12,13 +12,14 @@ import (
 
 	contracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	gemini "github.com/openvibely/openvibely/pkg/gemini_client"
 	"github.com/stretchr/testify/require"
 )
 
 func TestGeminiCompactionAndCheckpointReload(t *testing.T) {
-	ctx := compactionTestContext()
+	ctx := persistence.WithMaintenanceOrg(compactionTestContext(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "Gemini compaction", Status: models.StatusRunning, Category: models.CategoryActive}
 	require.NoError(t, stores.Tasks.Create(ctx, task))

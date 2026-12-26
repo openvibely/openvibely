@@ -27,19 +27,19 @@ func TestPageSharedHistoryAndSteeringBrowser(t *testing.T) {
 	env := setupPluginPages(t)
 	sendPageTest(t, env, env.inA, "oldest")
 	first := env.starts[0]
-	require.NoError(t, env.h.execRepo.Complete(t.Context(), first.ExecID, models.ExecCompleted, "oldest answer", "", 0, 0))
+	require.NoError(t, env.h.execRepo.Complete(testOrgContext(t), first.ExecID, models.ExecCompleted, "oldest answer", "", 0, 0))
 	for i := 0; i < 60; i++ {
 		e := &models.Execution{TaskID: first.TaskID, AgentConfigID: env.agent.ID, Status: models.ExecCompleted, PromptSent: fmt.Sprintf("past-%d", i), IsFollowup: true}
-		require.NoError(t, env.h.execRepo.Create(t.Context(), e))
+		require.NoError(t, env.h.execRepo.Create(testOrgContext(t), e))
 		if i == 59 {
 			var output strings.Builder
 			for row := 0; row < 160; row++ {
 				fmt.Fprintf(&output, "[Using tool: bash | echo row-%d]\n[Tool bash done]\nresult-%d\n[/Tool]\n", row, row)
 			}
-			require.NoError(t, env.h.execRepo.Complete(t.Context(), e.ID, models.ExecCompleted, output.String(), "", 0, 0))
+			require.NoError(t, env.h.execRepo.Complete(testOrgContext(t), e.ID, models.ExecCompleted, output.String(), "", 0, 0))
 		}
 	}
-	require.NoError(t, env.h.taskRepo.UpdateStatus(t.Context(), first.TaskID, models.StatusCompleted))
+	require.NoError(t, env.h.taskRepo.UpdateStatus(testOrgContext(t), first.TaskID, models.StatusCompleted))
 	sendPageTest(t, env, env.inA, "active")
 	sendPageTest(t, env, env.inA, "queued")
 	runner := `<script>(async function(){
@@ -103,7 +103,7 @@ func TestPageSharedHistoryAndSteeringBrowser(t *testing.T) {
 
 		if r.URL.Path == "/complete-active" {
 			active := env.starts[1]
-			if err := env.h.execRepo.Complete(r.Context(), active.ExecID, models.ExecCompleted, "finished answer", "", 0, 0); err != nil {
+			if err := env.h.execRepo.Complete(bootstrapRequest(r).Context(), active.ExecID, models.ExecCompleted, "finished answer", "", 0, 0); err != nil {
 				http.Error(w, err.Error(), 500)
 				return
 			}
