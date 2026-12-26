@@ -203,8 +203,10 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const row=$('.ov-list-toggle');row.click();row.click();check(!s.selected,'deselect');row.click();
  await pause(400);check(requests===1 && !s.edits.length,'selection triggered a save');
  $('.ov-list-head').click();check(s.selected && !$('#task-message-input').value,'collapse changed draft');
- await pause(150);check(requests===1,'debounce');
- await wait(()=>s.base.revision===2,'collapse save');
+ check(requests===2,'isolated collapse must save immediately');
+ $('.ov-list-head').click();$('.ov-list-head').click();
+ await pause(150);check(requests===2 && s.view.collapsed,'debounce follow-up toggles');
+ await wait(()=>s.base.revision===3 && !s.busy,'coalesced collapse save');
  check(!('selected' in s.base),'selection in shared state');
  await window.reconcileTaskThreadState($('#task-thread-view').dataset.taskId);await pause(150);
  check(row.isConnected && s.view.collapsed && s.selected,'thread refresh replaced checklist');
