@@ -352,7 +352,7 @@ jobs:
 
       - name: Run native packaged-update tests
         shell: bash
-        run: go test ./internal/update -count=1 -timeout 120s -coverpkg=./internal/update -coverprofile=coverage.update-native.out
+        run: go test ./internal/update -o "$RUNNER_TEMP/update.test.exe" -count=1 -timeout 120s -coverpkg=./internal/update -coverprofile=coverage.update-native.out
 
       # Each suite builds and starts multiple real app versions serially. Allow
       # slow Windows ARM64 runners to finish individual recovery deadlines, and
@@ -364,7 +364,7 @@ jobs:
           OPENVIBELY_UPDATE_E2E_DISTRIBUTION: binary
           OPENVIBELY_UPDATE_E2E_EXPECTED_OS: ${{ runner.os }}
           OPENVIBELY_UPDATE_E2E_EXPECTED_ARCH: ${{ matrix.arch }}
-        run: go test ./internal/update -run '^TestPackagedUpdateE2E$' -v -count=1 -timeout 1200s -coverpkg=./internal/update -coverprofile=coverage.update-binary.out
+        run: bash scripts/ci-update-e2e.sh '^TestPackagedUpdateE2E$' 1200s coverage.update-binary.out
 
       - name: Run desktop packaged update E2E
         shell: bash
@@ -374,7 +374,7 @@ jobs:
           OPENVIBELY_UPDATE_E2E_REAL_DESKTOP: "1"
           OPENVIBELY_UPDATE_E2E_EXPECTED_OS: ${{ runner.os }}
           OPENVIBELY_UPDATE_E2E_EXPECTED_ARCH: ${{ matrix.arch }}
-        run: go test ./internal/update -run '^TestPackagedUpdateE2E$' -v -count=1 -timeout 1200s -coverpkg=./internal/update -coverprofile=coverage.update-desktop.out
+        run: bash scripts/ci-update-e2e.sh '^TestPackagedUpdateE2E$' 1200s coverage.update-desktop.out
 
       - name: Run automatic binary update scenarios
         if: ${{ !cancelled() }}
@@ -384,7 +384,7 @@ jobs:
           OPENVIBELY_UPDATE_E2E_DISTRIBUTION: binary
           OPENVIBELY_UPDATE_E2E_EXPECTED_OS: ${{ runner.os }}
           OPENVIBELY_UPDATE_E2E_EXPECTED_ARCH: ${{ matrix.arch }}
-        run: go test ./internal/update -run '^TestAutomaticPackagedUpdateE2E$' -v -count=1 -timeout 2400s -coverpkg=./internal/update -coverprofile=coverage.update-auto-binary.out
+        run: bash scripts/ci-update-e2e.sh '^TestAutomaticPackagedUpdateE2E$' 2400s coverage.update-auto-binary.out
 
       - name: Run automatic desktop update scenarios
         if: ${{ !cancelled() }}
@@ -395,7 +395,7 @@ jobs:
           OPENVIBELY_UPDATE_E2E_REAL_DESKTOP: "1"
           OPENVIBELY_UPDATE_E2E_EXPECTED_OS: ${{ runner.os }}
           OPENVIBELY_UPDATE_E2E_EXPECTED_ARCH: ${{ matrix.arch }}
-        run: go test ./internal/update -run '^TestAutomaticPackagedUpdateE2E$' -v -count=1 -timeout 2400s -coverpkg=./internal/update -coverprofile=coverage.update-auto-desktop.out
+        run: bash scripts/ci-update-e2e.sh '^TestAutomaticPackagedUpdateE2E$' 2400s coverage.update-auto-desktop.out
 
       - name: Upload packaged-update coverage reports to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
