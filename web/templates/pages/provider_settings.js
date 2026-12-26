@@ -125,34 +125,7 @@
     form._oauthLocked = null;
     form.querySelector('[data-provider-cancel]')?.classList.add('hidden');
   }
-  const usesWorkspace = form => root.dataset.hosted === 'true' && form.elements.provider.value === 'openvibely';
   const connectToPreview = 'Connect your account on the Provider tab to see its models.';
-  function resetModelDraft(form) {
-    form._models = form._selectedModel = null;
-    form._originalDefault = '';
-    // form.reset() retains values assigned to hidden inputs.
-    form.elements.default_id.value = form.elements.model_settings.value = '';
-  }
-  function releasePreview(id) {
-    if (id) fetch(actionURL('/providers/preview'), {method:'DELETE', headers:{'X-Provider-Preview':id}}).catch(() => {});
-  }
-  function resetPreview(form) {
-    releasePreview(form._previewID);
-    form.querySelector('[data-provider-error]').textContent = '';
-    form._previewID = '';
-    form._previewRequest?.abort();
-    form._previewRequest = null;
-    resetModelDraft(form);
-    form.querySelector('[data-provider-model]').replaceChildren();
-    const fields = form.querySelector('[data-preview-fields]');
-    fields.hidden = fields.disabled = true;
-    validateModelNumbers(form);
-    const retry = form.querySelector('[data-preview-retry]');
-    retry.hidden = true;
-    retry.textContent = 'Retry';
-    form.querySelector('[data-preview-status]').textContent = form.elements.auth_method.value === 'api_key'
-      ? 'Enter your API key on the Provider tab to see available models.' : connectToPreview;
-  }
   api.Cancel = function(form) {
     form._oauthGeneration = (form._oauthGeneration || 0) + 1;
     const key = form.elements.oauth_setup_session?.value;
@@ -160,7 +133,17 @@
     if (form.elements.oauth_setup_session) form.elements.oauth_setup_session.value = '';
     if (form.elements.oauth_connection_id) form.elements.oauth_connection_id.value = form._savedOAuthID ?? 'new';
     unlock(form);
-    if (form.matches('[data-provider-create]')) resetPreview(form);
+    if (form.matches('[data-provider-create]')) {
+      form._previewRequest?.abort();
+      form._previewRequest = null;
+      form._models = form._selectedModel = null;
+      form.elements.default_id.value = form.elements.model_settings.value = '';
+      form.querySelector('[data-provider-model]').replaceChildren();
+      const fields = form.querySelector('[data-preview-fields]');
+      fields.hidden = fields.disabled = true;
+      form.querySelector('[data-preview-retry]').hidden = true;
+      form.querySelector('[data-preview-status]').textContent = connectToPreview;
+    }
     form.querySelector('[data-provider-callback]')?.classList.add('hidden');
     const callback = form.querySelector('[data-provider-callback-url]');
     if (callback) callback.value = '';
@@ -201,8 +184,10 @@
     form.querySelector('[data-provider-endpoint]').classList.toggle('hidden', !local);
     form.querySelector('[data-provider-oauth]').classList.toggle('hidden', !needsOAuth);
     form.querySelector('[data-provider-google]')?.classList.toggle('hidden', kind !== 'gemini');
-    updateSave(form, !needsOAuth || !!form.elements.oauth_setup_session.value);
-    if (!form._models && auth.value === 'oauth') form.querySelector('[data-preview-status]').textContent = needsOAuth ? connectToPreview : '';
+    form.querySelector('[data-provider-save]').disabled = needsOAuth && !form.elements.oauth_setup_session.value;
+    if (!form._models) form.querySelector('[data-preview-status]').textContent = needsOAuth
+      ? connectToPreview
+      : 'Save this connection to discover its models.';
     syncFormSelects(form);
   };
   api.Connect = async function(form, reservedPopup) {
@@ -272,14 +257,7 @@
 
   async function previewModels(form) {
     const session = form.elements.oauth_setup_session.value;
-    const workspace = usesWorkspace(form);
-    const byKey = workspace || form.elements.auth_method.value === 'api_key';
-    if (form._oauthLocked || form._models || form._previewRequest) return;
-    if (!byKey && !session) return;
-    if (byKey && form.elements.api_key.required && !form.elements.api_key.value.trim()) {
-      resetPreview(form);
-      return;
-    }
+    if (!session || form._oauthLocked || form._models || form._previewRequest) return;
     const message = form.querySelector('[data-preview-status]');
     const retry = form.querySelector('[data-preview-retry]');
     const controller = form._previewRequest = new AbortController();
@@ -287,29 +265,14 @@
     message.textContent = 'Loading models…';
     retry.hidden = true;
     try {
-      const signal = controller.signal;
-      let result;
-      if (byKey) {
-        const provider = form.elements.provider.value;
-        const body = new URLSearchParams({provider, auth_method:'api_key'});
-        if (!workspace) {
-          body.set('api_key', form.elements.api_key.value);
-          body.set('base_url', form.elements.base_url.value);
-        }
-        result = await request('/providers/preview', {method:'POST', signal, body});
-      } else {
-        result = await request('/models/oauth/setup/models', {headers:{'X-Model-OAuth-Setup':session}, signal});
-      }
-      if (!current()) {
-        releasePreview(result.preview_id);
-        return;
-      }
-      if (!result.models?.length) throw Error('No models available for this account.');
-      form._previewID = result.preview_id || '';
+      const {models} = await request('/models/oauth/setup/models', {
+        headers:{'X-Model-OAuth-Setup':session}, signal:controller.signal,
+      });
+      if (!current()) return;
+      if (!models?.length) throw Error('No models available for this account.');
+      populateModels(form, models);
       const fields = form.querySelector('[data-preview-fields]');
-      fields.disabled = false;
-      populateModels(form, result.models);
-      fields.hidden = false;
+      fields.hidden = fields.disabled = false;
       message.textContent = '';
     } catch (error) {
       if (!current()) return;
@@ -554,7 +517,6 @@
       form.querySelector('[data-preview-retry]').hidden = false;
     }
     if (form._models && !form._providerSaved) {
-      if (!validateModelNumbers(form)) return;
       captureModel(form);
       form.elements.model_settings.value = JSON.stringify(form._models.filter(m => m.dirty));
     }
@@ -708,14 +670,12 @@
   });
   const createForm = root.querySelector('[data-provider-create]');
   if (createForm) {
-    for (const field of [createForm.elements.api_key, createForm.elements.base_url]) {
-      field.addEventListener('input', () => resetPreview(createForm));
-    }
-    createForm.querySelector('[data-preview-retry]').addEventListener('click', () => {
-      createForm.querySelector('[data-provider-error]').textContent = '';
-      if (createForm._models) resetPreview(createForm);
-      previewModels(createForm);
-    });
+    createForm.querySelector('[data-preview-retry]').addEventListener('click', () => previewModels(createForm));
+    // A second account can require a name even when saving from Models.
+    createForm.addEventListener('invalid', event => {
+      const panel = event.target.closest('[data-provider-section]');
+      if (panel?.hidden) api.Tab(document.getElementById(panel.getAttribute('aria-labelledby')), panel.dataset.providerSection);
+    }, true);
     api.Form(createForm);
   }
 })();

@@ -85,7 +85,7 @@ window.fetch=async(path,options={})=>{
  if(path==='/models/oauth/setup/models'){
   assert(options.headers['X-Model-OAuth-Setup']==='temporary','missing setup session');
   if(++previews===1)return {ok:false,json:async()=>({message:'Discovery failed'})};
-  return {ok:true,json:async()=>({models:[{id:'new-model',label:'New model',supports_temperature:true,defaults:{max_workers:4},effective:{context_window:128000,max_workers:4}},{id:'other-model',label:'Other model'}]})};
+  return {ok:true,json:async()=>({models:[{id:'new-model',label:'New model',effective:{context_window:128000}},{id:'other-model',label:'Other model'}]})};
  }
  if(path==='/models/oauth/setup'&&options.method==='DELETE'){cancelled++;return {ok:true};}
  if(path==='/providers'){assert(options.redirect==='manual','save must not follow page redirect');saved++;return {ok:!failSave,json:async()=>({saved:!failSave,message:'Save failed'})};}
@@ -110,40 +110,7 @@ assert(previewMenu.querySelector('dialog').open,'preview picker cannot open');
 previewMenu.querySelector('[data-searchable-selector-id="new-model"]').click();
 const context=form.querySelector('[data-setting="context_window"]');
 assert(context.value==='128000','missing discovered context');
-const enterNumber=(field,value)=>{field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}))};
-const previewWorkers=form.querySelector('[data-setting="max_workers"]');
-const previewError=form.querySelector('[data-provider-error]');
-const unlimited=field=>getComputedStyle(field.nextElementSibling).display!=='none'&&field.nextElementSibling.textContent==='∞';
-assert(unlimited(previewWorkers)&&!context.hasAttribute('data-unlimited'),'incorrect unlimited marker');
-const previewTimeout=form.querySelector('[data-setting="worker_timeout"]');
-enterNumber(previewTimeout,'9223372037');
-assert(save.disabled&&previewPicker.disabled&&previewError.textContent.includes('9223372036'),'overflowing timeout accepted during setup');
-enterNumber(previewTimeout,'9223372036');
-assert(!save.disabled&&!previewPicker.disabled&&!previewError.textContent,'maximum timeout rejected during setup');
-enterNumber(previewTimeout,'');
-enterNumber(context,'1.5');
-assert(save.disabled&&previewError.textContent.includes('Context window'),'fractional token count must immediately block Save');
-previewMenu.querySelector('[data-searchable-selector-trigger]').click();
-assert(!previewMenu.querySelector('dialog').open,'invalid draft allowed opening the picker');
-previewPicker.value='other-model';previewPicker.dispatchEvent(new Event('change',{bubbles:true}));
-assert(previewPicker.value==='new-model'&&context.value==='1.5','invalid edit survived a switch to another model');
-await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
-assert(saved===0,'invalid preview submitted');
-enterNumber(context,'1e20');
-assert(save.disabled&&previewPicker.disabled&&previewError.textContent.includes('Context window')&&previewError.textContent.includes(String(Number.MAX_SAFE_INTEGER)),'oversized context was not flagged');
-previewPicker.value='other-model';previewPicker.dispatchEvent(new Event('change',{bubbles:true}));
-await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
-assert(previewPicker.value==='new-model'&&saved===0,'oversized context allowed switching or saving');
-enterNumber(context,String(Number.MAX_SAFE_INTEGER));
-assert(!save.disabled&&!previewPicker.disabled&&!previewError.textContent,'maximum safe integer rejected');
-enterNumber(context,'64000');
-enterNumber(form.querySelector('[data-setting="temperature"]'),'0.375');
-assert(!save.disabled&&!previewPicker.disabled,'decimal temperature blocked the preview');
-enterNumber(previewWorkers,'5');
-assert(save.disabled&&previewError.textContent.includes('global worker limit of 4'),'missing global limit feedback');
-enterNumber(previewWorkers,'0');
-assert(unlimited(previewWorkers)&&!save.disabled&&!previewPicker.disabled&&!previewError.textContent,'zero must restore unlimited workers');
-form.querySelector('[data-model-default]').click();
+context.value='64000';form.querySelector('[data-model-default]').click();
 createTabs[0].click();createTabs[1].click();await settle();
 assert(previews===2&&context.value==='64000','tab change lost preview edits or refetched');
 const authenticatedFetch=window.fetch;
@@ -158,8 +125,7 @@ const immediateFetch=window.fetch;let finishSave;
 window.fetch=(path,options)=>path==='/providers'?new Promise(resolve=>{
  assert(options.body.get('name')===form.elements.name.value,'disabled controls omitted save fields');
  const draft=JSON.parse(options.body.get('model_settings'));
- assert(draft[0].temperature===0.375,'preview temperature changed on save');
- assert(draft.length===1&&draft[0].id==='new-model'&&draft[0].context_window===64000&&!draft[0].max_workers&&options.body.get('default_id')==='new-model','missing preview edits');
+ assert(draft.length===1&&draft[0].id==='new-model'&&draft[0].context_window===64000&&options.body.get('default_id')==='new-model','missing preview edits');
  finishSave=resolve;
 }):immediateFetch(path,options);
 const saving=window.ovProviderSave({preventDefault(){},target:form,submitter:save});

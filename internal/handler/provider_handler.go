@@ -260,8 +260,15 @@ func (h *Handler) RenameProvider(c echo.Context) error {
 	return providerActionSaved(c)
 }
 
-// Preview and Save must resolve the same provider, endpoint and credentials.
-func newProviderConfig(c echo.Context) (*models.LLMConfig, error) {
+func (h *Handler) CreateProvider(c echo.Context) error {
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20)
+	if err := c.Request().ParseForm(); err != nil {
+		return echo.NewHTTPError(400, "Invalid connection")
+	}
+	name := strings.TrimSpace(c.FormValue("name"))
+	if len(name) > 160 {
+		return echo.NewHTTPError(400, "Enter an account name of 1–160 characters")
+	}
 	auth := models.AuthMethod(c.FormValue("auth_method"))
 	if auth != models.AuthMethodAPIKey && auth != models.AuthMethodOAuth {
 		return nil, echo.NewHTTPError(400, "Choose API key or OAuth")
@@ -387,9 +394,6 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 		removeModelOAuthSetup(setupKey)
 	}
 	if cfg.PendingProviderCatalog != nil {
-		if cfg.AuthMethod == models.AuthMethodAPIKey {
-			h.forgetKeyPreview(c.Request().Context(), c.FormValue("preview_id"))
-		}
 		h.broadcastProviderCatalog()
 	} else {
 		h.refreshProviderForAction(c.Request().Context(), *p)
