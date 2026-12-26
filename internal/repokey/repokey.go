@@ -110,6 +110,21 @@ func readGitRemotes(repoPath string) (map[string]string, error) {
 			}
 			return nil, err
 		}
+		if strings.TrimSpace(string(data)) == "" {
+			out[name] = ""
+			continue
+		}
+		// Ask Git for the effective fetch URL so url.<base>.insteadOf rewrites
+		// are applied; pushInsteadOf is not consulted for fetch identity.
+		fetch := exec.CommandContext(ctx, "git", "-C", repoPath, "remote", "get-url", name)
+		fetch.WaitDelay = time.Second
+		data, err = fetch.Output()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, err
+		}
 		out[name] = strings.TrimSpace(string(data))
 		if Normalize(out[name]) != "" {
 			break
