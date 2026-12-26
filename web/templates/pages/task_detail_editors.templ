@@ -236,6 +236,8 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   function updateTagAction() {
    if (field !== 'tag') return;
    var query = search.value.trim();
+   // A partial query may match an exact custom tag still in flight.
+   if (!tagLoading.hidden) tags.hidden = !!query;
    createTag.dataset.value = query;
    tagActionLabel.data = 'Add tag “' + query + '”';
   }
@@ -543,9 +545,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      edit.flush = null;
      edit.tail = edit.tail.then(commit);
     };
-    // Tags and priorities are committed board choices. Keep the promise
+    // Tags, priorities and categories are committed board choices. Keep the promise
     // chain so simultaneous choices coalesce and writes stay ordered.
-    if (name === 'priority' || name === 'tag') edit.flush();
+    if (name === 'priority' || name === 'tag' || name === 'category') edit.flush();
     else edit.timer = setTimeout(edit.flush,320);
    }
   }
@@ -569,7 +571,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     picker.querySelectorAll('[data-options]').forEach(function(group) { group.hidden = group.dataset.options !== field; });
     tagLoading.hidden = field !== 'tag';
     if (field === 'tag') {
-     tags.hidden = true;
+     // Built-in choices and the current tag are already available.
      tagsLoaded = false;
      tags.querySelectorAll('[data-custom-option]').forEach(option => option.remove());
      var value = row.dataset.value;
@@ -766,13 +768,13 @@ templ taskClassificationOptions() {
      <button type="button" data-value={ fmt.Sprint(i+1) } class="ov-menu-option w-full">{ label }</button>
     }
    </div>
-   <div data-tag-loading role="status" aria-label="Loading tags" class="flex justify-center py-2" hidden>
-    <span class="loading loading-spinner loading-sm opacity-50" aria-hidden="true"></span>
-   </div>
    <div data-options="tag" data-prefer-exact-value data-default-badge={ components.TagBadgeClass(models.TagFeature) }>
     for _, option := range []struct{ Value, Label string }{{"feature", "Feature"}, {"bug", "Bug"}} {
      <button type="button" data-value={ option.Value } data-badge={ components.TagBadgeClass(models.TaskTag(option.Value)) } class="ov-menu-option w-full">{ option.Label }</button>
     }
 
+   </div>
+   <div data-tag-loading role="status" aria-label="Loading tags" class="flex justify-center py-2" hidden>
+    <span class="loading loading-spinner loading-sm opacity-50" aria-hidden="true"></span>
    </div>
 }

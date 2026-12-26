@@ -207,6 +207,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.click(`[data-detail-property="tag"]`)
 		previousOption := `String(!!document.querySelector('[data-custom-option][data-value="From Another Task"]'))`
 		b.waitFor("old tags cleared before refresh completes", previousOption, "false")
+		b.waitFor("built-in tags clickable before custom tags arrive", `String(['bug','feature'].every(value => {
+			const button = document.querySelector('[data-options="tag"] [data-value="'+value+'"]');
+			const r = button.getBoundingClientRect();
+			return r.height && button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+		}))`, "true")
 		setSearch("feat")
 		b.waitFor("loading spinner centered", `String((() => { const spinner = document.querySelector('[data-tag-loading] .loading-spinner'); const bounds = spinner.getBoundingClientRect(), row = spinner.parentElement.getBoundingClientRect(); return spinner.checkVisibility() && Math.abs(bounds.left + bounds.width / 2 - row.left - row.width / 2) < 1; })())`, "true")
 		b.waitFor("partial Feature hidden during refresh", `String(document.querySelector('[data-options="tag"] [data-value="feature"]').checkVisibility())`, "false")
@@ -469,6 +474,21 @@ window.fetch=async(url,options)=>{
 		assertHeaderActions()
 		b.waitFor("legacy Edit removed", `String(!document.querySelector('[data-task-detail-edit]'))`, "true")
 		b.evaluate(`window.retainedThread=document.getElementById('task-thread-form'); 'saved'`)
+		b.click(`[data-detail-property="category"]`)
+		b.evaluate(`const originalCategoryFetch = window.fetch;
+window.fetch = (url, ...args) => {
+ if (!String(url).includes('/details/property')) return originalCategoryFetch(url, ...args);
+ window.fetch = originalCategoryFetch;
+ return Promise.resolve(new Response('Could not change category', {status: 500}));
+};
+document.querySelector('[data-options="category"] [data-value="backlog"]').addEventListener('click', () => {
+ window.categorySent = new Promise(resolve => setTimeout(() => resolve(String(window.fetch === originalCategoryFetch)), 0));
+}, {once:true}); 'ready'`)
+		b.click(`[data-options="category"] [data-value="backlog"]`)
+		if b.evaluateAwait(`window.categorySent`) != "true" {
+			t.Fatal("category selection still waiting on debounce")
+		}
+		b.waitFor("rejected category restored", `document.querySelector('[data-detail-property="category"]').dataset.value`, "completed")
 		b.click(`[data-detail-property="priority"]`)
 		assertPickerFade()
 		b.click(`[data-options="priority"] [data-value="4"]`)
