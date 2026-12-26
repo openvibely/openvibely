@@ -1863,54 +1863,63 @@ func TestSchedulerService_DSTGapPersistsNextRunAndDoesNotDispatchEarly(t *testin
 	time.Local = location
 	t.Cleanup(func() { time.Local = originalLocal })
 
-	env := teststores.New(t)
-	scheduleRepo := env.Schedules
-	taskRepo := env.Tasks
-	workerSvc := newTestWorkerService(t)
-	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
-	ctx := context.Background()
+	for _, tt := range []struct {
+		repeat models.RepeatType
+		anchor time.Time
+	}{
+		{models.RepeatDaily, time.Date(2026, time.March, 7, 2, 30, 0, 0, location)},
+		{models.RepeatMonthly, time.Date(2026, time.February, 8, 2, 30, 0, 0, location)},
+	} {
+		t.Run(string(tt.repeat), func(t *testing.T) {
+			env := teststores.New(t)
+			scheduleRepo := env.Schedules
+			taskRepo := env.Tasks
+			workerSvc := newTestWorkerService(t)
+			svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
+			ctx := context.Background()
 
-	task := &models.Task{
-		ProjectID: "default",
-		Title:     "DST gap schedule",
-		Category:  models.CategoryScheduled,
-		Status:    models.StatusPending,
-		Prompt:    "test",
-	}
-	require.NoError(t, taskRepo.Create(ctx, task))
+			task := &models.Task{
+				ProjectID: "default",
+				Title:     "DST gap schedule",
+				Category:  models.CategoryScheduled,
+				Status:    models.StatusPending,
+				Prompt:    "test",
+			}
+			require.NoError(t, taskRepo.Create(ctx, task))
 
-	anchor := time.Date(2026, time.March, 7, 2, 30, 0, 0, location)
-	clock := anchor
-	svc.now = func() time.Time { return clock }
-	schedule := &models.Schedule{
-		TaskID:         task.ID,
-		RunAt:          anchor,
-		RepeatType:     models.RepeatDaily,
-		RepeatInterval: 1,
-		Enabled:        true,
-	}
-	require.NoError(t, scheduleRepo.Create(ctx, schedule))
+			clock := tt.anchor
+			svc.now = func() time.Time { return clock }
+			schedule := &models.Schedule{
+				TaskID:         task.ID,
+				RunAt:          tt.anchor,
+				RepeatType:     tt.repeat,
+				RepeatInterval: 1,
+				Enabled:        true,
+			}
+			require.NoError(t, scheduleRepo.Create(ctx, schedule))
 
-	svc.checkDueTasks(ctx)
-	select {
-	case submitted := <-workerSvc.Submitted():
-		require.Equal(t, task.ID, submitted.ID)
-	case <-time.After(time.Second):
-		t.Fatal("expected anchor occurrence to be dispatched")
-	}
+			svc.checkDueTasks(ctx)
+			select {
+			case submitted := <-workerSvc.Submitted():
+				require.Equal(t, task.ID, submitted.ID)
+			case <-time.After(time.Second):
+				t.Fatal("expected anchor occurrence to be dispatched")
+			}
 
-	gapRun := time.Date(2026, time.March, 8, 3, 30, 0, 0, location)
-	persisted, err := scheduleRepo.GetByID(ctx, schedule.ID)
-	require.NoError(t, err)
-	require.NotNil(t, persisted.NextRun)
-	require.True(t, persisted.NextRun.Equal(gapRun), "next_run should be the shifted-forward spring occurrence; got %s", persisted.NextRun.In(location))
+			gapRun := time.Date(2026, time.March, 8, 3, 30, 0, 0, location)
+			persisted, err := scheduleRepo.GetByID(ctx, schedule.ID)
+			require.NoError(t, err)
+			require.NotNil(t, persisted.NextRun)
+			require.True(t, persisted.NextRun.Equal(gapRun), "next_run should be the shifted-forward spring occurrence; got %s", persisted.NextRun.In(location))
 
-	clock = time.Date(2026, time.March, 8, 1, 30, 0, 0, location)
-	svc.checkDueTasks(ctx)
-	select {
-	case submitted := <-workerSvc.Submitted():
-		t.Fatalf("schedule dispatched before its configured wall-clock time: %s", submitted.ID)
-	default:
+			clock = time.Date(2026, time.March, 8, 1, 30, 0, 0, location)
+			svc.checkDueTasks(ctx)
+			select {
+			case submitted := <-workerSvc.Submitted():
+				t.Fatalf("schedule dispatched before its configured wall-clock time: %s", submitted.ID)
+			default:
+			}
+		})
 	}
 }
 
