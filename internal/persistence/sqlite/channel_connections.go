@@ -118,7 +118,7 @@ func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, projec
 	if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
 		return err
 	}
-	if active && def && (provider == "x" || provider == "email" || provider == "github" && ownerKind == "organization") {
+	if active && def && (provider == "x" || provider == "email" || provider == "github") {
 		// Move the default within this transaction without revoking the previous account's grant.
 		if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET is_default=0, revision=revision+1
 			WHERE project_id=? AND provider=? AND active=1 AND is_default=1 AND connection_id<>?`, project, provider, id); err != nil {

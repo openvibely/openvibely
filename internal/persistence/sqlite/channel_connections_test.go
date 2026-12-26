@@ -390,3 +390,32 @@ func TestNativeUnassignedPreservesLegacyRouting(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeGitHubPersonalReplacesAppDefault(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithServerMaintenance(t.Context())
+	p := createThreadInputProject(t, ctx, db)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	s := NewChannelStore(db)
+	app := channel.Connection{ID: "app", Provider: "github", Scope: "github.com", Account: "installation", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "native:app"}
+	personal := channel.Connection{ID: "personal", Provider: "github", Scope: "github.com", Account: "alice", OwnerKind: "user", OwnerID: models.BootstrapUserID, Enabled: true, CredentialRef: "native:pat"}
+	require.NoError(t, s.SaveNative(ctx, p.ID, app, channel.Assignment{Active: true, Default: true}, nil, false))
+	require.NoError(t, s.SaveNative(ctx, p.ID, personal, channel.Assignment{Active: true}, nil, false))
+	personal.Revision = 1
+	change := channel.Assignment{Active: true, Default: true, Revision: 2}
+	require.ErrorIs(t, s.SaveNative(ctx, p.ID, personal, change, nil, false), channel.ErrConflict)
+	previous, _, err := s.ResolveGitHub(ctx, p.ID, app.Scope, "")
+	require.NoError(t, err)
+	require.Equal(t, app.ID, previous.ConnectionID)
+	change.Revision = 1
+	require.NoError(t, s.SaveNative(ctx, p.ID, personal, change, nil, false))
+	selected, _, err := s.ResolveGitHub(ctx, p.ID, app.Scope, "")
+	require.NoError(t, err)
+	require.Equal(t, personal.ID, selected.ConnectionID)
+	explicit, _, err := s.ResolveGitHub(ctx, p.ID, app.Scope, app.ID)
+	require.NoError(t, err)
+	require.Equal(t, previous, explicit)
+	other := models.WithPrincipal(ctx, models.Principal{UserID: "other", OrgID: models.DefaultOrgID})
+	_, _, err = s.ResolveGitHub(other, p.ID, app.Scope, personal.ID)
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+}
