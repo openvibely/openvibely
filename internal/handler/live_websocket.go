@@ -1576,6 +1576,17 @@ func (h *Handler) streamExecution(ctx context.Context, cmd liveCommand, send fun
 	for ctx.Err() == nil {
 		ev := pending
 		if hasPending {
+			// Large deltas can keep the next batch pending indefinitely. Give a
+			// ready snapshot a turn without overtaking an input invalidation.
+			if ev.Type == events.ExecutionStreamDelta && inputs != nil {
+				select {
+				case state := <-inputs:
+					if !deliverInputs(state) {
+						return
+					}
+				default:
+				}
+			}
 			hasPending = false
 			pending = events.ExecutionStreamEvent{}
 		} else {
