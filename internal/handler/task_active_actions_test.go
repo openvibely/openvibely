@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,7 +53,7 @@ func TestActiveBulkActionsScope(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			h, e, configRepo := setupTestHandler(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, configRepo)
 			foreign := createProject(t, h, "foreign")
 			active := createTask(t, h, "default", "Active")
@@ -108,7 +107,7 @@ func TestActiveBulkActionsScope(t *testing.T) {
 
 func TestActiveDeletionSkipsChangedScheduledState(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	task := createTask(t, h, "default", "Scheduled run", func(task *models.Task) {
 		task.Category = models.CategoryScheduled
 		task.Status = models.StatusRunning

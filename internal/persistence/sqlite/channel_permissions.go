@@ -83,7 +83,13 @@ func canChannelAct(ctx context.Context, q sqlExecutor, project, user string, man
 }
 
 func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {
-	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0 ORDER BY c.id`, project, provider)
+	// Disconnect keeps the assignment for reconnect but clears the X grant.
+	// A paused account still has its grant and participates in inherited lists.
+	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id
+		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+		WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0
+		AND (a.provider<>'x' OR NOT EXISTS (SELECT 1 FROM x_grants g WHERE g.connection=c.id AND length(g.sealed)=0))
+		ORDER BY c.id`, project, provider)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -128,6 +134,53 @@ func policyVersion(project string, s channel.Snapshot, all []channel.AccountPoli
 	b, _ := json.Marshal(dependencies)
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
+
+// Annotate the effective lists only. Revocation does not remove a policy entry
+// or change its stored Run as assignment.
+func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot, bindings string) error {
+	const key = "inbound.sender"
+	defaults, ok := snap.Defaults[key]
+	if !ok {
+		return nil
+	}
+	var rows [][3]string
+	if err := json.Unmarshal([]byte(bindings), &rows); err != nil {
+		return err
+	}
+	verified := make(map[[3]string]bool, len(rows))
+	for _, row := range rows {
+		verified[row] = true
+	}
+	eligible := map[string]bool{}
+	staleDefaults := map[string]bool{}
+	inherited := false
+	for _, a := range snap.Accounts {
+		v := a.Values[key]
+		inherited = inherited || v.InheritsList
+		for _, m := range v.Members {
+			if _, checked := eligible[m.RunAs]; !checked {
+				eligible[m.RunAs] = canChannelAct(ctx, q, project, m.RunAs, false)
+			}
+			if verified[[3]string{a.ID, m.ID, m.RunAs}] && eligible[m.RunAs] {
+				continue
+			}
+			v.UnverifiedIDs = append(v.UnverifiedIDs, m.ID)
+			if v.InheritsList {
+				staleDefaults[m.ID] = true
+			}
+		}
+		a.Values[key] = v
+	}
+	// Defaults require verification on every account inheriting the list.
+	for _, m := range defaults.Members {
+		if !inherited || staleDefaults[m.ID] {
+			defaults.UnverifiedIDs = append(defaults.UnverifiedIDs, m.ID)
+		}
+	}
+	snap.Defaults[key] = defaults
+	return nil
+}
+
 func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Snapshot, d channel.Document, e channel.Edit) error {
 	f := s.Fields[e.Field]
 	if len(e.IDs) == 0 || len(f.Modes) == 0 {
@@ -244,7 +297,9 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
                 FROM channel_verified_members v
                 JOIN channel_connections c ON c.id=v.connection_id AND c.revision=v.revision
                 JOIN channel_assignments a USING(project_id,connection_id,grant_revision)
-                WHERE v.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0 AND v.field='inbound.sender'`, project, provider).Scan(&bindings)
+                WHERE v.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0 AND v.field='inbound.sender'
+                AND (a.provider <> 'x' OR NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=v.connection_id)
+                    OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=v.project_id AND x_user_id=v.native_id AND verified_by<>'' AND application_user_id=v.run_as))`, project, provider).Scan(&bindings)
 			if err != nil {
 				return err
 			}
@@ -288,6 +343,9 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				if a.Custom {
 					snap.Custom++
 				}
+			}
+			if err := markUnverifiedSenders(ctx, q, project, snap, bindings); err != nil {
+				return err
 			}
 			snap.Index()
 			if save && len(audit) > 0 {

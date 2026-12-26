@@ -25,7 +25,7 @@ func TestLLMExecutionCancellationStopsShell(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env := teststores.New(t)
 			svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(testOrgContext(t))
 			defer cancel()
 			dir := t.TempDir()
 			shell, err := executionenv.Resolve()
@@ -61,7 +61,7 @@ func TestLLMExecutionCancellationStopsShell(t *testing.T) {
 			}
 			require.NoError(t, err)
 			cancel()
-			pollCtx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+			pollCtx, stop := context.WithTimeout(testOrgContext(t), 3*time.Second)
 			defer stop()
 			input, _ := json.Marshal(map[string]any{"session_id": session})
 			out, err := agenttools.Execute(pollCtx, dir, "process", input)

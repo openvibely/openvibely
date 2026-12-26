@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -12,7 +11,7 @@ import (
 
 func TestChatProjectSelectionCreatesOnlyInDestination(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	first := createProject(t, h, "Conversation project")
 	second := createProject(t, h, "Destination project")
 	model := &models.LLMConfig{Name: "Project selection model", Provider: models.ProviderTest, Model: "test", IsDefault: true}

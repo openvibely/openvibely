@@ -82,6 +82,9 @@ func syncSenderBinding(ctx context.Context, tx sqlExecutor, table, id string, m 
 	return nil
 }
 func bindGlobalSender(ctx context.Context, db *sql.DB, table, id, user, team string) error {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return persistence.ErrProjectDenied
+	}
 	return withImmediateTx(ctx, db, func(tx sqlExecutor) error {
 		var old string
 		if err := tx.QueryRowContext(ctx, `SELECT application_user_id FROM `+table+` WHERE id=?`, id).Scan(&old); err != nil {

@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ import (
 
 func TestTaskSchedulerAdmissionQueryShape(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := NewTaskRepo(db, nil)
 	task := &models.Task{
 		ProjectID:   "default",

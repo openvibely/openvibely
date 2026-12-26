@@ -12,6 +12,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -137,7 +138,7 @@ func New(tb testing.TB, opts ...Option) *Env {
 // ClearLLMConfigs deletes every model config through the store.
 func ClearLLMConfigs(tb testing.TB, s persistence.LLMConfigStore) {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(tb.Context(), models.DefaultOrgID)
 	configs, err := s.List(ctx)
 	if err != nil {
 		tb.Fatalf("list model configs: %v", err)
@@ -149,15 +150,18 @@ func ClearLLMConfigs(tb testing.TB, s persistence.LLMConfigStore) {
 	}
 }
 
-// ClearAgents deletes every agent definition, including archived ones, through the store.
+// ClearAgents deletes every unprotected agent definition, including archived ones, through the store.
 func ClearAgents(tb testing.TB, s persistence.AgentStore) {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(tb.Context(), models.DefaultOrgID)
 	agents, err := s.ListIncludingArchived(ctx)
 	if err != nil {
 		tb.Fatalf("list agents: %v", err)
 	}
 	for _, a := range agents {
+		if a.GeneratedStatus == models.AgentStatusProtected {
+			continue
+		}
 		if err := s.Delete(ctx, a.ID); err != nil {
 			tb.Fatalf("delete agent %s: %v", a.ID, err)
 		}

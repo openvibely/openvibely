@@ -43,12 +43,8 @@ func RenderAvailableSkillsMarkdownContext(ctx context.Context, globalRoot, proje
 	return out
 }
 
-// RenderAvailableAgentSkillsMarkdown returns the assigned agent's SKILLS.md
+// RenderAvailableAgentSkillsMarkdownContext returns the assigned agent's SKILLS.md
 // index from global/project roots for router selection.
-func RenderAvailableAgentSkillsMarkdown(globalRoot, projectRoot, agentKey string) string {
-	return RenderAvailableAgentSkillsMarkdownContext(context.Background(), globalRoot, projectRoot, agentKey)
-}
-
 func RenderAvailableAgentSkillsMarkdownContext(ctx context.Context, globalRoot, projectRoot, agentKey string) string {
 	out, _ := agenttools.RunFileRead(ctx, func(ctx context.Context) (string, error) {
 		var sb strings.Builder

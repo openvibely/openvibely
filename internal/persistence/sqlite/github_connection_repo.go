@@ -45,7 +45,7 @@ func (r *GitHubConnectionRepo) GetOwn(ctx context.Context) (*models.GitHubConnec
 		return nil, err
 	}
 	c := &models.GitHubConnection{}
-	err = tx.QueryRowContext(ctx, `SELECT pat,login,api_endpoint,author_name,author_email,revision FROM user_github_connections WHERE user_id=?`, id).Scan(&c.PAT, &c.Login, &c.APIEndpoint, &c.AuthorName, &c.AuthorEmail, &c.Revision)
+	err = tx.QueryRowContext(ctx, `SELECT pat,login,api_endpoint,author_name,author_email,revision FROM organization_github_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND user_id=?`, id).Scan(&c.PAT, &c.Login, &c.APIEndpoint, &c.AuthorName, &c.AuthorEmail, &c.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, nil
 	}
@@ -64,9 +64,9 @@ func (r *GitHubConnectionRepo) SaveOwn(ctx context.Context, c models.GitHubConne
 		}
 		var res sql.Result
 		if expected == 0 {
-			res, err = tx.ExecContext(ctx, `INSERT INTO user_github_connections(user_id,pat,login,api_endpoint,author_name,author_email) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING`, id, c.PAT, c.Login, c.APIEndpoint, c.AuthorName, c.AuthorEmail)
+			res, err = tx.ExecContext(ctx, `INSERT INTO organization_github_connections(org_id,user_id,pat,login,api_endpoint,author_name,author_email) VALUES(`+memberOrgSQL(ctx)+`,?,?,?,?,?,?) ON CONFLICT(org_id,user_id) DO NOTHING`, id, c.PAT, c.Login, c.APIEndpoint, c.AuthorName, c.AuthorEmail)
 		} else {
-			res, err = tx.ExecContext(ctx, `UPDATE user_github_connections SET pat=?,login=?,api_endpoint=?,author_name=?,author_email=?,revision=revision+1 WHERE user_id=? AND revision=?`, c.PAT, c.Login, c.APIEndpoint, c.AuthorName, c.AuthorEmail, id, expected)
+			res, err = tx.ExecContext(ctx, `UPDATE organization_github_connections SET pat=?,login=?,api_endpoint=?,author_name=?,author_email=?,revision=revision+1 WHERE org_id=`+memberOrgSQL(ctx)+` AND user_id=? AND revision=?`, c.PAT, c.Login, c.APIEndpoint, c.AuthorName, c.AuthorEmail, id, expected)
 		}
 		if err != nil {
 			return err
@@ -92,7 +92,7 @@ func (r *GitHubConnectionRepo) DeleteOwn(ctx context.Context, expected int64) (b
 			return err
 		}
 		// Keep the revision tombstone to prevent stale forms overwriting a new token.
-		res, err := tx.ExecContext(ctx, `UPDATE user_github_connections SET pat='',login='',api_endpoint='',author_name='',author_email='',revision=revision+1 WHERE user_id=? AND revision=?`, id, expected)
+		res, err := tx.ExecContext(ctx, `UPDATE organization_github_connections SET pat='',login='',api_endpoint='',author_name='',author_email='',revision=revision+1 WHERE org_id=`+memberOrgSQL(ctx)+` AND user_id=? AND revision=?`, id, expected)
 		if err != nil {
 			return err
 		}

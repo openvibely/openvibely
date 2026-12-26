@@ -11,13 +11,14 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
 func TestProjectService_DeleteRollsBackTasksWhenRelationalDeleteFails(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
 	attachmentRepo := db.Attachments
@@ -73,7 +74,7 @@ func TestProjectService_DeleteRollsBackTasksWhenRelationalDeleteFails(t *testing
 
 func TestProjectService_DeleteRollbackDoesNotCancelOrMoveRunningTaskWorktree(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
@@ -139,7 +140,7 @@ func TestProjectService_DeleteRollbackDoesNotCancelOrMoveRunningTaskWorktree(t *
 
 func TestProjectService_DeleteCleansLocalTaskWorktreeAndMutationHistory(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
 	projectSvc := NewProjectService(projectRepo)
@@ -223,7 +224,7 @@ func TestProjectService_DeleteCleansLocalTaskWorktreeAndMutationHistory(t *testi
 
 func TestProjectService_DeleteCleansManagedCloneAndPreservesUserOwnedGitHubCheckout(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	projectSvc := NewProjectService(projectRepo)
@@ -309,7 +310,7 @@ func TestProjectService_DeleteCleansManagedCloneAndPreservesUserOwnedGitHubCheck
 
 func TestProjectService_DeleteFilesystemStagingFailurePreservesRelationalData(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
@@ -350,7 +351,7 @@ func TestValidateRepoPaths_PreservesWarningContentsForMixedPaths(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	svc := NewProjectService(projectRepo)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	existingPath := t.TempDir()
 	missingURL := &models.Project{
@@ -395,7 +396,7 @@ func TestExecuteTaskWithAgent_FailsOnMissingRepoPath(t *testing.T) {
 	projectRepo := env.Projects
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
@@ -470,7 +471,7 @@ func TestExecuteTaskWithAgent_FailsOnMissingRepoPath(t *testing.T) {
 
 func TestProjectService_ValidatesProjectWorkerLimitAgainstGlobal(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	workerRepo := env.Workers
 	svc := NewProjectService(projectRepo)

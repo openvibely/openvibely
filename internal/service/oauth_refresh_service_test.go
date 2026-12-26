@@ -9,13 +9,14 @@ import (
 
 	llmoauth "github.com/openvibely/openvibely/internal/llm/oauth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
 func TestOAuthRefreshServiceRunOnceTimesOutAnthropicIdentityAndContinues(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	anthropic := &models.LLMConfig{
 		Name: "Anthropic", Provider: models.ProviderAnthropic, Model: "claude",
 		AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "anthropic-access", OAuthRefreshToken: "anthropic-refresh",
@@ -70,7 +71,7 @@ func TestOAuthRefreshServiceRunOnceTimesOutAnthropicIdentityAndContinues(t *test
 func TestOAuthRefreshServiceRunOnceAdoptsVerifiedAnthropicPrincipal(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	configs := []*models.LLMConfig{
 		{Name: "First", Provider: models.ProviderAnthropic, Model: "claude-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access-a", OAuthRefreshToken: "refresh-a", OAuthExpiresAt: time.Now().Add(3 * time.Hour).UnixMilli()},
 		{Name: "Second", Provider: models.ProviderAnthropic, Model: "claude-two", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access-b", OAuthRefreshToken: "refresh-b", OAuthExpiresAt: time.Now().Add(3 * time.Hour).UnixMilli()},
@@ -123,7 +124,7 @@ func TestOAuthRefreshServiceRunOnceAdoptsVerifiedAnthropicPrincipal(t *testing.T
 func TestOAuthRefreshServiceRunOnceAdoptsVerifiedOpenAIPrincipal(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	configs := []*models.LLMConfig{
 		{Name: "First", Provider: models.ProviderOpenAI, Model: "gpt-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access-a", OAuthRefreshToken: "refresh-a", OAuthExpiresAt: time.Now().Add(3 * time.Hour).UnixMilli()},
 		{Name: "Second", Provider: models.ProviderOpenAI, Model: "gpt-two", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access-b", OAuthRefreshToken: "refresh-b", OAuthExpiresAt: time.Now().Add(3 * time.Hour).UnixMilli()},
@@ -176,7 +177,7 @@ func TestOAuthRefreshServiceRunOnceAdoptsVerifiedOpenAIPrincipal(t *testing.T) {
 func TestOAuthRefreshServiceRunOnceLinksExpiredOpenAIJWTWithMatchingIdentity(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	sharedToken := openAITestJWT(`{"sub":"user-shared","chatgpt_account_id":"account-shared","email":"owner@example.com"}`)
 	differentToken := openAITestJWT(`{"sub":"user-other","chatgpt_account_id":"account-shared","email":"other@example.com"}`)
 	healthy := &models.LLMConfig{Name: "Codex 5.5", Provider: models.ProviderOpenAI, Model: "gpt-5.5-codex", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: sharedToken, OAuthRefreshToken: "healthy-refresh", OAuthExpiresAt: time.Now().Add(3 * time.Hour).UnixMilli()}
@@ -218,7 +219,7 @@ func TestOAuthRefreshServiceRunOnceLinksExpiredOpenAIJWTWithMatchingIdentity(t *
 func TestOAuthRefreshServiceRunOnceUsesPersistedVerifiedOpenAIPrincipalAfterKeyRetirement(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	healthy := &models.LLMConfig{Name: "Current Codex", Provider: models.ProviderOpenAI, Model: "codex-current", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "current-token", OAuthRefreshToken: "current-refresh", OAuthExpiresAt: time.Now().Add(3 * time.Hour).UnixMilli()}
 	stale := &models.LLMConfig{Name: "Old Codex", Provider: models.ProviderOpenAI, Model: "codex-old", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "retired-key-token", OAuthRefreshToken: "old-refresh", OAuthNeedsReauth: true}
 	for _, cfg := range []*models.LLMConfig{healthy, stale} {
@@ -251,7 +252,7 @@ func TestOAuthRefreshServiceRunOnceUsesPersistedVerifiedOpenAIPrincipalAfterKeyR
 func TestOAuthRefreshServiceRunOnceRefreshesEachExpiringConfigIndependently(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	expiresSoon := time.Now().Add(5 * time.Minute).UnixMilli()
 	configs := []*models.LLMConfig{
 		{Name: "OpenAI", Provider: models.ProviderOpenAI, Model: "gpt", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "openai-old", OAuthRefreshToken: "openai-refresh", OAuthExpiresAt: expiresSoon},
@@ -305,7 +306,7 @@ func TestOAuthRefreshServiceRunOnceRefreshesSharedConnectionOnce(t *testing.T) {
 		t.Run(string(provider), func(t *testing.T) {
 			env := teststores.New(t)
 			repo := env.LLMConfigs
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			expiresSoon := time.Now().Add(5 * time.Minute).UnixMilli()
 			first := &models.LLMConfig{Name: "Shared first", Provider: provider, Model: "model-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "shared-old", OAuthRefreshToken: "shared-refresh", OAuthExpiresAt: expiresSoon}
 			second := &models.LLMConfig{Name: "Shared second", Provider: provider, Model: "model-two", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "private-old", OAuthRefreshToken: "private-refresh", OAuthExpiresAt: expiresSoon}
@@ -352,7 +353,7 @@ func TestOAuthRefreshServiceRunOnceRefreshesSharedConnectionOnce(t *testing.T) {
 func TestOAuthRefreshServicePersistsPermanentReauthAndSkipsUntilCleared(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	cfg := &models.LLMConfig{Name: "Anthropic", Provider: models.ProviderAnthropic, Model: "claude", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "old", OAuthRefreshToken: "refresh", OAuthExpiresAt: time.Now().Add(-time.Minute).UnixMilli()}
 	if err := repo.Create(ctx, cfg); err != nil {
 		t.Fatalf("create config: %v", err)
@@ -398,7 +399,7 @@ func TestOAuthRefreshServiceStopWaitsForCanceledRefresh(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
 	cfg := &models.LLMConfig{Name: "OpenAI", Provider: models.ProviderOpenAI, Model: "gpt", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "old", OAuthRefreshToken: "refresh", OAuthExpiresAt: time.Now().Add(-time.Minute).UnixMilli()}
-	if err := repo.Create(context.Background(), cfg); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), cfg); err != nil {
 		t.Fatalf("create config: %v", err)
 	}
 	started := make(chan struct{})
@@ -427,7 +428,7 @@ func TestOAuthRefreshServiceReturnsOnlyOperationalErrors(t *testing.T) {
 	repo := env.LLMConfigs
 	ctx := context.Background()
 	cfg := &models.LLMConfig{Name: "OpenAI", Provider: models.ProviderOpenAI, Model: "gpt", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "old", OAuthRefreshToken: "refresh", OAuthExpiresAt: time.Now().Add(-time.Minute).UnixMilli()}
-	if err := repo.Create(ctx, cfg); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), cfg); err != nil {
 		t.Fatalf("create config: %v", err)
 	}
 	worker := NewOAuthRefreshService(repo, llmoauth.NewManager(repo))

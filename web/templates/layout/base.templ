@@ -6691,6 +6691,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								var dialog = toolbar.querySelector('[data-card-bulk-confirm]');
 								var entity = toolbar.getAttribute('data-card-entity-type') || 'items';
 								dialog.querySelector('[data-card-bulk-confirm-title]').textContent = 'Delete ' + selected.length + ' selected ' + entity + '?';
+								if (key === 'channels') {
+									var includesX = selected.some(function(card) { return card.dataset.channelType === 'x'; });
+									dialog.querySelector('#channels-bulk-description').textContent = includesX
+										? 'Selected X accounts will be disconnected from all assigned projects. This action cannot be undone.'
+										: 'This action cannot be undone.';
+								}
 								dialog.showModal();
 							}
 							async function refreshCollection() {

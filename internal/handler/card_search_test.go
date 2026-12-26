@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -572,7 +571,7 @@ func TestCardSearch_AgentsPage(t *testing.T) {
 		Description: "A test agent for search",
 		Model:       "inherit",
 	}
-	err := agentRepo.Create(context.Background(), agent)
+	err := agentRepo.Create(targetOwnerContext(t), agent)
 	if err != nil {
 		t.Fatalf("create agent: %v", err)
 	}

@@ -23,7 +23,7 @@ func TestChannelSwitchProjectUsesCompactProjection(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	projectRepo := db.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	description := strings.Repeat("D", 16*1024)
 	repoPath := strings.Repeat("p", 2*1024)

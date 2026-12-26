@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -53,7 +55,7 @@ func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
 }
 
 func testPublicationRestart(t *testing.T, maintenance bool) {
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	path := filepath.Join(t.TempDir(), "restart.sqlite")
 	db, err := database.New(path)
 	require.NoError(t, err)
@@ -130,4 +132,30 @@ func TestPublicationRetryRenewsOnlyExpiredManagedApproval(t *testing.T) {
 	renewPublicationApproval(a, "alice", expires.Add(25*time.Hour))
 	require.Equal(t, "bob", p.ApprovedBy)
 	require.Equal(t, expires, *a.DecidedAt)
+}
+
+func TestPublicationLegacyAccountRequiresDefaultProject(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO org_memberships VALUES('second','local-owner','owner');
+ INSERT INTO projects(id,name) VALUES('p2','Second');
+ UPDATE project_organizations SET org_id='second' WHERE project_id='p2';
+ INSERT OR REPLACE INTO app_settings(key,value) VALUES('slack_team_id','default-team');
+ INSERT INTO channel_connections(id,org_id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled) VALUES
+ ('b','second','slack','organization','second','team','second-team','B','ref-b',1);
+ INSERT INTO channel_assignments(project_id,connection_id,provider) VALUES('p2','b','slack')`)
+	require.NoError(t, err)
+	ctx := persistence.WithServerMaintenance(t.Context())
+	for _, id := range []string{"", "legacy:slack"} {
+		p := models.AlertPublication{Target: models.ChannelTarget{ProjectID: "default", Platform: "slack", ConnectionID: id}}
+		require.NoError(t, loadPublicationAccount(ctx, db, &p))
+		require.Contains(t, p.Account, "default-team")
+		p.Target.ProjectID = "p2"
+		p.Account = ""
+		require.ErrorIs(t, loadPublicationAccount(ctx, db, &p), persistence.ErrProjectDenied)
+		require.Empty(t, p.Account)
+	}
+	managed := models.AlertPublication{Target: models.ChannelTarget{ProjectID: "p2", Platform: "slack", ConnectionID: "b"}}
+	require.NoError(t, loadPublicationAccount(ctx, db, &managed))
+	require.Contains(t, managed.Account, "second-team")
 }

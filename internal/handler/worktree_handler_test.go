@@ -51,7 +51,7 @@ func worktreeExecute(e *echo.Echo, req *http.Request) *httptest.ResponseRecorder
 }
 
 func TestHandler_TaskBoardRelationshipSnapshotSupportsShallowRepositories(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	originDir := createHandlerTestGitRepo(t)
 	for i := 0; i < 4; i++ {
 		if err := os.WriteFile(filepath.Join(originDir, "README.md"), []byte(fmt.Sprintf("base %d\n", i)), 0o644); err != nil {
@@ -116,7 +116,7 @@ func TestHandler_TaskBoardRelationshipSnapshotSupportsShallowRepositories(t *tes
 func TestHandler_TaskBoardDefersTerminalCardGitState(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	h.taskPullRequestRepo = db.TaskPullRequests
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	project := &models.Project{Name: "Terminal Git Budget", RepoPath: repoDir, IsDefault: true}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -224,7 +224,7 @@ func TestHandler_TaskBoardRecoversPendingAndBlockedBranchesForCreatePR(t *testin
 			return &service.GitHubPullRequest{Number: prNumber, URL: fmt.Sprintf("https://github.com/openvibely/openvibely/pull/%d", prNumber), State: "open", HeadRef: req.Head, HeadRepoFullName: "openvibely/openvibely", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
 		},
 	})
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	project := &models.Project{Name: "PR Recovery", RepoPath: repoDir, RepoURL: "https://github.com/openvibely/openvibely", IsDefault: true}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -334,7 +334,7 @@ func TestHandler_TaskCardMenuUsesRepositoryDefaultMergeTarget(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	h.taskPullRequestRepo = db.TaskPullRequests
 	h.SetGitHubService(&fakeGitHubService{})
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := t.TempDir()
 	runGit(t, repoDir, "init", "-b", "develop")
 	runGit(t, repoDir, "config", "user.email", "test@example.com")
@@ -406,7 +406,7 @@ func TestHandler_TaskCardMergeOptionsUseCanonicalMergeEligibility(t *testing.T) 
 			h, e, _, db := setupTestHandlerWithStores(t)
 			h.taskPullRequestRepo = db.TaskPullRequests
 			h.SetGitHubService(&fakeGitHubService{})
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			repoDir := createHandlerTestGitRepo(t)
 			target := service.GetCurrentBranch(repoDir)
 			runGit(t, repoDir, "checkout", "-b", "task/existing")
@@ -450,7 +450,7 @@ func TestHandler_TaskCardMergeOptionsUseCanonicalMergeEligibility(t *testing.T) 
 func TestHandler_TaskCardCreatePROptionUsesAuthoritativeEligibility(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	h.taskPullRequestRepo = db.TaskPullRequests
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := t.TempDir()
 	cmd := exec.Command("git", "init", "-b", "main")
 	cmd.Dir = repoDir
@@ -492,7 +492,7 @@ func TestHandler_UpdateTask_UnchecksAutoMerge(t *testing.T) {
 	// Bug: unchecking auto_merge in the edit form didn't update the task
 	// because unchecked checkboxes send no value and the handler skipped the update.
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{
 		Name: "Test Project", Description: "Test", RepoPath: "/tmp/test", IsDefault: true,
@@ -555,7 +555,7 @@ func TestHandler_UpdateTask_UnchecksAutoMerge(t *testing.T) {
 
 func TestHandler_UpdateTaskAutoMerge_Toggle(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{
 		Name: "Test Project", Description: "Test", RepoPath: "/tmp/test", IsDefault: true,
@@ -631,7 +631,7 @@ func TestHandler_UpdateTaskAutoMerge_Toggle(t *testing.T) {
 
 func TestHandler_GetTaskWorktreeInfo(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{
 		Name: "Test Project", Description: "Test", RepoPath: "/tmp/test", IsDefault: true,
@@ -702,7 +702,7 @@ func TestHandler_CreateTask_WithAutoMerge(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h, e, _ := setupTestHandler(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			project := &models.Project{Name: "Test Project", RepoPath: "/tmp/test", IsDefault: true}
 			if err := h.projectSvc.Create(ctx, project); err != nil {
 				t.Fatal(err)
@@ -744,7 +744,7 @@ func TestHandler_UpdateTask_AutoMergePresence(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h, e, _ := setupTestHandler(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			project := &models.Project{Name: "Test Project", RepoPath: "/tmp/test", IsDefault: true}
 			if err := h.projectSvc.Create(ctx, project); err != nil {
 				t.Fatal(err)
@@ -792,7 +792,7 @@ func TestHandler_ChangesMergeEligibilityBlocksUnsafeAndMissingStates(t *testing.
 		t.Run(tt.name, func(t *testing.T) {
 			h, e, _ := setupTestHandler(t)
 			h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			repoDir := createHandlerTestGitRepo(t)
 			target := service.GetCurrentBranch(repoDir)
 			project := &models.Project{Name: tt.name, RepoPath: repoDir, IsDefault: true}
@@ -866,7 +866,7 @@ func TestHandler_TaskCardMutationRejectsProjectChangeDuringRepositoryLease(t *te
 		t.Run(tt.name, func(t *testing.T) {
 			h, e, _, db := setupTestHandlerWithStores(t)
 			h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			repoDir := createHandlerTestGitRepo(t)
 			target := service.GetCurrentBranch(repoDir)
 			project := &models.Project{Name: "Lease ownership " + tt.name, RepoPath: repoDir, IsDefault: true}
@@ -968,7 +968,7 @@ func TestHandler_TaskCardMutationRejectsProjectChangeDuringRepositoryLease(t *te
 func TestHandler_TaskCardRebaseRevalidatesEligibilityAfterRepositoryLease(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	target := service.GetCurrentBranch(repoDir)
 	project := &models.Project{Name: "Card rebase lease", RepoPath: repoDir, IsDefault: true}
@@ -1069,7 +1069,7 @@ func TestHandler_RebaseTaskBranchRejectsForgedIneligibleRequests(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h, e, _ := setupTestHandler(t)
 			h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			repoDir := createHandlerTestGitRepo(t)
 			target := service.GetCurrentBranch(repoDir)
 			project := &models.Project{Name: "Forged rebase " + tt.name, RepoPath: repoDir, IsDefault: true}
@@ -1116,7 +1116,7 @@ func TestHandler_RebaseTaskBranchRejectsForgedIneligibleRequests(t *testing.T) {
 func TestHandler_RebaseTaskBranch_TaskCardConflictRefreshesOnlyCard(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	target := service.GetCurrentBranch(repoDir)
 	sharedPath := filepath.Join(repoDir, "card-rebase-conflict.txt")
@@ -1177,7 +1177,7 @@ func TestHandler_RebaseTaskBranch_TaskCardConflictRefreshesOnlyCard(t *testing.T
 
 func TestHandler_ConflictRecoveryPreflightRejectsMissingTaskAndProjectRepository(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	assertRecoveryStatus := func(t *testing.T, taskID, operation string, wantStatus int) {
 		t.Helper()
@@ -1234,7 +1234,7 @@ func TestHandler_ResolveTaskConflicts_ResponsePaths(t *testing.T) {
 		worktreeSvc.SetLLMService(h.llmSvc)
 		h.SetWorktreeService(worktreeSvc)
 
-		ctx := context.Background()
+		ctx := targetOwnerContext(t)
 		repoDir := createHandlerTestGitRepo(t)
 		targetBranch := service.GetCurrentBranch(repoDir)
 		conflictName := "resolve-conflict.txt"
@@ -1309,7 +1309,7 @@ func TestHandler_ResolveTaskConflicts_ResponsePaths(t *testing.T) {
 			if method == "squash" {
 				// Exercise the owner action before rendering the Worktree panel, which
 				// separately rechecks branch ancestry for non-ancestor squash commits.
-				if _, err := actResolveConflicts(h, context.Background(), conflictArgs{TaskID: task.ID}); err != nil {
+				if _, err := actResolveConflicts(h, targetOwnerContext(t), conflictArgs{TaskID: task.ID}); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -1324,7 +1324,7 @@ func TestHandler_ResolveTaskConflicts_ResponsePaths(t *testing.T) {
 			if service.HasActiveMerge(repoDir) || len(service.ActiveConflictFiles(repoDir)) != 0 {
 				t.Fatal("successful Resolve left active Git conflict state")
 			}
-			updated, err := h.taskRepo.GetByID(context.Background(), task.ID)
+			updated, err := h.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1388,7 +1388,7 @@ func TestHandler_ResolveTaskConflicts_ResponsePaths(t *testing.T) {
 		if !service.HasActiveMerge(repoDir) || len(service.ActiveConflictFiles(repoDir)) == 0 {
 			t.Fatal("Resolve AI error cleared active Git conflict state")
 		}
-		updated, err := h.taskRepo.GetByID(context.Background(), task.ID)
+		updated, err := h.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1401,7 +1401,7 @@ func TestHandler_ResolveTaskConflicts_ResponsePaths(t *testing.T) {
 func TestHandler_StaleTerminalConflictRecoversChangesAndRecoveryPosts(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	target := service.GetCurrentBranch(repoDir)
 	project := &models.Project{Name: "Stale conflict recovery", RepoPath: repoDir, IsDefault: true}
@@ -1462,7 +1462,7 @@ func TestHandler_StaleTerminalConflictRecoversChangesAndRecoveryPosts(t *testing
 
 func TestHandler_MergeTaskBranch_CommitFailure_ReturnsHTMXErrorWithToast(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := service.GetCurrentBranch(repoDir)
@@ -1517,7 +1517,7 @@ func TestHandler_MergeTaskBranch_CommitFailure_ReturnsHTMXErrorWithToast(t *test
 func TestHandler_MergeTaskBranch_ChangesTabRecoverableFailureRendersRetryAndSucceeds(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := service.GetCurrentBranch(repoDir)
@@ -1603,7 +1603,7 @@ func TestHandler_MergeTaskBranch_ChangesTabRecoverableFailureRendersRetryAndSucc
 func TestHandler_MergeTaskBranch_ChangesTabSquashConflictRefreshesRetryWithoutRecoveryActions(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	target := service.GetCurrentBranch(repoDir)
 	conflictPath := filepath.Join(repoDir, "changes-squash-conflict.txt")
@@ -1672,7 +1672,7 @@ func TestHandler_MergeTaskBranch_ChangesTabSquashConflictRefreshesRetryWithoutRe
 func TestHandler_GetTaskChanges_LiveConflictRecoverySurvivesStatusPersistenceFailure(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := service.GetCurrentBranch(repoDir)
 
@@ -1741,7 +1741,7 @@ func TestHandler_GetTaskChanges_LiveConflictRecoverySurvivesStatusPersistenceFai
 
 func TestHandler_MergeTaskBranch_Conflict_ReturnsHTMXToast(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := t.TempDir()
 	mustRun := func(name string, args ...string) {
@@ -1963,7 +1963,7 @@ func TestHandler_MergeTaskBranch_Conflict_ReturnsHTMXToast(t *testing.T) {
 
 func TestHandler_MergeTaskBranch_ActiveConflictBlocksDuplicateMerge(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := t.TempDir()
 	mustRun := func(name string, args ...string) {
@@ -2054,7 +2054,7 @@ func TestHandler_MergeTaskBranch_ActiveConflictBlocksDuplicateMerge(t *testing.T
 func TestHandler_MergeTaskBranch_TaskCardFastForwardFailureRefreshesCardWithToast(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := service.GetCurrentBranch(repoDir)
 	project := &models.Project{Name: "Card Fast Forward Failure", RepoPath: repoDir, IsDefault: true}
@@ -2124,7 +2124,7 @@ func TestHandler_MergeTaskBranch_RefreshesOwningSurfaceOnce(t *testing.T) {
 
 				h, e, _ := setupTestHandler(t)
 				h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-				ctx := context.Background()
+				ctx := targetOwnerContext(t)
 
 				repoDir := createHandlerTestGitRepo(t)
 				targetBranch := service.GetCurrentBranch(repoDir)
