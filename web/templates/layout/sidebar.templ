@@ -1639,6 +1639,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         switching = submit.disabled = true;
                         error.textContent = '';
                         try {
+                            const confirmation = window.openVibelyTaskTabs?.confirmAutomationDiscard();
+                            if (confirmation && !await confirmation) {
+                                switching = submit.disabled = false;
+                                return;
+                            }
                             const result = await fetch(path, {method:'POST', body, headers:{'X-Workspace-Org-ID':shell.preferenceOrgId}});
                             if (result.redirected || result.status === 409) return enterWorkspace();
                             if (!result.ok) {
