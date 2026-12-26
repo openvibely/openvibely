@@ -32,7 +32,7 @@ func (h *Handler) ListProviders(c echo.Context) error {
 	}
 	_, workspaceToken := managedinference.WorkspaceCredential()
 	projectID, _ := h.getCurrentProjectID(c)
-	return h.renderCardBrowserPage(c, projectID, h.parseCardPageRequest(c), false,
+	return h.renderCardBrowserPage(c, "Providers", projectID, h.parseCardPageRequest(c), false,
 		pages.ProvidersContent(connections, workspaceToken != "", h.desktopMode), func(projects []models.Project, id string) templ.Component {
 			return pages.ProvidersPage(projects, id, connections, workspaceToken != "", h.desktopMode)
 		})

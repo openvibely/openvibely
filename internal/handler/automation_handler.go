@@ -126,7 +126,7 @@ func (h *Handler) ListAutomations(c echo.Context) error {
 	}
 	cards, hasMore := finishCardPage(c, cards, page.PageSize)
 	return h.renderCardBrowserPage(
-		c,
+		c, "Automations",
 		projectID,
 		page,
 		hasMore,

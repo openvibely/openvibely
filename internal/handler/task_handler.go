@@ -376,7 +376,21 @@ func (h *Handler) renderTaskBoardRefresh(c echo.Context, projectID string, adjus
 	return h.renderKanbanBoard(c, tasks, projectID, sortPrefs, agents)
 }
 
-var compressBoardHistory = middleware.Gzip()
+var compressHistory = middleware.Gzip()
+
+func renderHistory(c echo.Context, title string, content templ.Component) error {
+	c.Response().Header().Set("Cache-Control", "private, no-store")
+	content = layout.HistoryDocument(title, content)
+	headers := c.Request().Header
+	// Compress only same-origin restores with an explicit browser offer.
+	if headers.Get("Sec-Fetch-Site") == "same-origin" && !strings.Contains(headers.Get("Accept-Encoding"), ";") &&
+		httpguts.HeaderValuesContainsToken(headers.Values("Accept-Encoding"), "gzip") {
+		return compressHistory(func(c echo.Context) error {
+			return render(c, http.StatusOK, content)
+		})(c)
+	}
+	return render(c, http.StatusOK, content)
+}
 
 func (h *Handler) ListTasks(c echo.Context) error {
 	projectID := c.QueryParam("project_id")
@@ -442,16 +456,7 @@ func (h *Handler) ListTasks(c echo.Context) error {
 	if isHTMX || restore {
 		content := pages.TasksContent(project, tasks, agents, agentDefs, sortPrefs.Backlog, sortPrefs.Completed)
 		if restore {
-			c.Response().Header().Set("Cache-Control", "private, no-store")
-			content = layout.HistoryDocument("Tasks", content)
-			headers := c.Request().Header
-			// Compress only same-origin restores with an explicit browser offer.
-			if headers.Get("Sec-Fetch-Site") == "same-origin" && !strings.Contains(headers.Get("Accept-Encoding"), ";") &&
-				httpguts.HeaderValuesContainsToken(headers.Values("Accept-Encoding"), "gzip") {
-				return compressBoardHistory(func(c echo.Context) error {
-					return render(c, http.StatusOK, content)
-				})(c)
-			}
+			return renderHistory(c, "Tasks", content)
 		}
 		return render(c, http.StatusOK, content)
 	}
