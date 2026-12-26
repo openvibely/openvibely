@@ -336,7 +336,7 @@ templ diffViewerPerformanceScript() {
         var destinationBody = document.createElement('div');
         destinationBody.id = replacement.querySelector('.diff-file-body').id;
         destinationBody.dataset.diffId = replacement.querySelector('.diff-file-body').dataset.diffId || destinationBody.id;
-        destinationBody.className = 'diff-file-body overflow-hidden transition-all duration-300 ease-in-out';
+        destinationBody.className = 'diff-file-body overflow-hidden';
         var adds=card.dataset.diffAdds, dels=card.dataset.diffDels;
         header.querySelector('.diff-stat-add').textContent='+'+adds;
         header.querySelector('.diff-stat-del').textContent='-'+dels;
