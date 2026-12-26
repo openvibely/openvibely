@@ -104,7 +104,7 @@ templ AttachmentGridTile(fileName string, fileSize int64, mediaType, downloadURL
    }
   >
    if IsImageMediaType(mediaType) {
-    <img src={ templ.SafeURL(FileURLMode(downloadURL,"thumbnail")) } alt={ fileName } loading="lazy"/>
+    <img src={ templ.SafeURL(FileURLMode(downloadURL,"thumbnail")+"&tile=1") } alt={ fileName } loading="lazy"/>
    } else if FilePreviewKind(fileName)=="video" {
     @VideoAttachmentThumbnail(downloadURL)
    } else {
