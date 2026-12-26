@@ -469,6 +469,8 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		if weekdayChanged && req.Time == "" {
 			// The named weekday supplies a new anchor without resetting its move.
 			*schedule = schedule.WithMatchingMoves(schedule.OccurrenceMoves, now)
+		} else if req.Time != "" && original.RepeatType == models.RepeatMonthly && repeatType == models.RepeatMonthly {
+			*schedule = schedule.WithMonthlyClock(original, now)
 		} else {
 			*schedule = schedule.ResolveTimingEdit(original, req.Time != "", now)
 		}
