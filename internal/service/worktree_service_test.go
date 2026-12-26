@@ -23,6 +23,10 @@ import (
 	"github.com/openvibely/openvibely/pkg/gitidentity"
 )
 
+func worktreeOwnerContext(t *testing.T) context.Context {
+	return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+}
+
 func TestWorktreeServiceRepositoryMutationSerializesCanonicalAliasesAcrossInstances(t *testing.T) {
 	repoDir := t.TempDir()
 	aliasRoot := t.TempDir()
@@ -667,7 +671,7 @@ func TestWorktreeGitStateHelpersDetectMergedBranchesAndConflicts(t *testing.T) {
 
 func TestClearStaleConflictStatusIfCleanUpdatesTask(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := storeEnv.Stores.Tasks
 	settingsRepo := storeEnv.Stores.Settings
 	ws := NewWorktreeService(taskRepo, storeEnv.Stores.Projects, settingsRepo)
@@ -730,7 +734,7 @@ func TestSetupWorktree(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 
@@ -785,7 +789,7 @@ func TestSetupWorktree(t *testing.T) {
 func TestSetupWorktreeAndSyncIgnoreMatchingTag(t *testing.T) {
 	for _, lineage := range []bool{false, true} {
 		t.Run(fmt.Sprintf("lineage=%t", lineage), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := worktreeOwnerContext(t)
 			stores := teststores.New(t).Stores
 			ws := NewWorktreeService(stores.Tasks, stores.Projects, stores.Settings)
 			repo := createTestGitRepo(t)
@@ -826,7 +830,7 @@ func TestSetupWorktree_ReusesStoredWorktreeWhenBaseNoLongerExists(t *testing.T) 
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
 	ws := NewWorktreeService(taskRepo, storeEnv.Stores.Projects, storeEnv.Stores.Settings)
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 	repoDir := createTestGitRepo(t)
 	task := &models.Task{
 		ProjectID: "default",
@@ -867,10 +871,10 @@ func TestSetupWorktree_PreservesOperationalBaseVerificationError(t *testing.T) {
 		Status:            models.StatusPending,
 		MergeTargetBranch: "main",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(worktreeOwnerContext(t), task); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(worktreeOwnerContext(t))
 	cancel()
 
 	_, _, err := ws.SetupWorktree(ctx, task, repoDir)
@@ -887,7 +891,7 @@ func TestSetupWorktree_NotGitRepo(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	ws := NewWorktreeService(taskRepo, projectRepo, settingsRepo)
 
@@ -917,7 +921,7 @@ func TestSyncWorktreeFromMainAtStart_CleanWorktreeAutoMergeSuccess(t *testing.T)
 	if runtimeErr != nil {
 		t.Fatal(runtimeErr)
 	}
-	ctx := gitidentity.WithResolver(gitidentity.WithRuntime(t.Context(), rt), func(context.Context) (gitidentity.Identity, error) { return gitidentity.Identity{}, nil })
+	ctx := gitidentity.WithResolver(gitidentity.WithRuntime(testOrgContext(t), rt), func(context.Context) (gitidentity.Identity, error) { return gitidentity.Identity{}, nil })
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -988,7 +992,7 @@ func TestSyncWorktreeFromMainAtStart_DirtyWorktreeSkipsAutoMerge(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1050,7 +1054,7 @@ func TestSyncWorktreeFromMainAtStart_ConflictFailsGracefully(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1143,7 +1147,7 @@ func TestSyncWorktreeFromMainAtStart_OriginMainDivergenceDoesNotCauseStartupConf
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	bare := createBareTestGitRepo(t)
 	seed := createTestGitRepo(t)
@@ -1203,7 +1207,7 @@ func TestSyncWorktreeFromMainAtStart_OriginMainExistenceAloneDoesNotChangeSyncSo
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	bare := createBareTestGitRepo(t)
 	seed := createTestGitRepo(t)
@@ -1252,7 +1256,7 @@ func TestSyncWorktreeFromMainAtStart_BrokenOriginStillUsesLocalBranch(t *testing
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1293,7 +1297,7 @@ func TestSyncWorktreeFromMainAtStart_UpstreamOnlyUsesLocalBranch(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1335,7 +1339,7 @@ func TestSyncWorktreeFromMainAtStart_UsesMergeTargetBranchWhenSet(t *testing.T) 
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1386,7 +1390,7 @@ func TestSetupFollowupWorktree_CompletedMergedTaskStartsFreshFromCurrentTarget(t
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1437,7 +1441,7 @@ func TestSetupFollowupWorktree_FailedConflictRetryStartsFreshFromCurrentTarget(t
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1492,7 +1496,7 @@ func TestSetupFollowupWorktree_ReusesStoredFollowupWorktree(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1535,7 +1539,7 @@ func TestSetupFollowupWorktree_DoesNotReuseStaleCommittedFollowupWorktree(t *tes
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1589,7 +1593,7 @@ func TestSetupFollowupWorktree_PreservesDirtyStoredFollowupWorktree(t *testing.T
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1635,7 +1639,7 @@ func TestSetupFollowupWorktree_CurrentTargetPersistsResolvedMergeTarget(t *testi
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -1678,7 +1682,7 @@ func TestSyncWorktreeFromMainAtStart_DoesNotClearDirtyConflictStatus(t *testing.
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -2272,7 +2276,7 @@ func TestGetWorktreeFileStatsWithUncommittedIncludesLiveWorktreeChanges(t *testi
 func TestWorktreeRepo_UpdateAndClear(t *testing.T) {
 	storeEnv := teststores.New(t)
 	repo := storeEnv.Stores.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -2335,7 +2339,7 @@ func TestMergeBranchRevalidatesWhileRepositoryLeaseIsHeld(t *testing.T) {
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
 	ws := NewWorktreeService(taskRepo, storeEnv.Stores.Projects, storeEnv.Stores.Settings)
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 	repoDir := createTestGitRepo(t)
 	target := GetCurrentBranch(repoDir)
 	task := &models.Task{
@@ -2397,7 +2401,7 @@ func TestMergeBranchRejectsConcurrentRepositoryMutations(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	ws := NewWorktreeService(taskRepo, projectRepo, settingsRepo)
@@ -2522,7 +2526,7 @@ func TestMergeBranchRejectsConcurrentRepositoryMutations(t *testing.T) {
 
 func TestAbortMergeForTaskValidatedPersistsStatusUnderRepositoryLease(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := storeEnv.Stores.Tasks
 	ws := NewWorktreeService(taskRepo, storeEnv.Stores.Projects, storeEnv.Stores.Settings)
 	repoDir := createTestGitRepo(t)
@@ -2568,7 +2572,7 @@ func TestAbortMergeForTaskValidatedPersistsStatusUnderRepositoryLease(t *testing
 
 func TestAutoConflictRecoveryValidationRejectsForeignMergeHead(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	ws := NewWorktreeService(taskRepo, projectRepo, storeEnv.Stores.Settings)
@@ -2787,7 +2791,7 @@ func TestMergeBranchSquashPreservesUnusualFilename(t *testing.T) {
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
 	ws := NewWorktreeService(taskRepo, storeEnv.Stores.Projects, storeEnv.Stores.Settings)
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 	repoDir := createTestGitRepo(t)
 	task := &models.Task{
 		ProjectID: "default", Title: "Unusual squash path", Category: models.CategoryCompleted,
@@ -2829,7 +2833,7 @@ func TestMergeBranch(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -2892,7 +2896,7 @@ func TestMergeBranch_ReturnsErrorWhenAutoCommitFails(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -2937,7 +2941,7 @@ func TestMergeBranch_ReturnsErrorWhenAutoCommitFails(t *testing.T) {
 }
 
 func TestMergeBranch_MissingTargetDoesNotRestoreMatchingFile(t *testing.T) {
-	ctx := t.Context()
+	ctx := worktreeOwnerContext(t)
 	db := teststores.New(t).Stores
 	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
 	repo := createTestGitRepo(t)
@@ -2979,7 +2983,7 @@ func TestMergeBranch_UnrelatedDirtyTargetFileCanMerge(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3039,7 +3043,7 @@ func TestMergeBranch_OverlappingDirtyTargetFileFails(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3099,7 +3103,7 @@ func TestRebaseBranch_RebasesOntoTarget(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3164,7 +3168,7 @@ func TestRebaseBranch_AlreadyUpToDate(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3199,7 +3203,7 @@ func TestRebaseBranch_ConflictAborts(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3268,7 +3272,7 @@ func TestMergeBranch_FastForward(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3326,7 +3330,7 @@ func TestMergeBranch_FastForward_SkipsAutoRebaseWhenAlreadyFastForwardable(t *te
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3387,7 +3391,7 @@ func TestMergeBranch_FastForward_SequentialMergesAutoRebaseSecondTask(t *testing
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3474,7 +3478,7 @@ func TestMergeBranch_FastForward_SequentialMergesRebaseConflictPreserved(t *test
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3594,7 +3598,7 @@ func TestMergeBranch_FastForward_DirtyWorktreeRejected(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3631,7 +3635,7 @@ func TestMergeBranch_FastForward_WrongTaskWorktreeBranchRejected(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3663,7 +3667,7 @@ func TestMergeBranch_FastForward_CheckedOutTargetVerifiesMergedHead(t *testing.T
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3735,7 +3739,7 @@ func TestMergeBranch_FastForward_UncheckedOutTargetUsesUpdateRef(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3779,7 +3783,7 @@ func TestMergeBranch_FastForward_StaleMainUpdateRefRejected(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3860,7 +3864,7 @@ func TestMergeBranch_SquashAllowsUnrelatedStagedUserChanges(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -3937,7 +3941,7 @@ func TestMergeBranch_SquashCommitFailureMarksMergeFailedAndDoesNotUseHardReset(t
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -4026,7 +4030,7 @@ func TestMergeBranch_SquashConflictCleansToRetryableConflict(t *testing.T) {
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
 	ws := NewWorktreeService(taskRepo, storeEnv.Stores.Projects, storeEnv.Stores.Settings)
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 	repoDir := createTestGitRepo(t)
 	target := GetCurrentBranch(repoDir)
 	conflictPath := filepath.Join(repoDir, "squash-conflict.txt")
@@ -4162,7 +4166,7 @@ func TestResolveConflictsWithAI_NoActiveConflictsClearsStaleConflictStatus(t *te
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	repoDir := createTestGitRepo(t)
 	ws := NewWorktreeService(taskRepo, projectRepo, settingsRepo)
@@ -4204,7 +4208,7 @@ func TestMergeBranch_Squash(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
@@ -4249,7 +4253,7 @@ func TestCleanupWorktree(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 
@@ -4301,7 +4305,7 @@ func TestCleanupWorktree(t *testing.T) {
 
 func TestGoalAchievedAutoMergeUsesCanonicalFlowAndIsIdempotentWithCompletion(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
@@ -4471,7 +4475,7 @@ func TestAutomaticConflictResolutionRuntimeRestrictsPathsToExactConflictFiles(t 
 
 func TestGoalAutoMergeReconciliationRejectsOwnedSourceConflictOnWrongTarget(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
@@ -4559,7 +4563,7 @@ func TestGoalAutoMergeReconciliationRejectsOwnedSourceConflictOnWrongTarget(t *t
 
 func TestGoalAutoMergeReconciliationResumesOwnedConflictAfterBusyLease(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
@@ -4688,7 +4692,7 @@ func TestGoalAutoMergeConflictRecoveryRevalidatesLifecycleBeforeCommit(t *testin
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			storeEnv := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			taskRepo := storeEnv.Stores.Tasks
 			projectRepo := storeEnv.Stores.Projects
 			settingsRepo := storeEnv.Stores.Settings
@@ -4794,7 +4798,7 @@ func TestGoalAutoMergeConflictRecoveryRevalidatesLifecycleBeforeCommit(t *testin
 
 func TestAutomaticConflictRecoveryRevalidatesAfterApplicationStaging(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
@@ -4888,7 +4892,7 @@ func TestAutomaticConflictRecoveryRevalidatesAfterApplicationStaging(t *testing.
 
 func TestGoalAutoMergeIntegratesDirtyAlreadyReachableWorktreeBeforeReconciliation(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
@@ -4957,7 +4961,7 @@ func TestFinalizeGitAutoMergeUsesRunningFinalizationState(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			storeEnv := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			taskRepo := storeEnv.Stores.Tasks
 			projectRepo := storeEnv.Stores.Projects
 			ws := NewWorktreeService(taskRepo, projectRepo, storeEnv.Stores.Settings)
@@ -5027,7 +5031,7 @@ func TestFinalizeGitAutoMergeUsesRunningFinalizationState(t *testing.T) {
 
 func TestGoalAchievedAutoMergeReconcilesAfterBusyPreCompletionEvent(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	ws := NewWorktreeService(taskRepo, projectRepo, storeEnv.Stores.Settings)
@@ -5074,7 +5078,7 @@ func TestGoalAchievedAutoMergeReconcilesAfterBusyPreCompletionEvent(t *testing.T
 		t.Fatal(err)
 	}
 
-	if err := ws.ReconcileGoalAutoMerges(ctx); err != nil {
+	if err := ws.ReconcileGoalAutoMerges(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -5092,7 +5096,7 @@ func TestAutoMergeNoOpPreservesStatus(t *testing.T) {
 		for _, scenario := range []string{"unchanged", "manual merge", "app merged"} {
 			t.Run(trigger+"/"+scenario, func(t *testing.T) {
 				storeEnv := teststores.New(t)
-				ctx := context.Background()
+				ctx := testOrgContext(t)
 				taskRepo := storeEnv.Stores.Tasks
 				projectRepo := storeEnv.Stores.Projects
 				settingsRepo := storeEnv.Stores.Settings
@@ -5152,7 +5156,7 @@ func TestAutoMergeNoOpPreservesStatus(t *testing.T) {
 				if persisted.MergeStatus != wantStatus {
 					t.Fatalf("no-op status = %q, want %q", persisted.MergeStatus, wantStatus)
 				}
-				if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+				if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 					t.Fatal(err)
 				}
 				persisted, err = taskRepo.GetByID(ctx, task.ID)
@@ -5234,7 +5238,7 @@ func TestCleanupMergedWorktrees(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	// Create a test git repo
 	repoDir := createTestGitRepo(t)
@@ -5309,7 +5313,7 @@ func TestCleanupMergedWorktrees(t *testing.T) {
 	}
 
 	// Run the cleanup scan
-	if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Errorf("CleanupMergedWorktrees failed: %v", err)
 	}
 
@@ -5346,7 +5350,7 @@ func TestCleanupMergedWorktrees_EmptyMergeTargetSkipsBranchDeletionWithNonTermin
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	repoDir := createTestGitRepo(t)
 	mainBranch := GetDefaultBranch(repoDir)
@@ -5413,7 +5417,7 @@ func TestCleanupMergedWorktrees_EmptyMergeTargetSkipsBranchDeletionWithNonTermin
 		t.Fatal(err)
 	}
 
-	if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Fatalf("CleanupMergedWorktrees failed: %v", err)
 	}
 
@@ -5445,7 +5449,7 @@ func TestCleanupMergedWorktrees_KeepPolicy(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	projectRepo := storeEnv.Stores.Projects
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 
 	// Set cleanup policy to "keep"
 	if err := settingsRepo.Set(ctx, "worktree_cleanup", "keep"); err != nil {
@@ -5455,13 +5459,44 @@ func TestCleanupMergedWorktrees_KeepPolicy(t *testing.T) {
 	ws := NewWorktreeService(taskRepo, projectRepo, settingsRepo)
 
 	// Should return immediately with "keep" policy
-	if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Errorf("CleanupMergedWorktrees should not error with keep policy: %v", err)
 	}
 }
 
+func TestCleanupMergedWorktreesWithoutRegisteredWorktrees(t *testing.T) {
+	ctx := testOrgContext(t)
+	env := teststores.New(t)
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	if err := env.Settings.Set(ctx, "worktree_cleanup", "after_merge"); err != nil {
+		t.Fatal(err)
+	}
+	orphan := func(repo string) string {
+		t.Helper()
+		path := filepath.Join(repo, ".worktrees", "task_c9e1a52b817437cef5c95387ccc011e1")
+		runGitTest(t, repo, "worktree", "add", "-b", "orphan", path, "HEAD")
+		return path
+	}
+	sole, shared := createTestGitRepo(t), createTestGitRepo(t)
+	for name, repo := range map[string]string{"sole": sole, "shared A": shared, "shared B": shared} {
+		if err := env.Projects.Create(ctx, &models.Project{Name: name, RepoPath: repo}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removable, protected := orphan(sole), orphan(shared)
+	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(removable); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan to be removed, stat error = %v", err)
+	}
+	if _, err := os.Stat(protected); err != nil {
+		t.Fatalf("shared repository worktree should remain: %v", err)
+	}
+}
+
 func TestCleanupOrphanedWorktrees(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 
 	projectRepo := storeEnv.Stores.Projects
@@ -5534,7 +5569,7 @@ func TestCleanupOrphanedWorktrees(t *testing.T) {
 	}
 
 	// Run orphaned worktree cleanup
-	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(ctx)
+	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		t.Fatalf("CleanupOrphanedWorktrees failed: %v", err)
 	}
@@ -5557,7 +5592,7 @@ func TestCleanupOrphanedWorktrees(t *testing.T) {
 }
 
 func TestCleanupOrphanedWorktrees_SkipsWhenTaskStillExists(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 
 	projectRepo := storeEnv.Stores.Projects
@@ -5599,7 +5634,7 @@ func TestCleanupOrphanedWorktrees_SkipsWhenTaskStillExists(t *testing.T) {
 		t.Fatalf("failed to clear worktree info: %v", err)
 	}
 
-	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(ctx)
+	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		t.Fatalf("CleanupOrphanedWorktrees failed: %v", err)
 	}
@@ -5619,7 +5654,7 @@ func TestCleanupOrphanedWorktrees_SkipsWhenTaskStillExists(t *testing.T) {
 }
 
 func TestCleanupOrphanedWorktrees_SkipsFollowupWhenTaskStillExistsWithStaleMetadata(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 
 	projectRepo := storeEnv.Stores.Projects
@@ -5679,7 +5714,7 @@ func TestCleanupOrphanedWorktrees_SkipsFollowupWhenTaskStillExistsWithStaleMetad
 		t.Fatalf("failed to clear worktree info: %v", err)
 	}
 
-	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(ctx)
+	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		t.Fatalf("CleanupOrphanedWorktrees failed: %v", err)
 	}
@@ -5698,7 +5733,7 @@ func TestCleanupOrphanedWorktrees_SkipsFollowupWhenTaskStillExistsWithStaleMetad
 }
 
 func TestCleanupOrphanedWorktrees_SkipsDirtyOrUnmergedOrphanedWorktrees(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 
 	projectRepo := storeEnv.Stores.Projects
@@ -5759,7 +5794,7 @@ func TestCleanupOrphanedWorktrees_SkipsDirtyOrUnmergedOrphanedWorktrees(t *testi
 		t.Fatalf("delete dirty task: %v", err)
 	}
 
-	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(ctx)
+	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		t.Fatalf("CleanupOrphanedWorktrees failed: %v", err)
 	}
@@ -5783,7 +5818,7 @@ func TestCleanupOrphanedWorktrees_SkipsDirtyOrUnmergedOrphanedWorktrees(t *testi
 func TestCleanupMissingTaskWorktree(t *testing.T) {
 	for _, scenario := range []string{"removed", "unmerged", "after merge", "missing root", "dangling link", "external", "running", "keep"} {
 		t.Run(scenario, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			env := teststores.New(t)
 			ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
 			repo := createTestGitRepo(t)
@@ -5833,8 +5868,8 @@ func TestCleanupMissingTaskWorktree(t *testing.T) {
 				}
 			}
 			if scenario == "after merge" {
-				ws.reconcileVerifiedMergedTask(ctx, task.ID, project.ID, repo)
-			} else if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+				ws.reconcileVerifiedMergedTask(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID, project.ID, repo)
+			} else if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 				t.Fatal(err)
 			}
 			stored, err := env.Tasks.GetByID(ctx, task.ID)
@@ -5855,7 +5890,7 @@ func TestCleanupMissingTaskWorktree(t *testing.T) {
 }
 
 func TestCleanupMergedWorktreesSkipsExternalTaskPath(t *testing.T) {
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 	env := teststores.New(t)
 	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
 	repo := createTestGitRepo(t)
@@ -5872,7 +5907,7 @@ func TestCleanupMergedWorktreesSkipsExternalTaskPath(t *testing.T) {
 	if err := env.Tasks.UpdateWorktreeInfo(ctx, task.ID, path, "external"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Fatal(err)
 	}
 	ws.reconcileVerifiedMergedTask(ctx, task.ID, project.ID, repo)
@@ -5883,7 +5918,7 @@ func TestCleanupMergedWorktreesSkipsExternalTaskPath(t *testing.T) {
 }
 
 func TestCleanupOrphanedWorktreesRequiresOVPath(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
 	repo := createTestGitRepo(t)
@@ -5908,7 +5943,7 @@ func TestCleanupOrphanedWorktreesRequiresOVPath(t *testing.T) {
 	}
 	followup := filepath.Join(root, name+"_followup_1781070494882330000")
 	runGitTest(t, repo, "worktree", "add", "-b", "followup", followup, "HEAD")
-	count, err := ws.CleanupOrphanedWorktrees(ctx)
+	count, err := ws.CleanupOrphanedWorktrees(persistence.WithServerMaintenance(ctx))
 	if err != nil || count != 1 {
 		t.Fatalf("expected only the follow-up to be removed, got %d, err %v", count, err)
 	}
@@ -6534,7 +6569,7 @@ func TestIsBranchDivergedFromTargetRequiresUniqueCommitsOnBothSides(t *testing.T
 func TestCleanupMergedWorktreesDoesNotInventMerge(t *testing.T) {
 	for _, scenario := range []string{"unchanged", "synced main", "app merged", "missing branch", "missing history", "unmerged changes", "followup changes", "self target"} {
 		t.Run(scenario, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := worktreeOwnerContext(t)
 			storeEnv := teststores.New(t)
 			tasks := storeEnv.Stores.Tasks
 			projects := storeEnv.Stores.Projects
@@ -6607,7 +6642,7 @@ func TestCleanupMergedWorktreesDoesNotInventMerge(t *testing.T) {
 			if scenario == "missing history" {
 				git("reflog", "expire", "--expire=now", "refs/heads/"+branch)
 			}
-			if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+			if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 				t.Fatal(err)
 			}
 			stored, err := tasks.GetByID(ctx, task.ID)

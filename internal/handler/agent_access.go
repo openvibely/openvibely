@@ -9,7 +9,7 @@ import (
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
-// Agent definitions, skills, hooks, and plugins are instance-wide.
+// Agent definitions, skills and hooks are managed by organization admins.
 // A project maintainer grant must not authorize changing shared executable code.
 func (h *Handler) authorizeSharedDefinitionResource(c echo.Context) error {
 	path := c.Path()
@@ -44,6 +44,7 @@ func (h *Handler) authorizeSharedDefinitionResource(c echo.Context) error {
 		"/channels/github/configure", "/channels/github/connect", "/channels/github/disconnect", "/channels/github/remove",
 		"/channels/slack/configure", "/channels/slack/connect", "/channels/slack/disconnect", "/channels/slack/remove", "/channels/slack/test",
 		"/channels/discord/configure", "/channels/discord/remove", "/channels/discord/test",
+		"/channels/x/oauth/desktop", "/channels/x/oauth/status", "/channels/x/oauth/continue",
 		"/channels/x/oauth/start", "/channels/x/oauth/callback", "/channels/x/accounts", "/channels/x/action",
 		"/channels/x/remove",
 		"/channels/email/configure", "/channels/email/remove", "/channels/email/test":

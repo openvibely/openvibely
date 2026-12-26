@@ -25,19 +25,19 @@ func TestRemoteAlertBulkAndAllActions(t *testing.T) {
 	h, e := env.Handler, env.Echo
 	h.SetRemote(hub, nil)
 	p := &models.Project{Name: "Project 1"}
-	require.NoError(t, local.Stores.Projects.Create(context.Background(), p))
-	require.NoError(t, local.Stores.Alerts.Create(context.Background(), &models.Alert{ProjectID: p.ID, Title: "Local alert", Type: models.AlertCustom, Severity: models.SeverityInfo}))
+	require.NoError(t, local.Stores.Projects.Create(targetOwnerContext(t), p))
+	require.NoError(t, local.Stores.Alerts.Create(targetOwnerContext(t), &models.Alert{ProjectID: p.ID, Title: "Local alert", Type: models.AlertCustom, Severity: models.SeverityInfo}))
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	rp := &models.Project{Name: "Project 2"}
-	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(context.Background(), rp))
+	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(targetOwnerContext(t), rp))
 	a := &models.Alert{ProjectID: rp.ID, Title: "Remote alert", Type: models.AlertCustom, Severity: models.SeverityInfo}
-	require.NoError(t, owner.remoteExecutor.Stores.Alerts.Create(context.Background(), a))
+	require.NoError(t, owner.remoteExecutor.Stores.Alerts.Create(targetOwnerContext(t), a))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote 1"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code)
 	require.Eventually(t, func() bool { return len(hub.Servers(models.BootstrapUserID)) == 1 }, 5*time.Second, 20*time.Millisecond)
 	sid := savedServerID(t, h)
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	t.Run("bulk read", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -51,7 +51,7 @@ func TestRemoteAlertBulkAndAllActions(t *testing.T) {
 	// A second server has an unloaded alert; "all" must still include it.
 	srv2, _, owner2 := fakeRemoteOV(t, "secret")
 	p2 := &models.Project{Name: "Project 2"}
-	require.NoError(t, owner2.remoteExecutor.Stores.Projects.Create(context.Background(), p2))
+	require.NoError(t, owner2.remoteExecutor.Stores.Projects.Create(targetOwnerContext(t), p2))
 	a2 := &models.Alert{ProjectID: p2.ID, Title: "Remote 2 alert", Type: models.AlertCustom, Severity: models.SeverityInfo}
 	require.NoError(t, owner2.remoteExecutor.Stores.Alerts.Create(ctx, a2))
 	rec = httptest.NewRecorder()
@@ -88,7 +88,7 @@ func TestRemoteAlertBulkAndAllActions(t *testing.T) {
 	})
 	t.Run("disconnected server prevents local-only success", func(t *testing.T) {
 		fresh := &models.Alert{ProjectID: p.ID, Title: "Keep Local", Type: models.AlertCustom, Severity: models.SeverityInfo}
-		require.NoError(t, local.Stores.Alerts.Create(context.Background(), fresh))
+		require.NoError(t, local.Stores.Alerts.Create(targetOwnerContext(t), fresh))
 		hub.Close(models.BootstrapUserID, sid)
 		err := h.mutateAllAlerts(ctx, models.AllProjectsID, "delete_all")
 		require.Error(t, err)

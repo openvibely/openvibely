@@ -3199,7 +3199,7 @@ func (h *Handler) TaskThreadComposerAction(c echo.Context) error {
 
 func (h *Handler) taskThreadComposerActionComponent(ctx context.Context, task *models.Task) (templ.Component, error) {
 	taskID := task.ID
-	executions, err := h.execRepo.ListByTaskChronological(ctx, taskID)
+	executions, err := h.execRepo.ListByTaskChronological(persistence.WithExecutionMetadata(ctx), taskID)
 	if err != nil {
 		return nil, err
 	}

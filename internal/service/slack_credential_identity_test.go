@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
@@ -17,17 +18,17 @@ func TestSlackCredentialsRequireCurrentIdentity(t *testing.T) {
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 	cancelled := false
 	svc := &SlackService{settingsRepo: env.Settings, workerSvc: worker, running: true, cancel: func() { cancelled = true }}
-	require.NoError(t, env.Settings.SetMany(ctx, map[string]string{SlackSettingClientID: "client", SlackSettingClientSecret: "secret", SlackSettingBotToken: "preserved", SlackSettingOAuthState: "state"}))
+	require.NoError(t, env.Settings.SetMany(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), map[string]string{SlackSettingClientID: "client", SlackSettingClientSecret: "secret", SlackSettingBotToken: "preserved", SlackSettingOAuthState: "state"}))
 	checkDenied := func(c context.Context) {
 		t.Helper()
 		_, err := svc.ConnectURL(c, "https://example.test/callback")
 		require.ErrorIs(t, err, authz.ErrDenied)
 		require.ErrorIs(t, svc.HandleOAuthCallback(c, "code", "state", "https://example.test/callback"), authz.ErrDenied)
 		require.ErrorIs(t, svc.Disconnect(c), authz.ErrDenied)
-		token, err := env.Settings.Get(ctx, SlackSettingBotToken)
+		token, err := env.Settings.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), SlackSettingBotToken)
 		require.NoError(t, err)
 		require.Equal(t, "preserved", token)
-		state, err := env.Settings.Get(ctx, SlackSettingOAuthState)
+		state, err := env.Settings.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), SlackSettingOAuthState)
 		require.NoError(t, err)
 		require.Equal(t, "state", state)
 		require.False(t, cancelled)
@@ -46,7 +47,7 @@ func TestSlackCredentialsRequireCurrentIdentity(t *testing.T) {
 	checkDenied(models.WithPrincipal(ctx, actor.Principal))
 	require.NoError(t, svc.Disconnect(ctx))
 	require.True(t, cancelled)
-	token, err := env.Settings.Get(ctx, SlackSettingBotToken)
+	token, err := env.Settings.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), SlackSettingBotToken)
 	require.NoError(t, err)
 	require.Empty(t, token)
 }

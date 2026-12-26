@@ -126,7 +126,7 @@ func (s *LLMService) recoverPortableProviderHistory(req llmcontracts.AgentReques
 					page, err = s.execRepo.ListByTaskChronologicalBefore(req.Ctx, scope.ID, before, 100)
 				case "chat_project":
 					projectID := scope.ID
-					if strings.HasPrefix(projectID, models.AllProjectsID+":user:") {
+					if projectID == models.WorkspaceChatScope(req.Ctx, models.AllProjectsID) {
 						projectID = models.AllProjectsID
 					}
 					page, err = s.execRepo.ListChatHistoryBefore(req.Ctx, projectID, before, 100)

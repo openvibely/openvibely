@@ -6,6 +6,25 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
+// ExecutionAdmissionFinalizer is local to the server dispatching the run.
+// It is deliberately excluded from the RPC task store.
+type ExecutionAdmissionFinalizer interface {
+	CloseExecutionOnAccessError(ctx context.Context, taskID, executionID string, expected models.ExecutionStatus, cause error) (bool, error)
+}
+
+// IsAccessDenied distinguishes confirmed denials from failures to verify access.
+func IsAccessDenied(err error) bool {
+	return errors.Is(err, ErrProjectDenied) || errors.Is(err, ErrOrgDenied)
+}
+
+// AccessErrorOutcome keeps the stored result and the live terminal event in sync.
+func AccessErrorOutcome(cause error) (models.ExecutionStatus, string) {
+	if IsAccessDenied(cause) {
+		return models.ExecCancelled, "Execution authorization denied"
+	}
+	return models.ExecFailed, "Could not verify execution permissions"
+}
+
 // Explicit deletion may discard only the transfer observed by the caller.
 // An empty transfer ID means the task was not moving when selected.
 type taskDeletionKey struct{}

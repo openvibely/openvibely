@@ -40,7 +40,7 @@ func TestStreamingWriter_PeriodicFlush(t *testing.T) {
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -280,7 +280,7 @@ func TestStreamingWriter_StopPreventsLeak(t *testing.T) {
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -323,7 +323,7 @@ func TestStreamingWriter_FlushSucceedsAfterContextCancel(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 
-	bgCtx := context.Background()
+	bgCtx := testOrgContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -372,7 +372,7 @@ func TestStreamingWriter_FlushSucceedsAfterContextCancel(t *testing.T) {
 
 func TestStreamingWriter_InvalidUTF8KeepsLiveAndStoredOffsetsAligned(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	task := &models.Task{ProjectID: "default", Title: "invalid utf8", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	if err := env.Tasks.Create(ctx, task); err != nil {
 		t.Fatal(err)
@@ -426,7 +426,7 @@ func TestStreamingWriter_NewWriterSeedsExistingOutputOnRetry(t *testing.T) {
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -483,7 +483,7 @@ func TestStreamingWriter_EmptyRetryFlushDoesNotOverwriteExistingOutput(t *testin
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -568,7 +568,7 @@ func TestStreamingWriter_WriteDoesNotFlushSynchronouslyWhenIntervalElapsed(t *te
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	task := &models.Task{ProjectID: "default", Title: "No Eager Flush", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	if err := taskRepo.Create(ctx, task); err != nil {
@@ -617,7 +617,7 @@ func TestStreamingWriter_DoesNotPublishSeedOrWriteText(t *testing.T) {
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	task := &models.Task{ProjectID: "default", Title: "Seed Publish", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	if err := taskRepo.Create(ctx, task); err != nil {

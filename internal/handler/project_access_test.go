@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/stretchr/testify/require"
@@ -28,8 +29,8 @@ func TestProjectManagementHTTPPermissions(t *testing.T) {
 	require.Equal(t, http.StatusFound, login.Code, login.Body.String())
 	cookie := orgCookie(t, login)
 	project := &models.Project{Name: "Private fixture"}
-	require.NoError(t, tc.stores.Projects.Create(ctx, project))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	require.NoError(t, tc.stores.Projects.Create(targetOwnerContext(t), project))
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -76,7 +77,7 @@ func TestProjectManagementHTTPPermissions(t *testing.T) {
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, bob.UserID, ""))
 	edit := orgRequest(e, http.MethodGet, "/projects/"+project.ID+"/edit", nil, cookie)
 	require.Equal(t, http.StatusNotFound, edit.Code)
-	unchanged, err := tc.stores.Projects.GetByID(ctx, project.ID)
+	unchanged, err := tc.stores.Projects.GetByID(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Private fixture", unchanged.Name)
 	bobCtx := models.WithPrincipal(ctx, bob.Principal)
@@ -94,8 +95,13 @@ func TestProjectManagementHTTPPermissions(t *testing.T) {
 func TestProjectManagementAuthOffUsesOwner(t *testing.T) {
 	tc, e := organizationTestApp(t, false)
 	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
-	project := &models.Project{Name: "Auth off"}
-	require.NoError(t, tc.stores.Projects.Create(t.Context(), project))
-	edit := orgRequest(e, http.MethodGet, "/projects/"+project.ID+"/edit", nil, nil)
+	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
+	created := orgRequest(e, http.MethodPost, "/projects", url.Values{"name": {"Auth off"}, "repo_source": {"local"}}, nil)
+	require.Equal(t, http.StatusSeeOther, created.Code, created.Body.String())
+	location, err := created.Result().Location()
+	require.NoError(t, err)
+	id := location.Query().Get("project_id")
+	require.NotEmpty(t, id)
+	edit := orgRequest(e, http.MethodGet, "/projects/"+id+"/edit", nil, nil)
 	require.Equal(t, http.StatusOK, edit.Code, edit.Body.String())
 }

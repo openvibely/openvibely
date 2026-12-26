@@ -930,7 +930,7 @@ func (s *TaskService) cleanupDeletedProjectRuntime(ctx context.Context, taskIDs 
 	var cleanupErrors []error
 	for _, taskID := range taskIDs {
 		s.workerSvc.CancelRunningTask(taskID)
-		if err := s.workerSvc.CancelQueuedTask(context.WithoutCancel(ctx), taskID, "Project deleted"); err != nil {
+		if err := s.workerSvc.cancelQueuedTask(context.WithoutCancel(ctx), taskID, "Project deleted", true); err != nil {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("canceling queued task %s after project deletion: %w", taskID, err))
 		}
 	}

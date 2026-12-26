@@ -164,10 +164,10 @@ func TestRemoteProjectCopyFailureDoesNotLeaveProject(t *testing.T) {
 func TestRemoteProjectSourceRequiresRepository(t *testing.T) {
 	h, _ := setupHubHandler(t)
 	p := createProject(t, h, "No Git remote")
-	_, err := actRemoteProjectSource(h, context.Background(), p.ID)
+	_, err := actRemoteProjectSource(h, targetOwnerContext(t), p.ID)
 	require.ErrorContains(t, err, "Add a Git remote")
 	setRepoURL(t, h, p.ID, "https://token:secret@github.com/acme/project.git")
-	source, err := actRemoteProjectSource(h, context.Background(), p.ID)
+	source, err := actRemoteProjectSource(h, targetOwnerContext(t), p.ID)
 	require.NoError(t, err)
 	require.Equal(t, "https://github.com/acme/project.git", source.RepoURL)
 }

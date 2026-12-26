@@ -394,12 +394,14 @@ func NewFileBackedSplitStatementCountingTestDB(t testing.TB) (reader, writer *sq
 	driverName := fmt.Sprintf("sqlite_file_split_statement_counter_%d", countingDriverID.Add(1))
 	sql.Register(driverName, &statementCountingDriver{inner: &sqlite.Driver{}, counter: counter})
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	initialized, err := database.New(dbPath)
-	if err != nil {
-		t.Fatalf("failed to initialize file-backed test database: %v", err)
+	// Materialize a private file from the same migrated image the in-memory
+	// fixtures use. The writer enables WAL before the reader is opened.
+	schemaOnce.Do(initSchema)
+	if schemaErr != nil {
+		t.Fatalf("initialize test schema: %v", schemaErr)
 	}
-	if err := initialized.Close(); err != nil {
-		t.Fatalf("failed to close initialized file-backed test database: %v", err)
+	if err := os.WriteFile(dbPath, cachedTemplate, 0600); err != nil {
+		t.Fatalf("write file-backed test database: %v", err)
 	}
 	dsn := dbPath + "?_loc=UTC"
 	writer = openFileBackedWriter(t, driverName, dsn)

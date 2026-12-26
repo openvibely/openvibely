@@ -47,7 +47,7 @@ func (a *recordingMixtureAdapter) Requests() []llmcontracts.AgentRequest {
 func createMixtureTestConfig(t *testing.T, repo persistence.LLMConfigStore, name string, provider models.LLMProvider, model string) models.LLMConfig {
 	t.Helper()
 	cfg := &models.LLMConfig{Name: name, Provider: provider, Model: model, AuthMethod: models.AuthMethodAPIKey}
-	if err := repo.Create(context.Background(), cfg); err != nil {
+	if err := repo.Create(testOrgContext(t), cfg); err != nil {
 		t.Fatalf("Create %s: %v", name, err)
 	}
 	return *cfg
@@ -84,7 +84,7 @@ func TestMixtureProviderAdapterReferenceIsolationAndAggregatorContext(t *testing
 	}
 	adapter := svc.providerAdapters[models.ProviderMixture]
 	agentDef := &models.Agent{Name: "Acting Agent"}
-	ctx := llmcontracts.WithRuntimeTools(context.Background(), &llmcontracts.RuntimeTools{Definitions: []llmcontracts.RuntimeToolDefinition{{Name: "send_message", Access: llmcontracts.RuntimeToolAccessWrite}}})
+	ctx := llmcontracts.WithRuntimeTools(testOrgContext(t), &llmcontracts.RuntimeTools{Definitions: []llmcontracts.RuntimeToolDefinition{{Name: "send_message", Access: llmcontracts.RuntimeToolAccessWrite}}})
 	res, err := adapter.Call(llmcontracts.AgentRequest{
 		Ctx:                 ctx,
 		Operation:           llmcontracts.OperationStreaming,
@@ -158,7 +158,7 @@ func TestMixtureProviderAdapterDisabledRunsAggregatorOnly(t *testing.T) {
 	agg := createMixtureTestConfig(t, repo, "Aggregator", models.ProviderTest, "agg")
 	recorder.responses[agg.ID] = llmcontracts.AgentResult{Output: "agg only", Usage: llmcontracts.Usage{TotalTokens: 5}}
 	mixtureCfg := models.LLMConfig{Provider: models.ProviderMixture, MixtureConfigJSON: `{"enabled":false,"reference_models":[{"agent_config_id":"` + ref.ID + `"}],"aggregator":{"agent_config_id":"` + agg.ID + `"}}`}
-	res, err := svc.providerAdapters[models.ProviderMixture].Call(llmcontracts.AgentRequest{Ctx: context.Background(), Operation: llmcontracts.OperationTask, Message: "run", Agent: mixtureCfg, ExecID: "exec"})
+	res, err := svc.providerAdapters[models.ProviderMixture].Call(llmcontracts.AgentRequest{Ctx: testOrgContext(t), Operation: llmcontracts.OperationTask, Message: "run", Agent: mixtureCfg, ExecID: "exec"})
 	if err != nil {
 		t.Fatalf("mixture call: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestMixtureProviderAdapterMissingReferenceBecomesFailureNote(t *testing.T) 
 	agg := createMixtureTestConfig(t, repo, "Aggregator", models.ProviderTest, "agg")
 	recorder.responses[agg.ID] = llmcontracts.AgentResult{Output: "final", Usage: llmcontracts.Usage{TotalTokens: 7}}
 	mixtureCfg := models.LLMConfig{Provider: models.ProviderMixture, MixtureConfigJSON: `{"enabled":true,"reference_models":[{"agent_config_id":"missing","label":"Gone"}],"aggregator":{"agent_config_id":"` + agg.ID + `"}}`}
-	_, err := svc.providerAdapters[models.ProviderMixture].Call(llmcontracts.AgentRequest{Ctx: context.Background(), Operation: llmcontracts.OperationTask, Message: "run", Agent: mixtureCfg})
+	_, err := svc.providerAdapters[models.ProviderMixture].Call(llmcontracts.AgentRequest{Ctx: testOrgContext(t), Operation: llmcontracts.OperationTask, Message: "run", Agent: mixtureCfg})
 	if err != nil {
 		t.Fatalf("mixture call: %v", err)
 	}
@@ -210,7 +210,7 @@ func TestMixtureProviderAdapterReferenceTimeoutContinues(t *testing.T) {
 	}
 	recorder.errors[ref.ID] = context.DeadlineExceeded
 	mixtureCfg := models.LLMConfig{Provider: models.ProviderMixture, MixtureConfigJSON: `{"enabled":true,"reference_timeout_seconds":1,"reference_models":[{"agent_config_id":"` + ref.ID + `"}],"aggregator":{"agent_config_id":"` + agg.ID + `"}}`}
-	_, err := svc.providerAdapters[models.ProviderMixture].Call(llmcontracts.AgentRequest{Ctx: context.Background(), Operation: llmcontracts.OperationTask, Message: "run", Agent: mixtureCfg})
+	_, err := svc.providerAdapters[models.ProviderMixture].Call(llmcontracts.AgentRequest{Ctx: testOrgContext(t), Operation: llmcontracts.OperationTask, Message: "run", Agent: mixtureCfg})
 	if err != nil {
 		t.Fatalf("mixture call: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestMixtureProviderAdapterCancelledContextPreventsAggregator(t *testing.T) 
 	svc, repo, recorder := newMixtureAdapterTestService(t)
 	ref := createMixtureTestConfig(t, repo, "Reference", models.ProviderTest, "ref")
 	agg := createMixtureTestConfig(t, repo, "Aggregator", models.ProviderTest, "agg")
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	recorder.onCall = func(req llmcontracts.AgentRequest) {
 		if req.Agent.ID == ref.ID {
 			cancel()
@@ -266,7 +266,7 @@ func TestMixtureProviderAdapterPublishesProgressWithoutExecutionOutput(t *testin
 	}
 	defer svc.broadcaster.Unsubscribe(unrelated)
 	mixtureCfg := models.LLMConfig{Provider: models.ProviderMixture, MixtureConfigJSON: `{"enabled":true,"max_reference_workers":3,"reference_models":[{"agent_config_id":"` + ref1.ID + `"},{"agent_config_id":"` + ref2.ID + `"},{"agent_config_id":"` + ref3.ID + `"}],"aggregator":{"agent_config_id":"` + agg.ID + `"}}`}
-	ctx := WithDirectUsageProject(context.Background(), "project-progress")
+	ctx := WithDirectUsageProject(testOrgContext(t), "project-progress")
 	_, err = svc.CallAgentDirectStreamingDetailed(ctx, "run", nil, mixtureCfg, "exec-progress", nil, "", "", nil)
 	if err != nil {
 		t.Fatalf("mixture call: %v", err)

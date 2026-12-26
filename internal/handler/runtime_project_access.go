@@ -11,6 +11,7 @@ import (
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -165,7 +166,7 @@ func (h *Handler) authorizeProjectRuntimeExecutor(projectID string, next llmcont
 		name = strings.ToLower(strings.TrimSpace(name))
 		if permission, protected := projectRuntimePermission(name); protected && h.projectAccessSvc != nil {
 			if peerTaskTool(name) {
-				ctx = context.WithValue(ctx, peerTaskLookupKey{}, &peerTaskLookup{user: principalUserID(ctx), project: projectID})
+				ctx = context.WithValue(ctx, peerTaskLookupKey{}, &peerTaskLookup{user: remote.SessionOwner(ctx), project: projectID})
 			}
 			if err := h.requireProjectRuntimeAction(ctx, projectID, name, permission, input); err != nil {
 				return "", true, true, err

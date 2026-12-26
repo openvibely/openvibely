@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -21,7 +20,7 @@ func TestScheduleCalendarActionBulkSelectionAndProjectIsolation(t *testing.T) {
 	repo := storeEnv.Stores.Schedules
 	tasks := storeEnv.Stores.Tasks
 	h := &Handler{scheduleRepo: repo}
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	var ids []string
 	for i := 0; i < 2; i++ {
 		task := &models.Task{ProjectID: "default", Title: fmt.Sprintf("Calendar %d", i), Prompt: "test", Category: models.CategoryScheduled, Status: models.StatusPending}
@@ -33,13 +32,15 @@ func TestScheduleCalendarActionBulkSelectionAndProjectIsolation(t *testing.T) {
 	call := func(project string, action models.ScheduleCalendarAction) (*httptest.ResponseRecorder, error) {
 		data, err := json.Marshal(action)
 		require.NoError(t, err)
-		req := httptest.NewRequest(http.MethodPost, "/schedule/calendar-action?project_id="+project, bytes.NewReader(data))
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/schedule/calendar-action?project_id="+project, bytes.NewReader(data))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 		rec := httptest.NewRecorder()
 		err = h.ScheduleCalendarAction(echo.New().NewContext(req, rec))
 		return rec, err
 	}
-	_, err := call("other-project", models.ScheduleCalendarAction{Action: "pause", ScheduleIDs: ids})
+	other := &models.Project{Name: "Other project"}
+	require.NoError(t, storeEnv.Stores.Projects.Create(ctx, other))
+	_, err := call(other.ID, models.ScheduleCalendarAction{Action: "pause", ScheduleIDs: ids})
 	var httpErr *echo.HTTPError
 	require.ErrorAs(t, err, &httpErr)
 	require.Equal(t, http.StatusBadRequest, httpErr.Code)

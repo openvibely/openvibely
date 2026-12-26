@@ -40,7 +40,18 @@ func buildNativeChatHost(t *testing.T) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	runner := filepath.Join(t.TempDir(), name)
+	// The packaged-update job runs several go test processes on the same
+	// checkout. Share only the executable, never the per-test browser storage.
+	dir := os.Getenv("OPENVIBELY_NATIVE_BUILD_DIR")
+	if dir == "" {
+		dir = t.TempDir()
+	} else {
+		host := filepath.Join(dir, name)
+		if info, err := os.Stat(host); err == nil && info.Mode().IsRegular() {
+			return host
+		}
+	}
+	runner := filepath.Join(dir, name)
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "go", "build", "-tags", tags, "-o", runner, "../testutil/nativechat")

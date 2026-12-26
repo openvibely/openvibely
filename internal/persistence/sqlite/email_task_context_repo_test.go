@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -14,7 +15,7 @@ func TestEmailTaskContextRepo_UpsertGetDelete(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	repo := NewEmailTaskContextRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Email Task Context"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -70,9 +71,9 @@ func TestEmailTaskContextRepo_OutboundMessageRefsResolveWithinProjectAndSender(t
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Email Outbound Refs"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	otherProject := &models.Project{Name: "Other Email Outbound Refs"}
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 
 	require.NoError(t, repo.RecordOutboundMessageRef(ctx, project.ID, "Alice@Example.com", "<bot-response@example.com>", "email:alice@example.com:<root@example.com>"))
 	require.NoError(t, repo.RecordOutboundMessageRef(ctx, otherProject.ID, "alice@example.com", "<bot-response@example.com>", "email:alice@example.com:<foreign@example.com>"))

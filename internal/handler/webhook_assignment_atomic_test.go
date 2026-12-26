@@ -21,7 +21,7 @@ func (failingAssignmentWebhookStore) SetTaskAgentAssignmentsInTx(context.Context
 
 func TestWebhookAssignmentFailureLeavesNoRunnableTask(t *testing.T) {
 	tc := newWebhookTestContext(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	h := tc.handler
 
 	agent := tc.createAgent(t, "Atomic Webhook Agent")

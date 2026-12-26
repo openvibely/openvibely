@@ -590,6 +590,14 @@ func (h *Handler) completeRecoveredChatInputExecution(ctx context.Context, req *
 	if h == nil || h.execRepo == nil || req == nil || strings.TrimSpace(req.ExecID) == "" {
 		return
 	}
+	if req.Installation != nil {
+		actor, err := h.installationRecoveryContext(ctx, req.ProjectID, req.ExecID)
+		if err != nil {
+			applog.Infof("[handler] installation recovery execution=%s: %v", req.ExecID, err)
+			return
+		}
+		ctx = actor
+	}
 	exec, err := h.execRepo.GetByID(persistence.WithExecutionMetadata(ctx), req.ExecID)
 	if err != nil || exec == nil || (exec.Status != models.ExecRunning && exec.Status != models.ExecQueued) {
 		return

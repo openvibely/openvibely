@@ -22,8 +22,8 @@ import (
 )
 
 func TestRemoteOwnerOperationsPreserveLocalState(t *testing.T) {
-	ctx := context.Background()
-	caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx := targetOwnerContext(t)
+	caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	hub := &remote.Hub{}
 	t.Cleanup(hub.Shutdown)
 	local := teststores.New(t)

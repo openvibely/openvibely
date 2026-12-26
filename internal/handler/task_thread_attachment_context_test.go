@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +20,7 @@ import (
 func TestTaskThreadFollowupSeesPanelUploadAndAttachmentsBeyondHistoryLimit(t *testing.T) {
 	h, e, configs := setupTestHandler(t)
 	withTaskAttachmentUploadsDir(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Panel uploads")
 	task := createTask(t, h, project.ID, "Thread", func(tk *models.Task) {
@@ -63,7 +62,7 @@ func TestTaskThreadFollowupSeesPanelUploadAndAttachmentsBeyondHistoryLimit(t *te
 	mock := testutil.NewMockLLMCaller()
 	mock.Response, mock.TextOnly = "ok", "ok"
 	h.llmSvc.SetLLMCaller(mock)
-	h.processStreamingResponse(streamingResponseParams{ExecID: current.ID, TaskID: task.ID, Task: task, Message: "Read the spec", Agent: *agent, ProjectID: project.ID, IsTaskFollowup: true, DeferHistoryLoad: true, suppressQueuedTurnPromotion: true})
+	h.processStreamingResponse(streamingResponseParams{CancellationContext: ctx, ExecID: current.ID, TaskID: task.ID, Task: task, Message: "Read the spec", Agent: *agent, ProjectID: project.ID, IsTaskFollowup: true, DeferHistoryLoad: true, suppressQueuedTurnPromotion: true})
 
 	require.Len(t, mock.AgentRequests, 1)
 	request := mock.AgentRequests[0]
@@ -81,7 +80,7 @@ func TestTaskThreadFollowupSeesPanelUploadAndAttachmentsBeyondHistoryLimit(t *te
 
 func TestTaskThreadAttachmentContextRefreshesOnAddAndDelete(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Live attachments")
 	task := createTask(t, h, project.ID, "Thread", func(tk *models.Task) { tk.Category = models.CategoryActive })
@@ -119,7 +118,7 @@ func TestMessageAttachmentsRouteByConversationType(t *testing.T) {
 		t.Run(string(tc.category), func(t *testing.T) {
 			h, _, configs := setupTestHandler(t)
 			useTempUploadsDir(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, configs)
 			project := createProject(t, h, "Routing")
 			task := createTask(t, h, project.ID, "Conversation", func(tk *models.Task) { tk.Category = tc.category })
@@ -152,7 +151,7 @@ func TestMessageAttachmentsRouteByConversationType(t *testing.T) {
 func TestCopyMessageAttachmentsToTaskFromTaskThread(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
 	useTempUploadsDir(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Thread task creation")
 	thread := createTask(t, h, project.ID, "Thread", func(tk *models.Task) { tk.Category = models.CategoryActive })
@@ -177,7 +176,7 @@ func TestCopyMessageAttachmentsToTaskFromTaskThread(t *testing.T) {
 
 func TestTaskThreadFollowupHookFilesIncludeSwarmParent(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Shared files")
 	parent := createTask(t, h, project.ID, "Parent", func(task *models.Task) {

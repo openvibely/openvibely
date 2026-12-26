@@ -17,7 +17,7 @@ func TestEmailAuthRepo_CRUDAuthorizationAndNormalization(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Email Auth Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 
 	hasAny, err := repo.HasAnyAuthorizedUsers(ctx, project.ID)
 	require.NoError(t, err)
@@ -67,8 +67,8 @@ func TestEmailAuthRepo_CreateRefreshesDuplicateSender(t *testing.T) {
 
 	project := &models.Project{Name: "Email Duplicate"}
 	otherProject := &models.Project{Name: "Email Duplicate Other"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 
 	original := &models.EmailAuthorizedSender{ProjectID: project.ID, EmailAddress: "Alice <Alice@Example.COM>", DisplayName: "Alice", AddedBy: "first"}
 	require.NoError(t, repo.Create(ctx, original))
@@ -111,8 +111,8 @@ func TestEmailAuthRepo_SystemAuthorizationAcrossProjects(t *testing.T) {
 
 	project := &models.Project{Name: "Email Unique"}
 	otherProject := &models.Project{Name: "Email Other"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 	require.NoError(t, repo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project.ID, EmailAddress: "a@example.com", AddedBy: "test"}))
 	require.NoError(t, repo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: otherProject.ID, EmailAddress: "A@EXAMPLE.com", AddedBy: "test"}))
 

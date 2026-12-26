@@ -25,7 +25,10 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/openvibely/openvibely/internal/update"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
 )
 
@@ -127,6 +130,59 @@ func TestLogStartupOAuthWarningsPreservesWarningMatrix(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMCPStartupAlert(t *testing.T) {
+	env := teststores.New(t)
+	projects := authz.NewProjectStore(env.Projects, &authz.Authorizer{Store: env.ProjectAccess})
+	bc := events.NewBroadcaster()
+	sub, err := bc.SubscribeProject("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bc.Unsubscribe(sub)
+	alerts := service.NewAlertService(env.Alerts, bc)
+	failure := errors.New("plugin server failed to start")
+	createMCPStartupAlert(projects, alerts, failure)
+
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	rows, err := alerts.ListByProject(owner, "default", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Title != "Plugin MCP startup warning" || rows[0].Message != failure.Error() {
+		t.Fatalf("expected one startup warning, got %+v", rows)
+	}
+	select {
+	case ev := <-sub:
+		if ev.Type != events.AlertCreated || ev.AlertID != rows[0].ID {
+			t.Fatalf("unexpected alert event %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing startup alert event")
+	}
+}
+
+func TestUpdateDrainCountsQueuedWorkAcrossOrganizations(t *testing.T) {
+	stores := teststores.New(t)
+	if err := stores.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID); err != nil {
+		t.Fatal(err)
+	}
+	for _, org := range []string{models.DefaultOrgID, "second"} {
+		ctx := persistence.WithMaintenanceOrg(t.Context(), org)
+		project := &models.Project{Name: org}
+		if err := stores.Projects.Create(ctx, project); err != nil {
+			t.Fatal(err)
+		}
+		task := &models.Task{ProjectID: project.ID, Title: "Waiting", Category: models.CategoryActive, Status: models.StatusQueued}
+		if err := stores.Tasks.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drain := newUpdateDrain(update.NewWorkTracker(), stores.Workers)
+	if got := drain.Status().QueuedTotal; got != 2 {
+		t.Fatalf("queued total = %d, want 2", got)
 	}
 }
 
@@ -418,7 +474,7 @@ func TestStartRefreshesExpiringOAuthConfigsInBackground(t *testing.T) {
 	db := teststores.OpenBackend(t, databasePath, nil)
 	repo := db.Stores().LLMConfigs
 	cfg := &models.LLMConfig{Name: "Idle OpenAI", Provider: models.ProviderOpenAI, Model: "gpt", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "expired-access", OAuthRefreshToken: "old-refresh", OAuthExpiresAt: time.Now().Add(-time.Minute).UnixMilli()}
-	if err := repo.Create(context.Background(), cfg); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), cfg); err != nil {
 		db.Close()
 		t.Fatalf("create OAuth config: %v", err)
 	}
@@ -452,7 +508,7 @@ func TestStartRefreshesExpiringOAuthConfigsInBackground(t *testing.T) {
 	readRepo := readDB.Stores().LLMConfigs
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		loaded, loadErr := readRepo.GetByID(context.Background(), cfg.ID)
+		loaded, loadErr := readRepo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), cfg.ID)
 		if loadErr != nil {
 			t.Fatalf("load refreshed config: %v", loadErr)
 		}
@@ -808,7 +864,7 @@ func assertFreshSystemSeedState(t *testing.T, dbPath string) {
 
 func assertSingleProtectedSystemAgent(t *testing.T, stores persistence.Stores, systemKind string) {
 	t.Helper()
-	agents, err := stores.Agents.ListIncludingArchived(t.Context())
+	agents, err := stores.Agents.ListIncludingArchived(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -824,7 +880,8 @@ func assertSingleProtectedSystemAgent(t *testing.T, stores persistence.Stores, s
 }
 func assertSingleScheduledSystemTask(t *testing.T, stores persistence.Stores, title, systemKind string) {
 	t.Helper()
-	tasks, err := stores.Tasks.ListByProject(t.Context(), "default", "scheduled")
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	tasks, err := stores.Tasks.ListByProject(ctx, "default", "scheduled")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -833,14 +890,14 @@ func assertSingleScheduledSystemTask(t *testing.T, stores persistence.Stores, ti
 		if task.Title != title || task.AgentDefinitionID == nil {
 			continue
 		}
-		agent, err := stores.Agents.GetByID(t.Context(), *task.AgentDefinitionID)
+		agent, err := stores.Agents.GetByID(ctx, *task.AgentDefinitionID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if agent == nil || agent.SystemKind != systemKind {
 			continue
 		}
-		schedules, err := stores.Schedules.ListByTask(t.Context(), task.ID)
+		schedules, err := stores.Schedules.ListByTask(ctx, task.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1302,4 +1359,38 @@ func startTestServer(t *testing.T, ctx context.Context, cfg *config.Config) (*In
 	t.Helper()
 	cfg.DatabaseDriver = teststores.Driver()
 	return Start(ctx, cfg)
+}
+
+func TestSyncBuiltinSkillsAcrossOrganizations(t *testing.T) {
+	stores := teststores.New(t)
+	if err := stores.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := syncBuiltinSkills(t.Context(), stores.Organizations, root); err != nil {
+		t.Fatal(err)
+	}
+	second := service.AgentFileRoots(persistence.WithMaintenanceOrg(t.Context(), "second"), root, "").Global
+	read := func(base, rel string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(base, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	const skill = "skills/document_word/SKILL.md"
+	if read(root, skill) != read(second, skill) {
+		t.Fatal("bundled instructions differ")
+	}
+	const index = "skills/SKILLS.md"
+	if err := os.WriteFile(filepath.Join(root, index), []byte(read(root, index)+"\n## private_example\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncBuiltinSkills(t.Context(), stores.Organizations, root); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(root, index), "private_example") || strings.Contains(read(second, index), "private_example") {
+		t.Fatal("standalone index should remain organization-specific")
+	}
 }

@@ -61,7 +61,7 @@ func TestLoadBoundedTaskThreadExecutionsCoversPagingBoundaries(t *testing.T) {
 		{name: "offset boundary spans another page", prefix: "history-offset", actual: 45, total: 45, offset: 20, wantIDs: serviceThreadHistoryIDs("history-offset", 20, 45), wantLens: []int{20, 25}, wantPages: 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			db, counter, execRepo, task := newServiceThreadHistoryFixture(t, tt.name)
 			seedServiceThreadHistoryExecutions(t, ctx, db, execRepo, task.ID, tt.actual, tt.prefix)
 
@@ -83,7 +83,7 @@ func TestLoadBoundedTaskThreadExecutionsCoversPagingBoundaries(t *testing.T) {
 }
 
 func TestLoadBoundedTaskThreadExecutionsStopsOnBudgetAfterBoundedPages(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db, counter, execRepo, task := newServiceThreadHistoryFixture(t, "budget stop")
 	seedServiceThreadHistoryExecutions(t, ctx, db, execRepo, task.ID, 60, "history-budget")
 
@@ -106,7 +106,7 @@ func newServiceThreadHistoryFixture(t *testing.T, name string) (*teststores.Env,
 	t.Helper()
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
 	execRepo := db.Executions

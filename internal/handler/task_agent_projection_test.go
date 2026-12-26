@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +18,7 @@ import (
 func TestHandlerTaskUIAgentProjectionAcrossRenders(t *testing.T) {
 	h, e, _, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agentRepo := stores.Agents
 	h.SetAgentRepo(agentRepo)
 
@@ -219,7 +218,7 @@ func createRichTaskUIAgent(t *testing.T, repo persistence.AgentStore, name strin
 		Enabled:             true,
 		SelectableAsPrimary: true,
 	}
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create rich task UI agent: %v", err)
 	}
 	return agent

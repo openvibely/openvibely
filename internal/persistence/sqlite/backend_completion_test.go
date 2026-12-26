@@ -17,7 +17,7 @@ func TestNewStoresCompletionFinalizesAutomation(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"work": "task"})
 			stores := NewStores(db, nil)
 			task := models.Task{ProjectID: fixture.ProjectID, Title: "completion", Prompt: "completion", Status: models.StatusRunning, Category: models.CategoryActive}

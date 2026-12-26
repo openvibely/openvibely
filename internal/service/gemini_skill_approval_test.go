@@ -6,6 +6,7 @@ import (
 	"fmt"
 	contracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ import (
 
 func TestGeminiSkillResumePreservesHistory(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := models.Task{ProjectID: "default", Title: "preserve history", Category: models.CategoryActive, Status: models.StatusRunning}
 	if err := env.Tasks.Create(ctx, &task); err != nil {
 		t.Fatal(err)

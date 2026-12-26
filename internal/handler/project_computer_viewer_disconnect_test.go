@@ -20,7 +20,7 @@ func TestComputerViewerDisconnectPreservesPrivateHandoff(t *testing.T) {
 	for _, kind := range []string{"request_browser_login", "request_computer_help"} {
 		t.Run(kind, func(t *testing.T) {
 			db := teststores.New(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(targetOwnerContext(t), 10*time.Second)
 			defer cancel()
 			disconnect := make(chan struct{})
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +55,7 @@ func TestComputerViewerDisconnectPreservesPrivateHandoff(t *testing.T) {
 			e := echo.New()
 			finished := make(chan struct{})
 			e.GET("/projects/:id/stream/:mode", func(c echo.Context) error {
+				c.SetRequest(bootstrapRequest(c.Request()))
 				defer close(finished)
 				return h.ProjectComputerStream(c)
 			})

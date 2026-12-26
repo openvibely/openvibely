@@ -1,9 +1,13 @@
 package models
 
 import (
+	"math"
 	"strings"
 	"time"
 )
+
+// MaxWorkerTimeoutSeconds is the largest whole-second timeout that fits in a time.Duration.
+const MaxWorkerTimeoutSeconds = math.MaxInt64 / int64(time.Second)
 
 type LLMProvider string
 
@@ -66,7 +70,8 @@ type LLMConfig struct {
 	// RemoteOAuthConnected reports owner status without exposing credentials. It is not persisted.
 	RemoteOAuthConnected *bool `json:"remote_oauth_connected,omitempty"`
 	// PendingOAuthConnection is an in-memory authorization applied atomically with an explicit model save.
-	PendingOAuthConnection *PendingModelOAuth `json:"-"`
+	PendingOAuthConnection *PendingModelOAuth      `json:"-"`
+	PendingProviderCatalog *PendingProviderCatalog `json:"-" remote:"-"`
 
 	ID              string      `json:"id"`
 	Name            string      `json:"name"`

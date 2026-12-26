@@ -153,20 +153,20 @@ func TestGeminiModelSetupMergesSameGoogleUser(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		var saved map[string]string
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
-		cfg, err := repo.GetByID(context.Background(), saved["id"])
+		cfg, err := repo.GetByID(targetOwnerContext(t), saved["id"])
 		require.NoError(t, err)
 		return cfg
 	}
 
 	first := addModel("Gemini one")
-	connection, err := repo.GetOAuthConnectionByID(context.Background(), first.OAuthConnectionID)
+	connection, err := repo.GetOAuthConnectionByID(targetOwnerContext(t), first.OAuthConnectionID)
 	require.NoError(t, err)
 	require.True(t, connection.PrincipalVerified)
 	require.Equal(t, geminiclient.PrincipalHash("proj-1", "google-user-1"), connection.PrincipalHash)
 	require.Equal(t, "dev@example.com", connection.ProviderDisplayName)
 
 	addModel("Gemini two")
-	connections, err := repo.ListOAuthConnections(context.Background(), models.ProviderGemini)
+	connections, err := repo.ListOAuthConnections(targetOwnerContext(t), models.ProviderGemini)
 	require.NoError(t, err)
 	require.Len(t, connections, 1, "same Google user must share one saved account")
 }
@@ -190,7 +190,7 @@ func TestGeminiProviderReconnectPreservesAccountType(t *testing.T) {
 			credential, err := json.Marshal(map[string]string{"client_id": "saved-client", "token": "refresh", "account_type": tc.saved})
 			require.NoError(t, err)
 			cfg := &models.LLMConfig{Name: "Google account", Provider: models.ProviderGemini, Model: "gemini-test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: "ov-gemini-v1:" + base64.RawURLEncoding.EncodeToString(credential)}
-			provider, err := repo.CreateProviderConnection(t.Context(), cfg, "Google account")
+			provider, err := repo.CreateProviderConnection(targetOwnerContext(t), cfg, "Google account")
 			require.NoError(t, err)
 			providerID := provider.ID
 			if tc.signout {
@@ -237,7 +237,7 @@ func TestGeminiProviderReconnectPreservesAccountType(t *testing.T) {
 			}
 			oauthFlowsMu.Unlock()
 			require.Equal(t, tc.want, accountType)
-			unchanged, err := repo.GetByID(t.Context(), cfg.ID)
+			unchanged, err := repo.GetByID(targetOwnerContext(t), cfg.ID)
 			require.NoError(t, err)
 			require.Equal(t, cfg.OAuthRefreshToken, unchanged.OAuthRefreshToken)
 		})

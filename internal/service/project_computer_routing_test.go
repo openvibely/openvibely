@@ -32,8 +32,8 @@ func TestComputerShellAndProcessStayInDesktop(t *testing.T) {
 		data, _ := json.Marshal(body.Input)
 		_ = json.NewEncoder(w).Encode(map[string]string{"output": string(data)})
 	})
-	require.NoError(t, s.SetToolTarget(t.Context(), p.ID, "computer"))
-	tools := s.runtimeTools(t.Context(), p.ID, task.ID)
+	require.NoError(t, s.SetToolTarget(testOrgContext(t), p.ID, "computer"))
+	tools := s.runtimeTools(testOrgContext(t), p.ID, task.ID)
 	require.True(t, tools.SkipDefaultTools)
 	for _, tc := range []struct{ name, input string }{
 		{"shell", `{"command":"pwd","yield_time_ms":250}`},
@@ -41,7 +41,7 @@ func TestComputerShellAndProcessStayInDesktop(t *testing.T) {
 		{"process", `{"session_id":"desktop-job","input":"hello\n","close_stdin":true}`},
 		{"process", `{"session_id":"desktop-job","terminate":true}`},
 	} {
-		out, handled, bad, err := tools.Executor(t.Context(), tc.name, json.RawMessage(tc.input))
+		out, handled, bad, err := tools.Executor(testOrgContext(t), tc.name, json.RawMessage(tc.input))
 		require.NoError(t, err)
 		require.True(t, handled)
 		require.False(t, bad)
@@ -49,7 +49,7 @@ func TestComputerShellAndProcessStayInDesktop(t *testing.T) {
 	}
 	require.EqualValues(t, 5, calls.Load())
 	for _, input := range []string{`{"session_id":"host-session"}`, `invalid`} {
-		_, handled, bad, err := tools.Executor(t.Context(), "process", json.RawMessage(input))
+		_, handled, bad, err := tools.Executor(testOrgContext(t), "process", json.RawMessage(input))
 		require.True(t, handled)
 		require.True(t, bad)
 		require.Error(t, err)
@@ -79,8 +79,8 @@ func TestExplicitComputerProcessToolsShareStandardInterface(t *testing.T) {
 				}
 				_ = json.NewEncoder(w).Encode(map[string]string{"output": string(body.Input)})
 			})
-			require.NoError(t, s.SetToolTarget(t.Context(), p.ID, target))
-			rt := s.runtimeTools(t.Context(), p.ID, task.ID)
+			require.NoError(t, s.SetToolTarget(testOrgContext(t), p.ID, target))
+			rt := s.runtimeTools(testOrgContext(t), p.ID, task.ID)
 			for _, pair := range []struct{ alias, standard string }{{"computer_shell", "shell"}, {"computer_job", "process"}} {
 				found := false
 				for _, definition := range rt.Definitions {
@@ -102,13 +102,13 @@ func TestExplicitComputerProcessToolsShareStandardInterface(t *testing.T) {
 				{"computer_job", `{"session_id":"desktop-session","yield_time_ms":5000}`},
 				{"computer_job", `{"session_id":"desktop-session","terminate":true}`},
 			} {
-				out, handled, bad, err := rt.Executor(t.Context(), tc.name, json.RawMessage(tc.input))
+				out, handled, bad, err := rt.Executor(testOrgContext(t), tc.name, json.RawMessage(tc.input))
 				require.NoError(t, err)
 				require.True(t, handled)
 				require.False(t, bad)
 				require.JSONEq(t, tc.input, out)
 			}
-			out, handled, bad, err := rt.Executor(t.Context(), "computer_shell", json.RawMessage(`{"command":"long-command"}`))
+			out, handled, bad, err := rt.Executor(testOrgContext(t), "computer_shell", json.RawMessage(`{"command":"long-command"}`))
 			require.NoError(t, err)
 			require.True(t, handled)
 			require.False(t, bad)

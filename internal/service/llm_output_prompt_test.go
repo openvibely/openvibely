@@ -18,7 +18,7 @@ func TestLLMService_CallAgentDirectStreaming_TaskFollowupFlag(t *testing.T) {
 	taskRepo := storeEnv.Stores.Tasks
 	attachmentRepo := storeEnv.Stores.Attachments
 	scheduleRepo := storeEnv.Stores.Schedules
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(testOrgContext(t), 5*time.Second)
 	defer cancel()
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, storeEnv.Stores.Projects, scheduleRepo, attachmentRepo)
@@ -76,7 +76,7 @@ func TestChatHistoryIncludesFailedExecutions(t *testing.T) {
 	execRepo := storeEnv.Stores.Executions
 	taskRepo := storeEnv.Stores.Tasks
 	llmConfigRepo := storeEnv.Stores.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",

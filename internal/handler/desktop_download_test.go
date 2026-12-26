@@ -47,7 +47,7 @@ func TestDesktopDownloadAuthorizationAndOriginal(t *testing.T) {
 			req.Header.Set("Origin", tc.origin)
 			req.Header.Set("X-OpenVibely-Save", "1")
 			rec := httptest.NewRecorder()
-			c := fixture.e.NewContext(req, rec)
+			c := fixture.e.NewContext(bootstrapRequest(req), rec)
 			c.SetParamNames("id")
 			c.SetParamValues(fixture.attachment.ID)
 			err := fixture.h.saveDesktopFile(fixture.h.DownloadChatAttachment)(c)

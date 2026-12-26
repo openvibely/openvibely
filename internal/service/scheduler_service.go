@@ -134,7 +134,9 @@ func (s *SchedulerService) checkDueTasks(ctx context.Context) {
 
 	s.dispatchCalendarAdmissions(ctx)
 
-	schedules, err := s.scheduleRepo.ListDue(ctx, now)
+	// Inventory spans organizations. Restore the saved actor before admission.
+	inventory := persistence.WithServerMaintenance(ctx)
+	schedules, err := s.scheduleRepo.ListDue(inventory, now)
 	if err != nil {
 		applog.Infof("[scheduler] checkDueTasks error listing due schedules: %v", err)
 		return
@@ -147,7 +149,7 @@ func (s *SchedulerService) checkDueTasks(ctx context.Context) {
 
 	for _, sched := range schedules {
 		ctx := ctx
-		task, err := s.taskRepo.GetByID(ctx, sched.TaskID)
+		task, err := s.taskRepo.GetByID(inventory, sched.TaskID)
 		if err != nil {
 			applog.Infof("[scheduler] checkDueTasks error getting task %s: %v", sched.TaskID, err)
 			continue
@@ -246,7 +248,7 @@ func (s *SchedulerService) checkDueTasks(ctx context.Context) {
 
 // Durable admissions survive a process exit between schedule advancement and submission.
 func (s *SchedulerService) dispatchCalendarAdmissions(ctx context.Context) {
-	admissions, err := s.scheduleRepo.ListCalendarAdmissions(ctx)
+	admissions, err := s.scheduleRepo.ListCalendarAdmissions(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		applog.Infof("[scheduler] loading calendar admissions: %v", err)
 		return
@@ -291,7 +293,7 @@ func (s *SchedulerService) checkActiveTasks(ctx context.Context) {
 		if admission.SwarmRole == models.SwarmRoleParent && s.swarmStarter != nil {
 			applog.Infof("[scheduler] checkActiveTasks starting swarm planner task id=%s title=%q project=%s",
 				admission.ID, admission.Title, admission.ProjectID)
-			if err := s.swarmStarter.StartPlanner(ctx, admission.ID); err != nil {
+			if err := s.swarmStarter.StartPlanner(persistence.WithServerMaintenance(ctx), admission.ID); err != nil {
 				applog.Infof("[scheduler] checkActiveTasks error starting swarm planner task=%s: %v", admission.ID, err)
 			}
 			continue
@@ -336,7 +338,7 @@ func (s *SchedulerService) checkActiveTasks(ctx context.Context) {
 		if task.SwarmRole == models.SwarmRoleParent && s.swarmStarter != nil {
 			applog.Infof("[scheduler] checkActiveTasks starting swarm planner for recovered stale queued task id=%s title=%q project=%s",
 				task.ID, task.Title, task.ProjectID)
-			if err := s.swarmStarter.StartPlanner(ctx, task.ID); err != nil {
+			if err := s.swarmStarter.StartPlanner(persistence.WithServerMaintenance(ctx), task.ID); err != nil {
 				applog.Infof("[scheduler] checkActiveTasks error starting swarm planner task=%s: %v", task.ID, err)
 			}
 			continue
@@ -353,7 +355,7 @@ func (s *SchedulerService) checkWorktreeCleanup(ctx context.Context) {
 	}
 
 	s.lastCleanupAt = time.Now()
-	if err := s.worktreeSvc.CleanupMergedWorktrees(ctx); err != nil {
+	if err := s.worktreeSvc.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		applog.Infof("[scheduler] checkWorktreeCleanup error: %v", err)
 	}
 }

@@ -52,7 +52,7 @@ func TestComputerTransferGrowAfterStat(t *testing.T) {
 		require.Error(t, err)
 		return nil, err
 	})}
-	_, err = svc.transfer(t.Context(), p.ID, "to_computer", "payload", "out")
+	_, err = svc.transfer(testOrgContext(t), p.ID, "to_computer", "payload", "out")
 	require.Error(t, err)
 }
 
@@ -60,7 +60,7 @@ func TestComputerDownloadUntrustedLengthAndClose(t *testing.T) {
 	for _, kind := range []string{"short header", "long header", "close", "cancel during read"} {
 		t.Run(kind, func(t *testing.T) {
 			_, svc, p, _ := computerParityFixture(t, func(http.ResponseWriter, *http.Request) {})
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithCancel(testOrgContext(t))
 			defer cancel()
 			svc.client = &http.Client{Transport: transferRoundTrip(func(r *http.Request) (*http.Response, error) {
 				res := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/octet-stream"}}, ContentLength: 1, Body: io.NopCloser(io.LimitReader(transferTestPattern{}, computerTransferLimit+1))}
@@ -90,6 +90,6 @@ func TestComputerUploadEarlyRejectionStopsProducer(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Truncate(computerTransferLimit))
 	require.NoError(t, f.Close())
-	_, err = svc.transfer(t.Context(), p.ID, "to_computer", "payload", "out")
+	_, err = svc.transfer(testOrgContext(t), p.ID, "to_computer", "payload", "out")
 	require.Error(t, err)
 }

@@ -184,7 +184,7 @@ func TestDesktopProxySessionBoundaries(t *testing.T) {
 }
 
 func TestDesktopServerFormsOrigin(t *testing.T) {
-	for _, path := range []string{"/servers", "/servers/example/connect", "/servers/example/disconnect"} {
+	for _, path := range []string{"/channels/x/oauth/desktop", "/channels/x/oauth/status", "/servers", "/servers/example/connect", "/servers/example/disconnect"} {
 		t.Run(path, func(t *testing.T) {
 			calls := 0
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

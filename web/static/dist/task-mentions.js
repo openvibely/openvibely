@@ -637,7 +637,11 @@
         } else {
             pasted = forDestination(text, project) === null ? null : historyKey(input, text);
         }
-        if (pasted !== null) replace(input, input.selectionStart, input.selectionEnd, pasted);
+        if (pasted !== null) {
+            replace(input, input.selectionStart, input.selectionEnd, pasted);
+            // Capture stopped the paste before Chat's own listener could save it.
+            input._flushPendingDraft?.();
+        }
     }, true);
     document.addEventListener('click', event => {
         const button = event.target.closest(badge);

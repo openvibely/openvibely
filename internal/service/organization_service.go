@@ -122,6 +122,13 @@ func (s *OrganizationService) trustedProxy(addr netip.Addr) bool {
 	}
 	return false
 }
+
+// TrustedProxyPeer checks the direct HTTP peer before using proxy-supplied metadata.
+func (s *OrganizationService) TrustedProxyPeer(remote string) bool {
+	peer, err := netip.ParseAddrPort(remote)
+	return err == nil && s.trustedProxy(peer.Addr())
+}
+
 func (s *OrganizationService) ClientIP(remote, forwarded string) string {
 	peer, err := netip.ParseAddrPort(remote)
 	var addr netip.Addr

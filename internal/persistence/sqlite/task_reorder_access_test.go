@@ -11,7 +11,7 @@ import (
 
 func TestTaskReorderRespectsCurrentProjectAccess(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('reorder-user','reorder-user'); INSERT INTO org_memberships VALUES('default','reorder-user','member')`)
 	require.NoError(t, err)
 	user := models.WithPrincipal(ctx, models.Principal{UserID: "reorder-user", Role: "owner"})
@@ -20,7 +20,7 @@ func TestTaskReorderRespectsCurrentProjectAccess(t *testing.T) {
 	tasks := NewTaskRepo(db, nil)
 	create := func(name, visibility, role string) *models.Project {
 		p := &models.Project{Name: name}
-		require.NoError(t, projects.Create(ctx, p))
+		require.NoError(t, projects.Create(defaultProjectFixtureContext(ctx), p))
 		policy, err := access.Get(ctx, p.ID)
 		require.NoError(t, err)
 		policy.Visibility = visibility

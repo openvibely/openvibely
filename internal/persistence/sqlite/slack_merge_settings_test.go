@@ -21,7 +21,7 @@ func TestSlackMergeSettingsRecheckSender(t *testing.T) {
 	admitted := models.WithSlackIngressIdentity(models.WithPrincipal(ctx, models.Principal{UserID: "sender"}), models.SlackIngressIdentity{TeamID: "T123", ExternalUserID: "U123", ProjectID: "default", UserID: "sender"})
 	repo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: "default", Title: "Merge settings", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, repo.Create(ctx, task))
+	require.NoError(t, repo.Create(owner, task))
 	enabled := true
 	rejected := func() {
 		t.Helper()

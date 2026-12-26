@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -38,7 +37,7 @@ func TestNewModelIgnoresProjectDestination(t *testing.T) {
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			var result map[string]string
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
-			cfg, err := local.Stores.LLMConfigs.GetByID(context.Background(), result["id"])
+			cfg, err := local.Stores.LLMConfigs.GetByID(targetOwnerContext(t), result["id"])
 			require.NoError(t, err)
 			require.NotNil(t, cfg)
 			require.Equal(t, name, cfg.Name)

@@ -105,7 +105,7 @@ func TestPublishDiffSnapshotIfChangedFinalSnapshotStillWritesAndPublishes(t *tes
 }
 
 func TestBroadcastDiffSnapshotsNonWorktreeUsesHeadBase(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	repoDir := createTestGitRepo(t)
 	runGitTest(t, repoDir, "checkout", "-b", "feature")
 	if err := os.WriteFile(filepath.Join(repoDir, "committed-feature.txt"), []byte("unrelated committed change\n"), 0o644); err != nil {

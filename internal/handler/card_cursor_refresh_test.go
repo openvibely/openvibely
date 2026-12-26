@@ -111,10 +111,10 @@ func TestCardCursorAfterAllProjectsAutomationActions(t *testing.T) {
 	var target string
 	for i := 0; i < 25; i++ {
 		task := &models.Task{ProjectID: p.ID, Title: fmt.Sprintf("Task %d", i), Category: models.CategoryScheduled, Priority: 2, Status: models.StatusPending, Prompt: "test"}
-		require.NoError(t, tc.taskRepo.Create(t.Context(), task))
+		require.NoError(t, tc.taskRepo.Create(targetOwnerContext(t), task))
 		next := time.Now().UTC().Add(time.Hour)
 		schedule := &models.Schedule{TaskID: task.ID, RunAt: next, NextRun: &next, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
-		require.NoError(t, tc.scheduleRepo.Create(t.Context(), schedule))
+		require.NoError(t, tc.scheduleRepo.Create(targetOwnerContext(t), schedule))
 		def, _, err := registration.Register(t.Context(), service.AutomationRegistrationRequest{ProjectID: p.ID, Name: fmt.Sprintf("Cursor automation %03d", i), StableKey: fmt.Sprint(i), AdapterKey: service.AutomationAdapterNativeSDLC, Resources: []models.AutomationResourceBinding{
 			{NodeKey: "vision_suggestions", ResourceType: "task", ResourceID: task.ID}, {NodeKey: "vision_suggestions", ResourceType: "schedule", ResourceID: schedule.ID},
 		}})
@@ -135,7 +135,7 @@ func TestCardCursorAfterSkillActions(t *testing.T) {
 	root := t.TempDir()
 	h.SetAgentSkillRoot(root)
 	p := &models.Project{Name: "Project 1", RepoPath: t.TempDir()}
-	require.NoError(t, stores.Projects.Create(t.Context(), p))
+	require.NoError(t, stores.Projects.Create(targetOwnerContext(t), p))
 	for i := 0; i < 45; i++ {
 		writeStandaloneSkill(t, root, fmt.Sprintf("cursor_skill_%03d", i), fmt.Sprintf("Cursor skill %03d", i), "description", "global")
 	}

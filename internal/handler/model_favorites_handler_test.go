@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -44,7 +43,7 @@ func TestModelFavoritesPersistAndMergeAcrossClients(t *testing.T) {
 	require.Equal(t, http.StatusOK, removed.Code)
 	require.JSONEq(t, `{"model-b":true}`, removed.Body.String())
 
-	stored, err := h.settingsRepo.Get(context.Background(), modelFavoritesSettingKey)
+	stored, err := h.settingsRepo.Get(targetOwnerContext(t), modelFavoritesSettingKey)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"model-b":true}`, stored)
 }
@@ -59,8 +58,8 @@ func TestModelFavoritesRemoteOwner(t *testing.T) {
 		return h.remoteHub().Get(models.BootstrapUserID, id).Connected()
 	}, 5*time.Second, 20*time.Millisecond)
 	remoteProject := remoteid.ID(id, project.ID)
-	require.NoError(t, h.settingsRepo.Set(context.Background(), modelFavoritesSettingKey, `{"local":true}`))
-	require.NoError(t, owner.settingsRepo.Set(context.Background(), modelFavoritesSettingKey, `{"remote-model":true}`))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), modelFavoritesSettingKey, `{"local":true}`))
+	require.NoError(t, owner.settingsRepo.Set(targetOwnerContext(t), modelFavoritesSettingKey, `{"remote-model":true}`))
 	request := func(method, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/ui/model-favorites?project_id="+remoteProject, strings.NewReader(body))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
@@ -74,10 +73,10 @@ func TestModelFavoritesRemoteOwner(t *testing.T) {
 	rec = request(http.MethodPost, `{"model_id":"`+remoteid.ID(id, "remote-model")+`","favorite":false}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.JSONEq(t, `{}`, rec.Body.String())
-	raw, err := owner.settingsRepo.Get(context.Background(), modelFavoritesSettingKey)
+	raw, err := owner.settingsRepo.Get(targetOwnerContext(t), modelFavoritesSettingKey)
 	require.NoError(t, err)
 	require.JSONEq(t, `{}`, raw)
-	raw, err = h.settingsRepo.Get(context.Background(), modelFavoritesSettingKey)
+	raw, err = h.settingsRepo.Get(targetOwnerContext(t), modelFavoritesSettingKey)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"local":true}`, raw)
 }

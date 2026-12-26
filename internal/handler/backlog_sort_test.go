@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,7 +10,7 @@ import (
 
 func TestSetBacklogSort(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create some backlog tasks with different titles
 	task1 := &models.Task{
@@ -163,7 +162,7 @@ func TestSetBacklogSort(t *testing.T) {
 
 func TestSetBacklogSort_ActualSorting(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create tasks with different titles for alphabetical sorting test
 	tasks := []struct {
@@ -193,7 +192,7 @@ func TestSetBacklogSort_ActualSorting(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/tasks/backlog/sort?project_id=default&sort=title_asc", nil)
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 
 	if err := h.SetBacklogSort(c); err != nil {
 		t.Fatalf("SetBacklogSort() error = %v", err)
@@ -220,7 +219,7 @@ func TestSetBacklogSort_ActualSorting(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/tasks/backlog/sort?project_id=default&sort=priority_desc", nil)
 	req.Header.Set("HX-Request", "true")
 	rec = httptest.NewRecorder()
-	c = e.NewContext(req, rec)
+	c = e.NewContext(bootstrapRequest(req), rec)
 
 	if err := h.SetBacklogSort(c); err != nil {
 		t.Fatalf("SetBacklogSort() error = %v", err)

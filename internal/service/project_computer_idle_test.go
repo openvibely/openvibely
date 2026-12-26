@@ -18,7 +18,7 @@ import (
 func TestComputerIdlePolicyProtectsWorkAndHandoffs(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "Idle policy"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	var candidates []string
 	seconds, calls := 0, 0
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,11 +39,11 @@ func TestComputerIdlePolicyProtectsWorkAndHandoffs(t *testing.T) {
 	}))
 	defer backend.Close()
 	svc := NewProjectComputerService(db.Projects, &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: backend.URL}})
-	require.NoError(t, svc.repo.Configure(t.Context(), project.ID, "local"))
-	if err := svc.repo.SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, svc.repo.Configure(testOrgContext(t), project.ID, "local"))
+	if err := svc.repo.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	state, err := svc.Get(t.Context(), project.ID)
+	state, err := svc.Get(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, 30, state.IdleMinutes)
 	eligible := []string{}
@@ -60,13 +60,13 @@ func TestComputerIdlePolicyProtectsWorkAndHandoffs(t *testing.T) {
 			status = models.StatusCompleted
 		}
 		task := &models.Task{ProjectID: project.ID, Title: kind, Status: status, Category: models.CategoryActive, Priority: 2}
-		require.NoError(t, db.Tasks.Create(t.Context(), task))
-		scoped, err := svc.ForTask(t.Context(), project.ID, task.ID)
+		require.NoError(t, db.Tasks.Create(testOrgContext(t), task))
+		scoped, err := svc.ForTask(testOrgContext(t), project.ID, task.ID)
 		require.NoError(t, err)
-		if err := scoped.SetEnabled(t.Context(), project.ID, true); err != nil {
+		if err := scoped.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 			t.Fatal(err)
 		}
-		require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
+		require.NoError(t, scoped.SetTaskEnabled(testOrgContext(t), project.ID, true))
 		switch kind {
 		case "operation":
 			lock := scoped.lock(project.ID)
@@ -80,31 +80,31 @@ func TestComputerIdlePolicyProtectsWorkAndHandoffs(t *testing.T) {
 		case "completed", "pending":
 			eligible = append(eligible, ComputerDesktopID(task.ID))
 		case "handoff":
-			require.NoError(t, scoped.repo.RequestHandoff(t.Context(), project.ID, "request_computer_help", "", "help", ""))
+			require.NoError(t, scoped.repo.RequestHandoff(testOrgContext(t), project.ID, "request_computer_help", "", "help", ""))
 		case "lease":
-			require.NoError(t, scoped.repo.Reserve(t.Context(), project.ID, "agent"))
+			require.NoError(t, scoped.repo.Reserve(testOrgContext(t), project.ID, "agent"))
 		}
 	}
-	require.NoError(t, svc.reapIdleDesktops(t.Context(), project.ID))
+	require.NoError(t, svc.reapIdleDesktops(testOrgContext(t), project.ID))
 	require.ElementsMatch(t, eligible, candidates)
 	require.Equal(t, 1800, seconds)
 	for _, unlock := range unlocks {
 		unlock()
 	}
-	require.NoError(t, svc.SetIdleMinutes(t.Context(), project.ID, 0))
-	require.NoError(t, svc.reapIdleDesktops(t.Context(), project.ID))
+	require.NoError(t, svc.SetIdleMinutes(testOrgContext(t), project.ID, 0))
+	require.NoError(t, svc.reapIdleDesktops(testOrgContext(t), project.ID))
 	require.Equal(t, 2, calls, "Never must not reap")
-	require.Error(t, svc.SetIdleMinutes(t.Context(), project.ID, -1))
-	require.Error(t, svc.SetIdleMinutes(t.Context(), project.ID, 10081))
-	require.NoError(t, svc.SetIdleMinutes(t.Context(), project.ID, 15))
-	require.NoError(t, svc.reapIdleDesktops(t.Context(), project.ID))
+	require.Error(t, svc.SetIdleMinutes(testOrgContext(t), project.ID, -1))
+	require.Error(t, svc.SetIdleMinutes(testOrgContext(t), project.ID, 10081))
+	require.NoError(t, svc.SetIdleMinutes(testOrgContext(t), project.ID, 15))
+	require.NoError(t, svc.reapIdleDesktops(testOrgContext(t), project.ID))
 	require.Equal(t, 900, seconds)
 }
 
 func TestComputerIdleMaintenanceRestoresAndRetries(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "existing desktop"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	calls := make(chan struct{}, 16)
 	var count atomic.Int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,11 +117,11 @@ func TestComputerIdleMaintenanceRestoresAndRetries(t *testing.T) {
 	}))
 	defer backend.Close()
 	svc := NewProjectComputerService(db.Projects, &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: backend.URL}})
-	require.NoError(t, svc.repo.Configure(t.Context(), project.ID, "local"))
-	if err := svc.repo.SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, svc.repo.Configure(testOrgContext(t), project.ID, "local"))
+	if err := svc.repo.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	defer cancel()
 	done := make(chan struct{})
 	go func() { defer close(done); svc.runIdleMaintenance(ctx, 20*time.Millisecond) }()
@@ -143,7 +143,7 @@ func TestComputerIdleMaintenanceRestoresAndRetries(t *testing.T) {
 func TestComputerToolsDoNotWaitForIdleShutdown(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "Concurrent maintenance"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	started := make(chan struct{}, 4)
 	release := make(chan struct{})
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -168,23 +168,23 @@ func TestComputerToolsDoNotWaitForIdleShutdown(t *testing.T) {
 	}))
 	defer control.Close()
 	svc := NewProjectComputerService(db.Projects, &HostedComputerProvisioner{URL: control.URL, Token: "test-token"})
-	require.NoError(t, svc.repo.Configure(t.Context(), project.ID, "hosted"))
-	if err := svc.repo.SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, svc.repo.Configure(testOrgContext(t), project.ID, "hosted"))
+	if err := svc.repo.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Active desktop", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2}
-	require.NoError(t, db.Tasks.Create(t.Context(), task))
-	enabledTask, err := svc.ForTask(t.Context(), project.ID, task.ID)
+	require.NoError(t, db.Tasks.Create(testOrgContext(t), task))
+	enabledTask, err := svc.ForTask(testOrgContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	if err := enabledTask.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := enabledTask.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, enabledTask.SetTaskEnabled(t.Context(), project.ID, true))
+	require.NoError(t, enabledTask.SetTaskEnabled(testOrgContext(t), project.ID, true))
 	idle := &models.Task{ProjectID: project.ID, Title: "Idle desktop", Status: models.StatusCompleted, Category: models.CategoryCompleted, Priority: 2}
-	require.NoError(t, db.Tasks.Create(t.Context(), idle))
-	_, err = svc.ForTask(t.Context(), project.ID, idle.ID)
+	require.NoError(t, db.Tasks.Create(testOrgContext(t), idle))
+	_, err = svc.ForTask(testOrgContext(t), project.ID, idle.ID)
 	require.NoError(t, err)
-	maintenanceCtx, cancel := context.WithCancel(t.Context())
+	maintenanceCtx, cancel := context.WithCancel(testOrgContext(t))
 	defer cancel()
 	maintenanceDone := make(chan error, 1)
 	go func() { maintenanceDone <- svc.reapIdleDesktops(maintenanceCtx, project.ID) }()
@@ -193,7 +193,7 @@ func TestComputerToolsDoNotWaitForIdleShutdown(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("cleanup did not start")
 	}
-	call, cancelCall := context.WithTimeout(t.Context(), 2*time.Second)
+	call, cancelCall := context.WithTimeout(testOrgContext(t), 2*time.Second)
 	defer cancelCall()
 	tools := svc.RuntimeTools(call, project.ID, task.ID)
 	require.NotNil(t, tools)
@@ -223,7 +223,7 @@ func TestComputerToolsDoNotWaitForIdleShutdown(t *testing.T) {
 func TestComputerCleanupDoesNotLockOtherCandidates(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "Separate cleanup locks"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	started := make(chan string, 2)
 	release := make(chan struct{})
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -247,23 +247,23 @@ func TestComputerCleanupDoesNotLockOtherCandidates(t *testing.T) {
 	defer backend.Close()
 	defer close(release)
 	svc := NewProjectComputerService(db.Projects, &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: backend.URL}})
-	require.NoError(t, svc.repo.Configure(t.Context(), project.ID, "local"))
-	if err := svc.repo.SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, svc.repo.Configure(testOrgContext(t), project.ID, "local"))
+	if err := svc.repo.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	scopes := map[string]*ProjectComputerService{}
 	for _, title := range []string{"A", "B"} {
 		task := &models.Task{ProjectID: project.ID, Title: title, Status: models.StatusCompleted, Category: models.CategoryCompleted, Priority: 2}
-		require.NoError(t, db.Tasks.Create(t.Context(), task))
-		scoped, err := svc.ForTask(t.Context(), project.ID, task.ID)
+		require.NoError(t, db.Tasks.Create(testOrgContext(t), task))
+		scoped, err := svc.ForTask(testOrgContext(t), project.ID, task.ID)
 		require.NoError(t, err)
-		if err := scoped.SetEnabled(t.Context(), project.ID, true); err != nil {
+		if err := scoped.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 			t.Fatal(err)
 		}
-		require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
+		require.NoError(t, scoped.SetTaskEnabled(testOrgContext(t), project.ID, true))
 		scopes[ComputerDesktopID(task.ID)] = scoped
 	}
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- svc.reapIdleDesktops(ctx, project.ID) }()

@@ -42,7 +42,7 @@ func TestComputerBuildProgress(t *testing.T) {
 
 func TestComputerStartupProgressSharedAndCleared(t *testing.T) {
 	_, svc, project, task := computerParityFixture(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{}`) })
-	scoped, err := svc.ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := svc.ForTask(testOrgContext(t), project.ID, task.ID)
 	require.NoError(t, err)
 	svc.setStartupStage(project.ID, "building")
 	require.Equal(t, "building", scoped.StartupStage(project.ID))
@@ -74,7 +74,7 @@ func TestComputerTaskDesktopStartupProgress(t *testing.T) {
 				}
 				io.WriteString(w, `{"isolation":1,"viewer_connections":1}`)
 			})
-			ready := svc.ReadyWithProgress(t.Context(), project.ID, func() { started.Store(true) })
+			ready := svc.ReadyWithProgress(testOrgContext(t), project.ID, func() { started.Store(true) })
 			require.Equal(t, mode != "failed", ready)
 			require.Equal(t, mode != "ready", started.Load())
 			if mode == "ready" {

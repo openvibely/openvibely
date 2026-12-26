@@ -163,7 +163,7 @@ func validateLLMConfigNameAvailableTx(ctx context.Context, tx sqlExecutor, name,
 	if err != nil {
 		return "", err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, name FROM agent_configs`)
+	rows, err := tx.QueryContext(ctx, catalogScope(ctx)+`SELECT id, name FROM agent_configs`)
 	if err != nil {
 		return "", fmt.Errorf("checking model config name: %w", err)
 	}
@@ -189,7 +189,7 @@ func (r *LLMConfigRepo) ValidateNameAvailable(ctx context.Context, name, exclude
 
 func (r *LLMConfigRepo) List(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+llmConfigColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigColumns+`
 			 FROM agent_configs a
 			 LEFT JOIN oauth_connections c ON c.id = a.oauth_connection_id AND c.provider = a.provider AND a.auth_method = ?
 		 ORDER BY a.is_default DESC, a.name ASC`, models.AuthMethodOAuth)
@@ -217,7 +217,7 @@ func (r *LLMConfigRepo) List(ctx context.Context) ([]models.LLMConfig, error) {
 
 func (r *LLMConfigRepo) ListRefreshableOAuth(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT a.id, a.name, a.provider, a.model, a.auth_method,
+		catalogScope(ctx)+`SELECT a.id, a.name, a.provider, a.model, a.auth_method,
 		        c.oauth_access_token, c.oauth_refresh_token, c.oauth_expires_at,
 		        c.oauth_account_id, c.oauth_needs_reauth, c.oauth_revision, c.id
 		 FROM oauth_connections c
@@ -252,7 +252,7 @@ func (r *LLMConfigRepo) ListRefreshableOAuth(ctx context.Context) ([]models.LLMC
 // may still identify their owner.
 func (r *LLMConfigRepo) ListUnrefreshableOpenAIOAuth(ctx context.Context) ([]persistence.UnrefreshableOpenAIOAuth, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT a.id, a.name, a.provider, a.model, a.auth_method,
+		catalogScope(ctx)+`SELECT a.id, a.name, a.provider, a.model, a.auth_method,
 		        c.oauth_access_token, c.oauth_refresh_token, c.oauth_expires_at,
 		        c.oauth_account_id, c.oauth_needs_reauth, c.oauth_revision, c.id,
 		        c.oauth_principal_hash, c.oauth_principal_verified
@@ -289,7 +289,7 @@ const availableModelQuery = `SELECT provider, model, auth_method, provider_conne
  FROM agent_configs WHERE (discovery_visible=1 OR is_default=1) AND model!='pending-discovery'`
 
 func (r *LLMConfigRepo) HasAny(ctx context.Context) (bool, error) {
-	rows, err := r.db.QueryContext(ctx, availableModelQuery)
+	rows, err := r.db.QueryContext(ctx, catalogScope(ctx)+availableModelQuery)
 	if err != nil {
 		return false, fmt.Errorf("checking model configs: %w", err)
 	}
@@ -308,7 +308,7 @@ func (r *LLMConfigRepo) HasAny(ctx context.Context) (bool, error) {
 
 func (r *LLMConfigRepo) OAuthProviderPresence(ctx context.Context) (persistence.OAuthProviderPresence, error) {
 	var presence persistence.OAuthProviderPresence
-	err := r.db.QueryRowContext(ctx, `SELECT
+	err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT
 		COALESCE(MAX(auth_method = ? AND provider IN (?, ?, ?, ?)), 0),
 		COALESCE(MAX(auth_method = ? AND provider = ?), 0),
 		COALESCE(MAX(auth_method = ? AND provider = ?), 0)
@@ -328,7 +328,7 @@ func (r *LLMConfigRepo) OAuthProviderPresence(ctx context.Context) (persistence.
 // sentinels so existing card status helpers retain their semantics.
 func (r *LLMConfigRepo) ListCards(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+llmConfigCardColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigCardColumns+`
 						 FROM agent_configs ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing model cards: %w", err)
@@ -441,7 +441,7 @@ func (r *LLMConfigRepo) ListCardsPageFiltered(ctx context.Context, limit, offset
 	if cursorErr != nil {
 		return nil, cursorErr
 	}
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := r.db.QueryContext(ctx, catalogScope(ctx)+query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing model card page: %w", err)
 	}
@@ -478,7 +478,7 @@ func (r *LLMConfigRepo) ListCardsPageFiltered(ctx context.Context, limit, offset
 // payloads into every page response.
 func (r *LLMConfigRepo) ListModelCardOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, name, provider, model, is_default, auth_method, COALESCE(oauth_connection_id, '')
+		catalogScope(ctx)+`SELECT id, name, provider, model, is_default, auth_method, COALESCE(oauth_connection_id, '')
 		 FROM agent_configs AS configs ORDER BY is_default DESC, name ASC, id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing model card options: %w", err)
@@ -501,7 +501,7 @@ func (r *LLMConfigRepo) ListModelCardOptions(ctx context.Context) ([]models.LLMC
 // for provider execution, model editing, default resolution, or persistence.
 func (r *LLMConfigRepo) ListPickerOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+llmConfigPickerColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigPickerColumns+`
 					 FROM agent_configs WHERE discovery_visible = 1 OR is_default = 1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing model picker options: %w", err)
@@ -525,7 +525,7 @@ func (r *LLMConfigRepo) ListPickerOptions(ctx context.Context) ([]models.LLMConf
 // execution, model editing, credential access, or persistence.
 func (r *LLMConfigRepo) ListChatSelectionOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+llmConfigChatSelectionColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigChatSelectionColumns+`
 					 FROM agent_configs WHERE discovery_visible=1 OR is_default=1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing chat model selection options: %w", err)
@@ -550,7 +550,7 @@ func (r *LLMConfigRepo) ListChatSelectionOptions(ctx context.Context) ([]models.
 // non-secret sentinel "present" when the corresponding credential exists.
 func (r *LLMConfigRepo) ListVisionSelectionOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+llmConfigVisionSelectionColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigVisionSelectionColumns+`
 					 FROM agent_configs WHERE discovery_visible=1 OR is_default=1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing vision model selection options: %w", err)
@@ -585,7 +585,7 @@ func (r *LLMConfigRepo) ListVisionSelectionOptions(ctx context.Context) ([]model
 // execution, model editing, credential access, OAuth refresh, or persistence.
 func (r *LLMConfigRepo) ListTaskCreationSelectionOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+llmConfigTaskCreationSelectionColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigTaskCreationSelectionColumns+`
 					 FROM agent_configs WHERE discovery_visible=1 OR is_default=1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing task creation model selection options: %w", err)
@@ -609,7 +609,7 @@ func (r *LLMConfigRepo) ListTaskCreationSelectionOptions(ctx context.Context) ([
 // execution, model editing, credential access, or persistence.
 func (r *LLMConfigRepo) ListBadgeOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+llmConfigBadgeColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigBadgeColumns+`
 						 FROM agent_configs ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing model badge options: %w", err)
@@ -637,7 +637,7 @@ func scanLLMConfigRuntimeSummary(row interface{ Scan(dest ...any) error }, a *mo
 // editing, credential access, OAuth refresh, or persistence.
 func (r *LLMConfigRepo) ListRuntimeSummaries(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+llmConfigRuntimeSummaryColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigRuntimeSummaryColumns+`
 						 FROM agent_configs ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing runtime model summaries: %w", err)
@@ -661,7 +661,7 @@ func (r *LLMConfigRepo) ListRuntimeSummaries(ctx context.Context) ([]models.LLMC
 // OAuth refresh, default resolution, or persistence.
 func (r *LLMConfigRepo) ListWorkerCapacities(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+llmConfigWorkerCapacityColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigWorkerCapacityColumns+`
 							 FROM agent_configs
 							 WHERE max_workers > 0
 							 ORDER BY is_default DESC, name ASC`)
@@ -697,20 +697,20 @@ func (r *LLMConfigRepo) GetRuntimeSummary(ctx context.Context, id, name string) 
 	switch {
 	case id != "" && name != "":
 		row = r.db.QueryRowContext(ctx,
-			`SELECT `+llmConfigRuntimeSummaryColumns+`
+			catalogScope(ctx)+`SELECT `+llmConfigRuntimeSummaryColumns+`
 				 FROM agent_configs
 				 WHERE id = ? OR name = ? COLLATE NOCASE
 				 ORDER BY is_default DESC, name ASC
 				 LIMIT 1`, id, name)
 	case id != "":
 		row = r.db.QueryRowContext(ctx,
-			`SELECT `+llmConfigRuntimeSummaryColumns+`
+			catalogScope(ctx)+`SELECT `+llmConfigRuntimeSummaryColumns+`
 				 FROM agent_configs
 				 WHERE id = ?
 				 LIMIT 1`, id)
 	default:
 		row = r.db.QueryRowContext(ctx,
-			`SELECT `+llmConfigRuntimeSummaryColumns+`
+			catalogScope(ctx)+`SELECT `+llmConfigRuntimeSummaryColumns+`
 				 FROM agent_configs
 				 WHERE name = ? COLLATE NOCASE
 				 ORDER BY is_default DESC, name ASC
@@ -733,7 +733,7 @@ func (r *LLMConfigRepo) GetRuntimeSummary(ctx context.Context, id, name string) 
 // provider configs and custom-provider request/auth JSON from unrelated rows.
 func (r *LLMConfigRepo) ListMixtureDefinitions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, name, mixture_config_json
+		catalogScope(ctx)+`SELECT id, name, mixture_config_json
 				 FROM agent_configs
 				 WHERE provider = ? AND mixture_config_json != ''
 				 ORDER BY name ASC`, models.ProviderMixture)
@@ -756,7 +756,7 @@ func (r *LLMConfigRepo) ListMixtureDefinitions(ctx context.Context) ([]models.LL
 
 func (r *LLMConfigRepo) ExistsByID(ctx context.Context, id string) (bool, error) {
 	var exists bool
-	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs WHERE id = ? LIMIT 1)`, id).Scan(&exists)
+	err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT EXISTS(SELECT 1 FROM agent_configs WHERE id = ? LIMIT 1)`, id).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("checking model config existence: %w", err)
 	}
@@ -765,7 +765,7 @@ func (r *LLMConfigRepo) ExistsByID(ctx context.Context, id string) (bool, error)
 
 func (r *LLMConfigRepo) GetDefaultID(ctx context.Context) (*string, error) {
 	var id string
-	err := r.db.QueryRowContext(ctx, `SELECT id FROM agent_configs WHERE is_default = 1 LIMIT 1`).Scan(&id)
+	err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT id FROM agent_configs WHERE is_default = 1 LIMIT 1`).Scan(&id)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -778,7 +778,7 @@ func (r *LLMConfigRepo) GetDefaultID(ctx context.Context) (*string, error) {
 func (r *LLMConfigRepo) GetByID(ctx context.Context, id string) (*models.LLMConfig, error) {
 	var a models.LLMConfig
 	err := scanLLMConfig(r.db.QueryRowContext(ctx,
-		`SELECT `+llmConfigColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigColumns+`
 		 FROM agent_configs a
 		 LEFT JOIN oauth_connections c ON c.id = a.oauth_connection_id AND c.provider = a.provider AND a.auth_method = ?
 		 WHERE a.id = ?`, models.AuthMethodOAuth, id), &a)
@@ -794,7 +794,7 @@ func (r *LLMConfigRepo) GetByID(ctx context.Context, id string) (*models.LLMConf
 func (r *LLMConfigRepo) GetDefault(ctx context.Context) (*models.LLMConfig, error) {
 	var a models.LLMConfig
 	err := scanLLMConfig(r.db.QueryRowContext(ctx,
-		`SELECT `+llmConfigColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigColumns+`
 		 FROM agent_configs a
 		 LEFT JOIN oauth_connections c ON c.id = a.oauth_connection_id AND c.provider = a.provider AND a.auth_method = ?
 		 WHERE a.is_default = 1 LIMIT 1`, models.AuthMethodOAuth), &a)
@@ -809,7 +809,7 @@ func (r *LLMConfigRepo) GetDefault(ctx context.Context) (*models.LLMConfig, erro
 
 func (r *LLMConfigRepo) ensureDefaultModelTx(ctx context.Context, tx sqlExecutor) error {
 	var total int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_configs`).Scan(&total); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COUNT(*) FROM agent_configs`).Scan(&total); err != nil {
 		return fmt.Errorf("counting model configs: %w", err)
 	}
 	if total == 0 {
@@ -817,7 +817,7 @@ func (r *LLMConfigRepo) ensureDefaultModelTx(ctx context.Context, tx sqlExecutor
 	}
 
 	var defaultCount int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_configs WHERE is_default = 1`).Scan(&defaultCount); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COUNT(*) FROM agent_configs WHERE is_default = 1`).Scan(&defaultCount); err != nil {
 		return fmt.Errorf("counting default model configs: %w", err)
 	}
 	if defaultCount > 0 {
@@ -825,7 +825,7 @@ func (r *LLMConfigRepo) ensureDefaultModelTx(ctx context.Context, tx sqlExecutor
 	}
 
 	var fallbackID string
-	rows, err := tx.QueryContext(ctx, `SELECT id, provider, model, auth_method, provider_connection_id, discovered_model_json FROM agent_configs WHERE discovery_visible=1 AND model!='pending-discovery' ORDER BY created_at ASC, name ASC`)
+	rows, err := tx.QueryContext(ctx, catalogScope(ctx)+`SELECT id, provider, model, auth_method, provider_connection_id, discovered_model_json FROM agent_configs WHERE discovery_visible=1 AND model!='pending-discovery' ORDER BY created_at ASC, name ASC`)
 	if err != nil {
 		return fmt.Errorf("selecting fallback default model: %w", err)
 	}
@@ -850,7 +850,7 @@ func (r *LLMConfigRepo) ensureDefaultModelTx(ctx context.Context, tx sqlExecutor
 		return nil // Keep unsupported saved configs, but do not promote one.
 	}
 
-	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 1, updated_at = datetime('now') WHERE id = ?`, fallbackID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 1, updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`, fallbackID); err != nil {
 		return fmt.Errorf("setting fallback default model: %w", err)
 	}
 	return nil
@@ -890,8 +890,14 @@ func (r *LLMConfigRepo) commitModelDeletion(ctx context.Context, tx *manualTx, a
 }
 
 func (r *LLMConfigRepo) deleteWithTx(ctx context.Context, tx sqlExecutor, id string, affected deletedModelTasks) error {
+	if err := requireCredentialActor(ctx, tx); err != nil {
+		return err
+	}
+	if err := checkModelDeletion(ctx, tx, id); err != nil {
+		return err
+	}
 	var builtin bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM provider_connections p JOIN app_settings s ON s.value=p.id AND s.key='builtin_openvibely_provider' WHERE p.config_id=?)`, id).Scan(&builtin); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT EXISTS(SELECT 1 FROM provider_connections p JOIN app_settings s ON s.value=p.id AND s.key='builtin_openvibely_provider' WHERE p.config_id=?)`, id).Scan(&builtin); err != nil {
 		return err
 	}
 	if builtin {
@@ -923,10 +929,10 @@ func (r *LLMConfigRepo) deleteWithTx(ctx context.Context, tx sqlExecutor, id str
 	if _, err := tx.ExecContext(ctx, `UPDATE executions SET agent_config_id = NULL WHERE agent_config_id = ?`, id); err != nil {
 		return fmt.Errorf("nullifying model config in executions: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE agents SET model = 'inherit', updated_at = datetime('now') WHERE model = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE agents SET model = 'inherit', updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND model = ?`, id); err != nil {
 		return fmt.Errorf("resetting agent model overrides: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_configs WHERE id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_configs WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`, id); err != nil {
 		return fmt.Errorf("deleting model config: %w", err)
 	}
 	return nil
@@ -964,7 +970,7 @@ func (r *LLMConfigRepo) createConfigTx(ctx context.Context, tx *manualTx, a *mod
 
 	if !a.IsDefault {
 		var existingCount int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_configs`).Scan(&existingCount); err != nil {
+		if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COUNT(*) FROM agent_configs`).Scan(&existingCount); err != nil {
 			return fmt.Errorf("counting existing model configs: %w", err)
 		}
 		if existingCount == 0 {
@@ -974,7 +980,7 @@ func (r *LLMConfigRepo) createConfigTx(ctx context.Context, tx *manualTx, a *mod
 
 	// If this is set as default, unset others first.
 	if a.IsDefault {
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 0`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 0 WHERE org_id=`+catalogWriteOrgSQL(ctx)); err != nil {
 			return fmt.Errorf("unsetting defaults: %w", err)
 		}
 	}
@@ -999,8 +1005,8 @@ func (r *LLMConfigRepo) createConfigTx(ctx context.Context, tx *manualTx, a *mod
 		legacyExpiresAt, legacyAccountID = 0, ""
 	}
 	err = tx.QueryRowContext(ctx,
-		`INSERT INTO agent_configs (id, name, provider, model, reasoning_effort, service_tier, api_key, max_tokens, temperature, is_default, auth_method, oauth_access_token, oauth_refresh_token, oauth_expires_at, oauth_account_id, max_workers, worker_timeout, oauth_client_id, oauth_client_secret, oauth_authorize_url, oauth_token_url, oauth_scopes, ollama_base_url, base_url, transport, preset_slug, models_url, auth_header_name, auth_header_value_prefix, extra_headers_json, extra_body_json, default_max_tokens, context_window, compaction_threshold, provider_context_window, provider_max_output_tokens, token_exchange_format, token_refresh_format, custom_auth_config_json, custom_auth_state_json, mixture_config_json, auto_start_tasks, model_capabilities_json, oauth_connection_id)
-			 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO agent_configs (org_id,id, name, provider, model, reasoning_effort, service_tier, api_key, max_tokens, temperature, is_default, auth_method, oauth_access_token, oauth_refresh_token, oauth_expires_at, oauth_account_id, max_workers, worker_timeout, oauth_client_id, oauth_client_secret, oauth_authorize_url, oauth_token_url, oauth_scopes, ollama_base_url, base_url, transport, preset_slug, models_url, auth_header_name, auth_header_value_prefix, extra_headers_json, extra_body_json, default_max_tokens, context_window, compaction_threshold, provider_context_window, provider_max_output_tokens, token_exchange_format, token_refresh_format, custom_auth_config_json, custom_auth_state_json, mixture_config_json, auto_start_tasks, model_capabilities_json, oauth_connection_id)
+			 VALUES (`+catalogWriteOrgSQL(ctx)+`,lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 RETURNING id, created_at, updated_at`,
 		a.Name, a.Provider, a.Model, a.ReasoningEffort, a.ServiceTier, a.APIKey, a.MaxTokens, a.Temperature, a.IsDefault,
 		a.AuthMethod, legacyAccessToken, legacyRefreshToken, legacyExpiresAt, legacyAccountID, a.MaxWorkers, a.WorkerTimeout,
@@ -1029,13 +1035,13 @@ func (r *LLMConfigRepo) SetDefault(ctx context.Context, id string) error {
 		return err
 	}
 	var cfg models.LLMConfig
-	if err := tx.QueryRowContext(ctx, `SELECT id, provider, model, auth_method, provider_connection_id, discovered_model_json FROM agent_configs WHERE id=?`, id).Scan(&cfg.ID, &cfg.Provider, &cfg.Model, &cfg.AuthMethod, &cfg.ProviderConnectionID, &cfg.DiscoveredModelJSON); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT id, provider, model, auth_method, provider_connection_id, discovered_model_json FROM agent_configs WHERE id=?`, id).Scan(&cfg.ID, &cfg.Provider, &cfg.Model, &cfg.AuthMethod, &cfg.ProviderConnectionID, &cfg.DiscoveredModelJSON); err != nil {
 		return fmt.Errorf("reading default model: %w", err)
 	}
 	if cfg.Model == "pending-discovery" || !cfg.SupportedForConnection() {
 		return fmt.Errorf("model %q is not supported", cfg.Model)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = (id = ?), updated_at = datetime('now') WHERE is_default = 1 OR id = ?`, id, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = (id = ?), updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND (is_default = 1 OR id = ?)`, id, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -1058,6 +1064,9 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 }
 
 func (r *LLMConfigRepo) updateConfigTx(ctx context.Context, tx *manualTx, a *models.LLMConfig) error {
+	if err := requireOwnedModel(ctx, tx, &a.ID); err != nil {
+		return err
+	}
 	if err := requireCredentialActor(ctx, tx); err != nil {
 		return err
 	}
@@ -1069,7 +1078,7 @@ func (r *LLMConfigRepo) updateConfigTx(ctx context.Context, tx *manualTx, a *mod
 	a.Name = name
 
 	if a.IsDefault {
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 0`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 0 WHERE org_id=`+catalogWriteOrgSQL(ctx)); err != nil {
 			return fmt.Errorf("unsetting defaults: %w", err)
 		}
 	}
@@ -1080,7 +1089,7 @@ func (r *LLMConfigRepo) updateConfigTx(ctx context.Context, tx *manualTx, a *mod
 		if a.OAuthConnectionID != "" {
 			var currentProvider models.LLMProvider
 			var currentConnectionID string
-			if err := tx.QueryRowContext(ctx, `SELECT provider, COALESCE(oauth_connection_id, '') FROM agent_configs WHERE id = ?`, a.ID).Scan(&currentProvider, &currentConnectionID); err != nil {
+			if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT provider, COALESCE(oauth_connection_id, '') FROM agent_configs WHERE id = ?`, a.ID).Scan(&currentProvider, &currentConnectionID); err != nil {
 				return fmt.Errorf("loading current OAuth connection: %w", err)
 			}
 			if currentProvider != a.Provider && currentConnectionID == a.OAuthConnectionID {
@@ -1098,7 +1107,7 @@ func (r *LLMConfigRepo) updateConfigTx(ctx context.Context, tx *manualTx, a *mod
 		a.OAuthConnectionID = ""
 	}
 	var customOAuthChild bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs a JOIN provider_connections p ON p.id=a.provider_connection_id WHERE a.id=? AND p.config_id!=a.id AND a.provider='openai_compatible' AND a.auth_method='oauth' AND COALESCE(a.oauth_connection_id,'')='')`, a.ID).Scan(&customOAuthChild); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT EXISTS(SELECT 1 FROM agent_configs a JOIN provider_connections p ON p.id=a.provider_connection_id WHERE a.id=? AND p.config_id!=a.id AND a.provider='openai_compatible' AND a.auth_method='oauth' AND COALESCE(a.oauth_connection_id,'')='')`, a.ID).Scan(&customOAuthChild); err != nil {
 		return err
 	}
 	legacyClientSecret, legacyState := a.OAuthClientSecret, a.CustomAuthStateJSON
@@ -1123,7 +1132,7 @@ func (r *LLMConfigRepo) updateConfigTx(ctx context.Context, tx *manualTx, a *mod
 		 oauth_connection_id = ?,
 		 oauth_config_revision = CASE WHEN ? THEN 0 ELSE oauth_config_revision + 1 END,
 		 updated_at = datetime('now')
-		 WHERE id = ?`,
+		 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`,
 		a.Name, a.Provider, a.Model, a.ReasoningEffort, a.ServiceTier, a.APIKey, a.MaxTokens, a.Temperature, a.IsDefault,
 		a.AuthMethod, legacyAccessToken, legacyRefreshToken, legacyExpiresAt, legacyAccountID, legacyNeedsReauth,
 		a.MaxWorkers, a.WorkerTimeout,
@@ -1150,7 +1159,7 @@ func (r *LLMConfigRepo) updateConfigTx(ctx context.Context, tx *manualTx, a *mod
 // UpdateOAuthTokens updates the owning OAuth credential record for a config.
 func (r *LLMConfigRepo) UpdateOAuthTokens(ctx context.Context, id string, accessToken, refreshToken string, expiresAt int64, accountID ...string) error {
 	var connectionID string
-	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(oauth_connection_id, '') FROM agent_configs WHERE id = ?`, id).Scan(&connectionID)
+	err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COALESCE(oauth_connection_id, '') FROM agent_configs WHERE id = ?`, id).Scan(&connectionID)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("updating OAuth tokens: model config not found")
 	}
@@ -1161,20 +1170,20 @@ func (r *LLMConfigRepo) UpdateOAuthTokens(ctx context.Context, id string, access
 	if connectionID != "" {
 		if len(accountID) > 0 {
 			result, err = execBoundSQLite(ctx, r.db,
-				`UPDATE oauth_connections SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = ?`,
+				`UPDATE oauth_connections SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`,
 				accessToken, refreshToken, expiresAt, accountID[0], connectionID)
 		} else {
 			result, err = execBoundSQLite(ctx, r.db,
-				`UPDATE oauth_connections SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = ?`,
+				`UPDATE oauth_connections SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`,
 				accessToken, refreshToken, expiresAt, connectionID)
 		}
 	} else if len(accountID) > 0 {
 		result, err = execBoundSQLite(ctx, r.db,
-			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+``,
+			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = `+customOAuthOwnerSQL+``,
 			accessToken, refreshToken, expiresAt, accountID[0], id)
 	} else {
 		result, err = execBoundSQLite(ctx, r.db,
-			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+``,
+			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = `+customOAuthOwnerSQL+``,
 			accessToken, refreshToken, expiresAt, id)
 	}
 	if err != nil {
@@ -1197,7 +1206,7 @@ func (r *LLMConfigRepo) UpdateStandardOAuthConnectionIfRevision(ctx context.Cont
 			 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?,
 			     oauth_provider_display_name = '', oauth_principal_hash = '', oauth_principal_verified = 0,
 			     oauth_needs_reauth = 0, oauth_revision = oauth_revision + 1, updated_at = datetime('now')
-		 WHERE id = (SELECT oauth_connection_id FROM agent_configs WHERE id = ? AND provider = ? AND auth_method = ?)
+		 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = (SELECT oauth_connection_id FROM agent_configs WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ?)
 		   AND provider = ? AND oauth_revision = ?`,
 			accessToken, refreshToken, expiresAt, accountID, id, provider, models.AuthMethodOAuth, provider, expectedRevision)
 		if err != nil {
@@ -1223,7 +1232,7 @@ func (r *LLMConfigRepo) UpdateStandardOAuthTokensIfRevision(ctx context.Context,
 		`UPDATE oauth_connections
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?`+identityAssignment+`,
 		     oauth_needs_reauth = 0, updated_at = datetime('now')
-		 WHERE id = (SELECT oauth_connection_id FROM agent_configs WHERE id = ? AND provider = ? AND auth_method = ?)
+		 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = (SELECT oauth_connection_id FROM agent_configs WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ?)
 		   AND provider = ? AND oauth_revision = ?`, args...)
 	if err != nil {
 		return false, fmt.Errorf("conditionally updating OAuth tokens: %w", err)
@@ -1241,7 +1250,7 @@ func (r *LLMConfigRepo) UpdateOAuthAccountIDIfRevision(ctx context.Context, id s
 		return false, err
 	}
 	if provider == models.ProviderOpenAICompatible && connectionID == "" {
-		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_account_id = ?, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND preset_slug = 'openvibely'`, accountID, id, expectedRevision, provider, models.AuthMethodOAuth)
+		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_account_id = ?, updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND preset_slug = 'openvibely'`, accountID, id, expectedRevision, provider, models.AuthMethodOAuth)
 		if err != nil {
 			return false, err
 		}
@@ -1251,7 +1260,7 @@ func (r *LLMConfigRepo) UpdateOAuthAccountIDIfRevision(ctx context.Context, id s
 
 	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE oauth_connections SET oauth_account_id = ?, updated_at = datetime('now')
-		 WHERE id = (SELECT oauth_connection_id FROM agent_configs WHERE id = ? AND provider = ? AND auth_method = ?)
+		 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = (SELECT oauth_connection_id FROM agent_configs WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ?)
 		   AND provider = ? AND oauth_revision = ?`,
 		accountID, id, provider, models.AuthMethodOAuth, provider, expectedRevision)
 	if err != nil {
@@ -1266,7 +1275,7 @@ func (r *LLMConfigRepo) UpdateOAuthAccountIDIfRevision(ctx context.Context, id s
 
 func (r *LLMConfigRepo) MarkOAuthNeedsReauthIfRevision(ctx context.Context, id string, expectedRevision int64, provider models.LLMProvider) (bool, error) {
 	if provider == models.ProviderOpenAICompatible {
-		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_needs_reauth = 1, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND COALESCE(oauth_connection_id, '') = ''`, id, expectedRevision, provider, models.AuthMethodOAuth)
+		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_needs_reauth = 1, updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND COALESCE(oauth_connection_id, '') = ''`, id, expectedRevision, provider, models.AuthMethodOAuth)
 		if err != nil {
 			return false, err
 		}
@@ -1276,7 +1285,7 @@ func (r *LLMConfigRepo) MarkOAuthNeedsReauthIfRevision(ctx context.Context, id s
 
 	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE oauth_connections SET oauth_needs_reauth = 1, updated_at = datetime('now')
-		 WHERE id = (SELECT oauth_connection_id FROM agent_configs WHERE id = ? AND provider = ? AND auth_method = ?)
+		 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = (SELECT oauth_connection_id FROM agent_configs WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ?)
 		   AND provider = ? AND oauth_revision = ?`,
 		id, provider, models.AuthMethodOAuth, provider, expectedRevision)
 	if err != nil {
@@ -1297,7 +1306,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthConnection(ctx context.Context, id, acc
 		`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?,
 		     custom_auth_state_json = ?, oauth_needs_reauth = 0, updated_at = datetime('now')
-		 WHERE id = `+customOAuthOwnerSQL+``,
+		 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = `+customOAuthOwnerSQL+``,
 		accessToken, refreshToken, expiresAt, stateJSON, id)
 	if err != nil {
 		return fmt.Errorf("updating custom OAuth connection: %w", err)
@@ -1316,7 +1325,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthConnectionIfRevision(ctx context.Contex
 			`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?,
 		     custom_auth_state_json = ?, oauth_needs_reauth = 0, updated_at = datetime('now')
-		 WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
+		 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
 			accessToken, refreshToken, expiresAt, stateJSON, id, expectedRevision,
 			models.ProviderOpenAICompatible, models.AuthMethodOAuth)
 		if err != nil {
@@ -1338,7 +1347,7 @@ func (r *LLMConfigRepo) AdvanceCustomOAuthRevision(ctx context.Context, id strin
 	err := queryRowBoundSQLite(ctx, r.db,
 		`UPDATE agent_configs
 		 SET oauth_config_revision = oauth_config_revision + 1
-		 WHERE id = `+customOAuthOwnerSQL+` AND provider = ? AND auth_method = ?
+		 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = `+customOAuthOwnerSQL+` AND provider = ? AND auth_method = ?
 		 RETURNING oauth_config_revision`,
 		id, models.ProviderOpenAICompatible, models.AuthMethodOAuth,
 	).Scan(&revision)
@@ -1363,7 +1372,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthTokensIfRevision(ctx context.Context, i
 	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, updated_at = datetime('now')
-		 WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
+		 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
 		accessToken, refreshToken, expiresAt, id, expectedRevision,
 		models.ProviderOpenAICompatible, models.AuthMethodOAuth)
 	if err != nil {
@@ -1377,13 +1386,16 @@ func (r *LLMConfigRepo) UpdateCustomOAuthTokensIfRevision(ctx context.Context, i
 }
 
 func (r *LLMConfigRepo) TryAcquireOAuthRefreshLease(ctx context.Context, configID, ownerToken string, now time.Time, leaseDuration time.Duration) (bool, error) {
+	if !hasOrganizationScope(ctx) {
+		return false, persistence.ErrOrgDenied
+	}
 	configID = strings.TrimSpace(configID)
 	ownerToken = strings.TrimSpace(ownerToken)
 	if configID == "" || ownerToken == "" || leaseDuration <= 0 {
 		return false, fmt.Errorf("complete OAuth refresh lease identity is required")
 	}
 	var connectionID string
-	if err := r.db.QueryRowContext(ctx, `SELECT COALESCE(
+	if err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COALESCE(
 		(SELECT id FROM oauth_connections WHERE id = ?),
 		(SELECT oauth_connection_id FROM agent_configs WHERE id = ?), '')`, configID, configID).Scan(&connectionID); err != nil {
 		return false, fmt.Errorf("loading OAuth refresh lease owner: %w", err)
@@ -1393,7 +1405,7 @@ func (r *LLMConfigRepo) TryAcquireOAuthRefreshLease(ctx context.Context, configI
 		result, err := execBoundSQLite(ctx, r.db,
 			`UPDATE oauth_connections
 			 SET refresh_lease_owner = ?, refresh_lease_until = ?, updated_at = CURRENT_TIMESTAMP
-			 WHERE id = ? AND (refresh_lease_until <= ? OR refresh_lease_owner = ?)`,
+			 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND (refresh_lease_until <= ? OR refresh_lease_owner = ?)`,
 			ownerToken, now.UTC().Add(leaseDuration).UnixMilli(), connectionID, nowMillis, ownerToken)
 		if err != nil {
 			return false, fmt.Errorf("acquiring OAuth connection refresh lease: %w", err)
@@ -1427,9 +1439,12 @@ func (r *LLMConfigRepo) TryAcquireOAuthRefreshLease(ctx context.Context, configI
 }
 
 func (r *LLMConfigRepo) ReleaseOAuthRefreshLease(ctx context.Context, configID, ownerToken string) error {
+	if !hasOrganizationScope(ctx) {
+		return persistence.ErrOrgDenied
+	}
 	var connectionID string
 	configID = strings.TrimSpace(configID)
-	if err := r.db.QueryRowContext(ctx, `SELECT COALESCE(
+	if err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COALESCE(
 		(SELECT id FROM oauth_connections WHERE id = ?),
 		(SELECT oauth_connection_id FROM agent_configs WHERE id = ?), '')`, configID, configID).Scan(&connectionID); err != nil {
 		return fmt.Errorf("loading OAuth refresh lease owner: %w", err)
@@ -1437,7 +1452,7 @@ func (r *LLMConfigRepo) ReleaseOAuthRefreshLease(ctx context.Context, configID, 
 	if connectionID != "" {
 		if _, err := execBoundSQLite(ctx, r.db,
 			`UPDATE oauth_connections SET refresh_lease_owner = '', refresh_lease_until = 0
-			 WHERE id = ? AND refresh_lease_owner = ?`, connectionID, strings.TrimSpace(ownerToken)); err != nil {
+			 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND refresh_lease_owner = ?`, connectionID, strings.TrimSpace(ownerToken)); err != nil {
 			return fmt.Errorf("releasing OAuth connection refresh lease: %w", err)
 		}
 		return nil
@@ -1458,7 +1473,7 @@ func (r *LLMConfigRepo) ReleaseOAuthRefreshLease(ctx context.Context, configID, 
 
 func (r *LLMConfigRepo) Count(ctx context.Context) (int, error) {
 	var count int
-	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_configs`).Scan(&count)
+	err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COUNT(*) FROM agent_configs`).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("counting model configs: %w", err)
 	}
@@ -1477,7 +1492,7 @@ func (r *LLMConfigRepo) TransferDefaultAndDelete(ctx context.Context, deleteID, 
 	var provider models.LLMProvider
 	var model string
 	var auth models.AuthMethod
-	if err := tx.QueryRowContext(ctx, `SELECT provider, model, auth_method FROM agent_configs WHERE id = ?`, newDefaultID).Scan(&provider, &model, &auth); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT provider, model, auth_method FROM agent_configs WHERE id = ?`, newDefaultID).Scan(&provider, &model, &auth); err != nil {
 		return fmt.Errorf("reading replacement model: %w", err)
 	}
 	if !models.BuiltInModelSupportedForAuth(provider, model, auth) {
@@ -1485,10 +1500,10 @@ func (r *LLMConfigRepo) TransferDefaultAndDelete(ctx context.Context, deleteID, 
 	}
 
 	// Set the new default (unsets all others first)
-	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 0`); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 0 WHERE org_id=`+catalogWriteOrgSQL(ctx)); err != nil {
 		return fmt.Errorf("unsetting defaults: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 1, updated_at = datetime('now') WHERE id = ?`, newDefaultID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 1, updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`, newDefaultID); err != nil {
 		return fmt.Errorf("setting new default: %w", err)
 	}
 	// Now delete the old default.
@@ -1513,7 +1528,7 @@ func (r *LLMConfigRepo) GetByIDs(ctx context.Context, ids []string) (map[string]
 		args[i] = id
 	}
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+llmConfigColumns+`
+		catalogScope(ctx)+`SELECT `+llmConfigColumns+`
 		 FROM agent_configs a
 		 LEFT JOIN oauth_connections c ON c.id = a.oauth_connection_id AND c.provider = a.provider AND a.auth_method = ?
 		 WHERE a.id IN (`+string(placeholders)+`)`, append([]interface{}{models.AuthMethodOAuth}, args...)...)
@@ -1554,7 +1569,7 @@ func (r *LLMConfigRepo) DeleteBulk(ctx context.Context, ids []string) error {
 		args[i] = ids[i]
 	}
 	var count, defaults int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(is_default), 0) FROM agent_configs WHERE id IN (`+placeholders+`)`, args...).Scan(&count, &defaults); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COUNT(*), COALESCE(SUM(is_default), 0) FROM agent_configs WHERE id IN (`+placeholders+`)`, args...).Scan(&count, &defaults); err != nil {
 		return err
 	}
 	if count != len(ids) {
@@ -1597,6 +1612,12 @@ func managedThinkingProjection(prefix string) string {
 
 func (r *LLMConfigRepo) oauthConnectionID(ctx context.Context, id string) (string, error) {
 	var connectionID string
-	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(oauth_connection_id, '') FROM agent_configs WHERE id = ?`, id).Scan(&connectionID)
+	err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COALESCE(oauth_connection_id, '') FROM agent_configs WHERE id = ?`, id).Scan(&connectionID)
 	return connectionID, err
+}
+
+func (r *LLMConfigRepo) ModelWorkerLimits(ctx context.Context, id string) (int, int, error) {
+	var limit, timeout int
+	err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT max_workers, worker_timeout FROM agent_configs WHERE id=?`, id).Scan(&limit, &timeout)
+	return limit, timeout, err
 }

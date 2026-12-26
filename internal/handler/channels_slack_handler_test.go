@@ -83,8 +83,8 @@ func TestChannelsSlackConfigure(t *testing.T) {
 		t.Fatal("expected slack reload to be triggered")
 	}
 
-	clientID, _ := h.settingsRepo.Get(context.Background(), service.SlackSettingClientID)
-	appToken, _ := h.settingsRepo.Get(context.Background(), service.SlackSettingAppToken)
+	clientID, _ := h.settingsRepo.Get(targetOwnerContext(t), service.SlackSettingClientID)
+	appToken, _ := h.settingsRepo.Get(targetOwnerContext(t), service.SlackSettingAppToken)
 	if clientID != "cid" || appToken != "xapp-123" {
 		t.Fatalf("expected slack settings saved, got client_id=%q app_token=%q", clientID, appToken)
 	}
@@ -130,8 +130,8 @@ func TestChannelsSlackConfigure_ManualOverrideMode(t *testing.T) {
 		t.Fatalf("expected status 200, got %d (%s)", rec.Code, rec.Body.String())
 	}
 
-	mode, _ := h.settingsRepo.Get(context.Background(), service.SlackSettingBotTokenSource)
-	overrideToken, _ := h.settingsRepo.Get(context.Background(), service.SlackSettingBotTokenOverride)
+	mode, _ := h.settingsRepo.Get(targetOwnerContext(t), service.SlackSettingBotTokenSource)
+	overrideToken, _ := h.settingsRepo.Get(targetOwnerContext(t), service.SlackSettingBotTokenOverride)
 	if mode != service.SlackBotTokenSourceManual {
 		t.Fatalf("expected manual bot token mode, got %q", mode)
 	}

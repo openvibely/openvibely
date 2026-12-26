@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -32,7 +31,7 @@ func createHandlerTestInsight(t *testing.T, repo persistence.InsightsStore, proj
 		Evidence:   "{}",
 		Confidence: 0.8,
 	}
-	if err := repo.CreateInsight(context.Background(), insight); err != nil {
+	if err := repo.CreateInsight(targetOwnerContext(t), insight); err != nil {
 		t.Fatalf("create insight: %v", err)
 	}
 	return insight
@@ -49,7 +48,7 @@ func TestInsightsMutations_EnforceProjectOwnershipAndRenderScopedCards(t *testin
 	if foreignStatus.Code != http.StatusNotFound || strings.Contains(foreignStatus.Body.String(), foreign.Title) {
 		t.Fatalf("foreign status response = %d %q, want not found without card", foreignStatus.Code, foreignStatus.Body.String())
 	}
-	foreignAfterStatus, err := insightsRepo.GetInsight(context.Background(), projectB.ID, foreign.ID)
+	foreignAfterStatus, err := insightsRepo.GetInsight(targetOwnerContext(t), projectB.ID, foreign.ID)
 	if err != nil || foreignAfterStatus == nil || foreignAfterStatus.Status != models.InsightStatusNew || foreignAfterStatus.ResolvedAt != nil {
 		t.Fatalf("foreign insight changed after status rejection: %#v err=%v", foreignAfterStatus, err)
 	}
@@ -58,7 +57,7 @@ func TestInsightsMutations_EnforceProjectOwnershipAndRenderScopedCards(t *testin
 	if foreignDelete.Code != http.StatusNotFound || strings.Contains(foreignDelete.Body.String(), foreign.Title) {
 		t.Fatalf("foreign delete response = %d %q, want not found without card", foreignDelete.Code, foreignDelete.Body.String())
 	}
-	if stillThere, err := insightsRepo.GetInsight(context.Background(), projectB.ID, foreign.ID); err != nil || stillThere == nil {
+	if stillThere, err := insightsRepo.GetInsight(targetOwnerContext(t), projectB.ID, foreign.ID); err != nil || stillThere == nil {
 		t.Fatalf("foreign insight disappeared after delete rejection: %#v err=%v", stillThere, err)
 	}
 
@@ -86,7 +85,7 @@ func TestInsightsMutations_EnforceProjectOwnershipAndRenderScopedCards(t *testin
 		if !strings.Contains(body, "project_id="+projectA.ID) {
 			t.Fatalf("same-project %s card omitted project context: %s", tcStatus.status, body)
 		}
-		stored, err := insightsRepo.GetInsight(context.Background(), projectA.ID, sameProject.ID)
+		stored, err := insightsRepo.GetInsight(targetOwnerContext(t), projectA.ID, sameProject.ID)
 		if err != nil || stored == nil || stored.Status != tcStatus.status {
 			t.Fatalf("same-project %s stored insight = %#v err=%v", tcStatus.status, stored, err)
 		}
@@ -106,7 +105,7 @@ func TestInsightsMutations_EnforceProjectOwnershipAndRenderScopedCards(t *testin
 	if sameProjectDelete.Code != http.StatusOK || sameProjectDelete.Body.Len() != 0 {
 		t.Fatalf("same-project insight delete = %d %q, want empty 200", sameProjectDelete.Code, sameProjectDelete.Body.String())
 	}
-	if deleted, err := insightsRepo.GetInsight(context.Background(), projectA.ID, sameProject.ID); err != nil || deleted != nil {
+	if deleted, err := insightsRepo.GetInsight(targetOwnerContext(t), projectA.ID, sameProject.ID); err != nil || deleted != nil {
 		t.Fatalf("same-project insight remained after delete: %#v err=%v", deleted, err)
 	}
 

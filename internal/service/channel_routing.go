@@ -240,8 +240,17 @@ func (r *ChannelMessageRouter) ReloadConnections(ctx context.Context) error {
 	if r.manager == nil || r.connections == nil {
 		return channel.ErrUnavailable
 	}
-	all, err := r.connections.Desired(ctx)
+	// Reload stops every omitted listener. Read the full local inventory without
+	// inheriting the caller's visibility filters, but honor request cancellation.
+	inventory, cancel := context.WithCancel(persistence.WithServerMaintenance(context.Background()))
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	all, err := r.connections.Desired(inventory)
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return r.manager.Reload(all)
@@ -352,7 +361,7 @@ func (r *ChannelMessageRouter) dispatchDelivery(ctx context.Context, a channel.A
 	o := a.Origin
 	// Background deliveries have no session. Resolve scope from the stored project.
 	if p, _ := models.PrincipalFromContext(ctx); p.OrgID == "" && r.access != nil {
-		project, err := r.access.store.Get(ctx, o.Project)
+		project, err := r.access.store.Get(persistence.WithServerMaintenance(ctx), o.Project)
 		if err != nil {
 			return preSendFailure(err)
 		}

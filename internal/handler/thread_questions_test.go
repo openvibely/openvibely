@@ -80,7 +80,7 @@ func TestThreadQuestionsExcludeExpiredExceptInstallation(t *testing.T) {
 		expired:  questions,
 		approval: `{"kind":"skill_installation","questions":` + questions + `,"installation":{"manifest":{"platform":"test"}}}`,
 	} {
-		require.NoError(t, h.chatInputRequestRepo.Create(t.Context(), persistence.ChatInputRequestRecord{
+		require.NoError(t, h.chatInputRequestRepo.Create(targetOwnerContext(t), persistence.ChatInputRequestRecord{
 			ID: id, ProjectID: project.ID, ExecutionID: ids[0], QuestionsJSON: raw, ExpiresAt: time.Now().Add(-time.Hour),
 		}))
 	}
@@ -90,11 +90,11 @@ func TestThreadQuestionsExcludeExpiredExceptInstallation(t *testing.T) {
 	require.Equal(t, 1, strings.Count(body, `data-chat-input-request-id="`))
 	require.Contains(t, body, `data-chat-input-request-id="`+approval+`"`)
 	require.Contains(t, body, `data-skill-approvals-loaded="`+project.ID+`"`)
-	refresh, err := h.executionInputRequestEvents(t.Context(), project.ID, ids[0])
+	refresh, err := h.executionInputRequestEvents(targetOwnerContext(t), project.ID, ids[0])
 	require.NoError(t, err)
 	require.Len(t, refresh, 1)
 	require.Equal(t, approval, refresh[0].ID)
-	reads := executionInputReads{ctx: t.Context(), store: h.chatInputRequestRepo}
+	reads := executionInputReads{ctx: targetOwnerContext(t), store: h.chatInputRequestRepo}
 	live := <-reads.read(project.ID, ids[0])
 	require.NoError(t, live.err)
 	require.Equal(t, refresh, live.items)

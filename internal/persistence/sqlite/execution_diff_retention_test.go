@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -15,7 +16,7 @@ func TestExecutionDiffRetention(t *testing.T) {
 		t.Run(fmt.Sprintf("tied=%t", tied), func(t *testing.T) {
 			db := testutil.NewTestDB(t)
 			repo := NewExecutionRepo(db)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), "default")
 			_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('t','default','T'),('other','default','Other');
  INSERT INTO executions(id,task_id,started_at,prompt_sent) VALUES
  ('old','t','2026-01-01','old prompt'),('new','t','2026-01-02','new prompt'),('other','other','2026-01-01','other prompt')`)
@@ -86,7 +87,7 @@ func TestExecutionDiffRetention(t *testing.T) {
 func TestSwarmParentDiffRetention(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), "default")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('parent','default','Parent')`)
 	require.NoError(t, err)
 	save := func(merger, diff string) {
@@ -125,7 +126,7 @@ func TestSwarmParentDiffRetention(t *testing.T) {
 func TestExecutionDiffInvalidation(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), "default")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('t','default','T'),('other','default','Other');
  INSERT INTO executions(id,task_id,started_at) VALUES ('old','t','2026-01-01'),('final','t','2026-01-02'),('other','other','2026-01-01')`)
 	require.NoError(t, err)

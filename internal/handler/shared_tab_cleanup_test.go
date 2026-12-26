@@ -66,7 +66,7 @@ func (te tabEnv) page(t *testing.T, target string) *httptest.ResponseRecorder {
 func newTabEnv(t *testing.T) tabEnv {
 	h, e := setupHubHandler(t)
 	createProject(t, h, "Default")
-	return tabEnv{h: h, e: e, ctx: models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})}
+	return tabEnv{h: h, e: e, ctx: models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})}
 }
 
 const fooRepo = "https://github.com/acme/foo.git"

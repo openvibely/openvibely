@@ -2003,6 +2003,41 @@ window.addEventListener('DOMContentLoaded', function() {
     if (editorPadding !== '12px' || highlightPadding !== '12px') fail('YAML source must use the split diff viewer\'s px-3 content inset: editor=' + editorPadding + ', highlight=' + highlightPadding);
     if (highlight.querySelector('[data-automation-yaml-key]').classList.contains('text-warning')) fail('YAML editor keys still use the warning color');
     var originalYAML = editor.value;
+    // Check geometry on a fresh edit without depending on timing or machine speed.
+    editor.value = 'section:\n' + '  - item\n'.repeat(40) + 'end: true';
+    editor.dispatchEvent(new Event('input', {bubbles: true}));
+    var sourceRows = highlight.querySelectorAll('[data-automation-yaml-highlight-line]');
+    sourceRows[1].style.minHeight = '40px';
+    var writes = new MutationObserver(function() {}), interleavedReads = 0;
+    writes.observe(lineNumbers, {subtree: true, attributes: true, attributeFilter: ['style']});
+    sourceRows.forEach(function(row) {
+      var bounds = row.getBoundingClientRect;
+      row.getBoundingClientRect = function() {
+        if (writes.takeRecords().length) interleavedReads++;
+        return bounds.call(row);
+      };
+    });
+    await new Promise(function(resolve) { requestAnimationFrame(resolve); });
+    writes.disconnect();
+    if (interleavedReads) fail('YAML geometry reads followed gutter writes ' + interleavedReads + ' times');
+    var numberRows = lineNumbers.querySelectorAll('[data-automation-yaml-line-number]');
+    if (numberRows.length !== 42 || numberRows[1].offsetHeight !== 40) fail('YAML line numbers did not adapt to changed source heights');
+    var rail = highlight.querySelector('[data-automation-yaml-indent-rail]');
+    if (!rail || rail.offsetTop !== sourceRows[1].offsetTop || rail.offsetTop + rail.offsetHeight !== sourceRows[41].offsetTop) fail('YAML indentation rail is misaligned');
+    editor.value = editor.value.replace('  - item', '  - <em>updated</em>');
+    editor.dispatchEvent(new Event('input', {bubbles: true}));
+    var edited = highlight.querySelector('[data-automation-yaml-highlight-line][data-yaml-line="2"]');
+    if (!edited || edited.textContent !== '- <em>updated</em>' || edited.querySelector('em')) fail('inline YAML edit was not highlighted as literal text');
+    if (!sourceRows[2].isConnected || !rail.isConnected || !numberRows[1].isConnected) fail('single-line YAML edit replaced unrelated elements');
+    editor.value = editor.value.replace('  - <em>updated</em>', '  # commented out');
+    editor.dispatchEvent(new Event('input', {bubbles: true}));
+    if (!highlight.querySelector('[data-automation-yaml-comment]') || rail.isConnected) fail('a comment edit must recompute indentation groups');
+    editor.value = editor.value.replace('  - item', '    - item');
+    editor.dispatchEvent(new Event('input', {bubbles: true}));
+    if (!highlight.querySelector('[data-automation-yaml-indent-rail][data-yaml-rail-column="2"]')) fail('indent change did not create its nested rail');
+    editor.value = editor.value.replace('section:', 'title: Test').replace('end: true', 'end: false');
+    editor.dispatchEvent(new Event('input', {bubbles: true}));
+    if (!highlight.textContent.includes('title: Test') || !highlight.textContent.includes('end: false')) fail('multi-line edits must update every changed line');
     editor.value = 'section:\n  message: "' + 'long YAML value '.repeat(40) + '"\nnext: "still visible"\n';
     editor.dispatchEvent(new Event('input', {bubbles: true}));
     await new Promise(function(resolve) { requestAnimationFrame(function() { requestAnimationFrame(resolve); }); });

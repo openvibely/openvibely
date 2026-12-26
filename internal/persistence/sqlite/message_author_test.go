@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 	"testing"
@@ -10,7 +11,7 @@ import (
 
 func TestMessageAuthorsSurviveReloadAndQueuePromotion(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice-id','alice'),('bob-id','testuser1'); INSERT INTO org_memberships VALUES('default','alice-id','member'),('default','bob-id','member'); INSERT INTO project_members VALUES('default','alice-id','editor'),('default','bob-id','editor')`)
 	require.NoError(t, err)
 	alice := models.WithPrincipal(ctx, models.Principal{UserID: "alice-id", Username: "alice"})
@@ -56,7 +57,7 @@ func TestMessageAuthorsSurviveReloadAndQueuePromotion(t *testing.T) {
 
 func TestMessageAuthorsDirectFollowupAndSteering(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('bob-id','testuser1'); INSERT INTO org_memberships VALUES('default','bob-id','member'); INSERT INTO project_members VALUES('default','bob-id','editor')`)
 	require.NoError(t, err)
 	sender := models.WithPrincipal(ctx, models.Principal{UserID: "bob-id", Username: "testuser1"})
@@ -86,7 +87,7 @@ func TestMessageAuthorsDirectFollowupAndSteering(t *testing.T) {
 
 func TestHostedProfileUsedForMessageAttribution(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	org := NewOrganizationRepo(db)
 	owner, err := org.BindHostedOwner(ctx, "hosted-owner", "owner@example.com")
 	require.NoError(t, err)
