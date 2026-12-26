@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -37,6 +38,12 @@ func TestNativeChannelsBrowser(t *testing.T) {
 	runComposerFocusCDP(t, chatNavigationChromePath(t), s.URL, "channels", func(b *composerFocusCDP) {
 		b.waitFor("render", `document.readyState`, "complete")
 		require.Equal(t, "ok", b.evaluate(`(()=>{const f=document.getElementById('outbound-target-add-form'),p=f.elements.platform,m=f.elements.mailbox;if(p.querySelector('option[value=email]').disabled)return 'email disabled';p.value='email';p.dispatchEvent(new Event('change'));if(!m.required||m.disabled||m.checkValidity())return 'empty mailbox accepted';m.value='two';if(!m.checkValidity())return 'mailbox rejected';return 'ok'})()`))
+		require.Equal(t, service.ErrMailboxSettingsUnreadable.Error(), b.evaluate(`(()=>{
+			const form = document.querySelector('#account-one form');
+			const xhr = {status:422, responseText:`+strconv.Quote(service.ErrMailboxSettingsUnreadable.Error())+`};
+			new Function('event', form.getAttribute('hx-on::response-error')).call(form, {detail:{xhr}});
+			return form.querySelector('output').textContent;
+		})()`))
 		for _, width := range []int{375, 768, 1280} {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": width < 500}, nil)
 			require.Equal(t, "ok", b.evaluate(`(()=>{const d=document.getElementById('email_senders_modal');document.querySelector('[data-channel-type=email] button[onclick*=email_senders_modal]').click();if(!d.open || d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'sender controls unavailable';d.close();return 'ok'})()`))

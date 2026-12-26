@@ -65,7 +65,7 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 		<div class="modal-box">
 			<button type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" aria-label="Close" onclick="this.closest('dialog').close()">✕</button>
 			<h3 class="font-bold text-lg mb-4 pr-10">{ nativeName(provider) } { c.DisplayName }</h3>
-			<form class="grid gap-3" hx-post={ "/channels/account?project_id=" + url.QueryEscape(project) } onsubmit="if(event.submitter?.value==='disconnect' && !confirm('Disconnect this account for all assigned projects?')){event.preventDefault();event.stopImmediatePropagation()}" hx-target="find output" hx-swap="innerHTML" hx-on::response-error="this.querySelector('output').textContent=event.detail.xhr.status===409?'Connection changed. Refresh and try again.':'Check the account, project access and credentials.'">
+			<form class="grid gap-3" hx-post={ "/channels/account?project_id=" + url.QueryEscape(project) } onsubmit="if(event.submitter?.value==='disconnect' && !confirm('Disconnect this account for all assigned projects?')){event.preventDefault();event.stopImmediatePropagation()}" hx-target="find output" hx-swap="innerHTML" hx-on::response-error="this.querySelector('output').textContent=event.detail.xhr.status===422?event.detail.xhr.responseText:event.detail.xhr.status===409?'Connection changed. Refresh and try again.':'Check the account, project access and credentials.'">
 				<input type="hidden" name="provider" value={ provider }/><input type="hidden" name="connection" value={ c.ID }/>
 				<input type="hidden" name="revision" value={ fmt.Sprint(c.Revision) }/><input type="hidden" name="assignment" value={ fmt.Sprint(a.Assignment.Revision) }/>
 				if provider=="email" {

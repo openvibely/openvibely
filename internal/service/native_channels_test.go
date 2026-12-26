@@ -653,3 +653,66 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 	require.NoError(t, m.Reconnect(id))
 	check("ready", "")
 }
+
+func TestNativeChannelMailboxDisconnectRequiresOriginalKey(t *testing.T) {
+	h := newEmailPollReceiptTestHarness(t)
+	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	project := h.project.ID
+	db := h.env.ChannelConnections
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	h.svc.connectIMAP = func(_ context.Context, cfg EmailRuntimeConfig) (emailIMAPClient, error) {
+		if cfg.Password != "fixture" {
+			return nil, channel.ErrAuthentication
+		}
+		return newFakeEmailIMAPClient(), nil
+	}
+	var r *ChannelMessageRouter
+	open := func(key string) {
+		if r != nil {
+			require.NoError(t, r.manager.Shutdown(ctx))
+		}
+		r = NewChannelMessageRouter(h.env.ChannelTargets, h.env.Settings)
+		r.SetProjectAuthorization(NewProjectAccessService(h.env.ProjectAccess), true)
+		r.ConfigureConnections(db, channel.NewManager(1, db), db.Authorize)
+		h.svc.SetChannelMessageRouter(r)
+		r.OpenNative(h.svc, nil, key)
+	}
+	open(key)
+	defer func() { _ = r.manager.Shutdown(ctx) }()
+	cfg := EmailRuntimeConfig{Address: "bot@example.com", Password: "fixture", IMAPHost: "imap.example.com", IMAPPort: 993, SMTPHost: "smtp.example.com", SMTPPort: 587}
+	require.NoError(t, r.ManageNative(ctx, project, NativeChange{Provider: "email", Operation: "save", Email: cfg, Assignment: channel.Assignment{Active: true}}))
+	card := func() NativeAccount {
+		cards := r.NativeAccounts(ctx, project)
+		require.Len(t, cards, 1)
+		return cards[0]
+	}
+	original := card()
+	sealed := func() []byte {
+		data, err := r.native.db.Mailbox(ctx, card().Connection)
+		require.NoError(t, err)
+		return data
+	}
+	before := sealed()
+	change := func(op string) error {
+		a := card()
+		return r.ManageNative(ctx, project, NativeChange{Provider: "email", ID: original.Connection.ID, Revision: a.Connection.Revision, Assignment: a.Assignment, Operation: op})
+	}
+	for _, unavailable := range []string{base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32))), ""} {
+		open(unavailable)
+		require.ErrorContains(t, change("disconnect"), "mail-grant.key")
+		require.Equal(t, original.Connection, card().Connection)
+		require.Equal(t, original.Assignment, card().Assignment)
+		require.Equal(t, before, sealed())
+	}
+	require.NoError(t, change("disable"))
+	require.False(t, card().Connection.Enabled)
+	require.Equal(t, before, sealed())
+	open(key)
+	require.NoError(t, change("enable"))
+	require.NoError(t, change("disconnect"))
+	require.False(t, card().Assignment.Active)
+	saved, err := r.native.decrypt(card().Connection, sealed())
+	require.NoError(t, err)
+	require.Empty(t, saved.Password)
+	require.Equal(t, cfg.SMTPHost, saved.SMTPHost)
+}

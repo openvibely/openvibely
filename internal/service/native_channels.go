@@ -6,6 +6,7 @@ import (
 	"crypto/cipher"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -132,6 +133,8 @@ func SendingMailboxes(accounts []NativeAccount) []channel.Connection {
 	return mailboxes
 }
 
+var ErrMailboxSettingsUnreadable = errors.New("Cannot decrypt mailbox settings. Restore the original mail-grant.key and restart OpenVibely before disconnecting. You can still disable this mailbox.")
+
 type NativeChange struct {
 	ID, Provider, Installation, Operation string
 	Revision                              int64
@@ -197,17 +200,20 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 	case "disconnect":
 		c.Enabled = false
 		// Keep non-secret server settings so the same identity can reconnect.
-		if c.Provider == "email" && len(sealed) > 0 && n.vault != nil {
-			cfg, err := n.decrypt(c, sealed)
-			if err == nil {
-				cfg.Password = ""
-				raw, _ := json.Marshal(cfg)
-				sealed = n.vault.Seal(nil, nil, raw, mailLabel(c))
-			} else {
-				sealed = []byte{}
+		if c.Provider == "email" {
+			if n.vault == nil {
+				return ErrMailboxSettingsUnreadable
 			}
-		} else {
-			sealed = []byte{}
+			cfg, err := n.decrypt(c, sealed)
+			if err != nil {
+				return ErrMailboxSettingsUnreadable
+			}
+			cfg.Password = ""
+			raw, err := json.Marshal(cfg)
+			if err != nil {
+				return err
+			}
+			sealed = n.vault.Seal(nil, nil, raw, mailLabel(c))
 		}
 		op.Assignment.Active = false
 		op.Assignment.Default = false

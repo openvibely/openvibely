@@ -43,6 +43,9 @@ func (h *Handler) manageNativeChannel(c echo.Context) error {
 		}
 	}
 	if err := h.channelMessageRouter.ManageNative(ctx, project, op); err != nil {
+		if errors.Is(err, service.ErrMailboxSettingsUnreadable) {
+			return c.String(http.StatusUnprocessableEntity, service.ErrMailboxSettingsUnreadable.Error())
+		}
 		if errors.Is(err, channel.ErrConflict) {
 			return echo.NewHTTPError(409, "Connection changed. Refresh and try again.")
 		}
