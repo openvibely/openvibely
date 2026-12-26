@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"context"
 	"crypto/ed25519"
@@ -1144,7 +1145,15 @@ func packageReleaseTarGZ(t *testing.T, executable, entry string) []byte {
 	copyFile(executable, payloadPath, 0o755)
 	addPackagedUpdateXattr(t, payloadPath)
 	archivePath := filepath.Join(root, "artifact.tar.gz")
+	// These archives are served only over loopback. Keep the release format
+	// and trade a slightly larger payload for less compression work.
 	cmd := exec.Command("tar", "-czf", "artifact.tar.gz", "-C", "pkg", entry)
+	if runtime.GOOS == "linux" {
+		// BSD tar uses -I for a different purpose.
+		if version, err := exec.Command("tar", "--version").Output(); err == nil && bytes.Contains(version, []byte("GNU tar")) {
+			cmd = exec.Command("tar", "-I", "gzip -1", "-cf", "artifact.tar.gz", "-C", "pkg", entry)
+		}
+	}
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "COPYFILE_DISABLE=1")
 	output, err := cmd.CombinedOutput()
@@ -1171,7 +1180,7 @@ func packageReleaseZip(t *testing.T, executable, entry string) []byte {
 	addPackagedUpdateXattr(t, payloadPath)
 	archivePath := filepath.Join(root, "artifact.zip")
 	if zipPath, err := exec.LookPath("zip"); err == nil {
-		cmd := exec.Command(zipPath, "-X", archivePath, entry)
+		cmd := exec.Command(zipPath, "-X", "-1", archivePath, entry)
 		cmd.Dir = pkgDir
 		output, err := cmd.CombinedOutput()
 		if err != nil {
@@ -1208,7 +1217,7 @@ func packageReleaseMacAppZip(t *testing.T, executable string) []byte {
 	addPackagedUpdateXattr(t, infoPath)
 	archivePath := filepath.Join(root, "OpenVibely.app.zip")
 	if runtime.GOOS == "darwin" {
-		cmd := exec.Command("ditto", "-c", "-k", "--norsrc", "--keepParent", appDir, archivePath)
+		cmd := exec.Command("ditto", "-c", "-k", "--zlibCompressionLevel", "1", "--norsrc", "--keepParent", appDir, archivePath)
 		cmd.Env = append(os.Environ(), "COPYFILE_DISABLE=1")
 		output, err := cmd.CombinedOutput()
 		if err != nil {
@@ -1252,6 +1261,9 @@ func writeGoZip(t *testing.T, archivePath string, entries map[string]string) {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
+	zw.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
+		return flate.NewWriter(w, flate.BestSpeed)
+	})
 	for name, source := range entries {
 		payload, err := os.ReadFile(source)
 		if err != nil {
