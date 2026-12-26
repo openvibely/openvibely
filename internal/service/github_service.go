@@ -246,7 +246,7 @@ type githubAppConfig struct {
 
 type GitHubService struct {
 	healthMu                sync.Mutex
-	personalHealth          map[string]personalGitHubHealth
+	personalHealth          map[personalGitHubOwner]personalGitHubHealth
 	channelRouter           *ChannelMessageRouter
 	gitRuntime              *gitidentity.Runtime
 	gitRunIdentities        persistence.RunIdentityStore

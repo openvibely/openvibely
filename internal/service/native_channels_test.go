@@ -333,10 +333,20 @@ func TestNativeChannelGitHubHealth(t *testing.T) {
 	nativePolicy(t, ctx, db, project.ID, "github", nativeMode("actions.read", "allow"), nativeList("", "outbound.repository", "github.com/acme/repo"))
 	repo, err := ResolveGitHubToolRepository(ctx, g, project.ID, "https://github.com/acme/repo", project)
 	require.NoError(t, err)
+	// Even identical tokens and revisions belong to independent organization grants.
+	otherOrg := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: "other"})
+	otherStatus, err := g.GetConnectionStatus(otherOrg)
+	require.NoError(t, err)
+	require.Equal(t, "Unverified", otherStatus.PersonalStatus)
+	_, err = g.LookupPersonalGitHubIdentity(otherOrg, "owner-token", "")
+	require.NoError(t, err)
 	code = 401
 	_, err = g.GetIssue(ctx, repo, 3)
 	require.Error(t, err)
 	check("Authentication failed")
+	otherStatus, err = g.GetConnectionStatus(otherOrg)
+	require.NoError(t, err)
+	require.True(t, otherStatus.Connected)
 	code = 200
 	_, err = g.LookupPersonalGitHubIdentity(ctx, "unsaved", "")
 	require.NoError(t, err)
@@ -375,7 +385,7 @@ func TestNativeChannelGitHubHealth(t *testing.T) {
 	change.Operation = "save"
 	require.NoError(t, r.ManageNative(ctx, project.ID, change))
 	check("")
-	g.recordPersonalHealth(personalGitHubHealth{owner: models.BootstrapUserID, revision: 1}, "Authentication failed")
+	g.recordPersonalHealth(personalGitHubHealth{owner: personalHealthOwner(ctx), revision: 1}, "Authentication failed")
 	check("")
 	ok, err = g.DeletePersonalConnection(ctx, 2)
 	require.NoError(t, err)

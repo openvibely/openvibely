@@ -257,10 +257,27 @@ func personalGitHubStatusProvider(s *GitHubService) automationGitHubConnectionPr
 	return s
 }
 
+type personalGitHubOwner struct {
+	org, user string
+}
+
+// Match the organization used by the personal credential store.
+func personalHealthOwner(ctx context.Context) personalGitHubOwner {
+	p, _ := models.PrincipalFromContext(ctx)
+	org := p.OrgID
+	if org == "" {
+		var ok bool
+		if org, ok = persistence.MaintenanceOrg(ctx); !ok {
+			org = models.DefaultOrgID
+		}
+	}
+	return personalGitHubOwner{org: org, user: p.UserID}
+}
+
 // Keep only the latest observation per owner. The stored grant revision makes
 // old responses inapplicable immediately after a credential change.
 type personalGitHubHealth struct {
-	owner    string
+	owner    personalGitHubOwner
 	revision int64
 	status   string
 }
@@ -269,10 +286,10 @@ func (s *GitHubService) personalStatus(ctx context.Context, grant *models.GitHub
 	if grant == nil || grant.PAT == "" {
 		return "Disconnected"
 	}
-	p, _ := models.PrincipalFromContext(s.personalContext(ctx))
+	owner := personalHealthOwner(s.personalContext(ctx))
 	s.healthMu.Lock()
 	defer s.healthMu.Unlock()
-	h, ok := s.personalHealth[p.UserID]
+	h, ok := s.personalHealth[owner]
 	if !ok || h.revision != grant.Revision {
 		return "Unverified"
 	}
@@ -284,15 +301,15 @@ func (s *GitHubService) personalRequestHealth(req *http.Request) personalGitHubH
 	if s.personalConnections == nil {
 		return personalGitHubHealth{}
 	}
+	owner := personalHealthOwner(ctx)
 	if bound, ok := ctx.Value(githubBoundKey{}).(githubBound); ok {
-		if bound.token == "" || req.Header.Get("Authorization") != "Bearer "+bound.token {
+		if owner.user != bound.action.Origin.Principal || bound.token == "" || req.Header.Get("Authorization") != "Bearer "+bound.token {
 			return personalGitHubHealth{}
 		}
-		return personalGitHubHealth{owner: bound.action.Origin.Principal, revision: bound.revision}
+		return personalGitHubHealth{owner: owner, revision: bound.revision}
 	}
 	// The settings lookup can test a different token or enterprise server.
-	p, ok := models.PrincipalFromContext(ctx)
-	if !ok {
+	if owner.user == "" {
 		return personalGitHubHealth{}
 	}
 	grant, err := s.PersonalConnection(ctx)
@@ -303,17 +320,17 @@ func (s *GitHubService) personalRequestHealth(req *http.Request) personalGitHubH
 	if err != nil || !strings.HasPrefix(req.URL.String(), api+"/") {
 		return personalGitHubHealth{}
 	}
-	return personalGitHubHealth{owner: p.UserID, revision: grant.Revision}
+	return personalGitHubHealth{owner: owner, revision: grant.Revision}
 }
 
 func (s *GitHubService) recordPersonalHealth(h personalGitHubHealth, status string) {
-	if h.owner == "" {
+	if h.owner.user == "" {
 		return
 	}
 	s.healthMu.Lock()
 	defer s.healthMu.Unlock()
 	if s.personalHealth == nil {
-		s.personalHealth = make(map[string]personalGitHubHealth)
+		s.personalHealth = make(map[personalGitHubOwner]personalGitHubHealth)
 	}
 	if s.personalHealth[h.owner].revision > h.revision {
 		return
