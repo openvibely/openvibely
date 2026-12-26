@@ -391,8 +391,8 @@ func TestChannelPermissionLegacyRecipientCutover(t *testing.T) {
 	send := func(id string) SendMessageResult {
 		return r.Send(ctx, project.ID, SendMessageRequest{Target: "email:" + id, Message: "hello"})
 	}
-	require.True(t, send("recipient@example.org").OK)
-	email.to = ""
+	require.False(t, send("recipient@example.org").OK)
+	require.Empty(t, email.to)
 	require.False(t, send("other@example.org").OK)
 	c := channel.Connection{ID: "managed", Account: "bot@example.org", Provider: "email", Scope: "fixture", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
 	require.NoError(t, s.Save(ctx, c, 0))
@@ -426,7 +426,17 @@ func TestChannelPermissionLegacyRecipientCutover(t *testing.T) {
 	require.False(t, send("recipient@example.org").OK)
 	require.True(t, send(other.ID).OK)
 	require.Len(t, writes, 1)
-	require.Equal(t, other.ID, (<-writes).Target)
+	sent := <-writes
+	require.Equal(t, other.ID, sent.Target)
+	require.Equal(t, c.ID, sent.Origin.ConnectionID)
+
+	req := SendMessageRequest{Target: "email:" + other.ID, Message: "hello"}
+	require.False(t, r.Send(t.Context(), project.ID, req).OK)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
+	require.True(t, r.Send(t.Context(), project.ID, req).OK)
+	require.Len(t, writes, 1)
+	require.Equal(t, c.ID, (<-writes).Origin.ConnectionID)
+
 	changes[0].Version = snap[0].Version
 	changes[0].Edits = []channel.Edit{{IDs: []string{c.ID}, Field: key, Op: "replace", Members: []channel.Member{}}}
 	_, err = s.Permissions(ctx, project.ID, changes, true)
