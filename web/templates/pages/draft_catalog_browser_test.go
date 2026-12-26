@@ -17,7 +17,7 @@ import (
 )
 
 func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "draft-catalog")
 	for _, scenario := range []struct{ chat, remote, dirty, remembered, pending, pasted, agent bool }{
 		{dirty: true}, {chat: true, dirty: true}, {remote: true}, {chat: true, remote: true},
 		{remote: true, dirty: true}, {chat: true, remote: true, dirty: true},
@@ -109,7 +109,7 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 			if chat {
 				path = "/chat"
 			}
-			runComposerFocusCDP(t, chrome, server.URL+path+"?project_id="+projects[initial].ID, "draft-catalog", func(b *composerFocusCDP) {
+			runPage(t, server.URL+path+"?project_id="+projects[initial].ID, func(b *composerFocusCDP) {
 				// The main content exposes composer APIs before the workspace and
 				// sidebar scripts install the Details and server-change handlers.
 				b.waitFor("page ready", `document.readyState`, "complete")

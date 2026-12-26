@@ -18,7 +18,7 @@ import (
 )
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "chat-resume")
 	for _, mode := range []string{"local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "reconnect", "draft", "loading", "error", "disconnect", "empty-after-probe"} {
 		t.Run(mode, func(t *testing.T) {
 			cached := mode == "cached-local" || mode == "cached-remote"
@@ -125,7 +125,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/seed", "chat-resume", func(b *composerFocusCDP) {
+			runPage(t, server.URL+"/seed", func(b *composerFocusCDP) {
 				selected := "local-one"
 				if mode == "remote" || mode == "cached-remote" {
 					selected = remoteID
