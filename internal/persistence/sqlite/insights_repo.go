@@ -165,6 +165,7 @@ func (r *InsightsRepo) GetFailedTaskPatterns(ctx context.Context, projectID stri
 	results := make([]persistence.InsightFailedTaskPattern, 0, len(rows))
 	for _, row := range rows {
 		results = append(results, persistence.InsightFailedTaskPattern{
+			TaskID:    row.TaskID,
 			Title:     row.TaskTitle,
 			FailCount: row.FailureCount,
 			LastError: row.LastError,
