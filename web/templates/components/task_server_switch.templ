@@ -17,6 +17,7 @@ templ TaskServerSwitch(taskID, projectID string) {
       return before?.(oldNode,newNode);
      };
     }
+    const workspacePrefix=window.openVibelyWorkspacePrefix||'';
     const localID=id=>String(id||'').replace(/^r-[a-f0-9]{16}-/,'');
     // Send, move events and polling can all report a move before the panel swaps.
     async function navigateMove(root,url,warning,restore){
@@ -53,7 +54,7 @@ templ TaskServerSwitch(taskID, projectID string) {
     }
     function readPastes(key){
      let items=window._ovPasteDrafts?.[key];
-     if(!items){try{items=JSON.parse(sessionStorage.getItem(key)||'[]');}catch(_){return [];}}
+     if(!items){try{items=JSON.parse(sessionStorage.getItem(workspacePrefix+key)||'[]');}catch(_){return [];}}
      return Array.isArray(items)?items:[];
     }
     function preserveDraft(root,target){
@@ -85,7 +86,7 @@ templ TaskServerSwitch(taskID, projectID string) {
       .map(item=>({...item}));
      window._ovPasteDrafts=window._ovPasteDrafts||{};
      window._ovPasteDrafts[targetKey]=copied;
-     try{sessionStorage.setItem(targetKey,JSON.stringify(copied));}catch(_){}
+     try{sessionStorage.setItem(workspacePrefix+targetKey,JSON.stringify(copied));}catch(_){}
      destination?._refreshPastedTextDraft?.();
     }
     // Moves made in another window arrive through the existing task event stream.
@@ -223,7 +224,7 @@ templ TaskServerSwitch(taskID, projectID string) {
     const field=root.querySelector('[name="server_id"]'), options=button.parentElement.querySelector('.chat-custom-select-options');
     const notify=message=>window.showToast?.(message,'info');
     const current=root.dataset.currentServer,currentName=current==='local'?'Local':root.dataset.currentServerName||'Remote server';
-    const pendingKey='ov.task-handoff.'+root.dataset.taskId;let destination=current,servers=[],modelRequest=0,modelsReady=true,submittedText=null;
+    const pendingKey=workspacePrefix+'ov.task-handoff.'+root.dataset.taskId;let destination=current,servers=[],modelRequest=0,modelsReady=true,submittedText=null;
     // Only remember visibility. The current task supplies the label and the catalog refreshes the options.
     if(current==='local')button.parentElement.hidden=!(window._taskHasRemoteServers??document.querySelector('[data-remote-server-group]'));
     label();
@@ -286,11 +287,11 @@ templ TaskServerSwitch(taskID, projectID string) {
        const state={sessionID:retrySession,projectID:xhr.getResponseHeader('X-Task-Handoff-Project'),
         attachments:files.map(file=>({...file,session_id:retrySession}))};
        window._chatPendingAttachmentStates[key]=state;
-       try{sessionStorage.setItem(key,JSON.stringify(state));}catch(_){}
+       try{sessionStorage.setItem(workspacePrefix+key,JSON.stringify(state));}catch(_){}
        const oldKey=form.dataset.attachmentStateKey;
        if(payload?.mini&&window._chatPendingAttachmentStates[oldKey]?.sessionID===payload.unsentDraft.sessionID){
         delete window._chatPendingAttachmentStates[oldKey];
-        try{sessionStorage.removeItem(oldKey);}catch(_){}
+        try{sessionStorage.removeItem(workspacePrefix+oldKey);}catch(_){}
        }
       }
      }
