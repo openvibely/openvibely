@@ -670,6 +670,36 @@ func (r *ScheduleRepo) AdvanceRecurringIfCurrent(ctx context.Context, schedule m
 	return advanced, nil
 }
 
+// Reactivate only as part of admitting a new occurrence. Check the saved
+// cadence under the same lock, since it may have changed since the due scan.
+func reactivateRecurringGoal(ctx context.Context, exec sqlExecutor, scheduleID, taskID string) (*models.TaskGoal, error) {
+	goal, err := scanTaskGoal(exec.QueryRowContext(ctx, `UPDATE task_goals
+		SET status = 'active', reason = 'reactivated for recurring run',
+			blocker_key = '', blocker_count = 0, blocker_reason = '', blocker_last_seen_at = NULL,
+			last_checked_at = NULL, achieved_at = NULL, updated_at = CURRENT_TIMESTAMP
+		WHERE task_id = ? AND status IN ('achieved', 'blocked')
+			AND EXISTS (SELECT 1 FROM schedules s WHERE s.id = ? AND s.task_id = task_goals.task_id AND s.repeat_type <> 'once')
+		RETURNING `+taskGoalSelectColumns, taskID, scheduleID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reactivating recurring task goal: %w", err)
+	}
+	return goal, nil
+}
+
+func publishRecurringGoal(ctx context.Context, broadcaster *events.Broadcaster, projectID string, goal *models.TaskGoal) {
+	if broadcaster == nil || goal == nil {
+		return
+	}
+	broadcaster.Publish(events.TaskEvent{
+		Type: events.TaskGoalUpdated, ActorUserID: models.ActorUserID(ctx), ProjectID: projectID,
+		TaskID: goal.TaskID, GoalID: goal.GoalID, GoalObjective: goal.Objective,
+		Status: string(goal.Status), GoalStatus: string(goal.Status), GoalReason: goal.Reason,
+	})
+}
+
 // ClaimCalendarOccurrence serializes ordinary dispatch admission with calendar
 // mutations. A blackout committed before admission prevents dispatch; a run
 // already admitted is not cancelled by a subsequent pause.
@@ -677,6 +707,8 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 	if schedule.NextRun == nil {
 		return false, nil
 	}
+	var reactivated *models.TaskGoal
+	var goalProjectID string
 	claimed := false
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		actor, _ := models.PrincipalFromContext(ctx)
@@ -787,9 +819,17 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 				return err
 			}
 		}
+		goalProjectID = task.ProjectID
+		reactivated, err = reactivateRecurringGoal(ctx, exec, schedule.ID, task.ID)
+		if err != nil {
+			return err
+		}
 		claimed = true
 		return nil
 	})
+	if err == nil && claimed {
+		publishRecurringGoal(ctx, r.broadcaster, goalProjectID, reactivated)
+	}
 	return claimed && err == nil, err
 }
 
@@ -880,7 +920,8 @@ func (r *ScheduleRepo) ListCalendarAdmissions(ctx context.Context) ([]persistenc
 // AdmitScheduledCalendarOccurrence keeps task board notifications on TaskRepo
 // while ScheduleRepo owns the atomic schedule/execution reservation.
 func (r *TaskRepo) AdmitScheduledCalendarOccurrence(ctx context.Context, schedule models.Schedule, now time.Time, next *time.Time) (bool, error) {
-	claimed, err := NewScheduleRepo(r.db).ClaimCalendarOccurrence(ctx, schedule, now, next)
+	schedules := &ScheduleRepo{db: r.db, broadcaster: r.broadcaster}
+	claimed, err := schedules.ClaimCalendarOccurrence(ctx, schedule, now, next)
 	if err != nil || !claimed {
 		return claimed, err
 	}
