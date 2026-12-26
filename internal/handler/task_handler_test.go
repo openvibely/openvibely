@@ -16,6 +16,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -450,6 +451,32 @@ func TestHandler_CancelTask_PausesActiveGoalStoppedByUser(t *testing.T) {
 	if resumed.Status != models.TaskGoalStatusActive || resumed.GoalID != goal.GoalID {
 		t.Fatalf("goal after resume = %+v", resumed)
 	}
+}
+
+type composerExecutionStore struct {
+	persistence.ExecutionStore
+}
+
+func (s composerExecutionStore) ListByTaskChronological(ctx context.Context, taskID string) ([]models.Execution, error) {
+	if !persistence.ExecutionMetadataOnly(ctx) || persistence.ExecutionPayloadFromContext(ctx) != 0 {
+		return nil, fmt.Errorf("composer requested transcript payloads for %s", taskID)
+	}
+	return []models.Execution{
+		{ID: "first", Status: models.ExecRunning},
+		{ID: "active", Status: models.ExecRunning},
+		{ID: "next", Status: models.ExecQueued},
+		{ID: "finished", Status: models.ExecCompleted},
+	}, nil
+}
+
+func TestTaskThreadComposerUsesOnlyMetadataAndPrefersLatestRunningTurn(t *testing.T) {
+	h := &Handler{execRepo: composerExecutionStore{}}
+	component, err := h.taskThreadComposerActionComponent(t.Context(), &models.Task{ID: "test", Status: models.StatusCompleted})
+	require.NoError(t, err)
+	var body strings.Builder
+	require.NoError(t, component.Render(t.Context(), &body))
+	require.Contains(t, body.String(), `data-active-turn-id="active"`)
+	require.Contains(t, body.String(), `aria-label="Stop response"`)
 }
 
 func TestHandler_TaskThreadComposerAction_RendersStopAndSendStates(t *testing.T) {
