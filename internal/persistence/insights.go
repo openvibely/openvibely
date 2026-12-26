@@ -9,6 +9,7 @@ var (
 )
 
 type InsightFailedTaskPattern struct {
+	TaskID    string
 	Title     string
 	FailCount int
 	LastError string

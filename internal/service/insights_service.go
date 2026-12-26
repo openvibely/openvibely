@@ -182,14 +182,34 @@ func (s *InsightsService) detectBugPatterns(ctx context.Context, project *models
 		return nil, err
 	}
 
+	// The stored title is truncated for display, so match open insights by the
+	// task they describe instead of by title. The repo applies LIMIT before the
+	// status filter below, so a cap here would hide open insights; -1 means no limit.
+	openInsights, err := s.insightsRepo.ListByType(ctx, project.ID, models.InsightBugPattern, -1)
+	if err != nil {
+		return nil, err
+	}
+	knownTaskIDs := map[string]bool{}
+	knownTaskTitles := map[string]bool{}
+	for _, ins := range openInsights {
+		if ins.Status == models.InsightStatusRejected || ins.Status == models.InsightStatusResolved {
+			continue
+		}
+		if !strings.HasPrefix(ins.Title, "Recurring failures: ") {
+			continue
+		}
+		evidence, _ := ins.ParseEvidence()
+		if id, ok := evidence["task_id"].(string); ok && id != "" {
+			knownTaskIDs[id] = true
+		} else if title, ok := evidence["task_title"].(string); ok {
+			// Insights created before task_id was recorded only carry the full title.
+			knownTaskTitles[title] = true
+		}
+	}
+
 	var insights []models.Insight
 	for _, p := range patterns {
-		// Check for duplicate
-		exists, err := s.insightsRepo.ExistingInsight(ctx, project.ID, fmt.Sprintf("Recurring failures: %s", p.Title), models.InsightBugPattern)
-		if err != nil {
-			return nil, err
-		}
-		if exists {
+		if knownTaskIDs[p.TaskID] || knownTaskTitles[p.Title] {
 			continue
 		}
 
@@ -204,6 +224,7 @@ func (s *InsightsService) detectBugPatterns(ctx context.Context, project *models
 		evidence := map[string]interface{}{
 			"failure_count": p.FailCount,
 			"last_error":    p.LastError,
+			"task_id":       p.TaskID,
 			"task_title":    p.Title,
 		}
 		evidenceJSON, _ := json.Marshal(evidence)

@@ -93,6 +93,76 @@ func TestInsightsService_DetectBugPatterns(t *testing.T) {
 	}
 }
 
+func TestInsightsService_DetectBugPatterns_LongTitleNoDuplicates(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+
+	projectRepo := env.Projects
+	taskRepo := env.Tasks
+	insightsRepo := env.Insights
+	llmConfigRepo := env.LLMConfigs
+	execRepo := env.Executions
+
+	svc := NewInsightsService(insightsRepo, taskRepo, projectRepo, llmConfigRepo)
+
+	project := &models.Project{Name: "Long Title Bug Pattern"}
+	if err := projectRepo.Create(ctx, project); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	agent := &models.LLMConfig{Name: "test-agent", Provider: "anthropic", Model: "claude-3-5-sonnet-20241022", MaxTokens: 4096}
+	if err := llmConfigRepo.Create(ctx, agent); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+
+	// 81 bytes: longer than the 80-byte display truncation used for the insight title
+	longTitle := strings.Repeat("a", 81)
+	task := &models.Task{
+		ProjectID: project.ID,
+		Title:     longTitle,
+		Prompt:    "Deploy to production",
+		Category:  models.CategoryBacklog,
+		Status:    models.StatusPending,
+		Priority:  2,
+		Tag:       models.TagNone,
+		AgentID:   &agent.ID,
+	}
+	if err := taskRepo.Create(ctx, task); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		exec := &models.Execution{
+			TaskID:        task.ID,
+			AgentConfigID: agent.ID,
+			Status:        models.ExecRunning,
+			PromptSent:    "Deploy to production",
+		}
+		if err := execRepo.Create(ctx, exec); err != nil {
+			t.Fatalf("create execution: %v", err)
+		}
+		if err := execRepo.Complete(ctx, exec.ID, models.ExecFailed, "", "connection timeout", 0, 0); err != nil {
+			t.Fatalf("complete execution: %v", err)
+		}
+	}
+
+	first, err := svc.detectBugPatterns(ctx, project)
+	if err != nil {
+		t.Fatalf("detect bug patterns: %v", err)
+	}
+	if len(first) != 1 {
+		t.Fatalf("expected 1 bug pattern insight, got %d", len(first))
+	}
+
+	for run := 2; run <= 4; run++ {
+		again, err := svc.detectBugPatterns(ctx, project)
+		if err != nil {
+			t.Fatalf("detect bug patterns (run %d): %v", run, err)
+		}
+		if len(again) != 0 {
+			t.Errorf("run %d: expected 0 duplicates, got %d", run, len(again))
+		}
+	}
+}
+
 func TestInsightsService_RunAnalysisCreatesReportAcrossDetectors(t *testing.T) {
 	env := teststores.New(t)
 	ctx := testOrgContext(t)
