@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	netmail "net/mail"
 	"net/smtp"
 	"os"
@@ -55,6 +56,7 @@ const (
 	EmailProviderFastmail = "fastmail"
 	EmailProviderICloud   = "icloud"
 
+	emailIMAPTimeout      = 15 * time.Second
 	emailProcessTimeout   = 5 * time.Minute
 	emailChatHistoryLimit = 50
 
@@ -353,7 +355,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 		applog.Infof("[email] IMAP connection failed: %v", err)
 		return err
 	}
-	defer client.Logout()
+	defer logoutEmailIMAP(ctx, client)
 	stop := context.AfterFunc(ctx, func() { terminateEmailIMAPClient(client) })
 	defer stop()
 	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
@@ -589,27 +591,55 @@ func storeSeen(client emailIMAPClient, uids []uint32) error {
 }
 
 func defaultEmailIMAPConnect(ctx context.Context, cfg EmailRuntimeConfig) (emailIMAPClient, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	addr := fmt.Sprintf("%s:%d", cfg.IMAPHost, cfg.IMAPPort)
-	client, err := imapclient.DialTLS(addr, &tls.Config{ServerName: cfg.IMAPHost})
+	return connectEmailIMAP(ctx, cfg, &tls.Config{ServerName: cfg.IMAPHost}, emailIMAPTimeout, emailIMAPTimeout)
+}
+
+func connectEmailIMAP(ctx context.Context, cfg EmailRuntimeConfig, config *tls.Config, connectTimeout, loginTimeout time.Duration) (emailIMAPClient, error) {
+	connectCtx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	dialer := tls.Dialer{Config: config}
+	conn, err := dialer.DialContext(connectCtx, "tcp", net.JoinHostPort(cfg.IMAPHost, strconv.Itoa(cfg.IMAPPort)))
 	if err != nil {
 		return nil, fmt.Errorf("connect IMAP: %w", err)
 	}
-	if err := ctx.Err(); err != nil {
-		_ = client.Terminate()
-		return nil, err
+	// New reads the greeting and may request capabilities. IMAP commands can
+	// clear socket deadlines, so interrupt blocked reads by closing the transport.
+	closeConn := func() { _ = conn.(*tls.Conn).NetConn().Close() }
+	stop := context.AfterFunc(connectCtx, closeConn)
+	client, err := imapclient.New(conn)
+	stop()
+	if connectCtx.Err() != nil {
+		closeConn()
+		return nil, connectCtx.Err()
 	}
-	if err := client.Login(cfg.Address, cfg.Password); err != nil {
-		_ = client.Logout()
+	if err != nil {
+		closeConn()
+		return nil, fmt.Errorf("connect IMAP: %w", err)
+	}
+
+	loginCtx, cancelLogin := context.WithTimeout(ctx, loginTimeout)
+	defer cancelLogin()
+	stop = context.AfterFunc(loginCtx, closeConn)
+	err = client.Login(cfg.Address, cfg.Password)
+	stop()
+	if loginCtx.Err() != nil {
+		closeConn()
+		return nil, loginCtx.Err()
+	}
+	if err != nil {
+		closeConn()
 		return nil, emailLoginError(err)
 	}
-	if err := ctx.Err(); err != nil {
-		_ = client.Terminate()
-		return nil, err
-	}
 	return client, nil
+}
+
+func logoutEmailIMAP(ctx context.Context, client emailIMAPClient) {
+	// A stalled LOGOUT must not hold up a credential test or listener restart.
+	ctx, cancel := context.WithTimeout(ctx, emailIMAPTimeout)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { terminateEmailIMAPClient(client) })
+	defer stop()
+	_ = client.Logout()
 }
 
 // go-imap v1 returns the server's LOGIN text as an untyped error. Only

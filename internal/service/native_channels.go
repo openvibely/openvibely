@@ -251,7 +251,7 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 				if err != nil {
 					return channel.ErrUnavailable
 				}
-				client.Logout()
+				logoutEmailIMAP(ctx, client)
 			}
 			raw, _ := json.Marshal(cfg)
 			sealed = n.vault.Seal(nil, nil, raw, mailLabel(c))
