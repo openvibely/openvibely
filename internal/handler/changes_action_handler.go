@@ -72,19 +72,7 @@ func (h *Handler) changesTaskProject(ctx context.Context, taskID string) (*model
 	project, err := h.changesProject(ctx, task)
 	return task, project, err
 }
-func localChangesBranches(ctx context.Context, path string) ([]string, error) {
-	output, err := exec.CommandContext(ctx, "git", "-C", path, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/").Output()
-	if err != nil {
-		return nil, fmt.Errorf("listing local branches: %w", err)
-	}
-	branches := []string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
-		if line != "" {
-			branches = append(branches, line)
-		}
-	}
-	return branches, nil
-}
+
 func (h *Handler) changesRepositories(ctx context.Context, project *models.Project) ([]changesRepositoryChoice, *service.GitHubRepoRef, error) {
 	if h.githubSvc == nil {
 		return nil, nil, fmt.Errorf("GitHub integration is not configured")
@@ -136,7 +124,7 @@ func (h *Handler) changesActionSettings(ctx context.Context, taskID string) (cha
 	if err != nil {
 		return result, err
 	}
-	branches, err := localChangesBranches(ctx, project.RepoPath)
+	branches, err := service.LocalChangesBranches(ctx, project.RepoPath)
 	if err != nil {
 		return result, err
 	}
@@ -193,7 +181,7 @@ func (h *Handler) validateChangesPreferences(ctx context.Context, project *model
 		return fmt.Errorf("unsupported merge method")
 	}
 	if prefs.Mode == "local" {
-		branches, err := localChangesBranches(ctx, project.RepoPath)
+		branches, err := service.LocalChangesBranches(ctx, project.RepoPath)
 		if err != nil {
 			return err
 		}

@@ -621,37 +621,36 @@ func (s *GitHubService) RecoverProjectRepo(ctx context.Context, projectID, curre
 	return nil
 }
 
-func (s *GitHubService) RecloneProjectRepo(ctx context.Context, projectID, currentRepoPath, repoURL string) (string, string, error) {
-	return s.RecloneProjectRepoWithEndpoint(ctx, projectID, currentRepoPath, repoURL, s.GlobalAPIEndpoint(ctx))
-}
-
-func (s *GitHubService) RecloneProjectRepoWithEndpoint(ctx context.Context, projectID, currentRepoPath, repoURL, apiEndpoint string) (string, string, error) {
+// RecloneProjectRepoAndSave keeps sync out until the replacement and its
+// project settings agree. A failed save restores the previous checkout.
+func (s *GitHubService) RecloneProjectRepoAndSave(ctx context.Context, projectID, currentRepoPath, repoURL string, save func(string, string) error) error {
+	apiEndpoint := s.GlobalAPIEndpoint(ctx)
 	unlock, err := s.lockProjectClone(ctx, projectID)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	defer unlock()
 
 	repo, err := ParseGitHubRepoURL(repoURL)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	if err := ConfigureGitHubRepoEndpoint(&repo, apiEndpoint); err != nil {
-		return "", "", err
+		return err
 	}
 	root, err := s.ensureRepoRoot(ctx)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 
 	tmpRoot := filepath.Join(root, ".tmp")
 	if err := os.MkdirAll(tmpRoot, 0755); err != nil {
-		return "", "", err
+		return err
 	}
 	tmpDest := filepath.Join(tmpRoot, fmt.Sprintf("%s-%d", projectID, s.nowFn().UnixNano()))
 	if err := s.cloneProjectRepo(ctx, repo.CloneURL, localGitCloneURL(repoURL, repo.CloneURL), tmpDest, githubAPIBaseURLForRepo(&repo, s.apiBaseURL)); err != nil {
 		_ = os.RemoveAll(tmpDest)
-		return "", "", err
+		return err
 	}
 
 	dest := filepath.Join(root, projectID)
@@ -660,7 +659,7 @@ func (s *GitHubService) RecloneProjectRepoWithEndpoint(ctx context.Context, proj
 		backup = fmt.Sprintf("%s.bak.%d", dest, s.nowFn().UnixNano())
 		if err := os.Rename(dest, backup); err != nil {
 			_ = os.RemoveAll(tmpDest)
-			return "", "", err
+			return err
 		}
 	}
 	if err := os.Rename(tmpDest, dest); err != nil {
@@ -668,9 +667,21 @@ func (s *GitHubService) RecloneProjectRepoWithEndpoint(ctx context.Context, proj
 			_ = os.Rename(backup, dest)
 		}
 		_ = os.RemoveAll(tmpDest)
-		return "", "", err
+		return err
 	}
 
+	if err := save(dest, repo.HTMLURL); err != nil {
+		if moveErr := os.Rename(dest, tmpDest); moveErr != nil {
+			return errors.Join(err, fmt.Errorf("moving failed replacement: %w", moveErr))
+		}
+		if backup != "" {
+			if restoreErr := os.Rename(backup, dest); restoreErr != nil {
+				return errors.Join(err, fmt.Errorf("restoring checkout from %s: %w", backup, restoreErr))
+			}
+		}
+		_ = os.RemoveAll(tmpDest)
+		return err
+	}
 	if backup != "" {
 		_ = os.RemoveAll(backup)
 	}
@@ -683,7 +694,7 @@ func (s *GitHubService) RecloneProjectRepoWithEndpoint(ctx context.Context, proj
 		}
 	}
 
-	return dest, repo.HTMLURL, nil
+	return nil
 }
 
 func (s *GitHubService) ResolveRepo(ctx context.Context, repoURL, repoPath string) (*GitHubRepoRef, error) {
@@ -710,9 +721,17 @@ func (s *GitHubService) ResolveRepo(ctx context.Context, repoURL, repoPath strin
 }
 
 func (s *GitHubService) resolveRepoFromGitRemotes(ctx context.Context, repoPath string) (*GitHubRepoRef, string, error) {
-	remotesOut, err := s.runGit(ctx, repoPath, nil, "remote")
+	ordered, err := repositoryRemotes(ctx, repoPath, s.runGit)
 	if err != nil {
-		return nil, "", fmt.Errorf("listing git remotes: %w", err)
+		return nil, "", err
+	}
+	return s.resolveNamedRemotes(ctx, repoPath, ordered)
+}
+
+func repositoryRemotes(ctx context.Context, repoPath string, run runGitFunc) ([]string, error) {
+	remotesOut, err := run(ctx, repoPath, nil, "remote")
+	if err != nil {
+		return nil, fmt.Errorf("listing git remotes: %w", err)
 	}
 	seen := map[string]bool{}
 	remoteNames := []string{}
@@ -725,7 +744,7 @@ func (s *GitHubService) resolveRepoFromGitRemotes(ctx context.Context, repoPath 
 		remoteNames = append(remoteNames, name)
 	}
 	if len(remoteNames) == 0 {
-		return nil, "", fmt.Errorf("project repository has no git remotes")
+		return nil, fmt.Errorf("project repository has no git remotes")
 	}
 
 	preferred := []string{"origin", "upstream"}
@@ -741,6 +760,9 @@ func (s *GitHubService) resolveRepoFromGitRemotes(ctx context.Context, repoPath 
 		}
 	}
 
+	return ordered, nil
+}
+func (s *GitHubService) resolveNamedRemotes(ctx context.Context, repoPath string, ordered []string) (*GitHubRepoRef, string, error) {
 	var lastErr error
 	for _, name := range ordered {
 		out, err := s.runGit(ctx, repoPath, nil, "remote", "get-url", name)
@@ -3367,10 +3389,20 @@ func shouldIncludeGitHubAuthUnavailableContext(err error) bool {
 // GitAuthEnvForRepo returns git CLI environment variables needed to authenticate
 // remote git operations for a GitHub-backed repo. Returns nil when repo/auth is unavailable.
 func (s *GitHubService) GitAuthEnvForRepo(ctx context.Context, repoPath string) []string {
+	return s.gitAuthEnvForRemote(ctx, repoPath, "")
+}
+
+func (s *GitHubService) gitAuthEnvForRemote(ctx context.Context, repoPath, remote string) []string {
 	if strings.TrimSpace(repoPath) == "" {
 		return nil
 	}
-	repo, err := s.ResolveRepo(ctx, "", repoPath)
+	var repo *GitHubRepoRef
+	var err error
+	if remote == "" {
+		repo, err = s.ResolveRepo(ctx, "", repoPath)
+	} else {
+		repo, _, err = s.resolveNamedRemotes(ctx, repoPath, []string{remote})
+	}
 	if err != nil {
 		return nil
 	}

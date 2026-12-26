@@ -72,11 +72,15 @@ func (f *fakeGitHubService) CloneProjectRepo(ctx context.Context, projectID, rep
 	return "", "", fmt.Errorf("clone not configured")
 }
 
-func (f *fakeGitHubService) RecloneProjectRepo(ctx context.Context, projectID, currentRepoPath, repoURL string) (string, string, error) {
-	if f != nil && f.recloneFn != nil {
-		return f.recloneFn(ctx, projectID, currentRepoPath, repoURL)
+func (f *fakeGitHubService) RecloneProjectRepoAndSave(ctx context.Context, projectID, currentRepoPath, repoURL string, save func(string, string) error) error {
+	if f == nil || f.recloneFn == nil {
+		return fmt.Errorf("reclone not configured")
 	}
-	return "", "", fmt.Errorf("reclone not configured")
+	path, normalized, err := f.recloneFn(ctx, projectID, currentRepoPath, repoURL)
+	if err != nil {
+		return err
+	}
+	return save(path, normalized)
 }
 
 func (f *fakeGitHubService) ResolveRepo(ctx context.Context, repoURL, repoPath string) (*service.GitHubRepoRef, error) {
