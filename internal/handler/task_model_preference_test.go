@@ -224,6 +224,8 @@ func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
  window._setChatCustomSelectValue(p,value);
  p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}));
  await wait(()=>!p._ovModelState.loading);
+ await new Promise(resolve=>setTimeout(resolve,0));
+ assert(!writes.length,'adjustable model saved before the effort edit');
  p.click();
  const slider=document.querySelector('#conversation-model-picker input[type=range]');
  slider.value=2;
@@ -1280,7 +1282,10 @@ func TestInspectorComposerRollbackInChrome(t *testing.T) {
   await wait(()=>option());option().click();window.ovModelPicker.close();
   assert(row.dataset.value===id,'Details did not follow composer');
  }
- await choose(second);await wait(()=>writes.length===1);
+ await choose(second);
+ // A model without effort or Fast mode should dispatch before any timer.
+ await new Promise(resolve=>setTimeout(resolve,0));
+ assert(writes.length===1,'composer model save waited for a control edit');
  writes[0].reject(new Error('rejected'));
  await wait(()=>picker._ovModelState.failedSave && !window.ovTaskPropertyEdits.size);
  assert(row.dataset.value===first,'Details kept rejected model');
