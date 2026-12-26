@@ -59,7 +59,7 @@ templ ChannelPermissionsContent(projects []models.Project, project string) {
 		<div data-page-header class="cp-line justify-between">
 			<h2 class="text-2xl font-bold">Permissions</h2>
 			<label>
-				Project 
+				Project
 				<select class="select select-bordered select-sm" style="max-width:46vw" data-project>
 					if project=="" || models.IsAggregateProject(project) {
 						<option value="">Choose project</option>
