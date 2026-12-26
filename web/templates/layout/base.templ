@@ -5659,12 +5659,32 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				</style>
 				<script>
 					(function() {
+						// A bookmark or pasted URL has no app referrer and starts a fresh
+						// sessionStorage namespace. Only an already open web tab can answer.
+						// Without a reply the first launch follows its normal animation.
+						var nativeWindow = !!document.querySelector('#ov-splash .ov-splash-drag-region');
+						if (!nativeWindow && window === window.top && !document.getElementById('desktop-login-transition')) {
+							window.addEventListener('pageshow', function() {
+								var channel;
+								try { channel = new BroadcastChannel('openvibely.splash'); } catch (_) { return; }
+								window.addEventListener('pagehide', function() { channel.close(); }, {once: true});
+								channel.onmessage = function(event) {
+									var overlay = document.getElementById('ov-splash');
+									if (event.data === 'open?' && !overlay) channel.postMessage('open');
+									if (event.data === 'open' && overlay && !overlay.classList.contains('ov-splash-out')) {
+										overlay.remove();
+										document.dispatchEvent(new Event('ov-splash-fading'));
+									}
+								};
+								if (document.getElementById('ov-splash')) channel.postMessage('open?');
+							});
+						}
+					})();
+					(function() {
 						var splash = document.getElementById('ov-splash');
 						var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
 						var seen = false;
 						try { seen = sessionStorage.getItem('openvibely.splash') === '1'; sessionStorage.setItem('openvibely.splash', '1'); } catch (_) { seen = true; }
-						// Opening an app link in a new tab can give it empty sessionStorage.
-						// Keep the startup animation for direct visits and native windows.
 						var internalLink = document.referrer.startsWith(location.origin + '/') && !splash.querySelector('.ov-splash-drag-region');
 						if (seen || internalLink || navigator.webdriver || /HeadlessChrome/i.test(navigator.userAgent) || (nav && nav.type !== 'navigate') || matchMedia('(prefers-reduced-motion: reduce)').matches) { splash.remove(); return; }
 						var av = splash.querySelector('.ov-splash-avatar'), img = av.querySelector('img'), tint = av.querySelector('.ov-splash-tint'), src = '';
@@ -5694,6 +5714,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							if (start === null || !loaded || hiding) return;
 							hiding = true;
 							setTimeout(function() {
+								if (!splash.isConnected) return;
 								splash.classList.add('ov-splash-out');
 								document.dispatchEvent(new Event('ov-splash-fading'));
 								setTimeout(function() { splash.remove(); }, 500);
