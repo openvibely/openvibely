@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -26,6 +28,7 @@ func TestRepositorySyncTimestampAfterRepositoryChange(t *testing.T) {
 	ctx := t.Context()
 	ws, p, _ := syncFixture(t)
 	p.RepoURL = "https://github.com/example/a"
+	require.NoError(t, ws.projectRepo.UpdateSettings(ctx, p))
 	o, err := ws.RepositorySyncOptions(ctx, p)
 	require.NoError(t, err)
 	at, err := ws.SyncRepository(ctx, p, o.Settings)
@@ -192,4 +195,75 @@ func TestRepositorySyncIdentity(t *testing.T) {
 	_, err = ws.SyncRepository(ctx, p, o.Settings)
 	require.NoError(t, err)
 	require.Equal(t, gitRevParseTest(t, remote, "HEAD"), gitRevParseTest(t, p.RepoPath, "HEAD"))
+}
+
+func TestRepositorySyncAndReplacementSerialize(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ws, p, remote := syncFixture(t)
+	root := t.TempDir()
+	p.RepoPath = filepath.Join(root, p.ID)
+	p.RepoURL = "https://github.com/example/old"
+	require.NoError(t, exec.Command("git", "clone", remote, p.RepoPath).Run())
+	require.NoError(t, ws.projectRepo.UpdateSettings(ctx, p))
+	require.NoError(t, ws.settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))
+	require.NoError(t, ws.settingsRepo.Set(ctx, GitHubSettingPAT, "fixture"))
+	gh := NewGitHubService(ws.settingsRepo, "", "", "", root)
+	ws.SetSyncCredentials(gh)
+	selection := models.RepositorySync{Mode: models.SyncMirror, Remote: "origin", Branch: "main", Trigger: models.SyncManual}
+	const next = "https://github.com/example/new"
+	// During fetch preparation a replacement must wait, even with a different URL.
+	checked := false
+	gh.runGit = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+		require.Equal(t, "remote", args[0])
+		if !checked {
+			checked = true
+			waiting, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+			defer stop()
+			_, _, err := gh.RecloneProjectRepoWithEndpoint(waiting, p.ID, p.RepoPath, next, "")
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		}
+		return defaultRunGit(ctx, dir, env, args...)
+	}
+	_, err := ws.SyncRepository(ctx, p, selection)
+	require.NoError(t, err)
+	require.True(t, checked)
+
+	gh.runGit = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+		require.Equal(t, "clone", args[0])
+		return exec.CommandContext(ctx, "git", "clone", remote, args[2]).CombinedOutput()
+	}
+	readme := filepath.Join(p.RepoPath, "README.md")
+	require.NoError(t, os.WriteFile(readme, []byte("old work"), 0644))
+	saveErr := errors.New("save failed")
+	err = gh.RecloneProjectRepoAndSave(ctx, p.ID, p.RepoPath, next, func(string, string) error { return saveErr })
+	require.ErrorIs(t, err, saveErr)
+	data, err := os.ReadFile(readme)
+	require.NoError(t, err)
+	require.Equal(t, "old work", string(data))
+
+	// The new checkout is in place but its URL has not been persisted yet.
+	done := make(chan error, 1)
+	err = gh.RecloneProjectRepoAndSave(ctx, p.ID, p.RepoPath, next, func(path, url string) error {
+		require.NoError(t, os.WriteFile(readme, []byte("new work"), 0644))
+		go func() { _, err := ws.SyncRepository(ctx, p, selection); done <- err }()
+		select {
+		case err := <-done:
+			t.Fatalf("sync ran during replacement: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		updated := *p
+		updated.RepoPath, updated.RepoURL = path, url
+		return ws.projectRepo.UpdateSettings(ctx, &updated)
+	})
+	require.NoError(t, err)
+	select {
+	case err := <-done:
+		require.ErrorContains(t, err, "Repository changed")
+	case <-ctx.Done():
+		t.Fatal("sync did not resume")
+	}
+	data, err = os.ReadFile(readme)
+	require.NoError(t, err)
+	require.Equal(t, "new work", string(data))
 }
