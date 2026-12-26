@@ -1489,7 +1489,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
         <dialog id="account-org-dialog" class="modal" aria-labelledby="account-org-title">
             <form class="modal-box space-y-4">
                 <h2 class="text-lg font-semibold" id="account-org-title">Create organization</h2>
-                <label class="form-control">Organization name<input class="input input-bordered" name="name" required maxlength="100" autocomplete="off" autofocus/></label>
+                <label class="form-control">Organization name<input class="input input-bordered" name="name" required autocomplete="off" autofocus/></label>
                 <p class="text-sm opacity-70">You’ll be the owner of this organization.</p>
                 <p role="alert" class="text-sm text-error"></p>
                 <div class="modal-action">
@@ -1610,6 +1610,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     }
                     const dialog = document.getElementById('account-org-dialog');
                     const form = dialog.querySelector('form');
+                    const nameInput = form.elements.name;
+                    nameInput.addEventListener('input', () => {
+                        const length = Array.from(nameInput.value.trim()).length;
+                        nameInput.setCustomValidity(length > 0 && length <= 100 ? '' : 'Organization name must be 1–100 characters.');
+                    });
                     const error = dialog.querySelector('[role=alert]');
                     const submit = form.querySelector('[type=submit]');
                     form.querySelector('[type=button]').onclick = () => dialog.close();
@@ -1679,6 +1684,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         create.onclick = create.disabled ? null : () => {
                             search.closest('[popover]').hidePopover();
                             form.reset();
+                            nameInput.setCustomValidity('');
                             error.textContent = '';
                             dialog.showModal();
                         };

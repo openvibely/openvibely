@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -317,7 +318,7 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
 {{if .Admin}}
 <input type="hidden" name="org_id" value="{{.Org.ID}}">
 <input type="hidden" name="original_name" value="{{.Org.Name}}">
-<input class="input input-bordered" id="org-name" name="name" value="{{.Org.Name}}" maxlength="100" required>
+<input class="input input-bordered" id="org-name" name="name" value="{{.Org.Name}}" required>
 {{else}}<span id="org-name">{{.Org.Name}}</span>{{end}}
 </form>
 {{if .AuthOff}}<p class="text-warning">Authentication is off. Anyone who can reach this app acts as the owner. Enable authentication before inviting people.</p>{{end}}
@@ -445,14 +446,22 @@ func redirectToOrganization(c echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, "/organization")
 }
 
+func organizationName(c echo.Context) (string, error) {
+	name := strings.TrimSpace(c.FormValue("name"))
+	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 100 {
+		return "", echo.NewHTTPError(http.StatusBadRequest, "Organization name must be 1–100 characters.")
+	}
+	return name, nil
+}
+
 func (h *Handler) RenameOrganization(c echo.Context) error {
 	p, err := h.requireOrgAdmin(c)
 	if err != nil {
 		return err
 	}
-	name := strings.TrimSpace(c.FormValue("name"))
-	if name == "" || len(name) > 100 {
-		return echo.NewHTTPError(http.StatusBadRequest, "organization name must be 1–100 bytes")
+	name, err := organizationName(c)
+	if err != nil {
+		return err
 	}
 	if orgID := c.FormValue("org_id"); orgID != "" {
 		var roles map[string]persistence.OrgRoleEdit

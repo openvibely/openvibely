@@ -38,9 +38,10 @@ func (h *Handler) SelectOrganization(c echo.Context) error {
 	}
 	var id, name string
 	if c.Path() == "/organization/create" {
-		name = strings.TrimSpace(c.FormValue("name"))
-		if name == "" || len(name) > 100 {
-			return echo.NewHTTPError(http.StatusBadRequest, "Organization name must be 1–100 bytes.")
+		var err error
+		name, err = organizationName(c)
+		if err != nil {
+			return err
 		}
 	} else {
 		id = strings.TrimSpace(c.FormValue("org_id"))

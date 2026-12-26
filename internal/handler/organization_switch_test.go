@@ -21,6 +21,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOrganizationNameUnicodeLimit(t *testing.T) {
+	_, e := organizationTestApp(t, true)
+	cookie := orgCookie(t, orgRequest(e, "POST", "/login", url.Values{"username": {"alice"}, "password": {"alice-password-long"}}, nil))
+	for _, char := range []string{"é", "界", "😀"} {
+		for _, tc := range []struct {
+			path, name string
+			status     int
+		}{
+			{"/organization/create", strings.Repeat(char, 100), http.StatusOK},
+			{"/organization", strings.Repeat(char, 99) + "Z", http.StatusSeeOther},
+		} {
+			name := tc.name
+			post := func(value string) int {
+				return orgRequest(e, "POST", tc.path, url.Values{"name": {value}}, cookie).Code
+			}
+			require.Equal(t, http.StatusBadRequest, post(name+char))
+			require.Equal(t, tc.status, post(" "+name+" "))
+			require.Contains(t, orgRequest(e, "GET", "/auth/me", nil, cookie).Body.String(), `"org_name":"`+name+`"`)
+		}
+	}
+}
+
 func TestOrganizationSwitchAndInvite(t *testing.T) {
 	tc, e := organizationTestApp(t, true)
 	s := tc.handler.organizationSvc
@@ -208,7 +230,7 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: auth.DefaultCookieName, Value: login, Path: "/", HttpOnly: true})
-		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, `<!doctype html><iframe width="1200" height="780" src="/tasks?resume=organization"></iframe><script>
  (async()=>{
  const f=document.querySelector('iframe'),win=()=>f.contentWindow,q=s=>f.contentDocument.querySelector(s);
@@ -238,7 +260,11 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  assert(pair?.kind==='task' && pair.tasks[0].project_id==='`+remoteProject+`','offline task lost');
  const pins=JSON.parse(q('#desktop-project-titlebar').dataset.pinnedProjects);
  assert(pins.includes('`+shared+`') && pins.includes('`+remoteProject+`') && !pins.includes('`+removedProject+`'),'saved pins');
- open();q('#account-org-create').click();const input=q('#account-org-dialog input');input.value='Team Two';input.form.requestSubmit();
+ open();q('#account-org-create').click();const input=q('#account-org-dialog input');
+ const editName=value=>{input.value=value;input.dispatchEvent(new (win().Event)('input',{bubbles:true}))};
+ editName('😀'.repeat(101));assert(!input.checkValidity(),'long name accepted');
+ editName('😀'.repeat(100));assert(input.checkValidity() && input.maxLength===-1,'valid emoji name rejected');
+ editName('Team Two');input.form.requestSubmit();
  await ready('Team Two');await wait(()=>win().openVibelyTaskTabs,'empty tabs');open();assert(q('#sidebar-org-badge').textContent==='TT','badge');
  assert(q('[aria-current=true] .account-menu-role')?.textContent==='owner','owner');
  assert(!q('#account-org-search').hidden && q('[data-org-id=default] .account-menu-role').textContent==='member','membership');
