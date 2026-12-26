@@ -3,11 +3,14 @@
 package testutil
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -73,6 +76,8 @@ func StopBrowserProcessGroup(cmd *exec.Cmd) {
 	StopBrowserProcessGroupWithWait(cmd, waited)
 }
 
+var slowBrowserExits atomic.Uint64
+
 // StopBrowserProcessGroupWithWait stops the entire browser group when the caller
 // already owns cmd.Wait. waited must close after that single Wait call returns.
 func StopBrowserProcessGroupWithWait(cmd *exec.Cmd, waited <-chan struct{}) {
@@ -81,7 +86,13 @@ func StopBrowserProcessGroupWithWait(cmd *exec.Cmd, waited <-chan struct{}) {
 	}
 	pgid := cmd.Process.Pid
 	_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	if !waitForProcessGroup(pgid, 2*time.Second) {
+	grace := browserShutdownGrace(cmd.Args)
+	if !waitForProcessGroup(pgid, grace) {
+		// Make escalation frequency visible in verbose CI logs without logging
+		// every browser launch.
+		if n := slowBrowserExits.Add(1); n == 1 || n%100 == 0 {
+			fmt.Fprintf(os.Stderr, "browser shutdown exceeded %s (%d escalations in this process)\n", grace, n)
+		}
 		// SIGKILL cannot interrupt a thread blocked in a filesystem call, so during
 		// an I/O stall an exiting browser can still create profile files. Returning
 		// early would race the caller's profile cleanup.
@@ -93,6 +104,27 @@ func StopBrowserProcessGroupWithWait(cmd *exec.Cmd, waited <-chan struct{}) {
 		}
 	}
 	<-waited
+}
+
+// Only shorten the graceful exit window for headless Linux fixtures with
+// private profiles. The caller still waits for the entire group and cmd.Wait
+// before removing storage, even when the browser needs a forced exit.
+func browserShutdownGrace(args []string) time.Duration {
+	if runtime.GOOS == "linux" {
+		var headless, profile bool
+		for _, arg := range args {
+			if arg == "--headless" || strings.HasPrefix(arg, "--headless=") {
+				headless = true
+			}
+			if strings.HasPrefix(arg, "--user-data-dir=") {
+				profile = true
+			}
+		}
+		if headless && profile {
+			return 250 * time.Millisecond
+		}
+	}
+	return 2 * time.Second
 }
 
 func waitForProcessGroup(pgid int, timeout time.Duration) bool {
