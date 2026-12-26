@@ -354,6 +354,11 @@ func runComposerFocusCDP(t *testing.T, chrome, targetURL, profileName string, ru
 		})
 		return
 	}
+	runDedicatedComposerFocusCDP(t, chrome, targetURL, profileName, run)
+}
+
+func runDedicatedComposerFocusCDP(t *testing.T, chrome, targetURL, profileName string, run func(*composerFocusCDP)) {
+	t.Helper()
 	port, stop := launchFixtureChrome(t, chrome, profileName)
 	defer stop()
 	runFixturePage(t, port, "", targetURL, run)
