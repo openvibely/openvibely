@@ -51,10 +51,18 @@
                 for (const tab of saved.tabs) for (const ref of tab.tasks || []) {
                     if (!available(ref.project_id)) clean.close(tab.id, ref.task_id);
                 }
+                const remaining = clean.snapshot();
+                const removed = remaining.tabs.filter(tab => tab.kind === 'project' && !available(tab.project_id));
+                // Open a fallback before closing the last project so valid tasks survive.
+                const lostSelection = removed.some(tab => tab.id === remaining.selected);
+                if (lostSelection || !remaining.tabs.some(tab => tab.kind === 'project' && available(tab.project_id))) {
+                    clean.openProject(options.project());
+                    if (!lostSelection) clean.select(remaining.selected);
+                }
+                for (const tab of removed) clean.close(tab.id);
                 const state = clean.snapshot();
-                state.tabs = state.tabs.filter(tab => tab.kind !== 'project' || available(tab.project_id));
-                if (!state.tabs.some(tab => tab.id === state.selected)) state.selected = state.tabs.find(tab => tab.project_id === options.project())?.id;
-                if (window.openVibelyWorkspaceTabs.validate(state)) return state;
+                if (JSON.stringify(state) !== JSON.stringify(saved)) persist(state);
+                return state;
             }
             const ids = options.projects();
             if (!ids.length) ids.push(options.project());

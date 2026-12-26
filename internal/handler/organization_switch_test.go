@@ -163,6 +163,8 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
 	ctx := models.WithPrincipal(t.Context(), user.Principal)
 	project := &models.Project{Name: "First workspace project"}
 	require.NoError(t, tc.projectRepo.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Accessible task", Category: models.CategoryActive, Status: models.StatusPending}
+	require.NoError(t, tc.taskRepo.Create(ctx, task))
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, "default", user.UserID, "viewer"))
 	invite, err := s.Invite(t.Context(), models.BootstrapUserID, "admin")
 	require.NoError(t, err)
@@ -191,11 +193,20 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  const open=()=>q('#sidebar-user-menu-trigger').click();
  const project='`+project.ID+`';
  try {
- await ready('My Organization');open();assert(q('#account-org-search').hidden,'single search');
+ await ready('My Organization');assert(q('#account-org-search').hidden,'single search');
  assert(q('#project-selector').value===project,'initial project');
  await wait(()=>win().openVibelyTaskTabs,'initial tabs');
  assert(!win().openVibelyTaskTabs.snapshot().tabs.some(t=>t.id==='stale'),'revoked task');
- q('#account-org-create').click();const input=q('#account-org-dialog input');input.value='Team Two';input.form.requestSubmit();
+ const reloadSaved=async()=>{
+   await wait(()=>!Object.keys(localStorage).some(k=>k.endsWith('.project-preference-outbox.workspace_tabs')),'tab save');
+   const previous=f.contentDocument;
+   win().location.reload();
+   await wait(()=>f.contentDocument!==previous && win().openVibelyTaskTabs,'ordinary reload');
+   await ready('My Organization');
+   return win().openVibelyTaskTabs.snapshot().tabs;
+ };
+ assert(!(await reloadSaved()).some(t=>t.id==='stale'),'revoked task returned after reload');
+ open();q('#account-org-create').click();const input=q('#account-org-dialog input');input.value='Team Two';input.form.requestSubmit();
  await ready('Team Two');await wait(()=>win().openVibelyTaskTabs,'empty tabs');open();assert(q('#sidebar-org-badge').textContent==='TT','badge');
  assert(q('[aria-current=true] .account-menu-role')?.textContent==='owner','owner');
  assert(!q('#account-org-search').hidden && q('[data-org-id=default] .account-menu-role').textContent==='member','membership');
@@ -204,6 +215,15 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  q('[data-org-id=default]').click();await ready('My Organization');
  assert(q('#project-selector').value===project,'saved project');
  await wait(()=>win().openVibelyTaskTabs?.snapshot().tabs.some(t=>t.id==='another'),'saved tabs');
+ const fallback={version:1,selected:'gone',tabs:[{id:'gone',kind:'project',project_id:'removed'},{id:'keep',kind:'task',tasks:[{task_id:'`+task.ID+`',project_id:project}]}]};
+ win().openVibelySaveProjectPreferences({workspace_tabs:fallback});
+ await wait(()=>!Object.keys(localStorage).some(k=>k.endsWith('.project-preference-outbox.workspace_tabs')),'fallback setup');
+ open();q('#account-org-list button:not([aria-current=true])').click();await ready('Team Two');
+ open();q('[data-org-id=default]').click();await ready('My Organization');
+ await wait(()=>win().openVibelyTaskTabs,'fallback tabs');
+ const checkFallback=tabs=>assert(tabs.some(t=>t.id==='keep') && tabs.some(t=>t.project_id===project) && !tabs.some(t=>t.id==='gone'),'fallback layout '+JSON.stringify(tabs));
+ checkFallback(win().openVibelyTaskTabs.snapshot().tabs);
+ checkFallback(await reloadSaved());
  open();q('#account-org-list button:not([aria-current=true])').click();await ready('Team Two');
  f.src='/invite?token=`+invite+`';await wait(()=>q('#org-join-submit'),'invite');assert(q('h3').textContent.includes('My Organization'),'destination');q('#org-join-submit').click();
  await ready('My Organization');assert(win().currentAccount.role==='member' && win().currentAccount.org_menu.memberships.length===2,'rejoin changed role');
