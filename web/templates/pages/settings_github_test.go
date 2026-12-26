@@ -18,6 +18,7 @@ func TestSettingsContent_RendersGitHubStatusVariants(t *testing.T) {
 	}{
 		{name: "not configured", status: service.GitHubConnectionStatus{Configured: false}, expectLabel: "Not Configured", expectClass: "badge-ghost"},
 		{name: "not configured with installation", status: service.GitHubConnectionStatus{Configured: false, Connected: true, InstallationID: "123", AccountLogin: "openvibely"}, expectLabel: "Not Configured", expectClass: "badge-ghost"},
+		{name: "token changed", status: service.GitHubConnectionStatus{AuthMode: service.GitHubAuthModePAT, Configured: true, HasPAT: true, PersonalStatus: "Unverified"}, expectLabel: "Unverified", expectClass: "badge-warning"},
 		{name: "not connected", status: service.GitHubConnectionStatus{Configured: true, Connected: false}, expectLabel: "Not Connected", expectClass: "badge-warning"},
 		{name: "connected", status: service.GitHubConnectionStatus{Configured: true, Connected: true, InstallationID: "123", AccountLogin: "openvibely"}, expectLabel: "Connected", expectClass: "badge-success"},
 	}

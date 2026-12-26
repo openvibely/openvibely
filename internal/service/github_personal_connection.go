@@ -256,3 +256,68 @@ func personalGitHubStatusProvider(s *GitHubService) automationGitHubConnectionPr
 	}
 	return s
 }
+
+// Keep only the latest observation per owner. The stored grant revision makes
+// old responses inapplicable immediately after a credential change.
+type personalGitHubHealth struct {
+	owner    string
+	revision int64
+	status   string
+}
+
+func (s *GitHubService) personalStatus(ctx context.Context, grant *models.GitHubConnection) string {
+	if grant == nil || grant.PAT == "" {
+		return "Disconnected"
+	}
+	p, _ := models.PrincipalFromContext(s.personalContext(ctx))
+	s.healthMu.Lock()
+	defer s.healthMu.Unlock()
+	h, ok := s.personalHealth[p.UserID]
+	if !ok || h.revision != grant.Revision {
+		return "Unverified"
+	}
+	return h.status
+}
+
+func (s *GitHubService) personalRequestHealth(req *http.Request) personalGitHubHealth {
+	ctx := s.personalContext(req.Context())
+	if s.personalConnections == nil {
+		return personalGitHubHealth{}
+	}
+	if bound, ok := ctx.Value(githubBoundKey{}).(githubBound); ok {
+		if bound.token == "" || req.Header.Get("Authorization") != "Bearer "+bound.token {
+			return personalGitHubHealth{}
+		}
+		return personalGitHubHealth{owner: bound.action.Origin.Principal, revision: bound.revision}
+	}
+	// The settings lookup can test a different token or enterprise server.
+	p, ok := models.PrincipalFromContext(ctx)
+	if !ok {
+		return personalGitHubHealth{}
+	}
+	grant, err := s.PersonalConnection(ctx)
+	if err != nil || grant == nil || grant.PAT == "" || req.Header.Get("Authorization") != "Bearer "+grant.PAT {
+		return personalGitHubHealth{}
+	}
+	api, err := personalGitHubAPIEndpoint(grant.APIEndpoint)
+	if err != nil || !strings.HasPrefix(req.URL.String(), api+"/") {
+		return personalGitHubHealth{}
+	}
+	return personalGitHubHealth{owner: p.UserID, revision: grant.Revision}
+}
+
+func (s *GitHubService) recordPersonalHealth(h personalGitHubHealth, status string) {
+	if h.owner == "" {
+		return
+	}
+	s.healthMu.Lock()
+	defer s.healthMu.Unlock()
+	if s.personalHealth == nil {
+		s.personalHealth = make(map[string]personalGitHubHealth)
+	}
+	if s.personalHealth[h.owner].revision > h.revision {
+		return
+	}
+	h.status = status
+	s.personalHealth[h.owner] = h
+}

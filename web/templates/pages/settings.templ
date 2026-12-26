@@ -162,7 +162,7 @@ func channelConnectionStatusBadge(configured, connectedOrRunning bool, options c
 }
 
 func githubConnectionBadge(status service.GitHubConnectionStatus) channelStatusBadge {
-	return channelConnectionStatusBadge(status.Configured, status.Connected, channelStatusBadgeOptions{})
+	return channelConnectionStatusBadge(status.Configured, status.Connected, channelStatusBadgeOptions{ConfiguredLabel: status.PersonalStatus})
 }
 
 func githubPrivateKeyPlaceholder(hasPrivateKey bool) string {
@@ -419,7 +419,7 @@ templ settingsContent(view ChannelsSettingsView) {
 								if view.GitHubStatus.Connected {
 									<p class="text-sm opacity-60">Connected with personal access token.</p>
 								} else {
-									<p class="text-sm opacity-60">Add a personal access token to import repositories and create pull requests.</p>
+									<p class="text-sm opacity-60">Use a personal access token to import repositories and create pull requests.</p>
 								}
 							} else {
 								if view.GitHubStatus.Connected {

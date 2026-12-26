@@ -182,5 +182,5 @@ func (b *AutomationCapabilitySnapshotBuilder) githubConfigured(ctx context.Conte
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(strings.TrimSpace(status.AuthMode), mode) && status.Configured && status.Connected
+	return strings.EqualFold(strings.TrimSpace(status.AuthMode), mode) && status.authConfigured()
 }

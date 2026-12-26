@@ -77,6 +77,10 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		}
 		running := c.Enabled && a.Active
 		var status string
+		if c.Provider == "github" && c.OwnerKind == "user" && c.Enabled {
+			status = r.native.personalGitHubStatus(ctx, c)
+			running = running && status == ""
+		}
 		if c.Provider == "email" && running {
 			health := r.manager.Status(c.ID, 0)
 			running = health.State == "ready"
@@ -331,4 +335,26 @@ func (r *ChannelMessageRouter) CheckWebhook(ctx context.Context, tx persistence.
 		return channel.ErrUnavailable
 	}
 	return db.CheckWebhook(ctx, tx, endpoint)
+}
+
+func (n *NativeAccounts) personalGitHubStatus(ctx context.Context, c channel.Connection) string {
+	if n.github == nil {
+		return "Disconnected"
+	}
+	grant, err := n.github.PersonalConnection(ctx)
+	if err != nil || grant == nil || grant.PAT == "" {
+		return "Disconnected"
+	}
+	var b gitBinding
+	api, err := personalGitHubAPIEndpoint(grant.APIEndpoint)
+	if err != nil || json.Unmarshal([]byte(c.Config), &b) != nil || api != b.API || grant.Login != "" && !strings.EqualFold(b.Login, grant.Login) {
+		return "Unverified"
+	}
+	status := n.github.personalStatus(ctx, grant)
+	// A successful preview does not rebind the account. Save must still verify
+	// and persist the replacement revision before operations can use it.
+	if status == "" && b.Revision != grant.Revision {
+		return "Unverified"
+	}
+	return status
 }

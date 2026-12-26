@@ -171,7 +171,7 @@ func channelConnectionStatusBadge(configured, connectedOrRunning bool, options c
 }
 
 func githubConnectionBadge(status service.GitHubConnectionStatus) channelStatusBadge {
-	return channelConnectionStatusBadge(status.Configured, status.Connected, channelStatusBadgeOptions{})
+	return channelConnectionStatusBadge(status.Configured, status.Connected, channelStatusBadgeOptions{ConfiguredLabel: status.PersonalStatus})
 }
 
 func githubPrivateKeyPlaceholder(hasPrivateKey bool) string {
@@ -738,7 +738,7 @@ func settingsContent(view ChannelsSettingsView) templ.Component {
 							return templ_7745c5c3_Err
 						}
 					} else {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<p class=\"text-sm opacity-60\">Add a personal access token to import repositories and create pull requests.</p>")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<p class=\"text-sm opacity-60\">Use a personal access token to import repositories and create pull requests.</p>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}

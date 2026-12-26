@@ -290,6 +290,99 @@ func TestNativeChannelGitHub(t *testing.T) {
 	require.Len(t, calls, 2)
 }
 
+func TestNativeChannelGitHubHealth(t *testing.T) {
+	ctx, env, _, _, _, _, _, project, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	m := channel.NewManager(1, db)
+	defer m.Shutdown(ctx)
+	r.ConfigureConnections(db, m, db.Authorize)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	g := personalServiceForTest(t)
+	g.SetChannelMessageRouter(r)
+	r.OpenNative(nil, g, "")
+	code := 200
+	g.retryPolicy.After = func(time.Duration) <-chan time.Time { return time.After(0) }
+	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		body := `{"number":3}`
+		switch req.URL.Path {
+		case "/user":
+			body = `{"login":"alice"}`
+		case "/user/emails":
+			body = `[]`
+		}
+		return &http.Response{StatusCode: code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	change := NativeChange{Provider: "github", Operation: "save", Assignment: channel.Assignment{Active: true}}
+	require.NoError(t, r.ManageNative(ctx, project.ID, change))
+	check := func(status string) NativeAccount {
+		t.Helper()
+		cards := r.NativeAccounts(ctx, project.ID)
+		require.Len(t, cards, 1)
+		require.Equal(t, status, cards[0].Status)
+		require.Equal(t, status == "", cards[0].Running)
+		global, err := g.GetConnectionStatus(ctx)
+		require.NoError(t, err)
+		require.Equal(t, status, global.PersonalStatus)
+		require.Equal(t, status == "", global.Connected)
+		require.Equal(t, status != "Disconnected", global.authConfigured())
+		return cards[0]
+	}
+	card := check("")
+	change.ID, change.Revision, change.Assignment = card.Connection.ID, card.Connection.Revision, card.Assignment
+	nativePolicy(t, ctx, db, project.ID, "github", nativeMode("actions.read", "allow"), nativeList("", "outbound.repository", "github.com/acme/repo"))
+	repo, err := ResolveGitHubToolRepository(ctx, g, project.ID, "https://github.com/acme/repo", project)
+	require.NoError(t, err)
+	code = 401
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.Error(t, err)
+	check("Authentication failed")
+	code = 200
+	_, err = g.LookupPersonalGitHubIdentity(ctx, "unsaved", "")
+	require.NoError(t, err)
+	check("Authentication failed")
+	bob := models.WithPrincipal(ctx, models.Principal{UserID: "bob"})
+	_, err = g.LookupPersonalGitHubIdentity(bob, "bob-token", "")
+	require.NoError(t, err)
+	check("Authentication failed")
+	change.Operation = "test"
+	require.NoError(t, r.ManageNative(ctx, project.ID, change))
+	check("")
+	code = 403
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.Error(t, err)
+	check("")
+	code = 503
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.Error(t, err)
+	check("Reconnecting")
+	code = 200
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.NoError(t, err)
+	check("")
+	ok, err := g.SavePersonalConnection(ctx, models.GitHubConnection{PAT: "replacement"}, 1)
+	require.NoError(t, err)
+	require.True(t, ok)
+	check("Unverified")
+	code = 401
+	require.Error(t, r.ManageNative(ctx, project.ID, change))
+	check("Authentication failed")
+	code = 200
+	require.NoError(t, r.ManageNative(ctx, project.ID, change))
+	require.Equal(t, "Unverified", r.NativeAccounts(ctx, project.ID)[0].Status)
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.Error(t, err)
+	change.Operation = "save"
+	require.NoError(t, r.ManageNative(ctx, project.ID, change))
+	check("")
+	g.recordPersonalHealth(personalGitHubHealth{owner: models.BootstrapUserID, revision: 1}, "Authentication failed")
+	check("")
+	ok, err = g.DeletePersonalConnection(ctx, 2)
+	require.NoError(t, err)
+	require.True(t, ok)
+	check("Disconnected")
+}
+
 func TestNativeChannelGitHubInstallations(t *testing.T) {
 	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})

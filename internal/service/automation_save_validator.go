@@ -225,7 +225,7 @@ func (v *AutomationSaveValidator) capabilityIssues(ctx context.Context, projectI
 		if err != nil {
 			return nil, err
 		}
-		authConfigured = status.Configured && status.Connected
+		authConfigured = status.authConfigured()
 	}
 	if !authConfigured {
 		issues = append(issues, models.AutomationValidationIssue{Code: "github_auth_unavailable", Message: "Configure the selected GitHub authentication mode before saving this Automation."})

@@ -88,6 +88,7 @@ func (s *GitHubService) managedOperation(caller *context.Context, repo *GitHubRe
 type githubBoundKey struct{}
 type githubBound struct {
 	action                   channel.Action
+	revision                 int64
 	api, installation, token string
 }
 
@@ -131,6 +132,7 @@ func (s *GitHubService) bindGitHub(ctx context.Context, a channel.Action, repo *
 			return ctx, channel.ErrUnavailable
 		}
 		bound.token = grant.PAT
+		bound.revision = grant.Revision
 	}
 	r := s.channelRouter
 	if r.policy == nil || r.authorizeDelivery(ctx, a) != nil {

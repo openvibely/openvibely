@@ -60,6 +60,7 @@ const (
 var errGitHubRedirectNotAllowed = errors.New("github redirects are not allowed")
 
 type GitHubConnectionStatus struct {
+	PersonalStatus string
 	Configured     bool
 	Connected      bool
 	AuthMode       string
@@ -68,6 +69,11 @@ type GitHubConnectionStatus struct {
 	AccountType    string
 	HasPAT         bool
 	AppConfigured  bool
+}
+
+// Automation configuration depends on credential presence, independent of live API health.
+func (s GitHubConnectionStatus) authConfigured() bool {
+	return s.Configured && (s.Connected || s.AuthMode == GitHubAuthModePAT && s.HasPAT)
 }
 
 type GitHubRepoRef struct {
@@ -239,6 +245,8 @@ type githubAppConfig struct {
 }
 
 type GitHubService struct {
+	healthMu                sync.Mutex
+	personalHealth          map[string]personalGitHubHealth
 	channelRouter           *ChannelMessageRouter
 	gitRuntime              *gitidentity.Runtime
 	gitRunIdentities        persistence.RunIdentityStore
@@ -372,30 +380,31 @@ func (s *GitHubService) GetConnectionStatus(ctx context.Context) (GitHubConnecti
 	if err != nil {
 		return GitHubConnectionStatus{}, err
 	}
-	var pat string
+	status := GitHubConnectionStatus{AuthMode: mode, AppConfigured: appCfg.isConfigured()}
 	if mode == GitHubAuthModePAT {
-		pat, err = s.getPAT(ctx)
-		if err != nil {
-			return GitHubConnectionStatus{}, err
-		}
-	}
-
-	status := GitHubConnectionStatus{
-		AuthMode:      mode,
-		HasPAT:        strings.TrimSpace(pat) != "",
-		AppConfigured: appCfg.isConfigured(),
-	}
-	if mode == GitHubAuthModePAT {
-		status.Configured = status.HasPAT
-		status.Connected = status.HasPAT
 		if s.personalConnections != nil {
 			c, err := s.PersonalConnection(ctx)
 			if err != nil {
 				return status, err
 			}
-			status.AccountLogin = c.Login
-			status.AccountType = "User"
-		} else if s.settingsRepo != nil {
+			status.PersonalStatus = s.personalStatus(ctx, c)
+			status.Connected = status.PersonalStatus == ""
+			if c != nil {
+				status.HasPAT = c.PAT != ""
+				status.Configured = status.HasPAT
+				status.AccountLogin = c.Login
+				status.AccountType = "User"
+			}
+			return status, nil
+		}
+		pat, err := s.getPAT(ctx)
+		if err != nil {
+			return status, err
+		}
+		status.HasPAT = strings.TrimSpace(pat) != ""
+		status.Configured = status.HasPAT
+		status.Connected = status.HasPAT
+		if s.settingsRepo != nil {
 			patLogin, _ := s.settingsRepo.Get(ctx, GitHubSettingPATUserLogin)
 			status.AccountLogin = strings.TrimSpace(patLogin)
 			if status.AccountLogin != "" {
@@ -3684,6 +3693,7 @@ func (s *GitHubService) doGitHubJSONResponse(req *http.Request, target any) (htt
 	if req == nil {
 		return nil, fmt.Errorf("github API request is required")
 	}
+	health := s.personalRequestHealth(req)
 	policy := s.retryPolicy
 	policy.AllowReplay = githubRequestReplayable(req)
 	configuredOnRetry := policy.OnRetry
@@ -3721,14 +3731,26 @@ func (s *GitHubService) doGitHubJSONResponse(req *http.Request, target any) (htt
 		}
 		resp, requestErr := s.httpClient.Do(attempt)
 		if requestErr != nil {
+			if attemptCtx.Err() == nil {
+				s.recordPersonalHealth(health, "Reconnecting")
+			}
 			if errors.Is(requestErr, errGitHubRedirectNotAllowed) {
 				return githubJSONResponse{}, false, errGitHubRedirectNotAllowed
 			}
 			return githubJSONResponse{}, false, requestErr
 		}
 		defer resp.Body.Close()
+		switch {
+		case resp.StatusCode == http.StatusUnauthorized:
+			s.recordPersonalHealth(health, "Authentication failed")
+		case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout:
+			s.recordPersonalHealth(health, "Reconnecting")
+		}
 		body, readErr := io.ReadAll(resp.Body)
 		if readErr != nil {
+			if attemptCtx.Err() == nil && resp.StatusCode != http.StatusUnauthorized {
+				s.recordPersonalHealth(health, "Reconnecting")
+			}
 			return githubJSONResponse{}, false, httpretry.NewStreamError(readErr)
 		}
 		result := githubJSONResponse{body: body, headers: resp.Header.Clone()}
@@ -3744,12 +3766,12 @@ func (s *GitHubService) doGitHubJSONResponse(req *http.Request, target any) (htt
 	if err != nil {
 		return nil, err
 	}
-	if target == nil {
-		return result.headers, nil
+	if target != nil {
+		if err := json.Unmarshal(result.body, target); err != nil {
+			return nil, err
+		}
 	}
-	if err := json.Unmarshal(result.body, target); err != nil {
-		return nil, err
-	}
+	s.recordPersonalHealth(health, "")
 	return result.headers, nil
 }
 
