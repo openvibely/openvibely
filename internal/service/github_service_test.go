@@ -675,7 +675,7 @@ func TestCloneProjectRepoWithEndpoint_ScopesPATToEnterpriseHost(t *testing.T) {
 	}
 }
 
-func TestRecloneProjectRepoWithEndpointReplacesManagedCheckout(t *testing.T) {
+func TestRecloneProjectRepoAndSaveReplacesManagedCheckout(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
 	ctx := context.Background()
@@ -702,7 +702,12 @@ func TestRecloneProjectRepoWithEndpointReplacesManagedCheckout(t *testing.T) {
 		return nil, nil
 	}
 
-	newPath, normalizedURL, err := svc.RecloneProjectRepoWithEndpoint(ctx, "project-reclone", current, "https://github.example.com/acme/widgets", "https://github.example.com/api/v3")
+	requireNoError(t, settingsRepo.Set(ctx, GitHubSettingAPIEndpoint, "https://github.example.com/api/v3"))
+	var newPath, normalizedURL string
+	err := svc.RecloneProjectRepoAndSave(ctx, "project-reclone", current, "https://github.example.com/acme/widgets", func(path, url string) error {
+		newPath, normalizedURL = path, url
+		return nil
+	})
 	requireNoError(t, err)
 	if newPath != dest || normalizedURL != "https://github.example.com/acme/widgets" {
 		t.Fatalf("newPath=%q normalizedURL=%q", newPath, normalizedURL)
@@ -4412,8 +4417,7 @@ func TestProjectRecoveryAndURLChangeSerialize(t *testing.T) {
 			}
 			recoverRepo := func() error { return svc.RecoverProjectRepo(ctx, "project", dest, "https://github.com/acme/old") }
 			changeURL := func() error {
-				_, _, err := svc.RecloneProjectRepo(ctx, "project", dest, "https://github.com/acme/new")
-				return err
+				return svc.RecloneProjectRepoAndSave(ctx, "project", dest, "https://github.com/acme/new", func(string, string) error { return nil })
 			}
 			first, second := recoverRepo, changeURL
 			if !recoveryFirst {
@@ -4489,7 +4493,7 @@ func TestProjectCloneLockCancellationAndIndependentProjects(t *testing.T) {
 			case "recover":
 				err = svc.RecoverProjectRepo(waiting, "busy", filepath.Join(root, "busy"), "https://github.com/acme/old")
 			case "reclone":
-				_, _, err = svc.RecloneProjectRepo(waiting, "busy", filepath.Join(root, "busy"), "https://github.com/acme/new")
+				err = svc.RecloneProjectRepoAndSave(waiting, "busy", filepath.Join(root, "busy"), "https://github.com/acme/new", func(string, string) error { return nil })
 			case "clone":
 				_, _, err = svc.CloneProjectRepo(waiting, "busy", "https://github.com/acme/new")
 			}

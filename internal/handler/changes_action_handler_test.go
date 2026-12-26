@@ -350,7 +350,7 @@ func TestLocalChangesBranchesIgnoresMatchingTag(t *testing.T) {
 	dir := createHandlerTestGitRepo(t)
 	runGit(t, dir, "branch", "release")
 	runGit(t, dir, "tag", "release")
-	branches, err := localChangesBranches(t.Context(), dir)
+	branches, err := service.LocalChangesBranches(t.Context(), dir)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"main", "release"}, branches)
 }
