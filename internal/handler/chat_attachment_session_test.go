@@ -126,7 +126,7 @@ func TestAttachmentSessionStagingRejectsMalformedIDsBeforeSideEffects(t *testing
 func TestGeneratedAttachmentSessionUploadPreviewAndPublication(t *testing.T) {
 	h, e, configs := setupTestHandler(t)
 	useTempUploadsDir(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Valid attachments")
 	task := createTask(t, h, project.ID, "Chat", func(task *models.Task) { task.Category = models.CategoryChat })
@@ -134,7 +134,7 @@ func TestGeneratedAttachmentSessionUploadPreviewAndPublication(t *testing.T) {
 	session := uploadChatAttachmentForTest(t, e, h, "note.txt", []byte("attachment contents"), "text/plain", "")
 	require.True(t, isValidPendingAttachmentSessionID(session))
 	rec := httptest.NewRecorder()
-	c := e.NewContext(httptest.NewRequest(http.MethodGet, "/preview", nil), rec)
+	c := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/preview", nil)), rec)
 	c.SetParamNames("session", "name")
 	c.SetParamValues(session, "note.txt")
 	require.NoError(t, h.PreviewPendingAttachment(c))

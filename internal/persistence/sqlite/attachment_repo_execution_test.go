@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -10,7 +11,7 @@ import (
 )
 
 func TestAttachmentRepo_ExecutionScopedAttachmentsInvalidateContext(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewAttachmentRepo(db)
 	project := &models.Project{Name: "Exec attachments"}

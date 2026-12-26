@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +21,7 @@ func providerTaskDraftFixture(t *testing.T) (*Handler, *echo.Echo, persistence.L
 	t.Helper()
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	personal := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, Model: "gpt-5.6-luna", AuthMethod: models.AuthMethodAPIKey, APIKey: "personal-key", IsDefault: true}
 	_, err := repo.CreateProviderConnection(ctx, personal, "Personal")
 	require.NoError(t, err)
@@ -362,7 +361,7 @@ func runTaskModelScenario(t *testing.T, e *echo.Echo, path, scenario string) {
 
 func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
 	h, e, repo, work, _, personal := providerTaskDraftFixture(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	cfg, err := repo.GetByID(ctx, work)
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: cfg.Model, Visible: true}}, "live"))
@@ -412,7 +411,7 @@ func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
 	for _, scenario := range []string{"same parent", "different parent", "editor only", "during refresh"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo, work, _, personal := providerTaskDraftFixture(t)
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			cfg, err := repo.GetByID(ctx, work)
 			require.NoError(t, err)
 			require.NoError(t, repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: cfg.Model, Visible: true}}, "live"))
@@ -494,7 +493,7 @@ func TestTaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
 	for _, scenario := range []string{"live", "destination", "draft override"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo, work, _, _ := providerTaskDraftFixture(t)
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			cfg, err := repo.GetByID(ctx, work)
 			require.NoError(t, err)
 			require.NoError(t, repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: cfg.Model, Visible: true}}, "live"))
@@ -549,7 +548,7 @@ func TestTaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
 				m.Provider = models.ProviderOpenAI
 				m.Model = "gpt-6.2-sol"
 			})
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			require.NoError(t, repo.SetDefault(ctx, a.ID))
 			controls := conversationModelRequest{AgentID: b.ID, Tier: "priority", Effort: "high", RememberTier: true, RememberEffort: true}
 			require.NoError(t, h.settingsRepo.SetMany(ctx, controls.taskPreferences("", b.ID, b.Model)))
@@ -597,7 +596,7 @@ func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
 			e.GET("/events/ws", h.LiveWebSocket)
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			model := func(name, id string) *models.LLMConfig {
 				return createAgent(t, repo, func(m *models.LLMConfig) { m.Name = name; m.Provider = models.ProviderOpenAI; m.Model = id })
 			}
@@ -661,7 +660,7 @@ func TestDeletedTaskModelInChrome(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
 			e.GET("/events/ws", h.LiveWebSocket)
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			project := createProject(t, h, "Replacement")
 			gone := createAgent(t, repo)
 			task := createTask(t, h, project.ID, "Deleted model", func(m *models.Task) { m.AgentID = &gone.ID; m.Category = models.CategoryBacklog })

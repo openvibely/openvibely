@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,7 +33,7 @@ func TestChatResponseBrowserScrollsWithoutPaging(t *testing.T) {
 		fmt.Fprintf(&output, "**visible-%02d**\n[Using tool: shell | echo result]\n[Tool shell done]\nresult %d\n[/Tool]\n", i, i)
 	}
 	output.WriteString("\nCreated 1 task(s):\n- \"Build API endpoint\" (backlog) [TASK_ID:abc123def456]")
-	require.NoError(t, h.execRepo.Complete(context.Background(), execution.ID, models.ExecCompleted, output.String(), "", 0, 0))
+	require.NoError(t, h.execRepo.Complete(testOrgContext(t), execution.ID, models.ExecCompleted, output.String(), "", 0, 0))
 	result := make(chan string, 1)
 	runner := `<script>(async()=>{
  const wait=async(fn)=>{let end=Date.now()+8000;while(Date.now()<end){let x=fn();if(x)return x;await new Promise(r=>setTimeout(r,20))}throw Error('page did not render '+JSON.stringify({top:messages()?.scrollTop,height:messages()?.scrollHeight,text:messages()?.textContent.slice(0,400),hydrating:messages()?.dataset.transcriptHydrating,viewport:messages()?.getBoundingClientRect().toJSON(),first:Array.from(messages()?.querySelectorAll('strong')||[]).slice(0,2).map(el=>({text:el.textContent,rect:el.getBoundingClientRect().toJSON()}))}))};

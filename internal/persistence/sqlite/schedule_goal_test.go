@@ -14,7 +14,7 @@ import (
 
 func TestScheduledGoalReactivation(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	broadcaster := events.NewBroadcaster()
 	tasks, schedules, goals := NewTaskRepo(db, broadcaster), NewScheduleRepo(db), NewTaskGoalRepo(db)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -105,7 +105,7 @@ func TestScheduledGoalReactivation(t *testing.T) {
 
 func TestScheduledGoalAutomationOnlyReactivatesOnNewDispatch(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	repo, goals := NewAutomationRepo(db), NewTaskGoalRepo(db)
 	now := time.Now().UTC().Truncate(time.Second)

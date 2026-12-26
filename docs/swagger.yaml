@@ -988,14 +988,19 @@ definitions:
         type: string
       local_time:
         type: string
+      monthly_day:
+        description: |-
+          MonthlyDay preserves the intended day when RunAt is a shorter month's last day.
+          Zero uses the local day of RunAt.
+        type: integer
       next_run:
         type: string
       occurrence_moves:
         additionalProperties:
           format: int64
           type: integer
-        description: OccurrenceMoves maps original UTC Unix seconds to their replacement
-          instants.
+        description: OccurrenceMoves maps original UTC Unix seconds to replacement
+          instants or suppressedSlot.
         type: object
       repeat_interval:
         type: integer

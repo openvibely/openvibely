@@ -17,11 +17,11 @@ func TestAllProjectsSharedSidebarPages(t *testing.T) {
 	second := createProject(t, h, "Second native workspace")
 	for _, project := range []string{"default", second.ID} {
 		task := &models.Task{ProjectID: project, Title: project + " shared pending", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
-		require.NoError(t, stores.Tasks.Create(t.Context(), task))
+		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), task))
 		next := time.Now().UTC().Add(time.Hour)
 		schedule := &models.Schedule{TaskID: task.ID, RunAt: next, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true, NextRun: &next}
-		require.NoError(t, stores.Schedules.Create(t.Context(), schedule))
-		require.NoError(t, stores.Alerts.Create(t.Context(), &models.Alert{ProjectID: project, Type: models.AlertCustom, Severity: models.SeverityInfo, Title: project + " shared alert", Scope: models.AlertScopeProject}))
+		require.NoError(t, stores.Schedules.Create(targetOwnerContext(t), schedule))
+		require.NoError(t, stores.Alerts.Create(targetOwnerContext(t), &models.Alert{ProjectID: project, Type: models.AlertCustom, Severity: models.SeverityInfo, Title: project + " shared alert", Scope: models.AlertScopeProject}))
 	}
 	for _, tc := range []struct{ path, marker, content string }{
 		{"/upcoming", `id="upcoming-container"`, "shared pending"},
@@ -48,16 +48,16 @@ func TestAllProjectsSharedSidebarPages(t *testing.T) {
 			}
 		})
 	}
-	all, err := stores.Upcoming.GetTaskSummary(t.Context(), models.AllProjectsID, time.Now())
+	all, err := stores.Upcoming.GetTaskSummary(targetOwnerContext(t), models.AllProjectsID, time.Now())
 	require.NoError(t, err)
-	scoped, err := stores.Upcoming.GetTaskSummary(t.Context(), second.ID, time.Now())
+	scoped, err := stores.Upcoming.GetTaskSummary(targetOwnerContext(t), second.ID, time.Now())
 	require.NoError(t, err)
 	require.NotEqual(t, all, scoped)
-	count, err := stores.Alerts.CountUnread(t.Context(), models.AllProjectsID)
+	count, err := stores.Alerts.CountUnread(targetOwnerContext(t), models.AllProjectsID)
 	require.NoError(t, err)
 	require.Equal(t, 2, count)
-	require.NoError(t, stores.Alerts.MarkAllRead(t.Context(), models.AllProjectsID))
-	count, err = stores.Alerts.CountUnread(t.Context(), second.ID)
+	require.NoError(t, stores.Alerts.MarkAllRead(targetOwnerContext(t), models.AllProjectsID))
+	count, err = stores.Alerts.CountUnread(targetOwnerContext(t), second.ID)
 	require.NoError(t, err)
 	require.Zero(t, count)
 }

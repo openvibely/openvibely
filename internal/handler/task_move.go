@@ -1013,7 +1013,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft m
 	}
 	applog.Infof("[task-handoff] stage=source-finalization task=%s transfer=%s completed=true", taskID, transferID)
 	if serverID != "local" {
-		h.remoteSessions.serverChanged(principalUserID(ctx), serverID)
+		h.remoteSessions.serverChanged(remote.SessionOwner(ctx), serverID)
 	}
 	imported.TransferID = exported.Move.ID
 	return finish(ctx, imported, copied.ProjectID, incoming.Lease)

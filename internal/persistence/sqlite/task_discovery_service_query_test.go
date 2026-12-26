@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"strings"
 	"testing"
 
@@ -16,7 +17,7 @@ import (
 func TestTaskDiscoveryQueryShape(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	taskRepo := sqlite.NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	for i := 0; i < 3; i++ {
 		task := &models.Task{
 			ProjectID: "default",

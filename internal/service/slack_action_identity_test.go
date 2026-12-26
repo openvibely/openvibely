@@ -41,7 +41,7 @@ func TestSlackRuntimeRechecksSenderBinding(t *testing.T) {
 	}
 	_, err = handlers["get_current_project"](caller, nil)
 	require.NoError(t, err)
-	policy, err := env.ProjectAccess.Get(ctx, "default")
+	policy, err := env.ProjectAccess.Get(owner, "default")
 	require.NoError(t, err)
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, user.UserID, "viewer"))
 	_, err = handlers["get_current_project"](caller, nil)
@@ -62,7 +62,7 @@ func TestSlackSwitchReusesGlobalBinding(t *testing.T) {
 	ctx := t.Context()
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	target := &models.Project{Name: "Destination"}
-	require.NoError(t, env.Projects.Create(ctx, target))
+	require.NoError(t, env.Projects.Create(testOrgContext(t), target))
 	worker := &WorkerService{}
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 	svc := &SlackService{workerSvc: worker, slackAuthRepo: env.SlackAuth, projectRepo: env.Projects, slackUserProjectRepo: env.SlackUserProjects, userProjects: map[string]string{"T123:U123": "default"}}

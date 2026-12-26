@@ -11,25 +11,30 @@ import (
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
+
+func testOrgContext(t testing.TB) context.Context {
+	return persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+}
 
 func structuredTestWriter(t *testing.T) (*Writer, *teststores.Env, *models.Execution) {
 	t.Helper()
 	env := teststores.New(t, teststores.WithProductionTopology())
 	task := &models.Task{ProjectID: "default", Title: "structured stream", Prompt: "test", Category: models.CategoryActive, Status: models.StatusPending}
-	if err := env.Tasks.Create(t.Context(), task); err != nil {
+	if err := env.Tasks.Create(testOrgContext(t), task); err != nil {
 		t.Fatal(err)
 	}
-	config, err := env.LLMConfigs.GetDefault(t.Context())
+	config, err := env.LLMConfigs.GetDefault(testOrgContext(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	exec := &models.Execution{TaskID: task.ID, AgentConfigID: config.ID, PromptSent: "test", Status: models.ExecRunning}
-	if err := env.Executions.Create(t.Context(), exec); err != nil {
+	if err := env.Executions.Create(testOrgContext(t), exec); err != nil {
 		t.Fatal(err)
 	}
-	w := NewStructuredWriterWithPublisher(exec.ID, task.ID, env.Executions, t.Context(), time.Hour, nil)
+	w := NewStructuredWriterWithPublisher(exec.ID, task.ID, env.Executions, testOrgContext(t), time.Hour, nil)
 	t.Cleanup(w.Stop)
 	if w.structured == nil {
 		t.Fatal("structured storage not enabled")
@@ -75,7 +80,7 @@ func TestStructuredWriterDurablePartialAndCompletion(t *testing.T) {
 		WriteEvent(w, e, false)
 		WriteEvent(old, e, false)
 		w.flushPeriodicOnce()
-		saved, err := env.Executions.GetByID(t.Context(), exec.ID)
+		saved, err := env.Executions.GetByID(testOrgContext(t), exec.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,14 +95,14 @@ func TestStructuredWriterDurablePartialAndCompletion(t *testing.T) {
 	if got != old.String() {
 		t.Fatal("final output differs")
 	}
-	before, err := env.Executions.ReadConversationChanges(t.Context(), models.ConversationOwner{ExecutionID: exec.ID}, models.ConversationDisplay, 0, 100)
+	before, err := env.Executions.ReadConversationChanges(testOrgContext(t), models.ConversationOwner{ExecutionID: exec.ID}, models.ConversationDisplay, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.Executions.Complete(t.Context(), exec.ID, models.ExecCompleted, got, "", 0, 0); err != nil {
+	if err := env.Executions.Complete(testOrgContext(t), exec.ID, models.ExecCompleted, got, "", 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	after, err := env.Executions.ReadConversationChanges(t.Context(), models.ConversationOwner{ExecutionID: exec.ID}, models.ConversationDisplay, 0, 100)
+	after, err := env.Executions.ReadConversationChanges(testOrgContext(t), models.ConversationOwner{ExecutionID: exec.ID}, models.ConversationDisplay, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,14 +132,14 @@ func TestStructuredWriterReleasesCompletedGroups(t *testing.T) {
 			t.Fatal("completed display data retained")
 		}
 	}
-	replay, err := env.Executions.ReadOutputAfter(t.Context(), exec.ID, 0)
+	replay, err := env.Executions.ReadOutputAfter(testOrgContext(t), exec.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if replay.Output != expected.String() || replay.Total != expected.Len() {
 		t.Fatal("durable replay mismatch")
 	}
-	resumed := NewStructuredWriterWithPublisher(exec.ID, exec.TaskID, env.Executions, t.Context(), time.Hour, nil)
+	resumed := NewStructuredWriterWithPublisher(exec.ID, exec.TaskID, env.Executions, testOrgContext(t), time.Hour, nil)
 	defer resumed.Stop()
 	if resumed.structured == nil || resumed.buf.Len() != 0 {
 		t.Fatal("resume retained full buffer")
@@ -187,7 +192,7 @@ func TestStructuredWriterUncertainCommitRetry(t *testing.T) {
 	if got != "first second" {
 		t.Fatalf("retry output %q", got)
 	}
-	saved, err := env.Executions.GetByID(t.Context(), exec.ID)
+	saved, err := env.Executions.GetByID(testOrgContext(t), exec.ID)
 	if err != nil || saved.Output != got {
 		t.Fatal("incorrect stored retry")
 	}
@@ -222,7 +227,7 @@ func TestStructuredWriterBackgroundSaveDoesNotHoldWriterLock(t *testing.T) {
 
 func TestStructuredWriterCancellationPersistsPartialOutput(t *testing.T) {
 	_, env, exec := structuredTestWriter(t)
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	w := NewStructuredWriterWithPublisher(exec.ID, exec.TaskID, env.Executions, ctx, time.Hour, nil)
 	defer w.Stop()
 	WriteEvent(w, Event{Type: EventThinkingOpen}, false)
@@ -232,14 +237,14 @@ func TestStructuredWriterCancellationPersistsPartialOutput(t *testing.T) {
 	if err := w.PersistenceError(); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := env.Executions.GetByID(t.Context(), exec.ID)
+	saved, err := env.Executions.GetByID(testOrgContext(t), exec.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(saved.Output, "unfinished reasoning") {
 		t.Fatal("cancellation lost partial output")
 	}
-	if err := env.Executions.Complete(t.Context(), exec.ID, models.ExecCompleted, "", "", 0, 0); err != nil {
+	if err := env.Executions.Complete(testOrgContext(t), exec.ID, models.ExecCompleted, "", "", 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	w.mu.Lock()
@@ -250,7 +255,7 @@ func TestStructuredWriterCancellationPersistsPartialOutput(t *testing.T) {
 	if w.PersistenceError() == nil {
 		t.Fatal("late writes must fail")
 	}
-	after, err := env.Executions.GetByID(t.Context(), exec.ID)
+	after, err := env.Executions.GetByID(testOrgContext(t), exec.ID)
 	if err != nil || after.Output != saved.Output {
 		t.Fatal("late write changed completed transcript")
 	}
@@ -277,7 +282,7 @@ func TestStructuredWriterCompactionPreservesDisplay(t *testing.T) {
 
 func TestStructuredWriterTimerSavesUnfinishedMessage(t *testing.T) {
 	original, env, exec := structuredTestWriter(t)
-	w := NewStructuredWriterWithPublisher(exec.ID, exec.TaskID, env.Executions, t.Context(), 5*time.Millisecond, nil)
+	w := NewStructuredWriterWithPublisher(exec.ID, exec.TaskID, env.Executions, testOrgContext(t), 5*time.Millisecond, nil)
 	defer w.Stop()
 	_ = original // idle helper writer performs no appends
 	WriteEvent(w, Event{Type: EventThinkingOpen}, false)
@@ -290,7 +295,7 @@ func TestStructuredWriterTimerSavesUnfinishedMessage(t *testing.T) {
 		case <-deadline:
 			t.Fatal("background writer failed to persist partial message")
 		case <-tick.C:
-			saved, err := env.Executions.ReadOutputAfter(t.Context(), exec.ID, 0)
+			saved, err := env.Executions.ReadOutputAfter(testOrgContext(t), exec.ID, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -318,7 +323,7 @@ func TestStructuredWriterPagedPlanAndReconnect(t *testing.T) {
 	reader := env.Executions.(interface {
 		ReadProjectDisplayTail(context.Context, string, string, int64, int) (models.DisplayTail, error)
 	})
-	page, err := reader.ReadProjectDisplayTail(t.Context(), "default", exec.ID, 0, 1024)
+	page, err := reader.ReadProjectDisplayTail(testOrgContext(t), "default", exec.ID, 0, 1024)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +337,7 @@ func TestStructuredWriterPagedPlanAndReconnect(t *testing.T) {
 		if page.Before == 0 {
 			break
 		}
-		next, err := reader.ReadProjectDisplayTail(t.Context(), "default", exec.ID, page.Before, 1024)
+		next, err := reader.ReadProjectDisplayTail(testOrgContext(t), "default", exec.ID, page.Before, 1024)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -347,7 +352,7 @@ func TestStructuredWriterPagedPlanAndReconnect(t *testing.T) {
 	}
 	WriteEvent(w, Event{Type: EventTextDelta, Text: "latest"}, false)
 	w.flushPeriodicOnce()
-	delta, err := env.Executions.ReadOutputAfter(t.Context(), exec.ID, int(offset))
+	delta, err := env.Executions.ReadOutputAfter(testOrgContext(t), exec.ID, int(offset))
 	if err != nil || delta.Output != "latest" {
 		t.Fatalf("reconnect: %v %#v", err, delta)
 	}
