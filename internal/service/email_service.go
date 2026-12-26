@@ -341,49 +341,50 @@ func (cfg EmailRuntimeConfig) Configured() bool {
 	return strings.TrimSpace(cfg.Address) != "" && strings.TrimSpace(cfg.Password) != "" && strings.TrimSpace(cfg.IMAPHost) != "" && strings.TrimSpace(cfg.SMTPHost) != ""
 }
 
-func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) {
+func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) error {
 	if _, ok := ctx.Value(mailboxKey{}).(mailboxPoll); s.channelMessageRouter != nil && !ok {
-		return
+		return channel.ErrUnavailable
 	}
 	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
-		return
+		return channel.ErrUnavailable
 	}
 	client, err := s.connectIMAP(ctx, cfg)
 	if err != nil {
 		applog.Infof("[email] IMAP connection failed: %v", err)
-		return
+		return err
 	}
 	defer client.Logout()
 	stop := context.AfterFunc(ctx, func() { terminateEmailIMAPClient(client) })
 	defer stop()
 	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
-		return
+		return channel.ErrUnavailable
 	}
 	mailbox, err := client.Select("INBOX", false)
 	if err != nil {
 		applog.Infof("[email] select inbox failed: %v", err)
-		return
+		return err
 	}
 	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
-		return
+		return channel.ErrUnavailable
 	}
 	uids, err := client.UidSearch(unseenCriteria())
-	if err != nil || len(uids) == 0 {
-		if err != nil {
-			applog.Infof("[email] search unread failed: %v", err)
-		}
-		return
+	if err != nil {
+		applog.Infof("[email] search unread failed: %v", err)
+		return err
+	}
+	if len(uids) == 0 {
+		return ctx.Err()
 	}
 	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
-		return
+		return channel.ErrUnavailable
 	}
 	metadata, err := fetchEmailMessageMetadata(client, uids)
 	if err != nil {
 		applog.Infof("[email] fetch message metadata failed: %v", err)
-		return
+		return err
 	}
 	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
-		return
+		return channel.ErrUnavailable
 	}
 
 	// Use the connection snapshot for the entire poll.
@@ -392,9 +393,9 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) {
 		mailboxIdentity = "mail:" + p.c.ID
 	}
 	selfAddress := persistence.NormalizeEmailAddress(cfg.Address)
-	acknowledgementSet, unresolved := s.filterEmailReceiptCandidates(ctx, mailboxIdentity, mailbox.UidValidity, metadata)
+	acknowledgementSet, unresolved, pollErr := s.filterEmailReceiptCandidates(ctx, mailboxIdentity, mailbox.UidValidity, metadata)
 	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
-		return
+		return channel.ErrUnavailable
 	}
 
 	if len(unresolved) > 0 {
@@ -405,9 +406,10 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) {
 		messages, err := s.fetchEmailMessages(client, uids, cfg.SkipAttachments)
 		if err != nil {
 			applog.Infof("[email] fetch messages failed: %v", err)
+			pollErr = err
 		} else {
 			if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
-				return
+				return channel.ErrUnavailable
 			}
 			messagesByUID := make(map[uint32]fetchedEmailMessage, len(messages))
 			for _, fetched := range messages {
@@ -415,7 +417,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) {
 			}
 			for _, candidate := range unresolved {
 				if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
-					return
+					return channel.ErrUnavailable
 				}
 				fetched, ok := messagesByUID[candidate.UID]
 				if !ok || fetched.UID != candidate.UID {
@@ -435,6 +437,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) {
 					received, err := s.emailInboundReceiptStore.Exists(ctx, mailboxIdentity, messageKey)
 					if err != nil {
 						applog.Infof("[email] check receipt for message UID %d failed: %v", fetched.UID, err)
+						pollErr = err
 						continue
 					}
 					if received {
@@ -451,6 +454,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) {
 				if result.handled && s.emailInboundReceiptStore != nil && !result.receiptRecorded {
 					if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, messageKey); err != nil {
 						applog.Infof("[email] record receipt for message UID %d failed: %v", fetched.UID, err)
+						pollErr = err
 					}
 				}
 				if !result.handled {
@@ -461,7 +465,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) {
 		}
 	}
 	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
-		return
+		return channel.ErrUnavailable
 	}
 	acknowledgementUIDs := make([]uint32, 0, len(acknowledgementSet))
 	for _, meta := range metadata {
@@ -472,10 +476,13 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) {
 	if len(acknowledgementUIDs) > 0 {
 		if err := storeSeen(client, acknowledgementUIDs); err != nil {
 			applog.Infof("[email] mark %d handled messages seen failed: %v", len(acknowledgementUIDs), err)
+			return err
 		}
 	}
+	return pollErr
 }
-func (s *EmailService) filterEmailReceiptCandidates(ctx context.Context, mailboxAddress string, uidValidity uint32, metadata []emailMessageMetadata) (map[uint32]struct{}, []emailMessageCandidate) {
+
+func (s *EmailService) filterEmailReceiptCandidates(ctx context.Context, mailboxAddress string, uidValidity uint32, metadata []emailMessageMetadata) (map[uint32]struct{}, []emailMessageCandidate, error) {
 	acknowledgementSet := make(map[uint32]struct{}, len(metadata))
 	metadataCandidates := make([]emailMessageCandidate, 0, len(metadata))
 	stableKeys := make([]string, 0, len(metadata))
@@ -509,7 +516,10 @@ func (s *EmailService) filterEmailReceiptCandidates(ctx context.Context, mailbox
 		}
 		unresolved = append(unresolved, candidate)
 	}
-	return acknowledgementSet, unresolved
+	if len(failedReceiptKeys) > 0 {
+		return acknowledgementSet, unresolved, channel.ErrUnavailable
+	}
+	return acknowledgementSet, unresolved, nil
 }
 
 func (s *EmailService) emailInboundReceiptPresence(ctx context.Context, mailboxAddress string, messageKeys []string) (map[string]struct{}, map[string]struct{}) {
@@ -593,13 +603,25 @@ func defaultEmailIMAPConnect(ctx context.Context, cfg EmailRuntimeConfig) (email
 	}
 	if err := client.Login(cfg.Address, cfg.Password); err != nil {
 		_ = client.Logout()
-		return nil, fmt.Errorf("login IMAP: %w", err)
+		return nil, emailLoginError(err)
 	}
 	if err := ctx.Err(); err != nil {
 		_ = client.Terminate()
 		return nil, err
 	}
 	return client, nil
+}
+
+// go-imap v1 returns the server's LOGIN text as an untyped error. Only
+// explicit credential rejections should stop retries. Never show the raw text.
+func emailLoginError(err error) error {
+	text := strings.ToLower(err.Error())
+	for _, rejection := range []string{"authenticationfailed", "authentication failed", "invalid credentials", "invalid login", "login failed", "incorrect password", "invalid password", "username and password not accepted"} {
+		if strings.Contains(text, rejection) {
+			return channel.ErrAuthentication
+		}
+	}
+	return fmt.Errorf("login IMAP: %w", err)
 }
 
 type emailMessageMetadata struct {

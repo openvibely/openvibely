@@ -47,8 +47,11 @@ func (n *NativeAccounts) openMailbox(ctx context.Context, c channel.Connection) 
 }
 func (m *mailboxRuntime) Identity() (string, string) { return m.c.Scope, m.c.Account }
 func (m *mailboxRuntime) Close()                     {}
+func (m *mailboxRuntime) ReadyOnPulse() bool {
+	return m.base.channelMessageRouter.authOff && !m.base.requiresVerifiedEmailIdentity()
+}
 func (m *mailboxRuntime) Run(ctx context.Context, g channel.Generation) error {
-	if !m.base.channelMessageRouter.authOff || m.base.requiresVerifiedEmailIdentity() {
+	if !m.ReadyOnPulse() {
 		<-ctx.Done()
 		return ctx.Err()
 	}
@@ -68,7 +71,9 @@ func (m *mailboxRuntime) Run(ctx context.Context, g channel.Generation) error {
 		if !assigned {
 			return channel.ErrTerminal
 		}
-		m.base.pollOnce(ctx, m.cfg)
+		if err := m.base.pollOnce(ctx, m.cfg); err != nil {
+			return err
+		}
 		if !g.Pulse() {
 			return channel.ErrConflict
 		}

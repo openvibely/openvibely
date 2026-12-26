@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -465,4 +466,61 @@ func TestNativeChannelMailboxPollingRequiresAssignment(t *testing.T) {
 	require.NoError(t, r.ReloadConnections(ctx))
 	require.Equal(t, "stopped", m.Status(id, 0).State)
 	require.Empty(t, polls)
+}
+
+func TestNativeChannelMailboxPollHealth(t *testing.T) {
+	h := newEmailPollReceiptTestHarness(t)
+	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := h.env.ChannelConnections
+	m := channel.NewManager(1, db)
+	defer m.Shutdown(ctx)
+	r := NewChannelMessageRouter(h.env.ChannelTargets, h.env.Settings)
+	r.SetProjectAuthorization(NewProjectAccessService(h.env.ProjectAccess), true)
+	r.ConfigureConnections(db, m, db.Authorize)
+	h.svc.SetChannelMessageRouter(r)
+	r.OpenNative(h.svc, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	results := make(chan error, 1)
+	h.svc.connectIMAP = func(ctx context.Context, _ EmailRuntimeConfig) (emailIMAPClient, error) {
+		if ctx.Value(mailboxKey{}) != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case err := <-results:
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		return newFakeEmailIMAPClient(), nil
+	}
+	project := h.project.ID
+	cfg := EmailRuntimeConfig{Address: "bot@example.com", Password: "fixture", IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", IMAPPort: 993, SMTPPort: 587}
+	require.NoError(t, r.ManageNative(ctx, project, NativeChange{Provider: "email", Operation: "save", Assignment: channel.Assignment{Active: true}, Email: cfg}))
+	cards := r.NativeAccounts(ctx, project)
+	require.Len(t, cards, 1)
+	id := cards[0].Connection.ID
+	check := func(state, label string) {
+		t.Helper()
+		require.Eventually(t, func() bool { return m.Status(id, 0).State == state }, 4*time.Second, 5*time.Millisecond)
+		cards := r.NativeAccounts(ctx, project)
+		require.Len(t, cards, 1)
+		require.Equal(t, label, cards[0].Status)
+		require.Equal(t, state == "ready", cards[0].Running)
+		require.Equal(t, state == "ready", r.EmailProjectStatus(ctx, project).Running)
+	}
+	check("starting", "Connecting")
+	results <- emailLoginError(io.ErrUnexpectedEOF)
+	check("backoff", "Reconnecting")
+	require.True(t, m.Status(id, 0).LastSuccess.IsZero())
+	results <- nil // An empty inbox is a successful poll.
+	check("ready", "")
+	require.False(t, m.Status(id, 0).LastSuccess.IsZero())
+	require.Zero(t, m.Status(id, 0).Retries)
+	results <- emailLoginError(errors.New("Invalid credentials"))
+	require.NoError(t, m.Reconnect(id))
+	check("authentication_failed", "Authentication failed")
+	require.True(t, m.Status(id, 0).LastSuccess.IsZero())
+	results <- nil
+	require.NoError(t, m.Reconnect(id))
+	check("ready", "")
 }

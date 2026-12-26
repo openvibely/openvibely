@@ -14,6 +14,7 @@ var ErrUnavailable = errors.New("channel connection unavailable or ambiguous")
 var ErrConflict = errors.New("channel revision or ownership changed")
 var ErrConfigChanged = errors.New("channel configuration changed before dispatch")
 var ErrRefreshPending = errors.New("temporary OAuth refresh failure")
+var ErrAuthentication = errors.New("channel authentication failed")
 var ErrTerminal = errors.New("channel credentials revoked or configuration invalid")
 
 type Connection struct {

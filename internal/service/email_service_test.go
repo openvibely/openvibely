@@ -217,7 +217,7 @@ func TestEmailPollOnceFailsClosedWhenReceiptBatchFails(t *testing.T) {
 	}
 	svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
 
-	svc.pollOnce(context.Background(), EmailRuntimeConfig{Address: "bot@example.com", IMAPHost: "imap.example.com"})
+	require.Error(t, svc.pollOnce(context.Background(), EmailRuntimeConfig{Address: "bot@example.com", IMAPHost: "imap.example.com"}))
 
 	assert.Zero(t, processed, "a failed receipt batch must not proceed to durable work")
 	assert.Zero(t, client.fullBodyFetches, "a failed receipt batch must not fetch bodies")
@@ -456,7 +456,7 @@ func TestEmailPollOnceRecordsMIMEMessageIDAfterUIDMetadataFallback(t *testing.T)
 	h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
 	cfg := EmailRuntimeConfig{Address: "bot@example.com", IMAPHost: "imap.example.com"}
 
-	h.svc.pollOnce(h.ctx, cfg)
+	require.Error(t, h.svc.pollOnce(h.ctx, cfg))
 
 	assert.Empty(t, client.seenIDs(), "store failure leaves the canonical handoff unread for acknowledgement retry")
 	assert.Equal(t, 2, h.receipts.existsCalls, "the first poll point-checks the provisional UID and then the canonical MIME key")
@@ -476,7 +476,7 @@ func TestEmailPollOnceRecordsMIMEMessageIDAfterUIDMetadataFallback(t *testing.T)
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 
-	h.svc.pollOnce(h.ctx, cfg)
+	require.NoError(t, h.svc.pollOnce(h.ctx, cfg))
 
 	assert.Equal(t, []uint32{101}, client.seenIDs())
 	assert.Equal(t, 4, h.receipts.existsCalls, "receipt recovery point-checks the provisional and canonical MIME identities")

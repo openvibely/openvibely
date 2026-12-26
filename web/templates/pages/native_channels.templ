@@ -42,9 +42,11 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 					}
 					if !c.Enabled {
 						<span class="badge badge-sm badge-ghost">Disabled</span>
+					} else if a.Status != "" {
+						<span class="badge badge-sm badge-warning">{ a.Status }</span>
 					} else if a.Running {
 						<span class="badge badge-sm badge-success">Connected</span>
-					} else {
+					} else if a.Assignment.Active || c.Provider != "email" {
 						<span class="badge badge-sm badge-warning">Configured</span>
 					}
 				</div>

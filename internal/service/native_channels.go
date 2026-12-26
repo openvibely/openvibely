@@ -38,6 +38,7 @@ type NativeAccount struct {
 	Connection channel.Connection
 	Assignment channel.Assignment
 	Running    bool
+	Status     string
 }
 
 func (r *ChannelMessageRouter) OpenNative(mail *EmailService, github *GitHubService, key string) {
@@ -75,12 +76,31 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 			continue
 		}
 		running := c.Enabled && a.Active
-		if c.Provider == "email" {
-			running = running && r.manager.Status(c.ID, 0).State == "ready"
+		var status string
+		if c.Provider == "email" && running {
+			health := r.manager.Status(c.ID, 0)
+			running = health.State == "ready"
+			switch health.State {
+			case "authentication_failed":
+				status = "Authentication failed"
+			case "backoff":
+				status = "Reconnecting"
+			case "starting":
+				status = "Connecting"
+				if health.Retries > 0 {
+					status = "Reconnecting"
+				}
+			case "disconnected":
+				status = "Disconnected"
+			case "ready":
+				if !r.authOff || r.native.mail.requiresVerifiedEmailIdentity() {
+					status = "Outbound only"
+				}
+			}
 		}
 		c.Config = ""
 		c.CredentialRef = ""
-		out = append(out, NativeAccount{c, a, running})
+		out = append(out, NativeAccount{Connection: c, Assignment: a, Running: running, Status: status})
 	}
 	return out
 }

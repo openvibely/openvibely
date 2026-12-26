@@ -15,12 +15,14 @@ import (
 func TestNativeChannelsBrowser(t *testing.T) {
 	v := defaultChannelsSettingsView("p")
 	v.NativeAvailable = true
-	for _, id := range []string{"one", "two"} {
-		v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Connection: channel.Connection{ID: id, DisplayName: id + "@example.org", Provider: "email", Enabled: true}, Assignment: channel.Assignment{Active: true}})
+	for i, id := range []string{"one", "two"} {
+		v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Status: []string{"Authentication failed", "Reconnecting"}[i], Connection: channel.Connection{ID: id, DisplayName: id + "@example.org", Provider: "email", Enabled: true}, Assignment: channel.Assignment{Active: true}})
 	}
 	var buf bytes.Buffer
 	require.NoError(t, SettingsContent(v).Render(context.Background(), &buf))
 	require.NotContains(t, buf.String(), "email_config_modal")
+	require.Contains(t, buf.String(), ">Authentication failed</span>")
+	require.Contains(t, buf.String(), ">Reconnecting</span>")
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.FileServer(http.Dir("../../static/dist")).ServeHTTP(w, r)

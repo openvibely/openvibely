@@ -52,6 +52,7 @@ func (g Generation) Pulse() bool {
 	if m.slots[s.conn.ID] != s || s.ctx.Err() != nil || s.health.Generation != g.attempt || s.runtime == nil || s.attemptCtx.Err() != nil {
 		return false
 	}
+	s.health.State = "ready"
 	s.health.LastSuccess = time.Now()
 	// Opening alone does not prove the listener can process events.
 	s.health.Retries = 0
@@ -264,6 +265,11 @@ func (m *Manager) loop(s *slot, f Factory) {
 			return
 		}
 		m.mu.Lock()
+		if errors.Is(err, ErrAuthentication) {
+			s.health.State = "authentication_failed"
+			m.mu.Unlock()
+			return
+		}
 		// Idle grant recovery can outlast the normal startup retry window.
 		if errors.Is(err, ErrTerminal) || (s.health.Retries >= 7 && !errors.Is(err, ErrRefreshPending)) {
 			s.health.State = "disconnected"
@@ -320,12 +326,17 @@ func (m *Manager) attempt(s *slot, f Factory) error {
 		return err
 	}
 	defer r.Close()
+	listener, polling := r.(interface{ ReadyOnPulse() bool })
+	waitForPulse := polling && listener.ReadyOnPulse()
 	m.mu.Lock()
 	s.runtime = r
 	s.attemptCtx = ctx
 	s.lease = token
-	s.health.State = "ready"
-	s.health.LastSuccess = time.Now()
+	// Some providers open local settings before contacting their server.
+	if !waitForPulse {
+		s.health.State = "ready"
+		s.health.LastSuccess = time.Now()
+	}
 	g := Generation{m, s, token, s.health.Generation}
 	m.mu.Unlock()
 	err = r.Run(ctx, g)
