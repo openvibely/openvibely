@@ -182,13 +182,22 @@ func TestStartXDeployment(t *testing.T) {
 	xRequest(t, inst, xStartPath, 403, "server.example", "https://server.example")
 	inst.Shutdown()
 	cfg.AuthTrustedProxies = "127.0.0.1/32"
-	t.Setenv("OV_X_REDIRECT_URI", "https://public.example/channels/x/oauth/callback")
+	t.Setenv("OV_X_REDIRECT_URI", "https://public.example:443/channels/x/oauth/callback")
 	inst, err = startTestServer(t, t.Context(), cfg)
 	require.NoError(t, err)
 	defer inst.Shutdown()
 	h, _ = xRequest(t, inst, xAccountsPath, 200, "", "")
 	require.Equal(t, os.Getenv("OV_X_REDIRECT_URI"), h.Get("X-OV-X-Callback"))
-	xRequest(t, inst, xStartPath, 200, "public.example", "https://public.example")
+	xRequest(t, inst, xStartPath, 403, "public.example:8443", "https://public.example")
+	xRequest(t, inst, xStartPath, 403, "public.example", "https://public.example:8443")
+	xRequest(t, inst, xStartPath, 403, "public.example", "https://public.example/")
+	xRequest(t, inst, xStartPath, 200, "public.example:443", "https://public.example")
+	_, body := xRequest(t, inst, xStartPath, 200, "public.example", "https://public.example")
+	var reply struct{ URL string }
+	require.NoError(t, json.Unmarshal([]byte(body), &reply))
+	u, err := url.Parse(reply.URL)
+	require.NoError(t, err)
+	require.Equal(t, os.Getenv("OV_X_REDIRECT_URI"), u.Query().Get("redirect_uri"))
 	require.NoFileExists(t, filepath.Join(cfg.AppDataDir, xKeyFile))
 }
 
