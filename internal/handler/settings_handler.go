@@ -362,20 +362,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	discordStatus := service.DiscordConnectionStatus{SendResponses: true}
 	discordBotToken := ""
 	discordSendResponses := true
-	var xCards []pages.XAccountCard
-	if h.xAccounts != nil {
-		accounts, _ := h.xConfiguredAccounts(ctx, resolvedProjectID)
-		for _, a := range accounts {
-			xCards = append(xCards, pages.XAccountCard{
-				Selection:         pages.XAccountSelection(a.Connection.ID, a.Connection.Revision),
-				RequiresReconnect: a.RequiresReconnect(),
-				Status: service.XConnectionStatus{
-					Configured: true, Connected: xAccountConnected(a), Username: a.Connection.DisplayName,
-					Streaming: a.Streaming, Polling: a.PollHealthy, LastError: a.Problem,
-				},
-			})
-		}
-	}
+	xCards := h.xAccountCards(ctx, resolvedProjectID)
 	emailStatus := service.EmailConnectionStatus{Provider: service.EmailProviderCustom, IMAPPort: 993, SMTPPort: 587}
 	emailPasswordValue := ""
 	emailHasPassword := false
@@ -1431,4 +1418,27 @@ func (h *Handler) configuredAppBaseURL() string {
 func templateEscape(s string) string {
 	replacer := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;")
 	return replacer.Replace(s)
+}
+
+func (h *Handler) xAccountCards(ctx context.Context, projectID string) []pages.XAccountCard {
+	var xCards []pages.XAccountCard
+	if h.xAccounts != nil {
+		accounts, _ := h.xConfiguredAccounts(ctx, projectID)
+		for _, a := range accounts {
+			var targetID string
+			if a.Connection.Enabled && !a.RequiresReconnect() {
+				targetID = a.Connection.ID
+			}
+			xCards = append(xCards, pages.XAccountCard{
+				TargetConnectionID: targetID,
+				Selection:          pages.XAccountSelection(a.Connection.ID, a.Connection.Revision),
+				RequiresReconnect:  a.RequiresReconnect(),
+				Status: service.XConnectionStatus{
+					Configured: true, Connected: xAccountConnected(a), Username: a.Connection.DisplayName,
+					Streaming: a.Streaming, Polling: a.PollHealthy, LastError: a.Problem,
+				},
+			})
+		}
+	}
+	return xCards
 }

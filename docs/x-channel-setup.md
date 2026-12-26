@@ -100,6 +100,8 @@ Inspect `Streaming`, `Polling`, `Problem`, `StreamRetryAt`, `Paused`, `RateLimit
 
 ## Actions and approvals
 
+In **Settings → Outbound Message Targets**, select X and choose the posting account. A single available account is preselected. Give the target a name such as `announcements`, add it and save the settings. Send to `x:#announcements` to use that account. If an older target shows **Select X account**, edit it, choose the account, update the target and save. Disabling or disconnecting that account blocks the alias until you restore it or explicitly change the destination.
+
 Use `send_message` with a saved connection-bound alias or `x:me` for an original post. Select a unique account or set a project default. Pin scheduled work to a saved account-specific target. Scheduled `send_message` posts to a managed X account use the delivery queue. A posting rate limit delays retry until the reset time, with up to five attempts including the first. If approval is required, the post stays queued until you approve it in Alerts. Waiting for approval does not count as a send attempt. A confirmed rate limit can retry under the same approval while it remains valid. A result with `queued: true` and a `delivery_id` means the post is awaiting approval or retry. Do not submit it again. The send audit uses that delivery ID and updates the same entry as the queue retries, succeeds or stops. Unconfirmed posts are never retried automatically. A failed bound send cannot switch identities. Use `x:reply:POST_ID` from the original X conversation and `x:user:USER_ID` for a direct message. Explicit reads never feed inbound work.
 
 | Operation | Additional scopes and restrictions |
