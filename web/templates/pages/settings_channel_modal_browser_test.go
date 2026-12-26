@@ -121,12 +121,14 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    window.openVibelyConfirm=confirm;
    x.close();await wait();
    window.fetch = async (_, options) => {
-     if (!options?.body) return Response.json([]);
+     if (!options?.body) return Response.json([], {headers:{'X-OV-X-Callback':location.origin+'/channels/x/oauth/callback'}});
      const body = JSON.parse(options.body);
      assert(body.Operation === 'lookup_app', 'Unexpected app operation');
      return Response.json({AppCap:body.Client === 'shared' ? 5000 : 0});
    };
    x.openAccount();await wait();
+   const callback = x.querySelector('[data-x-callback]');
+   assert(!callback.hidden && callback.querySelector('input').value === location.origin+'/channels/x/oauth/callback', 'Registration URL missing');
    const enterClient = async client => {
      form.Client.value = client;form.Client.dispatchEvent(new Event('input'));
      assert(connect.disabled, 'Can submit before app lookup');
@@ -137,6 +139,11 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    assert(form.AppCap.value === '5000' && form.AppCap.readOnly && x.querySelector('[data-x-secrets]').hidden, 'Missing cross-project app settings');
    await enterClient('new');
    assert(!form.AppCap.value && !form.AppCap.readOnly && !x.querySelector('[data-x-secrets]').hidden, 'New app fields unavailable');
+   x.close();await wait();
+   window.fetch = async () => Response.json([], {headers:{'X-OV-X-Setup-Error':'Restore x-grant.key'}});
+   x.openAccount();await wait();
+   assert(!x.querySelector('[data-x-fields]').hidden && !form.Client.matches(':disabled') && connect.disabled,'Invalid key hid form or enabled OAuth');
+   assert(x.querySelector('[data-x-setup-error]').textContent==='Restore x-grant.key' && callback.hidden, 'Setup error missing or stale URL');
    x.close();await wait();
    window.fetch = originalFetch;
    const prompt = () => field('delete_channel_confirm_modal').querySelector('p').textContent.trim();

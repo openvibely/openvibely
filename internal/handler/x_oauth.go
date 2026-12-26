@@ -19,14 +19,31 @@ import (
 )
 
 func (h *Handler) SetXAccounts(x *service.XAccounts) { h.xAccounts = x }
+
+func (h *Handler) xSetupProblem() string {
+	if h.localServicesAllowed != nil && !h.localServicesAllowed() {
+		return "Local services are paused. Enable local services on this server before connecting X."
+	}
+	return h.xAccounts.SetupProblem()
+}
+
+func (h *Handler) xCallbackOrigin(req *http.Request) bool {
+	scheme := "http"
+	if req.TLS != nil || (h.organizationSvc != nil && h.organizationSvc.TrustedProxyPeer(req.RemoteAddr) && req.Header.Get("X-Forwarded-Proto") == "https") {
+		scheme = "https"
+	}
+	return h.xAccounts.CallbackOrigin(scheme, req.Host)
+}
+
 func (h *Handler) xAccountsAPI(c echo.Context) error {
 	req := c.Request()
 	ctx := h.projectRuntimePrincipalContext(req.Context())
 	c.Response().Header().Set("Cache-Control", "no-store")
 	c.Response().Header().Set("Referrer-Policy", "no-referrer")
 	x := h.xAccounts
-	if x == nil || h.localServicesAllowed != nil && !h.localServicesAllowed() {
-		return echo.NewHTTPError(503, "X OAuth unavailable")
+	problem := h.xSetupProblem()
+	if x == nil || problem != "" && c.Path() != "/channels/x/accounts" {
+		return echo.NewHTTPError(503, problem)
 	}
 	project := c.QueryParam("project_id")
 	decode := func(v any) bool {
@@ -57,8 +74,8 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 	var err error
 	switch c.Path() {
 	case "/channels/x/oauth/start":
-		if !x.CallbackOrigin(c.Scheme(), req.Host) {
-			return echo.NewHTTPError(403, "X callback origin mismatch")
+		if !h.xCallbackOrigin(req) || req.Header.Get("Origin") != "" && req.Header.Get("Origin") != strings.TrimSuffix(x.CallbackURL(), "/channels/x/oauth/callback") {
+			return echo.NewHTTPError(403, "X callback origin mismatch. Open Channels at the registered callback origin. For HTTPS proxies, check AUTH_TRUSTED_PROXIES and X-Forwarded-Proto.")
 		}
 		var in service.XConnect
 		if !decode(&in) || !prepareAuthors(in.Settings) {
@@ -74,7 +91,7 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 			result = map[string]string{"url": redirect}
 		}
 	case "/channels/x/oauth/callback":
-		if !x.CallbackOrigin(c.Scheme(), req.Host) {
+		if !h.xCallbackOrigin(req) {
 			return echo.NewHTTPError(403, "X callback origin mismatch")
 		}
 		q := c.QueryParams()
@@ -112,10 +129,20 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 	case "/channels/x/accounts":
 		if req.Method == http.MethodGet {
 			result, err = x.List(ctx, project)
+			if err == nil {
+				// Keep the account array compatible with existing API clients.
+				c.Response().Header().Set("X-OV-X-Callback", x.CallbackURL())
+				if problem != "" {
+					c.Response().Header().Set("X-OV-X-Setup-Error", problem)
+				}
+			}
 		} else {
 			var in service.XManage
 			if !decode(&in) || !prepareAuthors(in.Settings) {
 				return echo.NewHTTPError(400, "Invalid X operation")
+			}
+			if problem != "" && in.Operation != "lookup_app" {
+				return echo.NewHTTPError(503, problem)
 			}
 			result, err = x.Manage(ctx, project, in)
 		}

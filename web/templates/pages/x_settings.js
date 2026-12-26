@@ -7,6 +7,8 @@
   const f = form.elements,
     project = f.project,
     account = f.account,
+    callback = $('[data-x-callback]'),
+    setupError = $('[data-x-setup-error]'),
     message = $('[data-x-message]');
   let accounts = [],
     current,
@@ -65,7 +67,7 @@
     message.classList.toggle('text-error', failed);
     if (text) message.scrollIntoView({ block: 'nearest' });
   }
-  async function api(path, body) {
+  async function api(path, body, onHeaders) {
     const res = await fetch(
       '/channels/x/' + path + params(),
       body
@@ -74,6 +76,7 @@
     );
     const result = await res.json();
     if (!res.ok) throw Error(result.message || 'X request failed');
+    onHeaders?.(res.headers);
     return result;
   }
   function identity() {
@@ -121,7 +124,7 @@
     if (Object.keys(settings).length) return settings;
   }
   function updateSave() {
-    save.disabled = fields.disabled || fields.hidden || checkingApp;
+    save.disabled = fields.disabled || fields.hidden || checkingApp || !setupError.hidden;
     const unchanged = current && !pendingSettings() && f.AppCap.valueAsNumber === current.AppCap &&
       JSON.stringify(accountSettings()) === originalAccount;
     save.textContent = unchanged ? 'Reconnect X' : 'Save';
@@ -197,6 +200,7 @@
   }
   account.onchange = () => configure(accounts.find((a) => a.Connection.ID === account.value));
   function load(target, callbackStatus) {
+    setupError.hidden = callback.hidden = true;
     configure(null);
     account.replaceChildren(new Option('New account', ''));
     accounts = [];
@@ -205,7 +209,18 @@
     save.disabled = true;
     if (!project.value) return;
     run(async (active) => {
-      const rows = await api('accounts');
+      const rows = await api('accounts', null, (headers) => {
+        if (!active()) return;
+        const url = headers.get('X-OV-X-Callback');
+        callback.hidden = !url;
+        callback.querySelector('input').value = url || '';
+        let problem = headers.get('X-OV-X-Setup-Error');
+        if (!problem && url && new URL(url).origin !== location.origin) {
+          problem = `Open Channels at ${new URL(url).origin} to connect X, or correct APP_BASE_URL or OV_X_REDIRECT_URI and restart.`;
+        }
+        setupError.textContent = problem || '';
+        setupError.hidden = !problem;
+      });
       if (!active()) return;
       accounts = rows || [];
       const a = accounts.find((a) => (callbackStatus ? a.Connection.ID === target : selection(a) === target));
