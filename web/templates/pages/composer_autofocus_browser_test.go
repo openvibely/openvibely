@@ -25,13 +25,14 @@ import (
 )
 
 type composerFocusCDP struct {
-	t           *testing.T
-	ctx         context.Context
-	conn        *websocket.Conn
-	nextID      int
-	events      []string
-	loads       int
-	traceStream string
+	t             *testing.T
+	ctx           context.Context
+	conn          *websocket.Conn
+	nextID        int
+	events        []string
+	loads         int
+	traceStream   string
+	budgetExpired bool
 }
 
 func (c *composerFocusCDP) captureEvent(message []byte) {
@@ -43,6 +44,8 @@ func (c *composerFocusCDP) captureEvent(message []byte) {
 		return
 	}
 	switch event.Method {
+	case "Emulation.virtualTimeBudgetExpired":
+		c.budgetExpired = true
 	case "Page.loadEventFired":
 		c.loads++
 	case "Tracing.tracingComplete":
