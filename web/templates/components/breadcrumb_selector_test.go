@@ -277,8 +277,20 @@ func TestBrowserFunctional_BreadcrumbSelectorLongTitleClampsInsideNarrowViewport
 	runHeadlessChromeCDPFixture(t, chrome, server.URL+"/", "mobile breadcrumb", 375, 667, 10*time.Second)
 }
 
+var batchedComponentPage func(*testing.T, *exec.Cmd, func(string))
+
 func runHeadlessChromeCDPFixture(t *testing.T, chrome, targetURL, name string, width, height int, timeout time.Duration) {
 	t.Helper()
+	cmd := exec.Command(chrome,
+		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
+		"--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
+	)
+	if batchedComponentPage != nil && strings.HasPrefix(t.Name(), "TestBrowserFunctional_") {
+		batchedComponentPage(t, cmd, func(endpoint string) {
+			checkComponentPage(t, endpoint, targetURL, name, width, height, timeout)
+		})
+		return
+	}
 	debugListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("reserve Chrome debugging port: %v", err)
@@ -292,12 +304,7 @@ func runHeadlessChromeCDPFixture(t *testing.T, chrome, targetURL, name string, w
 		t.Fatalf("create Chrome stderr: %v", err)
 	}
 	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
-		fmt.Sprintf("--remote-debugging-port=%d", debugPort),
-		"about:blank",
-	)
+	cmd.Args = append(cmd.Args, fmt.Sprintf("--remote-debugging-port=%d", debugPort), "about:blank")
 	cmd.Stderr = stderrFile
 	configureTestBrowserProcess(cmd)
 	if err := startTestBrowserProcess(t, cmd); err != nil {
@@ -336,9 +343,20 @@ func runHeadlessChromeCDPFixture(t *testing.T, chrome, targetURL, name string, w
 		t.Fatalf("find Chrome debugging target for %s fixture", name)
 	}
 
+	defer func() {
+		if t.Failed() {
+			stderr, _ := os.ReadFile(stderrPath)
+			t.Logf("Chrome stderr tail: %s", stderr[max(0, len(stderr)-5000):])
+		}
+	}()
+	checkComponentPage(t, target.WebSocketDebuggerURL, targetURL, name, width, height, timeout)
+}
+
+func checkComponentPage(t *testing.T, endpoint, targetURL, name string, width, height int, timeout time.Duration) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, target.WebSocketDebuggerURL, nil)
+	conn, _, err := websocket.Dial(ctx, endpoint, nil)
 	if err != nil {
 		t.Fatalf("connect to Chrome debugging target for %s fixture: %v", name, err)
 	}
@@ -420,11 +438,7 @@ func runHeadlessChromeCDPFixture(t *testing.T, chrome, targetURL, name string, w
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	stderr, _ := os.ReadFile(stderrPath)
-	if len(stderr) > 5000 {
-		stderr = stderr[len(stderr)-5000:]
-	}
-	t.Fatalf("real %s fixture failed: %s\nChrome stderr tail:\n%s", name, result, stderr)
+	t.Fatalf("real %s fixture failed: %s", name, result)
 }
 
 func TestBreadcrumbSelectorResultsMarksCurrentAndUsesAuthoritativeURLs(t *testing.T) {
