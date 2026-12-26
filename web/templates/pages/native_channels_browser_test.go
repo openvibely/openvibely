@@ -15,6 +15,9 @@ import (
 func TestNativeChannelsBrowser(t *testing.T) {
 	v := defaultChannelsSettingsView("p")
 	v.NativeAvailable = true
+	var empty bytes.Buffer
+	require.NoError(t, OutboundTargetsSection("p", nil, nil, false, "", service.NativeAccount{Connection: channel.Connection{Provider: "email", Enabled: true}}, service.NativeAccount{Connection: channel.Connection{Provider: "email"}, Assignment: channel.Assignment{Active: true}}).Render(context.Background(), &empty))
+	require.Contains(t, empty.String(), `<option value="email" disabled>Email</option>`)
 	for i, id := range []string{"one", "two"} {
 		v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Status: []string{"Authentication failed", "Reconnecting"}[i], Connection: channel.Connection{ID: id, DisplayName: id + "@example.org", Provider: "email", Enabled: true}, Assignment: channel.Assignment{Active: true}})
 	}
@@ -33,6 +36,7 @@ func TestNativeChannelsBrowser(t *testing.T) {
 	defer s.Close()
 	runComposerFocusCDP(t, chatNavigationChromePath(t), s.URL, "channels", func(b *composerFocusCDP) {
 		b.waitFor("render", `document.readyState`, "complete")
+		require.Equal(t, "ok", b.evaluate(`(()=>{const f=document.getElementById('outbound-target-add-form'),p=f.elements.platform,m=f.elements.mailbox;if(p.querySelector('option[value=email]').disabled)return 'email disabled';p.value='email';p.dispatchEvent(new Event('change'));if(!m.required||m.disabled||m.checkValidity())return 'empty mailbox accepted';m.value='two';if(!m.checkValidity())return 'mailbox rejected';return 'ok'})()`))
 		for _, width := range []int{375, 768, 1280} {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": width < 500}, nil)
 			require.Equal(t, "ok", b.evaluate(`(()=>{const d=document.getElementById('email_senders_modal');document.querySelector('[data-channel-type=email] button[onclick*=email_senders_modal]').click();if(!d.open || d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'sender controls unavailable';d.close();return 'ok'})()`))

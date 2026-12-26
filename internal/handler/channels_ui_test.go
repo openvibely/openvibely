@@ -500,6 +500,8 @@ func TestChannelsPageOutboundTargetsRenderAsPermanentTopEditCard(t *testing.T) {
 	policyForm := url.Values{}
 	policyForm.Set("project_id", "default")
 	policyForm.Set("enabled", "true")
+	mailbox := assignedTargetMailbox(t, h, db, "default")
+	policyForm["target_connection_id"] = []string{mailbox, mailbox}
 	policyForm.Add("target_row_id", seedTarget.ID)
 	policyForm.Add("target_platform", "email")
 	policyForm.Add("target_name", "client")

@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
 )
 
 func targetOwnerContext(t testing.TB) context.Context {
@@ -361,6 +363,56 @@ func TestOutboundTargetsCardFragmentUsesAggregateSummaryWithoutMaterializedRows(
 	}
 }
 
+func assignedTargetMailbox(t *testing.T, h *Handler, env *teststores.Env, project string) string {
+	t.Helper()
+	ctx := targetOwnerContext(t)
+	db := env.ChannelConnections
+	m := channel.NewManager(1, db)
+	t.Cleanup(func() { _ = m.Shutdown(context.Background()) })
+	r := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	r.ConfigureConnections(db, m, db.Authorize)
+	r.OpenNative(nil, nil, "")
+	h.SetChannelMessageRouter(r)
+	c := channel.Connection{ID: persistence.NewID(), Provider: "email", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Scope: "imap.example.org", Account: "sender@example.org", Enabled: true, CredentialRef: "channel_mailboxes"}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, project, c.ID, true, false, 0))
+	return c.ID
+}
+
+func TestOutboundTargetRequiresAssignedMailbox(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().WithName("Email targets").Build().ID
+	tc.handler.SetChannelTargetRepo(tc.stores.ChannelTargets)
+	form := url.Values{"project_id": {project}, "target_row_id": {""}, "target_platform": {"email"}, "target_name": {"billing"}, "target_target_id": {"billing@example.org"}, "target_thread_id": {""}, "target_is_home": {"false"}, "target_default_subject": {""}}
+	save := func(want string) {
+		t.Helper()
+		rec := tc.HTMX().Post("/channels/send-message-explicit-targets").WithForm(form).Execute()
+		require.Contains(t, rec.Body.String(), want)
+	}
+	save("Select an assigned mailbox")
+	id := assignedTargetMailbox(t, tc.handler, tc.stores, project)
+	form.Set("target_connection_id", "")
+	save("Select an assigned mailbox")
+	form.Set("target_connection_id", "unknown")
+	save("Select an assigned mailbox")
+	form.Set("target_connection_id", id)
+	save("Saved outbound message targets.")
+	ctx := targetOwnerContext(t)
+	rows, err := tc.stores.ChannelTargets.ListByProject(ctx, project)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, id, rows[0].ConnectionID)
+	form.Set("target_row_id", rows[0].ID)
+	require.NoError(t, tc.stores.ChannelConnections.Assign(ctx, project, id, false, false, 1))
+	form.Set("enabled", "true")
+	save("Saved outbound message targets.")
+	form.Set("target_default_subject", "new subject")
+	save("Select an assigned mailbox")
+	stored, err := tc.stores.ChannelTargets.GetByID(ctx, rows[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, rows[0], *stored)
+}
+
 func TestOutboundTargetsPersistOnlyOnSaveSettings(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Staged Outbound Targets").Build()
@@ -389,6 +441,8 @@ func TestOutboundTargetsPersistOnlyOnSaveSettings(t *testing.T) {
 	form := url.Values{}
 	form.Set("project_id", project.ID)
 	form.Set("enabled", "true")
+	mailbox := assignedTargetMailbox(t, tc.handler, tc.stores, project.ID)
+	form["target_connection_id"] = []string{"", mailbox, ""}
 	form.Add("target_row_id", keep.ID)
 	form.Add("target_platform", "email")
 	form.Add("target_name", "keep")
@@ -430,8 +484,8 @@ func TestOutboundTargetsPersistOnlyOnSaveSettings(t *testing.T) {
 	}
 	var sawKeep, sawNew, sawDiscord, sawRemoved bool
 	for _, target := range targets {
-		sawKeep = sawKeep || target.ID == keep.ID
-		sawNew = sawNew || target.Platform == "email" && target.Name == "" && target.TargetID == "billing@example.com"
+		sawKeep = sawKeep || target.ID == keep.ID && target.ConnectionID == ""
+		sawNew = sawNew || target.ConnectionID == mailbox && target.Platform == "email" && target.Name == "" && target.TargetID == "billing@example.com"
 		sawDiscord = sawDiscord || target.Platform == "discord" && target.Name == "ops" && target.TargetID == "123456789" && target.ThreadID == "987654321"
 		sawRemoved = sawRemoved || target.ID == remove.ID
 	}
@@ -446,6 +500,7 @@ func TestOutboundTargetsPersistOnlyOnSaveSettings(t *testing.T) {
 
 	duplicateForm := url.Values{}
 	duplicateForm.Set("project_id", project.ID)
+	duplicateForm["target_connection_id"] = []string{mailbox, mailbox}
 	duplicateForm.Add("target_row_id", keep.ID)
 	duplicateForm.Add("target_platform", "email")
 	duplicateForm.Add("target_name", "keep")
@@ -513,6 +568,9 @@ func TestEditingOutboundTargetPreservesIDAndTestsEditedDraft(t *testing.T) {
 		t.Fatalf("expected email thread to be rejected, got %s", threadRec.Body.String())
 	}
 	editForm.Set("target_thread_id", "")
+	missing := tc.HTMX().Post("/channels/send-message-explicit-targets").WithForm(editForm).Execute()
+	require.Contains(t, missing.Body.String(), "Select an assigned mailbox")
+	editForm.Set("target_connection_id", assignedTargetMailbox(t, tc.handler, tc.stores, project.ID))
 	editRec := tc.HTMX().Post("/channels/send-message-explicit-targets").WithForm(editForm).Execute()
 	if editRec.Code != http.StatusOK || editRec.Header().Get("HX-Trigger") != "outbound-targets-card-refresh" {
 		t.Fatalf("edit save status=%d trigger=%q body=%s", editRec.Code, editRec.Header().Get("HX-Trigger"), editRec.Body.String())
@@ -533,6 +591,7 @@ func TestEditingOutboundTargetPreservesIDAndTestsEditedDraft(t *testing.T) {
 		t.Fatalf("edited target was not normalized and persisted, got %+v", edited)
 	}
 
+	tc.handler.SetChannelMessageRouter(router)
 	draftForm := url.Values{}
 	draftForm.Set("project_id", project.ID)
 	draftForm.Set("target_platform", "email")

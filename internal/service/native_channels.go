@@ -109,6 +109,16 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 	return out
 }
 
+func SendingMailboxes(accounts []NativeAccount) []channel.Connection {
+	var mailboxes []channel.Connection
+	for _, a := range accounts {
+		if a.Connection.Provider == "email" && a.Assignment.Active && a.Connection.Enabled {
+			mailboxes = append(mailboxes, a.Connection)
+		}
+	}
+	return mailboxes
+}
+
 type NativeChange struct {
 	ID, Provider, Installation, Operation string
 	Revision                              int64

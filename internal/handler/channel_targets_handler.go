@@ -203,6 +203,7 @@ func (h *Handler) saveOutboundTargetsDraft(c echo.Context, projectID string) err
 	ids := form["target_row_id"]
 	connections := form["target_connection_id"]
 	var xAccounts map[string]string
+	var mailboxes map[string]bool
 	platforms := form["target_platform"]
 	targetKinds := form["target_kind"]
 	names := form["target_name"]
@@ -266,15 +267,16 @@ func (h *Handler) saveOutboundTargetsDraft(c echo.Context, projectID string) err
 			} else if existing != nil && existing.Platform == "email" {
 				target.ConnectionID = existing.ConnectionID
 			}
-			if target.ConnectionID != "" && (existing == nil || existing.ConnectionID != target.ConnectionID || existing.TargetID != target.TargetID) {
-				valid := false
-				for _, account := range h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(c.Request().Context()), projectID) {
-					if account.Connection.Provider == "email" && account.Connection.ID == target.ConnectionID && account.Assignment.Active && account.Connection.Enabled {
-						valid = true
-						break
+			unchanged := existing != nil && existing.Platform == "email" && existing.ConnectionID == target.ConnectionID && existing.TargetID == target.TargetID && existing.Name == target.Name && existing.Home == target.Home && existing.DefaultSubject == target.DefaultSubject && existing.ThreadID == target.ThreadID
+			if !unchanged {
+				if mailboxes == nil {
+					mailboxes = make(map[string]bool)
+					accounts := h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(c.Request().Context()), projectID)
+					for _, mailbox := range service.SendingMailboxes(accounts) {
+						mailboxes[mailbox.ID] = true
 					}
 				}
-				if !valid {
+				if target.ConnectionID == "" || !mailboxes[target.ConnectionID] {
 					return echo.NewHTTPError(400, "Select an assigned mailbox")
 				}
 			}

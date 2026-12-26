@@ -1434,7 +1434,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						const threadInput = form ? form.querySelector('input[name="thread_id"]') : null;
 						if (targetInput) {
 							const mailbox = form.elements.mailbox;
-							mailbox.disabled = platform !== 'email' || mailbox.options.length === 1;
+							mailbox.disabled = platform !== 'email';
 							mailbox.required = !mailbox.disabled;
 							mailbox.classList.toggle('hidden',mailbox.disabled);
 							const account = form.elements.x_account;
@@ -1654,7 +1654,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						const isHome = !!form.elements.is_home.checked;
 						const defaultSubject = (form.elements.default_subject.value || '').trim();
 						const connectionID = platform === 'x' ? form.elements.x_account.value : platform === 'email' ? form.elements.mailbox.value : '';
-						if (!platform || !targetID || (platform === 'x' && !connectionID)) return false;
+						if (!platform || !targetID || ((platform === 'x' || platform === 'email') && !connectionID)) return false;
 						const targetLabel = platform === 'email' && connectionID ? targetID+' · '+form.elements.mailbox.selectedOptions[0].textContent : connectionID ? form.elements.x_account.selectedOptions[0].textContent : targetID;
 						if (isHome) {
 							document.querySelectorAll('#outbound-targets-draft-tbody tr[data-platform="' + platform + '"] .outbound-target-home-cell').forEach(function(cell) {
@@ -1874,6 +1874,7 @@ func XTargetNames(accounts []XAccountCard) map[string]string {
 
 templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string, accounts ...service.NativeAccount) {
 		{{ xNames := XTargetNames(xAccounts) }}
+		{{ mailboxes := service.SendingMailboxes(accounts) }}
 		<div id="outbound-targets-section" data-project-id={ currentProjectID }>
 			<div>
 				<div class="pr-10">
@@ -1910,7 +1911,7 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 					<select name="platform" id="outbound-target-platform-select" class="select select-bordered select-sm" required onchange="outboundTargetKindOnPlatformChange(this)">
 					<option value="slack">Slack</option>
 					<option value="telegram">Telegram</option>
-					<option value="email">Email</option>
+					<option value="email" disabled?={ len(mailboxes) == 0 }>Email</option>
 					<option value="discord">Discord</option>
 					<option value="x">X</option>
 				</select>
@@ -1924,10 +1925,8 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 				<input name="name" class="input input-bordered input-sm" placeholder="name, e.g. ops"/>
 				<select name="mailbox" aria-label="Sending mailbox" class="select select-bordered select-sm hidden" disabled>
 					<option value="">Select mailbox</option>
-					for _, account := range accounts {
-						if account.Connection.Provider == "email" && account.Assignment.Active && account.Connection.Enabled {
-							<option value={account.Connection.ID}>{account.Connection.DisplayName}</option>
-						}
+					for _, mailbox := range mailboxes {
+						<option value={ mailbox.ID }>{ mailbox.DisplayName }</option>
 					}
 				</select>
  <select name="x_account" aria-label="X account" class="select select-bordered select-sm md:col-span-2 hidden" disabled>
