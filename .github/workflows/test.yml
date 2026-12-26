@@ -201,16 +201,6 @@ jobs:
         # The timeout covers the whole package, including the handler Chrome integration tests.
         run: go test ./... -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
 
-      - name: Run component functional browser tests
-        # Aggregate budget for sequential fixtures; each browser session keeps
-        # its own timeout and reserves time for diagnostics and cleanup.
-        run: go test ./web/templates/components -run '^TestBrowserFunctional_' -count=1 -timeout 20m -v
-
-      - name: Run page functional browser tests
-        # This is the aggregate budget for all sequential browser fixtures;
-        # individual browser sessions and condition waits remain bounded.
-        run: go test ./web/templates/pages -run '^TestBrowserFunctional_' -count=1 -timeout 60m -v
-
       - name: Compile and test the Linux GTK3 desktop path
         run: go test -tags gtk3 ./cmd/desktop -count=1 -timeout 120s
 
@@ -228,9 +218,6 @@ jobs:
             OPENVIBELY_RUN_NATIVE_UI=1 go test -tags gtk3 ./cmd/desktop -run "^TestNativeLinux(WindowControls|ComposerPNGDrop)$" -count=1 -timeout 120s
           '
 
-      - name: Run browser performance regressions
-        run: go test ./web/templates/components -run '^TestBrowserPerformance_' -count=1 -timeout 120s
-
       - name: Show coverage summary (excluding generated/fixture code)
         run: |
           ./scripts/filter-coverage.sh coverage.txt coverage.filtered.out
@@ -242,6 +229,58 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.filtered.out
           disable_search: true
+
+  browser:
+    name: Browser (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [components, 1, 2, 3, 4]
+    env:
+      TZ: America/New_York
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run component functional browser tests
+        # Aggregate budget for sequential fixtures; each browser session keeps
+        # its own timeout and reserves time for diagnostics and cleanup.
+        if: matrix.shard == 'components'
+        run: go test ./web/templates/components -run '^TestBrowserFunctional_' -count=1 -timeout 20m -v
+
+      - name: Run browser performance regressions
+        if: matrix.shard == 'components'
+        run: go test ./web/templates/components -run '^TestBrowserPerformance_' -count=1 -timeout 120s
+
+      - name: Run page functional browser tests
+        if: matrix.shard != 'components'
+        env:
+          SHARD: ${{ matrix.shard }}
+          # One matrix entry runs the component suite.
+          TOTAL: ${{ strategy.job-total }}
+        shell: bash
+        run: |
+          # Discovery and execution use the same compiled package and working directory.
+          cd web/templates/pages
+          binary="$RUNNER_TEMP/pages.test"
+          go test -c -o "$binary" .
+          tests=$("$binary" -test.list '^TestBrowserFunctional_')
+          # Round-robin top-level tests, keeping each test's subtests together.
+          pattern=$(awk -v shard="$SHARD" -v count="$((TOTAL - 1))" '
+            /^TestBrowserFunctional_/ && n++ % count == shard - 1 { print }
+          ' <<< "$tests" | paste -sd '|' -)
+          if [[ -z "$pattern" ]]; then
+            echo "::error::No page tests found for shard $SHARD"
+            exit 1
+          fi
+          "$binary" -test.run "^($pattern)$" -test.count=1 -test.timeout 60m -test.v
 
   packaged-update:
     name: Packaged update (${{ matrix.os }}, ${{ matrix.arch }})
@@ -412,7 +451,7 @@ jobs:
 
   notify-openvibely:
     name: Notify OpenVibely of main failure
-    needs: [test, packaged-update]
+    needs: [test, browser, packaged-update]
     if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -427,7 +466,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WEBHOOK_URL: ${{ secrets.OV_WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.OV_WEBHOOK_SECRET }}
-          TEST_RESULT: ${{ needs.test.result }}
+          TEST_RESULT: ${{ needs.browser.result == 'failure' && 'failure' || needs.test.result }}
           PACKAGED_RESULT: ${{ needs.packaged-update.result }}
         shell: bash
         run: |
