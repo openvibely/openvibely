@@ -93,7 +93,7 @@ const permissionBrowserChecks = `<script>
   const sender=i=>root.querySelectorAll('.cp-fields')[i].querySelectorAll('button')[1];
   const edit=async(i,mode)=>{
     sender(i).click();
-    if(!mode)q('.cp-popup input').value='100';
+    if(!mode){q('.cp-popup input').value='100';click('Add');}
     click(mode||'Done');await wait(()=>!root.inert);
   };
   click('Defaults');await edit(0,'Access list');click('Accounts');
@@ -109,7 +109,9 @@ const permissionBrowserChecks = `<script>
   await edit(3,'Use defaults');assert(!sender(3).querySelector('.cp-custom'),'both reset');click('Cancel');
   const top=()=>q('.cp-check').getBoundingClientRect().top,initial=top();q('.cp-check').click();
   assert(initial===top(),'selection shift');assert(q('[data-bulk]').textContent.includes('24 selected'),'pagination');
-  pick('Permission','inbound.sender');pick('Operation','add');click('Edit list');q('.cp-popup input').value='100';click('Done');
+  pick('Permission','inbound.sender');pick('Operation','add');click('Edit list');
+  const input=q('.cp-popup input');input.value='100';input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+  input.value='10';input.dispatchEvent(new Event('input'));click('Done');
   await wait(()=>!q('[data-save]').hidden);assert(q('[role=status]').textContent.includes('24 accounts'),'count');
   let question=''; window.openVibelyConfirm=async text=>{question=text;return false;};
   pick('Operation','replace');click('Edit list');click('Done');await wait(()=>question.includes('24 accounts'));

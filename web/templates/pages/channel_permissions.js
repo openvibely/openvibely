@@ -609,7 +609,6 @@
       const done = button(
         'Done',
         async () => {
-          add();
           if ((!multi && original === JSON.stringify(members)) || (op !== 'replace' && !members.length)) {
             popup.hidePopover();
             anchor.focus();
