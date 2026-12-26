@@ -1,0 +1,749 @@
+(() => {
+  const root = document.querySelector('[data-permissions]');
+  if (!root || root.initialized) return;
+  root.initialized = true;
+  const $ = (selector) => root.querySelector(selector);
+  const project = $('[data-project]'),
+    popup = $('.cp-popup'),
+    search = $('[type=search]');
+  const table = $('[data-table]'),
+    bulk = $('[data-bulk]'),
+    sort = $('[data-sort]');
+  const error = $('[role=alert]'),
+    status = $('[role=status]');
+  const url = '/channels/permissions?project_id=' + encodeURIComponent(project.value);
+  const labels = {
+    x: 'X',
+    github: 'GitHub',
+    dm: 'DMs',
+    list: 'Access list',
+    all: 'Allow all',
+    sender: 'Senders',
+    account: 'Account',
+    user: 'Users',
+    public: 'Public interactions',
+  };
+  const label = (key) => labels[key] || key.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+  const fieldName = (field) => (field === 'inbound.channel' ? 'Channels' : label(field.split('.')[1]));
+  const selected = new Map(),
+    size = 20;
+  let category = 'actions',
+    defaults = false,
+    page = 0,
+    provider = '',
+    source = 'All';
+  const queries = ['', ''],
+    orders = [0, 0],
+    specific = {},
+    fields = {},
+    access = {};
+  let bulkKey = '',
+    listOp = '',
+    defaultProvider = '';
+  let saved = [],
+    data = [],
+    changes = [],
+    busy = false,
+    dirty = false;
+  function el(tag, text, cls) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function button(text, click, cls = 'btn btn-sm btn-ghost') {
+    const b = el('button', text, cls);
+    b.type = 'button';
+    b.onclick = click;
+    return b;
+  }
+  function check(name, checked, change) {
+    const input = el('input', null, 'checkbox checkbox-sm cp-check');
+    input.type = 'checkbox';
+    input.checked = checked;
+    input.setAttribute('aria-label', name);
+    input.onchange = () => {
+      change(input.checked);
+      render();
+      Array.from(table.querySelectorAll('input'))
+        .find((n) => n.getAttribute('aria-label') === name)
+        ?.focus({ preventScroll: true });
+    };
+    return input;
+  }
+  function hint(b, text) {
+    b.title = text;
+    b.setAttribute('aria-description', text);
+    b.onfocus = () => {
+      if (b.matches(':focus-visible')) b.setAttribute('data-source-focus', '');
+    };
+    b.onblur = () => b.removeAttribute('data-source-focus');
+  }
+  // Keep growing lists and validation messages inside the viewport.
+  const popupSize = new ResizeObserver(() => {
+    if (!popup.matches(':popover-open')) return;
+    const rect = popup.getBoundingClientRect();
+    if (rect.bottom > innerHeight - 8) popup.style.top = Math.max(6, innerHeight - rect.height - 8) + 'px';
+    if (rect.right > innerWidth - 8) popup.style.left = Math.max(6, innerWidth - rect.width - 8) + 'px';
+  });
+  popupSize.observe(popup);
+  function show(anchor, ...nodes) {
+    popup.trigger = anchor;
+    popup.replaceChildren(...nodes);
+    if (!popup.matches(':popover-open')) popup.showPopover();
+    const rect = anchor.getBoundingClientRect();
+    popup.style.left = Math.max(6, Math.min(rect.left, innerWidth - popup.offsetWidth - 8)) + 'px';
+    const height = popup.offsetHeight;
+    popup.style.top =
+      Math.max(
+        6,
+        Math.min(
+          innerHeight - height - 8,
+          rect.bottom + height > innerHeight && rect.top > height ? rect.top - height : rect.bottom + 4,
+        ),
+      ) + 'px';
+    popup.querySelector('button,input,select')?.focus({ preventScroll: true });
+    popup.scrollTop = 0;
+    popup.onkeydown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        popup.hidePopover();
+        anchor.focus({ preventScroll: true });
+      }
+    };
+  }
+  function counts() {
+    const accounts = data.reduce((n, p) => n + p.changed_accounts, 0),
+      providers = data.filter((p) => p.changed_provider).length;
+    dirty = accounts + providers > 0;
+    status.textContent = dirty
+      ? `${accounts} account${accounts === 1 ? '' : 's'}, ${providers} provider${providers === 1 ? '' : 's'} modified`
+      : '';
+    $('[data-cancel]').hidden = $('[data-save]').hidden = !dirty;
+  }
+  async function request(payload) {
+    const res = await fetch(
+      url + (payload ? '' : '&provider=available'),
+      payload
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
+        : {},
+    );
+    const result = await res.json();
+    if (!res.ok) throw Error(result.message || `Permissions unavailable (${res.status})`);
+    return result;
+  }
+  // Replay the complete operation sequence against the original versions. Only
+  // the server resolves inheritance, verified bindings and net modifications.
+  async function update(edits, save = false) {
+    if (busy) return;
+    const priorField = popup.trigger?.dataset.fieldId;
+    busy = true;
+    root.inert = true;
+    error.textContent = '';
+    const next = structuredClone(changes);
+    for (const { p, edit } of edits) {
+      let change = next.find((c) => c.provider === p.provider);
+      if (!change) {
+        change = { provider: p.provider, version: p.version, edits: [] };
+        next.push(change);
+      }
+      change.edits.push(edit);
+    }
+    try {
+      const result = await request({ changes: next, preview: !save });
+      data = saved.map((p) => result.find((r) => r.provider === p.provider) || p);
+      if (save) {
+        for (const p of result) {
+          p.changed_accounts = 0;
+          p.changed_provider = false;
+        }
+        saved = data;
+        changes = [];
+        selected.clear();
+      } else changes = next;
+      popup.hidePopover();
+      render();
+      if (!dirty) changes = [];
+    } catch (e) {
+      if (popup.matches(':popover-open')) {
+        popup.querySelector('[role=alert]')?.remove();
+        const msg = el('div', e.message, 'text-error');
+        msg.role = 'alert';
+        popup.append(msg);
+        msg.scrollIntoView({ block: 'nearest' });
+      } else error.textContent = e.message;
+    } finally {
+      busy = false;
+      root.inert = false;
+      if (popup.matches(':popover-open'))
+        popup.querySelector('input,button,select')?.focus({ preventScroll: true });
+      else if (!save) {
+        const focus = selected.size
+          ? bulk.querySelector('select')
+          : Array.from(table.querySelectorAll('[data-field-id]')).find(
+              (n) => n.dataset.fieldId === priorField,
+            );
+        focus?.focus({ preventScroll: true });
+      }
+    }
+  }
+  function resetView() {
+    bulkKey = listOp = '';
+    page = 0;
+    selected.clear();
+    popup.hidePopover();
+    render();
+  }
+  function rows() {
+    return data
+      .flatMap((p) =>
+        (defaults ? [{ id: '', name: label(p.provider), values: p.defaults }] : p.accounts || []).map(
+          (a) => ({ p, a, keys: Object.keys(p.fields).filter((k) => k.startsWith(category + '.')) }),
+        ),
+      )
+      .filter((r) => r.keys.length);
+  }
+  function matches({ p, a }, k) {
+    if (defaults) return true;
+    if (access[category] && access[category] !== a.values[k].mode) return false;
+    if (fields[category] && k !== fields[category]) return false;
+    const v = a.values[k],
+      mode = !v.inherits_mode,
+      list = p.fields[k].list && !v.inherits_list;
+    switch (specific[category] || source) {
+      case 'Using defaults':
+        return !mode && !list;
+      case 'Any override':
+        return mode || list;
+      case 'Mode overridden':
+        return mode;
+      case 'List overridden':
+        return list;
+      default:
+        return true;
+    }
+  }
+  function filters(anchor) {
+    const nodes = [];
+    function group(name, options, value, set) {
+      const select = el('select', null, 'select select-bordered select-sm w-full');
+      select.setAttribute('aria-label', name);
+      for (const [key, text] of options) select.add(new Option(text, key, false, value === key));
+      select.onchange = () => {
+        set(select.value);
+        resetView();
+        anchor.focus();
+      };
+      nodes.push(el('label', name), select);
+    }
+    group(
+      'Provider',
+      [['', 'All providers'], ...data.map((p) => [p.provider, label(p.provider)])],
+      defaults ? defaultProvider : provider,
+      (v) => {
+        if (defaults) defaultProvider = v;
+        else provider = v;
+      },
+    );
+    if (defaults) {
+      show(anchor, ...nodes);
+      return;
+    }
+    const sources = ['All', 'Using defaults', 'Any override'];
+    if (category !== 'actions') sources.push('Mode overridden', 'List overridden');
+    group(
+      'Setting source',
+      sources.map((s) => [s, s]),
+      specific[category] || source,
+      (v) => {
+        if (sources.indexOf(v) < 3) {
+          source = v;
+          for (const k in specific) delete specific[k];
+        } else specific[category] = v;
+      },
+    );
+    if (category !== 'actions')
+      group(
+        category === 'inbound' ? 'Inbound access' : 'Target access',
+        [
+          ['', 'All'],
+          ...Array.from(new Set(rows().flatMap((r) => r.keys.flatMap((k) => r.p.fields[k].modes))), (k) => [
+            k,
+            label(k),
+          ]),
+        ],
+        access[category] || '',
+        (v) => (access[category] = v),
+      );
+    group(
+      'Field',
+      [['', 'All fields'], ...Array.from(new Set(rows().flatMap((r) => r.keys)), (k) => [k, fieldName(k)])],
+      fields[category] || '',
+      (v) => (fields[category] = v),
+    );
+    show(anchor, ...nodes);
+  }
+  function sourceText({ p, a }, k) {
+    const f = p.fields[k],
+      v = a.values[k],
+      counts = p.filters[k];
+    if (defaults)
+      return (
+        `${p.total - counts.custom_mode} inherit mode` +
+        (f.list ? `, ${p.total - counts.custom_list} inherit list` : '')
+      );
+    return (
+      (v.inherits_mode ? 'Default mode' : 'Mode overridden') +
+      (f.list ? `, ${v.inherits_list ? 'Default list' : 'List overridden'} (${v.count})` : '')
+    );
+  }
+  function fieldButton(row, k) {
+    const { p, a } = row,
+      v = a.values[k];
+    const b = button('', () => editField(b, [row], k, false), 'cp-field');
+    b.dataset.fieldId = JSON.stringify([p.provider, a.id, k]);
+    b.disabled = defaults && !p.can_edit_defaults;
+    b.append(
+      el('small', fieldName(k)),
+      el('span', label(v.mode), a.id && !v.inherits_mode ? 'cp-custom' : ''),
+    );
+    if (v.mode === 'list') b.append(el('span', ` (${v.count})`, a.id && !v.inherits_list ? 'cp-custom' : ''));
+    hint(b, sourceText(row, k));
+    return b;
+  }
+  function render() {
+    const all = rows(),
+      q = queries[+defaults].trim().toLowerCase();
+    const visible = all.filter(
+      (r) =>
+        (defaults
+          ? !defaultProvider || r.p.provider === defaultProvider
+          : !provider || r.p.provider === provider) &&
+        `${r.a.name || r.a.id} ${label(r.p.provider)}`.toLowerCase().includes(q),
+    );
+    for (const r of visible) r.keys = r.keys.filter((k) => matches(r, k));
+    const list = visible
+      .filter((r) => r.keys.length)
+      .sort((x, y) => {
+        const order = orders[+defaults];
+        return (
+          (order === 2 && x.p.provider.localeCompare(y.p.provider)) ||
+          (order === 1 ? -1 : 1) * (x.a.name || x.a.id).localeCompare(y.a.name || y.a.id)
+        );
+      });
+    for (const r of all)
+      if (selected.has(r.a.id)) selected.set(r.a.id, { ...r, keys: selected.get(r.a.id).keys });
+    $('.cp-tabs')
+      .querySelectorAll('button')
+      .forEach((b) => b.setAttribute('aria-pressed', b.textContent.toLowerCase() === category));
+    $('.join')
+      .querySelectorAll('button')
+      .forEach((b, i) => {
+        b.classList.toggle('btn-active', i === +defaults);
+        b.setAttribute('aria-pressed', i === +defaults);
+      });
+    search.placeholder = defaults ? 'Search providers…' : 'Search accounts…';
+    search.setAttribute('aria-label', defaults ? 'Search providers' : 'Search accounts');
+    search.value = queries[+defaults];
+    sort.selectedIndex = orders[+defaults];
+
+    $('[data-filters]').classList.toggle(
+      'btn-active',
+      defaults
+        ? !!defaultProvider
+        : !!(provider || access[category] || fields[category] || specific[category] || source !== 'All'),
+    );
+    $('[data-count]').textContent = `${list.length} of ${all.length}`;
+    $('[data-normal]').hidden = !!selected.size;
+    bulk.hidden = !selected.size;
+    if (selected.size) renderBulk();
+    else bulkKey = listOp = '';
+    const rowClass = 'cp-row' + (defaults ? ' cp-provider' : '');
+    const head = el('div', null, rowClass);
+    head.role = 'row';
+    if (!defaults) {
+      const n = list.filter((r) => selected.has(r.a.id)).length;
+      const box = check('Select all matching accounts', n > 0 && n === list.length, (on) =>
+        list.forEach((r) => (on ? selected.set(r.a.id, r) : selected.delete(r.a.id))),
+      );
+      box.indeterminate = n > 0 && n < list.length;
+      box.disabled = !list.length;
+      head.append(box);
+    }
+    const title = el('span', defaults ? 'Provider' : 'Account');
+    title.role = 'columnheader';
+    head.append(title);
+    table.replaceChildren(head);
+    page = Math.min(page, Math.max(0, Math.ceil(list.length / size) - 1));
+    for (const r of list.slice(page * size, (page + 1) * size)) {
+      const row = el('div', null, rowClass),
+        name = r.a.name || r.a.id;
+      row.role = 'row';
+      if (!defaults)
+        row.append(
+          check(`Select ${name} (${r.a.id})`, selected.has(r.a.id), (on) =>
+            on ? selected.set(r.a.id, r) : selected.delete(r.a.id),
+          ),
+        );
+      const who = el('div');
+      who.role = 'rowheader';
+      who.append(el('strong', name));
+      if (!defaults) who.append(el('div', label(r.p.provider), 'opacity-70 text-xs'));
+      const cells = el('div', null, 'cp-fields');
+      cells.role = 'cell';
+      cells.append(...r.keys.map((k) => fieldButton(r, k)));
+      row.append(who, cells);
+      table.append(row);
+    }
+    if (!list.length) table.append(el('p', project.value ? 'No matches' : 'Choose a project', 'py-4'));
+    const pages = $('[data-pages]');
+    pages.replaceChildren();
+    if (list.length > size) {
+      const prev = button('Previous', () => {
+          page--;
+          render();
+        }),
+        next = button('Next', () => {
+          page++;
+          render();
+        });
+      prev.disabled = !page;
+      next.disabled = (page + 1) * size >= list.length;
+      pages.append(prev, `${page + 1} / ${Math.ceil(list.length / size)}`, next);
+    }
+    counts();
+  }
+  function renderBulk() {
+    const targets = Array.from(selected.values());
+    const keys = Array.from(new Set(targets.flatMap((r) => r.keys)));
+    if (!keys.includes(bulkKey)) {
+      bulkKey = keys[0];
+      listOp = '';
+    }
+    const eligible = targets.filter((r) => r.keys.includes(bulkKey));
+    const count = el('span', `${targets.length} selected`);
+    if (targets.length !== eligible.length) count.append(el('small', `${eligible.length} eligible`, 'block'));
+    function pick(title, values, current, onchange) {
+      const select = el('select', null, 'select select-bordered select-sm');
+      select.setAttribute('aria-label', title);
+      for (const [key, name] of values) select.add(new Option(name, key, false, key === current));
+      select.onchange = () => {
+        const v = select.value;
+        select.value = current;
+        onchange(v);
+      };
+      return select;
+    }
+    const field = pick(
+      'Permission',
+      keys.map((k) => [k, fieldName(k)]),
+      bulkKey,
+      (v) => {
+        bulkKey = v;
+        listOp = '';
+        renderBulk();
+        bulk.querySelector('select').focus();
+      },
+    );
+    bulk.replaceChildren(count, field);
+    editField(null, eligible, bulkKey, true, pick);
+    bulk.append(
+      button('Clear', () => {
+        selected.clear();
+        render();
+        search.focus();
+      }),
+    );
+  }
+  function editField(anchor, targets, key, multi, pick) {
+    const { p, a } = targets[0],
+      f = p.fields[key],
+      v = a.values[key],
+      base = p.defaults[key];
+    const items = [],
+      wide = 'btn btn-sm btn-ghost w-full';
+    function stage(op, extra = {}, eligible = targets) {
+      const groups = new Map();
+      for (const row of eligible) {
+        if (!groups.has(row.p)) groups.set(row.p, []);
+        groups.get(row.p).push(row.a.id);
+      }
+      listOp = '';
+      update(Array.from(groups, ([p, ids]) => ({ p, edit: { ids, field: key, op, ...extra } })));
+    }
+    function operation(text, eligible, run, active = false) {
+      if (!eligible.length) return;
+      const b = button(
+        text + (eligible.length < selected.size ? ` (${eligible.length} eligible)` : ''),
+        () => run(eligible),
+        wide + (active ? ' btn-active' : ''),
+      );
+      if (active) b.setAttribute('aria-pressed', 'true');
+      items.push(b);
+      return b;
+    }
+    const custom = targets.filter(
+      ({ a }) => a.id && (!a.values[key].inherits_mode || (f.list && !a.values[key].inherits_list)),
+    );
+    const customLists = targets.filter((r) => r.a.id && f.list && !r.a.values[key].inherits_list);
+    if (multi) {
+      const title = (text, rows) => text + (rows.length < targets.length ? ` (${rows.length} eligible)` : '');
+      const sameProvider = targets.every((r) => r.p === p);
+      if (f.list) {
+        const ops = [['', 'Set access']];
+        if (sameProvider)
+          ops.push(['add', 'Add to list'], ['remove', 'Remove from list'], ['replace', 'Replace list']);
+        if (customLists.length) ops.push(['reset_list', title('Reset list to default', customLists)]);
+        if (custom.length) ops.push(['defaults', title('Use defaults', custom)]);
+        if (!sameProvider) listOp = '';
+        bulk.append(
+          pick('Operation', ops, listOp, (v) => {
+            if (v === 'defaults' || v === 'reset_list')
+              return stage(v, {}, v === 'defaults' ? custom : customLists);
+            listOp = v;
+            renderBulk();
+            bulk.children[3]?.focus();
+          }),
+        );
+      }
+      if (listOp && f.list) {
+        const edit = button(
+          'Edit list',
+          () => {
+            anchor = edit;
+            listEditor(listOp, targets, []);
+          },
+          'btn btn-sm',
+        );
+        bulk.append(edit);
+      } else {
+        const modes = new Set(targets.flatMap((r) => r.p.fields[key].modes));
+        const allowed = (m) => targets.filter((r) => r.p.fields[key].modes.includes(m));
+        const options = [
+          ['', f.list ? 'Mode' : 'Choose setting'],
+          ...Array.from(modes, (m) => [m, title(label(m), allowed(m))]),
+        ];
+        if (!f.list && custom.length) options.push(['defaults', title('Use default', custom)]);
+        bulk.append(
+          pick('Setting', options, '', (m) => {
+            if (m === 'defaults') stage(m, {}, custom);
+            else if (m) stage('mode', { mode: m }, allowed(m));
+          }),
+        );
+      }
+      return;
+    }
+    operation(f.list ? 'Use defaults' : `Use default (${label(base.mode)})`, custom, (t) =>
+      stage('defaults', {}, t),
+    );
+    for (const mode of f.modes) {
+      const b = operation(label(mode), targets, (t) => stage('mode', { mode }, t), mode === v.mode);
+      if (mode === v.mode && a.id && !v.inherits_mode) b.classList.add('cp-custom');
+    }
+    if (f.list) {
+      operation(`Reset list to default (${base.count})`, customLists, (t) => stage('reset_list', {}, t));
+      listEditor('replace', targets, items);
+    } else show(anchor, ...items);
+    function listEditor(op, subset, prefix) {
+      const members = multi ? [] : structuredClone(v.members || []);
+      const original = JSON.stringify(members);
+      const input = el('input', null, 'input input-sm input-bordered');
+      input.placeholder = 'External ID';
+      input.setAttribute('aria-label', 'External ID');
+      const line = el('div', null, 'cp-line'),
+        entries = el('div');
+      const heading = el(
+        'strong',
+        multi ? `${label(op)} · ${subset.length} eligible` : `Access list (${v.count})`,
+        !multi && a.id && !v.inherits_list ? 'cp-custom' : '',
+      );
+      function draw() {
+        entries.replaceChildren();
+        members.forEach((m, i) => {
+          const row = el('div', null, 'cp-line');
+          row.append(el('span', m.id));
+          if (key === 'inbound.sender' && op !== 'remove') {
+            const select = $('[data-users]').content.firstElementChild.cloneNode(true);
+            if (m.run_as && !Array.from(select.options).some((o) => o.value === m.run_as))
+              select.add(new Option(m.run_as, m.run_as));
+            select.value = m.run_as || '';
+            select.setAttribute('aria-label', 'Run as for ' + m.id);
+            select.onchange = () => {
+              if (select.value) m.run_as = select.value;
+              else delete m.run_as;
+            };
+            row.append('Run as', select);
+          }
+          const remove = button('×', () => {
+            members.splice(i, 1);
+            draw();
+            input.focus();
+          });
+          remove.setAttribute('aria-label', 'Remove ' + m.id);
+          row.append(remove);
+          entries.append(row);
+        });
+      }
+      function add() {
+        const id = input.value.trim();
+        if (!id) return;
+        if (!members.some((m) => m.id === id)) members.push({ id });
+        input.value = '';
+        draw();
+        input.focus();
+      }
+      input.oninput = () => {
+        const term = input.value.trim().toLowerCase();
+        Array.from(entries.children).forEach((row, i) => {
+          row.hidden = !members[i].id.toLowerCase().includes(term);
+        });
+      };
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          add();
+        }
+      };
+      line.append(input, button('Add', add));
+      draw();
+      const done = button(
+        'Done',
+        async () => {
+          add();
+          if ((!multi && original === JSON.stringify(members)) || (op !== 'replace' && !members.length)) {
+            popup.hidePopover();
+            anchor.focus();
+            return;
+          }
+          const confirmReplace =
+            op === 'replace' && subset.length > 1 && subset.some((r) => r.a.values[key].count);
+          if (confirmReplace) {
+            const confirmed = await window.openVibelyConfirm(
+              `Replace access lists for ${subset.length} accounts?`,
+            );
+            if (!root.isConnected) return;
+            show(anchor, ...prefix, heading, line, entries, done);
+            if (!confirmed) return;
+          }
+          stage(op, { members, confirm: confirmReplace }, subset);
+        },
+        'btn btn-sm btn-primary',
+      );
+      show(anchor, ...prefix, heading, line, entries, done);
+    }
+  }
+  for (const b of $('.cp-tabs').children)
+    b.onclick = () => {
+      category = b.textContent.toLowerCase();
+      resetView();
+    };
+  for (const b of $('.join').children)
+    b.onclick = () => {
+      defaults = b.textContent === 'Defaults';
+      resetView();
+    };
+  search.oninput = () => {
+    queries[+defaults] = search.value;
+    resetView();
+  };
+  sort.onchange = () => {
+    orders[+defaults] = sort.selectedIndex;
+    resetView();
+  };
+  $('[data-filters]').onclick = (e) => filters(e.currentTarget);
+  $('[data-cancel]').onclick = () => {
+    changes = [];
+    data = saved;
+    error.textContent = '';
+    resetView();
+  };
+  $('[data-save]').onclick = () => update([], true);
+  const mounted = () => root.isConnected && (dirty || busy);
+  const leave = () => !mounted() || (!busy && window.confirm('Discard unsaved permission changes?'));
+  project.onchange = async () => {
+    if (!(await root.confirmLeave())) {
+      project.value = new URL(url, location.origin).searchParams.get('project_id');
+      return;
+    }
+    dirty = false;
+    location.assign('/channels/permissions?project_id=' + encodeURIComponent(project.value));
+  };
+  const controller = new AbortController(),
+    options = { capture: true, signal: controller.signal };
+  const observer = new MutationObserver(() => {
+    if (!root.isConnected) {
+      controller.abort();
+      popupSize.disconnect();
+      observer.disconnect();
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener(
+    'beforeunload',
+    (e) => {
+      if (mounted()) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    },
+    options,
+  );
+  window.addEventListener(
+    'htmx:beforeRequest',
+    (e) => {
+      if (e.detail.target?.id === 'main-content' && !leave()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    options,
+  );
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (
+        !mounted() ||
+        e.button !== 0 ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.shiftKey ||
+        e.altKey ||
+        !e.target.closest('a[hx-target="#main-content"],a[data-settings-back]')
+      )
+        return;
+      if (e.target.closest('a').getAttribute('aria-current') === 'page') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const link = e.target.closest('a');
+      root.confirmLeave().then((ok) => {
+        if (ok && root.isConnected) link.click();
+      });
+    },
+    options,
+  );
+  root.confirmLeave = async () => {
+    if (!mounted()) return true;
+    if (busy || !(await window.openVibelyConfirm('Discard unsaved permission changes?'))) return false;
+    $('[data-cancel]').click();
+    return true;
+  };
+  const current = new URL(url, location.origin).href;
+  window.addEventListener(
+    'popstate',
+    (e) => {
+      if (!leave()) {
+        e.stopImmediatePropagation();
+        history.pushState(null, '', current);
+      }
+    },
+    options,
+  );
+  render();
+  if (project.value)
+    request()
+      .then((result) => {
+        saved = data = result;
+        render();
+      })
+      .catch((e) => (error.textContent = e.message));
+})();

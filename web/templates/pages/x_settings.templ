@@ -1,0 +1,130 @@
+package pages
+
+import "github.com/openvibely/openvibely/internal/models"
+import "github.com/openvibely/openvibely/web/templates/components"
+
+templ xConsentForm(project string, projects []models.Project) {
+	<div class="text-sm mb-3" aria-live="polite" data-x-message></div>
+	<form data-x-form class="space-y-3 text-sm" autocomplete="off" method="post">
+		<label>
+			Project
+			<select class="select select-bordered select-sm w-full" name="project" required disabled?={ !models.IsAggregateProject(project) && project!="" }>
+				if models.IsAggregateProject(project)||project=="" {
+					<option value="">Choose project</option>
+					for _,p:=range projects {
+						if !models.IsAggregateProject(p.ID) {
+							<option value={ p.ID }>{ p.Name }</option>
+						}
+					}
+				} else {
+					<option value={ project }>{ projectNameForX(project,projects) }</option>
+				}
+			</select>
+		</label>
+		<fieldset disabled class="space-y-3 min-w-0" data-x-fields>
+			<label data-x-account>Account<select class="select select-bordered select-sm w-full" name="account"><option value="">New account</option></select></label>
+			<div data-x-controls class="flex flex-wrap gap-2">
+				<button type="button" class="btn btn-sm" data-op="test">Test</button>
+				<button type="button" class="btn btn-sm" data-op="toggle"></button>
+				<button type="button" class="btn btn-sm" data-op="default"></button>
+				<a class="btn btn-sm" data-x-permissions>Permissions</a>
+			</div>
+			<div data-x-assignment class="flex flex-wrap gap-2">
+				<select class="select select-bordered select-sm" name="destination" aria-label="Project assignment">
+					<option value="">Project assignments</option>
+					for _,p:=range projects {
+						if !models.IsAggregateProject(p.ID) {
+							<option value={ p.ID }>{ p.Name }</option>
+						}
+					}
+				</select>
+				<button type="button" class="btn btn-sm" disabled data-op="assign">Assign</button>
+			</div>
+			<div class="divider">OAuth 2.0 with PKCE</div>
+			<label>Client ID<input class="input input-bordered w-full" name="Client" list="x-apps" required/></label>
+			<datalist id="x-apps"></datalist>
+			<div data-x-secrets>
+				<label>Client secret (confidential apps)<input class="input input-bordered w-full" name="Secret" type="password" autocomplete="new-password"/></label>
+				<label>App bearer token (optional streaming)<input class="input input-bordered w-full" name="AppBearer" type="password" autocomplete="new-password"/></label>
+			</div>
+			<div class="divider">24-hour estimates · µUSD</div>
+			<div data-x-usage></div>
+			for _,field:=range []struct{Name,Label string}{{"Estimate","Estimated cost per request"},{"Cap","Account limit"},{"AppCap","Shared app limit"}} {
+				<label class="block">{ field.Label }<input class="input input-bordered input-sm w-full" name={ field.Name } type="number" min="1" max="1000000000000" required/></label>
+			}
+			<button type="button" class="btn btn-sm" data-op="set_app_cap">Save shared limit</button>
+			<div class="divider">Consent</div>
+			<div class="flex flex-wrap gap-3">
+				for _,field:=range []struct{Name,Label string}{{"AutomationConsent","Automation consent"},{"Intake","Mentions"},{"Responses","Send responses"},{"WrittenApproval","Written X approval"},{"Default","Project default"}} {
+					<label><input type="checkbox" class="checkbox checkbox-sm" name={ field.Name }/> { field.Label }</label>
+				}
+			</div>
+			<div class="flex flex-wrap gap-3">
+				for _,scope:=range []string{"tweet.write","media","dm.read","dm.write","bookmark.read","bookmark.write","follows.read","follows.write"} {
+					<label><input type="checkbox" class="checkbox checkbox-sm" name="Scopes" value={ scope }/> { scope }</label>
+				}
+			</div>
+			<label class="block">Reply opt-in IDs<input class="input input-bordered input-sm w-full" name="ReplyOptIn"/></label>
+			<label class="block">DM opt-in IDs<input class="input input-bordered input-sm w-full" name="DMOptIn"/></label>
+			<div class="modal-action"><button class="btn btn-ghost" type="button" onclick="closeXConfigModal()">Cancel</button><button type="submit" class="btn btn-primary">Connect X</button></div>
+		</fieldset>
+	</form>
+	<div class="flex flex-wrap gap-2 mt-3" data-x-verify>
+		<select aria-label="Verify field" class="select select-bordered select-sm">
+			<option value="inbound.sender">Mention author</option><option value="inbound.account">Receiving account</option><option value="outbound.account">Posting account</option><option value="outbound.user">DM user</option><option value="outbound.public">Public interaction</option>
+		</select>
+		<input class="input input-sm input-bordered" aria-label="X handle" placeholder="@handle"/>
+		<button type="button" class="btn btn-sm" data-op="verify">Verify</button>
+	</div>
+}
+
+func projectNameForX(id string, projects []models.Project) string {
+	for _, p := range projects {
+		if p.ID == id {
+			return p.Name
+		}
+	}
+	return id
+}
+
+templ xAuthorizedAuthors(view ChannelsSettingsView) {
+	<div data-x-authors hidden>
+		<div class="divider">Authorized mention authors</div>
+		<form method="post" action="/channels/x/authorized-users" hx-post="/channels/x/authorized-users" hx-swap="none" class="flex flex-wrap gap-2">
+			<input type="hidden" name="project_id" value={ view.CurrentProjectID }/>
+			<input class="input input-bordered flex-1" name="x_user_id" inputmode="numeric" pattern="[0-9]+" aria-label="Numeric X user ID" placeholder="Numeric X user ID" required/>
+			<input class="input input-bordered flex-1" name="x_username" aria-label="Username" placeholder="Username (optional)"/>
+			<select name="application_user_id" aria-label="Run as" class="select select-bordered flex-1" required?={ models.SenderOptions(ctx).Authenticated }>
+				<option value="">Run as</option>
+				for _,u:=range models.SenderOptions(ctx).Users {
+					if !u.Disabled {
+						<option value={ u.UserID }>{ u.DisplayName+" ("+u.Username+")" }</option>
+					}
+				}
+			</select>
+			<button class="btn btn-secondary" type="submit">Add</button>
+		</form>
+		<div class="mt-3 space-y-2">
+			for _, user := range view.XAuthorizedUsers {
+				<div data-x-authorized-user-id={ user.ID } data-x-authorized-project-id={ user.ProjectID } data-x-user-id={ user.XUserID } data-x-username={ user.Username } class="flex flex-wrap items-center justify-between rounded-box bg-base-200 px-3 py-2">
+					<span style="overflow-wrap:anywhere">
+						if user.Username != "" {
+							<span>{ "@" + user.Username + " " }</span>
+						}
+						<span class="opacity-60">ID { user.XUserID }</span>
+						@components.ProjectBadge(user.ProjectID, true)
+						if user.ApplicationUserID != "" {
+							<span class="ml-2 text-xs">Run as { user.ApplicationUserID }</span>
+						} else {
+							<span class="ml-2 text-xs">Unbound</span>
+						}
+					</span>
+					<button class="btn btn-ghost btn-xs text-error" hx-delete={ "/channels/x/authorized-users/" + user.ID + "?project_id=" + user.ProjectID } hx-confirm="Remove this sender across all X accounts in this project?" hx-swap="none">Delete</button>
+				</div>
+			}
+			if len(view.XAuthorizedUsers) == 0 {
+				<p class="text-sm opacity-60">No users authorized.</p>
+			}
+		</div>
+	</div>
+}

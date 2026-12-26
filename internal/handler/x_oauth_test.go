@@ -27,6 +27,9 @@ func TestXOAuthAccountsHTTP(t *testing.T) {
 		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, "GET /2/activity/stream") })
 	}
 }
+func TestXSettingsAssignments(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "settings")
+}
 func TestXOutboundTargetAccounts(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "targets")
 }
@@ -146,6 +149,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		}
 		req := httptest.NewRequest(method, origin+"/channels/x/"+path, strings.NewReader(body)).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/json")
+		if failure == "settings" && strings.HasPrefix(path, "oauth/callback") && status == 200 {
+			req.Header.Set("Accept", "text/html")
+		}
 		if cookie != nil {
 			req.AddCookie(cookie)
 		}
@@ -187,7 +193,11 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.True(t, cookie.HttpOnly)
 		require.Equal(t, strings.HasPrefix(origin, "https:"), cookie.Secure)
 		call(cb, "", nil, 400)
-		call(cb, "", cookie, 200)
+		callback := call(cb, "", cookie, 200)
+		if failure == "settings" {
+			require.Contains(t, callback.Body.String(), "ov-x-result")
+			require.NotContains(t, callback.Body.String(), q.Get("state"))
+		}
 		call(cb, "", cookie, 403)
 	}
 	requested := []string{"tweet.write", "media"}
@@ -205,6 +215,42 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	var accounts []service.XStatus
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	require.Len(t, accounts, 2)
+	if failure == "settings" {
+		other := createProject(t, h, "Assigned project")
+		req := httptest.NewRequest("GET", "/channels"+query, nil).WithContext(ctx)
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
+		body := rec.Body.String()
+		require.Equal(t, 1, strings.Count(body, `id="x_config_modal"`))
+		require.Equal(t, 1, strings.Count(body, `data-x-form class=`))
+		require.Contains(t, body, `onclick="openXConfigModal()"`)
+		for _, a := range accounts {
+			require.Contains(t, body, `data-card-select-id="channel:x:1:`+a.Connection.ID+`"`)
+		}
+		op := service.XManage{Operation: "assign", Project: other.ID, Connection: accounts[0].Connection.ID, Revision: 1, Active: true}
+		apply := func(status int) {
+			b, err := json.Marshal(op)
+			require.NoError(t, err)
+			call("accounts"+query, string(b), nil, status)
+		}
+		apply(200)
+		apply(409)
+		list, err := h.xAccounts.List(ctx, other.ID)
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		require.Equal(t, op.Connection, list[0].Connection.ID)
+		op.Active = false
+		op.AssignmentRevision = list[0].Assignment.Revision
+		apply(200)
+		list, err = h.xAccounts.List(ctx, other.ID)
+		require.NoError(t, err)
+		require.Empty(t, list)
+		list, err = h.xAccounts.List(ctx, p.ID)
+		require.NoError(t, err)
+		require.Len(t, list, 2)
+		return
+	}
 	if failure == "revoked" {
 		var id string
 		var saved []string

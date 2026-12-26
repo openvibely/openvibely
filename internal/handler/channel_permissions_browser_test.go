@@ -1,0 +1,126 @@
+package handler
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/web/static"
+	"github.com/stretchr/testify/require"
+)
+
+// Use the real preview/save handlers and a verified sender on each installation.
+func TestChannelPermissionsBrowser(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	h, e, _, env := setupTestHandlerWithStores(t)
+	p := createProject(t, h, "Studio")
+	actor := models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID}
+	ctx := models.WithPrincipal(context.Background(), actor)
+	db := env.ChannelConnections
+	router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.ConfigureConnections(db, nil, db.Authorize)
+	h.SetChannelMessageRouter(router)
+	for i := 0; i < 24; i++ {
+		id := fmt.Sprintf("account%02d", i)
+		require.NoError(t, db.Save(ctx, channel.Connection{ID: id, DisplayName: id, Provider: "discord", Scope: "app", Account: id, CredentialRef: "ref", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}, 0))
+		require.NoError(t, db.Assign(ctx, p.ID, id, true, false, 0))
+		o, err := db.Resolve(ctx, p.ID, "discord", id)
+		require.NoError(t, err)
+		require.NoError(t, db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: "100", RunAs: actor.UserID}, false))
+	}
+	const route = "/channels/permissions"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != route {
+			http.NotFound(w, r)
+			return
+		}
+		r = r.WithContext(models.WithPrincipal(r.Context(), actor))
+		if r.Method == "POST" || r.URL.Query().Has("provider") {
+			e.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, r)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(strings.Replace(rec.Body.String(), "</body>", permissionBrowserChecks+"</body>", 1)))
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-background-networking", "--disable-extensions", "--no-first-run", "--window-size=1280,900", "--virtual-time-budget=12000", "--dump-dom", server.URL+route+"?project_id="+p.ID)
+	out, err := runHandlerBrowserProcess(t, cmd)
+	requireCardPaginationBrowserProcess(t, ctx, out, err)
+	if !strings.Contains(string(out), cardPaginationBrowserPassMarker) {
+		_, msg, _ := strings.Cut(string(out), `id="browser-result"`)
+		t.Fatalf("permissions browser failed %.450s", msg)
+	}
+	snapshots, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "discord"}}, false)
+	require.NoError(t, err)
+	require.Len(t, snapshots[0].Accounts, 24)
+	for _, a := range snapshots[0].Accounts {
+		v := a.Values["inbound.sender"]
+		require.True(t, v.InheritsMode)
+		require.False(t, v.InheritsList)
+		require.Equal(t, "off", v.Mode)
+		require.Equal(t, []channel.Member{{ID: "100", RunAs: actor.UserID}}, v.Members)
+	}
+}
+
+const permissionBrowserChecks = `<script>
+(async()=>{
+ const result=document.createElement('div');result.id='browser-result';document.body.append(result);
+ const root=document.querySelector('[data-permissions]'),q=s=>root.querySelector(s);
+ const click=name=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent===name).click();
+ const pick=(label,value)=>{const s=q('[aria-label="'+label+'"]');s.value=value;s.dispatchEvent(new Event('change'));};
+ const wait=async predicate=>{for(let i=0;i<180;i++){if(predicate())return;await new Promise(r=>setTimeout(r,40));}throw Error('Timed out '+predicate+' '+q('[role=alert]').textContent);};
+ const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
+ try{
+  await wait(()=>q('.cp-field'));click('Inbound');
+  const sender=i=>root.querySelectorAll('.cp-fields')[i].querySelectorAll('button')[1];
+  const edit=async(i,mode)=>{
+    sender(i).click();
+    if(!mode)q('.cp-popup input').value='100';
+    click(mode||'Done');await wait(()=>!root.inert);
+  };
+  click('Defaults');await edit(0,'Access list');click('Accounts');
+  await edit(1,'Access list');await edit(2);await edit(3,'Access list');await edit(3);
+  for(let i=0;i<4;i++){
+    const spans=sender(i).querySelectorAll('span');
+    assert(spans.length===2,'missing count');
+    assert(spans[0].classList.contains('cp-custom')===!!(i&1),'mode inheritance');
+    assert(spans[1].classList.contains('cp-custom')===!!(i&2),'list inheritance');
+  }
+  await edit(3,'Allow all');await edit(3,'Reset list to default (0)');
+  assert(sender(3).getAttribute('aria-description').includes('Mode overridden, Default list'),'list reset');
+  await edit(3,'Use defaults');assert(!sender(3).querySelector('.cp-custom'),'both reset');click('Cancel');
+  const top=()=>q('.cp-check').getBoundingClientRect().top,initial=top();q('.cp-check').click();
+  assert(initial===top(),'selection shift');assert(q('[data-bulk]').textContent.includes('24 selected'),'pagination');
+  pick('Permission','inbound.sender');pick('Operation','add');click('Edit list');q('.cp-popup input').value='100';click('Done');
+  await wait(()=>!q('[data-save]').hidden);assert(q('[role=status]').textContent.includes('24 accounts'),'count');
+  let question=''; window.openVibelyConfirm=async text=>{question=text;return false;};
+  pick('Operation','replace');click('Edit list');click('Done');await wait(()=>question.includes('24 accounts'));
+  q('.cp-popup').hidePopover();click('Clear');
+  assert(initial===top(),'clear shift');click('Next');q('.cp-fields').querySelectorAll('button')[1].click();
+  assert(q('.cp-popup').textContent.includes('100')&&q('.cp-popup [aria-label^="Run as"]').value,'missing Run as');q('.cp-popup').hidePopover();
+  click('Defaults');assert(!q('.cp-check'),'defaults selection');click('Accounts');click('Save changes');await wait(()=>q('[data-save]').hidden);
+  click('Actions');q('.cp-field').click();click('Allow');await wait(()=>!q('[data-save]').hidden);
+  const [p]=await (await fetch(location.href+'&provider=discord')).json();
+  const res=await fetch(location.href,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({changes:[{provider:'discord',version:p.version,edits:[{ids:['account01'],field:'actions.send',op:'mode',mode:'allow'}]}]})});
+  assert(res.ok,'concurrent update');click('Save changes');await wait(()=>q('[role=alert]').textContent.includes('changed'));assert(!q('[data-save]').hidden,'lost draft');click('Cancel');
+  result.dataset.status='pass';
+ }catch(e){result.textContent=String(e.stack);}
+})();</script>`

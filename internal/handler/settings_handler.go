@@ -517,6 +517,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		webhookBase = h.remoteServerURL(ctx, resolvedProjectID)
 	}
 	channelView := pages.ChannelsSettingsView{
+		Projects:               projects,
 		TelegramToken:          token,
 		IsBotRunning:           isBotRunning,
 		AuthorizedUsers:        authorizedUsers,

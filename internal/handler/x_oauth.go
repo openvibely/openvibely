@@ -68,6 +68,18 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		}
 		var id string
 		id, err = x.Callback(ctx, cookie.Value, req.Host, q.Get("state"), code)
+		if strings.Contains(req.Header.Get("Accept"), "text/html") {
+			// Return the browser to its initiating tab. The callback code and state
+			// must never reach the settings URL or its subresources.
+			data, _ := json.Marshal(id)
+			return c.HTML(200, `<!doctype html><title>X authorization</title><script>
+   const key='ov-x:'+new URLSearchParams(location.search).get('state');
+   const query=sessionStorage.getItem(key);
+   sessionStorage.removeItem(key);
+   if(query!==null)sessionStorage.setItem('ov-x-result',JSON.stringify({id:`+string(data)+`,query}));
+   location.replace('/channels?'+new URLSearchParams(query||''));
+   </script><a href="/channels">Return to Channels</a>`)
+		}
 		result = map[string]string{"connection_id": id}
 	case "/channels/x/accounts":
 		if req.Method == http.MethodGet {

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -138,6 +139,9 @@ func xAppRevision(g persistence.XGrant) string {
 }
 
 type XManage struct {
+	Project                              string
+	AssignmentRevision                   int64
+	Active                               bool
 	AppCap                               int64
 	AppRevision                          string
 	Secret, AppBearer                    *string
@@ -160,6 +164,26 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		return nil, channel.ErrConflict
 	}
 	switch in.Operation {
+	case "assignment", "assign":
+		// A visible source grant and authority over the destination are both required.
+		owner, err := x.db.XAdmin(ctx, in.Project, "")
+		if err != nil || owner != g.C.OwnerID || len(g.Token) == 0 {
+			return nil, channel.ErrUnavailable
+		}
+		a, err := x.db.Assignment(ctx, in.Project, id)
+		if err != nil && !errors.Is(err, channel.ErrUnavailable) {
+			return nil, err
+		}
+		if in.Operation == "assignment" {
+			return a, nil
+		}
+		if a.Revision != in.AssignmentRevision || (!in.Active && (!a.Active || in.Project == project)) {
+			return nil, channel.ErrConflict
+		}
+		if err := x.db.Assign(ctx, in.Project, id, in.Active, in.Active && in.Default, a.Revision); err != nil {
+			return nil, err
+		}
+		return nil, x.router.ReloadConnections(ctx)
 	case "set_app_cap":
 		if in.AppRevision != xAppRevision(g) {
 			return nil, channel.ErrConflict
@@ -188,6 +212,9 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		a, err := x.db.Assignment(ctx, project, id)
 		if err != nil || !a.Active {
 			return nil, channel.ErrUnavailable
+		}
+		if in.AssignmentRevision != 0 && a.Revision != in.AssignmentRevision {
+			return nil, channel.ErrConflict
 		}
 		return nil, x.db.Assign(ctx, project, id, true, in.Default, a.Revision)
 	case "reconnect":
