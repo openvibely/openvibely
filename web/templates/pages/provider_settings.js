@@ -125,6 +125,34 @@
     form._oauthLocked = null;
     form.querySelector('[data-provider-cancel]')?.classList.add('hidden');
   }
+  const usesWorkspace = form => root.dataset.hosted === 'true' && form.elements.provider.value === 'openvibely';
+  const connectToPreview = 'Connect your account on the Provider tab to see its models.';
+  function resetModelDraft(form) {
+    form._models = form._selectedModel = null;
+    form._originalDefault = '';
+    // form.reset() retains values assigned to hidden inputs.
+    form.elements.default_id.value = form.elements.model_settings.value = '';
+  }
+  function releasePreview(id) {
+    if (id) fetch(actionURL('/providers/preview'), {method:'DELETE', headers:{'X-Provider-Preview':id}}).catch(() => {});
+  }
+  function resetPreview(form) {
+    releasePreview(form._previewID);
+    form.querySelector('[data-provider-error]').textContent = '';
+    form._previewID = '';
+    form._previewRequest?.abort();
+    form._previewRequest = null;
+    resetModelDraft(form);
+    form.querySelector('[data-provider-model]').replaceChildren();
+    const fields = form.querySelector('[data-preview-fields]');
+    fields.hidden = fields.disabled = true;
+    validateModelNumbers(form);
+    const retry = form.querySelector('[data-preview-retry]');
+    retry.hidden = true;
+    retry.textContent = 'Retry';
+    form.querySelector('[data-preview-status]').textContent = form.elements.auth_method.value === 'api_key'
+      ? 'Enter your API key on the Provider tab to see available models.' : connectToPreview;
+  }
   api.Cancel = function(form) {
     form._oauthGeneration = (form._oauthGeneration || 0) + 1;
     const key = form.elements.oauth_setup_session?.value;
@@ -132,11 +160,12 @@
     if (form.elements.oauth_setup_session) form.elements.oauth_setup_session.value = '';
     if (form.elements.oauth_connection_id) form.elements.oauth_connection_id.value = form._savedOAuthID ?? 'new';
     unlock(form);
+    if (form.matches('[data-provider-create]')) resetPreview(form);
     form.querySelector('[data-provider-callback]')?.classList.add('hidden');
     const callback = form.querySelector('[data-provider-callback-url]');
     if (callback) callback.value = '';
     if (form.querySelector('[data-provider-status]')) status(form, form._existingConnection ? 'Using saved connection.' : 'Connect your account before saving.');
-    if (form.querySelector('[data-provider-save]')) form.querySelector('[data-provider-save]').disabled = !form._existingConnection;
+    updateSave(form, !!form._existingConnection);
   };
   api.Form = function(form) {
     const kind = form.elements.provider.value;
@@ -155,17 +184,25 @@
     const auth = form.elements.auth_method;
     if (local) auth.value = 'api_key';
     if (managed) auth.value = 'oauth';
+    if (form._providerKind && form._providerKind !== kind) {
+      // Never send the previous provider's key to a new server.
+      form.elements.api_key.value = '';
+      form.elements.base_url.value = '';
+      window.resetSecretInputVisibility?.(form.elements.api_key.id);
+    }
+    form._providerKind = kind;
     const signature = kind + ':' + auth.value;
     if (form._oauthSignature && form._oauthSignature !== signature) api.Cancel(form);
     form._oauthSignature = signature;
-    const needsOAuth = auth.value === 'oauth' && !(managed && root.dataset.hosted === 'true');
+    const needsOAuth = auth.value === 'oauth' && !usesWorkspace(form);
     form.querySelector('[data-provider-auth]').classList.toggle('hidden', local || managed);
     form.querySelector('[data-provider-key]').classList.toggle('hidden', auth.value !== 'api_key' || managed);
     form.elements.api_key.required = !local && !managed && auth.value === 'api_key';
     form.querySelector('[data-provider-endpoint]').classList.toggle('hidden', !local);
     form.querySelector('[data-provider-oauth]').classList.toggle('hidden', !needsOAuth);
     form.querySelector('[data-provider-google]')?.classList.toggle('hidden', kind !== 'gemini');
-    form.querySelector('[data-provider-save]').disabled = needsOAuth && !form.elements.oauth_setup_session.value;
+    updateSave(form, !needsOAuth || !!form.elements.oauth_setup_session.value);
+    if (!form._models && auth.value === 'oauth') form.querySelector('[data-preview-status]').textContent = needsOAuth ? connectToPreview : '';
     syncFormSelects(form);
   };
   api.Connect = async function(form, reservedPopup) {
@@ -205,7 +242,7 @@
         if (!current()) return;
         if (state.connected) {
           unlock(form);
-          form.querySelector('[data-provider-save]').disabled = false;
+          updateSave(form, true);
           form.querySelector('[data-provider-callback]').classList.add('hidden');
           status(form, 'Connected. Save to apply.');
           if (form._guest) form.requestSubmit(form.querySelector('[data-provider-save]'));
@@ -228,9 +265,60 @@
   };
   api.Tab = function(button, name) {
     const form = button.closest('form');
+    if (name === 'models' && form.matches('[data-provider-create]')) previewModels(form);
     form.querySelectorAll('[data-provider-section]').forEach(section => { section.hidden = section.dataset.providerSection !== name; });
     button.parentElement.querySelectorAll('button').forEach(tab => { tab.classList.toggle('tab-active', tab === button); tab.setAttribute('aria-selected', String(tab === button)); tab.tabIndex = tab === button ? 0 : -1; });
   };
+
+  async function previewModels(form) {
+    const session = form.elements.oauth_setup_session.value;
+    const workspace = usesWorkspace(form);
+    const byKey = workspace || form.elements.auth_method.value === 'api_key';
+    if (form._oauthLocked || form._models || form._previewRequest) return;
+    if (!byKey && !session) return;
+    if (byKey && form.elements.api_key.required && !form.elements.api_key.value.trim()) {
+      resetPreview(form);
+      return;
+    }
+    const message = form.querySelector('[data-preview-status]');
+    const retry = form.querySelector('[data-preview-retry]');
+    const controller = form._previewRequest = new AbortController();
+    const current = () => !controller.signal.aborted && form.isConnected && form.closest('dialog').open;
+    message.textContent = 'Loading models…';
+    retry.hidden = true;
+    try {
+      const signal = controller.signal;
+      let result;
+      if (byKey) {
+        const provider = form.elements.provider.value;
+        const body = new URLSearchParams({provider, auth_method:'api_key'});
+        if (!workspace) {
+          body.set('api_key', form.elements.api_key.value);
+          body.set('base_url', form.elements.base_url.value);
+        }
+        result = await request('/providers/preview', {method:'POST', signal, body});
+      } else {
+        result = await request('/models/oauth/setup/models', {headers:{'X-Model-OAuth-Setup':session}, signal});
+      }
+      if (!current()) {
+        releasePreview(result.preview_id);
+        return;
+      }
+      if (!result.models?.length) throw Error('No models available for this account.');
+      form._previewID = result.preview_id || '';
+      const fields = form.querySelector('[data-preview-fields]');
+      fields.disabled = false;
+      populateModels(form, result.models);
+      fields.hidden = false;
+      message.textContent = '';
+    } catch (error) {
+      if (!current()) return;
+      message.textContent = error.message || 'Couldn’t load models.';
+      retry.hidden = false;
+    } finally {
+      if (form._previewRequest === controller) form._previewRequest = null;
+    }
+  }
 
   function syncSelect(select) {
     if (!select) return;
@@ -270,7 +358,7 @@
     if (oauth) oauth.classList.toggle('hidden', auth !== 'oauth');
     if (key) key.classList.toggle('hidden', auth !== 'api_key');
     if (form.elements.api_key) form.elements.api_key.required = auth === 'api_key' && ['openai', 'anthropic', 'gemini'].includes(form.dataset.providerKind);
-    form.querySelector('[data-provider-save]').disabled = auth === 'oauth' && !form._existingConnection && !form.elements.oauth_setup_session.value;
+    updateSave(form, auth !== 'oauth' || form._existingConnection || !!form.elements.oauth_setup_session.value);
     if (oauth && !form.elements.oauth_setup_session.value) {
       status(form, form._existingConnection ? (form._connected ? 'Connected' : 'Sign-in needs attention. Reconnect to continue.') : 'Connect your account before saving.');
       form.querySelector('[data-provider-connect]').textContent = form._guest ? 'Sign in' : form._existingConnection ? 'Reconnect' : 'Connect OAuth';
@@ -278,13 +366,66 @@
     }
     syncFormSelects(form);
   };
+  function updateSave(form, connectionReady = form._connectionReady) {
+    form._connectionReady = connectionReady;
+    form.querySelector('[data-provider-save]').disabled = !connectionReady || form.querySelector('[data-provider-model]').disabled;
+  }
+  function settingValue(input) {
+    return input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value;
+  }
+  function validateModelNumbers(form) {
+    const workers = form.querySelector('[data-setting="max_workers"]');
+    workers.toggleAttribute('data-unlimited', !workers.validity.badInput && Number(workers.value) === 0);
+    // The server checks the global limit only for models included in the edits.
+    const ceiling = Number(workers.dataset.ceiling);
+    const modelEdited = () => [...form.querySelectorAll('[data-setting]:enabled')].some(input =>
+      String(settingValue(input)) !== input.dataset.displayValue);
+    const applyCeiling = ceiling > 0 && ceiling < Number.MAX_SAFE_INTEGER &&
+      (Number(workers.dataset.displayValue) <= ceiling || modelEdited());
+    workers.max = applyCeiling ? ceiling : Number.MAX_SAFE_INTEGER;
+    const invalid = form._selectedModel && form.querySelector('input[data-setting]:invalid');
+    const picker = form.querySelector('[data-provider-model]');
+    const error = form.querySelector('[data-provider-error]');
+    if (invalid) {
+      const label = invalid.closest('label').querySelector('.label-text').textContent;
+      if (invalid.dataset.setting === 'temperature') {
+        error.textContent = 'Enter a temperature from 0 to 2.';
+      } else if (invalid === workers && applyCeiling && workers.validity.rangeOverflow) {
+        error.textContent = 'Max workers cannot exceed the global worker limit of ' + workers.max + '.';
+      } else if (invalid.validity.rangeOverflow) {
+        error.textContent = label + ' cannot exceed ' + invalid.max + '.';
+      } else {
+        error.textContent = label + ' must be a whole number of 0 or more.';
+      }
+    } else if (picker.disabled) {
+      error.textContent = '';
+    }
+    if (picker.disabled !== !!invalid) {
+      picker.disabled = !!invalid;
+      syncSelect(picker);
+      updateSave(form);
+    }
+    return !invalid;
+  }
   function captureModel(form) {
     const model = form._models?.find(m => m.id === form._selectedModel);
     if (!model) return;
     form.querySelectorAll('[data-setting]').forEach(input => {
       if (input.disabled) return;
-      const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value;
-      if (String(value) !== input.dataset.displayValue) { model[input.dataset.setting] = value; model.dirty = true; input.dataset.displayValue = String(value); }
+      const value = settingValue(input);
+      if (String(value) === input.dataset.displayValue) return;
+      const key = input.dataset.setting;
+      model[key] = value;
+      model.dirty = true;
+      input.dataset.displayValue = String(value);
+      if (input.type !== 'number' || !model.effective || !model.defaults) return;
+      if (value === 0) model.effective[key] = model.defaults[key];
+      // Only the server knows the automatic limits for a custom window.
+      for (const limit of ['default_max_tokens', 'compaction_threshold']) {
+        if (key === 'context_window' || (key === limit && value === 0)) {
+          model.effective[limit] = model.context_window ? null : model.defaults[limit];
+        }
+      }
     });
   }
   api.Thinking = function(form) {
@@ -294,6 +435,7 @@
     const thinking = mode === 'enabled' || (mode === '' && model.thinking_enabled);
     const temp = form.querySelector('[data-setting="temperature"]');
     temp.disabled = !model.supports_temperature || (model.temperature_needs_thinking_off && thinking);
+    validateModelNumbers(form);
   };
   api.Default = function(form) {
     form.elements.default_id.value = form.querySelector('[data-model-default]').checked ? form._selectedModel : '';
@@ -301,8 +443,14 @@
     [...picker.options].forEach(option => { option.dataset.default = String(option.value === (form.elements.default_id.value || form._originalDefault)); }); syncSelect(picker);
   };
   api.SelectModel = function(form) {
+    const picker = form.querySelector('[data-provider-model]');
+    if (form._selectedModel && !validateModelNumbers(form)) {
+      picker.value = form._selectedModel;
+      syncSelect(picker);
+      return;
+    }
     captureModel(form);
-    form._selectedModel = form.querySelector('[data-provider-model]').value;
+    form._selectedModel = picker.value;
     const model = form._models?.find(m => m.id === form._selectedModel);
     form.querySelector('[data-provider-model-fields]').hidden = !model;
     form.querySelector('[data-provider-no-models]').hidden = !!model;
@@ -319,9 +467,13 @@
     form.querySelectorAll('[data-setting]').forEach(input => {
       input.disabled = input.closest('label').hidden;
       if (input.type === 'checkbox') input.checked = !!model[input.dataset.setting];
-      else input.value = model[input.dataset.setting] || model.effective?.[input.dataset.setting] || (input.dataset.setting === 'temperature' ? 0 : '');
-      if (input.dataset.setting === 'max_workers') input.placeholder = model.effective?.max_workers === 0 ? 'Unlimited' : '';
-      input.dataset.displayValue = String(input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value);
+      else if (input.dataset.setting === 'max_workers') {
+        // The global ceiling is separate from the per-model limit.
+        input.value = model.max_workers || '';
+        input.dataset.ceiling = model.defaults?.max_workers || 0;
+      } else input.value = model[input.dataset.setting] || model.effective?.[input.dataset.setting] || (input.dataset.setting === 'temperature' ? 0 : '');
+      if (input.type === 'number') input.placeholder = model.effective?.[input.dataset.setting] === null ? 'Automatic' : '';
+      input.dataset.displayValue = String(settingValue(input));
       if (input.tagName === 'SELECT') [...input.options].forEach(option => { option.dataset.default = String(option.value === model.defaults?.[input.dataset.setting]); });
     });
     api.Thinking(form);
@@ -330,12 +482,20 @@
     form.querySelector('[data-model-default]').checked = model.id === selectedDefault;
     form.querySelector('[data-model-default]').disabled = model.id === form._originalDefault && !form.elements.default_id.value;
   };
+  function populateModels(form, models) {
+    models.sort((a, b) => compareModelNames(a.label, b.label, a.id, b.id));
+    form._models = models;
+    form._originalDefault = models.find(m => m.is_default)?.id || '';
+    const picker = form.querySelector('[data-provider-model]');
+    picker.replaceChildren(...models.map(m => { const option = new Option(m.label, m.id); option.dataset.default = String(m.is_default); return option; }));
+    api.SelectModel(form);
+  }
   api.Edit = async function(id, reconnect, signInWindow) {
     const dialog = document.getElementById('provider-edit-' + id);
     if (!dialog || dialog.open) { if (signInWindow) signInWindow.close(); return; }
     const form = dialog.querySelector('[data-provider-edit]');
     form.reset();
-    form._models = null; form._selectedModel = null;
+    resetModelDraft(form);
     delete form._providerSaved; delete form._providerSaveControls; delete form._providerSaveLabel;
     form.querySelector('[data-provider-error]').textContent = '';
     form.querySelector('[data-provider-save]').textContent = 'Save';
@@ -366,12 +526,7 @@
         status(form, details.connected ? 'Connected' : 'Sign-in needs attention. Reconnect to continue.');
         form.querySelector('[data-provider-connect]').textContent = 'Reconnect';
       }
-      details.models.sort((a, b) => compareModelNames(a.label, b.label, a.id, b.id));
-      form._models = details.models;
-      form._originalDefault = details.models.find(m => m.is_default)?.id || '';
-      const picker = form.querySelector('[data-provider-model]');
-      picker.replaceChildren(...details.models.map(m => { const option = new Option(m.label, m.id); option.dataset.default = String(m.is_default); return option; }));
-      api.SelectModel(form);
+      populateModels(form, details.models);
       api.EditAuth(form);
       if (reconnect && form.elements.oauth_setup_session) api.Connect(form, signInWindow);
     } catch (error) {
@@ -384,11 +539,19 @@
     const form = event.target;
     const dialog = form.closest('dialog');
     if (dialog._providerSaving) return;
-    if (form.matches('[data-provider-edit]') && !form._providerSaved) {
+    if (form._previewRequest) {
+      form._previewRequest.abort();
+      form._previewRequest = null;
+      form.querySelector('[data-preview-status]').textContent = 'Model discovery stopped.';
+      form.querySelector('[data-preview-retry]').hidden = false;
+    }
+    if (form._models && !form._providerSaved) {
+      if (!validateModelNumbers(form)) return;
       captureModel(form);
-      form.elements.model_settings.value = JSON.stringify((form._models || []).filter(m => m.dirty));
+      form.elements.model_settings.value = JSON.stringify(form._models.filter(m => m.dirty));
     }
     const body = new URLSearchParams(new FormData(form));
+    if (form._previewID) body.set('preview_id', form._previewID);
     if (form.matches('[data-provider-edit]')) {
       body.set('api_key_changed', String(!!form.elements.api_key && form.elements.api_key.value !== form._initialKey));
       body.set('endpoint_changed', String(!!form.elements.base_url && form.elements.base_url.value !== form._initialEndpoint));
@@ -415,10 +578,18 @@
         if (!response.ok || result.saved !== true) {
           let message = 'Could not save. Please retry.';
           message = result.message || result.error || message;
+          if (result.code === 'preview_expired' || result.code === 'preview_model_unavailable') {
+            // Keep the draft in the form. A second Save must submit the same settings.
+            api.Tab(form.querySelectorAll('[role="tab"]')[1], 'models');
+            const retry = form.querySelector('[data-preview-retry]');
+            retry.textContent = 'Discard model edits and reload';
+            retry.hidden = false;
+          }
           if (result.code === 'model_worker_limit') window.showToast?.(message, 'error');
           throw Error(message);
         }
         form._providerSaved = true;
+        form._previewID = '';
         if (form.elements.oauth_setup_session) form.elements.oauth_setup_session.value = '';
       }
       if (root.hasAttribute('data-provider-modal-host') || dialog._providerStayOnPage) {
@@ -450,7 +621,7 @@
         delete form._providerSaveControls;
         delete form._providerSaveLabel;
         if (submit) submit.textContent = label;
-        if (form.matches('[data-provider-edit]')) api.SelectModel(form);
+        if (form._models) api.SelectModel(form);
       }
     }
   };
@@ -489,7 +660,7 @@
         if (form.matches('[data-provider-create], [data-provider-edit]')) {
           form.reset();
           if (form.elements.api_key) { form.elements.api_key.value = ''; window.resetSecretInputVisibility?.(form.elements.api_key.id); }
-          form._models = null; form._selectedModel = null;
+          resetModelDraft(form);
           const tab = form.querySelector('[role="tab"]');
           if (tab) api.Tab(tab, 'connection');
         }
@@ -506,7 +677,33 @@
   root.querySelectorAll('[data-provider-edit]').forEach(form => {
     form.querySelector('[data-provider-google]')?.classList.toggle('hidden', form.dataset.providerKind !== 'gemini');
   });
-  root.querySelectorAll('form[data-provider-create],form[data-provider-edit]').forEach(syncFormSelects);
+  root.querySelectorAll('form[data-provider-create],form[data-provider-edit]').forEach(form => {
+    syncFormSelects(form);
+    form.querySelectorAll('input[type="number"][data-setting]:not([max])').forEach(input => {
+      input.max = Number.MAX_SAFE_INTEGER;
+    });
+    form.addEventListener('input', event => {
+      if (event.target.matches('input[data-setting]')) validateModelNumbers(form);
+    });
+    form.addEventListener('change', event => {
+      if (event.target.matches('select[data-setting]')) validateModelNumbers(form);
+    });
+  });
   const createForm = root.querySelector('[data-provider-create]');
-  if (createForm) api.Form(createForm);
+  if (createForm) {
+    for (const field of [createForm.elements.api_key, createForm.elements.base_url]) {
+      field.addEventListener('input', () => resetPreview(createForm));
+    }
+    createForm.querySelector('[data-preview-retry]').addEventListener('click', () => {
+      createForm.querySelector('[data-provider-error]').textContent = '';
+      if (createForm._models) resetPreview(createForm);
+      previewModels(createForm);
+    });
+    // A second account can require a name even when saving from Models.
+    createForm.addEventListener('invalid', event => {
+      const panel = event.target.closest('[data-provider-section]');
+      if (panel?.hidden) api.Tab(document.getElementById(panel.getAttribute('aria-labelledby')), panel.dataset.providerSection);
+    }, true);
+    api.Form(createForm);
+  }
 })();

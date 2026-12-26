@@ -14,3 +14,11 @@ type ProviderModelSettings struct {
 	MaxWorkers          int     `json:"max_workers"`
 	WorkerTimeout       int     `json:"worker_timeout"`
 }
+
+// PendingProviderCatalog is the server-discovered catalog staged during sign-in.
+// Edits and DefaultID refer to provider model IDs until creation assigns row IDs.
+type PendingProviderCatalog struct {
+	Catalog   []DiscoveredModel
+	Edits     []ProviderModelSettings
+	DefaultID string
+}

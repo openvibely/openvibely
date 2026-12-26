@@ -37,6 +37,7 @@ type Handler struct {
 	recentMerges               mergeConfirmations
 	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
 	providerRefreshMu          sync.Mutex
+	providerKeyPreviews        map[string]providerKeyPreview
 	providerCatalogChanged     chan struct{}
 	providerCatalogRevision    string
 	providerRefresh            map[string]time.Time
@@ -1061,6 +1062,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/models", h.ListProviders) // Old bookmarks now open provider management.
 	e.GET("/providers", h.ListProviders)
 	e.POST("/providers", h.CreateProvider)
+	e.POST("/providers/preview", h.PreviewAPIKeyModels)
+	e.DELETE("/providers/preview", h.CancelProviderPreview)
 	e.GET("/providers/:id/settings", h.GetProviderSettings)
 	e.GET("/providers/:id/reconnect", h.ProviderReconnectModal)
 	e.POST("/providers/:id/settings", h.SaveProviderSettings)
@@ -1086,6 +1089,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/models/oauth/setup", h.BeginModelOAuthSetup)
 	e.DELETE("/models/oauth/setup", h.CancelModelOAuthSetup)
 	e.GET("/models/oauth/setup/status", h.ModelOAuthSetupStatus)
+	e.GET("/models/oauth/setup/models", h.PreviewProviderModels)
 	e.GET("/models/:id/oauth/initiate", h.OAuthInitiate)
 	e.POST("/models/:id/oauth/disconnect", h.DisconnectModelOAuthConnection)
 	e.POST("/models/oauth/manual-complete", h.OAuthManualComplete)

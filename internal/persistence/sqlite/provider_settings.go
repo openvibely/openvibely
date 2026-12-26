@@ -81,9 +81,23 @@ func (r *LLMConfigRepo) SaveProviderSettings(ctx context.Context, id, name strin
 			}
 		}
 	}
+	if err := saveProviderModelSettingsTx(ctx, tx, id, edits, defaultID); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE provider_connections SET name=? WHERE org_id=`+memberOrgSQL(ctx)+` AND id=?`, name, id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE org_id=`+memberOrgSQL(ctx)+` AND id=(SELECT oauth_connection_id FROM agent_configs WHERE id=?)`, name, configID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func saveProviderModelSettingsTx(ctx context.Context, tx *manualTx, id string, edits []models.ProviderModelSettings, defaultID string) error {
+	var err error
 	for _, e := range edits {
-		if math.IsNaN(e.Temperature) || math.IsInf(e.Temperature, 0) || e.Temperature < 0 || e.Temperature > 2 || e.ContextWindow < 0 || e.DefaultMaxTokens < 0 || e.CompactionThreshold < 0 || e.MaxWorkers < 0 || e.WorkerTimeout < 0 {
-			return fmt.Errorf("invalid model settings")
+		if math.IsNaN(e.Temperature) || math.IsInf(e.Temperature, 0) || e.Temperature < 0 || e.Temperature > 2 || e.ContextWindow < 0 || e.DefaultMaxTokens < 0 || e.CompactionThreshold < 0 || e.MaxWorkers < 0 || e.WorkerTimeout < 0 || int64(e.WorkerTimeout) > models.MaxWorkerTimeoutSeconds {
+			return persistence.ErrInvalidProviderModelSettings
 		}
 		var current models.LLMConfig
 		if err = scanLLMConfig(tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT `+llmConfigColumns+` FROM agent_configs a LEFT JOIN oauth_connections c ON c.id=a.oauth_connection_id AND c.provider=a.provider AND a.auth_method=? WHERE a.id=? AND a.provider_connection_id=?`, models.AuthMethodOAuth, e.ID, id), &current); err != nil {
@@ -140,11 +154,5 @@ func (r *LLMConfigRepo) SaveProviderSettings(ctx context.Context, id, name strin
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE provider_connections SET name=? WHERE org_id=`+memberOrgSQL(ctx)+` AND id=?`, name, id); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE org_id=`+memberOrgSQL(ctx)+` AND id=(SELECT oauth_connection_id FROM agent_configs WHERE id=?)`, name, configID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }

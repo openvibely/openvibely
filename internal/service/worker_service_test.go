@@ -744,6 +744,21 @@ func TestWorkerService_GetModelWorkerTimeout(t *testing.T) {
 		t.Errorf("expected timeout=120s, got %v", timeout)
 	}
 
+	// Older versions allowed timeouts that overflowed when converted to nanoseconds.
+	for _, seconds := range []int64{9223372036, 9223372037} {
+		agent.WorkerTimeout = int(seconds)
+		if err := llmConfigRepo.Update(ctx, agent); err != nil {
+			t.Fatal(err)
+		}
+		want := time.Duration(0)
+		if seconds == 9223372036 {
+			want = 9223372036 * time.Second
+		}
+		if got := ws.GetModelWorkerTimeout(agent.ID); got != want {
+			t.Errorf("timeout for %d seconds = %v, want %v", seconds, got, want)
+		}
+	}
+
 	// Model without timeout should return 0
 	timeout = ws.GetModelWorkerTimeout(agentNoTimeout.ID)
 	if timeout != 0 {

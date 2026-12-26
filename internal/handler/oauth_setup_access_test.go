@@ -36,7 +36,7 @@ func TestOAuthSetupIsBoundToInitiatingAdmin(t *testing.T) {
 	_, err = h.modelOAuthSetupConfig(key, true)
 	require.ErrorIs(t, err, authz.ErrDenied)
 	e := echo.New()
-	for _, handler := range []echo.HandlerFunc{h.ModelOAuthSetupStatus, h.CancelModelOAuthSetup} {
+	for _, handler := range []echo.HandlerFunc{h.ModelOAuthSetupStatus, h.PreviewProviderModels, h.CancelModelOAuthSetup} {
 		req := httptest.NewRequest("GET", "/models/oauth/setup", nil).WithContext(other)
 		req.Header.Set(modelOAuthSetupHeader, key)
 		require.ErrorIs(t, handler(e.NewContext(req, httptest.NewRecorder())), authz.ErrDenied)

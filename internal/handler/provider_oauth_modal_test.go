@@ -31,8 +31,14 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			defer upstream.Close()
 			t.Setenv(strings.ToUpper(provider)+"_OAUTH_TOKEN_URL", upstream.URL)
 			h, e, repo := setupTestHandler(t)
-			h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
-				return []models.DiscoveredModel{{ID: "model-one", Visible: true}, {ID: "model-two", Visible: true}}, nil
+			fetches := 0
+			h.providerCatalogFetch = func(_ context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
+				fetches++
+				if fetches == 1 {
+					require.Equal(t, "first-token", cfg.OAuthAccessToken)
+					require.Equal(t, models.LLMProvider(provider), cfg.Provider)
+				}
+				return []models.DiscoveredModel{{ID: "model-one", Name: "First", Visible: true, ContextWindow: 128000}, {ID: "model-two", Visible: true}, {ID: "hidden-model"}}, nil
 			}
 			h.openAIIdentityResolver = func(context.Context, string) (service.OpenAIOAuthIdentity, error) {
 				return service.OpenAIOAuthIdentity{AccountID: "account", DisplayName: "Account", PrincipalHash: "principal"}, nil
@@ -63,11 +69,48 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 				return flow.Session, flow.Connection
 			}
 			session, connection := start(form)
+			preview := func() *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodGet, "/models/oauth/setup/models", nil)
+				req.Header.Set(modelOAuthSetupHeader, session)
+				result := httptest.NewRecorder()
+				e.ServeHTTP(result, req)
+				return result
+			}
+			rec = preview()
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+			require.NotContains(t, rec.Body.String(), "first-token")
+			require.NotContains(t, rec.Body.String(), "hidden-model")
+			var data struct {
+				Models []providerSettingsModel `json:"models"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &data))
+			require.Len(t, data.Models, 2)
+			require.Equal(t, "model-one", data.Models[0].ID)
+			require.Equal(t, "First", data.Models[0].Label)
+			require.EqualValues(t, 128000, data.Models[0].Effective["context_window"])
+			require.JSONEq(t, rec.Body.String(), preview().Body.String())
+			require.Equal(t, 1, fetches)
 			after, err := repo.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 			require.NoError(t, err)
 			require.Len(t, after, len(before), "sign-in must not create a provider card")
 			form.Set("oauth_setup_session", session)
 			form.Set("oauth_connection_id", connection)
+			form.Set("default_id", "hidden-model")
+			require.Equal(t, 400, postForm(e, "/providers", form).Code)
+			form.Set("default_id", "model-two")
+			for _, invalid := range []string{`[{"id":"another-account"}]`, `[{"id":"model-one","reasoning_effort":"unsupported"}]`} {
+				form.Set("model_settings", invalid)
+				require.Equal(t, 400, postForm(e, "/providers", form).Code)
+			}
+			// Numeric bounds are checked inside the write transaction, after creating
+			// the connection and catalog. The entire save must roll back for retry.
+			form.Set("model_settings", `[{"id":"model-one","temperature":-1}]`)
+			require.Equal(t, 400, postForm(e, "/providers", form).Code)
+			after, err = repo.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+			form.Set("model_settings", `[{"id":"model-one","context_window":64000},{"id":"model-two","worker_timeout":600}]`)
 			rec = postForm(e, "/providers", form)
 			require.Equal(t, 303, rec.Code, rec.Body.String())
 			after, err = repo.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
@@ -80,9 +123,25 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 				}
 			}
 			require.NotEmpty(t, p.ID)
+			require.Equal(t, "live", p.CatalogSource)
+			require.Equal(t, 1, fetches, "Save should reuse the preview")
+			require.Equal(t, 400, preview().Code, "preview session should be consumed")
+			configs, err := repo.List(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
+			require.NoError(t, err)
+			byModel := map[string]models.LLMConfig{}
+			for _, cfg := range configs {
+				if cfg.ProviderConnectionID == p.ID && cfg.DiscoveryVisible {
+					byModel[cfg.Model] = cfg
+				}
+			}
+			require.Len(t, byModel, 2)
+			require.Equal(t, 64000, byModel["model-one"].ContextWindow)
+			require.Equal(t, 600, byModel["model-two"].WorkerTimeout)
+			require.True(t, byModel["model-two"].IsDefault)
 			saved, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), p.ConfigID)
 			require.NoError(t, err)
 			require.Equal(t, "first-token", saved.OAuthAccessToken)
+			require.True(t, saved.DiscoveryVisible)
 			token = "reconnected-token"
 			reconnect := url.Values{"provider_connection_id": {p.ID}}
 			session, connection = start(reconnect)

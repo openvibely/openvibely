@@ -6,6 +6,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
+	"slices"
 	"testing"
 )
 
@@ -34,7 +35,19 @@ func TestProviderSettingsAtomicAndDiscoveryPreservesOverrides(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Work", same.Name)
 	require.NoError(t, repo.SaveProviderSettings(ctx, p.ID, "Renamed", work, edits[:1], work.ID, fingerprint))
-	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "shared-model", Visible: true, ContextWindow: 128000}}, "live"))
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{
+		{ID: "shared-model", Visible: true, ContextWindow: 128000},
+		{ID: "new-model", Visible: true},
+	}, "live"))
+	configs, err := repo.List(ctx)
+	require.NoError(t, err)
+	idx := slices.IndexFunc(configs, func(cfg models.LLMConfig) bool {
+		return cfg.ProviderConnectionID == p.ID && cfg.Model == "new-model"
+	})
+	require.NotEqual(t, -1, idx)
+	require.False(t, configs[idx].AutoStartTasks)
+	require.Zero(t, configs[idx].MaxWorkers)
+	require.Zero(t, configs[idx].WorkerTimeout)
 	saved, err := repo.GetByID(ctx, work.ID)
 	require.NoError(t, err)
 	require.Equal(t, "new-key", saved.APIKey)

@@ -154,7 +154,17 @@ if !p.Builtin {
 					<label class="form-control w-full hidden" data-provider-key><span class="label-text mb-2">API key</span>@components.SecretInput(components.SecretInputConfig{ID:"provider-create-key", Name:"api_key", Class:"input input-bordered w-full pr-10 font-mono text-xs", AutoComplete:"off", AriaLabel:"Toggle API key visibility"})</label>
 					<label class="form-control w-full hidden" data-provider-endpoint><span class="label-text mb-2">Local server URL</span><input name="base_url" class="input input-bordered w-full" placeholder="http://localhost:1234/v1"/></label>
 					@ProviderOAuthControls()
-					</section><section data-provider-section="models" hidden><p class="text-sm opacity-60">Models are discovered when you save this connection. Open it again to configure individual models.</p></section></div><p data-provider-error role="alert" class="text-sm text-error"></p>
+					</section>
+     <section data-provider-section="models" hidden>
+      <p class="text-sm opacity-60" data-preview-status role="status"></p>
+      <button type="button" class="btn btn-sm mt-2" data-preview-retry hidden>Retry</button>
+      <fieldset data-preview-fields hidden disabled class="min-w-0">
+       <input type="hidden" name="model_settings"/>
+       <input type="hidden" name="default_id"/>
+       @ProviderModelFields()
+      </fieldset>
+     </section>
+    </div><p data-provider-error role="alert" class="text-sm text-error"></p>
 					<div class="modal-action provider-footer"><button type="button" class="btn" onclick="document.getElementById('provider-connect').close()">Cancel</button><button data-provider-save type="submit" class="btn btn-primary">Save</button></div>
 				</form>
 			</div>
@@ -211,13 +221,25 @@ templ ProviderEditModal(p models.ProviderConnection) {
       }
      </section>
      <section data-provider-section="models" hidden>
+      @ProviderModelFields()
+     </section>
+    </div>
+    <p data-provider-error role="alert" class="text-sm text-error"></p>
+    <div class="modal-action provider-footer"><button type="button" class="btn" onclick="this.closest('dialog').close()">Cancel</button><button data-provider-save type="submit" class="btn btn-primary">Save</button></div>
+   </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>Close</button></form>
+ </dialog>
+}
+
+templ ProviderModelFields() {
       <label class="form-control"><span class="label label-text">Model</span><select data-provider-model class="select select-bordered w-full" onchange="window.ovProviderSelectModel(this.form)"></select></label>
       <div data-provider-model-fields>
        <label class="label justify-start gap-2"><input type="checkbox" class="checkbox checkbox-sm" data-model-default onchange="window.ovProviderDefault(this.form)"/><span class="label-text">Default model</span></label>
        <h4 class="font-semibold mt-4 mb-2">Generation</h4>
        <div class="provider-settings-grid">
         <label class="form-control" data-model-thinking><span class="label label-text">Thinking</span><select data-setting="thinking" class="select select-bordered w-full" onchange="window.ovProviderThinking(this.form)"><option value="enabled">On</option><option value="disabled">Off</option></select></label>
-        <label class="form-control" data-model-temperature><span class="label label-text">Temperature</span><input data-setting="temperature" type="number" step="0.1" min="0" max="2" class="input input-bordered w-full"/></label>
+        <label class="form-control" data-model-temperature><span class="label label-text">Temperature</span><input data-setting="temperature" type="number" step="any" min="0" max="2" class="input input-bordered w-full"/></label>
         <label class="form-control" data-model-reasoning><span class="label label-text">Reasoning effort</span><select data-setting="reasoning_effort" class="select select-bordered w-full"></select></label>
         <label class="form-control" data-model-speed><span class="label label-text">Speed</span><select data-setting="service_tier" class="select select-bordered w-full"><option value="default">Standard</option><option value="priority">Fast</option></select></label>
         <label class="form-control"><span class="label label-text">Context window</span><input data-setting="context_window" type="number" min="0" class="input input-bordered w-full"/></label>
@@ -227,19 +249,11 @@ templ ProviderEditModal(p models.ProviderConnection) {
        <h4 class="font-semibold mt-4 mb-2">Task execution</h4>
        <label class="label justify-start gap-2"><input data-setting="auto_start_tasks" type="checkbox" class="checkbox checkbox-sm"/><span class="label-text">Start created tasks automatically</span></label>
        <div class="provider-settings-grid">
-        <label class="form-control"><span class="label label-text">Max workers</span><input data-setting="max_workers" type="number" min="0" class="input input-bordered w-full"/></label>
-        <label class="form-control"><span class="label label-text">Worker timeout (seconds)</span><input data-setting="worker_timeout" type="number" min="0" class="input input-bordered w-full"/></label>
+        <label class="form-control"><span class="label label-text">Max workers</span><span class="provider-worker-limit"><input data-setting="max_workers" type="number" min="0" step="1" aria-label="Max workers (blank or 0 means unlimited)" class="input input-bordered w-full"/><span aria-hidden="true">∞</span></span></label>
+        <label class="form-control"><span class="label label-text">Worker timeout (seconds)</span><input data-setting="worker_timeout" type="number" min="0" max={ fmt.Sprint(models.MaxWorkerTimeoutSeconds) } class="input input-bordered w-full"/></label>
        </div>
       </div>
       <p data-provider-no-models class="text-sm opacity-60" hidden>No models available yet. Save the connection and refresh models.</p>
-     </section>
-    </div>
-    <p data-provider-error role="alert" class="text-sm text-error"></p>
-    <div class="modal-action provider-footer"><button type="button" class="btn" onclick="this.closest('dialog').close()">Cancel</button><button data-provider-save type="submit" class="btn btn-primary">Save</button></div>
-   </form>
-  </div>
-  <form method="dialog" class="modal-backdrop"><button>Close</button></form>
- </dialog>
 }
 
 templ ProviderModalStyle() {
@@ -251,6 +265,10 @@ templ ProviderModalStyle() {
  .provider-settings-modal input,.provider-settings-modal select {min-width:0;}
  .provider-settings-modal input[type="number"] {appearance:textfield;-moz-appearance:textfield;}
  .provider-settings-modal input[type="number"]::-webkit-inner-spin-button,.provider-settings-modal input[type="number"]::-webkit-outer-spin-button {-webkit-appearance:none;margin:0;}
+ .provider-worker-limit {position:relative;display:flex;}
+ .provider-worker-limit > span {position:absolute;left:1rem;top:50%;transform:translateY(-50%);pointer-events:none;display:none;}
+ .provider-worker-limit input[data-unlimited] {-webkit-text-fill-color:transparent;caret-color:transparent;}
+ .provider-worker-limit input[data-unlimited] + span {display:block;}
  .provider-settings-modal [data-searchable-selector-option] > .ov-badge-default {margin-left:auto;flex-shrink:0;}
  .provider-settings-modal [data-searchable-selector-trigger] {display:flex;align-items:center;}
  .provider-section-body {flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.25rem 1rem .5rem 0;}

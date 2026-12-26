@@ -27,6 +27,7 @@ type modelOAuthSetup struct {
 	expires     time.Time
 	failure     string
 	progress    string
+	preview     []models.DiscoveredModel
 }
 
 var modelOAuthSetups = struct {
@@ -280,6 +281,7 @@ func (h *Handler) finishModelOAuthSetup(key, access, refresh string, expires int
 		return err
 	}
 	session.progress = ""
+	session.preview = nil
 	session.config.OAuthAccessToken = access
 	session.config.OAuthRefreshToken = refresh
 	session.config.OAuthExpiresAt = expires

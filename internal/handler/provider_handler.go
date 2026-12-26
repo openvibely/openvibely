@@ -164,23 +164,7 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 				}
 			}
 		}
-		private := cfg.Provider == models.ProviderOllama || openAICompatiblePresetUsesPrivateEndpoints(cfg.PresetSlug)
-		auth, parseErr := llmcustomauth.ParseConfig(cfg.CustomAuthConfigJSON)
-		if parseErr == nil {
-			private = private || auth.AllowPrivateEndpoints
-		}
-		if cfg.Provider == models.ProviderOpenAICompatible && cfg.PresetSlug == "openvibely" && cfg.AuthMethod == models.AuthMethodAPIKey {
-			_, cfg.APIKey = managedinference.WorkspaceCredential()
-		}
-		fetch := h.providerCatalogFetch
-		if fetch == nil {
-			client := llmcustomauth.NewHTTPClient(25*time.Second, private)
-			if cfg.IsManagedGuest() {
-				client = managedinference.GuestHTTPClient(client, h.llmConfigRepo, *cfg)
-			}
-			fetch = (providerdiscovery.Client{HTTP: client}).Fetch
-		}
-		catalog, err := fetch(work, *cfg)
+		catalog, err := h.fetchProviderCatalog(work, providerDiscoveryConfig(*cfg))
 		if err != nil {
 			if errors.Is(recordFailure(err.Error(), fingerprint), persistence.ErrProviderDiscoveryStale) {
 				h.refreshProviderLater(ctx, p, true)
@@ -199,6 +183,32 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 
 	}()
 	return done
+}
+
+// Resolve workspace credentials on a copy for discovery and preview validation.
+// The config passed to persistence must never contain the workspace token.
+func providerDiscoveryConfig(cfg models.LLMConfig) models.LLMConfig {
+	if cfg.Provider == models.ProviderOpenAICompatible && cfg.PresetSlug == "openvibely" && cfg.AuthMethod == models.AuthMethodAPIKey {
+		_, cfg.APIKey = managedinference.WorkspaceCredential()
+	}
+	return cfg
+}
+
+func (h *Handler) fetchProviderCatalog(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
+	private := cfg.Provider == models.ProviderOllama || openAICompatiblePresetUsesPrivateEndpoints(cfg.PresetSlug)
+	auth, parseErr := llmcustomauth.ParseConfig(cfg.CustomAuthConfigJSON)
+	if parseErr == nil {
+		private = private || auth.AllowPrivateEndpoints
+	}
+	fetch := h.providerCatalogFetch
+	if fetch == nil {
+		client := llmcustomauth.NewHTTPClient(25*time.Second, private)
+		if cfg.IsManagedGuest() {
+			client = managedinference.GuestHTTPClient(client, h.llmConfigRepo, cfg)
+		}
+		fetch = (providerdiscovery.Client{HTTP: client}).Fetch
+	}
+	return fetch(ctx, cfg)
 }
 
 // Explicit actions return updated cards after discovery; page loads and scheduled
@@ -250,20 +260,13 @@ func (h *Handler) RenameProvider(c echo.Context) error {
 	return providerActionSaved(c)
 }
 
-func (h *Handler) CreateProvider(c echo.Context) error {
-	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 16384)
-	if err := c.Request().ParseForm(); err != nil {
-		return echo.NewHTTPError(400, "Invalid connection")
-	}
-	name := strings.TrimSpace(c.FormValue("name"))
-	if len(name) > 160 {
-		return echo.NewHTTPError(400, "Enter an account name of 1–160 characters")
-	}
+// Preview and Save must resolve the same provider, endpoint and credentials.
+func newProviderConfig(c echo.Context) (*models.LLMConfig, error) {
 	auth := models.AuthMethod(c.FormValue("auth_method"))
 	if auth != models.AuthMethodAPIKey && auth != models.AuthMethodOAuth {
-		return echo.NewHTTPError(400, "Choose API key or OAuth")
+		return nil, echo.NewHTTPError(400, "Choose API key or OAuth")
 	}
-	cfg := &models.LLMConfig{Name: name, AuthMethod: auth, APIKey: strings.TrimSpace(c.FormValue("api_key"))}
+	cfg := &models.LLMConfig{AuthMethod: auth, APIKey: strings.TrimSpace(c.FormValue("api_key"))}
 	kind := c.FormValue("provider")
 	switch kind {
 	case "openai", "anthropic", "gemini":
@@ -275,7 +278,7 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 			}
 		}
 		if auth == models.AuthMethodAPIKey && cfg.APIKey == "" {
-			return echo.NewHTTPError(400, "API key is required")
+			return nil, echo.NewHTTPError(400, "API key is required")
 		}
 	case "openvibely":
 		cfg.Provider = models.ProviderOpenAICompatible
@@ -283,7 +286,7 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 		cfg.Model = "pending-discovery"
 	case "ollama", "lmstudio", "vllm", "sglang", "litellm", "local":
 		if auth != models.AuthMethodAPIKey {
-			return echo.NewHTTPError(400, "Local connections use an optional API key")
+			return nil, echo.NewHTTPError(400, "Local connections use an optional API key")
 		}
 		endpoint := strings.TrimRight(strings.TrimSpace(c.FormValue("base_url")), "/")
 		if endpoint == "" {
@@ -301,7 +304,7 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 			}
 		}
 		if _, err := llmcustomauth.ValidateEndpoint(endpoint, true); err != nil {
-			return echo.NewHTTPError(400, err.Error())
+			return nil, echo.NewHTTPError(400, err.Error())
 		}
 		cfg.Model = "pending-discovery"
 		cfg.Provider = models.ProviderOpenAICompatible
@@ -314,7 +317,23 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 			cfg.OllamaBaseURL = endpoint
 		}
 	default:
-		return echo.NewHTTPError(400, "Unsupported provider")
+		return nil, echo.NewHTTPError(400, "Unsupported provider")
+	}
+	return cfg, nil
+}
+
+func (h *Handler) CreateProvider(c echo.Context) error {
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20)
+	if err := c.Request().ParseForm(); err != nil {
+		return echo.NewHTTPError(400, "Invalid connection")
+	}
+	name := strings.TrimSpace(c.FormValue("name"))
+	if len(name) > 160 {
+		return echo.NewHTTPError(400, "Enter an account name of 1–160 characters")
+	}
+	cfg, err := newProviderConfig(c)
+	if err != nil {
+		return err
 	}
 	connections, err := h.llmConfigRepo.ListProviderConnections(c.Request().Context())
 	if err != nil {
@@ -335,7 +354,7 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 		name = map[string]string{
 			"openvibely": "OpenVibely", "openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Google Gemini",
 			"ollama": "Ollama", "lmstudio": "LM Studio", "vllm": "vLLM", "sglang": "SGLang", "litellm": "LiteLLM", "local": "Custom endpoint",
-		}[kind]
+		}[c.FormValue("provider")]
 	}
 	var setupKey string
 	if cfg.AuthMethod == models.AuthMethodOAuth {
@@ -350,11 +369,16 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 			return echo.NewHTTPError(http.StatusBadRequest, "Connect your account before saving.")
 		}
 	}
+	if c.FormValue("model_settings") != "" || c.FormValue("default_id") != "" {
+		if err := h.stageProviderModels(c, cfg, setupKey); err != nil {
+			return err
+		}
+	}
 	// The connection name is independent of the internal, globally unique row name.
 	cfg.Name = fmt.Sprintf("%s · %d", name, time.Now().UnixNano())
 	p, err := h.llmConfigRepo.CreateProviderConnection(c.Request().Context(), cfg, name)
 	if err != nil {
-		if errors.Is(err, persistence.ErrProviderNameConflict) {
+		if errors.Is(err, persistence.ErrProviderNameConflict) || errors.Is(err, persistence.ErrInvalidProviderModelSettings) {
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
 		return providerAccountSaveError(err, 0)
@@ -362,7 +386,14 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 	if setupKey != "" {
 		removeModelOAuthSetup(setupKey)
 	}
-	h.refreshProviderForAction(c.Request().Context(), *p)
+	if cfg.PendingProviderCatalog != nil {
+		if cfg.AuthMethod == models.AuthMethodAPIKey {
+			h.forgetKeyPreview(c.Request().Context(), c.FormValue("preview_id"))
+		}
+		h.broadcastProviderCatalog()
+	} else {
+		h.refreshProviderForAction(c.Request().Context(), *p)
+	}
 	h.syncAccountUsage()
 	return providerActionSaved(c)
 }

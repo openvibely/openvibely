@@ -76,6 +76,32 @@ func (r *LLMConfigRepo) CreateProviderConnection(ctx context.Context, cfg *model
 	if err != nil {
 		return nil, err
 	}
+	// Save the exact preview and its overrides together. A failed edit must
+	// leave the sign-in available for another try without creating a card.
+	if draft := cfg.PendingProviderCatalog; draft != nil {
+		ids := make(map[string]string)
+		if err := r.saveProviderCatalogTx(ctx, tx, p.ID, draft.Catalog, "live", "", ids); err != nil {
+			return nil, err
+		}
+		edits := make([]models.ProviderModelSettings, len(draft.Edits))
+		for i, edit := range draft.Edits {
+			edit.ID = ids[edit.ID]
+			if edit.ID == "" {
+				return nil, fmt.Errorf("unknown provider model")
+			}
+			edits[i] = edit
+		}
+		if draft.DefaultID != "" && ids[draft.DefaultID] == "" {
+			return nil, fmt.Errorf("unknown default model")
+		}
+		if err := saveProviderModelSettingsTx(ctx, tx, p.ID, edits, ids[draft.DefaultID]); err != nil {
+			return nil, err
+		}
+		p, err = scanProviderConnection(tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT `+providerConnectionColumns+` FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE p.id=?`, p.ID))
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -230,6 +256,21 @@ func (r *LLMConfigRepo) SaveProviderCatalogIfCurrent(ctx context.Context, id str
 	return r.saveProviderCatalog(ctx, id, catalog, source, fingerprint)
 }
 func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, catalog []models.DiscoveredModel, source, fingerprint string) error {
+	tx, cleanup, err := beginImmediateTx(ctx, r.db)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := requireCredentialActor(ctx, tx); err != nil {
+		return err
+	}
+	if err := r.saveProviderCatalogTx(ctx, tx, id, catalog, source, fingerprint, nil); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *LLMConfigRepo) saveProviderCatalogTx(ctx context.Context, tx *manualTx, id string, catalog []models.DiscoveredModel, source, fingerprint string, visibleIDs map[string]string) error {
 	if len(catalog) == 0 {
 		return fmt.Errorf("cannot replace catalog with an empty result")
 	}
@@ -238,14 +279,6 @@ func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, cata
 	}
 	raw, err := json.Marshal(catalog)
 	if err != nil {
-		return err
-	}
-	tx, cleanup, err := beginImmediateTx(ctx, r.db)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	if err := requireCredentialActor(ctx, tx); err != nil {
 		return err
 	}
 	var seed, name, previousSource string
@@ -321,7 +354,16 @@ func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, cata
 			// Existing config names remain untouched. Generated names identify account
 			// and model and are unique even when users choose identical account names.
 			generatedName := label + " · " + name + " · " + m.ID + " · " + id[:8]
-			overrides := map[string]any{"id": modelID, "name": generatedName, "model": m.ID, "is_default": false, "reasoning_effort": m.DefaultEffort, "service_tier": "", "provider_connection_id": id, "discovery_visible": true, "discovered_model_json": string(metadata), "model_capabilities_json": "", "provider_context_window": m.ContextWindow, "provider_max_output_tokens": m.MaxOutputTokens, "context_window": 0, "default_max_tokens": 0, "compaction_threshold": 0, "max_tokens": 0, "temperature": 0, "extra_body_json": ""}
+			overrides := map[string]any{
+				"id": modelID, "name": generatedName, "model": m.ID, "is_default": false,
+				"reasoning_effort": m.DefaultEffort, "service_tier": "",
+				"provider_connection_id": id, "discovery_visible": true,
+				"discovered_model_json": string(metadata), "model_capabilities_json": "",
+				"provider_context_window": m.ContextWindow, "provider_max_output_tokens": m.MaxOutputTokens,
+				"context_window": 0, "default_max_tokens": 0, "compaction_threshold": 0,
+				"max_tokens": 0, "temperature": 0, "extra_body_json": "",
+				"auto_start_tasks": false, "max_workers": 0, "worker_timeout": 0,
+			}
 			if customOAuth {
 				for _, field := range []string{"oauth_access_token", "oauth_refresh_token", "oauth_account_id", "oauth_client_secret", "custom_auth_state_json"} {
 					overrides[field] = ""
@@ -355,6 +397,9 @@ func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, cata
 				return err
 			}
 		}
+		if visibleIDs != nil && m.Visible {
+			visibleIDs[m.ID] = modelID
+		}
 	}
 	// A completed guest sign-in keeps its selected model when the account can
 	// use it. If discovery was delayed, repair that default on the first live
@@ -387,8 +432,5 @@ func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, cata
 			break
 		}
 	}
-	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return r.ensureDefaultModelTx(ctx, tx)
 }

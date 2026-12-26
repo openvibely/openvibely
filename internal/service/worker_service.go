@@ -1763,7 +1763,7 @@ func (w *WorkerService) HasModelCapacity(agentConfigID string) bool {
 // Returns 0 if no timeout is configured or the config can't be found.
 func (w *WorkerService) GetModelWorkerTimeout(agentConfigID string) time.Duration {
 	_, timeout := w.modelWorkerLimits(agentConfigID)
-	if timeout <= 0 {
+	if timeout <= 0 || int64(timeout) > models.MaxWorkerTimeoutSeconds {
 		return 0
 	}
 	return time.Duration(timeout) * time.Second
