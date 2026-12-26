@@ -108,9 +108,27 @@ window.SpeechRecognition = class {
  set(input,'a@');check(!dialog.open,'email opened picker');
  for(let i=0;i<2;i++) {
    set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
-   const search=$('#task-mention-search');set(search,'Tab');key(search,'Enter');
+   const search=$('#task-mention-search');set(search,'Tab');key(search,i?'Tab':'Enter');
+   check(!dialog.open && document.activeElement===input,'unique task did not complete immediately');
    await wait(()=>!dialog.open);check(input.value==='[Tab expansion](ov://task/t2) ','stale search result '+input.value);
  }
+ // Let the server decide if more than one task matches a rapid confirmation.
+ set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ const fast=$('#task-mention-search');
+ set(fast,'Task 1');key(fast,'Enter');
+ check(dialog.open && input.value==='@','guessed an ambiguous task');
+ await wait(()=>!dialog.open);
+ check(input.value==='[Task 13](ov://task/t13) ','wrong server choice');
+ // Verify a refresh can remove or rename a task before it is accepted.
+ set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ set(fast,'Task 8');
+ await wait(()=>dialog.querySelector('[data-searchable-selector-empty]'));
+ check(!dialog.querySelector('[data-searchable-selector-option]'),'deleted task still available');
+ key(fast,'Enter');check(dialog.open && input.value==='@','deleted task inserted');
+ set(fast,'Renamed');
+ await wait(()=>dialog.querySelector('[data-searchable-selector-id="t1"]'));
+ key(fast,'Enter');
+ check(input.value==='[Renamed](ov://task/t1) ','stale title');
  const pastedTitle=$('#task-mention-search');
  set(input,'Review\n@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
@@ -388,7 +406,13 @@ window.SpeechRecognition = class {
 				return
 			}
 			items := []models.BreadcrumbSelectorItem{{ID: "t1", Name: "One"}, {ID: "t2", Name: "Tab expansion"}}
-			if r.FormValue("search") == "One" {
+			if r.FormValue("search") == "Task 8" {
+				items = nil
+			} else if r.FormValue("search") == "Task 1" {
+				items = []models.BreadcrumbSelectorItem{{ID: "t13", Name: "Task 13"}}
+			} else if r.FormValue("search") == "Renamed" {
+				items = []models.BreadcrumbSelectorItem{{ID: "t1", Name: "Renamed"}}
+			} else if r.FormValue("search") == "One" {
 				items = items[:1]
 			} else if r.FormValue("search") == "Tab" {
 				items = items[1:]
@@ -401,7 +425,10 @@ window.SpeechRecognition = class {
 					items = append(items, models.BreadcrumbSelectorItem{ID: fmt.Sprintf("t%d", i), Name: fmt.Sprintf("Task %d", i)})
 				}
 			}
-			_ = BreadcrumbSelectorResults("Task", "", items, false, false, "p").Render(ctx, w)
+			for i := range items {
+				items[i].ProjectID = "p"
+			}
+			_ = BreadcrumbSelectorResults("Task", "", items, false, r.FormValue("search") != "", "p").Render(ctx, w)
 		case "/send":
 			_ = ChatBubble("User", r.FormValue("message")).Render(ctx, w)
 		default:
