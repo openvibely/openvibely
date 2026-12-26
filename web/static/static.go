@@ -23,6 +23,11 @@ const Prefix = "/static/"
 //go:embed dist
 var embedded embed.FS
 
+// Keep generated variants outside the public file server.
+//
+//go:embed precompressed
+var compressed embed.FS
+
 var dist = mustSub(embedded, "dist")
 
 func mustSub(fsys fs.FS, dir string) fs.FS {
@@ -155,6 +160,15 @@ func gzipped(name string) ([]byte, bool) {
 		if err != nil {
 			gzipCache.Delete(name)
 			return
+		}
+		// Key by actual content so stale or missing generated files always
+		// fall back to the current embedded source, even in local builds.
+		if !strings.Contains(name, "/") || name == "vendor/htmx.min.js" || name == "vendor/idiomorph-ext.min.js" {
+			sum := sha256.Sum256(data)
+			if body, err := compressed.ReadFile("precompressed/" + path.Base(name) + "." + hex.EncodeToString(sum[:]) + ".gz"); err == nil {
+				e.body, e.ok = body, true
+				return
+			}
 		}
 		var buf bytes.Buffer
 		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
