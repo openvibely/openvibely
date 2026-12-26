@@ -124,6 +124,9 @@
             }).catch(() => { /* The board already supplied the available card tags. */ });
     });
     function catalogChanged() {
+        const menu = document.querySelector('#kanban-board [data-kanban-menu-key^="column-"][data-kanban-menu-open="true"]');
+        const openKey = menu && filterKey(menu.closest('[data-kanban-category]'));
+        const selected = filters.get(openKey)?.server?.size;
         // Include saved filters on other tabs so reconnecting never revives a stale selection.
         for (const [stateKey, filter] of filters) {
             if (!filter.server) continue;
@@ -135,6 +138,8 @@
             if (available.size < 2 || !filter.server.size) delete filter.server;
             if (!Object.keys(filter).length) filters.delete(stateKey);
         }
+        // Don't leave bulk actions open with a different set of targets.
+        if (selected && selected !== filters.get(openKey)?.server?.size) closeChoiceMenu(menu);
         refresh();
         document.querySelector('[data-menu-submenu-portaled][data-filter-panel="server"]')?.refreshServers?.();
     }
