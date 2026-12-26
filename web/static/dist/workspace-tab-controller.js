@@ -560,7 +560,9 @@
             const project = ref?.project_id || document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]')?.dataset.taskOwnerProject;
             if (!project) return false;
             const scope = url.searchParams.get('project_id');
-            if (scope && (scope !== select.value || !window.openVibelyProjectInScope(project, scope))) return false;
+            // Mentions name the task's own project even when the sidebar shows a shared project or All Projects.
+            if (scope && !window.openVibelyProjectInScope(project, scope)) return false;
+            if (scope && scope !== select.value && !(scope === project && model.owner(id))) return false;
             url.searchParams.set('project_id', window.openVibelyProjectInScope(project, select.value) ? select.value : project);
             return confirmNavigation(() => selectSidebar(id, project, url.href, true));
         }
