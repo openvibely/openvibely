@@ -118,6 +118,26 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    assert(local.Settings.Assignments[0].Default && local.Settings.Assignments[1].Revision===4 && local.Settings.Assignments[1].Active,'Dropped assignment edits');
    change(form.Cap,'250');connect.click();await wait();
    assert(requests[4].url.includes('oauth/start') && requests[4].body.Cap===250 && JSON.stringify(requests[4].body.Settings)===JSON.stringify(local.Settings),'OAuth lost management edits');
+   x.close();await wait();
+   const edits=[];
+   window.fetch = async (url, options) => {
+     if (!options?.body) return Response.json([account], {headers:{'X-OV-X-Callback':'http://localhost:'+location.port+'/channels/x/oauth/callback'}});
+     const body=JSON.parse(options.body);edits.push(body);
+     if(body.Operation==='set_app_cap')return Response.json({AppCap:body.AppCap, AppRevision:'changed'});
+     return Response.json({message:'Simulated stale save'},{status:409});
+   };
+   x.openAccount('one','connected');await wait();
+   const setupError=x.querySelector('[data-x-setup-error]');
+   assert(connect.disabled && !setupError.hidden,'Wrong origin allowed reconnect');
+   change(form.AppCap,'2500');connect.click();await wait();
+   assert(edits[0]?.Operation==='set_app_cap' && edits[0].AppCap===2500,'Origin mismatch blocked shared limit save');
+   assert(connect.disabled && !setupError.hidden,'Reconnect enabled after shared limit save');
+   form.Enabled.click();
+   assert(!connect.disabled && setupError.hidden,'Origin mismatch blocked management edits');
+   change(form.Cap,'250');connect.click();await wait();
+   assert(connect.disabled && !setupError.hidden && edits.length===1,'Mixed changes bypassed OAuth origin check');
+   change(form.Cap,String(account.Cap));connect.click();await wait();
+   assert(edits[1]?.Operation==='save_settings' && !edits[1].Settings.Enabled,'Reverting OAuth edit did not restore management save');
    window.openVibelyConfirm=confirm;
    x.close();await wait();
    window.fetch = async (_, options) => {
