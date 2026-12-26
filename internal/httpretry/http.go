@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"math/rand"
 	"net"
 	"net/http"
@@ -28,15 +27,10 @@ const (
 
 type Policy struct {
 	MaxRetries int
-	// UnlimitedRetries ignores MaxRetries. Cancellation, replay safety and
-	// the maximum acceptable wait still apply.
-	UnlimitedRetries bool
-	// LocalBackoffCap overrides the exponential cap before jitter.
-	LocalBackoffCap time.Duration
-	BaseDelay       time.Duration
-	MaxBackoff      time.Duration
-	After           func(time.Duration) <-chan time.Time
-	OnRetry         func(RetryEvent)
+	BaseDelay  time.Duration
+	MaxBackoff time.Duration
+	After      func(time.Duration) <-chan time.Time
+	OnRetry    func(RetryEvent)
 	// WrapNetworkError lets a provider preserve its public typed errors.
 	WrapNetworkError func(error) error
 	// AllowReplay explicitly permits repeating an operation that may be
@@ -361,66 +355,36 @@ func streamTurnNotifyPolicy(policy StreamTurnPolicy) Policy {
 // Backoff caps exponential backoff before applying +/-10% jitter. Retry-After
 // is a minimum, never truncated: callers reject waits above their limit.
 func Backoff(retry int, resp *http.Response, baseDelay time.Duration, now ...time.Time) time.Duration {
-	return Policy{BaseDelay: baseDelay}.Backoff(retry, resp, now...)
-}
-
-// Backoff computes a delay for a caller that schedules its own attempts.
-func (p Policy) Backoff(retry int, resp *http.Response, now ...time.Time) time.Duration {
-	if p.BaseDelay <= 0 {
-		p.BaseDelay = DefaultBaseDelay
+	if baseDelay <= 0 {
+		baseDelay = DefaultBaseDelay
 	}
-	if p.LocalBackoffCap <= 0 {
-		p.LocalBackoffCap = LocalBackoffCap
+	local := min(baseDelay, LocalBackoffCap)
+	for i := 0; i < retry && local < LocalBackoffCap; i++ {
+		local = min(local*2, LocalBackoffCap)
 	}
-	local := min(p.BaseDelay, p.LocalBackoffCap)
-	for i := 0; i < retry && local < p.LocalBackoffCap; i++ {
-		local += min(local, p.LocalBackoffCap-local)
-	}
-	jittered := float64(local) * (0.9 + rand.Float64()*0.2)
-	if jittered >= float64(math.MaxInt64) {
-		return math.MaxInt64
-	}
-	local = time.Duration(jittered)
+	local = time.Duration(float64(local) * (0.9 + rand.Float64()*0.2))
+	const maxDuration = time.Duration(1<<63 - 1)
 	if resp != nil {
-		return max(local, RetryAfter(resp.Header, now...))
+		retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After"))
+		if seconds, err := strconv.ParseInt(retryAfter, 10, 64); err == nil && seconds > 0 {
+			if time.Duration(seconds) > maxDuration/time.Second {
+				return maxDuration
+			}
+			return max(local, time.Duration(seconds)*time.Second)
+		} else if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(retryAfter, "-") {
+			return maxDuration
+		}
+		if at, err := http.ParseTime(retryAfter); err == nil {
+			current := time.Now()
+			if len(now) > 0 {
+				current = now[0]
+			}
+			if delay := at.Sub(current); delay > 0 {
+				return max(local, delay)
+			}
+		}
 	}
 	return local
-}
-
-// RetryAfter parses the server's minimum wait without adding local backoff.
-func RetryAfter(header http.Header, now ...time.Time) time.Duration {
-	raw := strings.TrimSpace(header.Get("Retry-After"))
-	if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil && seconds > 0 {
-		if seconds > math.MaxInt64/int64(time.Second) {
-			return math.MaxInt64
-		}
-		return time.Duration(seconds) * time.Second
-	} else if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(raw, "-") {
-		return math.MaxInt64
-	}
-	if at, err := http.ParseTime(raw); err == nil {
-		current := time.Now()
-		if len(now) > 0 {
-			current = now[0]
-		}
-		return max(0, at.Sub(current))
-	}
-	return 0
-}
-
-func (p Policy) exhausted(attempt int) bool {
-	return !p.UnlimitedRetries && attempt >= p.MaxRetries
-}
-
-// RetryDelay lets event loops schedule a retry without blocking other work.
-// The caller must first check that replay is safe. attempt starts at zero.
-func (p Policy) RetryDelay(attempt int, err error) (time.Duration, bool) {
-	p = normalize(p)
-	if err == nil || p.exhausted(attempt) || !retryableError(p, err) {
-		return 0, false
-	}
-	delay := backoffForError(attempt, err, p)
-	return delay, delay <= p.MaxBackoff
 }
 
 // Do executes a fresh request for every attempt. It retries transient network
@@ -429,10 +393,9 @@ func (p Policy) RetryDelay(attempt int, err error) (time.Duration, bool) {
 func Do(ctx context.Context, client Doer, buildReq func() (*http.Request, error), policy Policy) (*http.Response, error) {
 	policy = normalize(policy)
 	if nested, _ := ctx.Value(retryContextKey{}).(bool); nested {
-		policy.UnlimitedRetries = false
 		policy.MaxRetries = 0
 	}
-	for attempt := 0; ; attempt++ {
+	for attempt := 0; attempt <= policy.MaxRetries; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -445,13 +408,13 @@ func Do(ctx context.Context, client Doer, buildReq func() (*http.Request, error)
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
-			if policy.exhausted(attempt) || !requestReplayable(req, policy) || !retryableError(policy, err) {
+			if attempt == policy.MaxRetries || !requestReplayable(req, policy) || !retryableError(policy, err) {
 				if policy.WrapNetworkError != nil {
 					err = policy.WrapNetworkError(err)
 				}
 				return nil, fmt.Errorf("send request: %w", err)
 			}
-			delay := policy.Backoff(attempt, nil, policy.Now())
+			delay := Backoff(attempt, nil, policy.BaseDelay, policy.Now())
 			if delay > policy.MaxBackoff {
 				if policy.WrapNetworkError != nil {
 					err = policy.WrapNetworkError(err)
@@ -464,10 +427,10 @@ func Do(ctx context.Context, client Doer, buildReq func() (*http.Request, error)
 			}
 			continue
 		}
-		if !retryableResponse(policy, resp) || policy.exhausted(attempt) || !requestReplayable(req, policy) {
+		if !retryableResponse(policy, resp) || attempt == policy.MaxRetries || !requestReplayable(req, policy) {
 			return resp, nil
 		}
-		delay := policy.Backoff(attempt, resp, policy.Now())
+		delay := Backoff(attempt, resp, policy.BaseDelay, policy.Now())
 		if delay > policy.MaxBackoff || delay < 0 {
 			return resp, nil
 		}
@@ -477,6 +440,7 @@ func Do(ctx context.Context, client Doer, buildReq func() (*http.Request, error)
 			return nil, err
 		}
 	}
+	return nil, errors.New("retry loop exited unexpectedly")
 }
 
 // DoStream retries a stream read only when the failed attempt emitted no text,
@@ -484,10 +448,9 @@ func Do(ctx context.Context, client Doer, buildReq func() (*http.Request, error)
 func DoStream[T any](ctx context.Context, policy Policy, fn func(context.Context) (result T, observed bool, err error)) (T, error) {
 	policy = normalize(policy)
 	if nested, _ := ctx.Value(retryContextKey{}).(bool); nested {
-		policy.UnlimitedRetries = false
 		policy.MaxRetries = 0
 	}
-	for attempt := 0; ; attempt++ {
+	for attempt := 0; attempt <= policy.MaxRetries; attempt++ {
 		// A streamed operation owns the retry budget. Any HTTP helper it calls
 		// must make a single attempt so nested policies cannot multiply it.
 		if err := ctx.Err(); err != nil {
@@ -502,11 +465,11 @@ func DoStream[T any](ctx context.Context, policy Policy, fn func(context.Context
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return result, ctxErr
 		}
-		if observed || !policy.AllowReplay {
+		if observed || attempt == policy.MaxRetries || !policy.AllowReplay || !retryableError(policy, err) {
 			return result, err
 		}
-		delay, retry := policy.RetryDelay(attempt, err)
-		if !retry {
+		delay := backoffForError(attempt, err, policy)
+		if delay > policy.MaxBackoff {
 			return result, err
 		}
 		notify(policy, attempt+1, delay, 0, err)
@@ -515,14 +478,16 @@ func DoStream[T any](ctx context.Context, policy Policy, fn func(context.Context
 			return zero, err
 		}
 	}
+	var zero T
+	return zero, errors.New("stream retry loop exited unexpectedly")
 }
 
 func backoffForError(attempt int, err error, policy Policy) time.Duration {
 	var responseErr *ResponseError
 	if errors.As(err, &responseErr) {
-		return policy.Backoff(attempt, &http.Response{StatusCode: responseErr.StatusCode, Header: responseErr.Header}, policy.Now())
+		return Backoff(attempt, &http.Response{StatusCode: responseErr.StatusCode, Header: responseErr.Header}, policy.BaseDelay, policy.Now())
 	}
-	return policy.Backoff(attempt, nil, policy.Now())
+	return Backoff(attempt, nil, policy.BaseDelay, policy.Now())
 }
 
 func normalize(policy Policy) Policy {
