@@ -29,7 +29,7 @@ func TestSlackSteeringRechecksSavedBinding(t *testing.T) {
 			input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: agent.ID, ExpectedTurnID: execution.ID, Content: "Instruction"}
 			require.NoError(t, inputs.CreateSteeringForActiveExecution(admitted, input, execution.ID))
 			if boundary == "commit" {
-				prepared, err := inputs.PreparePendingSteering(ctx, execution.ID, execution.ID)
+				prepared, err := inputs.PreparePendingSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID, execution.ID)
 				require.NoError(t, err)
 				require.Len(t, prepared, 1)
 			}
@@ -38,20 +38,20 @@ func TestSlackSteeringRechecksSavedBinding(t *testing.T) {
 			require.NoError(t, auth.DeleteForProject(owner, "default", entry.ID))
 			_, convertErr := inputs.ConvertQueuedToSteering(owner, queued.ID, execution.ID, execution.ID)
 			require.Error(t, convertErr, "an owner cannot lend authority to the removed sender binding")
-			savedQueue, err := inputs.GetByID(ctx, queued.ID)
+			savedQueue, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), queued.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.ThreadInputModeQueued, savedQueue.InputMode)
 
 			if boundary == "prepare" {
-				prepared, err := inputs.PreparePendingSteering(ctx, execution.ID, execution.ID)
+				prepared, err := inputs.PreparePendingSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID, execution.ID)
 				require.NoError(t, err)
 				require.Empty(t, prepared)
-				stored, err := inputs.GetByID(ctx, input.ID)
+				stored, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 				require.NoError(t, err)
 				require.Equal(t, models.ThreadInputStatus("cancelled"), stored.InputStatus)
 			} else {
-				require.Error(t, inputs.CommitLocalSteering(ctx, persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"Instruction"}}))
-				stored, err := inputs.GetByID(ctx, input.ID)
+				require.Error(t, inputs.CommitLocalSteering(owner, persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"Instruction"}}))
+				stored, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 				require.NoError(t, err)
 				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 			}

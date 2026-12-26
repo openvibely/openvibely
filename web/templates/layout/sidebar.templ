@@ -310,7 +310,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							return;
 						}
 
-						// Check for open modals with unsaved changes
+						const permissions = document.querySelector('[data-permissions]');
+                        if (permissions?.confirmLeave && !await permissions.confirmLeave()) {
+                            sel.value = previousProjectID;
+                            syncProjectSelector();
+                            return;
+                        }
+                        // Check for open modals with unsaved changes
 						const openModals = document.querySelectorAll('dialog[open]');
 						if (openModals.length > 0) {
 							if (!await window.openVibelyConfirm('You may have unsaved changes. Switch project anyway?')) {
@@ -370,7 +376,9 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
  } else if (currentPath.includes('/workers')) {
 							newUrl = (currentPath === '/settings/workers' ? '/settings/workers' : '/workers') + '?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/channels')) {
-							newUrl = '/channels?project_id=' + encodeURIComponent(newProjectId);
+							var channelURL = new URL(location.href);
+                            channelURL.searchParams.set('project_id', newProjectId);
+                            newUrl = channelURL.pathname + channelURL.search;
 						} else if (currentPath === '/shortcuts') {
                             newUrl = '/shortcuts?project_id=' + encodeURIComponent(newProjectId);
                         } else if (currentPath.includes('/themes')) {

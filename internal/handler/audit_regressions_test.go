@@ -24,7 +24,7 @@ import (
 func TestMemberChannelsOmitsCredentials(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetAuthMode(auth.AuthModeLocal)
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
 	h.SetOrganizationService(org)
@@ -33,6 +33,7 @@ func TestMemberChannelsOmitsCredentials(t *testing.T) {
 	require.NoError(t, err)
 	user, err := org.Accept(ctx, token, "audit-member", "long-password-value", "")
 	require.NoError(t, err)
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "viewer"))
 	secrets := map[string]string{
 		service.TelegramSettingBotToken:      "telegram-private-secret",
 		service.GitHubSettingPAT:             "github-private-secret",
@@ -52,7 +53,7 @@ func TestMemberChannelsOmitsCredentials(t *testing.T) {
 			principal := user.Principal
 			principal.Role = "owner" // Current database membership, not stale claims, controls secrets.
 			if admin {
-				principal = models.Principal{UserID: models.BootstrapUserID}
+				principal = models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
 			}
 			req := httptest.NewRequest("GET", "/channels?project_id=default&connection_state=configured", nil)
 			req = req.WithContext(models.WithPrincipal(ctx, principal))
@@ -79,7 +80,7 @@ func TestMemberChannelsOmitsCredentials(t *testing.T) {
 
 func TestAllProjectsExcludesDeniedTasks(t *testing.T) {
 	h, app, _, stores := setupTestHandlerWithStores(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetAuthMode(auth.AuthModeLocal)
 	org := service.NewOrganizationService(stores.Organizations, "secret")
 	h.SetOrganizationService(org)
@@ -89,7 +90,7 @@ func TestAllProjectsExcludesDeniedTasks(t *testing.T) {
 	user, err := org.Accept(ctx, token, "audit-reader", "long-password-value", "")
 	require.NoError(t, err)
 	project := createProject(t, h, "Restricted audit project")
-	policy, err := stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -110,7 +111,7 @@ func TestAllProjectsExcludesDeniedTasks(t *testing.T) {
 
 func TestAllProjectsCannotDeleteViewerAlert(t *testing.T) {
 	h, app, _, stores := setupTestHandlerWithStores(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetAuthMode(auth.AuthModeLocal)
 	org := service.NewOrganizationService(stores.Organizations, "secret")
 	h.SetOrganizationService(org)
@@ -153,7 +154,7 @@ func (r *revokingProjectLookup) GetByID(ctx context.Context, id string) (*models
 func TestRevocationDuringSubscriptionAdmissionBlocksOutput(t *testing.T) {
 	tc, app := organizationTestApp(t, true)
 	h := tc.handler
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(targetOwnerContext(t), 10*time.Second)
 	defer cancel()
 	h.broadcaster = events.NewBroadcaster()
 	access := service.NewProjectAccessService(tc.stores.ProjectAccess)
@@ -167,11 +168,11 @@ func TestRevocationDuringSubscriptionAdmissionBlocksOutput(t *testing.T) {
 	require.NoError(t, err)
 	project := &models.Project{Name: "Race fixture"}
 	require.NoError(t, tc.stores.Projects.Create(ctx, project))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	require.NoError(t, access.SetMember(owner, project.ID, user.UserID, "viewer"))
 	h.projectRepo = &revokingProjectLookup{ProjectStore: h.projectRepo, after: func() { require.NoError(t, access.SetMember(owner, project.ID, user.UserID, "")) }}
 	server := httptest.NewServer(app)

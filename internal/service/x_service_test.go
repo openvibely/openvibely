@@ -21,7 +21,7 @@ func setupXServiceTest(t testing.TB) (context.Context, *XService, persistence.Se
 }
 
 func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, *models.Project, *models.Project) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projects := db.Projects
 	p1 := &models.Project{Name: "One"}
 	p2 := &models.Project{Name: "Two"}
@@ -438,7 +438,7 @@ func TestXRuntimeCreateSwarmTaskPreservesReplyContext(t *testing.T) {
 
 func TestXRuntimeCreateTaskPersistsReplyContextBeforeWorkerSubmission(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "X runtime project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -528,7 +528,7 @@ type xRuntimeWorkerFixture struct {
 
 func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "X runtime worker project"}

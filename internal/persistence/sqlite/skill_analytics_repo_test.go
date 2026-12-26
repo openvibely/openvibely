@@ -256,7 +256,7 @@ func TestSkillAnalyticsRepo_UnderusedSkillsIncludesEnabledSkillsWithNoEvents(t *
 func TestSkillAnalyticsRepo_UnderusedSkillsCountsLifecycleHookSelectionsByProject(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewSkillAnalyticsRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := NewProjectRepo(db)
 	projectA := &models.Project{Name: "Lifecycle Repo Analytics A"}
 	if err := projectRepo.Create(ctx, projectA); err != nil {

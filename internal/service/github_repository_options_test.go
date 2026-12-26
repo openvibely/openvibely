@@ -52,30 +52,30 @@ func TestGitHubForkDiscoveryBranchesAndQualifiedHead(t *testing.T) {
 	svc := newPATGitHubService(t, server.URL)
 	source, _ := ParseGitHubRepoURL("https://github.com/contributor/fork")
 	source.APIBaseURL = server.URL
-	metadata, err := svc.RepositoryOptions(t.Context(), &source)
+	metadata, err := svc.RepositoryOptions(testOrgContext(t), &source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if metadata.Parent == nil || metadata.Parent.FullName != "maintainer/original" || metadata.Parent.APIBaseURL != server.URL {
 		t.Fatalf("invalid parent: %+v", metadata)
 	}
-	branches, more, err := svc.RepositoryBranches(t.Context(), metadata.Parent, 1)
+	branches, more, err := svc.RepositoryBranches(testOrgContext(t), metadata.Parent, 1)
 	if err != nil || !more || len(branches) != 100 {
 		t.Fatalf("first page: %v %v %v", branches, more, err)
 	}
-	branches, more, err = svc.RepositoryBranches(t.Context(), metadata.Parent, 2)
+	branches, more, err = svc.RepositoryBranches(testOrgContext(t), metadata.Parent, 2)
 	if err != nil || more || len(branches) != 1 {
 		t.Fatalf("last page: %v %v %v", branches, more, err)
 	}
-	if _, err = svc.FindPullRequestByBranch(t.Context(), metadata.Parent, "contributor:task/example"); err != nil {
+	if _, err = svc.FindPullRequestByBranch(testOrgContext(t), metadata.Parent, "contributor:task/example"); err != nil {
 		t.Fatal(err)
 	}
-	matched, err := svc.FindPullRequestForTarget(t.Context(), metadata.Parent, "contributor:task/example", "contributor/fork", "main")
+	matched, err := svc.FindPullRequestForTarget(testOrgContext(t), metadata.Parent, "contributor:task/example", "contributor/fork", "main")
 	if err != nil || matched == nil || matched.Number != 2 {
 		t.Fatalf("scoped PR lookup = %+v, %v", matched, err)
 	}
 
-	if _, err = svc.CreatePullRequest(t.Context(), metadata.Parent, GitHubCreatePullRequestRequest{Title: "Example", Head: "contributor:task/example", HeadRepo: "fork", Base: "main"}); err != nil {
+	if _, err = svc.CreatePullRequest(testOrgContext(t), metadata.Parent, GitHubCreatePullRequestRequest{Title: "Example", Head: "contributor:task/example", HeadRepo: "fork", Base: "main"}); err != nil {
 		t.Fatal(err)
 	}
 }

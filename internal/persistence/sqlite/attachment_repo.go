@@ -35,17 +35,24 @@ func (r *AttachmentRepo) Create(ctx context.Context, att *models.Attachment) err
 func createAttachmentWithExecutor(ctx context.Context, exec sqlExecutor, att *models.Attachment) error {
 	query := `
 		INSERT INTO task_attachments (task_id, execution_id, file_name, file_path, media_type, file_size)
-		VALUES (?, ?, ?, ?, ?, ?)
+		SELECT t.id, ?, ?, ?, ?, ? FROM tasks t
+		WHERE t.id = ? AND ` + scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true) + `
+		AND (? IS NULL OR EXISTS (SELECT 1 FROM executions e WHERE e.id = ? AND e.task_id = t.id))
 		RETURNING id, created_at
 	`
 	err := exec.QueryRowContext(ctx, query,
-		att.TaskID,
 		nullableString(att.ExecutionID),
 		att.FileName,
 		att.FilePath,
 		att.MediaType,
 		att.FileSize,
+		att.TaskID,
+		nullableString(att.ExecutionID),
+		nullableString(att.ExecutionID),
 	).Scan(&att.ID, &att.CreatedAt)
+	if err == sql.ErrNoRows {
+		return persistence.ErrProjectDenied
+	}
 	if err != nil {
 		return fmt.Errorf("creating attachment: %w", err)
 	}
@@ -57,7 +64,7 @@ func (r *AttachmentRepo) CreateInTx(ctx context.Context, tx persistence.Tx, att 
 	if err != nil {
 		return err
 	}
-	return exec.QueryRowContext(ctx, `INSERT INTO task_attachments(task_id,file_name,file_path,media_type,file_size) VALUES (?,?,?,?,?) RETURNING id,created_at`, att.TaskID, att.FileName, att.FilePath, att.MediaType, att.FileSize).Scan(&att.ID, &att.CreatedAt)
+	return createAttachmentWithExecutor(ctx, exec, att)
 }
 
 func nullableString(v string) any {
@@ -87,7 +94,7 @@ func scanAttachment(row attachmentScanner, att *models.Attachment) error {
 }
 
 func (r *AttachmentRepo) GetByID(ctx context.Context, id string) (*models.Attachment, error) {
-	query := `SELECT ` + attachmentColumns + ` FROM task_attachments a WHERE a.id = ?`
+	query := `SELECT ` + attachmentColumns + ` FROM task_attachments a WHERE a.id = ? AND ` + taskResourcePredicate(ctx, "a.task_id", false)
 	return r.getByQuery(ctx, query, id)
 }
 
@@ -98,7 +105,7 @@ func (r *AttachmentRepo) GetByIDForProject(ctx context.Context, id, projectID st
 			JOIN tasks t ON t.id = a.task_id
 			WHERE a.id = ? AND t.project_id = ?
 		`
-	return r.getByQuery(ctx, query, id, projectID)
+	return r.getByQuery(ctx, query+" AND "+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), id, projectID)
 }
 
 func (r *AttachmentRepo) getByQuery(ctx context.Context, query string, args ...any) (*models.Attachment, error) {
@@ -140,7 +147,7 @@ func (r *AttachmentRepo) ListByTask(ctx context.Context, taskID string) ([]model
 	return r.listByQuery(ctx, `
 		SELECT `+attachmentColumns+`
 		FROM task_attachments a
-		WHERE a.task_id = ?
+		WHERE a.task_id = ? AND `+taskResourcePredicate(ctx, "a.task_id", false)+`
 		ORDER BY a.created_at ASC, a.rowid ASC
 	`, taskID)
 }
@@ -160,7 +167,7 @@ func (r *AttachmentRepo) ListByExecutionIDs(ctx context.Context, execIDs []strin
 	attachments, err := r.listByQuery(ctx, `
 		SELECT `+attachmentColumns+`
 		FROM task_attachments a
-		WHERE a.execution_id IN (`+placeholders+`)
+		WHERE a.execution_id IN (`+placeholders+`) AND `+taskResourcePredicate(ctx, "a.task_id", false)+`
 		ORDER BY a.created_at ASC, a.rowid ASC
 	`, args...)
 	if err != nil {
@@ -173,7 +180,7 @@ func (r *AttachmentRepo) ListByExecutionIDs(ctx context.Context, execIDs []strin
 }
 
 func (r *AttachmentRepo) Delete(ctx context.Context, id string) error {
-	query := `DELETE FROM task_attachments WHERE id = ? RETURNING task_id`
+	query := `DELETE FROM task_attachments WHERE id = ? AND ` + taskResourcePredicate(ctx, "task_attachments.task_id", true) + ` RETURNING task_id`
 	return r.deleteByQuery(ctx, query, id)
 }
 
@@ -182,6 +189,7 @@ func (r *AttachmentRepo) DeleteByIDForProject(ctx context.Context, id, projectID
 		DELETE FROM task_attachments
 		WHERE id = ?
 			AND task_id IN (SELECT id FROM tasks WHERE project_id = ?)
+			AND ` + taskResourcePredicate(ctx, "task_attachments.task_id", true) + `
 		RETURNING task_id
 	`
 	return r.deleteByQuery(ctx, query, id, projectID)
@@ -203,7 +211,7 @@ func (r *AttachmentRepo) deleteByQuery(ctx context.Context, query string, args .
 }
 
 func (r *AttachmentRepo) DeleteByTask(ctx context.Context, taskID string) error {
-	query := `DELETE FROM task_attachments WHERE task_id = ?`
+	query := `DELETE FROM task_attachments WHERE task_id = ? AND ` + taskResourcePredicate(ctx, "task_attachments.task_id", true)
 	_, err := execBoundSQLite(ctx, r.db, query, taskID)
 	if err != nil {
 		return fmt.Errorf("deleting task attachments: %w", err)
@@ -218,6 +226,9 @@ const selectAllTaskAttachmentFilePathsSQL = `SELECT file_path FROM task_attachme
 
 // GetAllFilePaths returns all file paths currently in the database
 func (r *AttachmentRepo) GetAllFilePaths(ctx context.Context) ([]string, error) {
+	if !persistence.ServerMaintenance(ctx) {
+		return nil, persistence.ErrProjectDenied
+	}
 	rows, err := r.db.QueryContext(ctx, selectAllTaskAttachmentFilePathsSQL)
 	if err != nil {
 		return nil, fmt.Errorf("querying file paths: %w", err)

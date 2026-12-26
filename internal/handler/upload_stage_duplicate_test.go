@@ -2,15 +2,15 @@ package handler
 
 import (
 	"bytes"
-	"context"
-	"github.com/openvibely/openvibely/internal/remoteid"
-	"github.com/stretchr/testify/require"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRemoteUploadDuplicateNames(t *testing.T) {
@@ -25,7 +25,7 @@ func TestRemoteUploadDuplicateNames(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	sid := savedServerID(t, h)
 	require.Eventually(t, func() bool {
-		return h.remoteSignedIn(context.Background(), sid) && !h.remoteDown(context.Background(), sid)
+		return h.remoteSignedIn(targetOwnerContext(t), sid) && !h.remoteDown(targetOwnerContext(t), sid)
 	}, 5*time.Second, 50*time.Millisecond)
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -43,33 +43,33 @@ func TestRemoteUploadDuplicateNames(t *testing.T) {
 	require.NoError(t, req.ParseMultipartForm(1<<20))
 	defer req.MultipartForm.RemoveAll()
 	files := requestUploads(req.MultipartForm.File["files"])
-	local, err := h.stageUploads(context.Background(), "", "local-project", files)
+	local, err := h.stageUploads(targetOwnerContext(t), "", "local-project", files)
 	require.NoError(t, err)
 	require.Len(t, local, 3)
 	for i, f := range local {
 		require.Equal(t, names[i], f.Name)
 	}
-	staged, err := h.stageUploads(context.Background(), "", remoteid.ID(sid, project.ID), files)
+	staged, err := h.stageUploads(targetOwnerContext(t), "", remoteid.ID(sid, project.ID), files)
 	require.NoError(t, err)
 	require.Equal(t, []string{"notes.txt", "notes-1.txt", "notes-1-1.txt"}, []string{staged[0].Name, staged[1].Name, staged[2].Name})
 	id := generateSessionID()
 	args := pendingUploadArgs{ProjectID: remoteid.ID(sid, project.ID), SessionID: id, UploadID: id, Files: staged}
-	result, err := actPendingUpload(h, context.Background(), args)
+	result, err := actPendingUpload(h, targetOwnerContext(t), args)
 	require.NoError(t, err)
 	require.Len(t, result.Attachments, 3)
 	// Retry with freshly staged files after losing the full batch's response.
-	args.Files, err = h.stageUploads(context.Background(), "", args.ProjectID, files)
+	args.Files, err = h.stageUploads(targetOwnerContext(t), "", args.ProjectID, files)
 	require.NoError(t, err)
-	again, err := actPendingUpload(h, context.Background(), args)
+	again, err := actPendingUpload(h, targetOwnerContext(t), args)
 	require.NoError(t, err)
 	require.Equal(t, result, again)
-	manifest, err := actPendingManifest(h, context.Background(), result.SessionID)
+	manifest, err := actPendingManifest(h, targetOwnerContext(t), result.SessionID)
 	require.NoError(t, err)
 	require.Len(t, manifest, 3)
 	for i, file := range result.Attachments {
 		require.Equal(t, staged[i].Name, file.Filename)
 		var chunk fileChunk
-		err = h.remoteHub().Act(context.Background(), sid, "file.read", fileReadArgs{Kind: fileKindPending, ID: result.SessionID + "/" + file.Filename}, &chunk)
+		err = h.remoteHub().Act(targetOwnerContext(t), sid, "file.read", fileReadArgs{Kind: fileKindPending, ID: result.SessionID + "/" + file.Filename}, &chunk)
 		require.NoError(t, err)
 		require.Equal(t, contents[i], string(chunk.Data))
 	}

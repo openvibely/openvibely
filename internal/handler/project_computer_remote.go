@@ -237,7 +237,7 @@ var actComputerGrants = defineAction("computer.chrome_grants", computerOwner[com
 // relayComputerStatus relays a remote project's computer status subscription
 // over that server's live socket. The remote authorizes it.
 func (h *Handler) relayComputerStatus(ctx context.Context, server string, cmd liveCommand, send func(liveFrame) bool) {
-	conn := h.remoteHub().Get(principalUserID(ctx), server)
+	conn := h.remoteHub().Get(remote.SessionOwner(ctx), server)
 	if conn == nil || !h.remoteSignedIn(ctx, server) {
 		send(liveFrame{Event: "error", Data: map[string]string{"reconnect": "/servers?reconnect=" + url.QueryEscape(server)}})
 		return
@@ -290,7 +290,7 @@ func (h *Handler) relayComputerStatus(ctx context.Context, server string, cmd li
 // project and copies the screen both ways. The remote enforces access and control.
 func (h *Handler) relayComputerScreen(c echo.Context, server, mode string) error {
 	ctx := c.Request().Context()
-	conn := h.remoteHub().Get(principalUserID(ctx), server)
+	conn := h.remoteHub().Get(remote.SessionOwner(ctx), server)
 	if conn == nil || !h.remoteSignedIn(ctx, server) {
 		return reconnectError{server}
 	}

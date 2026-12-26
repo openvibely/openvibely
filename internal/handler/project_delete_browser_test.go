@@ -108,7 +108,7 @@ func TestProjectDeletionConfirmationAndSuccessfulFlowInChrome(t *testing.T) {
 	_, app, _, db := setupTestHandlerWithStores(t)
 	projectRepo := db.Projects
 	project := models.Project{Name: "Disposable Browser Delete Project"}
-	require.NoError(t, projectRepo.Create(t.Context(), &project))
+	require.NoError(t, projectRepo.Create(testOrgContext(t), &project))
 	require.NoError(t, db.Fixtures.SetProjectDeletionFailure(t.Context(), project.ID, true))
 
 	result := make(chan string, 1)
@@ -222,7 +222,7 @@ func TestProjectDeletionConfirmationAndSuccessfulFlowInChrome(t *testing.T) {
 		t.Fatal("project deletion browser regression timed out")
 	}
 	require.EqualValues(t, 2, deleteRequests.Load(), "each confirmation attempt must submit exactly one DELETE")
-	deleted, err := projectRepo.GetByID(t.Context(), project.ID)
+	deleted, err := projectRepo.GetByID(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Nil(t, deleted)
 }

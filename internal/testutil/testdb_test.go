@@ -211,3 +211,21 @@ func countRows(t *testing.T, db *sql.DB, table string) int {
 	}
 	return n
 }
+
+func TestSplitFixtureIsolation(t *testing.T) {
+	reader, writer, _ := NewFileBackedSplitStatementCountingTestDB(t)
+	if _, err := writer.Exec("CREATE TABLE fixture_marker(id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	other, _, _ := NewFileBackedSplitStatementCountingTestDB(t)
+	for db, want := range map[*sql.DB]int{reader: 1, other: 0} {
+		var mode string
+		if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+			t.Fatalf("journal mode %q: %v", mode, err)
+		}
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='fixture_marker'").Scan(&n); err != nil || n != want {
+			t.Fatalf("marker count %d, want %d: %v", n, want, err)
+		}
+	}
+}

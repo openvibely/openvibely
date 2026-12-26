@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,10 +13,10 @@ import (
 func TestHandler_CreateTaskProvisionalTitleCollisionAndExplicitTitle(t *testing.T) {
 	h, e, configs := setupTestHandler(t)
 	// Without a configured model the provisional title remains the fallback.
-	agents, err := configs.List(context.Background())
+	agents, err := configs.List(targetOwnerContext(t))
 	require.NoError(t, err)
 	for _, agent := range agents {
-		require.NoError(t, configs.Delete(context.Background(), agent.ID))
+		require.NoError(t, configs.Delete(targetOwnerContext(t), agent.ID))
 	}
 	var titles []string
 	for _, explicit := range []string{"", "", "My chosen title"} {
@@ -28,7 +27,7 @@ func TestHandler_CreateTaskProvisionalTitleCollisionAndExplicitTitle(t *testing.
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		task, err := h.taskSvc.GetByID(context.Background(), rec.Header().Get("X-Created-Task-ID"))
+		task, err := h.taskSvc.GetByID(targetOwnerContext(t), rec.Header().Get("X-Created-Task-ID"))
 		require.NoError(t, err)
 		require.NotNil(t, task)
 		titles = append(titles, task.Title)

@@ -20,7 +20,7 @@ import (
 )
 
 func TestAutomaticPRGeneration(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	agent := models.LLMConfig{Name: "Writer", Provider: models.ProviderTest, Model: "test-model", IsDefault: true}
 	require.NoError(t, db.LLMConfigs.Create(ctx, &agent))
@@ -167,18 +167,19 @@ func TestPRBodyCharacterLimit(t *testing.T) {
 }
 
 func TestManualPRGeneration(t *testing.T) {
+	ctx := testOrgContext(t)
 	dir := createTestGitRepo(t)
 	runGitTest(t, dir, "checkout", "-b", "feature")
 	task := &models.Task{WorktreePath: dir, WorktreeBranch: "feature", MergeTargetBranch: "main"}
 	db := teststores.New(t).Stores
 	agent := models.LLMConfig{Name: "Writer", Provider: models.ProviderTest, Model: "test-model", IsDefault: true}
-	require.NoError(t, db.LLMConfigs.Create(t.Context(), &agent))
+	require.NoError(t, db.LLMConfigs.Create(ctx, &agent))
 	svc := NewLLMService(db.LLMConfigs, nil, nil, nil, nil, nil)
 	mock := &testutil.MockLLMCaller{Response: "invalid"}
 	svc.SetLLMCaller(mock)
 	file := filepath.Join(dir, "usage.txt")
 	require.NoError(t, os.WriteFile(file, []byte("initial report\n"), 0644))
-	title, body := svc.GenerateManualPR(t.Context(), task, "")
+	title, body := svc.GenerateManualPR(ctx, task, "")
 	require.Equal(t, "Add usage.txt", title)
 	require.Contains(t, body, "usage.txt")
 	require.Contains(t, mock.LastCall().Prompt, "initial report")
@@ -186,13 +187,13 @@ func TestManualPRGeneration(t *testing.T) {
 	runGitTest(t, dir, "add", "usage.txt")
 	runGitTest(t, dir, "commit", "-m", "Add usage report")
 	mock.Response = `{"title":"Report usage","body":"## Summary\n- Show usage.\n\n## Testing\n- Results unavailable."}`
-	title, _ = svc.GenerateManualPR(t.Context(), task, "release")
+	title, _ = svc.GenerateManualPR(ctx, task, "release")
 	require.Equal(t, "Report usage", title)
 	require.Contains(t, mock.LastCall().Prompt, "Base: release\nHead: feature")
 	require.Contains(t, mock.LastCall().Prompt, "+initial report")
 
 	require.NoError(t, os.WriteFile(file, []byte("latest report\n"), 0644))
-	svc.GenerateManualPR(t.Context(), task, "")
+	svc.GenerateManualPR(ctx, task, "")
 	require.Equal(t, 3, mock.CallCount())
 	require.Contains(t, mock.LastCall().Prompt, "+latest report")
 	require.NotContains(t, mock.LastCall().Prompt, "initial report")

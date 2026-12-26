@@ -18,7 +18,7 @@ import (
 )
 
 func TestExecuteTaskWithAgent_TaskWideAttachmentContextRefreshesDuringRun(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t)
 	teststores.ClearLLMConfigs(t, db.LLMConfigs)
 	agent := &models.LLMConfig{Name: "Anthropic", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodAPIKey, APIKey: "k", Model: "claude-sonnet-4-5-20250929", MaxTokens: 4096}
@@ -56,7 +56,7 @@ func TestExecuteTaskWithAgent_TaskWideAttachmentContextRefreshesDuringRun(t *tes
 	svc.providerAdapters = map[models.LLMProvider]ProviderAdapter{models.ProviderAnthropic: providerAdapterFunc(func(req llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
 		before = attachmentcontext.Text(req.Ctx)
 		direct = req.Attachments
-		if err := db.Attachments.Create(context.Background(), added); err != nil {
+		if err := db.Attachments.Create(testOrgContext(t), added); err != nil {
 			t.Fatal(err)
 		}
 		after = attachmentcontext.Text(req.Ctx)
@@ -78,7 +78,7 @@ func TestExecuteTaskWithAgent_TaskWideAttachmentContextRefreshesDuringRun(t *tes
 }
 
 func TestPublishTaskSteeringAttachmentsKeepsUploadsUntilCommitted(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t)
 	task := &models.Task{ProjectID: "default", Title: "Steer", Prompt: "p", Category: models.CategoryActive, Status: models.StatusRunning}
 	if err := db.Tasks.Create(ctx, task); err != nil {
@@ -147,7 +147,7 @@ func (s *failingAttachmentListStore) ListByTask(ctx context.Context, taskID stri
 func TestExecuteTaskWithAgent_AttachmentLoadFailureStopsRunAndRetainsFiles(t *testing.T) {
 	for _, failAt := range []int{1, 2} {
 		t.Run(fmt.Sprintf("load-%d", failAt), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			db := teststores.New(t)
 			teststores.ClearLLMConfigs(t, db.LLMConfigs)
 			agent := &models.LLMConfig{Name: "Anthropic", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodAPIKey, APIKey: "k", Model: "claude-sonnet-4-5-20250929", MaxTokens: 4096}

@@ -37,7 +37,7 @@ func TestHandler_AgentLifecycleHooks_RejectForeignProjectWithoutMutation(t *test
 		SelectableAsPrimary: true,
 		Enabled:             true,
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	originalHook := &models.AgentLifecycleHook{
@@ -50,10 +50,10 @@ func TestHandler_AgentLifecycleHooks_RejectForeignProjectWithoutMutation(t *test
 		RunPolicyJSON:  `{"retries":2}`,
 		OutputContract: models.OutputContractActivitySummary,
 	}
-	if err := lifecycleRepo.CreateHook(t.Context(), originalHook); err != nil {
+	if err := lifecycleRepo.CreateHook(targetOwnerContext(t), originalHook); err != nil {
 		t.Fatalf("create hook: %v", err)
 	}
-	beforeAgent, err := agentRepo.GetByID(t.Context(), agent.ID)
+	beforeAgent, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("load original agent: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestHandler_AgentLifecycleHooks_RejectForeignProjectWithoutMutation(t *test
 		t.Fatalf("foreign GET leaked Project B hook data: %s", foreignGETRecorder.Body.String())
 	}
 
-	if err := h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, projectA.ID); err != nil {
+	if err := h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, projectA.ID); err != nil {
 		t.Fatalf("select Project A: %v", err)
 	}
 	selectedGET := httptest.NewRequest(http.MethodGet, "/agents/"+agent.ID+"/lifecycle-hooks", nil)
@@ -127,7 +127,7 @@ func TestHandler_AgentLifecycleHooks_RejectForeignProjectWithoutMutation(t *test
 		t.Fatalf("foreign dialog update leaked Project B hook data: %s", foreignUpdate.Body.String())
 	}
 
-	afterAgent, err := agentRepo.GetByID(t.Context(), agent.ID)
+	afterAgent, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("load agent after foreign requests: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestHandler_AgentLifecycleHooks_AllowsOwningProjectAndGlobalContexts(t *tes
 		SelectableAsPrimary: true,
 		Enabled:             true,
 	}
-	if err := agentRepo.Create(t.Context(), projectAgent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), projectAgent); err != nil {
 		t.Fatalf("create project agent: %v", err)
 	}
 	oldHook := &models.AgentLifecycleHook{
@@ -188,7 +188,7 @@ func TestHandler_AgentLifecycleHooks_AllowsOwningProjectAndGlobalContexts(t *tes
 		Enabled:        true,
 		PromptOverride: "old project prompt",
 	}
-	if err := lifecycleRepo.CreateHook(t.Context(), oldHook); err != nil {
+	if err := lifecycleRepo.CreateHook(targetOwnerContext(t), oldHook); err != nil {
 		t.Fatalf("create old project hook: %v", err)
 	}
 
@@ -248,7 +248,7 @@ func TestHandler_AgentLifecycleHooks_AllowsOwningProjectAndGlobalContexts(t *tes
 	if ownerUpdate.Code != http.StatusOK {
 		t.Fatalf("same-project dialog update status=%d body=%s", ownerUpdate.Code, ownerUpdate.Body.String())
 	}
-	storedProjectAgent, err := agentRepo.GetByID(t.Context(), projectAgent.ID)
+	storedProjectAgent, err := agentRepo.GetByID(targetOwnerContext(t), projectAgent.ID)
 	if err != nil {
 		t.Fatalf("reload same-project agent: %v", err)
 	}
@@ -264,10 +264,10 @@ func TestHandler_AgentLifecycleHooks_AllowsOwningProjectAndGlobalContexts(t *tes
 	}
 
 	globalAgent := &models.Agent{Name: "Global Agent", Scope: models.AgentScopeGlobal, Model: "inherit", Tools: []string{}, Enabled: true}
-	if err := agentRepo.Create(t.Context(), globalAgent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), globalAgent); err != nil {
 		t.Fatalf("create global agent: %v", err)
 	}
-	if err := lifecycleRepo.CreateHook(t.Context(), &models.AgentLifecycleHook{AgentID: globalAgent.ID, When: models.LifecycleBeforeRun, SkillKey: "global_skill", Enabled: true}); err != nil {
+	if err := lifecycleRepo.CreateHook(targetOwnerContext(t), &models.AgentLifecycleHook{AgentID: globalAgent.ID, When: models.LifecycleBeforeRun, SkillKey: "global_skill", Enabled: true}); err != nil {
 		t.Fatalf("create global hook: %v", err)
 	}
 	globalGET := httptest.NewRequest(http.MethodGet, "/agents/"+globalAgent.ID+"/lifecycle-hooks?project_id="+projectA.ID, nil)
@@ -294,7 +294,7 @@ func TestHandler_GetAgentLifecycleHooks_ReturnsAgentScopedHooks(t *testing.T) {
 	h.SetLifecycleRepo(lifecycleRepo)
 
 	agent := &models.Agent{Name: "test-agent", SystemPrompt: "you do work"}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	hook := &models.AgentLifecycleHook{
@@ -305,7 +305,7 @@ func TestHandler_GetAgentLifecycleHooks_ReturnsAgentScopedHooks(t *testing.T) {
 		Enabled:        true,
 		OutputContract: models.OutputContractContextBlock,
 	}
-	if err := lifecycleRepo.CreateHook(t.Context(), hook); err != nil {
+	if err := lifecycleRepo.CreateHook(targetOwnerContext(t), hook); err != nil {
 		t.Fatalf("create hook: %v", err)
 	}
 
@@ -334,7 +334,7 @@ func TestHandler_SaveAgentLifecycleHooks_ReconcilesSet(t *testing.T) {
 	h.SetLifecycleRepo(lifecycleRepo)
 
 	agent := &models.Agent{Name: "save-hooks", SystemPrompt: "x"}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	// Seed: one existing hook that the save payload omits — should be deleted.
@@ -344,7 +344,7 @@ func TestHandler_SaveAgentLifecycleHooks_ReconcilesSet(t *testing.T) {
 		SkillKey: "old-skill",
 		Enabled:  true,
 	}
-	if err := lifecycleRepo.CreateHook(t.Context(), existing); err != nil {
+	if err := lifecycleRepo.CreateHook(targetOwnerContext(t), existing); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
@@ -392,7 +392,7 @@ func TestHandler_SaveAgentLifecycleHooks_RejectsInvalidWhenAndTaskMode(t *testin
 	h.SetLifecycleRepo(lifecycleRepo)
 
 	agent := &models.Agent{Name: "bad-when", SystemPrompt: "x"}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -415,7 +415,7 @@ func TestHandler_SaveAgentLifecycleHooks_RejectsProtectedAgent(t *testing.T) {
 	h.SetLifecycleRepo(lifecycleRepo)
 
 	// Use the seeded built-in agent from migration 078.
-	all, err := liveTestAgents(t.Context(), agentRepo)
+	all, err := liveTestAgents(targetOwnerContext(t), agentRepo)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -449,7 +449,7 @@ func TestTaskDetailLifecycleTabRendersSelectedMemoryClientUI(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"?tab=lifecycle", nil)
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetPath("/tasks/:taskId")
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
@@ -482,11 +482,11 @@ func TestHandler_GetLifecycleExecutionEvents_ReturnsTraceEventsForSameProject(t 
 	project := createProject(t, h, "trace-events-project")
 	task := createTask(t, h, project.ID, "Trace Events")
 	agent := &models.Agent{Name: "trace-agent", SystemPrompt: "x"}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	exec := &models.LifecycleExecution{TaskID: task.ID, AgentID: agent.ID, When: models.LifecycleAfterComplete, Status: models.LifecycleExecCompleted}
-	if err := lifecycleRepo.CreateExecution(t.Context(), exec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), exec); err != nil {
 		t.Fatalf("create exec: %v", err)
 	}
 	if err := db.Fixtures.SeedLifecycleEvent(t.Context(), &models.LifecycleExecutionEvent{LifecycleExecutionID: exec.ID, EventType: "tool_call", PayloadJSON: `{"name":"skills_list"}`}); err != nil {
@@ -519,11 +519,11 @@ func TestHandler_GetLifecycleExecutionEvents_RejectsForeignProject(t *testing.T)
 	projectB := createProject(t, h, "trace-project-b")
 	task := createTask(t, h, projectA.ID, "Project A Trace Events")
 	agent := &models.Agent{Name: "foreign-trace-agent", SystemPrompt: "x"}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	exec := &models.LifecycleExecution{TaskID: task.ID, AgentID: agent.ID, When: models.LifecycleAfterComplete, Status: models.LifecycleExecCompleted}
-	if err := lifecycleRepo.CreateExecution(t.Context(), exec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), exec); err != nil {
 		t.Fatalf("create exec: %v", err)
 	}
 	if err := db.Fixtures.SeedLifecycleEvent(t.Context(), &models.LifecycleExecutionEvent{LifecycleExecutionID: exec.ID, EventType: "tool_result", PayloadJSON: `{"secret_payload":"project-a-only"}`}); err != nil {
@@ -554,7 +554,7 @@ func TestHandler_GetTaskLifecycleExecution_ReturnsPromptSafeViewAndRejectsForeig
 	taskA := createTask(t, h, projectA.ID, "Execution Task A")
 	taskB := createTask(t, h, projectB.ID, "Execution Task B")
 	agent := &models.Agent{Name: "execution-view-agent", SystemPrompt: "x"}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	exec := &models.LifecycleExecution{
@@ -568,7 +568,7 @@ func TestHandler_GetTaskLifecycleExecution_ReturnsPromptSafeViewAndRejectsForeig
 		OutputJSON:     `{"summary":"safe summary","skills":["safe-skill"]}`,
 		Error:          "safe error",
 	}
-	if err := lifecycleRepo.CreateExecution(t.Context(), exec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), exec); err != nil {
 		t.Fatalf("create execution: %v", err)
 	}
 
@@ -650,7 +650,7 @@ func TestHandler_GetTaskLifecycleExecutions_RejectsForeignProject(t *testing.T) 
 	projectB := createProject(t, h, "lifecycle-project-b")
 	task := createTask(t, h, projectA.ID, "Project A Lifecycle Task")
 	agent := &models.Agent{Name: "foreign-activity-agent", SystemPrompt: "x"}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	exec := &models.LifecycleExecution{
@@ -663,7 +663,7 @@ func TestHandler_GetTaskLifecycleExecutions_RejectsForeignProject(t *testing.T) 
 		Error:          "project-a-error",
 		OutputJSON:     `{"skills":["project_a_skill"],"memories":[{"file":"project_a_memory.md"}],"summary":"project-a-summary"}`,
 	}
-	if err := lifecycleRepo.CreateExecution(t.Context(), exec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), exec); err != nil {
 		t.Fatalf("create exec: %v", err)
 	}
 
@@ -692,11 +692,11 @@ func TestHandler_GetTaskLifecycleExecutions_ReturnsPromptSafeView(t *testing.T) 
 	// Create a task and agent to back the FKs.
 	project := createProject(t, h, "lifecycle-activity")
 	task := &models.Task{ProjectID: project.ID, Title: "demo", Status: models.StatusPending, Category: "active"}
-	if err := h.taskRepo.Create(t.Context(), task); err != nil {
+	if err := h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	agent := &models.Agent{Name: "activity-stub", SystemPrompt: "x"}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -709,7 +709,7 @@ func TestHandler_GetTaskLifecycleExecutions_ReturnsPromptSafeView(t *testing.T) 
 		Status:         models.LifecycleExecCompleted,
 		OutputJSON:     `{"summary":"Recorded user preference","skipped":false}`,
 	}
-	if err := lifecycleRepo.CreateExecution(t.Context(), exec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), exec); err != nil {
 		t.Fatalf("create exec: %v", err)
 	}
 	routeExec := &models.LifecycleExecution{
@@ -721,7 +721,7 @@ func TestHandler_GetTaskLifecycleExecutions_ReturnsPromptSafeView(t *testing.T) 
 		Status:         models.LifecycleExecCompleted,
 		OutputJSON:     `{"skills":["openvibely_agent_skill_architecture","debug_go_tests"],"confidence":0.9,"reason":"matches prompt"}`,
 	}
-	if err := lifecycleRepo.CreateExecution(t.Context(), routeExec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), routeExec); err != nil {
 		t.Fatalf("create route exec: %v", err)
 	}
 	recallExec := &models.LifecycleExecution{
@@ -733,7 +733,7 @@ func TestHandler_GetTaskLifecycleExecutions_ReturnsPromptSafeView(t *testing.T) 
 		Status:         models.LifecycleExecCompleted,
 		OutputJSON:     `{"memories":[{"file":"provider_architecture.md","topic":"Provider lifecycle","summary":"Use mode-driven provider routing.","snippet":"Verify stale memory against current code before relying on it."},{"file":"provider_architecture.md","topic":"Provider lifecycle","summary":"Duplicate summary should collapse by file."},{"file":"/tmp/secret.md","summary":"must not expose"}],"content":"private full injected memory context that should not be returned raw","confidence":0.8,"reason":"matches prompt"}`,
 	}
-	if err := lifecycleRepo.CreateExecution(t.Context(), recallExec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), recallExec); err != nil {
 		t.Fatalf("create recall exec: %v", err)
 	}
 	beforeRecallExec := &models.LifecycleExecution{
@@ -745,7 +745,7 @@ func TestHandler_GetTaskLifecycleExecutions_ReturnsPromptSafeView(t *testing.T) 
 		Status:         models.LifecycleExecCompleted,
 		OutputJSON:     `{"content":"full memory body hidden from response","selected_memories":[{"file":"runbook.md","topic":"Runbook","summary":"Use the runbook.","snippet":"Follow the ordered steps."}],"sources":["extra_source.md"],"confidence":0.9}`,
 	}
-	if err := lifecycleRepo.CreateExecution(t.Context(), beforeRecallExec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), beforeRecallExec); err != nil {
 		t.Fatalf("create before-run recall exec: %v", err)
 	}
 	modeExec := &models.LifecycleExecution{
@@ -757,7 +757,7 @@ func TestHandler_GetTaskLifecycleExecutions_ReturnsPromptSafeView(t *testing.T) 
 		Status:         models.LifecycleExecCompleted,
 		OutputJSON:     `{"mode":"coding"}`,
 	}
-	if err := lifecycleRepo.CreateExecution(t.Context(), modeExec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), modeExec); err != nil {
 		t.Fatalf("create mode exec: %v", err)
 	}
 	failedExec := &models.LifecycleExecution{
@@ -770,7 +770,7 @@ func TestHandler_GetTaskLifecycleExecutions_ReturnsPromptSafeView(t *testing.T) 
 		Error:          "hook failed safely",
 		OutputJSON:     `{"summary":"not used after failure"}`,
 	}
-	if err := lifecycleRepo.CreateExecution(t.Context(), failedExec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), failedExec); err != nil {
 		t.Fatalf("create failed exec: %v", err)
 	}
 
@@ -860,7 +860,7 @@ func TestHandler_GetTaskLifecycleExecutions_PaginatesAndPreservesProjectBoundary
 	project := createProject(t, h, "lifecycle-page-handler")
 	task := createTask(t, h, project.ID, "Paged lifecycle task")
 	agent := &models.Agent{Name: "paged-lifecycle-agent", SystemPrompt: "x"}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	rows := []struct {
@@ -879,10 +879,10 @@ func TestHandler_GetTaskLifecycleExecutions_PaginatesAndPreservesProjectBoundary
 			Status: models.LifecycleExecCompleted, InputJSON: strings.Repeat("private input ", 500),
 			OutputJSON: `{"summary":"visible summary"}`,
 		}
-		if err := lifecycleRepo.CreateExecution(t.Context(), exec); err != nil {
+		if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), exec); err != nil {
 			t.Fatalf("create execution %s: %v", row.id, err)
 		}
-		if err := db.Fixtures.SetLifecycleExecutionIdentity(t.Context(), exec.ID, row.id, row.at); err != nil {
+		if err := db.Fixtures.SetLifecycleExecutionIdentity(targetOwnerContext(t), exec.ID, row.id, row.at); err != nil {
 			t.Fatalf("set execution %s: %v", row.id, err)
 		}
 	}
@@ -932,10 +932,10 @@ func TestHandler_GetTaskLifecycleExecutions_PaginatesAndPreservesProjectBoundary
 		SkillKey: "handler-new", OutputContract: models.OutputContractActivitySummary,
 		Status: models.LifecycleExecRunning, OutputJSON: `{"summary":"new insert"}`,
 	}
-	if err := lifecycleRepo.CreateExecution(t.Context(), newExec); err != nil {
+	if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), newExec); err != nil {
 		t.Fatalf("create newer execution: %v", err)
 	}
-	if err := db.Fixtures.SetLifecycleExecutionIdentity(t.Context(), newExec.ID, "handler-new", time.Date(2000, 1, 1, 14, 0, 0, 0, time.UTC)); err != nil {
+	if err := db.Fixtures.SetLifecycleExecutionIdentity(targetOwnerContext(t), newExec.ID, "handler-new", time.Date(2000, 1, 1, 14, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatalf("set newer execution: %v", err)
 	}
 	newer := getPage(basePath + "&after=" + url.QueryEscape(first.Items[0].ID))
@@ -982,7 +982,7 @@ func TestHandler_GetTaskLifecycleExecutions_BoundsPromptSafeDetailPayload(t *tes
 	project := createProject(t, h, "lifecycle-payload-bounds")
 	task := createTask(t, h, project.ID, "Bound lifecycle payload")
 	agent := &models.Agent{Name: "payload-agent", SystemPrompt: "x"}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	memories := make([]map[string]string, maxLifecycleMemoryViews+8)
@@ -1007,7 +1007,7 @@ func TestHandler_GetTaskLifecycleExecutions_BoundsPromptSafeDetailPayload(t *tes
 			Status: models.LifecycleExecCompleted, OutputJSON: string(memoryOutput),
 		},
 	} {
-		if err := lifecycleRepo.CreateExecution(t.Context(), exec); err != nil {
+		if err := lifecycleRepo.CreateExecution(targetOwnerContext(t), exec); err != nil {
 			t.Fatalf("create execution: %v", err)
 		}
 	}
@@ -1051,11 +1051,11 @@ func TestHandler_ProtectedLifecycleHookEnabledStates(t *testing.T) {
 	h.SetAgentRepo(db.Agents)
 	h.SetLifecycleRepo(db.Lifecycle)
 	agent := &models.Agent{Name: "Toggle hooks", Key: "toggle-hooks", GeneratedStatus: models.AgentStatusProtected, Enabled: true}
-	if err := db.Agents.Create(t.Context(), agent); err != nil {
+	if err := db.Agents.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	hook := &models.AgentLifecycleHook{AgentID: agent.ID, When: models.LifecycleWhen("before_run"), SkillKey: "prepare", Enabled: true, Blocking: true, RunPolicyJSON: `{"test":true}`}
-	if err := db.Lifecycle.CreateHook(t.Context(), hook); err != nil {
+	if err := db.Lifecycle.CreateHook(targetOwnerContext(t), hook); err != nil {
 		t.Fatal(err)
 	}
 	for _, enabled := range []bool{false, true} {

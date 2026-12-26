@@ -28,7 +28,7 @@ func TestAutomationReusedUpstreamPRTracksActualRepository(t *testing.T) {
 			name = "saved URL fallback"
 		}
 		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			f := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
 			f.project.RepoURL = "https://github.com/example/runtime"
 			require.NoError(t, f.stores.Projects.Update(ctx, &f.project))

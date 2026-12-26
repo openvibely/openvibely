@@ -33,7 +33,7 @@ func TestRemoteSkillsOperateOnOwningServer(t *testing.T) {
 	owner.SetAgentSkillRoot(remoteRoot)
 	writeStandaloneSkill(t, remoteRoot, "backup", "Remote backup", "remote description", "global")
 	p := &models.Project{Name: "Project 1", RepoPath: t.TempDir()}
-	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(t.Context(), p))
+	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(targetOwnerContext(t), p))
 	projectRoot := filepath.Join(p.RepoPath, ".openvibely")
 	writeStandaloneSkill(t, projectRoot, "project_backup", "Project backup", "project description", "project")
 	rec := httptest.NewRecorder()
@@ -42,7 +42,7 @@ func TestRemoteSkillsOperateOnOwningServer(t *testing.T) {
 	require.Eventually(t, func() bool { return len(hub.Servers(models.BootstrapUserID)) == 1 }, 5*time.Second, 20*time.Millisecond)
 	sid := savedServerID(t, h)
 	project := remoteid.ID(sid, p.ID)
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	require.Eventually(t, func() bool { return !h.remoteDown(ctx, sid) }, 5*time.Second, 20*time.Millisecond)
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)

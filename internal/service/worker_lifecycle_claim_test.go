@@ -33,7 +33,7 @@ import (
 //     published before the lifecycle hook fired.
 func TestWorkerService_TaskAdmissionQueuesFollowupAfterPersistedClaim(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
@@ -135,7 +135,7 @@ func TestWorkerService_TaskAdmissionQueuesFollowupAfterPersistedClaim(t *testing
 
 func TestWorkerService_TaskAdmissionRunsFirstTurnWhenFollowupArrivesBeforeClaim(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
@@ -206,7 +206,7 @@ func TestWorkerService_TaskClaimedBeforeLifecycleHooks(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	execRepo := env.Executions
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Subscribe to events BEFORE dispatching.
 	sub, err := broadcaster.Subscribe()

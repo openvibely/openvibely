@@ -24,7 +24,7 @@ type memStore struct {
 	nextID     int
 }
 
-func (m *memStore) HooksForWhen(ctx context.Context, when models.LifecycleWhen) ([]models.AgentLifecycleHook, error) {
+func (m *memStore) HooksForWhen(ctx context.Context, when models.LifecycleWhen, _ string) ([]models.AgentLifecycleHook, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []models.AgentLifecycleHook

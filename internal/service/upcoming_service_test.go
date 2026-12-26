@@ -30,7 +30,7 @@ func setupUpcomingTest(t *testing.T) (*UpcomingService, persistence.TaskStore, p
 	upcomingSvc := NewUpcomingService(upcomingRepo)
 
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("creating project: %v", err)
 	}
 
@@ -81,7 +81,7 @@ func TestUpcomingService_GenerateUpcoming_WithTasks(t *testing.T) {
 		Status:    models.StatusRunning,
 		Prompt:    "Working on it",
 	}
-	if err := taskRepo.Create(context.Background(), running); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), running); err != nil {
 		t.Fatalf("creating running task: %v", err)
 	}
 
@@ -94,7 +94,7 @@ func TestUpcomingService_GenerateUpcoming_WithTasks(t *testing.T) {
 			Status:    models.StatusPending,
 			Prompt:    "Do it",
 		}
-		if err := taskRepo.Create(context.Background(), pending); err != nil {
+		if err := taskRepo.Create(testOrgContext(t), pending); err != nil {
 			t.Fatalf("creating pending task: %v", err)
 		}
 	}
@@ -107,11 +107,11 @@ func TestUpcomingService_GenerateUpcoming_WithTasks(t *testing.T) {
 		Status:    models.StatusQueued,
 		Prompt:    "Wait for capacity",
 	}
-	if err := taskRepo.Create(context.Background(), queued); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), queued); err != nil {
 		t.Fatalf("creating queued task: %v", err)
 	}
 
-	brief, err := upcomingSvc.GenerateUpcoming(context.Background(), projectID)
+	brief, err := upcomingSvc.GenerateUpcoming(testOrgContext(t), projectID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestUpcomingService_GenerateUpcoming_WithTasks(t *testing.T) {
 
 func TestUpcomingService_GenerateUpcomingIncludesBlockedChainAndSwarmGatesAndMovesOnActivation(t *testing.T) {
 	upcomingSvc, taskRepo, _, _, projectID := setupUpcomingTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	parent := &models.Task{
 		ProjectID: projectID,
@@ -234,7 +234,7 @@ func TestUpcomingService_GenerateHistory_WithExecutions(t *testing.T) {
 		Provider: models.ProviderAnthropic,
 		Model:    "claude-sonnet-4-20250514",
 	}
-	if err := llmConfigRepo.Create(context.Background(), agent); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), agent); err != nil {
 		t.Fatalf("creating agent: %v", err)
 	}
 
@@ -245,7 +245,7 @@ func TestUpcomingService_GenerateHistory_WithExecutions(t *testing.T) {
 		Status:    models.StatusCompleted,
 		Prompt:    "Do it",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("creating task: %v", err)
 	}
 
@@ -255,14 +255,14 @@ func TestUpcomingService_GenerateHistory_WithExecutions(t *testing.T) {
 		Status:        models.ExecRunning,
 		PromptSent:    "Do it",
 	}
-	if err := execRepo.Create(context.Background(), exec); err != nil {
+	if err := execRepo.Create(testOrgContext(t), exec); err != nil {
 		t.Fatalf("creating execution: %v", err)
 	}
-	if err := execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "Task completed", "", 100, 5000); err != nil {
+	if err := execRepo.Complete(testOrgContext(t), exec.ID, models.ExecCompleted, "Task completed", "", 100, 5000); err != nil {
 		t.Fatalf("completing execution: %v", err)
 	}
 
-	history, err := upcomingSvc.GenerateHistory(context.Background(), projectID, models.TimeRangeDay)
+	history, err := upcomingSvc.GenerateHistory(testOrgContext(t), projectID, models.TimeRangeDay)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -297,7 +297,7 @@ func TestUpcomingService_GenerateHistory_TimeRanges(t *testing.T) {
 
 func TestUpcomingService_AISummariesBuildPromptsAndTrimOutput(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
 	llmConfigRepo := storeEnv.Stores.LLMConfigs
@@ -476,7 +476,7 @@ README.md
 }
 
 func TestGenerateHistoryUsesTaskCommitStatsForProjectChanges(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -530,7 +530,7 @@ func TestGenerateHistoryUsesTaskCommitStatsForProjectChanges(t *testing.T) {
 }
 
 func TestGenerateHistoryTaskCommitStatsCompactPreviewPreservesTotals(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -627,7 +627,7 @@ func TestGenerateHistoryTaskCommitStatsCompactPreviewPreservesTotals(t *testing.
 }
 
 func TestGenerateHistoryCombinesFallbackBeforeFirstTaskCommitStat(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -690,7 +690,7 @@ func TestGenerateHistoryCombinesFallbackBeforeFirstTaskCommitStat(t *testing.T) 
 }
 
 func TestGenerateHistoryDoesNotFallbackDuringCoveredQuietGap(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks

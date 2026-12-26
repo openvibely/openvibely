@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -75,7 +74,7 @@ func TestAutomaticPublicationRepository(t *testing.T) {
 			svc := newPATGitHubService(t, server.URL)
 			repo, _ := ParseGitHubRepoURL("https://github.com/upstream/project")
 			repo.APIBaseURL = server.URL
-			got, err := svc.PreparePublicationRepository(t.Context(), &repo)
+			got, err := svc.PreparePublicationRepository(testOrgContext(t), &repo)
 			if mode == "conflict" {
 				if err == nil || branchReads != 1 {
 					t.Fatalf("expected immediate conflict failure, reads=%d err=%v", branchReads, err)
@@ -117,7 +116,7 @@ func TestAutomaticPublicationRepository(t *testing.T) {
 func TestAppInstallationPushDeniedSkipsUserForkLookup(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)

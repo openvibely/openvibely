@@ -28,7 +28,7 @@ func TestFilePreviewRoutesPreserveOriginalAndProjectScope(t *testing.T) {
 			path := filepath.Join(uploadsDir, sample.name)
 			require.NoError(t, os.WriteFile(path, []byte(sample.content), 0600))
 			att := &models.Attachment{TaskID: task.ID, FileName: sample.name, FilePath: path, FileSize: int64(len(sample.content))}
-			require.NoError(t, tc.handler.attachmentRepo.Create(context.Background(), att))
+			require.NoError(t, tc.handler.attachmentRepo.Create(targetOwnerContext(t), att))
 			base := "/attachments/" + att.ID + "/download?project_id=" + project.ID
 			response := tc.HTTP().Get(base + "&view=1").Execute()
 			require.Equal(t, 200, response.Code, response.Body.String())
@@ -97,7 +97,7 @@ func TestGeneratedFileRoutesAndFilesPanelAreProjectScoped(t *testing.T) {
 	path := filepath.Join(uploadsDir, "result.html")
 	require.NoError(t, os.WriteFile(path, []byte("<button>Result</button>"), 0600))
 	f := &models.GeneratedFile{ProjectID: p.ID, ExecutionID: execution.ID, FileName: "result.html", FilePath: path, Display: "canvas", MediaType: "text/html", FileSize: 23}
-	require.NoError(t, tc.handler.attachmentRepo.CreateGeneratedFile(context.Background(), f))
+	require.NoError(t, tc.handler.attachmentRepo.CreateGeneratedFile(targetOwnerContext(t), f))
 	response := tc.HTTP().Get("/files/" + f.ID + "?project_id=" + other.ID + "&metadata=1").Execute()
 	require.Equal(t, 404, response.Code)
 	response = tc.HTTP().Get("/files/" + f.ID + "?project_id=" + p.ID + "&metadata=1").Execute()

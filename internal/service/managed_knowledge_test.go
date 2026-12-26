@@ -11,6 +11,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/lifecycle"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
+	"github.com/openvibely/openvibely/internal/memory"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -20,7 +21,7 @@ import (
 )
 
 func TestMainModelKnowledgeChatAndTaskPermissions(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	require.NoError(t, os.WriteFile(filepath.Join(project.RepoPath, ".openvibely/memories/chat_memory.md"), []byte("durable fact"), 0644))
@@ -125,7 +126,7 @@ func TestMainModelKnowledgeChatAndTaskPermissions(t *testing.T) {
 }
 
 func TestManagedKnowledgeProjectAndAgentBoundary(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	one := createChatMemoryProject(t, ctx, stores.Projects)
 	two := createChatMemoryProject(t, ctx, stores.Projects)
@@ -148,7 +149,7 @@ func TestManagedKnowledgeProjectAndAgentBoundary(t *testing.T) {
 }
 
 func TestManagedKnowledgeIndependentControlsAndMaintenance(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	root := filepath.Join(project.RepoPath, ".openvibely")
@@ -224,7 +225,7 @@ func TestManagedKnowledgeIndependentControlsAndMaintenance(t *testing.T) {
 }
 
 func TestManagedKnowledgeAssignedAgentGrantsAndIndexRefresh(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	agent := &models.Agent{ID: "knowledge-agent", Key: "knowledge_agent", Name: "Knowledge", Enabled: true, ProjectID: project.ID, Tools: []string{"memory_view", "memory_save"}}
@@ -268,7 +269,7 @@ func TestManagedKnowledgeAssignedAgentGrantsAndIndexRefresh(t *testing.T) {
 }
 
 func TestObsoletePersistedCuratorHooksNeverInvokeModels(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	worker := NewWorkerService(nil, 0, stores.Projects)
 	worker.SetLifecycleAgentRepo(stores.Agents)
@@ -297,7 +298,7 @@ func TestObsoletePersistedCuratorHooksNeverInvokeModels(t *testing.T) {
 }
 
 func TestKnowledgeChangesWithinSameTurn(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	worker := NewWorkerService(nil, 0, stores.Projects)
@@ -320,7 +321,7 @@ func TestKnowledgeChangesWithinSameTurn(t *testing.T) {
 
 func TestManagedKnowledgePermissionsEnabledDuringTurn(t *testing.T) {
 	for _, chat := range []bool{false, true} {
-		ctx := context.Background()
+		ctx := testOrgContext(t)
 		stores := teststores.New(t).Stores
 		project := createChatMemoryProject(t, ctx, stores.Projects)
 		writeLifecycleStandaloneSkill(t, filepath.Join(project.RepoPath, ".openvibely"), "documents", "Document instructions")
@@ -362,7 +363,7 @@ func TestManagedKnowledgePermissionsEnabledDuringTurn(t *testing.T) {
 }
 
 func TestManagedAgentPermissionsChangeWithinTurn(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	agent := &models.Agent{ID: "live-agent", Key: "live_agent", Name: "Live", Enabled: true, ProjectID: project.ID, Tools: []string{"memory_view"}}
@@ -429,11 +430,11 @@ func TestManagedFileGuardResolvesSymlinkAncestors(t *testing.T) {
 
 func TestManagedSearchAuthorizesDiscoveredSymlinks(t *testing.T) {
 	root := t.TempDir()
-	for _, library := range []string{"memories", "skills", "agents"} {
+	for _, library := range []string{"memories", "skills", "agents", "organizations/7365636f6e64/agents/reviewer", "organizations/7365636f6e64/skills/custom"} {
 		target := filepath.Join(root, ".openvibely", library, "private.md")
 		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0755))
 		require.NoError(t, os.WriteFile(target, []byte("needle private"), 0600))
-		require.NoError(t, os.Symlink(target, filepath.Join(root, library+"-alias.md")))
+		require.NoError(t, os.Symlink(target, filepath.Join(root, filepath.Base(library)+"-alias.md")))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "public.md"), []byte("needle public"), 0600))
 	require.NoError(t, os.Symlink(filepath.Join(root, "public.md"), filepath.Join(root, "public-alias.md")))
@@ -465,11 +466,11 @@ func TestManagedScopedSearchChecksEachFile(t *testing.T) {
 	root := t.TempDir()
 	_, scoped, err := buildScopedFilesRuntimeTools(context.Background(), "p1", root, models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely", Permissions: []string{"read"}}}})
 	require.NoError(t, err)
-	for _, library := range []string{"memories", "skills", "agents"} {
+	for _, library := range []string{"memories", "skills", "agents", "organizations/7365636f6e64/agents/reviewer", "organizations/7365636f6e64/skills/custom"} {
 		target := filepath.Join(root, ".openvibely", library, "private.md")
 		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0755))
 		require.NoError(t, os.WriteFile(target, []byte("needle private"), 0600))
-		require.NoError(t, os.Symlink(target, filepath.Join(root, ".openvibely", library+"-alias.md")))
+		require.NoError(t, os.Symlink(target, filepath.Join(root, ".openvibely", filepath.Base(library)+"-alias.md")))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".openvibely", "public.md"), []byte("needle public"), 0600))
 	require.NoError(t, os.Symlink(filepath.Join(root, ".openvibely", "public.md"), filepath.Join(root, ".openvibely", "public-alias.md")))
@@ -488,7 +489,7 @@ func TestManagedScopedSearchChecksEachFile(t *testing.T) {
 
 // Resolve the prompt on every request, including grants/revocations inside a turn.
 func TestManagedKnowledgeInstructionsFollowIndividualAgentGrants(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	project.SkillMemoryPermissions = &models.SkillMemoryPermissions{WriteSkills: true, WriteMemories: true}
@@ -529,7 +530,7 @@ func TestManagedKnowledgeInstructionsFollowIndividualAgentGrants(t *testing.T) {
 }
 
 func TestManagedKnowledgeRevocationAndRestorationPreservesResults(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	worker := NewWorkerService(nil, 0, stores.Projects)
@@ -577,7 +578,7 @@ func (r *permissionReadCounter) GetManagedPermissions(ctx context.Context, id st
 }
 
 func TestManagedToolGuardSkipsIrrelevantReadsButKeepsLiveRevocation(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	repo := &permissionReadCounter{ProjectStore: stores.Projects}
@@ -617,24 +618,25 @@ func TestCancelledSkillCatalogDoesNotReplaceNextTurn(t *testing.T) {
 	writeLifecycleStandaloneSkill(t, root, "demo", "instructions")
 	worker := &WorkerService{globalSkillRoot: root}
 	task := models.Task{ID: "test"}
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	cancel()
 	require.Empty(t, worker.cachedKnowledgeSkills(ctx, task).index)
-	require.Contains(t, worker.cachedKnowledgeSkills(t.Context(), task).index, "demo")
+	require.Contains(t, worker.cachedKnowledgeSkills(testOrgContext(t), task).index, "demo")
 }
 
 func TestFailedMemoryIndexRefreshCanRetry(t *testing.T) {
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
-	project := createChatMemoryProject(t, t.Context(), stores.Projects)
+	project := createChatMemoryProject(t, ctx, stores.Projects)
 	worker := NewWorkerService(nil, 0, stores.Projects)
 	task := models.Task{ID: "test", ProjectID: project.ID}
 	path := filepath.Join(project.RepoPath, ".openvibely", "memories", "MEMORIES.md")
 	require.NoError(t, os.Remove(path))
 	require.NoError(t, os.Mkdir(path, 0700))
-	require.Empty(t, worker.cachedKnowledgeMemories(t.Context(), task))
+	require.Empty(t, worker.cachedKnowledgeMemories(ctx, task))
 	require.NoError(t, os.Remove(path))
 	require.NoError(t, os.WriteFile(path, []byte("restored"), 0600))
-	require.Equal(t, "restored", worker.cachedKnowledgeMemories(t.Context(), task))
+	require.Equal(t, "restored", worker.cachedKnowledgeMemories(ctx, task))
 }
 
 func TestSkillViewCatalogTimeoutCanRetry(t *testing.T) {
@@ -642,7 +644,7 @@ func TestSkillViewCatalogTimeoutCanRetry(t *testing.T) {
 	writeLifecycleStandaloneSkill(t, root, "demo", "Demo instructions")
 	worker := &WorkerService{globalSkillRoot: root}
 	task := models.Task{ID: "test"}
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	initial := worker.buildTaskSkillRuntimeTools(ctx, task, worker.cachedKnowledgeCatalog(ctx, task))
 	attempts := 0
 	readers := refreshingSkillReaders(initial, func(callCtx context.Context) (*llmcontracts.RuntimeTools, error) {
@@ -666,4 +668,134 @@ func TestSkillViewCatalogTimeoutCanRetry(t *testing.T) {
 	require.True(t, handled)
 	require.False(t, failed, out)
 	require.Contains(t, out, "Demo instructions")
+}
+
+func TestSharedCheckoutOrganizationMemories(t *testing.T) {
+	env := teststores.New(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	repo := t.TempDir()
+	legacy := filepath.Join(repo, ".openvibely", "memory", "MEMORY.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0755))
+	require.NoError(t, os.WriteFile(legacy, []byte("# Project Memory\n- legacy.md — Existing notes\n"), 0600))
+	resolver, err := memory.NewPathResolver("", "")
+	require.NoError(t, err)
+	svc := NewMemoryService(nil, nil, nil, env.Projects, memory.NewFileStore(resolver), resolver)
+	worker := NewWorkerService(nil, 0, env.Projects)
+	setup := func(org string) (context.Context, models.Task, string) {
+		t.Helper()
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org, Role: "owner"})
+		p := &models.Project{Name: org, RepoPath: repo}
+		require.NoError(t, env.Projects.Create(ctx, p))
+		maintenance := persistence.WithMaintenanceOrg(t.Context(), org)
+		_, err := svc.ensureProjectMemoryDir(maintenance, p.ID)
+		require.NoError(t, err)
+		dir, err := resolver.ProjectDir(p.ID)
+		require.NoError(t, err)
+		return ctx, models.Task{ID: org, ProjectID: p.ID}, dir
+	}
+	second, b, bDir := setup("second")
+	require.FileExists(t, legacy)
+	first, a, aDir := setup(models.DefaultOrgID)
+	require.Equal(t, filepath.Join(repo, ".openvibely", "memories"), aDir)
+	require.NotEqual(t, aDir, bDir)
+	require.Contains(t, worker.availableMemoryIndex(first, a), "Existing notes")
+	require.NotContains(t, worker.availableMemoryIndex(second, b), "Existing notes")
+	call := func(ctx context.Context, task models.Task, name, input string) string {
+		t.Helper()
+		turn := worker.PrepareLifecycleTurn(ctx, task)
+		out, handled, failed, err := llmcontracts.RuntimeToolsFromContext(turn.Ctx).Executor(turn.Ctx, name, json.RawMessage(input))
+		require.NoError(t, err)
+		require.True(t, handled)
+		require.False(t, failed, out)
+		return out
+	}
+	call(first, a, "memory_save", `{"handle":"topic.md","content":"first body","summary":"first summary"}`)
+	call(second, b, "memory_save", `{"handle":"topic.md","content":"second body","summary":"second summary"}`)
+	require.Contains(t, worker.cachedKnowledgeMemories(first, a), "first summary")
+	require.Contains(t, worker.cachedKnowledgeMemories(second, b), "second summary")
+	require.Contains(t, call(first, a, "memory_view", `{"handle":"topic.md"}`), "first body")
+	cfg := models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely/memories", Permissions: []string{"read_write"}}}}
+	dir, tools, err := buildScopedFilesRuntimeTools(persistence.WithMaintenanceOrg(t.Context(), "second"), b.ProjectID, repo, cfg)
+	require.NoError(t, err)
+	require.Equal(t, bDir, dir)
+	out, _, failed, err := tools.Executor(second, "read_file", json.RawMessage(`{"file_path":"topic.md"}`))
+	require.NoError(t, err)
+	require.False(t, failed)
+	require.Contains(t, out, "second body")
+	_, _, failed, err = tools.Executor(second, "write_file", json.RawMessage(`{"file_path":"topic.md","content":"consolidated"}`))
+	require.NoError(t, err)
+	require.False(t, failed)
+	selected := worker.buildTaskMemoryRuntimeTools(second, b, []memory.SelectedMemory{{File: "topic.md"}})
+	out, _, failed, err = selected.Executor(second, "memory_view", json.RawMessage(`{"handle":"topic.md"}`))
+	require.NoError(t, err)
+	require.False(t, failed)
+	require.Contains(t, out, "consolidated")
+	call(second, b, "memory_delete", `{"handle":"topic.md"}`)
+	require.NotContains(t, worker.cachedKnowledgeMemories(second, b), "second summary")
+	require.Contains(t, call(first, a, "memory_view", `{"handle":"topic.md"}`), "first body")
+}
+
+func TestManagedFileScopesRespectOrganizationMemories(t *testing.T) {
+	repo := t.TempDir()
+	first := testOrgContext(t)
+	second := persistence.WithMaintenanceOrg(t.Context(), "second")
+	require.Empty(t, projectMemoryDir(t.Context(), repo))
+	require.Empty(t, projectMemoryDir(persistence.WithServerMaintenance(t.Context()), repo))
+	for _, ctx := range []context.Context{first, second} {
+		dir := projectMemoryDir(ctx, repo)
+		require.NoError(t, os.MkdirAll(dir, 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "private.md"), []byte("private note"), 0600))
+	}
+	cfg := models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely", Permissions: []string{"read_write"}}}}
+	other := projectMemoryDir(second, repo)
+	require.NoError(t, os.Symlink(other, filepath.Join(repo, ".openvibely", "alias")))
+	_, tools, err := buildScopedFilesRuntimeTools(first, "project", repo, cfg)
+	require.NoError(t, err)
+	rel, err := filepath.Rel(filepath.Join(repo, ".openvibely"), other)
+	require.NoError(t, err)
+	for _, dir := range []string{rel, "alias"} {
+		data, err := json.Marshal(map[string]string{"file_path": filepath.Join(dir, "private.md")})
+		require.NoError(t, err)
+		_, _, failed, _ := tools.Executor(first, "read_file", data)
+		require.True(t, failed)
+	}
+	out, _, failed, err := tools.Executor(first, "list_files", json.RawMessage(`{"recursive":true}`))
+	require.NoError(t, err)
+	require.False(t, failed)
+	require.Contains(t, out, "memories/private.md")
+	require.NotContains(t, out, filepath.ToSlash(rel)+"/private.md")
+	input, err := json.Marshal(map[string]string{"file_path": filepath.Join(other, "private.md")})
+	require.NoError(t, err)
+	require.False(t, managedFileOperationAllowed(first, nil, models.Task{}, false, nil, "read_file", input))
+}
+
+func TestSharedCheckoutStandaloneSkillCatalog(t *testing.T) {
+	env := teststores.New(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	global, repo := t.TempDir(), t.TempDir()
+	worker := NewWorkerService(nil, 0, env.Projects)
+	worker.SetLifecycleSkillRoot(global)
+	for _, org := range []string{models.DefaultOrgID, "second"} {
+		ctx := persistence.WithMaintenanceOrg(t.Context(), org)
+		project := &models.Project{Name: org, RepoPath: repo}
+		require.NoError(t, env.Projects.Create(ctx, project))
+		task := models.Task{ID: org, ProjectID: project.ID}
+		roots := AgentFileRoots(ctx, global, filepath.Join(repo, ".openvibely"))
+		require.Empty(t, worker.cachedKnowledgeCatalog(ctx, task).Entries())
+		writeLifecycleStandaloneSkill(t, roots.Global, "common", "Global "+org)
+		writeLifecycleStandaloneSkill(t, roots.Project, "local", "Project "+org)
+		turn := worker.PrepareRecallOnlyLifecycleTurn(ctx, task)
+		tools := llmcontracts.RuntimeToolsFromContext(turn.Ctx)
+		require.NotNil(t, tools)
+		for key, want := range map[string]string{"common": "Global " + org, "local": "Project " + org} {
+			input, err := json.Marshal(map[string]string{"handle": key})
+			require.NoError(t, err)
+			body, handled, failed, err := tools.Executor(turn.Ctx, "skill_view", input)
+			require.NoError(t, err)
+			require.True(t, handled)
+			require.False(t, failed, body)
+			require.Contains(t, body, want)
+		}
+	}
+	require.Empty(t, worker.cachedKnowledgeCatalog(t.Context(), models.Task{ID: "unscoped"}).Entries())
 }

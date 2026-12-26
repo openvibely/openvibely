@@ -38,9 +38,9 @@ func TestAutomationPortfolioCardKebabEnablesAndDisablesInPlace(t *testing.T) {
 	tc.handler.SetAutomationBuilderServices(nil, nil, nil, nil, nil, service.NewAutomationLifecycleService(automationRepo, tc.scheduleRepo))
 
 	task := models.Task{ProjectID: project.ID, Title: "Card lifecycle schedule", Category: models.CategoryScheduled, Priority: 2, Status: models.StatusPending, Prompt: "run"}
-	require.NoError(t, tc.taskRepo.Create(context.Background(), &task))
+	require.NoError(t, tc.taskRepo.Create(targetOwnerContext(t), &task))
 	schedule := models.Schedule{TaskID: task.ID, RunAt: time.Now().UTC().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
-	require.NoError(t, tc.scheduleRepo.Create(context.Background(), &schedule))
+	require.NoError(t, tc.scheduleRepo.Create(targetOwnerContext(t), &schedule))
 	definition, _, err := registration.Register(context.Background(), service.AutomationRegistrationRequest{
 		ProjectID: project.ID, AdapterKey: service.AutomationAdapterNativeSDLC, StableKey: "native-sdlc/card-lifecycle",
 		Resources: []models.AutomationResourceBinding{
@@ -64,7 +64,7 @@ func TestAutomationPortfolioCardKebabEnablesAndDisablesInPlace(t *testing.T) {
 	require.Contains(t, paused.Body.String(), `id="automations-container"`)
 	require.Contains(t, paused.Body.String(), `data-card-pagination-url="/automations?lifecycle_state=active&amp;project_id=`+project.ID+`&amp;sort=name_desc"`)
 	require.NotContains(t, paused.Body.String(), `data-card-select-id="`+definition.Automation.ID+`"`)
-	storedSchedule, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+	storedSchedule, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 	require.NoError(t, err)
 	require.False(t, storedSchedule.Enabled)
 
@@ -80,7 +80,7 @@ func TestAutomationPortfolioCardKebabEnablesAndDisablesInPlace(t *testing.T) {
 	require.Equal(t, http.StatusOK, resumed.Code, resumed.Body.String())
 	require.Contains(t, resumed.Body.String(), `data-card-pagination-url="/automations?lifecycle_state=paused&amp;project_id=`+project.ID+`&amp;sort=name_desc"`)
 	require.NotContains(t, resumed.Body.String(), `data-card-select-id="`+definition.Automation.ID+`"`)
-	storedSchedule, err = tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+	storedSchedule, err = tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 	require.NoError(t, err)
 	require.True(t, storedSchedule.Enabled)
 }
@@ -95,11 +95,11 @@ func TestAutomationPortfolioRunNowQueuesManualDispatchWithoutChangingCadence(t *
 	tc.handler.SetAutomationBuilderServices(nil, nil, nil, nil, nil, lifecycle)
 
 	task := models.Task{ProjectID: project.ID, Title: "Run now schedule", Category: models.CategoryScheduled, Priority: 2, Status: models.StatusPending, Prompt: "persisted run now prompt"}
-	require.NoError(t, tc.taskRepo.Create(context.Background(), &task))
+	require.NoError(t, tc.taskRepo.Create(targetOwnerContext(t), &task))
 	runAt := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
 	nextRun := runAt.Add(24 * time.Hour)
 	schedule := models.Schedule{TaskID: task.ID, RunAt: runAt, NextRun: &nextRun, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true, ClearContextOnStart: true}
-	require.NoError(t, tc.scheduleRepo.Create(context.Background(), &schedule))
+	require.NoError(t, tc.scheduleRepo.Create(targetOwnerContext(t), &schedule))
 	definition, _, err := registration.Register(context.Background(), service.AutomationRegistrationRequest{
 		ProjectID: project.ID, AdapterKey: service.AutomationAdapterNativeSDLC, StableKey: "native-sdlc/card-run-now",
 		Resources: []models.AutomationResourceBinding{
@@ -108,7 +108,7 @@ func TestAutomationPortfolioRunNowQueuesManualDispatchWithoutChangingCadence(t *
 		},
 	})
 	require.NoError(t, err)
-	before, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+	before, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 	require.NoError(t, err)
 
 	portfolio := tc.HTTP().Get("/automations?project_id=" + project.ID).Execute()
@@ -128,21 +128,21 @@ func TestAutomationPortfolioRunNowQueuesManualDispatchWithoutChangingCadence(t *
 	require.Contains(t, hxTrigger, `"toast_key":"automation:`)
 	require.Contains(t, hxTrigger, `"click_url":"/automations/`+definition.Automation.ID+`?project_id=`+project.ID+`"`)
 
-	invocations, err := automationRepo.ListAutomationInvocations(t.Context(), project.ID, definition.Automation.ID, 50, "")
+	invocations, err := automationRepo.ListAutomationInvocations(targetOwnerContext(t), project.ID, definition.Automation.ID, 50, "")
 	require.NoError(t, err)
 	require.Len(t, invocations.Items, 1)
 	dispatch, err := automationRepo.LeaseNextDispatch(t.Context(), "inspect-manual-run", time.Now().UTC(), time.Minute)
 	require.NoError(t, err)
 	require.NotNil(t, dispatch)
 	require.Equal(t, invocations.Items[0].ID, dispatch.InvocationID)
-	envelope, err := automationRepo.GetDispatchEnvelope(t.Context(), dispatch.ID)
+	envelope, err := automationRepo.GetDispatchEnvelope(targetOwnerContext(t), dispatch.ID)
 	require.NoError(t, err)
 	require.NotNil(t, envelope)
 	require.Equal(t, "manual", invocations.Items[0].TriggerResourceType)
 	require.Equal(t, schedule.ID, invocations.Items[0].TriggerResourceID)
 	require.Equal(t, task.Prompt, envelope.Task.Prompt)
 
-	after, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+	after, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 	require.NoError(t, err)
 	require.Equal(t, before.RunAt, after.RunAt)
 	require.Equal(t, before.LastRun, after.LastRun)
@@ -165,10 +165,10 @@ func TestAutomationPagesRenderRegisteredDefinitionsAndEnforceProject(t *testing.
 	tc.handler.SetAutomationServices(service.NewAutomationGraphService(automationRepo), registration)
 
 	task := models.Task{ProjectID: project.ID, Title: "Native Producer", Category: models.CategoryScheduled, Priority: 2, Status: models.StatusPending, Prompt: "produce notifications"}
-	require.NoError(t, tc.taskRepo.Create(context.Background(), &task))
+	require.NoError(t, tc.taskRepo.Create(targetOwnerContext(t), &task))
 	runAt := time.Now().UTC().Add(time.Hour)
 	schedule := models.Schedule{TaskID: task.ID, RunAt: runAt, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
-	require.NoError(t, tc.scheduleRepo.Create(context.Background(), &schedule))
+	require.NoError(t, tc.scheduleRepo.Create(targetOwnerContext(t), &schedule))
 	definition, _, err := registration.Register(context.Background(), service.AutomationRegistrationRequest{ProjectID: project.ID, AdapterKey: service.AutomationAdapterNativeSDLC, StableKey: "native-sdlc/default", Resources: []models.AutomationResourceBinding{
 		{NodeKey: "vision_suggestions", ResourceType: "schedule", ResourceID: schedule.ID},
 		{NodeKey: "vision_suggestions", ResourceType: "task", ResourceID: task.ID},
@@ -486,7 +486,7 @@ func TestAutomationWebBuilderKeepsUnsavedChangesBrowserLocal(t *testing.T) {
 	require.Contains(t, refreshed.Body.String(), "Saved task automation")
 	require.NotContains(t, refreshed.Body.String(), "Unsaved browser name", "refresh/re-entry must restore the published graph")
 
-	priorGraph, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
+	priorGraph, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, automationID)
 	require.NoError(t, err)
 	require.NotNil(t, priorGraph)
 	priorNode := automationNodeByKeyHandler(priorGraph.Nodes, "review")
@@ -503,7 +503,7 @@ func TestAutomationWebBuilderKeepsUnsavedChangesBrowserLocal(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, savedEdit.Code, savedEdit.Body.String())
 	require.NotEmpty(t, savedEdit.Header().Get("HX-Redirect"))
 	require.Equal(t, 1, automationHandlerState(t, tc).Versions, "Save must replace the prior graph instead of retaining version history")
-	history, err := automationRepo.ListAutomationInvocations(context.Background(), project.ID, automationID, 1, "")
+	history, err := automationRepo.ListAutomationInvocations(targetOwnerContext(t), project.ID, automationID, 1, "")
 	require.NoError(t, err)
 	require.Empty(t, history.Items, "Save must discard runtime rows tied to the replaced graph")
 
@@ -527,10 +527,10 @@ func TestAutomationWebBuilderKeepsUnsavedChangesBrowserLocal(t *testing.T) {
 	assertNoDraft()
 	savedName := storedAutomationHandler(t, tc, project.ID, automationID).Name
 	require.Equal(t, "Saved replacement without version token", savedName)
-	graph, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
+	graph, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, automationID)
 	require.NoError(t, err)
 	require.NotNil(t, graph)
-	task, err := tc.taskRepo.GetByID(context.Background(), persistedAutomationResourceID(t, graph, "review", "task"))
+	task, err := tc.taskRepo.GetByID(targetOwnerContext(t), persistedAutomationResourceID(t, graph, "review", "task"))
 	require.NoError(t, err)
 	require.NotNil(t, task)
 	require.Equal(t, persistence.AutomationCompilerTaskCreatedVia(automationID, "review"), task.CreatedVia)
@@ -569,19 +569,19 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 	require.Equal(t, http.StatusNoContent, savedSource.Code, savedSource.Body.String())
 
 	sourceAutomationID := savedAutomationByNameHandler(t, tc, project.ID, sourceCandidate.Name).ID
-	sourceGraph, err := automationRepo.GetDefinition(context.Background(), project.ID, sourceAutomationID)
+	sourceGraph, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, sourceAutomationID)
 	require.NoError(t, err)
 	require.NotNil(t, sourceGraph)
 	sourceNode := automationNodeByKeyHandler(sourceGraph.Nodes, "schedule")
 	require.NotNil(t, sourceNode)
 	sourceTaskID := persistedAutomationResourceID(t, sourceGraph, "schedule", "task")
 	sourceScheduleID := persistedAutomationResourceID(t, sourceGraph, "schedule", "schedule")
-	require.NoError(t, tc.stores.Fixtures.SeedAutomationInvocation(context.Background(), models.AutomationInvocation{ID: "duplicate-source-history", ProjectID: project.ID, AutomationID: sourceAutomationID, VersionID: sourceGraph.Version.ID, TriggerNodeID: sourceNode.ID, TriggerResourceType: "schedule", TriggerResourceID: sourceScheduleID, OccurrenceKey: "duplicate-source-history", Status: "completed"}))
+	require.NoError(t, tc.stores.Fixtures.SeedAutomationInvocation(targetOwnerContext(t), models.AutomationInvocation{ID: "duplicate-source-history", ProjectID: project.ID, AutomationID: sourceAutomationID, VersionID: sourceGraph.Version.ID, TriggerNodeID: sourceNode.ID, TriggerResourceType: "schedule", TriggerResourceID: sourceScheduleID, OccurrenceKey: "duplicate-source-history", Status: "completed"}))
 	start, err := time.Parse(time.RFC3339Nano, sourceGraph.ScheduleBaseline["schedule"].NextRunExact)
 	require.NoError(t, err)
 	next := start.UTC().Add(30 * time.Second)
-	require.NoError(t, tc.stores.Fixtures.SetScheduleNextRun(context.Background(), sourceScheduleID, &next))
-	sourceBefore, err := drafts.LoadCurrentCandidate(context.Background(), project.ID, sourceAutomationID)
+	require.NoError(t, tc.stores.Fixtures.SetScheduleNextRun(targetOwnerContext(t), sourceScheduleID, &next))
+	sourceBefore, err := drafts.LoadCurrentCandidate(targetOwnerContext(t), project.ID, sourceAutomationID)
 	require.NoError(t, err)
 
 	portfolio := tc.HTTP().Get("/automations?project_id=" + project.ID).Execute()
@@ -602,7 +602,7 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 	require.Equal(t, "Copy of Daily review", duplicateCandidate.Name)
 	expectedDuplicate := sourceBefore.Candidate
 	expectedDuplicate.Name = "Copy of Daily review"
-	_, expectedDuplicate, err = compiler.PreviewSave(context.Background(), project.ID, expectedDuplicate)
+	_, expectedDuplicate, err = compiler.PreviewSave(targetOwnerContext(t), project.ID, expectedDuplicate)
 	require.NoError(t, err)
 	if expectedDuplicate.Edges == nil {
 		expectedDuplicate.Edges = []models.AutomationDraftEdge{}
@@ -640,7 +640,7 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 
 	duplicateAutomationID := savedAutomationByNameHandler(t, tc, project.ID, duplicateCandidate.Name).ID
 	require.NotEqual(t, sourceAutomationID, duplicateAutomationID)
-	duplicateGraph, err := automationRepo.GetDefinition(context.Background(), project.ID, duplicateAutomationID)
+	duplicateGraph, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, duplicateAutomationID)
 	require.NoError(t, err)
 	require.NotNil(t, duplicateGraph)
 	duplicateTaskID := persistedAutomationResourceID(t, duplicateGraph, "schedule", "task")
@@ -648,7 +648,7 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 	require.NotEqual(t, sourceTaskID, duplicateTaskID)
 	require.NotEqual(t, sourceScheduleID, duplicateScheduleID)
 
-	copySchedule, err := tc.scheduleRepo.GetByID(context.Background(), duplicateScheduleID)
+	copySchedule, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), duplicateScheduleID)
 	require.NoError(t, err)
 	require.Equal(t, next, *copySchedule.NextRun)
 
@@ -660,19 +660,19 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 	}).Execute()
 	require.Equal(t, http.StatusNoContent, rescheduled.Code, rescheduled.Body.String())
 	movedID := savedAutomationByNameHandler(t, tc, project.ID, duplicateCandidate.Name).ID
-	movedGraph, err := automationRepo.GetDefinition(context.Background(), project.ID, movedID)
+	movedGraph, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, movedID)
 	require.NoError(t, err)
-	movedSchedule, err := tc.scheduleRepo.GetByID(context.Background(), persistedAutomationResourceID(t, movedGraph, "schedule", "schedule"))
+	movedSchedule, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), persistedAutomationResourceID(t, movedGraph, "schedule", "schedule"))
 	require.NoError(t, err)
 	require.Equal(t, moved, *movedSchedule.NextRun)
 
-	sourceAfter, err := drafts.LoadCurrentCandidate(context.Background(), project.ID, sourceAutomationID)
+	sourceAfter, err := drafts.LoadCurrentCandidate(targetOwnerContext(t), project.ID, sourceAutomationID)
 	require.NoError(t, err)
 	require.Equal(t, sourceBefore.Candidate, sourceAfter.Candidate)
-	sourceHistory, err := automationRepo.ListAutomationInvocations(context.Background(), project.ID, sourceAutomationID, 2, "")
+	sourceHistory, err := automationRepo.ListAutomationInvocations(targetOwnerContext(t), project.ID, sourceAutomationID, 2, "")
 	require.NoError(t, err)
 	require.Len(t, sourceHistory.Items, 1)
-	duplicateHistory, err := automationRepo.ListAutomationInvocations(context.Background(), project.ID, duplicateAutomationID, 1, "")
+	duplicateHistory, err := automationRepo.ListAutomationInvocations(targetOwnerContext(t), project.ID, duplicateAutomationID, 1, "")
 	require.NoError(t, err)
 	require.Empty(t, duplicateHistory.Items)
 
@@ -1133,7 +1133,7 @@ func TestAutomationBuilderPreviewUsesCompilerValidation(t *testing.T) {
 func TestAutomationBuilderPreviewUsesSingleCompactAgentValidationPass(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Single Agent validation preview"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -1179,7 +1179,7 @@ func TestAutomationBuilderPreviewUsesSingleCompactAgentValidationPass(t *testing
 func TestAutomationBuilderEditUsesSingleCompactAgentValidationPass(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Single Agent validation edit"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -1263,7 +1263,7 @@ func TestAutomationBuilderEditUsesSingleCompactAgentValidationPass(t *testing.T)
 func TestAutomationBuilderCreateBatchesAgentResolution(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Batched builder Agent create"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -1418,7 +1418,7 @@ func TestAutomationBuilderRejectsUnsafeAndUnsupportedYAMLWithoutSideEffects(t *t
 			require.Equal(t, http.StatusNoContent, created.Code, created.Body.String())
 			saved := onlySavedAutomationHandler(t, tc, project.ID)
 			automationID, versionID := saved.ID, *saved.PublishedVersionID
-			before, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
+			before, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, automationID)
 			require.NoError(t, err)
 			baselineTasks := automationHandlerState(t, tc).Tasks
 			baselineSchedules := automationHandlerState(t, tc).Schedules
@@ -1434,7 +1434,7 @@ func TestAutomationBuilderRejectsUnsafeAndUnsupportedYAMLWithoutSideEffects(t *t
 			require.Empty(t, response.Header().Get("HX-Redirect"))
 			require.Contains(t, response.Body.String(), testCase.message)
 			require.Equal(t, &versionID, storedAutomationHandler(t, tc, project.ID, automationID).PublishedVersionID)
-			after, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
+			after, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, automationID)
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 			require.Equal(t, baselineTasks, automationHandlerState(t, tc).Tasks)
@@ -1487,7 +1487,7 @@ func TestAutomationBuilderRejectsEmptyYAMLWithoutSideEffects(t *testing.T) {
 		require.Equal(t, http.StatusNoContent, created.Code, created.Body.String())
 		saved := onlySavedAutomationHandler(t, tc, project.ID)
 		automationID, versionID := saved.ID, *saved.PublishedVersionID
-		before, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
+		before, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, automationID)
 		require.NoError(t, err)
 
 		response := tc.HTMX().Post("/automations/" + automationID + "/builder?project_id=" + project.ID).WithForm(url.Values{
@@ -1500,7 +1500,7 @@ func TestAutomationBuilderRejectsEmptyYAMLWithoutSideEffects(t *testing.T) {
 		require.Contains(t, response.Body.String(), `name="initial_view" value="yaml"`)
 		require.Regexp(t, `(?s)<textarea[^>]*name="automation_yaml"[^>]*>\s*</textarea>`, response.Body.String())
 		require.Equal(t, &versionID, storedAutomationHandler(t, tc, project.ID, automationID).PublishedVersionID)
-		after, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
+		after, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, automationID)
 		require.NoError(t, err)
 		require.Equal(t, before, after)
 	})
@@ -1697,7 +1697,7 @@ func issueCodesHandler(candidate models.AutomationDraftCandidate, drafts *servic
 
 func TestAutomationBuilderConfiguresGoalsForOwnedAndImplementationTasks(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation task goals").Build()
 	automationRepo := tc.stores.Automations
 	registry := service.NewAutomationAdapterRegistry()
@@ -1745,7 +1745,7 @@ func TestAutomationBuilderConfiguresGoalsForOwnedAndImplementationTasks(t *testi
 
 func TestAutomationLegacyMaintainedTemplateCanReplaceWithLatestRevision(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Legacy maintained template update").Build()
 	automationRepo := tc.stores.Automations
 	registry := service.NewAutomationAdapterRegistry()
@@ -1836,7 +1836,7 @@ func automationNodeByKeyHandler(nodes []models.AutomationNode, key string) *mode
 
 func TestAutomationGitHubTemplateSaveExplainsUnavailableProjectSetup(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectDefault := createAgent(t, tc.llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Project default automation model"
 		a.IsDefault = false
@@ -1891,7 +1891,7 @@ func TestAutomationGitHubTemplateSaveExplainsUnavailableProjectSetup(t *testing.
 
 func TestAutomationGitHubTemplateSaveUsesVisibleGitHubSetupAndBrowserActionFields(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Configured GitHub template").Build()
 	project.RepoURL = "https://github.com/openvibely/openvibely"
 	require.NoError(t, tc.projectRepo.Update(ctx, project))
@@ -2063,7 +2063,7 @@ func TestAutomationBrowserRejectsForgedNewVisionDriverCandidateAndAllowsExisting
 	require.Equal(t, http.StatusNoContent, edited.Code, edited.Body.String())
 	require.NotEmpty(t, edited.Header().Get("HX-Redirect"))
 	require.Equal(t, 1, automationHandlerState(t, tc).Automations)
-	stored, err := automationRepo.GetDefinition(context.Background(), project.ID, existing.Automation.ID)
+	stored, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, existing.Automation.ID)
 	require.NoError(t, err)
 	require.Equal(t, candidate.Description, stored.Automation.Description)
 }
@@ -2099,7 +2099,7 @@ func TestAutomationDuplicateRejectsSavedVisionDriver(t *testing.T) {
 
 func seedExistingVisionDriverForHandler(t *testing.T, tc *TestContext, automationRepo persistence.AutomationStore, projectID string, candidate models.AutomationDraftCandidate) *models.AutomationDefinition {
 	t.Helper()
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	task := &models.Task{ProjectID: projectID, Title: "Existing Vision Driver", Prompt: candidate.Nodes[0].Config["prompt"].(string),
 		Category: models.CategoryScheduled, Priority: 2, Status: models.StatusPending, CreatedVia: "test-existing-vision-driver"}
 	require.NoError(t, tc.taskRepo.Create(ctx, task))
@@ -2151,7 +2151,7 @@ func TestAutomationBuilderWebSaveIsBrowserLocalUntilAtomicSaveAndProjectScoped(t
 	agentRepo := tc.stores.Agents
 	architect := models.Agent{Name: "Builder Architect", Key: "builder_architect", Scope: models.AgentScopeProject, ProjectID: project.ID,
 		Enabled: true, SelectableAsPrimary: true, Skills: []models.SkillConfig{{Name: "project-guidance", Description: "Guide", Content: "safe"}}}
-	require.NoError(t, agentRepo.Create(context.Background(), &architect))
+	require.NoError(t, agentRepo.Create(targetOwnerContext(t), &architect))
 	capabilities := service.NewAutomationCapabilitySnapshotBuilder(tc.projectRepo, agentRepo, tc.taskRepo, tc.settingsRepo)
 	capabilities.SetLLMConfigRepository(tc.llmConfigRepo)
 	drafts.SetCapabilitySnapshotBuilder(capabilities)
@@ -2238,7 +2238,7 @@ func TestAutomationBuilderWebSaveIsBrowserLocalUntilAtomicSaveAndProjectScoped(t
 	require.Equal(t, fmt.Sprintf("/automations/%s?project_id=%s", automationID, project.ID), created.Header().Get("HX-Redirect"))
 	require.NotZero(t, automationStateHandler(t, tc).Tasks)
 	require.NotZero(t, automationStateHandler(t, tc).Schedules)
-	schedules, err := tc.scheduleRepo.ListByProject(t.Context(), project.ID)
+	schedules, err := tc.scheduleRepo.ListByProject(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.Len(t, schedules, automationStateHandler(t, tc).Schedules)
 	for _, schedule := range schedules {
@@ -2246,7 +2246,7 @@ func TestAutomationBuilderWebSaveIsBrowserLocalUntilAtomicSaveAndProjectScoped(t
 		require.True(t, schedule.ClearContextOnStart, "template YAML preserves clear_context_on_start")
 	}
 
-	compiledTasks, err := tc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	compiledTasks, err := tc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, compiledTasks)
 
@@ -2285,19 +2285,19 @@ func TestAutomationBuilderWebSaveIsBrowserLocalUntilAtomicSaveAndProjectScoped(t
 	scheduleCountBeforeDelete := automationStateHandler(t, tc).Schedules
 	foreignDelete := tc.HTMX().Post(fmt.Sprintf("/automations/%s/delete?project_id=%s", automationID, other.ID)).WithForm(url.Values{"project_id": {other.ID}}).Execute()
 	require.Equal(t, 404, foreignDelete.Code)
-	stillPresent, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
+	stillPresent, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, automationID)
 	require.NoError(t, err)
 	require.NotNil(t, stillPresent)
 
 	deleted := tc.HTMX().Post(fmt.Sprintf("/automations/%s/delete?project_id=%s&search=needle&lifecycle_state=paused&health_state=degraded&automation_type=custom&adapter=custom&sort=name_desc", automationID, project.ID)).WithForm(url.Values{"project_id": {project.ID}}).Execute()
 	require.Equal(t, 204, deleted.Code)
 	require.Equal(t, "/automations?adapter=custom&automation_type=custom&health_state=degraded&lifecycle_state=paused&project_id="+project.ID+"&search=needle&sort=name_desc", deleted.Header().Get("HX-Redirect"))
-	gone, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
+	gone, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, automationID)
 	require.NoError(t, err)
 	require.Nil(t, gone)
 	require.Equal(t, taskCountBeforeDelete-ownedScheduleCount, automationStateHandler(t, tc).Tasks, "deleting an Automation must delete its owned trigger tasks")
 	require.Equal(t, scheduleCountBeforeDelete-ownedScheduleCount, automationStateHandler(t, tc).Schedules, "deleting an Automation must delete its owned trigger schedules")
-	ownedSchedule, err := tc.scheduleRepo.GetByID(context.Background(), ownedScheduleID)
+	ownedSchedule, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), ownedScheduleID)
 	require.NoError(t, err)
 	require.Nil(t, ownedSchedule, "deleted Automation trigger must not remain as a paused schedule")
 }
@@ -2344,8 +2344,8 @@ func TestAutomationBuilderRecoversDeletedRetainedNativeResources(t *testing.T) {
 	}
 	oldTaskID := resourceID("optimization_finder", "task")
 	oldScheduleID := resourceID("optimization_finder", "schedule")
-	require.NoError(t, tc.scheduleRepo.Delete(context.Background(), oldScheduleID))
-	require.NoError(t, tc.taskRepo.Delete(context.Background(), oldTaskID))
+	require.NoError(t, tc.scheduleRepo.Delete(targetOwnerContext(t), oldScheduleID))
+	require.NoError(t, tc.taskRepo.Delete(targetOwnerContext(t), oldTaskID))
 	staleEdit := tc.HTMX().Post("/automations/" + automationID + "/builder?project_id=" + project.ID).WithForm(url.Values{
 		"project_id": {project.ID},
 	}).Execute()
@@ -2363,7 +2363,7 @@ func TestAutomationBuilderRecoversDeletedRetainedNativeResources(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, saved.Code, saved.Body.String())
 	require.Equal(t, "/automations/"+automationID+"?project_id="+project.ID, saved.Header().Get("HX-Redirect"))
 
-	definition, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
+	definition, err := automationRepo.GetDefinition(targetOwnerContext(t), project.ID, automationID)
 	require.NoError(t, err)
 	require.Len(t, definition.Nodes, len(unchanged.Nodes))
 	newTaskID := resourceID("optimization_finder", "task")
@@ -2382,7 +2382,7 @@ func TestAutomationBuilderRecoversDeletedRetainedNativeResources(t *testing.T) {
 
 func storedAutomationHandler(t *testing.T, tc *TestContext, projectID, automationID string) models.Automation {
 	t.Helper()
-	definition, err := tc.stores.Automations.GetDefinition(context.Background(), projectID, automationID)
+	definition, err := tc.stores.Automations.GetDefinition(targetOwnerContext(t), projectID, automationID)
 	require.NoError(t, err)
 	require.NotNil(t, definition)
 	return definition.Automation
@@ -2390,7 +2390,7 @@ func storedAutomationHandler(t *testing.T, tc *TestContext, projectID, automatio
 
 func onlySavedAutomationHandler(t *testing.T, tc *TestContext, projectID string) models.Automation {
 	t.Helper()
-	cards, err := tc.stores.Automations.ListPortfolioCards(context.Background(), projectID)
+	cards, err := tc.stores.Automations.ListPortfolioCards(targetOwnerContext(t), projectID)
 	require.NoError(t, err)
 	require.Len(t, cards, 1)
 	return cards[0].Automation
@@ -2398,7 +2398,7 @@ func onlySavedAutomationHandler(t *testing.T, tc *TestContext, projectID string)
 
 func savedAutomationByNameHandler(t *testing.T, tc *TestContext, projectID, name string) models.Automation {
 	t.Helper()
-	cards, err := tc.stores.Automations.ListPortfolioCards(context.Background(), projectID)
+	cards, err := tc.stores.Automations.ListPortfolioCards(targetOwnerContext(t), projectID)
 	require.NoError(t, err)
 	var matches []models.Automation
 	for _, card := range cards {
@@ -2493,7 +2493,7 @@ func TestAutomationBrowserSaveRejectsMalformedConnectorPorts(t *testing.T) {
 
 func TestAutomationChatExplicitSavePersistsInSingleToolCall(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation direct Chat save").Build()
 	automationRepo := tc.stores.Automations
 	registry := service.NewAutomationAdapterRegistry()
@@ -2584,7 +2584,7 @@ func TestAutomationChatChannelRuntimeTemplateSavePersistsInResolvedProject(t *te
 	for _, surface := range []chatcontrol.Surface{chatcontrol.SurfaceSlack, chatcontrol.SurfaceTelegram, chatcontrol.SurfaceDiscord, chatcontrol.SurfaceEmail} {
 		t.Run(string(surface), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			project := tc.CreateProject().WithName("Channel Automation Save").Build()
 			foreign := tc.CreateProject().WithName("Foreign Automation Save").Build()
 			configureAutomationChatRuntimeTestServices(t, tc)
@@ -2632,7 +2632,7 @@ func TestAutomationChatChannelRuntimeInvalidYAMLReturnsValidationWithoutPersisti
 
 func TestAutomationChatChannelRuntimePlanModePreviewOnly(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Channel Automation Plan").Build()
 	drafts := configureAutomationChatRuntimeTestServices(t, tc)
 	candidate := automationChatCustomApprovalCandidate(t, drafts)
@@ -2664,7 +2664,7 @@ func TestAutomationChatChannelRuntimePlanModePreviewOnly(t *testing.T) {
 
 func TestAutomationChatReadToolsPreserveSharedSummaryEnvelope(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation Chat reads").Build()
 	configureAutomationChatRuntimeTestServices(t, tc)
 	params := streamingResponseParams{ProjectID: project.ID, PrincipalID: "alice"}
@@ -2791,7 +2791,7 @@ func TestAutomationChatReadToolsPreserveSharedSummaryEnvelope(t *testing.T) {
 func TestAutomationChatReadToolsUseBoundedRuntimePageAndDirectLookup(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Bounded Automation runtime reads"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -2881,7 +2881,7 @@ func TestAutomationChatReadToolsUseBoundedRuntimePageAndDirectLookup(t *testing.
 
 func TestAutomationChatLifecycleActionsRunPauseAndResumeSavedAutomation(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation lifecycle Chat").Build()
 	drafts := configureAutomationChatRuntimeTestServices(t, tc)
 	candidate := automationChatCustomApprovalCandidate(t, drafts)
@@ -2953,7 +2953,7 @@ func TestAutomationChatLifecycleActionsRunPauseAndResumeSavedAutomation(t *testi
 
 func TestAutomationChatDeleteAutomationByIDAndExactNamePreservesDomainTasks(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation delete Chat").Build()
 	drafts, automationRepo := configureAutomationChatRuntimeTestServicesWithRepo(t, tc)
 
@@ -3054,7 +3054,7 @@ func TestAutomationChatDeleteAutomationByIDAndExactNamePreservesDomainTasks(t *t
 
 func TestAutomationChatDeleteAutomationRejectsInvalidTargetsAndPlanMode(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation delete guards").Build()
 	foreign := tc.CreateProject().WithName("Foreign Automation delete guards").Build()
 	drafts, automationRepo := configureAutomationChatRuntimeTestServicesWithRepo(t, tc)
@@ -3125,7 +3125,7 @@ func TestAutomationChatDeleteAutomationRejectsInvalidTargetsAndPlanMode(t *testi
 
 func TestAutomationChatDeleteAutomationRejectsInFlightDispatch(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation delete in-flight guard").Build()
 	drafts, automationRepo := configureAutomationChatRuntimeTestServicesWithRepo(t, tc)
 	candidate := automationChatCustomApprovalCandidate(t, drafts)
@@ -3165,7 +3165,7 @@ func TestAutomationChatDeleteAutomationRejectsInFlightDispatch(t *testing.T) {
 
 func TestAutomationChatUpdateTemplateAppliesNoopsAndRejectsUnsupportedTargets(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation template update Chat").Build()
 	foreign := tc.CreateProject().WithName("Foreign Automation template update Chat").Build()
 	drafts := configureAutomationChatRuntimeTestServices(t, tc)
@@ -3255,7 +3255,7 @@ func currentAutomationPublishedGraphID(t *testing.T, tc *TestContext, projectID,
 
 func TestAutomationChatLifecycleActionsRejectAmbiguousForeignPlanAndArchivedTargets(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation lifecycle guards").Build()
 	foreign := tc.CreateProject().WithName("Foreign Automation lifecycle guards").Build()
 	drafts, automationRepo := configureAutomationChatRuntimeTestServicesWithRepo(t, tc)
@@ -3319,7 +3319,7 @@ func TestAutomationChatLifecycleActionsRejectAmbiguousForeignPlanAndArchivedTarg
 
 func TestAutomationChatSaveYAMLPersistsThroughCompilerPipeline(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation YAML Chat save").Build()
 	automationRepo := tc.stores.Automations
 	registry := service.NewAutomationAdapterRegistry()
@@ -3516,7 +3516,7 @@ func TestAutomationChatAndWebCreationHaveNoDraftSurfaceBeforeSave(t *testing.T) 
 
 func TestAutomationChatSaveRejectsCandidateIdentity(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation Chat Identity").Build()
 	automationRepo := tc.stores.Automations
 	registry := service.NewAutomationAdapterRegistry()
@@ -3548,7 +3548,7 @@ func TestAutomationChatSaveRejectsCandidateIdentity(t *testing.T) {
 
 func TestAutomationDescribeFailureIsVisibleAndPreservesInput(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Unsupported stock monitor").Build()
 	automationRepo := tc.stores.Automations
 	registry := service.NewAutomationAdapterRegistry()
@@ -3581,7 +3581,7 @@ func TestAutomationDescribeFailureIsVisibleAndPreservesInput(t *testing.T) {
 
 func TestAutomationDescribePreviewUsesEditShell(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Describe save surface").Build()
 	automationRepo := tc.stores.Automations
 	registry := service.NewAutomationAdapterRegistry()
@@ -3624,7 +3624,7 @@ func TestAutomationDescribePreviewUsesEditShell(t *testing.T) {
 
 func TestAutomationCanonicalChatRuntimeExecutesPreviewAndDirectSave(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation runtime actions").Build()
 	automationRepo := tc.stores.Automations
 	registry := service.NewAutomationAdapterRegistry()
@@ -3692,7 +3692,7 @@ func TestAutomationCanonicalChatRuntimeExecutesPreviewAndDirectSave(t *testing.T
 
 func TestAutomationTaskFollowupGitHubToolsUseHardenedRuntime(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation follow-up GitHub safety").Build()
 	project.RepoURL = "https://github.com/example/runtime.git"
 	project.RepoPath = t.TempDir()
@@ -3809,7 +3809,7 @@ func TestAutomationTaskFollowupGitHubToolsUseHardenedRuntime(t *testing.T) {
 
 func TestReplacedAutomationOriginTaskGitHubMutationsRemainFailClosed(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Replaced Automation origin").Build()
 	project.RepoURL = "https://github.com/example/runtime.git"
 	project.RepoPath = t.TempDir()
@@ -3972,9 +3972,9 @@ func testGoalAgentAutomationContinuation(t *testing.T, mode auth.AuthMode) {
 	tc.handler.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
 	tc.handler.SetRunIdentityStore(tc.stores.RunIdentities)
 	tc.handler.taskGoalSvc.SetProjectAuthorization(access, mode == auth.AuthModeDisabled)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	if mode != auth.AuthModeDisabled {
-		ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+		ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	}
 	project := tc.CreateProject().WithName("Goal continuation Automation projection").Build()
 	agent := tc.CreateLLMConfig().Build()
@@ -4130,7 +4130,7 @@ func testGoalAgentAutomationContinuation(t *testing.T, mode auth.AuthMode) {
 
 func TestAutomationSendToTaskPersistsCausalBindingsWithQueuedInput(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Automation queue project").Build()
 	agent := models.LLMConfig{Name: "Automation queue model", Provider: models.ProviderTest, Model: "test", IsDefault: true}
 	require.NoError(t, tc.llmConfigRepo.Create(ctx, &agent))
@@ -4229,7 +4229,7 @@ func (f *handlerAutomationExternalProvider) GetPullRequest(context.Context, *ser
 func TestAutomationLiveYAMLUsesLoadedGraphWithoutSecondDefinitionRead(t *testing.T) {
 	h, e, llmConfigRepo, db := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Automation Live YAML query budget"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -4282,7 +4282,7 @@ func TestAutomationLiveYAMLUsesLoadedGraphWithoutSecondDefinitionRead(t *testing
 
 func TestRefreshAutomationExternalStateRouteRendersLiveGraphAndPreservesProjectScope(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("External refresh handler project").Build()
 	automationRepo := tc.stores.Automations
 	registration := service.NewAutomationRegistrationService(automationRepo, service.NewAutomationAdapterRegistry())
@@ -4349,15 +4349,15 @@ func TestAllProjectsAutomationRunToastPreservesWorkspace(t *testing.T) {
 	tc.handler.SetAutomationServices(service.NewAutomationGraphService(repo), registration)
 	tc.handler.SetAutomationBuilderServices(nil, nil, nil, nil, nil, service.NewAutomationLifecycleService(repo, tc.scheduleRepo))
 	task := models.Task{ProjectID: project.ID, Title: "Toast task", Category: models.CategoryScheduled, Priority: 2, Status: models.StatusPending, Prompt: "Run"}
-	require.NoError(t, tc.taskRepo.Create(t.Context(), &task))
+	require.NoError(t, tc.taskRepo.Create(targetOwnerContext(t), &task))
 	schedule := models.Schedule{TaskID: task.ID, RunAt: time.Now().UTC().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
-	require.NoError(t, tc.scheduleRepo.Create(t.Context(), &schedule))
+	require.NoError(t, tc.scheduleRepo.Create(targetOwnerContext(t), &schedule))
 	definition, _, err := registration.Register(t.Context(), service.AutomationRegistrationRequest{ProjectID: project.ID, AdapterKey: service.AutomationAdapterNativeSDLC, StableKey: "native-sdlc/toast-workspace", Resources: []models.AutomationResourceBinding{{NodeKey: "vision_suggestions", ResourceType: "task", ResourceID: task.ID}, {NodeKey: "vision_suggestions", ResourceType: "schedule", ResourceID: schedule.ID}}})
 	require.NoError(t, err)
 	response := tc.HTMX().Post("/automations/" + definition.Automation.ID + "/run-now?project_id=" + models.AllProjectsID).Execute()
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Contains(t, response.Header().Get("HX-Trigger"), `"click_url":"/automations/`+definition.Automation.ID+`?project_id=__all_projects__"`)
-	invocations, err := repo.ListAutomationInvocations(t.Context(), project.ID, definition.Automation.ID, 10, "")
+	invocations, err := repo.ListAutomationInvocations(targetOwnerContext(t), project.ID, definition.Automation.ID, 10, "")
 	require.NoError(t, err)
 	require.Len(t, invocations.Items, 1)
 }
@@ -4370,7 +4370,7 @@ func TestAutomationPublicationBuilderAndHumanReview(t *testing.T) {
 
 func testPublicationReviewLifecycle(t *testing.T, change string) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	tc.handler.SetAuthMode(auth.AuthModeDisabled)
 	project := tc.CreateProject().WithName("Publication review").Build()
 	registry := service.NewAutomationAdapterRegistry()
@@ -4573,7 +4573,7 @@ func TestAutomationBuilderPreservesTaskScheduleAcrossStaleSave(t *testing.T) {
 }
 
 func testStaleScheduleSave(t *testing.T, retry bool) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Shared schedule").Build()
 	repo := tc.stores.Automations

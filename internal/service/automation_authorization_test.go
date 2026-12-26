@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/openvibely/openvibely/internal/persistence"
 	"testing"
 	"time"
 
@@ -90,7 +91,7 @@ func TestAutomationEnvelopeUsesInvocationIdentityBeforeExecution(t *testing.T) {
 	_, dispatches, err := f.repo.ClaimManualAutomationRun(actor, f.project.ID, f.definition.Automation.ID, time.Now().UTC())
 	require.NoError(t, err)
 	require.Len(t, dispatches, 1)
-	envelope, err := f.repo.GetDispatchEnvelope(ctx, dispatches[0].ID)
+	envelope, err := f.repo.GetDispatchEnvelope(persistence.WithServerMaintenance(ctx), dispatches[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, user.UserID, envelope.RunAsUserID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
@@ -123,7 +124,7 @@ func TestSlackAutomationBindingRevocationAtWorkerBoundaries(t *testing.T) {
 	_, dispatches, err := f.repo.ClaimManualAutomationRun(admitted, f.project.ID, f.definition.Automation.ID, time.Now().UTC())
 	require.NoError(t, err)
 	require.Len(t, dispatches, 1)
-	envelope, err := f.repo.GetDispatchEnvelope(ctx, dispatches[0].ID)
+	envelope, err := f.repo.GetDispatchEnvelope(persistence.WithServerMaintenance(ctx), dispatches[0].ID)
 	require.NoError(t, err)
 	worker := NewWorkerService(nil, 1, f.stores.Projects)
 	worker.SetRunAuthorization(f.stores.RunIdentities, f.stores.Organizations, f.stores.ProjectAccess, false)
@@ -141,14 +142,14 @@ func TestSlackAutomationBindingRevocationAtWorkerBoundaries(t *testing.T) {
 	require.NoError(t, f.stores.SlackAuth.DeleteForProject(owner, f.project.ID, entry.ID))
 	_, err = worker.automationPrincipalContext(owner, *envelope, "")
 	require.Error(t, err, "cached queued envelope must not bypass removed binding")
-	_, err = f.repo.GetDispatchEnvelope(ctx, dispatches[0].ID)
+	_, err = f.repo.GetDispatchEnvelope(persistence.WithServerMaintenance(ctx), dispatches[0].ID)
 	require.Error(t, err, "reconciler/dispatcher recovery must reject removed binding")
 	require.NoError(t, f.stores.SlackAuth.Create(owner, entry))
 	require.NoError(t, f.stores.SlackAuth.BindApplicationUser(owner, f.project.ID, entry.ID, "worker-workspace", models.BootstrapUserID))
 	leased, err := f.repo.LeaseNextDispatch(ctx, "worker-test", time.Now().UTC(), time.Minute)
 	require.NoError(t, err)
 	require.NotNil(t, leased)
-	execution, err := f.taskRepo.ClaimAutomationDispatch(ctx, leased.ID, "worker-test")
+	execution, err := f.taskRepo.ClaimAutomationDispatch(owner, leased.ID, "worker-test")
 	require.NoError(t, err)
 	authorized, err := worker.automationPrincipalContext(ctx, *envelope, execution.ID)
 	require.NoError(t, err)

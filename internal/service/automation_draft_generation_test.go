@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -20,16 +21,16 @@ func TestAutomationCapabilitySnapshotIsBoundedDeterministicAndSecretFree(t *test
 	taskRepo := env.Tasks
 	settingsRepo := env.Settings
 	agent := models.Agent{Name: "Builder", Key: "builder", Scope: models.AgentScopeProject, ProjectID: project.ID, Enabled: true, SelectableAsPrimary: true, SystemPrompt: "secret prompt", Tools: []string{"Read", "Write"}, Skills: []models.SkillConfig{{Name: "review", Description: "Review code", Content: "private skill body"}}}
-	require.NoError(t, agentRepo.Create(context.Background(), &agent))
+	require.NoError(t, agentRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), &agent))
 	task := models.Task{ProjectID: project.ID, Title: "Reusable Inbox", Prompt: "private task prompt", Category: models.CategoryBacklog, Priority: 2, Status: models.StatusPending}
-	require.NoError(t, taskRepo.Create(context.Background(), &task))
-	require.NoError(t, settingsRepo.Set(context.Background(), GitHubSettingAuthMode, GitHubAuthModePAT))
-	require.NoError(t, settingsRepo.Set(context.Background(), GitHubSettingPAT, "ghp_do_not_expose"))
+	require.NoError(t, taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), &task))
+	require.NoError(t, settingsRepo.Set(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), GitHubSettingAuthMode, GitHubAuthModePAT))
+	require.NoError(t, settingsRepo.Set(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), GitHubSettingPAT, "ghp_do_not_expose"))
 
 	builder := NewAutomationCapabilitySnapshotBuilder(projectRepo, agentRepo, taskRepo, settingsRepo)
-	first, err := builder.Build(context.Background(), project.ID)
+	first, err := builder.Build(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
-	second, err := builder.Build(context.Background(), project.ID)
+	second, err := builder.Build(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, first, second)
 	encoded, err := json.Marshal(first)
@@ -512,7 +513,7 @@ func (s *automationCapabilityGitHubResolverStub) GlobalAPIEndpoint(context.Conte
 
 func TestAutomationCapabilitySnapshotAcceptsAuthorizedUserAndLocalGitHubRemote(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	project := automationTestProject(t, projectRepo, "Local GitHub snapshot")
 	project.RepoPath = "/projects/local-github"
@@ -538,7 +539,7 @@ func TestAutomationCapabilitySnapshotAcceptsAuthorizedUserAndLocalGitHubRemote(t
 
 func TestAutomationCapabilitySnapshotRequiresUsableConnectedGitHubMode(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	project := automationTestProject(t, projectRepo, "GitHub snapshot")
 	settingsRepo := env.Settings

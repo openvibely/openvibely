@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +30,7 @@ func TestOneCopyRepoUsesOneTabInChrome(t *testing.T) {
 	other := createProject(t, h, "Other")
 	tab := models.SharedProjectID("github.com/acme/foo")
 	// An old pin saved under the copy's own ID opens the repository's tab.
-	require.NoError(t, h.settingsRepo.Set(context.Background(), uiPreferencePinnedProjectIDsKey, `["`+foo.ID+`","`+other.ID+`"]`))
+	require.NoError(t, h.settingsRepo.Set(preferenceOwnerContext(t), uiPreferencePinnedProjectIDsKey, `["`+foo.ID+`","`+other.ID+`"]`))
 
 	runner := `<script>
  (async function(){
@@ -115,7 +114,7 @@ func TestOpenPageFollowsRemoteServerInChrome(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "url": {box.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	ctx := context.Background()
+	ctx := preferenceOwnerContext(t)
 	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
 	tab := models.SharedProjectID("github.com/acme/foo")
 	bar := remoteid.ID(savedServerID(t, h), boxOnly.ID)

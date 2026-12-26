@@ -47,7 +47,7 @@ func TestHandler_GetAgentSkills_MigratesLegacyEmbeddedSkills(t *testing.T) {
 			Description: "Preserve this until it can be repaired",
 		}},
 	}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
@@ -92,7 +92,7 @@ func TestHandler_GetAgentSkills_MigratesLegacyEmbeddedSkills(t *testing.T) {
 	if !strings.Contains(string(index), "## skill_agent/legacy_debug") {
 		t.Fatalf("converted skill not indexed: %s", index)
 	}
-	stored, err := repo.GetByID(t.Context(), agent.ID)
+	stored, err := repo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestHandler_GetAgentSkills_MigratesUnscopedLegacyAgentSkillsToGlobalRoot(t 
 			Content: "Use the user's preferred workflow.",
 		}},
 	}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	globalRoot := t.TempDir()
@@ -124,7 +124,7 @@ func TestHandler_GetAgentSkills_MigratesUnscopedLegacyAgentSkillsToGlobalRoot(t 
 	projectRoot := filepath.Join(repoPath, ".openvibely")
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Project", RepoPath: repoPath}
-	if err := projectRepo.Create(t.Context(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 
@@ -146,7 +146,7 @@ func TestHandler_GetAgentSkills_ProjectSkillOverridesGlobalScope(t *testing.T) {
 	storeEnv := teststores.New(t)
 	repo := storeEnv.Stores.Agents
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, Enabled: true}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	globalRoot := t.TempDir()
@@ -154,7 +154,7 @@ func TestHandler_GetAgentSkills_ProjectSkillOverridesGlobalScope(t *testing.T) {
 	projectRoot := filepath.Join(repoPath, ".openvibely")
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Project", RepoPath: repoPath}
-	if err := projectRepo.Create(t.Context(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	enabled := true
@@ -188,17 +188,17 @@ func TestHandler_AgentOwnedSkillRoutesRejectMismatchedProjectAndUseAgentProjectW
 	projectARepoPath := t.TempDir()
 	projectBRepoPath := t.TempDir()
 	projectA := &models.Project{Name: "Project A", RepoPath: projectARepoPath}
-	if err := projectRepo.Create(t.Context(), projectA); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), projectA); err != nil {
 		t.Fatal(err)
 	}
 	projectB := &models.Project{Name: "Project B", RepoPath: projectBRepoPath}
-	if err := projectRepo.Create(t.Context(), projectB); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), projectB); err != nil {
 		t.Fatal(err)
 	}
 	projectARoot := filepath.Join(projectARepoPath, ".openvibely")
 	projectBRoot := filepath.Join(projectBRepoPath, ".openvibely")
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, ProjectID: projectB.ID, Enabled: true}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	writeAgentOwnedSkillForTest(t, projectARoot, agent.Key, "review_migrations", "Project A Review", "Project A body")
@@ -256,13 +256,13 @@ func TestHandler_CreateAgentOwnedSkill_WritesIndexedSkill(t *testing.T) {
 	lifecycleRepo := storeEnv.Stores.Lifecycle
 	projectRepo := storeEnv.Stores.Projects
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, Enabled: true}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	repoPath := t.TempDir()
 	projectRoot := filepath.Join(repoPath, ".openvibely")
 	project := &models.Project{Name: "Project", RepoPath: repoPath}
-	if err := projectRepo.Create(t.Context(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	globalRoot := t.TempDir()
@@ -291,13 +291,13 @@ func TestHandler_CreateAgentOwnedSkill_RawBodyUsesSharedMetadataNormalization(t 
 	repo := storeEnv.Stores.Agents
 	projectRepo := storeEnv.Stores.Projects
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, Enabled: true}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	repoPath := t.TempDir()
 	projectRoot := filepath.Join(repoPath, ".openvibely")
 	project := &models.Project{Name: "Project", RepoPath: repoPath}
-	if err := projectRepo.Create(t.Context(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	h := &Handler{agentRepo: repo, projectRepo: projectRepo, agentSkillRoot: t.TempDir()}
@@ -326,13 +326,13 @@ func TestHandler_UpdateAgentOwnedSkill_ClearsFrontmatterMetadata(t *testing.T) {
 	repo := storeEnv.Stores.Agents
 	projectRepo := storeEnv.Stores.Projects
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, Enabled: true}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	repoPath := t.TempDir()
 	projectRoot := filepath.Join(repoPath, ".openvibely")
 	project := &models.Project{Name: "Project", RepoPath: repoPath}
-	if err := projectRepo.Create(t.Context(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	imp := agentlibrary.NewImporter(agentlibrary.SkillRoots{Project: projectRoot}, nil)
@@ -368,13 +368,13 @@ func TestHandler_UpdateAgentOwnedSkill_RejectsFrontmatterSkillKeyMismatch(t *tes
 	repo := storeEnv.Stores.Agents
 	projectRepo := storeEnv.Stores.Projects
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, Enabled: true}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	repoPath := t.TempDir()
 	projectRoot := filepath.Join(repoPath, ".openvibely")
 	project := &models.Project{Name: "Project", RepoPath: repoPath}
-	if err := projectRepo.Create(t.Context(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	imp := agentlibrary.NewImporter(agentlibrary.SkillRoots{Project: projectRoot}, nil)
@@ -398,13 +398,13 @@ func TestHandler_UpdateAgentOwnedSkill_RejectsMismatchedFrontmatterAgentKey(t *t
 	repo := storeEnv.Stores.Agents
 	projectRepo := storeEnv.Stores.Projects
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, Enabled: true}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	repoPath := t.TempDir()
 	projectRoot := filepath.Join(repoPath, ".openvibely")
 	project := &models.Project{Name: "Project", RepoPath: repoPath}
-	if err := projectRepo.Create(t.Context(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	imp := agentlibrary.NewImporter(agentlibrary.SkillRoots{Project: projectRoot}, nil)
@@ -428,13 +428,13 @@ func TestHandler_ArchiveAgentOwnedSkill_MarksFrontmatterArchived(t *testing.T) {
 	repo := storeEnv.Stores.Agents
 	projectRepo := storeEnv.Stores.Projects
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, Enabled: true}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	repoPath := t.TempDir()
 	projectRoot := filepath.Join(repoPath, ".openvibely")
 	project := &models.Project{Name: "Project", RepoPath: repoPath}
-	if err := projectRepo.Create(t.Context(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	imp := agentlibrary.NewImporter(agentlibrary.SkillRoots{Project: projectRoot}, nil)
@@ -461,7 +461,7 @@ func TestHandler_CreateAgentOwnedSkill_RejectsProjectScopeWithoutProjectRoot(t *
 	storeEnv := teststores.New(t)
 	repo := storeEnv.Stores.Agents
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, Enabled: true}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	globalRoot := t.TempDir()
@@ -480,7 +480,7 @@ func TestHandler_CreateAgentOwnedSkill_RejectsProtectedAgent(t *testing.T) {
 	storeEnv := teststores.New(t)
 	repo := storeEnv.Stores.Agents
 	agent := &models.Agent{Name: "Protected Custom", Key: "protected_custom", Enabled: true, GeneratedStatus: models.AgentStatusProtected}
-	if err := repo.Create(t.Context(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatal(err)
 	}
 	h := &Handler{agentRepo: repo, agentSkillRoot: t.TempDir()}
@@ -499,7 +499,7 @@ func performAgentSkillsRequest(t *testing.T, fn func(echo.Context) error, method
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	}
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	if skill != "" {
 		c.SetParamNames("id", "skill")
 		c.SetParamValues(agentID, skill)

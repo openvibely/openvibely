@@ -88,7 +88,7 @@ func TestDiscordAuthenticatedIngressRequiresVerifiedSender(t *testing.T) {
 	_, err = svc.authorizeSenderAction(resolved, "default", sender)
 	require.ErrorIs(t, err, authz.ErrDenied)
 	require.NoError(t, env.DiscordAuth.BindApplicationUser(owner, "default", entry.ID, member))
-	policy, err := env.ProjectAccess.Get(ctx, "default")
+	policy, err := env.ProjectAccess.Get(owner, "default")
 	require.NoError(t, err)
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, member, "viewer"))
 	_, err = svc.authorizeSenderAction(resolved, "default", sender)
@@ -107,7 +107,7 @@ func TestDiscordAuthenticatedIngressRequiresVerifiedSender(t *testing.T) {
 
 func TestDiscordUnmappedDirectIngressDoesNotPersistOrRun(t *testing.T) {
 	svc, env, settings, projects, tasks, allowlist, contexts := newDiscordServiceForTest(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Discord identity boundary", IsDefault: true}
 	require.NoError(t, projects.Create(ctx, project))
 	require.NoError(t, allowlist.Create(ctx, &models.DiscordAuthorizedUser{ProjectID: project.ID, DiscordUserID: "sender"}))
@@ -145,7 +145,7 @@ func TestDiscordUnmappedDirectIngressDoesNotPersistOrRun(t *testing.T) {
 
 func TestDiscordBoundSenderIngressPersistsProvenanceAndRevokes(t *testing.T) {
 	svc, env, settings, _, tasks, allowlist, _ := newDiscordServiceForTest(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	const sender = "223456789"
 	entry := &models.DiscordAuthorizedUser{ProjectID: "default", DiscordUserID: sender}

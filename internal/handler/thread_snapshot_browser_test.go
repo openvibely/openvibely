@@ -448,10 +448,10 @@ func testTaskBackgroundSnapshotNavigation(t *testing.T, evict, running bool) {
 	})
 	if running {
 		prior := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecCompleted; ex.PromptSent = "Earlier question" })
-		require.NoError(t, h.execRepo.Complete(t.Context(), prior.ID, models.ExecCompleted, "Earlier answer", "", 0, 0))
+		require.NoError(t, h.execRepo.Complete(testOrgContext(t), prior.ID, models.ExecCompleted, "Earlier answer", "", 0, 0))
 	}
 	ex := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "Keep running while away" })
-	require.NoError(t, h.execRepo.FinalizeOutput(t.Context(), ex.ID, "initial"))
+	require.NoError(t, h.execRepo.FinalizeOutput(testOrgContext(t), ex.ID, "initial"))
 	path := "/tasks/" + task.ID
 	runner := fmt.Sprintf(`<script>
 window.addEventListener('load',async()=>{
@@ -557,7 +557,7 @@ window.addEventListener('load',async()=>{
 							return
 						case <-ticker.C:
 							output += " continuing"
-							if err := h.execRepo.FinalizeOutput(t.Context(), ex.ID, output); err != nil {
+							if err := h.execRepo.FinalizeOutput(testOrgContext(t), ex.ID, output); err != nil {
 								return
 							}
 							h.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: ex.ID, Type: events.ExecutionStreamDelta, Delta: " continuing", Offset: len(output)})
@@ -568,7 +568,7 @@ window.addEventListener('load',async()=>{
 			w.WriteHeader(204)
 			return
 		case "/test/complete":
-			if err := h.execRepo.Complete(r.Context(), ex.ID, models.ExecCompleted, "initial final", "", 0, 0); err != nil {
+			if err := h.execRepo.Complete(bootstrapRequest(r).Context(), ex.ID, models.ExecCompleted, "initial final", "", 0, 0); err != nil {
 				t.Error(err)
 			}
 			h.executionStreamHub.CloseTerminal(ex.ID, models.ExecCompleted, "")

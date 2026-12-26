@@ -13,6 +13,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,7 @@ func TestAutomaticGitPublication(t *testing.T) {
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	for _, trigger := range []string{models.GitCompletion, models.GitGoal} {
 		t.Run(trigger, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			db := teststores.New(t).Stores
 			check := func(err error) {
 				t.Helper()
@@ -98,7 +99,7 @@ func TestAutomaticGitPublication(t *testing.T) {
 				check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusRunning))
 				e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "test"}
 				check(db.Executions.Create(ctx, e))
-				if err := ws.FinalizeGit(ctx, task.ID, e, nil); err != nil {
+				if err := ws.FinalizeGit(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID, e, nil); err != nil {
 					check(db.Executions.Complete(ctx, e.ID, models.ExecFailed, "", err.Error(), 0, 1))
 					check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusFailed))
 					return err
@@ -135,20 +136,20 @@ func TestAutomaticGitPublication(t *testing.T) {
 				require.Zero(t, calls)
 				_, err = goals.MarkAchieved(ctx, task.ID, goal.GoalID, "verified")
 				check(err)
-				check(ws.ReconcileGoalAutoMerges(ctx))
+				check(ws.ReconcileGoalAutoMerges(persistence.WithServerMaintenance(ctx)))
 			} else {
 				require.Error(t, run())
 			}
 			require.Equal(t, models.StatusFailed, read().Status)
 			require.NotEmpty(t, read().GitAutoError)
-			check(ws.ReconcileGoalAutoMerges(ctx))
+			check(ws.ReconcileGoalAutoMerges(persistence.WithServerMaintenance(ctx)))
 			require.Equal(t, 1, calls)
 			check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusRunning))
 			e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "test"}
 			check(db.Executions.Create(ctx, e))
 			check(db.Tasks.BeginGitAction(ctx, task.ID, e.ID, "checkpoint", 1, 20, false))
-			check(ws.RecoverGitActions(ctx))
-			check(ws.RecoverGitActions(ctx))
+			check(ws.RecoverGitActions(persistence.WithServerMaintenance(ctx)))
+			check(ws.RecoverGitActions(persistence.WithServerMaintenance(ctx)))
 			require.Equal(t, models.StatusCompleted, read().Status)
 			require.Equal(t, 2, calls)
 			require.Equal(t, 1, created)
@@ -178,7 +179,7 @@ func TestAutomaticGitPublication(t *testing.T) {
 func TestAutomaticGitPublicationAfterClosedPR(t *testing.T) {
 	for _, state := range []string{"closed", "merged", "open", "legacy"} {
 		t.Run("recorded_"+state, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			db := teststores.New(t).Stores
 			p := &models.Project{Name: "Follow-up", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
 			require.NoError(t, db.Projects.Create(ctx, p))
@@ -266,10 +267,10 @@ func TestAutomaticGitPublicationAfterClosedPR(t *testing.T) {
 }
 
 func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Auto PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
-	require.NoError(t, db.Projects.Create(ctx, p))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), p))
 	org := NewOrganizationService(db.Organizations, "secret")
 	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
@@ -312,11 +313,11 @@ func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
 }
 
 func TestAutomaticGitPublicationForAuthenticatedSwarmParent(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Swarm Auto PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
-	require.NoError(t, db.Projects.Create(ctx, p))
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	require.NoError(t, db.Projects.Create(testOrgContext(t), p))
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	worker := NewWorkerService(nil, 1, db.Projects)
 	worker.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, false)
 	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
@@ -364,7 +365,7 @@ func TestAutomaticGitPublicationForAuthenticatedSwarmParent(t *testing.T) {
 func TestScheduledGitAutoMergeFinalization(t *testing.T) {
 	for _, trigger := range []string{models.GitCompletion, models.GitGoal} {
 		t.Run(trigger, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			db := teststores.New(t).Stores
 			p := &models.Project{Name: "Scheduled merge", RepoPath: createTestGitRepo(t)}
 			require.NoError(t, db.Projects.Create(ctx, p))
@@ -410,7 +411,7 @@ func TestScheduledGitAutoMergeFinalization(t *testing.T) {
 }
 
 func TestAutomaticGitPublicationInterruptedFirstPR(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Interrupted PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
 	require.NoError(t, db.Projects.Create(ctx, p))
@@ -493,7 +494,7 @@ func TestAutomaticGitPublicationInterruptedFirstPR(t *testing.T) {
 }
 
 func TestAutoMergeRestartBeforeTaskCompletion(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Restart", RepoPath: createTestGitRepo(t)}
 	require.NoError(t, db.Projects.Create(ctx, p))
@@ -505,7 +506,7 @@ func TestAutoMergeRestartBeforeTaskCompletion(t *testing.T) {
 	writeAndCommitTestFile(t, dir, "change.txt", "content", "change")
 	e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "update"}
 	require.NoError(t, db.Executions.Create(ctx, e))
-	require.NoError(t, ws.FinalizeGit(ctx, task.ID, e, nil))
+	require.NoError(t, ws.FinalizeGit(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID, e, nil))
 	current, err := db.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusRunning, current.Status)
@@ -517,7 +518,7 @@ func TestAutoMergeRestartBeforeTaskCompletion(t *testing.T) {
 	// Simulate restart before the worker saves either completion record.
 	ws = NewWorktreeService(db.Tasks, db.Projects, db.Settings)
 	ws.SetLLMService(&LLMService{execRepo: db.Executions})
-	require.NoError(t, ws.RecoverGitActions(ctx))
+	require.NoError(t, ws.RecoverGitActions(persistence.WithServerMaintenance(ctx)))
 	current, err = db.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusCompleted, current.Status, current.GitAutoError)
@@ -531,7 +532,7 @@ func TestAutoMergeRestartBeforeTaskCompletion(t *testing.T) {
 }
 
 func TestAutoPRRestartAfterExecutionFailure(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Restart", RepoPath: createTestGitRepo(t)}
 	require.NoError(t, db.Projects.Create(ctx, p))
@@ -549,7 +550,7 @@ func TestAutoPRRestartAfterExecutionFailure(t *testing.T) {
 
 	// Restart after the execution failed but before the task status was saved.
 	ws.SetLLMService(&LLMService{execRepo: db.Executions})
-	require.NoError(t, ws.RecoverGitActions(ctx))
+	require.NoError(t, ws.RecoverGitActions(persistence.WithServerMaintenance(ctx)))
 	_, err = db.Tasks.ResetOrphanedRunning(ctx)
 	require.NoError(t, err)
 	current, err := db.Tasks.GetByID(ctx, task.ID)
@@ -565,10 +566,10 @@ func TestAutoPRRestartAfterExecutionFailure(t *testing.T) {
 }
 
 func TestDeferredGitReportsRevokedManagePermission(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Deferred Git", RepoPath: createTestGitRepo(t)}
-	require.NoError(t, db.Projects.Create(ctx, p))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), p))
 	org := NewOrganizationService(db.Organizations, "secret")
 	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
@@ -597,14 +598,14 @@ func TestDeferredGitReportsRevokedManagePermission(t *testing.T) {
 			require.NoError(t, db.Executions.Create(caller, e))
 			require.NoError(t, db.Tasks.CompleteManagedGitRun(caller, task.ID, e.ID))
 			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "editor"))
-			require.NoError(t, ws.ReconcileGoalAutoMerges(ctx))
-			pending, err := db.Tasks.GetByID(ctx, task.ID)
+			require.NoError(t, ws.ReconcileGoalAutoMerges(persistence.WithServerMaintenance(ctx)))
+			pending, err := db.Tasks.GetByID(owner, task.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.StatusCompleted, pending.Status)
 			require.Equal(t, e.ID, pending.GitAutoRun)
 			_, err = goals.MarkAchieved(owner, task.ID, goal.GoalID, "verified")
 			require.NoError(t, err)
-			failed, err := db.Tasks.GetByID(ctx, task.ID)
+			failed, err := db.Tasks.GetByID(owner, task.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.StatusFailed, failed.Status)
 			require.Contains(t, failed.GitAutoError, "Manage permission")
@@ -632,7 +633,7 @@ func TestGitPublicationError(t *testing.T) {
 
 func TestAutomaticGitPublicationStepErrors(t *testing.T) {
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	require.NoError(t, db.Settings.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))
 	require.NoError(t, db.Settings.Set(ctx, GitHubSettingPAT, "ghp_private_token"))

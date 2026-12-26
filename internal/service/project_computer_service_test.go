@@ -54,51 +54,51 @@ func TestProjectComputerOwnershipAndImages(t *testing.T) {
 	db := teststores.New(t)
 	projects := db.Projects
 	project := &models.Project{Name: "Computer test"}
-	if err := projects.Create(t.Context(), project); err != nil {
+	if err := projects.Create(testOrgContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	p := &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: server.URL, Token: "secret"}}
 	svc := NewProjectComputerService(projects, p)
-	if rt := svc.runtimeTools(t.Context(), project.ID, "one"); rt != nil {
+	if rt := svc.runtimeTools(testOrgContext(t), project.ID, "one"); rt != nil {
 		t.Fatal("tools enabled before setup")
 	}
-	if err := svc.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := svc.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Start(t.Context(), project.ID); err != nil {
+	if err := svc.Start(testOrgContext(t), project.ID); err != nil {
 		t.Fatal(err)
 	}
-	one := svc.runtimeTools(t.Context(), project.ID, "one")
-	two := svc.runtimeTools(t.Context(), project.ID, "two")
-	output, handled, bad, err := one.Executor(t.Context(), "computer", json.RawMessage(`{"action":"get_desktop_state"}`))
+	one := svc.runtimeTools(testOrgContext(t), project.ID, "one")
+	two := svc.runtimeTools(testOrgContext(t), project.ID, "two")
+	output, handled, bad, err := one.Executor(testOrgContext(t), "computer", json.RawMessage(`{"action":"get_desktop_state"}`))
 	if err != nil || !handled || bad {
 		t.Fatalf("%v %v %v", handled, bad, err)
 	}
 	if _, ok := agenttools.DecodeImageResult(output); !ok {
 		t.Fatal("image was lost")
 	}
-	if _, _, _, err = two.Executor(t.Context(), "computer", json.RawMessage(`{}`)); !errors.Is(err, persistence.ErrComputerBusy) {
+	if _, _, _, err = two.Executor(testOrgContext(t), "computer", json.RawMessage(`{}`)); !errors.Is(err, persistence.ErrComputerBusy) {
 		t.Fatalf("second task: %v", err)
 	}
-	if err = svc.Stop(t.Context(), project.ID); !errors.Is(err, persistence.ErrComputerBusy) {
+	if err = svc.Stop(testOrgContext(t), project.ID); !errors.Is(err, persistence.ErrComputerBusy) {
 		t.Fatalf("stop while busy: %v", err)
 	}
-	if _, _, _, err = one.Executor(t.Context(), "release_computer", json.RawMessage(`{}`)); err != nil {
+	if _, _, _, err = one.Executor(testOrgContext(t), "release_computer", json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 {
 		t.Fatalf("blocked actions reached desktop: %d", calls)
 	}
-	if _, _, _, err = two.Executor(t.Context(), "computer", json.RawMessage(`{}`)); err != nil {
+	if _, _, _, err = two.Executor(testOrgContext(t), "computer", json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err = two.Executor(t.Context(), "release_computer", json.RawMessage(`{}`)); err != nil {
+	if _, _, _, err = two.Executor(testOrgContext(t), "release_computer", json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err = svc.Stop(t.Context(), project.ID); err != nil || !p.stopped {
+	if err = svc.Stop(testOrgContext(t), project.ID); err != nil || !p.stopped {
 		t.Fatalf("stop: %v", err)
 	}
-	if rt := svc.runtimeTools(t.Context(), "other-project", "one"); rt != nil {
+	if rt := svc.runtimeTools(testOrgContext(t), "other-project", "one"); rt != nil {
 		t.Fatal("cross-project tools enabled")
 	}
 }
@@ -170,33 +170,33 @@ func TestProjectComputerCancellationStopsOnlyItsAgentAction(t *testing.T) {
 	db := teststores.New(t)
 	projects := db.Projects
 	project := &models.Project{Name: "Action cancellation"}
-	if err := projects.Create(t.Context(), project); err != nil {
+	if err := projects.Create(testOrgContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	svc := NewProjectComputerService(projects, &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: server.URL, Token: "secret"}})
-	if err := svc.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := svc.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Start(t.Context(), project.ID); err != nil {
+	if err := svc.Start(testOrgContext(t), project.ID); err != nil {
 		t.Fatal(err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Task", Category: models.CategoryActive, Status: models.StatusPending, Priority: 1}
-	if err := db.Tasks.Create(t.Context(), task); err != nil {
+	if err := db.Tasks.Create(testOrgContext(t), task); err != nil {
 		t.Fatal(err)
 	}
 	other := &models.Task{ProjectID: project.ID, Title: "Concurrent", Category: models.CategoryActive, Status: models.StatusPending, Priority: 1}
-	if err := db.Tasks.Create(t.Context(), other); err != nil {
+	if err := db.Tasks.Create(testOrgContext(t), other); err != nil {
 		t.Fatal(err)
 	}
 	enableComputerTaskForTest(t, svc, project.ID, task.ID)
 	enableComputerTaskForTest(t, svc, project.ID, other.ID)
 	otherDesktop = ComputerDesktopID(other.ID)
 	runner := &LLMService{computerSvc: svc}
-	tools := runner.TaskActionRuntimeTools(t.Context(), *task)
+	tools := runner.TaskActionRuntimeTools(testOrgContext(t), *task)
 	if tools == nil || !tools.HasDefinition("computer") {
 		t.Fatal("task runner did not expose the configured computer")
 	}
-	actionCtx, cancelAction := context.WithCancel(t.Context())
+	actionCtx, cancelAction := context.WithCancel(testOrgContext(t))
 	defer cancelAction()
 	finished := make(chan error, 1)
 	go func() {
@@ -208,10 +208,10 @@ func TestProjectComputerCancellationStopsOnlyItsAgentAction(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("action did not start")
 	}
-	otherTools := svc.RuntimeTools(t.Context(), project.ID, other.ID)
+	otherTools := svc.RuntimeTools(testOrgContext(t), project.ID, other.ID)
 	otherDone := make(chan error, 1)
 	go func() {
-		_, _, _, err := otherTools.Executor(t.Context(), "project_browser", json.RawMessage(`{"action":"read"}`))
+		_, _, _, err := otherTools.Executor(testOrgContext(t), "project_browser", json.RawMessage(`{"action":"read"}`))
 		otherDone <- err
 	}()
 	select {
@@ -273,14 +273,14 @@ func TestLocalComputerDeletionChecksVolumeOwnership(t *testing.T) {
 
 func enableComputerTaskForTest(t *testing.T, svc *ProjectComputerService, projectID, taskID string) {
 	t.Helper()
-	scoped, err := svc.ForTask(t.Context(), projectID, taskID)
+	scoped, err := svc.ForTask(testOrgContext(t), projectID, taskID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetEnabled(t.Context(), projectID, true); err != nil {
+	if err := svc.SetEnabled(testOrgContext(t), projectID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err = scoped.SetTaskEnabled(t.Context(), projectID, true); err != nil {
+	if err = scoped.SetTaskEnabled(testOrgContext(t), projectID, true); err != nil {
 		t.Fatal(err)
 	}
 }

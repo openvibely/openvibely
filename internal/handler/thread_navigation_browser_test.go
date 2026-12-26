@@ -30,7 +30,7 @@ func TestHandler_GetTaskCachedRefreshIncludesBoundedThread(t *testing.T) {
 			ex.PromptSent = fmt.Sprintf("prompt-%d", i)
 			ex.StartedAt = time.Unix(int64(i+1), 0)
 		})
-		require.NoError(t, h.execRepo.Complete(t.Context(), ex.ID, models.ExecCompleted, fmt.Sprintf("output-%d", i), "", 0, 0))
+		require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), ex.ID, models.ExecCompleted, fmt.Sprintf("output-%d", i), "", 0, 0))
 	}
 	cold := htmxGet(e, "/tasks/"+task.ID)
 	assertCode(t, cold, http.StatusOK)
@@ -96,7 +96,7 @@ func testTaskCachedNavigationRefresh(t *testing.T, large bool, modes ...string) 
 	if large {
 		output = strings.Repeat("**Earlier message**\n"+output, 180)
 	}
-	require.NoError(t, h.execRepo.Complete(t.Context(), ex.ID, models.ExecCompleted, output, "", 0, 0))
+	require.NoError(t, h.execRepo.Complete(testOrgContext(t), ex.ID, models.ExecCompleted, output, "", 0, 0))
 	path := "/tasks/" + task.ID
 	runner := fmt.Sprintf(`<script>
 window.addEventListener('DOMContentLoaded',function(){
@@ -274,7 +274,7 @@ window.addEventListener('DOMContentLoaded',function(){
 			return
 		}
 		if r.URL.Path == "/advance" {
-			if err := h.execRepo.Complete(r.Context(), ex.ID, models.ExecCompleted, output+"\nauthoritative-update", "", 0, 0); err != nil {
+			if err := h.execRepo.Complete(bootstrapRequest(r).Context(), ex.ID, models.ExecCompleted, output+"\nauthoritative-update", "", 0, 0); err != nil {
 				t.Error(err)
 			}
 			pending := &models.ThreadInput{
@@ -283,7 +283,7 @@ window.addEventListener('DOMContentLoaded',function(){
 				InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending,
 				Content: "queued-while-away",
 			}
-			if err := h.threadInputRepo.CreateQueued(r.Context(), pending); err != nil {
+			if err := h.threadInputRepo.CreateQueued(bootstrapRequest(r).Context(), pending); err != nil {
 				t.Error(err)
 			}
 			w.WriteHeader(http.StatusNoContent)

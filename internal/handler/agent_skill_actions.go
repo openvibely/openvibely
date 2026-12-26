@@ -62,7 +62,7 @@ var actAgentSkillOperation = defineAction("agent.skills", func(h *Handler, ctx c
 		if err := h.migrateAgentSkillsOnOwner(ctx, agent, root); err != nil {
 			return agentSkillsResponse{}, err
 		}
-		return h.agentSkillCatalog(agent, root)
+		return h.agentSkillCatalog(ctx, agent, root)
 	}
 	if err := h.ensureAgentSkillManageAllowed(agent); err != nil {
 		return agentSkillsResponse{}, err
@@ -93,7 +93,7 @@ var actAgentSkillOperation = defineAction("agent.skills", func(h *Handler, ctx c
 		}
 		event = skillWriteEventType(result)
 	case "archive":
-		if err := h.archiveAgentOwnedSkill(agent, a.Handle, a.Reason, scope, root); err != nil {
+		if err := h.archiveAgentOwnedSkill(ctx, agent, a.Handle, a.Reason, scope, root); err != nil {
 			return agentSkillsResponse{}, err
 		}
 	default:
@@ -102,7 +102,7 @@ var actAgentSkillOperation = defineAction("agent.skills", func(h *Handler, ctx c
 	if h.skillAnalyticsRepo != nil {
 		_ = h.skillAnalyticsRepo.RecordEvent(ctx, &models.SkillAnalyticsEvent{ProjectID: project, AgentID: agent.ID, SkillScope: models.SkillScopeAgentOwned, SkillHandle: a.Handle, EventType: event, Source: models.SkillEventSourceManual, Surface: models.SkillSurfaceTaskThread})
 	}
-	return h.agentSkillCatalog(agent, root)
+	return h.agentSkillCatalog(ctx, agent, root)
 })
 
 func (h *Handler) remoteAgentSkill(c echo.Context, operation string) (bool, error) {

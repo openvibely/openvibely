@@ -23,13 +23,13 @@ func TestGitHubReviewerRemovalDeniesNextStart(t *testing.T) {
 	require.NoError(t, env.TaskPullRequests.Upsert(owner, pr))
 	feedback := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "review", AuthorLogin: "reviewer", Body: "revise", CreatedAt: time.Now()}
 	model := models.LLMConfig{Name: "Review model", Provider: "test", Model: "test"}
-	require.NoError(t, env.LLMConfigs.Create(ctx, &model))
+	require.NoError(t, env.LLMConfigs.Create(testOrgContext(t), &model))
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: model.ID, Content: "revise"}
 	recorded, err := env.GitHubPRFeedback.RecordForwardedAndQueue(owner, feedback, input)
 	require.NoError(t, err)
 	require.True(t, recorded)
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, IsFollowup: true}
-	require.NoError(t, env.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(ctx, input.ID, execution, task.AgentID, &model))
+	require.NoError(t, env.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(owner, input.ID, execution, task.AgentID, &model))
 	require.NoError(t, env.Executions.MarkRunning(owner, execution.ID))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
@@ -55,7 +55,7 @@ func TestGitHubMappedReviewerRebindingDeniesNextStart(t *testing.T) {
 	require.NoError(t, env.TaskPullRequests.Upsert(owner, pr))
 	feedback := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "review", AuthorLogin: "reviewer", AuthorUserID: 123, ProviderHost: "github.com", Body: "revise", CreatedAt: time.Now()}
 	model := models.LLMConfig{Name: "Review model", Provider: "test", Model: "test"}
-	require.NoError(t, env.LLMConfigs.Create(ctx, &model))
+	require.NoError(t, env.LLMConfigs.Create(testOrgContext(t), &model))
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: model.ID, Content: "revise"}
 	binding := models.GitHubReviewerIdentity{ProjectID: "default", ActorID: reviewer.ID, Host: "github.com", ExternalUserID: 123, ApplicationUserID: models.BootstrapUserID}
 	require.NoError(t, env.GitHubAuth.BindReviewerIdentity(owner, binding))
@@ -66,7 +66,7 @@ func TestGitHubMappedReviewerRebindingDeniesNextStart(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, recorded)
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, IsFollowup: true}
-	require.NoError(t, env.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(ctx, input.ID, execution, task.AgentID, &model))
+	require.NoError(t, env.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(owner, input.ID, execution, task.AgentID, &model))
 	require.NoError(t, env.Executions.MarkRunning(owner, execution.ID))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
@@ -83,8 +83,8 @@ func TestGitHubMappedReviewerRebindingDeniesNextStart(t *testing.T) {
 
 func TestHistoricalReviewerRecoveryRequiresCapturedIdentityWhenAuthenticated(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx := testOrgContext(t)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	task := models.Task{ProjectID: "default", Title: "Historical reviewer", Category: models.CategoryActive, Status: models.StatusCompleted, Priority: 2}
 	require.NoError(t, env.Tasks.Create(owner, &task))
 	reviewer := &models.GitHubAuthorizedActor{GitHubLogin: "reviewer"}
@@ -93,7 +93,7 @@ func TestHistoricalReviewerRecoveryRequiresCapturedIdentityWhenAuthenticated(t *
 	require.NoError(t, env.TaskPullRequests.Upsert(owner, pr))
 	f := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "historical", AuthorLogin: "reviewer", Body: "revise", CreatedAt: time.Now()}
 	model := models.LLMConfig{Name: "Historical model", Provider: "test", Model: "test"}
-	require.NoError(t, env.LLMConfigs.Create(ctx, &model))
+	require.NoError(t, env.LLMConfigs.Create(testOrgContext(t), &model))
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: model.ID, Content: "revise"}
 	admitted, err := env.GitHubPRFeedback.RecordForwardedAndQueue(owner, f, input)
 	require.NoError(t, err)

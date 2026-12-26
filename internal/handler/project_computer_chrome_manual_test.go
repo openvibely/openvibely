@@ -24,15 +24,15 @@ func TestComputerChromeProfilesWithoutHandoff(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	db := teststores.New(t)
 	project := &models.Project{Name: "Manual import"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
-	require.NoError(t, db.Projects.Computers().Configure(t.Context(), project.ID, "local"))
+	require.NoError(t, db.Projects.Create(targetOwnerContext(t), project))
+	require.NoError(t, db.Projects.Computers().Configure(targetOwnerContext(t), project.ID, "local"))
 	task := &models.Task{ProjectID: project.ID, Title: "Task", Status: models.StatusCompleted, Category: models.CategoryCompleted, Priority: 1}
-	require.NoError(t, db.Tasks.Create(t.Context(), task))
+	require.NoError(t, db.Tasks.Create(targetOwnerContext(t), task))
 	svc := service.NewProjectComputerService(db.Projects, handlerComputerProvisioner{})
-	scoped, err := svc.ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := svc.ForTask(targetOwnerContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	require.NoError(t, scoped.SetEnabled(t.Context(), project.ID, true))
-	require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
+	require.NoError(t, scoped.SetEnabled(targetOwnerContext(t), project.ID, true))
+	require.NoError(t, scoped.SetTaskEnabled(targetOwnerContext(t), project.ID, true))
 	h := &Handler{projectRepo: db.Projects, computerSvc: svc}
 	e := echo.New()
 	e.GET("/projects/:id/computer/chrome", h.ProjectComputerChrome)
@@ -42,7 +42,7 @@ func TestComputerChromeProfilesWithoutHandoff(t *testing.T) {
 		req := httptest.NewRequest("GET", base+path, nil)
 		req.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
+		e.ServeHTTP(rec, bootstrapRequest(req))
 		return rec
 	}
 	query := "?task_id=" + task.ID
@@ -68,6 +68,6 @@ func TestComputerChromeProfilesWithoutHandoff(t *testing.T) {
 	require.Equal(t, 200, res.Code, res.Body.String())
 	require.Contains(t, res.Body.String(), `"profiles":["Default"]`)
 	require.False(t, strings.Contains(res.Body.String(), "awaiting approval"))
-	require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, false))
+	require.NoError(t, scoped.SetTaskEnabled(targetOwnerContext(t), project.ID, false))
 	require.Equal(t, 409, get("/chrome"+query, "").Code)
 }

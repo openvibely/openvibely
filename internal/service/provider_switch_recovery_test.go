@@ -14,7 +14,7 @@ import (
 )
 
 func TestProviderSwitchLoadsExistingTranscriptFromEarlierExecution(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "archive", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))
@@ -121,7 +121,7 @@ func TestProviderSwitchRepairsInterruptedParallelCalls(t *testing.T) {
 }
 
 func TestProviderSwitchTranscriptRecoveryPagesAndRespectsNewContext(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "paging", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))
@@ -209,7 +209,7 @@ func TestProviderSwitchPreservesReadableMessagesBeforeCompaction(t *testing.T) {
 func TestProviderSwitchReusesRecoveryCheckpoint(t *testing.T) {
 	for _, provider := range []models.LLMProvider{models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderOllama, models.ProviderGemini} {
 		t.Run(string(provider), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			stores := teststores.New(t).Stores
 			task := &models.Task{ProjectID: "default", Title: "recovery", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 			require.NoError(t, stores.Tasks.Create(ctx, task))

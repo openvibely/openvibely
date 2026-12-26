@@ -29,7 +29,7 @@ func TestBrowserFunctional_ChatNavigationStateAndActiveStreamInChrome(t *testing
 		t.Fatalf("read pinned HTMX fixture: %v", err)
 	}
 
-	performanceScripts := `<script src="` + static.URL("chat-input-requests.js") + `"></script><script src="` + static.URL("thread-navigation.js") + `"></script><script src="` + static.URL("chat-virtual-list.js") + `"></script>`
+	performanceScripts := `<script src="` + static.URL("task-mentions.js") + `"></script><script src="` + static.URL("chat-input-requests.js") + `"></script><script src="` + static.URL("thread-navigation.js") + `"></script><script src="` + static.URL("chat-virtual-list.js") + `"></script>`
 
 	history := make([]models.Execution, 0, 14)
 	for i := 0; i < 14; i++ {
@@ -140,6 +140,35 @@ window.addEventListener('DOMContentLoaded', function() {
     await reportResult('progress', 'attachment-uploaded');
 
     var draft = document.getElementById('message-input');
+    var draftKey = 'chat-draft-project-browser';
+    draft.value = 'still typing';
+    draft.dispatchEvent(new Event('input', {bubbles: true}));
+    if (localStorage.getItem(draftKey)) fail('ordinary typing should remain debounced');
+    draft.dispatchEvent(new Event('blur'));
+    if (localStorage.getItem(draftKey) !== draft.value) fail('blur lost pending text');
+    localStorage.setItem(draftKey, 'other tab');
+    draft.dispatchEvent(new Event('blur'));
+    if (localStorage.getItem(draftKey) !== 'other tab') fail('blur overwrote a newer draft without an edit');
+    // The document paste handler inserts text after the editor receives paste.
+    draft.dispatchEvent(new Event('paste', {bubbles: true}));
+    draft.value = 'pasted text';
+    draft.dispatchEvent(new Event('input', {bubbles: true}));
+    await new Promise(function(resolve) { setTimeout(resolve, 0); });
+    if (localStorage.getItem(draftKey) !== draft.value) fail('paste did not save the inserted text');
+    draft.dispatchEvent(new Event('paste', {bubbles: true}));
+    draft.value = 'accepted';
+    draft.dispatchEvent(new Event('input', {bubbles: true}));
+    window.clearChatDraftState();
+    await new Promise(function(resolve) { setTimeout(resolve, 0); });
+    if (localStorage.getItem(draftKey) !== null) fail('paste callback resurrected an accepted draft');
+    // The mention handler intercepts paste before it reaches the editor.
+    draft.focus();
+    var clipboard = new DataTransfer();
+    clipboard.setData('text/plain', 'Example');
+    clipboard.setData('application/x-openvibely-task-mentions', '[Example](ov://task/project-browser/abc)');
+    draft.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: clipboard}));
+    if (draft.value !== '[Example](ov://task/abc)') fail('mention paste lost the task reference');
+    if (localStorage.getItem(draftKey) !== draft.value) fail('mention paste did not save immediately');
     draft.value = 'unsent browser draft';
     draft.dispatchEvent(new Event('input', {bubbles: true}));
 

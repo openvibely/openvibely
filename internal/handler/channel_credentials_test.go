@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -83,7 +84,7 @@ func TestChannelCredentialSave(t *testing.T) {
 				} else {
 					assertChannelsRefreshTrigger(t, rec)
 				}
-				got, err := h.settingsRepo.Get(t.Context(), tc.key)
+				got, err := h.settingsRepo.Get(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), tc.key)
 				require.NoError(t, err)
 				require.Equal(t, want, got)
 			}
@@ -99,7 +100,7 @@ func TestChannelCredentialSave(t *testing.T) {
 			save("", 200, "rotated")
 			require.Equal(t, before, probes)
 			if tc.provider == "slack" {
-				mode, err := h.settingsRepo.Get(t.Context(), service.SlackSettingBotTokenSource)
+				mode, err := h.settingsRepo.Get(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), service.SlackSettingBotTokenSource)
 				require.NoError(t, err)
 				require.Equal(t, "manual", mode)
 			}
@@ -109,7 +110,7 @@ func TestChannelCredentialSave(t *testing.T) {
 
 func TestChannelDiscordEditPreservesMigratedTarget(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	project := tc.CreateProject().WithName("Discord edit").Build()
 	require.NoError(t, tc.settingsRepo.SetMany(ctx, map[string]string{
 		service.DiscordSettingBotToken: "original", service.DiscordSettingBotUserID: "11",
@@ -134,7 +135,7 @@ func TestChannelDiscordEditPreservesMigratedTarget(t *testing.T) {
 
 func TestChannelSlackEditPreservesMigratedTarget(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	project := tc.CreateProject().WithName("Slack edit").Build()
 	require.NoError(t, tc.settingsRepo.SetMany(ctx, map[string]string{
 		service.SlackSettingClientID: "client", service.SlackSettingClientSecret: "secret", service.SlackSettingAppToken: "app",

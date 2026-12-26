@@ -26,6 +26,7 @@ type scopedFilesPermissionSet struct {
 }
 
 type scopedFilesScope struct {
+	memoryDir   string
 	projectID   string
 	directory   string
 	absoluteDir string
@@ -41,7 +42,7 @@ type scopedFilesToolSession struct {
 }
 
 func buildScopedFilesRuntimeTools(ctx context.Context, projectID string, repoPath string, cfg models.AgentToolConfig) (string, *llmcontracts.RuntimeTools, error) {
-	scopes, err := buildScopedFileScopes(projectID, repoPath, cfg.ScopedFiles)
+	scopes, err := buildScopedFileScopes(ctx, projectID, repoPath, cfg.ScopedFiles)
 	if err != nil {
 		return "", nil, err
 	}
@@ -57,7 +58,7 @@ func buildScopedFilesRuntimeTools(ctx context.Context, projectID string, repoPat
 	return scopes[0].absoluteDir, session.runtimeTools(cfg.SkipDefaultTools), nil
 }
 
-func buildScopedFileScopes(projectID string, repoPath string, configs []models.ScopedFilesConfig) ([]scopedFilesScope, error) {
+func buildScopedFileScopes(ctx context.Context, projectID string, repoPath string, configs []models.ScopedFilesConfig) ([]scopedFilesScope, error) {
 	repoPath = strings.TrimSpace(repoPath)
 	if repoPath == "" {
 		return nil, fmt.Errorf("scoped files: project %s has no local repo_path", projectID)
@@ -70,6 +71,7 @@ func buildScopedFileScopes(projectID string, repoPath string, configs []models.S
 		return nil, err
 	}
 
+	memoryDir := projectMemoryDir(ctx, repoRoot)
 	out := make([]scopedFilesScope, 0, len(configs))
 	for _, cfg := range configs {
 		dir := filepath.ToSlash(filepath.Clean(strings.TrimSpace(cfg.Directory)))
@@ -80,11 +82,20 @@ func buildScopedFileScopes(projectID string, repoPath string, configs []models.S
 			return nil, fmt.Errorf("scoped files: directory must be project-relative: %s", cfg.Directory)
 		}
 		abs := filepath.Join(repoRoot, filepath.FromSlash(dir))
-		if err := memory.AssertPathWithin(repoRoot, abs); err != nil {
+		// Keep the logical scope in the agent configuration while binding the
+		// curator to this organization's physical directory.
+		if dir == ".openvibely/memories" || strings.HasPrefix(dir, ".openvibely/memories/") {
+			if memoryDir == "" {
+				return nil, fmt.Errorf("scoped files: memory directory requires an organization")
+			}
+			abs = filepath.Join(memoryDir, filepath.FromSlash(strings.TrimPrefix(dir, ".openvibely/memories")))
+		}
+		if err := memory.AssertScopedPathWithin(repoRoot, abs, memoryDir); err != nil {
 			return nil, fmt.Errorf("scoped files: directory escapes repo: %w", err)
 		}
 		out = append(out, scopedFilesScope{
 			projectID:   projectID,
+			memoryDir:   memoryDir,
 			directory:   dir,
 			absoluteDir: abs,
 			perms:       normalizeScopedFilesPermissions(cfg.Permissions),
@@ -325,7 +336,7 @@ func (s *scopedFilesToolSession) scopedPath(rel string, allowRoot bool, need sco
 			return "", "", nil, fmt.Errorf("scoped files: scope %q does not permit %s", explicitScope.directory, rel)
 		}
 		abs := filepath.Join(explicitScope.absoluteDir, filepath.FromSlash(explicitRest))
-		if err := memory.AssertPathWithin(explicitScope.absoluteDir, abs); err != nil {
+		if err := memory.AssertScopedPathWithin(explicitScope.absoluteDir, abs, explicitScope.memoryDir); err != nil {
 			return "", "", nil, fmt.Errorf("scoped files: path escapes scope %q", explicitScope.directory)
 		}
 		return abs, explicitRest, explicitScope, nil
@@ -337,7 +348,7 @@ func (s *scopedFilesToolSession) scopedPath(rel string, allowRoot bool, need sco
 			continue
 		}
 		abs := filepath.Join(scope.absoluteDir, filepath.FromSlash(clean))
-		if err := memory.AssertPathWithin(scope.absoluteDir, abs); err != nil {
+		if err := memory.AssertScopedPathWithin(scope.absoluteDir, abs, scope.memoryDir); err != nil {
 			continue
 		}
 		return abs, clean, scope, nil
@@ -394,7 +405,7 @@ func (s *scopedFilesToolSession) listFiles(input json.RawMessage) (string, error
 	if len(input) > 0 {
 		_ = json.Unmarshal(input, &params)
 	}
-	abs, rel, _, err := s.scopedPath(params.Path, true, readPerm())
+	abs, rel, scope, err := s.scopedPath(params.Path, true, readPerm())
 	if err != nil {
 		return "", err
 	}
@@ -405,6 +416,13 @@ func (s *scopedFilesToolSession) listFiles(input json.RawMessage) (string, error
 	if !info.IsDir() {
 		return rel, nil
 	}
+	// Do not reveal another organization's topic filenames through a parent scope.
+	visible := func(path string, entry fs.DirEntry) bool {
+		if !strings.EqualFold(entry.Name(), memory.MemoryDirName) && entry.Type()&os.ModeSymlink == 0 {
+			return true
+		}
+		return memory.AssertScopedPathWithin(scope.absoluteDir, path, scope.memoryDir) == nil
+	}
 	var out []string
 	if params.Recursive {
 		err = filepath.WalkDir(abs, func(path string, d fs.DirEntry, walkErr error) error {
@@ -412,6 +430,12 @@ func (s *scopedFilesToolSession) listFiles(input json.RawMessage) (string, error
 				return walkErr
 			}
 			if path == abs {
+				return nil
+			}
+			if !visible(path, d) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			entryRel, err := filepath.Rel(abs, path)
@@ -435,6 +459,9 @@ func (s *scopedFilesToolSession) listFiles(input json.RawMessage) (string, error
 		entries, readErr := os.ReadDir(abs)
 		err = readErr
 		for _, e := range entries {
+			if !visible(filepath.Join(abs, e.Name()), e) {
+				continue
+			}
 			name := e.Name()
 			if e.IsDir() {
 				name += "/"
@@ -467,7 +494,7 @@ func (s *scopedFilesToolSession) readFile(ctx context.Context, input json.RawMes
 	var output string
 	_, err = s.memoryFiles.Read(ctx, abs, func() ([]byte, error) {
 		// Recheck confinement after waiting for the memory store lock.
-		if err := memory.AssertPathWithin(scope.absoluteDir, abs); err != nil {
+		if err := memory.AssertScopedPathWithin(scope.absoluteDir, abs, scope.memoryDir); err != nil {
 			return nil, fmt.Errorf("scoped files: path escapes scope %q", scope.directory)
 		}
 		data, err := agenttools.ReadRegularFile(ctx, abs)
@@ -604,7 +631,9 @@ func (s *scopedFilesToolSession) grepSearch(ctx context.Context, input json.RawM
 	}
 	matches, err := agenttools.SearchFiles(ctx, abs, params.Pattern, agenttools.SearchOptions{
 		Include: params.Include, MaxResults: 200,
-		AllowFile: func(path string) bool { return memory.AssertPathWithin(scope.absoluteDir, path) == nil },
+		AllowFile: func(path string) bool {
+			return memory.AssertScopedPathWithin(scope.absoluteDir, path, scope.memoryDir) == nil
+		},
 		DisplayPath: func(path string) string {
 			rel, _ := filepath.Rel(abs, path)
 			return strings.TrimPrefix(filepath.ToSlash(filepath.Join(baseRel, rel)), "./")

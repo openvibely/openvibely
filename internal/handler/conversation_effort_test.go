@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,7 +15,7 @@ import (
 
 func TestConversationEffort_TaskOverrideAndDefault(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, repo, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderOpenAI
 		a.Model = "gpt-5.5"
@@ -48,7 +47,7 @@ func TestConversationEffort_TaskOverrideAndDefault(t *testing.T) {
 }
 
 func TestConversationEffort_ChatAndQueue(t *testing.T) {
-	h, e, repo := setupTestHandler(t)
+	h, e, repo := setupStreamingHandler(t)
 	agent := createAgent(t, repo, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderOpenAI
 		a.Model = "gpt-5.5"
@@ -56,19 +55,19 @@ func TestConversationEffort_ChatAndQueue(t *testing.T) {
 	})
 	request := httptest.NewRequest(http.MethodPost, "/chat/send", strings.NewReader(url.Values{"reasoning_effort": {"high"}}.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	require.NoError(t, h.applyConversationEffort(e.NewContext(request, httptest.NewRecorder()), "", agent))
+	require.NoError(t, h.applyConversationEffort(e.NewContext(bootstrapRequest(request), httptest.NewRecorder()), "", agent))
 	require.Equal(t, "high", agent.ReasoningEffort)
-	got, _, err := h.resolveQueuedInputAgent(context.Background(), models.ThreadInput{AgentConfigID: agent.ID, ReasoningEffort: "high"})
+	got, _, err := h.resolveQueuedInputAgent(targetOwnerContext(t), models.ThreadInput{AgentConfigID: agent.ID, ReasoningEffort: "high"})
 	require.NoError(t, err)
 	require.Equal(t, "high", got.ReasoningEffort)
-	saved, err := repo.GetByID(context.Background(), agent.ID)
+	saved, err := repo.GetByID(targetOwnerContext(t), agent.ID)
 	require.NoError(t, err)
 	require.Equal(t, "medium", saved.ReasoningEffort)
 }
 
 func TestConversationEffort_ChatSendQueuesSnapshot(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, repo, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderOpenAI
 		a.Model = "gpt-5.5"
@@ -148,7 +147,7 @@ func TestConversationPicker_RealPagesIncludeProviderAndEffortMetadata(t *testing
 			require.Contains(t, options, `data-picker-efforts="low,medium,high,xhigh"`)
 		})
 	}
-	data, err := h.loadTaskDetailContentData(context.Background(), task.ID)
+	data, err := h.loadTaskDetailContentData(targetOwnerContext(t), task.ID)
 	require.NoError(t, err)
 	for _, a := range data.agents {
 		if a.ID == agent.ID {
@@ -177,7 +176,7 @@ func TestConversationPicker_DefaultShowsResolvedModelAndAcceptsTaskEffort(t *tes
 	})
 	project := createProject(t, h, "Picker default")
 	project.DefaultAgentConfigID = &projectModel.ID
-	require.NoError(t, h.projectRepo.Update(context.Background(), project))
+	require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), project))
 	task := createTask(t, h, project.ID, "Picker task", func(tk *models.Task) { tk.AgentID = &global.ID })
 	for _, tc := range []struct{ path, id string }{
 		{"/chat?project_id=" + project.ID, projectModel.ID},
@@ -220,7 +219,7 @@ func TestConversationPicker_DefaultShowsResolvedModelAndAcceptsTaskEffort(t *tes
 			"reasoning_effort": {"high"},
 		})
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		queued, err := h.threadInputRepo.ListPendingForChat(context.Background(), tc.projectID)
+		queued, err := h.threadInputRepo.ListPendingForChat(targetOwnerContext(t), tc.projectID)
 		require.NoError(t, err)
 		require.Len(t, queued, 1)
 		require.Equal(t, tc.modelID, queued[0].AgentConfigID)
@@ -231,7 +230,7 @@ func TestConversationPicker_DefaultShowsResolvedModelAndAcceptsTaskEffort(t *tes
 	response := htmxGet(e, endpoint+"?agent_id=default")
 	require.Equal(t, http.StatusOK, response.Code)
 	require.Contains(t, response.Body.String(), `"reasoning_effort":"high"`)
-	saved, err := repo.GetByID(context.Background(), projectModel.ID)
+	saved, err := repo.GetByID(targetOwnerContext(t), projectModel.ID)
 	require.NoError(t, err)
 	require.Equal(t, "medium", saved.ReasoningEffort)
 }
@@ -260,15 +259,15 @@ func TestConversationEffort_NewDeferredTaskPreservesSelection(t *testing.T) {
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			id := response.Header().Get("X-Created-Task-ID")
 			require.NotEmpty(t, id)
-			effort, err := h.taskRepo.ModelEffort(context.Background(), id, *agent)
+			effort, err := h.taskRepo.ModelEffort(targetOwnerContext(t), id, *agent)
 			require.NoError(t, err)
 			require.Equal(t, "high", effort)
-			task, err := h.taskRepo.GetByID(context.Background(), id)
+			task, err := h.taskRepo.GetByID(targetOwnerContext(t), id)
 			require.NoError(t, err)
-			resolved, _, err := h.resolveTaskThreadExecutionAgent(context.Background(), task)
+			resolved, _, err := h.resolveTaskThreadExecutionAgent(targetOwnerContext(t), task)
 			require.NoError(t, err)
 			require.Equal(t, "high", resolved.ReasoningEffort)
-			saved, err := repo.GetByID(context.Background(), agent.ID)
+			saved, err := repo.GetByID(targetOwnerContext(t), agent.ID)
 			require.NoError(t, err)
 			require.Equal(t, "medium", saved.ReasoningEffort)
 			form.Set("reasoning_effort", "invalid")
@@ -280,7 +279,7 @@ func TestConversationEffort_NewDeferredTaskPreservesSelection(t *testing.T) {
 
 func TestManagedConversationPickerAndOverrides(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, repo, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderOpenAICompatible
 		a.PresetSlug = "openvibely"

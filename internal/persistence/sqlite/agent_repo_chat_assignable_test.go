@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -16,7 +17,7 @@ import (
 func TestAgentRepoListChatAssignableDefinitionsUsesCompactProjectionAndPreservesContext(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := sqlite.NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForChatAssignableTest(t, db)
 
 	alpha := chatAssignableTestAgent("Alpha Agent", "alpha", strings.Repeat("Alpha description. ", 20))
@@ -141,7 +142,7 @@ func chatAssignableTestAgent(name, key, description string) *models.Agent {
 
 func createChatAssignableTestAgent(tb testing.TB, repo *sqlite.AgentRepo, agent *models.Agent) {
 	tb.Helper()
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), agent); err != nil {
 		tb.Fatalf("create agent %q: %v", agent.Name, err)
 	}
 }

@@ -579,7 +579,7 @@ func (h *Handler) remotePluginEvents(c echo.Context) error {
 		return err
 	}
 	server, _ := remoteid.ServerOf(out.ProjectID)
-	conn := h.remoteHub().Get(principalUserID(ctx), server)
+	conn := h.remoteHub().Get(remote.SessionOwner(ctx), server)
 	if conn == nil || !h.remoteSignedIn(ctx, server) {
 		return reconnectError{server}
 	}

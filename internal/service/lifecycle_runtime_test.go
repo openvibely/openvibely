@@ -20,7 +20,7 @@ func TestAgentInspectorListAgentsUsesCompactProjection(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	repo := db.Agents
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	teststores.ClearAgents(t, db.Agents)
 
 	visible := &models.Agent{
@@ -67,6 +67,12 @@ func TestAgentInspectorListAgentsUsesCompactProjection(t *testing.T) {
 		{Name: "Memory Curator", Key: models.AgentSystemKindMemoryCurator, Enabled: true, SelectableAsPrimary: true},
 		{Name: "Goal Agent", Key: models.AgentSystemKindGoal, Enabled: true, SelectableAsPrimary: true},
 	} {
+		// Protected built-ins may already be present after migration.
+		if existing, err := repo.GetByKey(ctx, hidden.Key); err != nil {
+			t.Fatal(err)
+		} else if existing != nil && existing.GeneratedStatus == models.AgentStatusProtected {
+			continue
+		}
 		if err := repo.Create(ctx, hidden); err != nil {
 			t.Fatalf("create hidden agent %q: %v", hidden.Name, err)
 		}
@@ -243,7 +249,7 @@ func appendIndexHeader(t *testing.T, path, header string) {
 func TestCatalogSkillResolver_UsesOwningAgentSkill(t *testing.T) {
 	env := teststores.New(t)
 	agents := env.Agents
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	a := &models.Agent{Name: "Router", Key: "router", Enabled: true, SelectableAsPrimary: true}
 	if err := agents.Create(ctx, a); err != nil {
 		t.Fatal(err)
@@ -267,14 +273,14 @@ func TestCatalogSkillResolver_UsesOwningAgentSkill(t *testing.T) {
 func TestCatalogSkillResolver_DoesNotFallbackToTaskCatalogForOwnedHook(t *testing.T) {
 	env := teststores.New(t)
 	agents := env.Agents
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	owner := &models.Agent{Name: "Router", Key: "router", Enabled: true, SelectableAsPrimary: true}
 	if err := agents.Create(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
 	writeServiceAgentSkill(t, root, "task_agent", "route_task", "wrong task-agent body")
-	cat, err := agentskills.BuildAgentCatalog("turn", root, "", "task_agent")
+	cat, err := agentskills.BuildAgentCatalogContext(ctx, "turn", root, "", "task_agent")
 	if err != nil {
 		t.Fatal(err)
 	}

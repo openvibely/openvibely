@@ -26,14 +26,14 @@ func TestComputerTimeZoneSetting(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
+		e.ServeHTTP(rec, bootstrapRequest(req))
 		return rec
 	}
 	require.Equal(t, 403, send("Europe/Paris", "https://other.test").Code)
 	require.Equal(t, 200, send("Europe/Paris", "").Code)
 	require.Equal(t, 400, send("Invalid/Zone", "").Code)
 	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest("GET", "/projects/"+p.ID+"/computer/status", nil))
+	e.ServeHTTP(rec, bootstrapRequest(httptest.NewRequest("GET", "/projects/"+p.ID+"/computer/status", nil)))
 	require.Equal(t, 200, rec.Code)
 	require.Contains(t, rec.Body.String(), `"time_zone":"Europe/Paris"`)
 }

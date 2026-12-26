@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"context"
 	"database/sql"
 	"testing"
 
@@ -16,7 +15,7 @@ func NewXAuthRepo(db *sql.DB) *XAuthRepo { return &XAuthRepo{db: db, channels: N
 
 func TestXChannelRepositoriesProjectIsolation(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projects := NewProjectRepo(db)
 	p1 := &models.Project{Name: "X One"}
 	p2 := &models.Project{Name: "X Two"}
@@ -37,7 +36,7 @@ func TestXChannelRepositoriesProjectIsolation(t *testing.T) {
 
 func TestThreadInputRepoPreservesXReplyMetadataAndPromotesContextAtomically(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projects := NewProjectRepo(db)
 	p := &models.Project{Name: "X Project"}
 	require.NoError(t, projects.Create(ctx, p))
@@ -118,7 +117,7 @@ func TestXSenderManagementRechecksAndRollsBack(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorContains(t, repo.Delete(owner, "default", entry.ID), "audit unavailable")
 	require.ErrorContains(t, repo.Create(owner, &models.XAuthorizedUser{ProjectID: "default", XUserID: "43"}), "audit unavailable")
-	entries, err := repo.ListByProject(ctx, "default")
+	entries, err := repo.ListByProject(owner, "default")
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	require.Equal(t, entry.ID, entries[0].ID)

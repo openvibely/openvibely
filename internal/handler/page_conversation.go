@@ -191,8 +191,10 @@ func (h *Handler) startPageChatTurnOnOwner(requestCtx context.Context, binding p
 
 func (h *Handler) launchPageChat(ctx context.Context, binding pageintegration.Conversation, task *models.Task, exec *models.Execution, agent *models.LLMConfig, message, sessionID string, turn pageQueuedContext) (attachments []models.ChatAttachment, launchErr error) {
 	defer func() {
-		if launchErr != nil {
-			h.completeWithFailure(context.Background(), exec.ID, task.ID, launchErr.Error(), 0)
+		if deniedRun(launchErr) {
+			h.closeTurnOnAccessError(streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PageConversation: &binding}, models.ExecRunning, launchErr)
+		} else if launchErr != nil {
+			h.completeWithFailure(ctx, exec.ID, task.ID, launchErr.Error(), 0)
 		}
 	}()
 	params, err := h.pageChatParams(ctx, binding, task, exec, agent, message, turn)
@@ -215,7 +217,7 @@ func (h *Handler) launchPageChat(ctx context.Context, binding pageintegration.Co
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{ActorUserID: exec.AuthorUserID, Type: events.TaskThreadExecutionStarted, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, Message: message})
 	}
-	if err := h.startStreamingResponse(params); err != nil {
+	if err := h.startStreamingResponse(ctx, params); err != nil {
 		return nil, echo.NewHTTPError(http.StatusServiceUnavailable, err.Error())
 	}
 	return chatAttachments, nil
@@ -377,36 +379,37 @@ func (h *Handler) startNextQueuedPageTurn(ctx context.Context, binding pageinteg
 	if h.threadInputRepo == nil {
 		return
 	}
-	ctx, done, err := binding.Begin(ctx)
+	// Recovery needs the page binding before it can restore the queued sender.
+	inventory, done, err := binding.Begin(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		return
 	}
 	defer done()
 	lock := persistence.LockTaskLifecycle(binding.LockKey())
 	defer lock()
-	integration, err := binding.Resolve(ctx)
+	integration, err := binding.Resolve(inventory)
 	if err != nil || integration.Ref().Key() != binding.Page.Key() {
 		return
 	}
-	taskID, err := binding.Store.TaskID(ctx)
+	taskID, err := binding.Store.TaskID(inventory)
 	if err != nil || taskID == "" {
 		return
 	}
-	active, err := h.pageChatActiveExecution(ctx, taskID)
+	active, err := h.pageChatActiveExecution(inventory, taskID)
 	if err != nil || active != nil {
 		return
 	}
-	queued, err := h.threadInputRepo.FindOldestQueuedForTask(ctx, taskID)
+	queued, err := h.threadInputRepo.FindOldestQueuedForTask(inventory, taskID)
 	if err != nil || queued == nil {
 		return
 	}
-	_ = h.launchQueuedPageInput(ctx, binding, queued)
+	_ = h.launchQueuedPageInput(inventory, binding, queued)
 }
 
 // The caller holds the page lifetime and lifecycle lock for the selected input.
 func (h *Handler) launchQueuedPageInput(ctx context.Context, binding pageintegration.Conversation, queued *models.ThreadInput) error {
 	taskID := queued.TaskID
-	raw, err := binding.Store.QueuedContext(ctx, queued.ID)
+	raw, err := binding.Store.QueuedContext(persistence.WithServerMaintenance(ctx), queued.ID)
 	if err != nil {
 		return err
 	}
@@ -414,9 +417,26 @@ func (h *Handler) launchQueuedPageInput(ctx context.Context, binding pageintegra
 	if json.Unmarshal([]byte(raw), &turn) != nil || turn.Principal == "" {
 		return errors.New("invalid queued page context")
 	}
+	cleanupCtx := persistence.WithServerMaintenance(ctx)
+	// A queue drain may run without a session. Resolve the input's owning
+	// organization before looking up the saved sender's current membership.
+	if h.projectAccessSvc != nil {
+		user := queued.AuthorUserID
+		if user == "" && !h.authEnabled() {
+			user = models.BootstrapUserID
+		}
+		localOwner := turn.Principal == "local" && !h.authEnabled() && user == models.BootstrapUserID
+		if !localOwner && turn.Principal != "user:"+user {
+			return errPageTurnUnauthorized
+		}
+		ctx, err = h.projectAccessSvc.ResourceActor(ctx, "input", queued.ID, binding.Page.ProjectID, user)
+		if err != nil {
+			return err
+		}
+	}
 	if err = h.authorizePageTurn(ctx, turn.Principal, binding.Page.ProjectID); err != nil {
 		if errors.Is(err, errPageTurnUnauthorized) {
-			if cancelled, cancelErr := h.threadInputRepo.CancelPending(ctx, queued.ID); cancelErr == nil {
+			if cancelled, cancelErr := h.threadInputRepo.CancelPending(cleanupCtx, queued.ID); cancelErr == nil {
 				h.publishThreadInputCancelledEvent(cancelled, "")
 				h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: binding.Page.ProjectID, TaskID: taskID, PageConversation: &binding}, "")
 			}

@@ -41,7 +41,7 @@ func createChatMemoryProject(t *testing.T, ctx context.Context, projectRepo pers
 	return project
 }
 
-func (s *chatRecallHookStore) HooksForWhen(ctx context.Context, when models.LifecycleWhen) ([]models.AgentLifecycleHook, error) {
+func (s *chatRecallHookStore) HooksForWhen(ctx context.Context, when models.LifecycleWhen, _ string) ([]models.AgentLifecycleHook, error) {
 	s.seen = append(s.seen, when)
 	var out []models.AgentLifecycleHook
 	for _, h := range s.hooks {
@@ -230,7 +230,7 @@ func TestCallAgentDirectWithDefinitionMemoryCuratorCanReadRealMemoryFile(t *test
 		Tools:      []string{models.AgentToolScopedFiles},
 		ToolConfig: models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely/memories", Permissions: []string{"read", "write", "delete"}}}, SkipDefaultTools: true, DisableRuntimeWorktree: true},
 	}
-	out, _, err := svc.CallAgentDirectWithDefinition(context.Background(), "read relevant memory", nil, models.LLMConfig{Provider: models.ProviderTest, Model: "test-model"}, repoPath, memoryAgent)
+	out, _, err := svc.CallAgentDirectWithDefinition(testOrgContext(t), "read relevant memory", nil, models.LLMConfig{Provider: models.ProviderTest, Model: "test-model"}, repoPath, memoryAgent)
 	if err != nil {
 		t.Fatalf("CallAgentDirectWithDefinition: %v", err)
 	}

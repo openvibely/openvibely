@@ -26,18 +26,18 @@ func TestComputerGrantPagesAndRevocation(t *testing.T) {
 	project := createProject(t, h, "Grant pages")
 	task := createTask(t, h, project.ID, "Desktop")
 	h.computerSvc = service.NewProjectComputerService(h.projectRepo, liveComputerFixture{})
-	scoped, err := h.computerSvc.ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := h.computerSvc.ForTask(targetOwnerContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	repo, err := h.projectRepo.Computers().ForTask(t.Context(), project.ID, task.ID)
+	repo, err := h.projectRepo.Computers().ForTask(targetOwnerContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	require.NoError(t, h.projectRepo.Computers().SetEnabled(t.Context(), project.ID, true))
-	require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
-	require.NoError(t, repo.RequestHandoff(t.Context(), project.ID, "request_chrome_login", "https://example.test", "", ""))
+	require.NoError(t, h.projectRepo.Computers().SetEnabled(targetOwnerContext(t), project.ID, true))
+	require.NoError(t, scoped.SetTaskEnabled(targetOwnerContext(t), project.ID, true))
+	require.NoError(t, repo.RequestHandoff(targetOwnerContext(t), project.ID, "request_chrome_login", "https://example.test", "", ""))
 	choices := []models.ChromeCookieSelection{{Profile: "Default", Domain: "example.test", Name: "session", Path: "/"}}
-	old, err := repo.CreateChromeGrant(t.Context(), project.ID, "task", choices, 0)
+	old, err := repo.CreateChromeGrant(targetOwnerContext(t), project.ID, "task", choices, 0)
 	require.NoError(t, err)
 	for i := 0; i < 200; i++ {
-		_, err := repo.CreateChromeGrant(t.Context(), project.ID, "task", choices, time.Now().Add(time.Hour).Unix())
+		_, err := repo.CreateChromeGrant(targetOwnerContext(t), project.ID, "task", choices, time.Now().Add(time.Hour).Unix())
 		require.NoError(t, err)
 	}
 	e := echo.New()
@@ -46,11 +46,11 @@ func TestComputerGrantPagesAndRevocation(t *testing.T) {
 	base := "/projects/" + project.ID + "/computer/chrome-grants?task_id=" + task.ID
 	for _, offset := range []string{"-1", "oops", "99999999999999999999999"} {
 		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, httptest.NewRequest("GET", base+"&offset="+offset, nil))
+		e.ServeHTTP(rec, bootstrapRequest(httptest.NewRequest("GET", base+"&offset="+offset, nil)))
 		require.Equal(t, 400, rec.Code)
 	}
 	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest("GET", base+"&offset=200", nil))
+	e.ServeHTTP(rec, bootstrapRequest(httptest.NewRequest("GET", base+"&offset=200", nil)))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	var page struct {
 		Grants []models.ComputerChromeGrant `json:"grants"`
@@ -65,7 +65,7 @@ func TestComputerGrantPagesAndRevocation(t *testing.T) {
 	req := httptest.NewRequest("POST", base+"&offset=200", strings.NewReader(`{"grant_id":"`+old.ID+`"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
+	e.ServeHTTP(rec, bootstrapRequest(req))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
 	require.Empty(t, page.Grants, "fully revoked permissions should disappear after cleanup")

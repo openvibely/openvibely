@@ -37,6 +37,7 @@ func (w *WorkerService) mainSkillWriters(task models.Task) *llmcontracts.Runtime
 			if w.mutationRecorder != nil {
 				recorder = w.mutationRecorder(task)
 			}
+			roots = AgentFileRoots(ctx, roots.Global, roots.Project)
 			importer := agentlibrary.NewImporter(roots, nil)
 			// Normalize the selected scope for all actions, including support files/archive.
 			var args map[string]json.RawMessage

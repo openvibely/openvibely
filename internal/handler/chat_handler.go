@@ -459,7 +459,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 	// embedded in every Chat request.
 	workDir := h.resolveWorkDir(ctx, projectID)
 
-	if err := h.startStreamingResponse(streamingResponseParams{
+	if err := h.startStreamingResponse(ctx, streamingResponseParams{
 		ScheduleTimezone:  a.ScheduleTimezone,
 		ExecID:            exec.ID,
 		TaskID:            task.ID,
@@ -1265,6 +1265,8 @@ var actClearChat = defineAction("chat.clear", editProject, func(h *Handler, ctx 
 		event := events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatHistoryCleared, ProjectID: projectID}
 		if projectID == models.AllProjectsID {
 			// The deleted resources can no longer be used to look up their owner.
+			actor, _ := models.PrincipalFromContext(ctx)
+			event.AudienceOrgID = actor.OrgID
 			event.AudienceUserID = principalUserID(ctx)
 		}
 		h.chatBroadcaster.Publish(event)

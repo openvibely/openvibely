@@ -11,10 +11,101 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
 )
 
+func TestAgentLibraryMaintenanceService_CachedDeclarationsFollowOrganization(t *testing.T) {
+	owner := func(org string) context.Context {
+		return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org, Role: "owner"})
+	}
+	for _, tc := range []struct {
+		name        string
+		first, next context.Context
+	}{
+		{"default-first", owner(models.DefaultOrgID), owner("second")},
+		{"second-first", owner("second"), owner(models.DefaultOrgID)},
+		{"maintenance", persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), persistence.WithMaintenanceOrg(t.Context(), "second")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := teststores.New(t)
+			require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+			root := t.TempDir()
+			firstRoot := AgentFileRoots(tc.first, root, "").Global
+			nextRoot := AgentFileRoots(tc.next, root, "").Global
+			require.NotEqual(t, firstRoot, nextRoot)
+			writeAgentRootDeclaration(t, firstRoot, "first_only", "Private", "global", "")
+			writeAgentRootDeclaration(t, firstRoot, "shared", "First", "global", "")
+			writeAgentRootDeclaration(t, nextRoot, "shared", "Second", "global", "")
+			svc := &AgentLibraryMaintenanceService{agentRepo: env.Agents, agentsRootPath: root}
+			require.NoError(t, svc.SyncRootDeclarations(tc.first, ""))
+			a, err := env.Agents.GetByKey(tc.first, "shared")
+			require.NoError(t, err)
+			require.NotNil(t, a)
+			require.Equal(t, "First", a.Name)
+			require.NoError(t, svc.SyncRootDeclarationsForProject(tc.next, "", ""))
+			b, err := env.Agents.GetByKey(tc.next, "shared")
+			require.NoError(t, err)
+			require.NotNil(t, b)
+			require.Equal(t, "Second", b.Name)
+			require.NotEqual(t, a.ID, b.ID)
+			private, err := env.Agents.GetByKey(tc.next, "first_only")
+			require.NoError(t, err)
+			require.Nil(t, private)
+			metrics := svc.DeclarationSyncMetrics()
+			require.NoError(t, svc.SyncRootDeclarations(tc.first, ""))
+			require.NoError(t, svc.SyncRootDeclarations(tc.next, ""))
+			require.Equal(t, metrics, svc.DeclarationSyncMetrics())
+		})
+	}
+}
+
+func TestAgentFilesRequireOrganizationScope(t *testing.T) {
+	for _, ctx := range []context.Context{t.Context(), persistence.WithServerMaintenance(t.Context()), models.WithPrincipal(t.Context(), models.Principal{OrgID: models.DefaultOrgID})} {
+		require.Empty(t, AgentFileRoots(ctx, "global", "project"))
+		require.Empty(t, AgentReadRoots(ctx, "global", "project", models.AgentSystemKindGoal))
+	}
+}
+
+func TestAgentFilesSharedRepository(t *testing.T) {
+	env := teststores.New(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	global, repo := t.TempDir(), t.TempDir()
+	projectRoot := filepath.Join(repo, ".openvibely")
+	svc := &AgentLibraryMaintenanceService{agentRepo: env.Agents, agentsRootPath: global}
+	worker := &WorkerService{agentRepo: env.Agents, projectRepo: env.Projects, globalSkillRoot: global}
+	resolver := NewCatalogSkillResolver(env.Agents, nil, global, func(ctx context.Context, id string) string {
+		return projectSkillRoot(ctx, env.Projects, id)
+	})
+	orgs := []string{models.DefaultOrgID, "second"}
+	for _, org := range orgs {
+		ctx := persistence.WithMaintenanceOrg(t.Context(), org)
+		project := &models.Project{Name: org, RepoPath: repo}
+		require.NoError(t, env.Projects.Create(ctx, project))
+		root := AgentFileRoots(ctx, global, projectRoot).Project
+		writeAgentRootDeclaration(t, root, "reviewer", "Reviewer", "project", project.ID)
+		writeServiceAgentSkill(t, root, "reviewer", "review", "instructions for "+org)
+		require.NoError(t, svc.SyncRootDeclarationsForProject(ctx, projectRoot, project.ID))
+	}
+	for _, org := range orgs {
+		ctx := persistence.WithMaintenanceOrg(t.Context(), org)
+		agent, err := env.Agents.GetByKey(ctx, "reviewer")
+		require.NoError(t, err)
+		require.NotNil(t, agent)
+		body, err := resolver.ResolveSkill(ctx, models.AgentLifecycleHook{AgentID: agent.ID, SkillKey: "review"})
+		require.NoError(t, err)
+		require.Contains(t, body, "instructions for "+org)
+		catalog, err := worker.loadSkillCatalog(ctx, models.Task{ID: "task", ProjectID: agent.ProjectID, AgentDefinitionID: &agent.ID})
+		require.NoError(t, err)
+		require.Len(t, catalog.Entries(), 1)
+		data, err := os.ReadFile(catalog.Entries()[0].AbsolutePath)
+		require.NoError(t, err)
+		require.Contains(t, string(data), "instructions for "+org)
+		require.Equal(t, global, AgentReadRoots(ctx, global, projectRoot, models.AgentSystemKindGoal).Global)
+	}
+}
+
 func TestAgentLibraryMaintenanceService_ProjectDeclarationsRetainPrecedenceAcrossContextChanges(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	projectRepo := env.Projects
@@ -64,7 +155,7 @@ func TestAgentLibraryMaintenanceService_ProjectDeclarationsRetainPrecedenceAcros
 }
 
 func TestAgentLibraryMaintenanceService_ProjectDeclarationRemovalRestoresGlobalPrecedence(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	projectRepo := env.Projects
@@ -95,7 +186,7 @@ func TestAgentLibraryMaintenanceService_ProjectDeclarationRemovalRestoresGlobalP
 }
 
 func TestAgentLibraryMaintenanceService_ProjectDeclarationRekeyRestoresGlobalPrecedence(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	projectRepo := env.Projects
@@ -136,7 +227,7 @@ func assertAgentDeclarationState(t *testing.T, ctx context.Context, agentRepo pe
 }
 
 func TestAgentLibraryMaintenanceService_ProtectedRepairUsesCachedDeclarations(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	lifecycleRepo := env.Lifecycle
@@ -191,7 +282,7 @@ func writeAgentRootDeclarationAt(t *testing.T, root, directoryKey, declarationKe
 }
 
 func TestAgentLibraryMaintenanceService_SyncRootDeclarationsWithoutLifecycleRepo(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	root := t.TempDir()
@@ -234,7 +325,7 @@ func TestAgentLibraryMaintenanceService_WarmSyncSkipsUnchangedDeclarationContent
 
 func testWarmDeclarationSync(t *testing.T, options ...teststores.Option) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := teststores.New(t, options...)
 	agentRepo := db.Agents
 	lifecycleRepo := db.Lifecycle
@@ -355,10 +446,10 @@ lifecycle_hooks:
 		t.Fatalf("write SKILLS.md: %v", err)
 	}
 	svc := &AgentLibraryMaintenanceService{agentRepo: agentRepo, lifecycleRepo: lifecycleRepo, agentsRootPath: root}
-	if err := svc.SyncRootDeclarations(context.Background(), ""); err != nil {
+	if err := svc.SyncRootDeclarations(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), ""); err != nil {
 		t.Fatalf("SyncRootDeclarations: %v", err)
 	}
-	agent, err := agentRepo.GetByKey(context.Background(), "backend")
+	agent, err := agentRepo.GetByKey(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "backend")
 	if err != nil || agent == nil {
 		t.Fatalf("GetByKey: %v agent=%#v", err, agent)
 	}
@@ -368,7 +459,7 @@ lifecycle_hooks:
 	if !strings.Contains(agent.SystemPrompt, "# Backend Skills") {
 		t.Fatalf("expected markdown body used as prompt/overview, got %q", agent.SystemPrompt)
 	}
-	hooks, err := lifecycleRepo.HooksByAgent(context.Background(), agent.ID)
+	hooks, err := lifecycleRepo.HooksByAgent(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), agent.ID)
 	if err != nil {
 		t.Fatalf("HooksByAgent: %v", err)
 	}
@@ -378,7 +469,7 @@ lifecycle_hooks:
 }
 
 func TestAgentLibraryMaintenanceService_SyncRootDeclarationsSkipsProtectedSystemAgents(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	lifecycleRepo := env.Lifecycle
@@ -415,7 +506,7 @@ func TestAgentLibraryMaintenanceService_SyncRootDeclarationsSkipsProtectedSystem
 }
 
 func TestAgentLibraryMaintenanceService_SyncRootDeclarationsSeedsProtectedGoalAgent(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	lifecycleRepo := env.Lifecycle
@@ -458,7 +549,7 @@ func TestAgentLibraryMaintenanceService_SyncRootDeclarationsSeedsProtectedGoalAg
 }
 
 func TestAgentLibraryMaintenanceService_SyncRootDeclarationsRepairsLegacyGoalAgentByKey(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	lifecycleRepo := env.Lifecycle
@@ -531,7 +622,7 @@ func TestAgentLibraryMaintenanceService_EnsureProjectCreatesVisibleScheduledTask
 	svc.SetLifecycleRepo(lifecycleRepo)
 	svc.SetAgentsRootPath(agentsRoot)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	project := &models.Project{Name: "agent-library-maintenance", Description: "test"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -704,7 +795,7 @@ func TestAgentLibraryMaintenanceService_EnsureProjectCreatesVisibleScheduledTask
 	}
 }
 func TestAgentLibraryMaintenanceService_EnsureProjectPreservesSystemAgentModelAndEnabled(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -790,7 +881,7 @@ func TestAgentLibraryMaintenanceService_EnsureProjectPreservesSystemAgentModelAn
 }
 
 func TestAgentLibraryMaintenanceService_EnsureGlobalAgentsRepairsRequiredGoalEnabledButPreservesModel(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -829,7 +920,7 @@ func TestAgentLibraryMaintenanceService_EnsureGlobalAgentsRepairsRequiredGoalEna
 }
 
 func TestAgentLibraryMaintenanceService_EnsureProjectSanitizesLegacySystemDeclarationGrants(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules

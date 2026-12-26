@@ -13,7 +13,7 @@ import (
 
 func TestCompleteChannelExecutionPublishesFailedTerminalEvent(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	execRepo := db.Executions
 	taskRepo := db.Tasks
 	_, task, exec := createChannelExecutionStreamFixture(t, ctx, db, execRepo, taskRepo)
