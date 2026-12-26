@@ -621,48 +621,36 @@ func (s *GitHubService) RecoverProjectRepo(ctx context.Context, projectID, curre
 	return nil
 }
 
-func (s *GitHubService) RecloneProjectRepo(ctx context.Context, projectID, currentRepoPath, repoURL string) (string, string, error) {
-	return s.RecloneProjectRepoWithEndpoint(ctx, projectID, currentRepoPath, repoURL, s.GlobalAPIEndpoint(ctx))
-}
-
 // RecloneProjectRepoAndSave keeps sync out until the replacement and its
 // project settings agree. A failed save restores the previous checkout.
 func (s *GitHubService) RecloneProjectRepoAndSave(ctx context.Context, projectID, currentRepoPath, repoURL string, save func(string, string) error) error {
-	_, _, err := s.recloneProjectRepo(ctx, projectID, currentRepoPath, repoURL, s.GlobalAPIEndpoint(ctx), save)
-	return err
-}
-
-func (s *GitHubService) RecloneProjectRepoWithEndpoint(ctx context.Context, projectID, currentRepoPath, repoURL, apiEndpoint string) (string, string, error) {
-	return s.recloneProjectRepo(ctx, projectID, currentRepoPath, repoURL, apiEndpoint, nil)
-}
-
-func (s *GitHubService) recloneProjectRepo(ctx context.Context, projectID, currentRepoPath, repoURL, apiEndpoint string, save func(string, string) error) (string, string, error) {
+	apiEndpoint := s.GlobalAPIEndpoint(ctx)
 	unlock, err := s.lockProjectClone(ctx, projectID)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	defer unlock()
 
 	repo, err := ParseGitHubRepoURL(repoURL)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	if err := ConfigureGitHubRepoEndpoint(&repo, apiEndpoint); err != nil {
-		return "", "", err
+		return err
 	}
 	root, err := s.ensureRepoRoot(ctx)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 
 	tmpRoot := filepath.Join(root, ".tmp")
 	if err := os.MkdirAll(tmpRoot, 0755); err != nil {
-		return "", "", err
+		return err
 	}
 	tmpDest := filepath.Join(tmpRoot, fmt.Sprintf("%s-%d", projectID, s.nowFn().UnixNano()))
 	if err := s.cloneProjectRepo(ctx, repo.CloneURL, localGitCloneURL(repoURL, repo.CloneURL), tmpDest, githubAPIBaseURLForRepo(&repo, s.apiBaseURL)); err != nil {
 		_ = os.RemoveAll(tmpDest)
-		return "", "", err
+		return err
 	}
 
 	dest := filepath.Join(root, projectID)
@@ -671,7 +659,7 @@ func (s *GitHubService) recloneProjectRepo(ctx context.Context, projectID, curre
 		backup = fmt.Sprintf("%s.bak.%d", dest, s.nowFn().UnixNano())
 		if err := os.Rename(dest, backup); err != nil {
 			_ = os.RemoveAll(tmpDest)
-			return "", "", err
+			return err
 		}
 	}
 	if err := os.Rename(tmpDest, dest); err != nil {
@@ -679,22 +667,20 @@ func (s *GitHubService) recloneProjectRepo(ctx context.Context, projectID, curre
 			_ = os.Rename(backup, dest)
 		}
 		_ = os.RemoveAll(tmpDest)
-		return "", "", err
+		return err
 	}
 
-	if save != nil {
-		if err := save(dest, repo.HTMLURL); err != nil {
-			if moveErr := os.Rename(dest, tmpDest); moveErr != nil {
-				return "", "", errors.Join(err, fmt.Errorf("moving failed replacement: %w", moveErr))
-			}
-			if backup != "" {
-				if restoreErr := os.Rename(backup, dest); restoreErr != nil {
-					return "", "", errors.Join(err, fmt.Errorf("restoring checkout from %s: %w", backup, restoreErr))
-				}
-			}
-			_ = os.RemoveAll(tmpDest)
-			return "", "", err
+	if err := save(dest, repo.HTMLURL); err != nil {
+		if moveErr := os.Rename(dest, tmpDest); moveErr != nil {
+			return errors.Join(err, fmt.Errorf("moving failed replacement: %w", moveErr))
 		}
+		if backup != "" {
+			if restoreErr := os.Rename(backup, dest); restoreErr != nil {
+				return errors.Join(err, fmt.Errorf("restoring checkout from %s: %w", backup, restoreErr))
+			}
+		}
+		_ = os.RemoveAll(tmpDest)
+		return err
 	}
 	if backup != "" {
 		_ = os.RemoveAll(backup)
@@ -708,7 +694,7 @@ func (s *GitHubService) recloneProjectRepo(ctx context.Context, projectID, curre
 		}
 	}
 
-	return dest, repo.HTMLURL, nil
+	return nil
 }
 
 func (s *GitHubService) ResolveRepo(ctx context.Context, repoURL, repoPath string) (*GitHubRepoRef, error) {
