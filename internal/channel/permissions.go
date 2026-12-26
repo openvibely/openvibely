@@ -29,9 +29,10 @@ type Field struct {
 }
 type Effective struct {
 	Rule
-	InheritsMode bool `json:"inherits_mode"`
-	InheritsList bool `json:"inherits_list"`
-	Count        int  `json:"count"`
+	InheritsMode  bool     `json:"inherits_mode"`
+	InheritsList  bool     `json:"inherits_list"`
+	Count         int      `json:"count"`
+	UnverifiedIDs []string `json:"unverified_ids,omitempty"`
 }
 type AccountPolicy struct {
 	ID         string               `json:"id"`

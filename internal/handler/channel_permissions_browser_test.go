@@ -152,6 +152,8 @@ const permissionBrowserChecks = `<script>
   await checkBinding();q('.cp-popup').hidePopover();
   click('Defaults');assert(!q('.cp-check'),'defaults selection');click('Accounts');click('Save changes');await wait(()=>q('[data-save]').hidden);
   sender(4).click();
+  assert(q('.cp-popup output[aria-label="Run as for 300"]').value==='Unverified','revoked sender shown as verified');
+  assert(q('.cp-popup output[aria-label="Run as for 200"]').value==='local-owner','verified sender lost Run as');
   const filter=q('.cp-popup input'),otherHidden=()=>q('.cp-popup [aria-label="Remove 100"]').parentElement.hidden;
   filter.value='20';filter.dispatchEvent(new Event('input'));
   q('.cp-popup [aria-label="Remove 200"]').click();

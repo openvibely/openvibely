@@ -578,6 +578,7 @@
         const values = a.id
           ? preview.accounts.filter((account) => ids.has(account.id)).map((account) => account.values)
           : [preview.defaults];
+        if (values.some((v) => v[key].unverified_ids?.includes(id))) return 'Unverified';
         const users = new Set(values.map((v) => v[key].members.find((m) => m.id === id).run_as));
         return users.size === 1 ? userLabel([...users][0]) : 'Varies by account';
       }
@@ -597,10 +598,11 @@
           const row = el('div', null, 'cp-line');
           row.append(el('span', m.id));
           if (key === 'inbound.sender' && op !== 'remove') {
-            const binding = el('output', m.run_as ? userLabel(m.run_as) : 'Checking…');
+            const unverified = !multi && v.unverified_ids?.includes(m.id);
+            const binding = el('output', unverified ? 'Unverified' : m.run_as ? userLabel(m.run_as) : 'Checking…');
             binding.setAttribute('aria-label', 'Run as for ' + m.id);
             row.append('Run as', binding);
-            if (!m.run_as) showBinding(m.id, binding);
+            if (!unverified && !m.run_as) showBinding(m.id, binding);
           }
           const remove = button('×', () => {
             members.splice(i, 1);
