@@ -1571,76 +1571,111 @@ func (h *Handler) streamExecution(ctx context.Context, cmd liveCommand, send fun
 	if replay() {
 		return
 	}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case state := <-inputs:
-			if !deliverInputs(state) {
+	var pending events.ExecutionStreamEvent
+	var hasPending bool
+	for ctx.Err() == nil {
+		ev := pending
+		if hasPending {
+			hasPending = false
+			pending = events.ExecutionStreamEvent{}
+		} else {
+			select {
+			case <-ctx.Done():
 				return
-			}
-		case ev, ok := <-sub:
-			if !ok {
-				// A closed hub channel indicates terminal delivery or overflow.
-				// Retry the subscription instead of leaving a silently idle view.
-				if !replay() {
-					send(liveFrame{Event: "retry", Data: "execution stream interrupted"})
-				}
-				return
-			}
-			if ev.Type == events.ExecutionStreamInputs {
-				inputs = cmd.inputReads.read(cmd.ProjectID, cmd.ExecID)
-				continue
-			}
-			if ev.Type == events.ExecutionStreamPersisted && ev.Offset <= sent {
-				continue
-			}
-			if ev.Type != events.ExecutionStreamDelta {
-				if replay() {
+			case state := <-inputs:
+				if !deliverInputs(state) {
 					return
 				}
-				// Terminal hub events remain authoritative even if the final
-				// status write failed; retain the original error/status contract.
-				if ev.Type == events.ExecutionStreamError {
-					finish(liveFrame{Event: "error", Data: ev.Error, Offset: sent})
-					return
-				}
-				if ev.Type == events.ExecutionStreamDone {
-					status := ev.Status
-					if status == "" {
-						status = string(models.ExecCompleted)
+				continue
+			case event, ok := <-sub:
+				if !ok {
+					// Closed after terminal delivery or overflow. Recover the durable tail.
+					if !replay() {
+						send(liveFrame{Event: "retry", Data: "execution stream interrupted"})
 					}
-					finish(liveFrame{Event: "done", Data: status, Offset: sent})
 					return
 				}
-				continue
+				ev = event
 			}
-			if ev.Offset <= sent {
-				continue
-			}
-			start := ev.Offset - len(ev.Delta)
-			if start > sent {
-				if replay() {
-					return
-				}
-				if start > sent {
-					send(liveFrame{Event: "retry", Data: "execution output gap"})
-					return
-				}
-			}
-			if ev.Offset <= sent {
-				continue
-			}
-			skip := sent - start
-			if skip < 0 || skip > len(ev.Delta) {
-				continue
-			}
-			if !send(liveFrame{Event: "message", Data: ev.Delta[skip:], Start: sent, Offset: ev.Offset}) {
+		}
+		if ev.Type == events.ExecutionStreamInputs {
+			inputs = cmd.inputReads.read(cmd.ProjectID, cmd.ExecID)
+			continue
+		}
+		if ev.Type == events.ExecutionStreamPersisted && ev.Offset <= sent {
+			continue
+		}
+		if ev.Type != events.ExecutionStreamDelta {
+			if replay() {
 				return
 			}
-			sent = ev.Offset
+			// Terminal hub events remain authoritative even if the final
+			// status write failed; retain the original error/status contract.
+			if ev.Type == events.ExecutionStreamError {
+				finish(liveFrame{Event: "error", Data: ev.Error, Offset: sent})
+				return
+			}
+			if ev.Type == events.ExecutionStreamDone {
+				status := ev.Status
+				if status == "" {
+					status = string(models.ExecCompleted)
+				}
+				finish(liveFrame{Event: "done", Data: status, Offset: sent})
+				return
+			}
+			continue
 		}
+		if ev.Offset <= sent {
+			continue
+		}
+		start := ev.Offset - len(ev.Delta)
+		if start > sent {
+			if replay() {
+				return
+			}
+			if start > sent {
+				send(liveFrame{Event: "retry", Data: "execution output gap"})
+				return
+			}
+		}
+		if ev.Offset <= sent {
+			continue
+		}
+		skip := sent - start
+		if skip < 0 || skip > len(ev.Delta) {
+			continue
+		}
+		ev.Delta = ev.Delta[skip:]
+		pending, hasPending = batchExecutionDeltas(&ev, sub)
+		if !send(liveFrame{Event: "message", Data: ev.Delta, Start: sent, Offset: ev.Offset}) {
+			return
+		}
+		sent = ev.Offset
 	}
+}
+
+// Only join already queued, contiguous byte ranges. Never wait to fill a frame.
+// Return the first event that must be handled separately, in original order.
+func batchExecutionDeltas(ev *events.ExecutionStreamEvent, sub <-chan events.ExecutionStreamEvent) (events.ExecutionStreamEvent, bool) {
+	var buf strings.Builder
+	// This subscription has one reader. Limit work to the queue snapshot so
+	// even a continuous producer cannot delay delivery or input snapshots.
+	for n := range len(sub) {
+		if len(ev.Delta) >= 32*1024 {
+			break
+		}
+		next := <-sub
+		if next.Type != events.ExecutionStreamDelta || next.Offset-len(next.Delta) != ev.Offset || len(ev.Delta)+len(next.Delta) > 32*1024 {
+			return next, true
+		}
+		if n == 0 {
+			buf.WriteString(ev.Delta)
+		}
+		buf.WriteString(next.Delta)
+		ev.Delta = buf.String()
+		ev.Offset = next.Offset
+	}
+	return events.ExecutionStreamEvent{}, false
 }
 
 // Kept with the transport because offsets are UTF-8 byte counts, not JS lengths.

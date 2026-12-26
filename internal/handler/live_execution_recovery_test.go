@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -56,4 +57,83 @@ func TestExecutionStreamNoPollingAndPersistedRecovery(t *testing.T) {
 		require.Equal(t, "done", (<-frames).Event)
 		require.Equal(t, 3, store.reads)
 	})
+}
+
+// Seed the queue while the first replay frame is blocked on a slow consumer.
+// Include overlap, multibyte text, a watermark, and a terminal frame.
+func TestExecutionStreamBatchesQueuedRanges(t *testing.T) {
+	hub := events.NewExecutionStreamHub()
+	store := &replayCountingStore{status: models.ExecRunning, output: "abc"}
+	h := &Handler{execRepo: store, executionStreamHub: hub}
+	var frames []liveFrame
+	h.streamExecution(t.Context(), liveCommand{ExecID: "exec", Offset: 1}, func(f liveFrame) bool {
+		frames = append(frames, f)
+		if len(frames) == 1 {
+			publish := func(delta string, end int) {
+				hub.Publish(events.ExecutionStreamEvent{ExecID: "exec", Type: events.ExecutionStreamDelta, Delta: delta, Offset: end})
+			}
+			publish("bcé", 5)
+			publish("中", 8)
+			hub.Publish(events.ExecutionStreamEvent{ExecID: "exec", Type: events.ExecutionStreamPersisted, Offset: 8})
+			publish("!", 9)
+			publish("!", 10)
+			hub.CloseTerminal("exec", models.ExecCompleted, "")
+		}
+		return true
+	})
+	require.Equal(t, []liveFrame{
+		{Event: "message", Data: "bc", Start: 1, Offset: 3},
+		{Event: "message", Data: "é中", Start: 3, Offset: 8},
+		{Event: "message", Data: "!!", Start: 8, Offset: 10},
+		{Event: "done", Data: string(models.ExecCompleted), Offset: 10},
+	}, frames)
+	require.Equal(t, 2, store.reads)
+}
+
+func TestExecutionStreamBatchBoundaries(t *testing.T) {
+	for _, next := range []events.ExecutionStreamEvent{
+		{Type: events.ExecutionStreamDelta, Delta: "x", Offset: 4}, // gap
+		{Type: events.ExecutionStreamDelta, Delta: "x", Offset: 2}, // duplicate
+		{Type: events.ExecutionStreamDelta, Delta: strings.Repeat("x", 32767), Offset: 32769},
+		{Type: events.ExecutionStreamInputs},
+		{Type: events.ExecutionStreamError, Error: "failure"},
+	} {
+		sub := make(chan events.ExecutionStreamEvent, 2)
+		sub <- events.ExecutionStreamEvent{Type: events.ExecutionStreamDelta, Delta: "b", Offset: 2}
+		sub <- next
+		ev := events.ExecutionStreamEvent{Type: events.ExecutionStreamDelta, Delta: "a", Offset: 1}
+		pending, ok := batchExecutionDeltas(&ev, sub)
+		require.True(t, ok)
+		require.Equal(t, next, pending)
+		require.Equal(t, "ab", ev.Delta)
+		require.Equal(t, 2, ev.Offset)
+	}
+}
+
+func TestExecutionStreamDropDuringBatchAndResume(t *testing.T) {
+	hub := events.NewExecutionStreamHub()
+	store := &replayCountingStore{status: models.ExecRunning, output: "a"}
+	h := &Handler{execRepo: store, executionStreamHub: hub}
+	messages := 0
+	h.streamExecution(t.Context(), liveCommand{ExecID: "exec"}, func(f liveFrame) bool {
+		messages++
+		if messages == 1 {
+			for i := range 100 {
+				hub.Publish(events.ExecutionStreamEvent{ExecID: "exec", Type: events.ExecutionStreamDelta, Delta: "é", Offset: 1 + 2*(i+1)})
+			}
+			return true
+		}
+		require.Equal(t, 201, f.Offset)
+		return false // connection dropped before delivery
+	})
+	require.Equal(t, 2, messages)
+	require.Zero(t, hub.SubscriberCount())
+	store.output += strings.Repeat("é", 100)
+	store.status = models.ExecCompleted
+	var frames []liveFrame
+	h.streamExecution(t.Context(), liveCommand{ExecID: "exec", Offset: 1}, func(f liveFrame) bool { frames = append(frames, f); return true })
+	require.Equal(t, []liveFrame{
+		{Event: "message", Data: store.output[1:], Start: 1, Offset: 201},
+		{Event: "done", Data: string(models.ExecCompleted), Offset: 201},
+	}, frames)
 }
