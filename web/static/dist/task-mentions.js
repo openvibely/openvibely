@@ -445,12 +445,23 @@
             navigatedPreview = false;
             results.inert = true;
             window.htmx.trigger(search, 'htmx:abort');
-            // Keep the preview clickable, while rapid Enter/Tab and pasted titles
-            // still follow the existing server confirmation rules.
+            // Pasted fragments with several matches can be picked explicitly.
+            // Keep exact titles (including a prefix of another task) and
+            // single-result pastes inert until the server confirms the match.
             previewing = !people && scope === project && root.mentionScopeCurrent() &&
                 picker.previewMention?.(root);
-            if (previewing && !pasted && !event.isComposing && !/[^ -~]|[%_]/.test(search.value)) {
-                results.inert = false;
+            if (previewing && !event.isComposing && !/[^ -~]|[%_]/.test(search.value)) {
+                if (!pasted) results.inert = false;
+                else {
+                    const query = search.value.trim().toLowerCase();
+                    const rows = Array.from(results.querySelectorAll('[data-searchable-selector-option]'))
+                        .filter(row => !row.disabled && !row.hidden && !row.classList.contains('hidden'));
+                    if (query && rows.length > 1 && !rows.some(row =>
+                        row.querySelector('[data-selector-title]').textContent.trim().toLowerCase() === query)) {
+                        results.inert = false;
+                        pasted = false;
+                    }
+                }
             }
             clearTimeout(searchTimer);
             searchTimer = setTimeout(() => {

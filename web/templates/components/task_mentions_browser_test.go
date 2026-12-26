@@ -127,6 +127,20 @@ window.SpeechRecognition = class {
  check(!mentionList.inert && options.length===10 && options[1].dataset.searchableSelectorId==='t11','did not restore multiple matches');
  options[1].click();
  check(!dialog.open && input.value==='[Task 11](ov://task/t11) ','clicked wrong preview row');
+ // A partial paste can be selected immediately. A sole match still needs confirmation.
+ set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ const pasteSearch=$('#task-mention-search');
+ const lastChoice=mentionList.querySelector('[data-searchable-selector-id="t20"]');
+ lastChoice.querySelector('[data-selector-title]').textContent='Task 3 extra';
+ pasteSearch.value='Task 3';
+ pasteSearch.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+ check(mentionList.inert && dialog.open,'exposed exact task ahead of server confirmation');
+ pasteSearch.value='Task 1';
+ pasteSearch.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+ const choices=mentionList.querySelectorAll('[data-searchable-selector-option]');
+ check(!mentionList.inert && choices.length===10 && dialog.open,'multiple pasted choices should be usable');
+ choices[1].click();
+ check(!dialog.open && input.value==='[Task 11](ov://task/t11) ','wrong pasted choice');
  // Explicit navigation must commit the highlighted preview before a refresh
  // can substitute its own first result.
  for(const confirm of ['Enter','Tab']) {
@@ -171,7 +185,7 @@ window.SpeechRecognition = class {
  key(pastedTitle,'ArrowUp');key(pastedTitle,'Enter');
  check(input.value==='Review\n[Debug JSON error in Tab expansion](ov://task/t1) ','could not choose partial match');
  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
- pasteTitle('One');await wait(()=>!dialog.open);
+ pasteTitle('One');check(dialog.open && mentionList.inert,'unconfirmed paste auto-selected');await wait(()=>!dialog.open);
  check(input.value==='[One](ov://task/t1) ','sole exact title not inserted');
  set(input,'Review\n@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  pasteTitle('Tab expansion');
