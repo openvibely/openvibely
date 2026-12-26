@@ -22,6 +22,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/events"
 	llmworkflow "github.com/openvibely/openvibely/internal/llm/workflow"
@@ -35,6 +36,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/openvibely/openvibely/web/templates/pages"
+	"golang.org/x/net/http/httpguts"
 )
 
 const (
@@ -374,6 +376,8 @@ func (h *Handler) renderTaskBoardRefresh(c echo.Context, projectID string, adjus
 	return h.renderKanbanBoard(c, tasks, projectID, sortPrefs, agents)
 }
 
+var compressBoardHistory = middleware.Gzip()
+
 func (h *Handler) ListTasks(c echo.Context) error {
 	projectID := c.QueryParam("project_id")
 	isHTMX := isHTMX(c)
@@ -434,8 +438,22 @@ func (h *Handler) ListTasks(c echo.Context) error {
 	agents, _ := h.llmConfigRepo.ListBadgeOptions(c.Request().Context())
 	agentDefs := h.listAgentDefinitions(c.Request().Context())
 
-	if isHTMX {
-		return render(c, http.StatusOK, pages.TasksContent(project, tasks, agents, agentDefs, sortPrefs.Backlog, sortPrefs.Completed))
+	restore := c.Request().Header.Get("HX-History-Restore-Request") == "true"
+	if isHTMX || restore {
+		content := pages.TasksContent(project, tasks, agents, agentDefs, sortPrefs.Backlog, sortPrefs.Completed)
+		if restore {
+			c.Response().Header().Set("Cache-Control", "private, no-store")
+			content = layout.HistoryDocument("Tasks", content)
+			headers := c.Request().Header
+			// Compress only same-origin restores with an explicit browser offer.
+			if headers.Get("Sec-Fetch-Site") == "same-origin" && !strings.Contains(headers.Get("Accept-Encoding"), ";") &&
+				httpguts.HeaderValuesContainsToken(headers.Values("Accept-Encoding"), "gzip") {
+				return compressBoardHistory(func(c echo.Context) error {
+					return render(c, http.StatusOK, content)
+				})(c)
+			}
+		}
+		return render(c, http.StatusOK, content)
 	}
 
 	return render(c, http.StatusOK, pages.Tasks(projects, project, tasks, agents, agentDefs, sortPrefs.Backlog, sortPrefs.Completed))
