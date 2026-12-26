@@ -6,16 +6,17 @@ import (
 )
 
 templ KanbanFilter(category, key, label string, values, labels []string) {
-	<li class="group relative">
+	<li class="group relative" hidden?={ key == "server" }>
 		<button type="button" class="justify-between" onclick="positionMenuSubmenu(this.parentElement)" onkeydown="handleMenuSubmenuKeydown(event, this.parentElement)">
-			<span>{ label }<span class="opacity-60" data-filter-count={ key } data-column={ category }></span></span>
+			<span class="task-list-group-label">{ label }</span>
+			<span class="task-list-count" data-filter-count={ key } data-column={ category }></span>
 			<span class="ov-menu-chevron" aria-hidden="true">@InspectorChevron()</span>
 		</button>
 		<ul tabindex="-1" data-menu-submenu-panel data-filter-panel={ key } data-column={ category } class="ov-menu ov-menu-actions ov-menu-scroll absolute hidden w-56 max-w-[calc(100vw-2rem)]">
-			if key == "tag" {
+			if key == "tag" || key == "server" {
 				<li><label class="ov-menu-search">
 					<svg class="h-4 w-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"></path></svg>
-					<input type="search" data-tag-search placeholder="Search tags" aria-label="Search tags" autocomplete="off"/>
+					<input type="search" data-filter-search placeholder={ "Search " + key + "s" } aria-label={ "Search " + key + "s" } autocomplete="off"/>
 				</label></li>
 			}
 			<li role="group" aria-label={ label } data-filter-options>
@@ -23,8 +24,10 @@ templ KanbanFilter(category, key, label string, values, labels []string) {
 					<button type="button" class="ov-menu-option ov-menu-choice w-full" data-kanban-filter={ key } data-value={ value } data-column={ category } aria-pressed="false" onclick="kanbanSetFilter(this)">{ labels[i] }</button>
 				}
 			</li>
+			if key == "tag" || key == "server" {
+				<li hidden data-filter-empty class="py-2 text-center opacity-60" role="status">{ "No matching " + key + "s" }</li>
+			}
 			if key == "tag" {
-				<li hidden data-tag-empty class="py-2 text-center opacity-60" role="status">No matching tags</li>
 				<li class="ov-menu-rule" role="separator"></li>
 				<li><button type="button" class="ov-menu-option ov-menu-choice w-full" data-kanban-filter={ key } data-value="" data-column={ category } aria-label="No tag assigned" aria-pressed="false" onclick="kanbanSetFilter(this)">No tag</button></li>
 			}
@@ -49,6 +52,7 @@ templ KanbanColumnMenu(projectID string, category models.TaskCategory, backlogSo
 				}
 				@KanbanFilter(cat, "priority", "Priority", []string{"4", "3", "2", "1"}, []string{PriorityLabel(4), PriorityLabel(3), PriorityLabel(2), PriorityLabel(1)})
 				@KanbanFilter(cat, "tag", "Tags", nil, nil)
+				@KanbanFilter(cat, "server", "Server", nil, nil)
 			}
 			@MenuSubmenu("Sort by") {
 				{{ sort := backlogSort
