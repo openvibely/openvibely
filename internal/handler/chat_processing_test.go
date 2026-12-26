@@ -33,6 +33,52 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type followupAdmissionStore struct {
+	persistence.ExecutionStore
+	markRunning func(context.Context, string) error
+}
+
+func (s followupAdmissionStore) MarkRunning(ctx context.Context, id string) error {
+	return s.markRunning(ctx, id)
+}
+
+func TestProcessStreamingResponse_FollowupAdmissionError(t *testing.T) {
+	for _, want := range []models.ExecutionStatus{models.ExecCancelled, models.ExecFailed} {
+		t.Run(string(want), func(t *testing.T) {
+			h, _, configs := setupStreamingHandler(t)
+			agent := createAgent(t, configs)
+			project := createProject(t, h, "Follow-up admission")
+			task := createTask(t, h, project.ID, "Queued follow-up", func(task *models.Task) {
+				task.Category, task.Status = models.CategoryActive, models.StatusQueued
+				task.AgentID = &agent.ID
+			})
+			exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+				ex.Status, ex.IsFollowup = models.ExecQueued, true
+			})
+			store := h.execRepo
+			attempted := false
+			h.execRepo = followupAdmissionStore{store, func(ctx context.Context, id string) error {
+				attempted = true
+				if want == models.ExecFailed {
+					return errors.New("admission failed")
+				}
+				// Cancel after the preflight check but before the running transition.
+				require.NoError(t, store.Complete(ctx, id, models.ExecCancelled, "", "cancelled", 0, 0))
+				return store.MarkRunning(ctx, id)
+			}}
+			h.processStreamingResponse(streamingResponseParams{
+				ExecID: exec.ID, TaskID: task.ID, ProjectID: project.ID,
+				Agent: *agent, IsTaskFollowup: true, Message: "follow up",
+			})
+			require.True(t, attempted)
+			got, err := store.GetByID(targetOwnerContext(t), exec.ID)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			require.Equal(t, want, got.Status)
+		})
+	}
+}
+
 func TestProcessStreamingResponse_TaskFollowupRespectsGlobalWorkerLimit(t *testing.T) {
 	setup := func(t *testing.T, maxWorkers int) (*Handler, *models.Project, *models.Task, *models.Execution, *models.LLMConfig, <-chan struct{}) {
 		t.Helper()

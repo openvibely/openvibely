@@ -602,8 +602,13 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 				return
 			}
 			if progress == nil || !(errors.Is(err, persistence.ErrSwarmNotReady) || errors.Is(err, persistence.ErrSwarmMergerRunning)) {
+				// Cancellation can win between the preflight check and MarkRunning.
+				if alreadyCancelledBeforeModel() || waitCtx.Err() != nil {
+					completeCancelledBeforeModel()
+					return
+				}
 				applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running: %v", params.ExecID, err)
-				h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
+				h.completeWithFailure(preRuntimeCtx(), params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
 				h.finalizeStreamingTurn(params, "")
 				return
 			}
