@@ -57,10 +57,15 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
 	hiddenPaging := mode == "hidden"
 	scrollStability := mode == "scroll" || hiddenPaging
 	nativeScript := ""
+	initialWait := 10 * time.Second
 	if nativeWheel {
 		data, err := os.ReadFile("testdata/native_thread_scroll.js")
 		require.NoError(t, err)
-		nativeScript = fmt.Sprintf("const expectDelayedHistory = %t;\n", mode == "native-wheel-delayed") + string(data)
+		// WebKit may need more than ten seconds to hydrate the initial
+		// virtual transcript on a shared Intel runner. Keep wheel assertions
+		// on their original deadlines and signal readiness before any input.
+		initialWait = 30 * time.Second
+		nativeScript = "await fetch('/native-transcript-ready', {method:'POST'});\n" + fmt.Sprintf("const expectDelayedHistory = %t;\n", mode == "native-wheel-delayed") + string(data)
 	}
 	if testing.Short() {
 		t.Skip("browser test")
@@ -125,7 +130,7 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
  window.addEventListener('DOMContentLoaded',()=>{
  const bounded=%t, scrollStability=%t, hiddenPaging=%t, hiddenRow=%t;
  const paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
- async function until(check,label){const deadline=performance.now()+10000;while(performance.now()<deadline){if(check())return;await paint()}throw Error('Timeout: '+label+' '+debug())}
+ async function until(check,label,budget=10000){const deadline=performance.now()+budget;while(performance.now()<deadline){if(check())return;await paint()}throw Error('Timeout: '+label+' '+debug())}
  async function settled(label){
   await paint();
   await until(()=>{const m=messages();return m && m.dataset.transcriptHydrating!=='true' && m.dataset.earlierAnchorRestoring!=='true' && !window._chatContentRenderActive && !window._chatContentRenderQueue?.length && !Array.from(m.querySelectorAll('[data-chat-virtual-owner]')).some(o=>o._renderingRevision||o._scheduledChatRender||o._activeScheduledChatRender)},label);
@@ -136,7 +141,7 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
  function debug(){const m=messages();return JSON.stringify({errors,url:location.href,readyState:document.readyState,htmx:typeof window.htmx,htmxTrigger:typeof window.htmx?.trigger,view:!!view(),messages:!!m,virtualizer:typeof window.renderVisibleChatRows,queue:window._chatContentRenderQueue?.length,active:window._chatContentRenderActive,top:m?.scrollTop,height:m?.scrollHeight,viewport:m?.clientHeight,hydrating:m?.dataset.transcriptHydrating,owners:Array.from(m?.querySelectorAll('[data-chat-virtual-owner]')||[],o=>({rows:o._chatVirtualRows?.length,text:o.textContent.length,revision:!!o._renderedRevision,rendering:!!o._renderingRevision,scheduled:!!o._scheduledChatRender,active:!!o._activeScheduledChatRender,raw:!!o.getAttribute('data-raw-content'),class:o.className,rect:[o.getBoundingClientRect().top,o.getBoundingClientRect().height],ready:o._chatVirtualRows?.filter(r=>r.ready).length}))})}
  function visible(){const m=messages();if(!m||getComputedStyle(m).visibility!=='visible')return false;const b=m.getBoundingClientRect();return Array.from(m.querySelectorAll('.chat-markdown,.stream-tool,details.stream-thinking,.stream-activity-summary')).some(el=>{const r=el.getBoundingClientRect();return el.textContent.trim()&&r.height>0&&r.bottom>b.top&&r.top<b.bottom})}
  (async()=>{
-  await until(visible,'initial messages'); await settled('initial render settled');
+  await until(visible,'initial messages',%d); await settled('initial render settled');
  %s
   if(document.documentElement.dataset.outputDetail==='compact' && %t){
    const m=messages();
@@ -252,18 +257,24 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
   }
   await fetch('/browser-result?status=pass');
  })().catch(e=>fetch('/browser-result?status='+encodeURIComponent(String(e)+'\n'+(e.stack||''))));
- });</script>`, bounded, scrollStability, hiddenPaging, hiddenRow, nativeScript, mode == "fold", "/tasks/"+other.ID, other.ID, path, task.ID)
+ });</script>`, bounded, scrollStability, hiddenPaging, hiddenRow, initialWait.Milliseconds(), nativeScript, mode == "fold", "/tasks/"+other.ID, other.ID, path, task.ID)
 	results := make(chan string, 1)
-	var documentReady chan struct{}
+	var documentReady, transcriptReady chan struct{}
 	if nativeWheel {
 		documentReady = make(chan struct{})
+		transcriptReady = make(chan struct{})
 	}
-	var documentDelivered sync.Once
+	var documentDelivered, transcriptDelivered sync.Once
 	var bridgeMu sync.Mutex
 	var nativeBridge string
 	nativeInputFinished := make(chan struct{})
 	var finishNativeInput sync.Once
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if nativeWheel && r.URL.Path == "/native-transcript-ready" && r.Method == "POST" {
+			transcriptDelivered.Do(func() { close(transcriptReady) })
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if mode == "native-wheel-delayed" && r.URL.Path == "/native-input-finished" && r.Method == "POST" {
 			finishNativeInput.Do(func() { close(nativeInputFinished) })
 			w.WriteHeader(http.StatusNoContent)
@@ -361,19 +372,21 @@ document.addEventListener('htmx:responseError',function(event){
 	defer hostLog.Close()
 	cmd.Stderr = hostLog
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	outcome := waitPagedBrowserResult(ctx, documentReady, results, 40*time.Second)
+	outcome := waitPagedBrowserResultWithHydration(ctx, documentReady, transcriptReady, results, 40*time.Second)
 	stopHandlerBrowserProcess(t, cmd)
 	stderr, err := os.ReadFile(hostLog.Name())
 	require.NoError(t, err)
 	require.Equal(t, "pass", outcome, "%s", stderr)
 }
 
-// Native WebKit startup can consume most of the scenario budget on CI. Bound
-// startup separately, then allow the full scenario budget from document delivery.
-// Asset loading and transcript initialization remain part of the scenario. Only
-// the first document counts; navigation must not extend the deadline again.
-// A nil documentReady preserves the single budget used by Chrome tests.
+// Chrome keeps a single budget. Native paging bounds host startup, initial
+// transcript hydration and the wheel scenario independently. Navigation
+// cannot restart a completed phase.
 func waitPagedBrowserResult(ctx context.Context, documentReady <-chan struct{}, results <-chan string, budget time.Duration) string {
+	return waitPagedBrowserResultWithHydration(ctx, documentReady, nil, results, budget)
+}
+
+func waitPagedBrowserResultWithHydration(ctx context.Context, documentReady, transcriptReady <-chan struct{}, results <-chan string, budget time.Duration) string {
 	if documentReady != nil {
 		startup := time.NewTimer(budget)
 		defer startup.Stop()
@@ -383,6 +396,19 @@ func waitPagedBrowserResult(ctx context.Context, documentReady <-chan struct{}, 
 		case <-documentReady:
 		case <-startup.C:
 			return "timeout: native startup (initial document not delivered)"
+		case <-ctx.Done():
+			return ctx.Err().Error()
+		}
+	}
+	if transcriptReady != nil {
+		hydration := time.NewTimer(budget)
+		defer hydration.Stop()
+		select {
+		case result := <-results:
+			return result
+		case <-transcriptReady:
+		case <-hydration.C:
+			return "timeout: native transcript hydration"
 		case <-ctx.Done():
 			return ctx.Err().Error()
 		}
