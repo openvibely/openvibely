@@ -149,7 +149,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		}
 		return 0, ""
 	}
-	h.SetXAccounts(service.NewXAccounts(db, s, xfixture.Key, origin+"/channels/x/oauth/callback", api))
+	h.SetXAccounts(service.OpenXAccounts(t.Context(), db, s, origin+"/channels/x/oauth/callback", xfixture.LoadKey, api))
 	h.xAccounts.SetAlertService(service.NewAlertService(env.Alerts, live))
 	call := func(path, body string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -745,5 +745,106 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.NoError(t, err)
 		require.Empty(t, grant.Token)
 		require.False(t, grant.C.Enabled)
+	}
+}
+
+func TestXOAuthDesktopHandoff(t *testing.T) {
+	h, e, _, env := setupTestHandlerWithStores(t)
+	project := createProject(t, h, "Desktop X")
+	actor := models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID}
+	db := env.ChannelConnections.(persistence.XStore)
+	manager := channel.NewManager(3, db)
+	defer manager.Shutdown(t.Context())
+	router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.ConfigureConnections(db, manager, db.Authorize)
+	s := service.NewXService(env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil)
+	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
+	api := &xfixture.API{}
+	h.SetXAccounts(service.OpenXAccounts(t.Context(), db, s, xfixture.Redirect, xfixture.LoadKey, api))
+	original := openOAuthURL
+	t.Cleanup(func() { openOAuthURL = original })
+	var opened string
+	openOAuthURL = func(link string) error { opened = link; return nil }
+	call := func(target, body string, cookie *http.Cookie, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		method := "GET"
+		if body != "" {
+			method = "POST"
+		}
+		req := httptest.NewRequest(method, target, strings.NewReader(body)).WithContext(models.WithPrincipal(t.Context(), actor))
+		if body != "" {
+			req.Header.Set("X-OpenVibely-Native-Window", "1")
+			req.Header.Set("Origin", "http://localhost")
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr = "127.0.0.1:23456"
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+		c.SetPath(req.URL.Path)
+		if err := h.xAccountsAPI(c); err != nil {
+			e.HTTPErrorHandler(err, c)
+		}
+		require.Equal(t, want, rec.Code, rec.Body.String())
+		return rec
+	}
+	const native = "http://localhost/channels/x/oauth/"
+	query := "?project_id=" + project.ID
+	body := `{"Client":"app","Secret":"private-secret","AppCap":500,"Cap":100,"Estimate":1}`
+	h.SetDesktopMode(false)
+	call(native+"desktop"+query, body, nil, 403)
+	h.SetDesktopMode(true)
+	call(native+"start"+query, body, nil, 403)
+	for _, cancel := range []bool{true, false} {
+		start := call(native+"desktop"+query, body, nil, 200)
+		require.Empty(t, start.Result().Cookies())
+		var result struct{ State string }
+		require.NoError(t, json.Unmarshal(start.Body.Bytes(), &result))
+		require.NotEmpty(t, result.State)
+		require.NotContains(t, opened, "private-secret")
+		require.NotContains(t, opened, result.State)
+		require.True(t, strings.HasPrefix(opened, "http://127.0.0.1:9111/channels/x/oauth/continue?ticket="))
+		status := start.Body.String()
+		require.Contains(t, call(native+"status"+query, status, nil, 200).Body.String(), "pending")
+		call(native+"status?project_id=other", status, nil, 410)
+		call(strings.Replace(opened, "127.0.0.1", "localhost", 1), "", nil, 403)
+		actor.UserID = "another-user"
+		call(opened, "", nil, 403)
+		actor.UserID = models.BootstrapUserID
+		step := call(opened, "", nil, 302)
+		call(opened, "", nil, 403)
+		dest, err := url.Parse(step.Header().Get("Location"))
+		require.NoError(t, err)
+		require.Equal(t, "x.com", dest.Host)
+		require.Equal(t, result.State, dest.Query().Get("state"))
+		require.Equal(t, xfixture.Redirect, dest.Query().Get("redirect_uri"))
+		cookie := step.Result().Cookies()[0]
+		require.True(t, cookie.HttpOnly)
+		cb := xfixture.Redirect + "?state=" + result.State
+		if cancel {
+			cb += "&error=access_denied"
+		} else {
+			api.Bind("11", dest.Query().Get("code_challenge"))
+			cb += "&code=11"
+		}
+		call(cb, "", nil, 400)
+		response := call(cb, "", cookie, 200)
+		call(cb, "", cookie, 403)
+		require.NotContains(t, response.Body.String(), result.State)
+		final := call(native+"status"+query, status, nil, 200)
+		if cancel {
+			require.Contains(t, final.Body.String(), "authorization_failed")
+			continue
+		}
+		require.Contains(t, response.Body.String(), "return to OpenVibely")
+		var saved struct{ Status, ID string }
+		require.NoError(t, json.Unmarshal(final.Body.Bytes(), &saved))
+		require.Equal(t, "connected", saved.Status)
+		require.NotEmpty(t, saved.ID)
+		grant, err := db.XLoad(t.Context(), saved.ID)
+		require.NoError(t, err)
+		require.Equal(t, "11", grant.C.Account)
 	}
 }

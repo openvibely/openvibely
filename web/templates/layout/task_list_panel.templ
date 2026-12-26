@@ -1149,11 +1149,17 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 var row = e.target.closest('[data-task-list-row]');
                 syncSplitHover(row);
                 if (window.isDragging) { hideHoverCard(); return; }
-				if (row === hoverRow) return;
+				if (row && row === hoverRow) return;
 				clearTimeout(hoverTimer);
 				hoverRow = row;
-				if (!row) { hoverCard.hidden = true; return; }
-				hoverTimer = setTimeout(function() { if (hoverRow === row && row.isConnected) showHoverCard(row); }, hoverCard.hidden ? 450 : 60);
+				// Keep an open preview alive while crossing the narrow gap between rows.
+				if (!row) {
+					if (!hoverCard.hidden && e.target.matches('.task-list-rows')) hoverTimer = setTimeout(hideHoverCard, 60);
+					else hideHoverCard();
+					return;
+				}
+				if (!hoverCard.hidden) showHoverCard(row);
+				else hoverTimer = setTimeout(function() { if (hoverRow === row && row.isConnected) showHoverCard(row); }, 450);
 			});
 			groups.addEventListener('mouseleave', function() { syncSplitHover(null); hideHoverCard(); });
 			groups.addEventListener('scroll', function(e) {

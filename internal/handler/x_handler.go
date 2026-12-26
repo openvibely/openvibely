@@ -20,8 +20,8 @@ func (h *Handler) selectedXAccounts(ctx context.Context, project string, selecti
 	if len(selections) == 0 {
 		return nil, nil
 	}
-	if h.xAccounts == nil || h.localServicesAllowed != nil && !h.localServicesAllowed() {
-		return nil, echo.NewHTTPError(503, "X OAuth unavailable")
+	if problem := h.xSetupProblem(); problem != "" {
+		return nil, echo.NewHTTPError(503, problem)
 	}
 	accounts, err := h.xConfiguredAccounts(ctx, project)
 	if err != nil {

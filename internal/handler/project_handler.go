@@ -703,6 +703,9 @@ func render(c echo.Context, status int, component templ.Component) error {
 			ctx = layout.WithSharedProjects(ctx, h.repoGroups(ctx, servers))
 		}
 	}
+	if status == http.StatusOK && c.Path() == "/tasks/:taskId" && c.Request().Method == http.MethodGet && c.Request().Header.Get("X-Task-Pane") == "1" && c.Request().Header.Get(paneBlocksHeader) != "" {
+		return renderPaneBlocks(c, ctx, component)
+	}
 	c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
 	c.Response().WriteHeader(status)
 	return component.Render(ctx, c.Response().Writer)
