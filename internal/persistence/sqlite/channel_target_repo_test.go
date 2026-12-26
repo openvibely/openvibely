@@ -579,3 +579,24 @@ func TestChannelTargetRepo_DeleteForProjectAndDeleteProjectExcept(t *testing.T) 
 	require.Len(t, foreign, 1)
 	require.Equal(t, "foreign-b", foreign[0].ID)
 }
+
+func TestChannelTargetRepo_XAccountSwapRollback(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := t.Context()
+	project := &models.Project{Name: "X targets"}
+	require.NoError(t, NewProjectRepo(db).Create(ctx, project))
+	repo := NewChannelTargetRepo(db)
+	targets := []models.ChannelTarget{
+		{ID: "one", ConnectionID: "a", Platform: "x", Name: "news", TargetID: "me", Home: true},
+		{ID: "two", ConnectionID: "b", Platform: "x", Name: "support", TargetID: "me"},
+	}
+	require.NoError(t, repo.ReplaceProjectTargets(ctx, project.ID, targets))
+	before, err := repo.ListByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	targets[0].ConnectionID = "b"
+	require.ErrorContains(t, repo.ReplaceProjectTargets(ctx, project.ID, targets), "UNIQUE")
+	after, err := repo.ListByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}

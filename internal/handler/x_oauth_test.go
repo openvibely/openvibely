@@ -317,6 +317,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 			saved, err := env.ChannelTargets.FindByName(ctx, p.ID, "x", name)
 			require.NoError(t, err)
 			require.Equal(t, c.ID, saved.ConnectionID)
+			form["target_row_id"][i] = saved.ID
 			if i == 0 {
 				require.Equal(t, old.ID, saved.ID)
 			}
@@ -331,10 +332,21 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.NoError(t, h.handleOutboundTargetDraftTest(e.NewContext(req, rec)))
 		require.Contains(t, rec.Body.String(), "Test sent")
 		require.Equal(t, b.Account+":Test message from OpenVibely", api.Writes[2])
+		save(b.ID, a.ID, true)
+		save(a.ID, a.ID, false) // A duplicate must leave the swapped bindings intact.
+		for i, name := range form["target_name"] {
+			saved, err := env.ChannelTargets.FindByName(ctx, p.ID, "x", name)
+			require.NoError(t, err)
+			require.Equal(t, form["target_row_id"][i], saved.ID)
+			require.Equal(t, i == 0, saved.Home)
+			result := router.Send(ctx, p.ID, service.SendMessageRequest{Target: "x:#" + name, Message: "after swap"})
+			require.True(t, result.OK, result.Error)
+			require.Equal(t, accounts[1-i].Connection.Account+":after swap", api.Writes[3+i])
+		}
 		call("accounts"+query, `{"Operation":"disable","Connection":"`+b.ID+`","Revision":1}`, nil, 200)
-		res := router.Send(ctx, p.ID, service.SendMessageRequest{Target: "x:#support", Message: "should not send"})
+		res := router.Send(ctx, p.ID, service.SendMessageRequest{Target: "x:#news", Message: "should not send"})
 		require.False(t, res.OK)
-		require.Len(t, api.Writes, 3)
+		require.Len(t, api.Writes, 5)
 		return
 	}
 	for _, v := range accounts {

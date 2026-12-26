@@ -214,6 +214,14 @@ func (r *ChannelTargetRepo) ReplaceProjectTargets(ctx context.Context, projectID
 		return fmt.Errorf("delete removed channel targets: %w", err)
 	}
 
+	// SQLite checks destination uniqueness after each row. Temporarily move
+	// retained X targets off "me" so their accounts can trade places. Every
+	// retained row is rewritten below, or the transaction rolls back.
+	if _, err := tx.ExecContext(ctx, `UPDATE channel_targets SET target_id = 'swap:' || id
+		WHERE project_id = ? AND platform = 'x' AND target_id = 'me'`, projectID); err != nil {
+		return fmt.Errorf("stage X target replacement: %w", err)
+	}
+
 	for _, target := range targets {
 		target.ProjectID = projectID
 		if err := upsertChannelTarget(ctx, tx, target); err != nil {
