@@ -1223,7 +1223,31 @@
             }
 			window._chatPendingAttachmentStates = window._chatPendingAttachmentStates || {};
 
-			function appendPendingAttachmentRow(targetList, attachment) {
+			// Keep each local thumbnail stable across upload progress and retries.
+            // Only the server URL may become a gallery link or survive a restore.
+            var uploadThumbs = new WeakMap();
+            function localUploadThumb(file) {
+                if (!file || !/^image\/(png|jpeg|gif|webp)$/i.test(file.type) || !URL.createObjectURL) return null;
+                if (uploadThumbs.has(file)) return uploadThumbs.get(file);
+                var src = URL.createObjectURL(file);
+                var img = document.createElement('img');
+                img.alt = '';
+                img.onload = img.onerror = function(event) {
+                    URL.revokeObjectURL(src);
+                    img.onload = img.onerror = null;
+                    if (event.type === 'error') {
+                        uploadThumbs.delete(file);
+                        var link = img.closest('a[data-image-gallery-item]');
+                        if (link) img.src = link.href;
+                        else img.remove();
+                    }
+                };
+                img.src = src;
+                uploadThumbs.set(file, img);
+                return img;
+            }
+
+            function appendPendingAttachmentRow(targetList, attachment, file) {
 				if (!targetList || !attachment) return;
 				targetList.setAttribute('data-image-gallery-group', '');
 				var filename = String(attachment.filename || '');
@@ -1239,19 +1263,23 @@
 				var name = document.createElement('span');
 				name.className = 'font-medium';
 				name.textContent = filename;
+                var thumb = localUploadThumb(file);
 				if ((attachment.media_type || '').startsWith('image/') && attachment.session_id) {
                     var link = document.createElement('a');
                     link.href = '/chat/attachments/pending/' + encodeURIComponent(attachment.session_id) + '/' + encodeURIComponent(filename);
                     link.dataset.imageGalleryItem = '';
                     link.dataset.imageName = filename;
                     link.className = 'flex items-center gap-2 min-w-0';
-                    var thumb = document.createElement('img');
-                    thumb.src = link.href;
+                    if (!thumb) {
+                        thumb = document.createElement('img');
+                        thumb.src = link.href;
+                    }
                     thumb.alt = filename;
                     link.appendChild(thumb);
                     link.appendChild(name);
                     div.replaceChildren(link);
                 } else {
+                    if (thumb) div.replaceChildren(thumb);
                     div.appendChild(name);
                 }
                 var sizeLabel = document.createElement('span');
@@ -1386,9 +1414,9 @@
                     sessionInput.setAttribute('value', sessionInput.value);
                     form.dataset.attachmentProject = job.projectID;
                     listContainer.replaceChildren();
-                    job.attachments.forEach(function(att) { appendPendingAttachmentRow(listContainer, att); });
+                    job.attachments.forEach(function(att) { appendPendingAttachmentRow(listContainer, att, job.previewFiles?.get(att)); });
                     job.files.forEach(function(file) {
-                        appendPendingAttachmentRow(listContainer, {filename:file.name, size:file.size, media_type:file.type});
+                        appendPendingAttachmentRow(listContainer, {filename:file.name, size:file.size, media_type:file.type}, file);
                     });
                     preview.classList.remove('hidden');
                     attachmentRetry.hidden = !job.failed;
@@ -1450,7 +1478,7 @@
                     files.forEach(function(file) {
                         var attachment = {filename: file.name, size: file.size, media_type: file.type, file: file};
                         destinationAttachments.push(attachment);
-                        appendPendingAttachmentRow(listContainer, attachment);
+                        appendPendingAttachmentRow(listContainer, attachment, attachment.file);
                     });
                     if (preview) preview.classList.remove('hidden');
                     transferDestinationAttachments();
@@ -1493,7 +1521,7 @@
                         sessionInput.value = result.session_id;
                         form.dataset.attachmentProject = destination;
                         listContainer.innerHTML = '';
-                        destinationAttachments.forEach(function(attachment) { appendPendingAttachmentRow(listContainer, attachment); });
+                        destinationAttachments.forEach(function(attachment) { appendPendingAttachmentRow(listContainer, attachment, attachment.file); });
                         window.saveChatPendingAttachmentState(form);
                         setAttachmentsPending(false);
                     } catch (error) {
@@ -2148,6 +2176,12 @@
                         var result = await uploadConversationBatch(job.batch, job.projectID, job.sessionID, job.controller.signal);
                         if (job.controller.signal.aborted || (!job.render && uploadJobs.get(uploadKey) !== job)) return;
                         job.sessionID = result.session_id;
+                        // The server returns each batch in selection order, even when
+                        // it renames duplicates. Keep File objects out of stored drafts.
+                        if (!job.render) {
+                            job.previewFiles ||= new WeakMap();
+                            result.attachments.forEach((att, index) => job.previewFiles.set(att, files[index]));
+                        }
                         job.attachments.push(...result.attachments);
                         job.files.splice(0, files.length);
                         job.batch = null;
