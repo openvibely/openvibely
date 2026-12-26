@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/transcript"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ func TestFinalizeOutputThinkingCodeClosers(t *testing.T) {
 			for _, complete := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%q/complete=%t", fence, newline, complete), func(t *testing.T) {
 					_, repo, owner := conversationTestRepo(t)
-					ctx := t.Context()
+					ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 					prefix := "[Thinking]" + newline
 					body := strings.Join([]string{fence + "text", "[/Thinking]", fence, "More notes"}, newline)
 					want := []transcript.DisplayItem{{Type: "thinking", Prefix: prefix, Text: body, Complete: complete}}

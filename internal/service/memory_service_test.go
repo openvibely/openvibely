@@ -7,6 +7,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/memory"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
@@ -74,7 +75,7 @@ func TestMemoryService_EnsureProject_NoRepoPath(t *testing.T) {
 
 	// Create a project with no repo_path
 	p := &models.Project{Name: "No-Path Project"}
-	if err := projectRepo.Create(context.Background(), p); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), p); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -102,11 +103,11 @@ func TestMemoryService_EnsureProject_WithRepoPath(t *testing.T) {
 	// Create a project with a real temp dir as the repo path
 	repoPath := t.TempDir()
 	p := &models.Project{Name: "Repo-Path Project", RepoPath: repoPath}
-	if err := projectRepo.Create(context.Background(), p); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), p); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	if err := svc.EnsureProject(ctx, p.ID); err != nil {
 		t.Fatalf("EnsureProject failed: %v", err)
 	}
@@ -158,11 +159,11 @@ func TestMemoryService_EnsureProject_RepairsMaintenanceScheduleClearContext(t *t
 	svc := NewMemoryService(taskRepo, scheduleRepo, agentRepo, projectRepo, store, resolver)
 
 	p := &models.Project{Name: "Repair Project", RepoPath: t.TempDir()}
-	if err := projectRepo.Create(context.Background(), p); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), p); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	if err := svc.EnsureProject(ctx, p.ID); err != nil {
 		t.Fatalf("EnsureProject initial: %v", err)
 	}
@@ -220,11 +221,11 @@ func TestMemoryService_EnsureProject_WithRepoPath_Idempotent(t *testing.T) {
 
 	repoPath := t.TempDir()
 	p := &models.Project{Name: "Idempotent Project", RepoPath: repoPath}
-	if err := projectRepo.Create(context.Background(), p); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), p); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	for i := 0; i < 3; i++ {
 		if err := svc.EnsureProject(ctx, p.ID); err != nil {
 			t.Fatalf("EnsureProject call %d failed: %v", i+1, err)
@@ -246,7 +247,7 @@ func TestMemoryService_EnsureProject_WithRepoPath_Idempotent(t *testing.T) {
 }
 
 func TestMemoryService_EnsureGlobalAgentsCreatesAndRepairsMemoryCuratorAndHooks(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	agentRepo := storeEnv.Stores.Agents
 	lifecycleRepo := storeEnv.Stores.Lifecycle
@@ -378,7 +379,7 @@ func TestMemoryService_EnsureGlobalAgentsCreatesAndRepairsMemoryCuratorAndHooks(
 }
 
 func TestMemoryService_EnsureGlobalAgentsRepairsLegacyMemoryAliasInPlace(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	agentRepo := storeEnv.Stores.Agents
 	lifecycleRepo := storeEnv.Stores.Lifecycle

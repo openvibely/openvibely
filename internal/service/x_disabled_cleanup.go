@@ -62,6 +62,7 @@ func (x *XAccounts) retryDisabledCleanup(ctx context.Context, o channel.Origin) 
 	if g.Problem == persistence.XCleanupRejected || g.C.Enabled || g.C.Revision != o.Revision || len(g.Token) == 0 || g.Subscription == "" {
 		return time.Time{}
 	}
+	ctx = persistence.WithMaintenanceOrg(ctx, g.C.OwnerID)
 	next, _ := x.removeDisabledSubscription(ctx, o.Project, g, retry)
 	return next
 }

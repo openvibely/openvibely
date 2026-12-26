@@ -61,7 +61,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
 	project := createProject(t, h, "Checklist test")
 	task := createTask(t, h, project.ID, "Review", func(t *models.Task) { t.Status = models.StatusPending; t.Category = models.CategoryActive })
 	ex := createExec(t, h, task.ID, agent.ID, func(x *models.Execution) { x.PromptSent = "review this" })
-	require.NoError(t, h.execRepo.Complete(t.Context(), ex.ID, models.ExecCompleted, "Found two issues.\n\n1. **First issue.** More details.\n2. **Second issue.** Other details.", "", 0, 0))
+	require.NoError(t, h.execRepo.Complete(testOrgContext(t), ex.ID, models.ExecCompleted, "Found two issues.\n\n1. **First issue.** More details.\n2. **Second issue.** Other details.", "", 0, 0))
 	path := "/tasks/" + task.ID
 	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tasks" && r.Header.Get("HX-Request") == "" {
@@ -700,7 +700,7 @@ func TestTaskChecklistRemoteSubscription(t *testing.T) {
 
 func TestTaskChecklistFilesOnlyPublishedOnSend(t *testing.T) {
 	withTaskAttachmentUploadsDir(t)
-	h, e, configs := setupTestHandler(t)
+	h, e, configs := setupStreamingHandler(t)
 	h.workerSvc = nil
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Checklist context")
@@ -787,7 +787,7 @@ func TestTaskChecklistFilesOnlyPublishedOnSend(t *testing.T) {
 }
 
 func TestTaskChecklistQueuedAndSteeredFilesSurviveItemRemoval(t *testing.T) {
-	h, e, configs := setupTestHandler(t)
+	h, e, configs := setupStreamingHandler(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Pending checklist")
 	task := createTask(t, h, project.ID, "Review", func(task *models.Task) {

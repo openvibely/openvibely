@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"github.com/openvibely/openvibely/internal/persistence"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -52,7 +53,7 @@ func TestDiscordExecutionProvenanceRecovery(t *testing.T) {
 
 func TestDiscordExecutionLegacyWithoutProvenance(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Legacy auth-off Discord", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2, CreatedVia: models.TaskOriginDiscord}
 	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
 	run := &models.Execution{TaskID: task.ID, Status: models.ExecQueued, PromptSent: "legacy"}

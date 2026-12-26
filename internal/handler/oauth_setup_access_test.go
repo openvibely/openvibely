@@ -24,7 +24,7 @@ func TestOAuthSetupIsBoundToInitiatingAdmin(t *testing.T) {
 	require.NoError(t, err)
 	key := "actor-owned-setup"
 	modelOAuthSetups.Lock()
-	modelOAuthSetups.sessions[key] = &modelOAuthSetup{owner: h, actorUserID: user.UserID, expires: time.Now().Add(time.Minute), config: models.LLMConfig{OAuthAccessToken: "private-token"}}
+	modelOAuthSetups.sessions[key] = &modelOAuthSetup{owner: h, actorUserID: user.UserID, actorOrgID: user.OrgID, expires: time.Now().Add(time.Minute), config: models.LLMConfig{OAuthAccessToken: "private-token"}}
 	modelOAuthSetups.Unlock()
 	t.Cleanup(func() { removeModelOAuthSetup(key) })
 	own := models.WithPrincipal(ctx, user.Principal)

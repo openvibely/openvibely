@@ -46,32 +46,32 @@ func TestComputerStatusEventsScopeAndHandoffs(t *testing.T) {
 		default:
 		}
 	}
-	require.NoError(t, svc.SetEnabled(t.Context(), project.ID, true))
+	require.NoError(t, svc.SetEnabled(testOrgContext(t), project.ID, true))
 	expect("")
 	// ForTask must inherit the broadcaster, including agent-requested handoffs.
-	scoped, err := svc.ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := svc.ForTask(testOrgContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	require.NoError(t, scoped.SetToolTarget(t.Context(), project.ID, "computer"))
+	require.NoError(t, scoped.SetToolTarget(testOrgContext(t), project.ID, "computer"))
 	expect(task.ID)
-	rt := scoped.runtimeTools(t.Context(), project.ID, task.ID)
-	_, _, _, err = rt.Executor(t.Context(), "request_computer_help", json.RawMessage(`{"reason":"Private help text"}`))
-	require.NoError(t, err)
-	expect(task.ID)
-	require.NoError(t, scoped.CancelHandoff(t.Context(), project.ID))
-	expect(task.ID)
-	_, _, _, err = rt.Executor(t.Context(), "release_computer", json.RawMessage(`{}`))
+	rt := scoped.runtimeTools(testOrgContext(t), project.ID, task.ID)
+	_, _, _, err = rt.Executor(testOrgContext(t), "request_computer_help", json.RawMessage(`{"reason":"Private help text"}`))
 	require.NoError(t, err)
 	expect(task.ID)
-	require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, false))
+	require.NoError(t, scoped.CancelHandoff(testOrgContext(t), project.ID))
 	expect(task.ID)
-	require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
+	_, _, _, err = rt.Executor(testOrgContext(t), "release_computer", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	expect(task.ID)
+	require.NoError(t, scoped.SetTaskEnabled(testOrgContext(t), project.ID, false))
+	expect(task.ID)
+	require.NoError(t, scoped.SetTaskEnabled(testOrgContext(t), project.ID, true))
 	expect(task.ID)
 }
 
 func TestComputerReadyUsesSingleInspectionAndPreservesImageChecks(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "single inspection"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"isolation":1,"viewer_connections":1}`)
 	}))
@@ -90,19 +90,19 @@ func TestComputerReadyUsesSingleInspectionAndPreservesImageChecks(t *testing.T) 
 		}})
 	}}
 	svc := NewProjectComputerService(db.Projects, p)
-	require.NoError(t, svc.SetEnabled(t.Context(), project.ID, true))
-	require.True(t, svc.Ready(t.Context(), project.ID))
+	require.NoError(t, svc.SetEnabled(testOrgContext(t), project.ID, true))
+	require.True(t, svc.Ready(testOrgContext(t), project.ID))
 	require.Equal(t, 1, inspections)
 	image = "old-image"
 	inspections = 0
-	require.False(t, svc.Ready(t.Context(), project.ID))
+	require.False(t, svc.Ready(testOrgContext(t), project.ID))
 	require.Equal(t, 1, inspections)
-	_, err := svc.Connection(t.Context(), project.ID)
+	_, err := svc.Connection(testOrgContext(t), project.ID)
 	require.NoError(t, err, "cleanup must still resolve old containers")
 	image = "current-image"
 	isolation = ""
 	inspections = 0
-	require.False(t, svc.Ready(t.Context(), project.ID))
+	require.False(t, svc.Ready(testOrgContext(t), project.ID))
 	require.Equal(t, 1, inspections)
 }
 
@@ -115,7 +115,7 @@ func TestComputerHandoffPublishesAlertAfterSave(t *testing.T) {
 			updates, err := b.SubscribeProject(p.ID)
 			require.NoError(t, err)
 			defer b.Unsubscribe(updates)
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			rt := svc.RuntimeTools(ctx, p.ID, task.ID)
 			require.NotNil(t, rt)
 			_, _, _, err = rt.Executor(ctx, tool, json.RawMessage(`{"url":"https://example.test/login","reason":"Private help text","expected_text":"Dashboard"}`))
