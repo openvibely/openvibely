@@ -177,6 +177,8 @@ templ TaskListPanel(currentProjectID string) {
     @ChangesExplorerScript()
 	<div id="task-list-divider" role="separator" aria-orientation="vertical" aria-label="Resize task list" tabindex="0"></div>
 	<style>
+        /* Escape should return targets to their final positions before the next input. */
+        .task-list-search-slot[data-escape], .task-list-search-slot[data-escape] .task-list-search { transition: none; }
         .task-list-drop-targets { position:fixed;z-index:990;box-sizing:border-box;padding:10px;border:1px solid oklch(var(--bc) / .2);border-radius:12px;background:var(--ov-menu-surface, #24212e);color:oklch(var(--bc));box-shadow:0 12px 32px #0005;max-height:calc(100vh - 16px);overflow-y:auto;overscroll-behavior:contain; }
         .task-list-drop-targets:not([hidden]) { display:grid;grid-template-columns:1fr;gap:7px; }
         .task-list-drop-targets[hidden] { display:none !important; }
@@ -776,6 +778,7 @@ templ TaskListPanel(currentProjectID string) {
             }
             function openSearch(open, force, focus) {
                 if (!open && !force && searchInput.value.trim()) return false;
+                if (open) searchBox.parentElement.removeAttribute('data-escape');
                 searchBox.dataset.open = String(open);
                 var btn = document.getElementById('task-list-search-toggle');
                 btn.setAttribute('aria-expanded', String(open));
@@ -943,7 +946,13 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 }
             });
 			searchInput.addEventListener('input', applySidebarSearch);
-			searchInput.addEventListener('keydown', function(e) { if (e.key === 'Escape') { e.preventDefault(); openSearch(false, true); document.getElementById('task-list-search-toggle').focus(); } });
+			searchInput.addEventListener('keydown', function(e) {
+				if (e.key !== 'Escape') return;
+				e.preventDefault();
+				searchBox.parentElement.setAttribute('data-escape', '');
+				openSearch(false, true);
+				document.getElementById('task-list-search-toggle').focus();
+			});
 
 			var drag = null;
 			divider.addEventListener('pointerdown', function(e) {
