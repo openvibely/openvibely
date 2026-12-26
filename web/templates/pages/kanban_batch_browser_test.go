@@ -332,7 +332,20 @@ window.addEventListener('DOMContentLoaded', async function() {
   completed.dataset.projectId = repo;
   window.openVibelySharedProjects[repo].push(owner); updateCatalog();
   check(!count.closest('li').hidden && !count.textContent && visible().length === 4, 'no hidden filter after reconnect');
-  remote.remove(); completed.dataset.projectId = 'batch-project';
+  window.closeKanbanMenu(null, false);
+  await reopenServers();
+  option(id).click();
+  window.closeKanbanMenu(null, false);
+  filter('priority','4').click();
+  document.dispatchEvent(new CustomEvent('htmx:historyRestore', {detail:{}}));
+  check(count.textContent === '1' && visible().length === 0, 'history keeps an applicable server filter');
+  // A single-copy snapshot can share its filter key with the current multi-server tab.
+  completed.dataset.projectId = 'batch-project';
+  document.dispatchEvent(new CustomEvent('htmx:historyRestore', {detail:{}}));
+  check(count.closest('li').hidden && !count.textContent, 'history clears the hidden server filter');
+  check(visible().length === 1 && visible()[0].dataset.taskId === 'one', 'history restores local results and keeps priority');
+  filter('priority','4').click();
+  remote.remove();
   delete window.openVibelySharedProjects[repo]; two.dataset.taskOwnerProject = 'batch-project';
   window.closeKanbanMenu(null, false);
   filter('status','goal-met').click();
