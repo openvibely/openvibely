@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -13,7 +12,7 @@ import (
 
 func TestStreamAndProviderRecoveryAfterReopen(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
-	path := filepath.Join(t.TempDir(), "recovery.db")
+	path := poolTestPath(t, "recovery.db")
 	db, err := database.New(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })

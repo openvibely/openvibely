@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -56,7 +55,7 @@ func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
 
 func testPublicationRestart(t *testing.T, maintenance bool) {
 	ctx := persistence.WithServerMaintenance(context.Background())
-	path := filepath.Join(t.TempDir(), "restart.sqlite")
+	path := poolTestPath(t, "restart.sqlite")
 	db, err := database.New(path)
 	require.NoError(t, err)
 	project := createTestProject(t, NewProjectRepo(db))
