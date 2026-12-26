@@ -26,13 +26,38 @@ func ExtractMarker(output, prefix string) (string, bool) {
 		return "", false
 	}
 
-	rest := line[len(prefix):]
-	end := strings.Index(rest, "]")
-	if end == -1 || strings.TrimSpace(rest[end+1:]) != "" {
+	return parseReasonMarkerLine(line, prefix)
+}
+
+// parseReasonMarkerLine parses a complete standalone reason-bearing marker
+// line. The line must start with prefix and end with the closing delimiter;
+// the reason may itself contain balanced square brackets, but never a pipe or
+// an unbalanced/unmatched bracket.
+func parseReasonMarkerLine(line, prefix string) (string, bool) {
+	if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, "]") {
 		return "", false
 	}
-	reason := strings.TrimSpace(rest[:end])
-	if reason == "" || strings.Contains(reason, "|") {
+	rest := line[len(prefix) : len(line)-1]
+	if strings.Contains(rest, "|") {
+		return "", false
+	}
+	depth := 0
+	for _, r := range rest {
+		switch r {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth < 0 {
+				return "", false
+			}
+		}
+	}
+	if depth != 0 {
+		return "", false
+	}
+	reason := strings.TrimSpace(rest)
+	if reason == "" {
 		return "", false
 	}
 	return reason, true
@@ -91,11 +116,11 @@ func isCanonicalStatusLine(line string) bool {
 		return true
 	}
 	for _, prefix := range []string{"[STATUS: FAILED |", "[STATUS: NEEDS_FOLLOWUP |"} {
-		if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, "]") {
+		if !strings.HasPrefix(line, prefix) {
 			continue
 		}
-		reason := strings.TrimSpace(line[len(prefix) : len(line)-1])
-		return reason != "" && !strings.ContainsAny(reason, "]|")
+		_, ok := parseReasonMarkerLine(line, prefix)
+		return ok
 	}
 	return false
 }
