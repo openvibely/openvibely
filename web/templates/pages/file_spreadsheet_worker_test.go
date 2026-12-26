@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/openvibely/openvibely/web/static"
 )
 
 func TestSpreadsheetWorkerBoundsSparsePreview(t *testing.T) {
@@ -218,12 +220,14 @@ func TestSpreadsheetWorkerLoadsSheetJSOnlyWhenNeeded(t *testing.T) {
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 const XLSX = require('../../assets/file-vendor/xlsx.full.min.js');
 const worker = fs.readFileSync('../../static/dist/file-spreadsheet-worker.js', 'utf8');
+const sheets = fs.readFileSync('../../static/dist/file-sheets.js', 'utf8');
+assert.ok(sheets.includes("new Worker('" + process.argv[2] + "')"));
 function parse(text, format, expectLibrary) {
  let output, imports = 0, closed = 0;
  const context = {
   TextDecoder,
   importScripts(path) {
-   assert.equal(path, '/static/vendor/xlsx.full.min.js');
+   assert.equal(path, process.argv[1]);
    imports++;
    context.XLSX = XLSX;
   },
@@ -253,7 +257,7 @@ for (const text of [
 `
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if output, err := exec.CommandContext(ctx, node, "-e", script).CombinedOutput(); err != nil {
+	if output, err := exec.CommandContext(ctx, node, "-e", script, static.URL("vendor/xlsx.full.min.js"), static.URL("file-spreadsheet-worker.js")).CombinedOutput(); err != nil {
 		t.Fatalf("spreadsheet worker lazy parsing: %v\n%s", err, output)
 	}
 }
