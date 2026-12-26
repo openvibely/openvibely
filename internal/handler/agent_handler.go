@@ -614,6 +614,10 @@ func (h *Handler) installPluginForModalAgent(c echo.Context, pluginID, scope, ag
 	}
 	if _, remoteProject := remoteid.ServerOf(projectID); !remoteProject {
 		if _, remoteAgent := remoteid.ServerOf(agentID); !remoteAgent {
+			// Only this local fast path skips the server-admin check in actPluginOperation.
+			if err := h.requireServerAdmin(c.Request().Context()); err != nil {
+				return "", err, nil
+			}
 			return h.installPluginOnOwner(c.Request().Context(), projectID, pluginID, scope, agentID)
 		}
 	}
@@ -1362,6 +1366,9 @@ func (h *Handler) generateAgentOnOwner(ctx context.Context, projectID, descripti
 }
 
 func writePluginJSONError(c echo.Context, err error) error {
+	if errors.Is(err, authz.ErrDenied) {
+		return projectAccessResponse(c, err)
+	}
 	var reconnect reconnectError
 	var httpErr *echo.HTTPError
 	if errors.As(err, &reconnect) || errors.As(err, &httpErr) {

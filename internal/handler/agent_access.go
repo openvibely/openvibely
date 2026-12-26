@@ -59,15 +59,7 @@ func (h *Handler) authorizeSharedDefinitionResource(c echo.Context) error {
 	if !protected {
 		return nil
 	}
-	if err := h.requireCurrentOrgAdmin(c); err != nil {
-		return err
-	}
-	// Installing or removing plugins changes the entire installation.
-	switch path {
-	case "/agents/plugins/install", "/agents/plugins/uninstall":
-		return h.requireServerAdmin(c.Request().Context())
-	}
-	return nil
+	return h.requireCurrentOrgAdmin(c)
 }
 
 func (h *Handler) requireCurrentOrgAdmin(c echo.Context) error {
