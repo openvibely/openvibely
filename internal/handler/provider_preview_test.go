@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/stretchr/testify/require"
@@ -92,60 +93,41 @@ func TestProviderAPIKeyPreviewAndSave(t *testing.T) {
 	}
 }
 
-func TestProviderExpiredPreviewKeepsDraft(t *testing.T) {
-	h, e, repo := setupTestHandler(t)
-	catalog := []models.DiscoveredModel{{ID: "first", Visible: true}, {ID: "second", Visible: true}}
+func TestProviderKeyPreviewRetainedUntilSaveOrEviction(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
 	calls := 0
-	h.providerCatalogFetch = func(_ context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
+	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
 		calls++
-		require.Equal(t, "fixture-key", cfg.APIKey)
-		return catalog, nil
+		return []models.DiscoveredModel{{ID: "first", Visible: true}}, nil
 	}
 	form := url.Values{"provider": {"openai"}, "auth_method": {"api_key"}, "api_key": {"fixture-key"}}
-	rec := postForm(e, "/providers/preview", form)
-	assertCode(t, rec, 200)
-	var preview struct {
-		ID string `json:"preview_id"`
+	preview := func() string {
+		rec := postForm(e, "/providers/preview", form)
+		assertCode(t, rec, 200)
+		var result struct {
+			ID string `json:"preview_id"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+		return result.ID
 	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &preview))
-	h.expireKeyPreviewCatalog(preview.ID)
-	form.Set("preview_id", preview.ID)
-	form.Set("default_id", "second")
-	form.Set("model_settings", `[{"id":"first","context_window":64000}]`)
-
-	form.Set("api_key", "different-key")
+	oldest := preview()
+	retained := preview()
+	for id, age := range map[string]time.Duration{oldest: 2 * time.Hour, retained: time.Hour} {
+		entry := h.providerKeyPreviews[id]
+		entry.createdAt = time.Now().Add(-age)
+		h.providerKeyPreviews[id] = entry
+	}
+	for range 15 {
+		preview()
+	}
+	require.Len(t, h.providerKeyPreviews, 16)
+	form.Set("default_id", "first")
+	form.Set("preview_id", oldest)
 	assertCode(t, postForm(e, "/providers", form), 409)
-	require.Equal(t, 1, calls, "changed credentials must not trigger a refresh")
-	form.Set("api_key", "fixture-key")
-	catalog = nil
-	assertCode(t, postForm(e, "/providers", form), 502)
-	for _, missing := range []string{"first", "second"} {
-		catalog = []models.DiscoveredModel{{ID: "first", Visible: missing != "first"}, {ID: "second", Visible: missing != "second"}}
-		rec = postForm(e, "/providers", form)
-		assertCode(t, rec, 400)
-		require.Contains(t, rec.Body.String(), "preview_model_unavailable")
-		require.Contains(t, rec.Body.String(), missing)
-	}
-	cards, err := repo.ListProviderConnections(t.Context())
-	require.NoError(t, err)
-	require.Empty(t, cards)
-
-	// A new model and a different order must not move the edits to another model.
-	catalog = []models.DiscoveredModel{{ID: "third", Visible: true}, {ID: "second", Visible: true}, {ID: "first", Visible: true}}
+	form.Set("preview_id", retained)
 	assertCode(t, postForm(e, "/providers", form), 303)
-	require.Equal(t, 5, calls)
-	configs, err := repo.List(t.Context())
-	require.NoError(t, err)
-	saved := map[string]models.LLMConfig{}
-	for _, cfg := range configs {
-		saved[cfg.Model] = cfg
-	}
-	require.Contains(t, saved, "third")
-	require.True(t, saved["second"].IsDefault)
-	require.Equal(t, 64000, saved["first"].ContextWindow)
-	h.expireKeyPreviewCatalog(preview.ID) // A late timer cannot restore a consumed preview.
-	form.Set("name", "Additional")
-	assertCode(t, postForm(e, "/providers", form), 409)
+	require.Equal(t, 17, calls, "Save should reuse the hour-old catalog")
+	require.NotContains(t, h.providerKeyPreviews, retained)
 }
 
 func TestProviderAPIKeyPreviewCustomEndpoint(t *testing.T) {
@@ -158,7 +140,7 @@ func TestProviderAPIKeyPreviewCustomEndpoint(t *testing.T) {
 		io.WriteString(w, `{"data":[{"id":"test-model","name":"Endpoint model"}]}`)
 	}))
 	defer upstream.Close()
-	h, e, _ := setupTestHandler(t)
+	_, e, _ := setupTestHandler(t)
 	form := url.Values{"provider": {"local"}, "auth_method": {"api_key"}, "api_key": {"fixture-key"}, "base_url": {upstream.URL + "/v1/"}}
 	rec := postForm(e, "/providers/preview", form)
 	assertCode(t, rec, 200)
@@ -169,7 +151,6 @@ func TestProviderAPIKeyPreviewCustomEndpoint(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
 	form.Set("preview_id", result.ID)
 	form.Set("model_settings", "[]")
-	h.expireKeyPreviewCatalog(result.ID)
 	form.Set("base_url", upstream.URL+"/other")
 	assertCode(t, postForm(e, "/providers", form), 409)
 	form.Set("base_url", upstream.URL+"/v1")
@@ -204,7 +185,6 @@ func TestProviderWorkspacePreviewAndSave(t *testing.T) {
 	form.Set("auth_method", "oauth") // Hidden form selection, resolved by the server.
 	form.Set("default_id", "workspace-model")
 	form.Set("model_settings", `[{"id":"workspace-model","context_window":64000}]`)
-	h.expireKeyPreviewCatalog(preview.ID)
 	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "replacement")
 	assertCode(t, postForm(e, "/providers", form), 409)
 	cards, err := repo.ListProviderConnections(t.Context())
@@ -212,7 +192,7 @@ func TestProviderWorkspacePreviewAndSave(t *testing.T) {
 	require.Empty(t, cards)
 	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "workspace-secret")
 	assertCode(t, postForm(e, "/providers", form), 303)
-	require.Equal(t, 2, calls)
+	require.Equal(t, 1, calls)
 	configs, err := repo.List(t.Context())
 	require.NoError(t, err)
 	found := false
@@ -233,5 +213,5 @@ func TestProviderWorkspacePreviewAndSave(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	form.Set("auth_method", "api_key")
 	assertCode(t, postForm(e, "/providers/preview", form), 400)
-	require.Equal(t, 2, calls)
+	require.Equal(t, 1, calls)
 }

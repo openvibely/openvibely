@@ -78,18 +78,7 @@ func (h *Handler) fetchPreviewCatalog(ctx context.Context, cfg models.LLMConfig)
 type providerKeyPreview struct {
 	actorID, fingerprint string
 	catalog              []models.DiscoveredModel
-	expires              time.Time
-}
-
-// Release the catalog after 15 minutes. The bounded map keeps the small
-// binding so Save can refresh a draft only for the original connection.
-func (h *Handler) expireKeyPreviewCatalog(id string) {
-	h.providerRefreshMu.Lock()
-	defer h.providerRefreshMu.Unlock()
-	if preview, ok := h.providerKeyPreviews[id]; ok {
-		preview.catalog = nil
-		h.providerKeyPreviews[id] = preview
-	}
+	createdAt            time.Time
 }
 
 func (h *Handler) forgetKeyPreview(id string) {
@@ -120,8 +109,7 @@ func (h *Handler) PreviewAPIKeyModels(c echo.Context) error {
 	}
 	actor, _ := models.PrincipalFromContext(h.projectRuntimePrincipalContext(ctx))
 	id := rand.Text()
-	const lifetime = 15 * time.Minute
-	preview := providerKeyPreview{actorID: actor.UserID, fingerprint: discovery.DiscoveryFingerprint(), catalog: catalog, expires: time.Now().Add(lifetime)}
+	preview := providerKeyPreview{actorID: actor.UserID, fingerprint: discovery.DiscoveryFingerprint(), catalog: catalog, createdAt: time.Now()}
 	h.providerRefreshMu.Lock()
 	if h.providerKeyPreviews == nil {
 		h.providerKeyPreviews = make(map[string]providerKeyPreview)
@@ -129,7 +117,7 @@ func (h *Handler) PreviewAPIKeyModels(c echo.Context) error {
 	if len(h.providerKeyPreviews) >= 16 {
 		var oldest string
 		for k, p := range h.providerKeyPreviews {
-			if oldest == "" || p.expires.Before(h.providerKeyPreviews[oldest].expires) {
+			if oldest == "" || p.createdAt.Before(h.providerKeyPreviews[oldest].createdAt) {
 				oldest = k
 			}
 		}
@@ -137,7 +125,6 @@ func (h *Handler) PreviewAPIKeyModels(c echo.Context) error {
 	}
 	h.providerKeyPreviews[id] = preview
 	h.providerRefreshMu.Unlock()
-	time.AfterFunc(lifetime, func() { h.expireKeyPreviewCatalog(id) })
 	return h.renderProviderPreview(c, cfg, catalog, id)
 }
 
@@ -187,15 +174,6 @@ func (h *Handler) stageProviderModels(c echo.Context, cfg *models.LLMConfig, key
 			return echo.NewHTTPError(409, map[string]string{"code": "preview_expired", "message": "Couldn’t verify the original connection. Review your edits before reloading models."})
 		}
 		catalog = preview.catalog
-		if catalog == nil || !time.Now().Before(preview.expires) {
-			ctx, cancel := context.WithTimeout(c.Request().Context(), 45*time.Second)
-			defer cancel()
-			fresh, err := h.fetchPreviewCatalog(ctx, discovery)
-			if err != nil {
-				return err
-			}
-			catalog = fresh
-		}
 	} else {
 		modelOAuthSetups.Lock()
 		if session := modelOAuthSetups.sessions[key]; session != nil && session.config.OAuthAccessToken == cfg.OAuthAccessToken {
