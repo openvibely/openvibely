@@ -78,6 +78,24 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 					}
 					b.waitFor("mobile navbar visibility", `String(getComputedStyle(document.querySelector('.drawer-content > .navbar')).display !== 'none')`, fmt.Sprint(wantMobile))
 					b.waitFor("sidebar visibility", `String(document.getElementById('sidebar').getBoundingClientRect().right > 0)`, fmt.Sprint(!wantMobile))
+					if wantMobile {
+						if got := b.evaluate(`(() => {
+							const button = document.querySelector('.navbar label[for="sidebar-toggle"]');
+							const drawer = document.getElementById('sidebar');
+							const tasks = drawer.querySelector('[data-nav-base="/tasks"]');
+							const hit = el => {
+								const r = el.getBoundingClientRect();
+								return el.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2));
+							};
+							button.click();
+							if (drawer.getBoundingClientRect().left !== 0 || !hit(tasks)) return 'task link still moving';
+							document.querySelector('.drawer-overlay').click();
+							if (drawer.getBoundingClientRect().right > 0 || !hit(button)) return 'drawer still covering the page';
+							return 'ready';
+						})()`); got != "ready" {
+							t.Fatal(got)
+						}
+					}
 					b.waitFor("accessible label follows layout", `String(document.getElementById('alerts-nav-link').hasAttribute('aria-label'))`, fmt.Sprint(!wantMobile))
 					b.evaluate(`openVibelyHandleSystemUpdateSnapshot(railUpdate); 'ok'`)
 					b.waitFor("update snapshot respects layout", `String(document.getElementById('alerts-nav-link').getAttribute('aria-label'))`, map[bool]string{true: "null", false: "Alerts · Update available"}[wantMobile])
