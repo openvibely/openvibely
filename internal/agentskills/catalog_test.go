@@ -64,7 +64,7 @@ func TestBuildCatalog_EnumeratesStandaloneHandlesFromIndexFiles(t *testing.T) {
 	writeSkill(t, globalRoot, "review_auth", "---\n---\n\nbody")
 	writeSkill(t, projectRoot, "debug_go_tests", "---\n---\n\nbody")
 
-	cat, err := BuildCatalog("turn-1", globalRoot, projectRoot)
+	cat, err := BuildCatalogContext(t.Context(), "turn-1", globalRoot, projectRoot)
 	if err != nil {
 		t.Fatalf("build catalog: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestBuildCatalog_ProjectOverridesGlobalForSameHandle(t *testing.T) {
 	globalPath := writeSkill(t, globalRoot, "debug_go_tests", "---\n---\n\nglobal")
 	projectPath := writeSkill(t, projectRoot, "debug_go_tests", "---\n---\n\nproject")
 
-	cat, err := BuildCatalog("t", globalRoot, projectRoot)
+	cat, err := BuildCatalogContext(t.Context(), "t", globalRoot, projectRoot)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -258,7 +258,7 @@ func TestBuildCatalog_LoadsTrackedOpenVibelyProjectGuidance(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
 
 	projectRoot := filepath.Join(repoRoot, ".openvibely")
-	cat, err := BuildCatalog("t", "", projectRoot)
+	cat, err := BuildCatalogContext(t.Context(), "t", "", projectRoot)
 	if err != nil {
 		t.Fatalf("build catalog: %v", err)
 	}
@@ -298,7 +298,7 @@ func TestBuiltInSDLCAutomationBootstrapSkillsAreDisabledForRuntimeRouting(t *tes
 	}
 	builtinRoot := filepath.Clean(filepath.Join(wd, "..", "builtinskills", "builtin"))
 
-	runtimeCatalog, err := BuildCatalog("runtime", builtinRoot, "")
+	runtimeCatalog, err := BuildCatalogContext(t.Context(), "runtime", builtinRoot, "")
 	if err != nil {
 		t.Fatalf("build runtime catalog: %v", err)
 	}
@@ -677,7 +677,7 @@ func TestGitHubAutonomousSDLCDocsAlignWithBootstrapSkill(t *testing.T) {
 }
 
 func TestBuildCatalog_IgnoresMissingRoots(t *testing.T) {
-	cat, err := BuildCatalog("t", "/nonexistent/global", "/nonexistent/project")
+	cat, err := BuildCatalogContext(t.Context(), "t", "/nonexistent/global", "/nonexistent/project")
 	if err != nil {
 		t.Fatalf("missing roots should be tolerated, got %v", err)
 	}
@@ -698,7 +698,7 @@ func TestBuildCatalog_ErrorsOnUnreadableSkillsIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := BuildCatalog("t", root, ""); err == nil {
+	if _, err := BuildCatalogContext(t.Context(), "t", root, ""); err == nil {
 		t.Fatalf("expected read error for invalid SKILLS.md path")
 	}
 }
@@ -717,7 +717,7 @@ func TestBuildCatalog_RejectsHiddenTraversalAndAgentOwnedNames(t *testing.T) {
 	appendHeader(t, SkillsIndexPath(root), ".hidden")
 	appendHeader(t, SkillsIndexPath(root), "agent/owned")
 
-	cat, err := BuildCatalog("t", root, "")
+	cat, err := BuildCatalogContext(t.Context(), "t", root, "")
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -741,7 +741,7 @@ func TestBuildCatalog_RequiresSkillBody(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cat, err := BuildCatalog("t", root, "")
+	cat, err := BuildCatalogContext(t.Context(), "t", root, "")
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -759,7 +759,7 @@ func TestBuildCatalog_ExcludesDisabledSkills(t *testing.T) {
 	writeSkill(t, root, "disabled_skill", "---\nkind: openvibely.agent_skill\nversion: 1\nskill:\n    key: disabled_skill\n    enabled: false\n---\nbody")
 	writeSkill(t, root, "nil_enabled_skill", "---\nkind: openvibely.agent_skill\nversion: 1\nskill:\n    key: nil_enabled_skill\n---\nbody")
 
-	cat, err := BuildCatalog("t", root, "")
+	cat, err := BuildCatalogContext(t.Context(), "t", root, "")
 	if err != nil {
 		t.Fatalf("build catalog: %v", err)
 	}
@@ -780,7 +780,7 @@ func TestBuildCatalog_FrontmatterFallbacksDefaultToEnabled(t *testing.T) {
 	writeSkill(t, root, "missing_enabled", "---\nskill:\n  key: missing_enabled\n---\nbody")
 	writeSkill(t, root, "malformed_frontmatter", "---\nskill:\n  enabled: [\n---\nbody")
 
-	cat, err := BuildCatalog("t", root, "")
+	cat, err := BuildCatalogContext(t.Context(), "t", root, "")
 	if err != nil {
 		t.Fatalf("build catalog: %v", err)
 	}
@@ -797,7 +797,7 @@ func TestBuildCatalog_StandaloneProjectOverridePreservesDisabledFiltering(t *tes
 	writeDisabledSkill(t, globalRoot, "override_skill")
 	projectPath := writeSkill(t, projectRoot, "override_skill", "---\nskill:\n  enabled: true\n---\nproject")
 
-	cat, err := BuildCatalog("t", globalRoot, projectRoot)
+	cat, err := BuildCatalogContext(t.Context(), "t", globalRoot, projectRoot)
 	if err != nil {
 		t.Fatalf("build catalog: %v", err)
 	}
@@ -815,7 +815,7 @@ func TestRenderAndSkillsList_SkipMissingSkillBody(t *testing.T) {
 	writeSkill(t, root, "real_skill", "body")
 	appendHeader(t, SkillsIndexPath(root), "missing_skill")
 
-	available := RenderAvailableSkillsMarkdown(root, "")
+	available := RenderAvailableSkillsMarkdownContext(t.Context(), root, "")
 	if !strings.Contains(available, "## real_skill") {
 		t.Fatalf("available skills missing real skill:\n%s", available)
 	}
@@ -823,7 +823,7 @@ func TestRenderAndSkillsList_SkipMissingSkillBody(t *testing.T) {
 		t.Fatalf("available skills must skip missing body:\n%s", available)
 	}
 
-	cat, err := BuildCatalog("turn", root, "")
+	cat, err := BuildCatalogContext(t.Context(), "turn", root, "")
 	if err != nil {
 		t.Fatalf("build catalog: %v", err)
 	}
@@ -916,7 +916,7 @@ func TestRenderAvailableSkillsMarkdown_ReturnsRawIndexContent(t *testing.T) {
 	writeSkill(t, global, "implement_change", "body")
 	writeSkill(t, project, "debug_go_tests", "body")
 
-	out := RenderAvailableSkillsMarkdown(global, project)
+	out := RenderAvailableSkillsMarkdownContext(t.Context(), global, project)
 	if !strings.Contains(out, "<available_skills>") || !strings.Contains(out, "## implement_change") || !strings.Contains(out, "## debug_go_tests") {
 		t.Fatalf("rendered block missing index content:\n%s", out)
 	}
@@ -938,7 +938,7 @@ func TestRenderAvailableSkillsMarkdown_ExcludesDisabledHandles(t *testing.T) {
 	// disabled skill in project scope — must NOT appear in rendered output
 	writeDisabledSkill(t, project, "disabled_project")
 
-	out := RenderAvailableSkillsMarkdown(global, project)
+	out := RenderAvailableSkillsMarkdownContext(t.Context(), global, project)
 
 	if !strings.Contains(out, "## enabled_global") {
 		t.Errorf("expected enabled_global to be present:\n%s", out)
@@ -960,7 +960,7 @@ func TestRenderAvailableSkillsMarkdown_AllDisabledProducesEmptyFallback(t *testi
 	writeDisabledSkill(t, global, "disabled_only")
 	writeDisabledSkill(t, project, "also_disabled")
 
-	out := RenderAvailableSkillsMarkdown(global, project)
+	out := RenderAvailableSkillsMarkdownContext(t.Context(), global, project)
 
 	if strings.Contains(out, "## disabled_only") || strings.Contains(out, "## also_disabled") {
 		t.Errorf("disabled skills must NOT appear:\n%s", out)
@@ -1016,7 +1016,7 @@ func TestRenderAvailableSkillsMarkdown_DoesNotLeakAlwaysUseFrontmatter(t *testin
 		t.Fatalf("write SKILLS.md with frontmatter: %v", writeErr)
 	}
 
-	out := RenderAvailableSkillsMarkdown("", root)
+	out := RenderAvailableSkillsMarkdownContext(t.Context(), "", root)
 
 	// The skill H2 entry must be visible.
 	if !strings.Contains(out, "## guidance_skill") {
@@ -1041,9 +1041,9 @@ func BenchmarkBuildCatalogProductionShape(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		cat, err := BuildCatalog("bench", root, "")
+		cat, err := BuildCatalogContext(b.Context(), "bench", root, "")
 		if err != nil {
-			b.Fatalf("BuildCatalog: %v", err)
+			b.Fatalf("BuildCatalogContext: %v", err)
 		}
 		if got := len(cat.Entries()); got != benchmarkSkillCount {
 			b.Fatalf("entries = %d, want %d", got, benchmarkSkillCount)
@@ -1056,14 +1056,14 @@ func BenchmarkLifecycleCatalogAndAvailableIndexProductionShape(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		cat, err := BuildCatalog("bench", root, "")
+		cat, err := BuildCatalogContext(b.Context(), "bench", root, "")
 		if err != nil {
-			b.Fatalf("BuildCatalog: %v", err)
+			b.Fatalf("BuildCatalogContext: %v", err)
 		}
 		if got := len(cat.Entries()); got != benchmarkSkillCount {
 			b.Fatalf("entries = %d, want %d", got, benchmarkSkillCount)
 		}
-		out := RenderAvailableSkillsMarkdown(root, "")
+		out := RenderAvailableSkillsMarkdownContext(b.Context(), root, "")
 		if !strings.Contains(out, "## skill_000") || !strings.Contains(out, "## skill_199") {
 			b.Fatalf("rendered index missing expected handles")
 		}
@@ -1108,18 +1108,22 @@ func TestDisabledProjectOverrideCannotRevealGlobalSkill(t *testing.T) {
 	global, project := t.TempDir(), t.TempDir()
 	writeSkill(t, global, "documents", "Global instructions")
 	writeDisabledSkill(t, project, "documents")
-	catalog, err := BuildCatalog("turn", global, project)
+	catalog, err := BuildCatalogContext(t.Context(), "turn", global, project)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := catalog.Lookup("documents"); ok {
 		t.Fatal("disabled project override exposed global instructions")
 	}
-	if strings.Contains(RenderCatalogMarkdown(catalog), "documents") {
+	rendered, err := RenderCatalogMarkdownContext(t.Context(), catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rendered, "documents") {
 		t.Fatal("disabled skill appeared in main-model index")
 	}
 	writeSkill(t, project, "documents", "Enabled project instructions")
-	refreshed, err := BuildCatalog("next", global, project)
+	refreshed, err := BuildCatalogContext(t.Context(), "next", global, project)
 	if err != nil {
 		t.Fatal(err)
 	}
