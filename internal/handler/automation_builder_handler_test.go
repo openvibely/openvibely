@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"testing"
@@ -24,7 +23,7 @@ func TestAutomationBuilderActionInstructionsSubmission(t *testing.T) {
 	require.NoError(t, err)
 	seed.Name = "Instruction mapping"
 	seed.Nodes = []models.AutomationDraftNode{{Key: "task", Name: "Task", Type: models.AutomationNodeAgentTask, Role: "task", Config: map[string]any{"prompt": "Review changes.", "category": "backlog", "priority": 2}}}
-	saved, err := compiler.Save(context.Background(), service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: seed})
+	saved, err := compiler.Save(targetOwnerContext(t), service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: seed})
 	require.NoError(t, err)
 
 	for _, route := range []struct{ name, path string }{

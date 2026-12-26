@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,9 +12,9 @@ import (
 )
 
 func TestMaintenanceRejectsConcurrentTaskMemoryChanges(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo := t.TempDir()
-	task := memory.RuntimeTools(repo, true, true)
+	task := memory.RuntimeToolsForDir(projectMemoryDir(ctx, repo), true, true)
 	taskCall := func(name string, args map[string]string) string {
 		t.Helper()
 		data, err := json.Marshal(args)
@@ -73,7 +72,7 @@ func TestMaintenanceRejectsConcurrentTaskMemoryChanges(t *testing.T) {
 }
 
 func TestScopedFilesMemoryLimitedReadTracksWholeFile(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	repo := t.TempDir()
 	_, rt, err := buildScopedFilesRuntimeTools(ctx, "project", repo, models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely/memories", Permissions: []string{"read_write"}}}})
 	require.NoError(t, err)

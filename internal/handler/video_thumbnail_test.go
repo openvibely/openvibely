@@ -41,7 +41,7 @@ func TestGeneratedVideoThumbnailAndPlayback(t *testing.T) {
 	execution := tc.CreateExecution(task.ID, "").Build()
 	f := &models.GeneratedFile{ProjectID: project.ID, ExecutionID: execution.ID, FileName: "clip.mp4", FilePath: filepath.Join(uploadsDir, "clip.mp4"), MediaType: "video/mp4"}
 	data := cachedVideoFixture(t, f.FilePath)
-	require.NoError(t, tc.handler.attachmentRepo.CreateGeneratedFile(t.Context(), f))
+	require.NoError(t, tc.handler.attachmentRepo.CreateGeneratedFile(targetOwnerContext(t), f))
 	base := "/files/" + f.ID + "?project_id=" + project.ID
 	response := tc.HTTP().Get(base + "&thumbnail=1").Execute()
 	require.Equal(t, 200, response.Code)
@@ -55,12 +55,12 @@ func TestGeneratedVideoThumbnailAndPlayback(t *testing.T) {
 		require.Equal(t, "original video", original.Body.String())
 	}
 	require.Equal(t, 404, tc.HTTP().Get("/files/"+f.ID+"?thumbnail=1&project_id="+tc.CreateProject().Build().ID).Execute().Code)
-	deleted, deleteErr := tc.handler.taskSvc.DeleteWithResult(t.Context(), task.ID)
+	deleted, deleteErr := tc.handler.taskSvc.DeleteWithResult(targetOwnerContext(t), task.ID)
 	require.NoError(t, deleteErr)
 	require.True(t, deleted)
 	require.NoFileExists(t, filecontent.VideoThumbnailPath(f.FilePath))
 	// A request that resolved the file just before deletion must not recreate its JPEG.
-	_, err := tc.handler.taskSvc.VideoThumbnail(t.Context(), task.ID, f.FilePath)
+	_, err := tc.handler.taskSvc.VideoThumbnail(targetOwnerContext(t), task.ID, f.FilePath)
 	require.ErrorIs(t, err, service.ErrTaskNotFoundInProject)
 	require.NoFileExists(t, filecontent.VideoThumbnailPath(f.FilePath))
 }
@@ -88,7 +88,9 @@ func testRemoteVideoThumbnail(t *testing.T, cached bool) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code)
 	sid := savedServerID(t, h)
-	require.Eventually(t, func() bool { return h.remoteSignedIn(t.Context(), sid) && !h.remoteDown(t.Context(), sid) }, 5*time.Second, 50*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return h.remoteSignedIn(targetOwnerContext(t), sid) && !h.remoteDown(targetOwnerContext(t), sid)
+	}, 5*time.Second, 50*time.Millisecond)
 	dir := t.TempDir()
 	clip, err := os.ReadFile("../service/testdata/computer-media/h264-aac.mp4")
 	require.NoError(t, err)
@@ -97,7 +99,7 @@ func testRemoteVideoThumbnail(t *testing.T, cached bool) {
 		name := fmt.Sprintf("clip-%d.mp4", i)
 		att := &models.Attachment{TaskID: task.ID, FileName: name, FilePath: filepath.Join(dir, name), MediaType: "video/mp4"}
 		require.NoError(t, os.WriteFile(att.FilePath, clip, 0600))
-		require.NoError(t, owner.attachmentRepo.Create(t.Context(), att))
+		require.NoError(t, owner.attachmentRepo.Create(targetOwnerContext(t), att))
 		selected = att
 	}
 	poster := filecontent.VideoThumbnailPath(selected.FilePath)
@@ -133,6 +135,6 @@ func testRemoteVideoThumbnail(t *testing.T, cached bool) {
 	playback := get("&raw=1")
 	require.Equal(t, "private, no-store", playback.Header().Get("Cache-Control"))
 	require.Equal(t, original, playback.Body.Bytes())
-	_, res := runAction[thumbnailResult](t, owner, models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}), "file.video_thumbnail", fileReadArgs{Kind: fileKindAttachment, ID: selected.ID, ProjectID: createProject(t, owner, "Other").ID})
+	_, res := runAction[thumbnailResult](t, owner, models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "file.video_thumbnail", fileReadArgs{Kind: fileKindAttachment, ID: selected.ID, ProjectID: createProject(t, owner, "Other").ID})
 	require.Equal(t, "status:404", res.Code)
 }

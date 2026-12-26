@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -71,12 +70,12 @@ func BenchmarkValidateRepoPathsProjectionFileBacked(b *testing.B) {
 		fixture := newValidationProjectionFixture(b, projectCount)
 		b.Run(fmt.Sprintf("%d_projects/project_load", projectCount), func(b *testing.B) {
 			fixture.counter.SetEnabled(false)
-			if _, err := fixture.projectRepo.ListRepoValidationProjects(context.Background()); err != nil {
+			if _, err := fixture.projectRepo.ListRepoValidationProjects(testOrgContext(b)); err != nil {
 				b.Fatalf("warm compact project load: %v", err)
 			}
 			fixture.counter.Reset()
 			fixture.counter.SetEnabled(true)
-			if _, err := fixture.projectRepo.ListRepoValidationProjects(context.Background()); err != nil {
+			if _, err := fixture.projectRepo.ListRepoValidationProjects(testOrgContext(b)); err != nil {
 				b.Fatalf("count compact project load: %v", err)
 			}
 			statementCount := fixture.counter.Snapshot().Requests
@@ -85,7 +84,7 @@ func BenchmarkValidateRepoPathsProjectionFileBacked(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if _, err := fixture.projectRepo.ListRepoValidationProjects(context.Background()); err != nil {
+				if _, err := fixture.projectRepo.ListRepoValidationProjects(testOrgContext(b)); err != nil {
 					b.Fatalf("compact project load: %v", err)
 				}
 			}
@@ -96,12 +95,12 @@ func BenchmarkValidateRepoPathsProjectionFileBacked(b *testing.B) {
 
 		b.Run(fmt.Sprintf("%d_projects/complete_validation", projectCount), func(b *testing.B) {
 			fixture.counter.SetEnabled(false)
-			if got := fixture.projectSvc.ValidateRepoPaths(context.Background()); len(got) != 0 {
+			if got := fixture.projectSvc.ValidateRepoPaths(testOrgContext(b)); len(got) != 0 {
 				b.Fatalf("warm validation warnings = %v", got)
 			}
 			fixture.counter.Reset()
 			fixture.counter.SetEnabled(true)
-			if got := fixture.projectSvc.ValidateRepoPaths(context.Background()); len(got) != 0 {
+			if got := fixture.projectSvc.ValidateRepoPaths(testOrgContext(b)); len(got) != 0 {
 				b.Fatalf("count validation warnings = %v", got)
 			}
 			statementCount := fixture.counter.Snapshot().Requests
@@ -109,7 +108,7 @@ func BenchmarkValidateRepoPathsProjectionFileBacked(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if got := fixture.projectSvc.ValidateRepoPaths(context.Background()); len(got) != 0 {
+				if got := fixture.projectSvc.ValidateRepoPaths(testOrgContext(b)); len(got) != 0 {
 					b.Fatalf("validation warnings = %v", got)
 				}
 			}
@@ -139,7 +138,7 @@ func newValidationProjectionFixture(tb testing.TB, projectCount int) *validation
 
 func seedValidationProjectionProjects(tb testing.TB, env *teststores.Env, projectCount int, repoPath string) {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(tb)
 	if err := env.Fixtures.RemoveAllProjects(ctx); err != nil {
 		tb.Fatal(err)
 	}
@@ -196,7 +195,7 @@ func (fixture *validationProjectionFixture) measureProjectLoad(tb testing.TB) va
 	runtime.ReadMemStats(&before)
 	startedAt := time.Now()
 	for range validationProjectionIterations {
-		if _, err := fixture.projectRepo.ListRepoValidationProjects(context.Background()); err != nil {
+		if _, err := fixture.projectRepo.ListRepoValidationProjects(testOrgContext(tb)); err != nil {
 			tb.Fatalf("compact project load: %v", err)
 		}
 	}
@@ -215,7 +214,7 @@ func (fixture *validationProjectionFixture) measureCompleteValidation(tb testing
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	startedAt := time.Now()
-	if got := fixture.projectSvc.ValidateRepoPaths(context.Background()); len(got) != 0 {
+	if got := fixture.projectSvc.ValidateRepoPaths(testOrgContext(tb)); len(got) != 0 {
 		tb.Fatalf("compact validation warnings = %v", got)
 	}
 	elapsed := time.Since(startedAt)
@@ -231,7 +230,7 @@ func (fixture *validationProjectionFixture) countProjectLoadStatements(tb testin
 	tb.Helper()
 	fixture.counter.Reset()
 	fixture.counter.SetEnabled(true)
-	if _, err := fixture.projectRepo.ListRepoValidationProjects(context.Background()); err != nil {
+	if _, err := fixture.projectRepo.ListRepoValidationProjects(testOrgContext(tb)); err != nil {
 		tb.Fatalf("count compact project load: %v", err)
 	}
 	fixture.counter.SetEnabled(false)
@@ -242,7 +241,7 @@ func (fixture *validationProjectionFixture) countCompleteValidationStatements(tb
 	tb.Helper()
 	fixture.counter.Reset()
 	fixture.counter.SetEnabled(true)
-	if got := fixture.projectSvc.ValidateRepoPaths(context.Background()); len(got) != 0 {
+	if got := fixture.projectSvc.ValidateRepoPaths(testOrgContext(tb)); len(got) != 0 {
 		tb.Fatalf("compact validation warnings = %v", got)
 	}
 	fixture.counter.SetEnabled(false)
@@ -257,7 +256,7 @@ func (fixture *validationProjectionFixture) selectedBytes(tb testing.TB) int {
 
 func validationCompactSelectedBytes(tb testing.TB, repo persistence.ProjectStore) int {
 	tb.Helper()
-	projects, err := repo.ListRepoValidationProjects(context.Background())
+	projects, err := repo.ListRepoValidationProjects(testOrgContext(tb))
 	if err != nil {
 		tb.Fatalf("compact project rows for selected-byte metric: %v", err)
 	}

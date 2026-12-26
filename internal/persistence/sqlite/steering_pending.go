@@ -7,7 +7,7 @@ func (r *ThreadInputRepo) HasPendingSteering(ctx context.Context, execID string)
 	var exists bool
 	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM thread_inputs
-		WHERE run_execution_id = ? AND turn_id = ?
+		WHERE `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+` AND run_execution_id = ? AND turn_id = ?
 		  AND input_mode = 'steering' AND input_status = 'pending' AND edit_hold = 0
 		  AND COALESCE(expected_turn_id, '') != ''
 		  AND NOT EXISTS (

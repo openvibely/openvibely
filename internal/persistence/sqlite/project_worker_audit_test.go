@@ -11,7 +11,7 @@ import (
 
 func TestProjectWorkerLimitAuditRollbackAndRevocation(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewProjectRepo(db)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	project := &models.Project{Name: "Worker limits"}
@@ -59,7 +59,7 @@ func TestProjectWorkerLimitAuditRollbackAndRevocation(t *testing.T) {
 
 func TestProjectWorkerLimitSurvivesStaleSettingsSave(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewProjectRepo(db)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	require.NoError(t, NewOrganizationRepo(db).InitializeServerAdmin(ctx, true))

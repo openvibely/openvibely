@@ -39,7 +39,7 @@ func TestChannelsConfigureSendResponses(t *testing.T) {
 					}
 					t.Run(tc.name+"/"+mode, func(t *testing.T) {
 						h, e, _ := setupTestHandler(t)
-						ctx := context.Background()
+						ctx := targetOwnerContext(t)
 						if tc.existing != "" {
 							if err := h.settingsRepo.Set(ctx, channel.key, tc.existing); err != nil {
 								t.Fatal(err)

@@ -1,6 +1,7 @@
 package sqlite_test
 
 import (
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"strings"
@@ -12,18 +13,18 @@ func TestChannelRuntimeModelProjections(t *testing.T) {
 	r := sqlite.NewStores(db, nil).LLMConfigs
 	c.SetEnabled(true)
 	for i := 0; i < 2; i++ {
-		if _, err := r.ListRuntimeSummaries(t.Context()); err != nil {
+		if _, err := r.ListRuntimeSummaries(persistence.WithServerMaintenance(t.Context())); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := r.GetRuntimeSummary(t.Context(), "", "missing"); err != nil {
+	if _, err := r.GetRuntimeSummary(persistence.WithServerMaintenance(t.Context()), "", "missing"); err != nil {
 		t.Fatal(err)
 	}
 	c.SetEnabled(false)
 	assertChannelModelStatusStatementsCompact(t, c.Statements())
 	c.Reset()
 	c.SetEnabled(true)
-	if _, err := r.ListTaskCreationSelectionOptions(t.Context()); err != nil {
+	if _, err := r.ListTaskCreationSelectionOptions(persistence.WithServerMaintenance(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	c.SetEnabled(false)

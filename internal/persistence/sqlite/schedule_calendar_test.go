@@ -17,7 +17,7 @@ func TestScheduleCalendarBulkPauseIsAtomicAndUndoPreservesPriorPause(t *testing.
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	now := time.Now().UTC().Truncate(time.Second)
 	var ids []string
 	task := createTestTask(t, tasks)
@@ -52,7 +52,7 @@ func TestScheduleCalendarDateSkipsAndProjectPause(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	loc, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	day := time.Date(2026, 3, 8, 0, 0, 0, 0, loc) // 23-hour DST day
@@ -106,7 +106,7 @@ func TestScheduleCalendarResumeDoesNotReplayMissedRuns(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	now := time.Now().UTC()
 	task := createTestTask(t, tasks)
 	for _, repeat := range []models.RepeatType{models.RepeatOnce, models.RepeatMinutes} {
@@ -131,7 +131,7 @@ func TestCalendarDispatchAdmissionRechecksBlackout(t *testing.T) {
 			repo := NewScheduleRepo(db)
 			tasks := NewTaskRepo(db, nil)
 			task := createTestTask(t, tasks)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			now := time.Now().UTC().Truncate(time.Second)
 			schedule := &models.Schedule{TaskID: task.ID, RunAt: now, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
 			require.NoError(t, repo.Create(ctx, schedule))
@@ -194,7 +194,7 @@ func TestAutomationCalendarAdmissionRechecksBlackout(t *testing.T) {
 			if action == "skip" {
 				request.Skips = []models.ScheduleSkip{{ScheduleID: schedule.ID, StartAt: schedule.NextRun.Unix(), EndAt: now.Add(time.Hour).Unix()}}
 			}
-			_, err = schedules.ApplyCalendarAction(ctx, fixture.ProjectID, request, now)
+			_, err = schedules.ApplyCalendarAction(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), fixture.ProjectID, request, now)
 			require.NoError(t, err)
 			invocation, dispatch, err := NewAutomationRepo(db).ClaimScheduledOccurrence(ctx, schedule, now, schedule.ComputeNextRun(now))
 			require.ErrorIs(t, err, persistence.ErrAutomationScheduleChanged)
@@ -210,7 +210,7 @@ func TestAutomationCalendarAdmissionRechecksBlackout(t *testing.T) {
 func TestCalendarAdmissionReleasePreservesLaterEdit(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := createTestTask(t, NewTaskRepo(db, nil))
 	now := time.Now().UTC().Truncate(time.Second)
 	schedule := &models.Schedule{TaskID: task.ID, RunAt: now, RepeatType: models.RepeatHours, RepeatInterval: 1, Enabled: true}
@@ -239,7 +239,7 @@ func TestCalendarAdmissionReleasePreservesLaterEdit(t *testing.T) {
 
 func TestCalendarAdmissionSurvivesLostWorkerAndStartsExactlyOnce(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
 	task := createTestTask(t, tasks)
@@ -294,7 +294,7 @@ func TestCalendarAdmissionSurvivesLostWorkerAndStartsExactlyOnce(t *testing.T) {
 
 func TestCalendarAdmissionCancelledBeforeRecovery(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
 	task := createTestTask(t, tasks)
@@ -318,7 +318,7 @@ func TestCalendarAdvanceRechecksRestoredOccurrence(t *testing.T) {
 	for _, mode := range []string{"skip", "pause_all"} {
 		t.Run(mode, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
 			now := time.Now().UTC().Truncate(time.Second)
@@ -353,7 +353,7 @@ func TestScheduleCalendarAllProjectsAtomicUndo(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES ('second','Second')`)
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -402,7 +402,7 @@ func TestScheduleCalendarAllProjectsAtomicUndo(t *testing.T) {
 func TestScheduleCalendarAllProjectsUndoOmitsUnchangedProjects(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES ('second','Second')`)
 	require.NoError(t, err)
 	now := time.Now().UTC()
@@ -426,7 +426,7 @@ func TestScheduleCalendarMixedProjectPausesAndRestore(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES ('second','Second')`)
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -487,7 +487,7 @@ func TestScheduleCalendarClaimPersistsMonthlySpringForwardNextRun(t *testing.T) 
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	loc, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	restore := time.Local
@@ -534,9 +534,9 @@ INSERT INTO project_members VALUES('default','calendar-editor','editor'),('secon
 			now := friday.AddDate(0, 0, -7)
 			create := func(project string, at time.Time, repeat models.RepeatType) string {
 				task := &models.Task{ProjectID: project, Title: project + at.String(), Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
-				require.NoError(t, tasks.Create(ctx, task))
+				require.NoError(t, tasks.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task))
 				schedule := &models.Schedule{TaskID: task.ID, RunAt: at, RepeatType: repeat, RepeatInterval: 1, Enabled: true}
-				require.NoError(t, repo.Create(ctx, schedule))
+				require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), schedule))
 				return schedule.ID
 			}
 			create("default", friday.AddDate(0, 0, -4), models.RepeatWeekly)
@@ -596,7 +596,7 @@ func TestScheduleAdvanceUsesMoveAfterDueRead(t *testing.T) {
 	for _, path := range []string{"dispatch", "skip", "automation", "running"} {
 		t.Run(path, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			repo := NewScheduleRepo(db)
 			tasks := NewTaskRepo(db, nil)
 			due := time.Date(2036, 1, 7, 6, 0, 0, 0, time.UTC)
@@ -653,7 +653,7 @@ func TestScheduleAdvanceUsesMoveAfterDueRead(t *testing.T) {
 }
 
 func TestScheduleTimezonePreservesIndividualSkip(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -687,7 +687,7 @@ func TestScheduleTimezonePreservesIndividualSkip(t *testing.T) {
 }
 
 func TestScheduleTimezoneKeepsAdjacentSkippedHours(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -711,7 +711,7 @@ func TestScheduleTimezoneKeepsAdjacentSkippedHours(t *testing.T) {
 }
 
 func TestScheduleCadenceDoesNotReplayRunCompletedEarly(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -746,7 +746,7 @@ func TestScheduleCadenceDoesNotReplayRunCompletedEarly(t *testing.T) {
 func TestScheduleDragPreservesIndividualSkip(t *testing.T) {
 	for _, repeat := range []models.RepeatType{models.RepeatOnce, models.RepeatDaily, models.RepeatHours} {
 		t.Run(string(repeat), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
@@ -799,7 +799,7 @@ func TestScheduleDragPreservesIndividualSkip(t *testing.T) {
 }
 
 func TestScheduleGroupDragMovesOnlyIndividualSkip(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -840,7 +840,7 @@ func TestScheduleDragIntoSkippedHourAndUndo(t *testing.T) {
 	for _, minutes := range []int{90, 20} {
 		interval := time.Duration(minutes) * time.Minute
 		t.Run(interval.String(), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
@@ -878,7 +878,7 @@ func TestScheduleDragIntoSkippedHourAndUndo(t *testing.T) {
 }
 
 func TestScheduleAllProjectsDragKeepsSkipsInOwningProjects(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	tasks := NewTaskRepo(db, nil)
@@ -922,7 +922,7 @@ func TestScheduleSkippedDragIntoRestoredHour(t *testing.T) {
 	for _, minutes := range []int{90, 20} {
 		interval := time.Duration(minutes) * time.Minute
 		t.Run(interval.String(), func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
@@ -979,7 +979,7 @@ func TestScheduleTimezoneSkipOverridesOnlyConflictingRestore(t *testing.T) {
 	for _, minutes := range []int{60, 20} {
 		interval := time.Duration(minutes) * time.Minute
 		t.Run(interval.String(), func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1028,7 +1028,7 @@ func TestScheduleTimezoneSkipOverridesOnlyConflictingRestore(t *testing.T) {
 }
 
 func TestScheduleGroupedDragUndoKeepsRestoredRun(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1079,7 +1079,7 @@ func TestScheduleCadenceSkipsOnlyOriginalRuns(t *testing.T) {
 		{models.RepeatHours, 1, 30}, {models.RepeatMinutes, 30, 15},
 	} {
 		t.Run(string(tc.repeat), func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1139,7 +1139,7 @@ func TestScheduleOriginalSkippedRunsIncludesMovedSlots(t *testing.T) {
 }
 
 func TestScheduleCadenceKeepsGroupedRestore(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1176,7 +1176,7 @@ func TestScheduleCadenceKeepsGroupedRestore(t *testing.T) {
 }
 
 func TestScheduleTimezoneKeepsGroupedRestore(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1210,7 +1210,7 @@ func TestScheduleTimezoneKeepsGroupedRestore(t *testing.T) {
 }
 
 func TestScheduleTimezoneGroupedSkipAcrossDST(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
 	task := createTestTask(t, NewTaskRepo(db, nil))
@@ -1243,10 +1243,108 @@ func TestScheduleTimezoneGroupedSkipAcrossDST(t *testing.T) {
 	}
 }
 
+func TestScheduleCalendarMutationOwnership(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('second','Second');
+ INSERT INTO projects(id,name) VALUES ('p2','Other');
+ UPDATE project_organizations SET org_id='second' WHERE project_id='p2';
+ INSERT INTO users(id,username) VALUES('editor','editor');
+ INSERT INTO org_memberships VALUES('default','editor','member');
+ INSERT INTO project_members VALUES('default','editor','editor')`)
+	require.NoError(t, err)
+	ctx := t.Context()
+	local := persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)
+	other := persistence.WithMaintenanceOrg(ctx, "second")
+	editor := models.WithPrincipal(ctx, models.Principal{UserID: "editor", OrgID: models.DefaultOrgID})
+	now := time.Now().UTC().Truncate(time.Second)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: now.Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, repo.Create(local, schedule))
+	pause := models.ScheduleCalendarAction{Action: "pause", ScheduleIDs: []string{schedule.ID}}
+	skip := models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{{StartAt: now.Unix(), EndAt: now.Add(2 * time.Hour).Unix()}}}
+	undo, err := repo.ApplyCalendarAction(editor, "default", pause, now)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE project_members SET role='viewer' WHERE user_id='editor'`)
+	require.NoError(t, err)
+	for _, caller := range []context.Context{ctx, other, editor} {
+		for _, a := range []models.ScheduleCalendarAction{undo, skip, {Action: "pause_all"}} {
+			_, err = repo.ApplyCalendarAction(caller, "default", a, now)
+			require.ErrorIs(t, err, persistence.ErrProjectDenied)
+		}
+	}
+	_, err = repo.ApplyCalendarAction(ctx, models.AllProjectsID, skip, now)
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	_, err = repo.ApplyCalendarAction(other, models.AllProjectsID, skip, now)
+	require.NoError(t, err)
+	state, err := repo.CalendarState(other, "p2")
+	require.NoError(t, err)
+	require.Len(t, state.Skips, 1)
+	state, err = repo.CalendarState(local, "default")
+	require.NoError(t, err)
+	require.Empty(t, state.Skips)
+	require.False(t, state.Paused)
+	saved, err := repo.GetByID(local, schedule.ID)
+	require.NoError(t, err)
+	require.False(t, saved.Enabled)
+	_, err = repo.ApplyCalendarAction(local, "default", undo, now)
+	require.NoError(t, err)
+	saved, err = repo.GetByID(local, schedule.ID)
+	require.NoError(t, err)
+	require.True(t, saved.Enabled)
+}
+
+func TestScheduleUpdateProtectsPendingSkips(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('other','Other');
+ INSERT INTO users(id,username) VALUES('viewer','viewer');
+ INSERT INTO org_memberships VALUES('default','viewer','member');
+ INSERT INTO project_members VALUES('default','viewer','viewer')`)
+	require.NoError(t, err)
+	at := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
+	now := at.Add(-24 * time.Hour)
+	s := models.Schedule{TaskID: task.ID, Timezone: "America/New_York", RunAt: at, NextRun: &at, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &s))
+	skip := models.ScheduleSkip{ScheduleID: s.ID, StartAt: at.Unix(), EndAt: at.Unix() + 1}
+	_, err = repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{skip}}, now)
+	require.NoError(t, err)
+	updated := s.WithRecurringTimezone("America/Los_Angeles", now)
+	rejected := func(c context.Context) {
+		t.Helper()
+		updateErr := repo.Update(c, &updated)
+		saved, err := repo.GetByID(ctx, s.ID)
+		require.NoError(t, err)
+		require.Equal(t, s.Timezone, saved.Timezone)
+		suppressed, _, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+		require.NoError(t, err)
+		require.True(t, suppressed)
+		suppressed, _, err = repo.SuppressedOccurrence(ctx, s.ID, updated.RunAt)
+		require.NoError(t, err)
+		require.False(t, suppressed)
+		require.ErrorIs(t, updateErr, persistence.ErrNotFound)
+	}
+	rejected(t.Context())
+	rejected(persistence.WithMaintenanceOrg(t.Context(), "other"))
+	rejected(models.WithPrincipal(t.Context(), models.Principal{UserID: "viewer", OrgID: models.DefaultOrgID}))
+	// Simulate a zero-row update after the authorized skip adjustment.
+	_, err = db.Exec(`CREATE TRIGGER ignore_schedule BEFORE UPDATE ON schedules BEGIN SELECT RAISE(IGNORE); END`)
+	require.NoError(t, err)
+	rejected(ctx)
+	_, err = db.Exec(`DROP TRIGGER ignore_schedule`)
+	require.NoError(t, err)
+	require.NoError(t, repo.Update(ctx, &updated))
+	suppressed, _, err := repo.SuppressedOccurrence(ctx, s.ID, updated.RunAt)
+	require.NoError(t, err)
+	require.True(t, suppressed)
+}
+
 func TestScheduleMonthlyIntervalRoundTripKeepsPendingFebruary(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	task := createTestTask(t, NewTaskRepo(db, nil))
 	for _, year := range []int{2027, 2028} {
 		for _, intervals := range [][]int{{1, 2}, {12, 1}} {

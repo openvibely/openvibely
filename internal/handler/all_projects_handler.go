@@ -7,6 +7,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -21,7 +22,7 @@ func (h *Handler) allProjectsScope(next echo.HandlerFunc) echo.HandlerFunc {
 		if instanceSettingsPath(path) || instanceAccountProjection(c) {
 			return next(c)
 		}
-		workspaceEntry := path == "/chat" || path == "/tasks" || path == "/tasks/new" || path == "/analytics" || path == "/automations" || path == "/upcoming" || path == "/history" || path == "/alerts" || path == "/schedule" || path == "/skills" || path == "/agents" || path == "/channels"
+		workspaceEntry := path == "/chat" || path == "/tasks" || path == "/tasks/new" || path == "/analytics" || path == "/automations" || path == "/upcoming" || path == "/history" || path == "/alerts" || path == "/schedule" || path == "/skills" || path == "/agents" || path == "/channels" || path == "/channels/permissions"
 		if c.Request().Method == http.MethodGet && !isHTMX(c) && workspaceEntry && c.QueryParam("project_id") == "" && h.settingsRepo != nil {
 			selected, err := h.settingsRepo.Get(c.Request().Context(), uiPreferenceSelectedProjectIDKey)
 			if err == nil && models.IsAggregateProject(selected) {
@@ -222,7 +223,7 @@ func (h *Handler) sharedProjectMissing(c echo.Context) error {
 			return err
 		}
 		// Only servers that reconnect on their own are worth waiting for.
-		userID := principalUserID(r.Context())
+		userID := remote.SessionOwner(r.Context())
 		restoring := h.restoring()
 		var names []string
 		for id, name := range waiting {

@@ -26,9 +26,11 @@ func (w *WorkerService) loadSkillCatalog(ctx context.Context, task models.Task) 
 		if !agent.Enabled || agent.ArchivedAt != nil || agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
 			return agentskills.NewCatalog(task.ID, nil), nil
 		}
-		return agentskills.BuildAgentCatalogContext(ctx, task.ID, w.globalSkillRoot, projectRoot, agent.Key)
+		roots := AgentReadRoots(ctx, w.globalSkillRoot, projectRoot, agent.Key)
+		return agentskills.BuildAgentCatalogContext(ctx, task.ID, roots.Global, roots.Project, agent.Key)
 	}
-	return agentskills.BuildCatalogContext(ctx, task.ID, w.globalSkillRoot, projectRoot)
+	roots := AgentFileRoots(ctx, w.globalSkillRoot, projectRoot)
+	return agentskills.BuildCatalogContext(ctx, task.ID, roots.Global, roots.Project)
 }
 
 func (w *WorkerService) renderAvailableSkillsForTask(ctx context.Context, task models.Task, projectRoot string) string {
@@ -36,12 +38,14 @@ func (w *WorkerService) renderAvailableSkillsForTask(ctx context.Context, task m
 		if !agent.Enabled || agent.ArchivedAt != nil || agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
 			return ""
 		}
-		return agentskills.RenderAvailableAgentSkillsMarkdownContext(ctx, w.globalSkillRoot, projectRoot, agent.Key)
+		roots := AgentReadRoots(ctx, w.globalSkillRoot, projectRoot, agent.Key)
+		return agentskills.RenderAvailableAgentSkillsMarkdownContext(ctx, roots.Global, roots.Project, agent.Key)
 	}
-	return agentskills.RenderAvailableSkillsMarkdownContext(ctx, w.globalSkillRoot, projectRoot)
+	roots := AgentFileRoots(ctx, w.globalSkillRoot, projectRoot)
+	return agentskills.RenderAvailableSkillsMarkdownContext(ctx, roots.Global, roots.Project)
 }
 
-func (w *WorkerService) buildLifecycleReadRuntimeTools(task models.Task, catalog *agentskills.Catalog) *llmcontracts.RuntimeTools {
+func (w *WorkerService) buildLifecycleReadRuntimeTools(ctx context.Context, task models.Task, catalog *agentskills.Catalog) *llmcontracts.RuntimeTools {
 	if catalog == nil {
 		return nil
 	}
@@ -53,8 +57,9 @@ func (w *WorkerService) buildLifecycleReadRuntimeTools(task models.Task, catalog
 		if w.agentRepo != nil {
 			inspector = newAgentInspector(w.agentRepo, w.lifecycleRepo, w.CurrentLifecycleCatalog)
 		}
-		projectRoot := projectSkillRoot(context.Background(), w.projectRepo, task.ProjectID)
-		tools = agentskills.SkillRuntimeTools(catalog, w.globalSkillRoot, projectRoot, inspector)
+		projectRoot := projectSkillRoot(ctx, w.projectRepo, task.ProjectID)
+		roots := AgentFileRoots(ctx, w.globalSkillRoot, projectRoot)
+		tools = agentskills.SkillRuntimeTools(catalog, roots.Global, roots.Project, inspector)
 	}
 	return w.instrumentSkillRuntimeTools(tools, catalog, skillAnalyticsContext{ProjectID: task.ProjectID, TaskID: task.ID, Source: models.SkillEventSourceLifecycleHook, Surface: models.SkillSurfaceLifecycleHook})
 }
@@ -79,7 +84,7 @@ func (w *WorkerService) buildTaskMemoryRuntimeTools(ctx context.Context, task mo
 	if strings.TrimSpace(repoPath) == "" {
 		return nil
 	}
-	return memory.SelectedMemoryRuntimeTools(repoPath, memories)
+	return memory.SelectedMemoryRuntimeToolsForDir(projectMemoryDir(ctx, repoPath), memories)
 }
 
 func (w *WorkerService) taskAgentAllowsMemoryView(ctx context.Context, task models.Task) bool {
@@ -106,7 +111,7 @@ func (w *WorkerService) taskAgentDefinition(ctx context.Context, task models.Tas
 	return agent
 }
 
-func (w *WorkerService) buildLifecycleRuntimeTools(task models.Task, catalog *agentskills.Catalog) *llmcontracts.RuntimeTools {
+func (w *WorkerService) buildLifecycleRuntimeTools(ctx context.Context, task models.Task, catalog *agentskills.Catalog) *llmcontracts.RuntimeTools {
 	if catalog == nil {
 		return nil
 	}
@@ -114,13 +119,14 @@ func (w *WorkerService) buildLifecycleRuntimeTools(task models.Task, catalog *ag
 	if w.agentRepo != nil {
 		inspector = newAgentInspector(w.agentRepo, w.lifecycleRepo, w.CurrentLifecycleCatalog)
 	}
-	importer := w.buildLifecycleImporter(task)
+	importer := w.buildLifecycleImporter(ctx, task)
 	var recorder agentlibrary.MutationRecorder
 	if w.mutationRecorder != nil {
 		recorder = w.mutationRecorder(task)
 	}
-	projectRoot := projectSkillRoot(context.Background(), w.projectRepo, task.ProjectID)
-	assignedAgent := w.taskAgentDefinition(context.Background(), task)
+	projectRoot := projectSkillRoot(ctx, w.projectRepo, task.ProjectID)
+	files := AgentFileRoots(ctx, w.globalSkillRoot, projectRoot)
+	assignedAgent := w.taskAgentDefinition(ctx, task)
 	assignedAgentKey := ""
 	agentScope := "project"
 	if assignedAgent != nil {
@@ -129,38 +135,39 @@ func (w *WorkerService) buildLifecycleRuntimeTools(task models.Task, catalog *ag
 			agentScope = "global"
 		}
 	}
-	tools := lifecycleRuntimeTools(catalog, inspector, importer, recorder, w.globalSkillRoot, projectRoot, assignedAgentKey, agentScope)
+	tools := lifecycleRuntimeTools(catalog, inspector, importer, recorder, files.Global, files.Project, assignedAgentKey, agentScope)
 	// Detached lifecycle hooks do not inherit the main turn's permission guard.
 	// Rebuild their mutation importer on each call so revocations take effect and
 	// a disabled global-write grant never leaves a writable global root available.
 	tools.Executor = func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
 		permissions := projectManagedPermissions(ctx, w.projectRepo, task.ProjectID)
-		switch strings.ToLower(strings.TrimSpace(name)) {
+		name = strings.ToLower(strings.TrimSpace(name))
+		switch name {
 		case "skill_manage", "skill_import", "agent_skill_manage":
 			if !permissions.WriteSkills {
 				return "skill writing is not permitted", true, true, nil
 			}
-			roots := agentlibrary.SkillRoots{Project: projectRoot}
-			if permissions.AllowGlobalSkillWrites {
-				roots.Global = w.globalSkillRoot
+			roots := AgentFileRoots(ctx, w.globalSkillRoot, projectRoot)
+			if !permissions.AllowGlobalSkillWrites {
+				roots.Global = ""
 			}
 			scopedImporter := agentlibrary.NewImporter(roots, agentlibrary.NewRepoApplier(w.agentRepo, w.lifecycleRepo))
-			return lifecycleRuntimeTools(catalog, inspector, scopedImporter, recorder, w.globalSkillRoot, projectRoot, assignedAgentKey, agentScope).Executor(ctx, name, input)
+			return lifecycleRuntimeTools(catalog, inspector, scopedImporter, recorder, files.Global, files.Project, assignedAgentKey, agentScope).Executor(ctx, name, input)
 		default:
-			return lifecycleRuntimeTools(catalog, inspector, importer, recorder, w.globalSkillRoot, projectRoot, assignedAgentKey, agentScope).Executor(ctx, name, input)
+			return lifecycleRuntimeTools(catalog, inspector, importer, recorder, files.Global, files.Project, assignedAgentKey, agentScope).Executor(ctx, name, input)
 		}
 	}
 	return instrumentSkillEditRuntimeTools(w.skillAnalyticsRepo, tools, skillAnalyticsContext{ProjectID: task.ProjectID, TaskID: task.ID, AgentID: agentIDFromAgent(assignedAgent), Source: models.SkillEventSourceLifecycleHook, Surface: models.SkillSurfaceLifecycleHook})
 }
 
-func (w *WorkerService) buildLifecycleImporter(task models.Task) *agentlibrary.Importer {
+func (w *WorkerService) buildLifecycleImporter(ctx context.Context, task models.Task) *agentlibrary.Importer {
 	if w.agentRepo == nil || w.lifecycleRepo == nil {
 		return nil
 	}
 	projectRoot := ""
 	if w.projectRepo != nil && task.ProjectID != "" {
-		projectRoot = projectSkillRoot(context.Background(), w.projectRepo, task.ProjectID)
+		projectRoot = projectSkillRoot(ctx, w.projectRepo, task.ProjectID)
 	}
-	roots := agentlibrary.SkillRoots{Global: w.globalSkillRoot, Project: projectRoot}
+	roots := AgentFileRoots(ctx, w.globalSkillRoot, projectRoot)
 	return agentlibrary.NewImporter(roots, agentlibrary.NewRepoApplier(w.agentRepo, w.lifecycleRepo))
 }

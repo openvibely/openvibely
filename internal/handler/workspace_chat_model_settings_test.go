@@ -14,7 +14,7 @@ import (
 
 func TestWorkspaceChatModelSettingsArePersonal(t *testing.T) {
 	tc, app := organizationTestApp(t, true)
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	guarded := authz.NewProjectStore(tc.stores.Projects, &authz.Authorizer{Store: tc.stores.ProjectAccess})
 	h.projectRepo = guarded
@@ -68,7 +68,7 @@ func TestWorkspaceChatModelSettingsAuthOffUsesOwner(t *testing.T) {
 	response = orgRequest(app, http.MethodGet, endpoint, nil, nil)
 	require.Equal(t, 200, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), `"saved":true`)
-	value, err := h.settingsRepo.Get(t.Context(), "conversation.chat.model."+models.AllProjectsID+".user."+models.BootstrapUserID)
+	value, err := h.settingsRepo.Get(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "conversation.chat.model."+models.AllProjectsID+".user."+models.BootstrapUserID)
 	require.NoError(t, err)
 	require.NotEmpty(t, value)
 }

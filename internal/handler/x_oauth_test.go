@@ -27,6 +27,12 @@ func TestXOAuthAccountsHTTP(t *testing.T) {
 		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, "GET /2/activity/stream") })
 	}
 }
+func TestXSettingsAssignments(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "settings")
+}
+func TestXOAuthBrowserReloadFailure(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "reload failed")
+}
 func TestXOutboundTargetAccounts(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "targets")
 }
@@ -54,6 +60,13 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	h, e, _, env := setupTestHandlerWithStores(t)
 	p := createProject(t, h, "Accounts")
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
+	// Seed the legacy target before connecting either account.
+	var legacyTargetID string
+	if failure == "targets" {
+		legacyTargetID = persistence.NewID()
+		old := models.ChannelTarget{ID: legacyTargetID, ProjectID: p.ID, Platform: "x", TargetKind: "account", TargetID: "me", Name: "news"}
+		require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p.ID, []models.ChannelTarget{old}))
+	}
 	db := env.ChannelConnections.(persistence.XStore)
 	m := channel.NewManager(3, db)
 	defer m.Shutdown(ctx)
@@ -146,6 +159,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		}
 		req := httptest.NewRequest(method, origin+"/channels/x/"+path, strings.NewReader(body)).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/json")
+		if (failure == "settings" || failure == "reload failed") && strings.HasPrefix(path, "oauth/callback") && status == 200 {
+			req.Header.Set("Accept", "text/html")
+		}
 		if cookie != nil {
 			req.AddCookie(cookie)
 		}
@@ -187,11 +203,31 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.True(t, cookie.HttpOnly)
 		require.Equal(t, strings.HasPrefix(origin, "https:"), cookie.Secure)
 		call(cb, "", nil, 400)
-		call(cb, "", cookie, 200)
+		if failure == "reload failed" {
+			require.NoError(t, m.Shutdown(ctx))
+		}
+		callback := call(cb, "", cookie, 200)
+		if failure == "reload failed" {
+			accounts, err := h.xAccounts.List(ctx, p.ID)
+			require.NoError(t, err)
+			require.Len(t, accounts, 1)
+			require.Contains(t, callback.Body.String(), `"id":"`+accounts[0].Connection.ID+`"`)
+			require.Contains(t, callback.Body.String(), `"status":"reload_failed"`)
+			// Reusing the consumed state fails before any grant can be saved.
+			require.Contains(t, call(cb, "", cookie, 200).Body.String(), `"status":"authorization_failed"`)
+		}
+		if failure == "settings" {
+			require.Contains(t, callback.Body.String(), `"status":"connected"`)
+			require.Contains(t, callback.Body.String(), "ov-x-result")
+			require.NotContains(t, callback.Body.String(), q.Get("state"))
+		}
 		call(cb, "", cookie, 403)
 	}
 	requested := []string{"tweet.write", "media"}
 	connect("11", "", requested)
+	if failure == "reload failed" {
+		return
+	}
 	if failure == "targets" {
 		h.SetChannelTargetRepo(env.ChannelTargets)
 		rec := httptest.NewRecorder()
@@ -205,6 +241,139 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	var accounts []service.XStatus
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	require.Len(t, accounts, 2)
+	if failure == "settings" {
+		other := createProject(t, h, "Assigned project")
+		// No accounts are assigned here yet. Only the organization app limit is shared.
+		lookup := `{"Operation":"lookup_app","Client":"app"}`
+		path := "accounts?project_id=" + other.ID
+		require.JSONEq(t, `{"AppCap":1000}`, call(path, lookup, nil, 200).Body.String())
+		require.JSONEq(t, `{"AppCap":0}`, call(path, `{"Operation":"lookup_app","Client":"new"}`, nil, 200).Body.String())
+		call("accounts?project_id=missing", lookup, nil, 403)
+		call("oauth/start?project_id="+other.ID, `{"Client":"app","AppCap":1000,"Cap":100,"Estimate":1}`, nil, 200)
+		h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "test"))
+		h.SetProjectAccessService(service.NewProjectAccessService(env.ProjectAccess))
+		now := time.Now().Unix()
+		for _, id := range []string{"editor", "maintainer", "viewer", "outside", "admin"} {
+			role := "member"
+			if id == "admin" {
+				role = "admin"
+			}
+			require.NoError(t, env.Organizations.CreateInvitation(ctx, models.BootstrapUserID, id, id, role, now+600))
+			_, err := env.Organizations.AcceptInvitation(ctx, id, now, models.Account{UserID: id, Username: id, PasswordHash: "fixture"}, "", "")
+			require.NoError(t, err)
+		}
+		require.NoError(t, env.ProjectAccess.SetMembers(ctx, models.BootstrapUserID, p.ID, map[string]string{"editor": "editor", "maintainer": "maintainer", "viewer": "viewer"}))
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, other.ID, "outside", "editor"))
+		req := httptest.NewRequest("GET", "/channels"+query, nil).WithContext(ctx)
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
+		body := rec.Body.String()
+		_, authorHTML, found := strings.Cut(body, `data-x-authors`)
+		require.True(t, found)
+		options, _, _ := strings.Cut(authorHTML, "</select>")
+		for _, id := range []string{models.BootstrapUserID, "admin", "maintainer", "editor"} {
+			require.Contains(t, options, `value="`+id+`"`)
+		}
+		require.NotContains(t, options, `value="viewer"`)
+		require.NotContains(t, options, `value="outside"`)
+		require.Contains(t, body, `value="viewer"`, "other channels retain organization options")
+		disabled := models.ChannelSenderOptions{Actor: models.Principal{Role: "owner"}, Users: []models.OrgUser{
+			{Principal: models.Principal{UserID: "editor"}, Disabled: true},
+		}}
+		eligible, err := h.xAuthorOptions(models.WithChannelSenderOptions(ctx, disabled), p.ID)
+		require.NoError(t, err)
+		require.Empty(t, eligible)
+		require.Equal(t, 1, strings.Count(body, `id="x_config_modal"`))
+		require.Equal(t, 1, strings.Count(body, `data-x-form class=`))
+		require.Contains(t, body, `onclick="openXConfigModal()"`)
+		for _, a := range accounts {
+			require.Contains(t, body, `data-card-select-id="channel:x:1:`+a.Connection.ID+`"`)
+		}
+		op := service.XManage{Operation: "assignment", Project: other.ID, Connection: accounts[0].Connection.ID, Revision: 1}
+		apply := func(status int) {
+			b, err := json.Marshal(op)
+			require.NoError(t, err)
+			call("accounts"+query, string(b), nil, status)
+		}
+		apply(200)
+		op.Operation, op.Project = "save_settings", ""
+		op.Settings = &persistence.XSettings{Assignments: []persistence.XAssignmentEdit{{Project: other.ID, Active: true}}}
+		apply(200)
+		apply(409)
+		list, err := h.xAccounts.List(ctx, other.ID)
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		require.Equal(t, op.Connection, list[0].Connection.ID)
+		op.Settings.Assignments[0] = persistence.XAssignmentEdit{Project: other.ID, Revision: list[0].Assignment.Revision}
+		apply(200)
+		list, err = h.xAccounts.List(ctx, other.ID)
+		require.NoError(t, err)
+		require.Empty(t, list)
+		list, err = h.xAccounts.List(ctx, p.ID)
+		require.NoError(t, err)
+		require.Len(t, list, 2)
+		// A stale destination must roll back the default and shared cap too.
+		before, err := db.XLoad(ctx, op.Connection)
+		require.NoError(t, err)
+		enabled := false
+		op.AppRevision, op.AppCap = accounts[0].AppRevision, 1200
+		op.Settings = &persistence.XSettings{Enabled: &enabled, Assignments: []persistence.XAssignmentEdit{
+			{Project: p.ID, Active: true, Default: true, Revision: accounts[0].Assignment.Revision},
+			{Project: other.ID, Active: true, Revision: 1},
+		}}
+		apply(409)
+		unchanged, err := db.XLoad(ctx, op.Connection)
+		require.NoError(t, err)
+		require.True(t, unchanged.C.Enabled)
+		require.Equal(t, before.AppCap, unchanged.AppCap)
+		op.Settings.Assignments[1].Revision = 2
+		apply(200)
+		after, err := db.XLoad(ctx, op.Connection)
+		require.NoError(t, err)
+		require.False(t, after.C.Enabled)
+		require.Equal(t, op.AppCap, after.AppCap)
+		require.Equal(t, before.Version, after.Version)
+		a, err := db.Assignment(ctx, p.ID, op.Connection)
+		require.NoError(t, err)
+		require.True(t, a.Default)
+		enabled = true
+		op.Revision = after.C.Revision
+		op.AppRevision, op.AppCap = "", 0
+		op.Settings.Assignments = []persistence.XAssignmentEdit{{Project: other.ID, Revision: 3}}
+		apply(200)
+		after, err = db.XLoad(ctx, op.Connection)
+		require.NoError(t, err)
+		require.True(t, after.C.Enabled)
+		a, err = db.Assignment(ctx, other.ID, op.Connection)
+		require.NoError(t, err)
+		require.False(t, a.Active)
+		// Author-only changes are scoped to the selected project and keep the grant intact.
+		op.Revision = after.C.Revision
+		op.Settings = &persistence.XSettings{AddAuthors: []persistence.XAuthor{{XUserID: "77", ApplicationUserID: models.BootstrapUserID}}}
+		apply(200)
+		authors, err := env.XAuth.ListByProject(ctx, p.ID)
+		require.NoError(t, err)
+		require.Len(t, authors, 1)
+		require.Equal(t, models.BootstrapUserID, authors[0].VerifiedBy)
+		op.Settings.RemoveAuthors = []string{authors[0].ID}
+		op.Settings.AddAuthors[0].ApplicationUserID = "missing"
+		apply(403)
+		retained, err := env.XAuth.ListByProject(ctx, p.ID)
+		require.NoError(t, err)
+		require.Equal(t, authors, retained)
+		op.Settings.AddAuthors = nil
+		apply(200)
+		apply(409)
+		authors, err = env.XAuth.ListByProject(ctx, p.ID)
+		require.NoError(t, err)
+		require.Empty(t, authors)
+		saved, err := db.XLoad(ctx, op.Connection)
+		require.NoError(t, err)
+		require.Equal(t, after.Version, saved.Version)
+		require.Equal(t, after.C.Revision, saved.C.Revision)
+		return
+	}
 	if failure == "revoked" {
 		var id string
 		var saved []string
@@ -287,11 +456,8 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}, 3*time.Second, 10*time.Millisecond)
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	if failure == "targets" {
-		// Old Settings rows had no connection. Editing must repair the original row.
-		old := models.ChannelTarget{ID: persistence.NewID(), ProjectID: p.ID, Platform: "x", TargetKind: "account", TargetID: "me", Name: "news"}
-		require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p.ID, []models.ChannelTarget{old}))
 		form := url.Values{
-			"project_id": {p.ID}, "target_row_id": {old.ID, ""}, "target_platform": {"x", "x"},
+			"project_id": {p.ID}, "target_row_id": {legacyTargetID, ""}, "target_platform": {"x", "x"},
 			"target_name": {"news", "support"}, "target_target_id": {"me", "me"},
 			"target_thread_id": {"", ""}, "target_is_home": {"true", "false"}, "target_default_subject": {"", ""},
 		}
@@ -319,7 +485,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 			require.Equal(t, c.ID, saved.ConnectionID)
 			form["target_row_id"][i] = saved.ID
 			if i == 0 {
-				require.Equal(t, old.ID, saved.ID)
+				require.Equal(t, legacyTargetID, saved.ID)
 			}
 			result := router.Send(ctx, p.ID, service.SendMessageRequest{Target: "x:#" + name, Message: name})
 			require.True(t, result.OK, result.Error)
