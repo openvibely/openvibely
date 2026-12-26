@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/pkg/gitidentity"
 	"github.com/stretchr/testify/require"
@@ -43,6 +44,33 @@ func TestRepositorySyncTimestampAfterRepositoryChange(t *testing.T) {
 	o, err = ws.RepositorySyncOptions(ctx, p)
 	require.NoError(t, err)
 	require.Zero(t, o.LastSync)
+}
+
+type failingSyncTimestampStore struct {
+	persistence.SettingsStore
+	attemptedKey string
+}
+
+func (s *failingSyncTimestampStore) Set(_ context.Context, key, value string) error {
+	s.attemptedKey = key
+	return errors.New("timestamp write failed")
+}
+
+func TestRepositorySyncTimestampFailureAllowsTaskStartup(t *testing.T) {
+	ctx := t.Context()
+	ws, p, remote := syncFixture(t)
+	settings := &failingSyncTimestampStore{SettingsStore: ws.settingsRepo}
+	ws.settingsRepo = settings
+	p.RepositorySync = models.RepositorySync{Mode: models.SyncFastForward, Remote: "origin", Branch: "main", Trigger: models.SyncBeforeTask}
+	require.NoError(t, ws.projectRepo.UpdateSettings(ctx, p))
+	writeAndCommitTestFile(t, remote, "change", "remote", "change")
+	task := &models.Task{ProjectID: p.ID, Title: "sync", Status: models.StatusPending, Category: models.CategoryActive, Prompt: "sync", Priority: 1}
+	require.NoError(t, ws.taskRepo.Create(ctx, task))
+
+	dir, _, err := ws.SetupWorktree(ctx, task, p.RepoPath)
+	require.Equal(t, "repository_sync.last."+p.ID, settings.attemptedKey)
+	require.NoError(t, err)
+	require.Equal(t, gitRevParseTest(t, remote, "HEAD"), gitRevParseTest(t, dir, "HEAD"))
 }
 
 func TestRepositorySyncTaskStartup(t *testing.T) {
