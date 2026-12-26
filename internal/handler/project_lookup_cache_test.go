@@ -35,6 +35,42 @@ func (s *countedProjectLookup) ListAPIProjects(ctx context.Context) ([]models.Pr
 	s.calls.Add(1)
 	return s.ProjectStore.ListAPIProjects(ctx)
 }
+
+type emptyCatalogStore struct {
+	persistence.ProjectStore
+	err error
+}
+
+func (s emptyCatalogStore) ListAPIProjects(context.Context) ([]models.ProjectAPIItem, error) {
+	return nil, s.err
+}
+
+func TestWorkspaceCleanupRequiresCompleteCatalog(t *testing.T) {
+	h, _, _ := setupTestHandler(t)
+	project := createProject(t, h, "Keep this tab")
+	ctx := withProjectLookups(targetOwnerContext(t))
+	projects, err := h.projectSvc.ListSelectorOptions(ctx)
+	require.NoError(t, err)
+	renderTabs := func(options []models.Project) string {
+		var page strings.Builder
+		prefs := layout.UIPreferences{WorkspaceAvailability: h.workspaceAvailability(ctx, nil)}
+		require.NoError(t, layout.DesktopProjectTabs(options, project.ID).Render(layout.WithUIPreferences(ctx, prefs), &page))
+		return page.String()
+	}
+	const cleanup = `id="workspace-availability"`
+	require.NotContains(t, renderTabs(nil), cleanup)
+	require.NotContains(t, renderTabs([]models.Project{models.AllProjectsOption()}), cleanup)
+	require.Contains(t, renderTabs(projects), cleanup)
+	h.projectSvc = service.NewProjectService(emptyCatalogStore{h.projectRepo, context.DeadlineExceeded})
+	ctx = withProjectLookups(targetOwnerContext(t))
+	h.repoGroups(ctx, nil) // The failed lookup can already be cached when the shell renders.
+	require.NotContains(t, renderTabs(projects), cleanup)
+	require.True(t, h.repositoryLookupsPending(ctx))
+	h.projectSvc = service.NewProjectService(emptyCatalogStore{h.projectRepo, nil})
+	ctx = withProjectLookups(targetOwnerContext(t))
+	require.Contains(t, renderTabs(nil), cleanup, "successful empty catalog must still remove revoked tabs")
+}
+
 func TestProjectLookupRequestReuse(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
 	project := createProject(t, h, "Project 1")

@@ -91,6 +91,18 @@ func projectBarPlatform(ctx context.Context) string {
  return "web"
 }
 
+// Some pages still render when the selector lookup fails. Only let the browser
+// prune saved tabs when the selector includes every accessible local project.
+func (a *WorkspaceAvailability) coversSelector(projects []models.Project) bool {
+ if a == nil { return false }
+ shown := make(map[string]bool, len(projects))
+ for _, project := range projects { shown[project.ID] = true }
+ for _, project := range a.LocalProjects {
+  if !shown[project.ID] { return false }
+ }
+ return true
+}
+
 templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
 	<template id="task-tab-actions">
 		<li data-tab-group="open"><button type="button" data-tab-action="open">Open in new tab</button></li>
@@ -222,7 +234,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   #desktop-project-titlebar [data-project-selector] .label-text { display: none; }
 	  #desktop-project-titlebar #project-selector-trigger { width: 30px; }
  </style>
- if availability := uiPreferences(ctx).WorkspaceAvailability; availability != nil {
+ if availability := uiPreferences(ctx).WorkspaceAvailability; availability.coversSelector(projects) {
   @templ.JSONScript("workspace-availability", availability)
  }
 	<header id="desktop-project-titlebar" class="bg-base-300" data-platform={ projectBarPlatform(ctx) } data-pinned-projects={ pinnedProjectJSON(ctx, tabProjects(ctx, projects), uiPreferences(ctx).PinnedProjectIDs) } aria-label="Project title bar">

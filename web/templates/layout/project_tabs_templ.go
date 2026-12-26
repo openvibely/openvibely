@@ -102,6 +102,24 @@ func projectBarPlatform(ctx context.Context) string {
 	return "web"
 }
 
+// Some pages still render when the selector lookup fails. Only let the browser
+// prune saved tabs when the selector includes every accessible local project.
+func (a *WorkspaceAvailability) coversSelector(projects []models.Project) bool {
+	if a == nil {
+		return false
+	}
+	shown := make(map[string]bool, len(projects))
+	for _, project := range projects {
+		shown[project.ID] = true
+	}
+	for _, project := range a.LocalProjects {
+		if !shown[project.ID] {
+			return false
+		}
+	}
+	return true
+}
+
 func DesktopProjectTabs(projects []models.Project, currentProjectID string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
@@ -123,7 +141,7 @@ func DesktopProjectTabs(projects []models.Project, currentProjectID string) temp
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if availability := uiPreferences(ctx).WorkspaceAvailability; availability != nil {
+		if availability := uiPreferences(ctx).WorkspaceAvailability; availability.coversSelector(projects) {
 			templ_7745c5c3_Err = templ.JSONScript("workspace-availability", availability).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -136,7 +154,7 @@ func DesktopProjectTabs(projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var2 string
 		templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression(projectBarPlatform(ctx)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 228, Col: 98}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 240, Col: 98}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var2)
 		if templ_7745c5c3_Err != nil {
@@ -149,7 +167,7 @@ func DesktopProjectTabs(projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var3 string
 		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(pinnedProjectJSON(ctx, tabProjects(ctx, projects), uiPreferences(ctx).PinnedProjectIDs)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 228, Col: 211}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 240, Col: 211}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
 		if templ_7745c5c3_Err != nil {
@@ -181,7 +199,7 @@ func DesktopProjectTabs(projects []models.Project, currentProjectID string) temp
 			var templ_7745c5c3_Var4 string
 			templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmtBool(project.ID == TabID(ctx, currentProjectID))).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 236, Col: 104}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 248, Col: 104}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
 			if templ_7745c5c3_Err != nil {
@@ -194,7 +212,7 @@ func DesktopProjectTabs(projects []models.Project, currentProjectID string) temp
 			var templ_7745c5c3_Var5 string
 			templ_7745c5c3_Var5, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmtBool(project.ID == TabID(ctx, currentProjectID))).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 237, Col: 105}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 249, Col: 105}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var5)
 			if templ_7745c5c3_Err != nil {
@@ -207,7 +225,7 @@ func DesktopProjectTabs(projects []models.Project, currentProjectID string) temp
 			var templ_7745c5c3_Var6 string
 			templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(tabIndex(project.ID == TabID(ctx, currentProjectID))).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 237, Col: 171}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 249, Col: 171}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
 			if templ_7745c5c3_Err != nil {
@@ -220,7 +238,7 @@ func DesktopProjectTabs(projects []models.Project, currentProjectID string) temp
 			var templ_7745c5c3_Var7 string
 			templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(project.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 237, Col: 203}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 249, Col: 203}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
 			if templ_7745c5c3_Err != nil {
@@ -233,7 +251,7 @@ func DesktopProjectTabs(projects []models.Project, currentProjectID string) temp
 			var templ_7745c5c3_Var8 string
 			templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(project.Name)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 237, Col: 220}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 249, Col: 220}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var8))
 			if templ_7745c5c3_Err != nil {
@@ -256,7 +274,7 @@ func DesktopProjectTabs(projects []models.Project, currentProjectID string) temp
 			var templ_7745c5c3_Var9 string
 			templ_7745c5c3_Var9, templ_7745c5c3_Err = templruntime.NewAttributeExpression(project.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 238, Col: 167}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 250, Col: 167}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var9)
 			if templ_7745c5c3_Err != nil {
@@ -269,7 +287,7 @@ func DesktopProjectTabs(projects []models.Project, currentProjectID string) temp
 			var templ_7745c5c3_Var10 string
 			templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Close project tab: " + project.Name).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 238, Col: 219}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/project_tabs.templ`, Line: 250, Col: 219}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
 			if templ_7745c5c3_Err != nil {

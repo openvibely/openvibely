@@ -28,6 +28,7 @@ type buildVersionContextKey struct{}
 type uiPreferencesContextKey struct{}
 
 type WorkspaceAvailability struct {
+ LocalProjects []models.ProjectAPIItem `json:"-"`
  WaitingServers []string `json:"waitingServers"`
  RepositoriesPending bool `json:"repositoriesPending"`
 }

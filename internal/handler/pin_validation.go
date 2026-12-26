@@ -57,8 +57,13 @@ func (h *Handler) workspaceAvailability(ctx context.Context, servers []layout.Re
 			waiting[server.ID] = server.Name
 		}
 	}
+	local := h.repositoryProjects(ctx)
+	if local == nil {
+		return nil
+	}
 	return &layout.WorkspaceAvailability{
+		LocalProjects:       local,
 		WaitingServers:      slices.Sorted(maps.Keys(waiting)),
-		RepositoriesPending: len(waiting) > 0 || h.repositoryLookupsPending(ctx),
+		RepositoriesPending: len(waiting) > 0 || repositoriesPending(local, servers),
 	}
 }
