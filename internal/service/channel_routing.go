@@ -261,9 +261,22 @@ func (r *ChannelMessageRouter) ReloadConnections(ctx context.Context) error {
 	}
 	listeners := all[:0]
 	for _, c := range all {
-		if c.Provider != "webhook" && !(c.Provider == "github" && strings.HasPrefix(c.CredentialRef, "native:")) {
-			listeners = append(listeners, c)
+		if c.Provider == "webhook" || c.Provider == "github" && strings.HasPrefix(c.CredentialRef, "native:") {
+			continue
 		}
+		if c.Provider == "email" && c.CredentialRef == "channel_mailboxes" {
+			if !c.Enabled || r.native == nil {
+				continue
+			}
+			assigned, err := r.native.db.MailboxAssigned(inventory, c)
+			if err != nil {
+				return err
+			}
+			if !assigned {
+				continue
+			}
+		}
+		listeners = append(listeners, c)
 	}
 	return r.manager.Reload(listeners)
 }

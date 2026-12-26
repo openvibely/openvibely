@@ -21,6 +21,7 @@ type nativeStore interface {
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
 	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error
+	MailboxAssigned(context.Context, channel.Connection) (bool, error)
 	Mailbox(context.Context, channel.Connection) ([]byte, error)
 	SetEmailAuthOff(bool)
 	SwitchEmailProject(context.Context, channel.Origin, string) error

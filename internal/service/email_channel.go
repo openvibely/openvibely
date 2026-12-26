@@ -60,6 +60,14 @@ func (m *mailboxRuntime) Run(ctx context.Context, g channel.Generation) error {
 		if err := g.WaitForPoll(ctx); err != nil {
 			return err
 		}
+		// Project deletion can cascade its last assignment without a settings reload.
+		assigned, err := m.base.channelMessageRouter.native.db.MailboxAssigned(ctx, m.c)
+		if err != nil {
+			return err
+		}
+		if !assigned {
+			return channel.ErrTerminal
+		}
 		m.base.pollOnce(ctx, m.cfg)
 		if !g.Pulse() {
 			return channel.ErrConflict

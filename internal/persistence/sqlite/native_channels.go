@@ -67,6 +67,17 @@ func (s *ChannelStore) SaveNative(ctx context.Context, project string, c channel
 		return nil
 	})
 }
+
+// MailboxAssigned checks the whole installation, not just the project being edited.
+func (s *ChannelStore) MailboxAssigned(ctx context.Context, c channel.Connection) (bool, error) {
+	var assigned bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
+        SELECT 1 FROM channel_connections c JOIN channel_assignments a ON a.connection_id=c.id
+        WHERE c.id=? AND c.revision=? AND c.provider='email' AND c.enabled=1 AND a.active=1
+    )`, c.ID, c.Revision).Scan(&assigned)
+	return assigned, err
+}
+
 func (s *ChannelStore) Mailbox(ctx context.Context, c channel.Connection) ([]byte, error) {
 	var sealed []byte
 	err := s.db.QueryRowContext(ctx, `SELECT sealed FROM channel_mailboxes JOIN channel_connections ON connection_id=id WHERE id=? AND revision=? AND `+channelVisibility(ctx), c.ID, c.Revision).Scan(&sealed)

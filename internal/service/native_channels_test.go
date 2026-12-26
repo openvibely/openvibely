@@ -394,3 +394,75 @@ func TestNativeChannelMailboxCancelFencesBlockedFetch(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, tasks)
 }
+
+func TestNativeChannelMailboxPollingRequiresAssignment(t *testing.T) {
+	h := newEmailPollReceiptTestHarness(t)
+	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	other := &models.Project{Name: "Second mailbox project"}
+	require.NoError(t, h.env.Projects.Create(ctx, other))
+	db := h.env.ChannelConnections
+	m := channel.NewManager(1, db)
+	defer m.Shutdown(ctx)
+	r := NewChannelMessageRouter(h.env.ChannelTargets, h.env.Settings)
+	r.SetProjectAuthorization(NewProjectAccessService(h.env.ProjectAccess), true)
+	r.ConfigureConnections(db, m, db.Authorize)
+	h.svc.SetChannelMessageRouter(r)
+	r.OpenNative(h.svc, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	polls := make(chan context.Context, 8)
+	checks := 0
+	h.svc.connectIMAP = func(ctx context.Context, _ EmailRuntimeConfig) (emailIMAPClient, error) {
+		if ctx.Value(mailboxKey{}) != nil {
+			polls <- ctx
+		} else {
+			checks++
+		}
+		return newFakeEmailIMAPClient(), nil
+	}
+	project := h.project.ID
+	require.NoError(t, r.ManageNative(ctx, project, NativeChange{Provider: "email", Operation: "save", Email: EmailRuntimeConfig{Address: "bot@example.com", Password: "test", IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", IMAPPort: 993, SMTPPort: 587}}))
+	cards := r.NativeAccounts(ctx, project)
+	require.Len(t, cards, 1)
+	id := cards[0].Connection.ID
+	require.True(t, cards[0].Connection.Enabled)
+	require.Equal(t, "stopped", m.Status(id, 0).State)
+	change := func(project, operation string, active bool) {
+		t.Helper()
+		cards := r.NativeAccounts(ctx, project)
+		require.Len(t, cards, 1)
+		a := cards[0].Assignment
+		a.Active = active
+		require.NoError(t, r.ManageNative(ctx, project, NativeChange{Provider: "email", Operation: operation, ID: id, Revision: cards[0].Connection.Revision, Assignment: a}))
+	}
+	nextPoll := func() context.Context {
+		t.Helper()
+		select {
+		case poll := <-polls:
+			return poll
+		case <-time.After(3 * time.Second):
+			t.Fatal("mailbox did not poll")
+			return nil
+		}
+	}
+	change(project, "test", false)
+	require.Equal(t, 2, checks)
+	require.NoError(t, r.ReloadConnections(ctx))
+	require.Equal(t, "stopped", m.Status(id, 0).State)
+	change(project, "save", true)
+	first := nextPoll()
+	change(project, "disable", true)
+	require.Equal(t, "stopped", m.Status(id, 0).State)
+	require.Eventually(t, func() bool { return first.Err() != nil }, time.Second, time.Millisecond)
+	change(project, "enable", true)
+	nextPoll()
+	change(other.ID, "save", true)
+	nextPoll()
+	change(project, "save", false)
+	active := nextPoll()
+	require.NoError(t, active.Err())
+	change(other.ID, "save", false)
+	require.Equal(t, "stopped", m.Status(id, 0).State)
+	require.Eventually(t, func() bool { return active.Err() != nil }, time.Second, time.Millisecond)
+	require.NoError(t, r.ReloadConnections(ctx))
+	require.Equal(t, "stopped", m.Status(id, 0).State)
+	require.Empty(t, polls)
+}
