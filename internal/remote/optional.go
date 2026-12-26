@@ -308,7 +308,7 @@ func (s *ProjectAccessStore) RunScope(ctx context.Context, kind, id string) (str
 type localRunStore interface {
 	RunScope(context.Context, string, string) (string, string, error)
 	RequireGitTask(context.Context, string, string) error
-	FinishRevoked(context.Context, string, string, bool) error
+	FinishRevoked(context.Context, string, string, bool, string) error
 }
 
 func (s *RunIdentityStore) recovery(ids ...string) (localRunStore, error) {
@@ -337,12 +337,12 @@ func (s *RunIdentityStore) RequireGitTask(ctx context.Context, task, execution s
 	}
 	return store.RequireGitTask(ctx, task, execution)
 }
-func (s *RunIdentityStore) FinishRevoked(ctx context.Context, task, execution string, success bool) error {
+func (s *RunIdentityStore) FinishRevoked(ctx context.Context, task, execution string, success bool, message string) error {
 	store, err := s.recovery(task, execution)
 	if err != nil {
 		return err
 	}
-	return store.FinishRevoked(ctx, task, execution, success)
+	return store.FinishRevoked(ctx, task, execution, success, message)
 }
 func (s *LLMConfigStore) OAuthOrganizations(ctx context.Context) ([]string, error) {
 	inventory, ok := s.local.(interface {

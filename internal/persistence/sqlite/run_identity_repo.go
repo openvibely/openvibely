@@ -199,13 +199,14 @@ func resourceScope(ctx context.Context, db sqlExecutor, kind, id string) (string
 
 // FinishRevoked records only the terminal state of the already-admitted call.
 // Never authorize a general edit, clear another reservation or run Git here.
-func (r *RunIdentityRepo) FinishRevoked(ctx context.Context, task, execution string, success bool) error {
+func (r *RunIdentityRepo) FinishRevoked(ctx context.Context, task, execution string, success bool, message string) error {
 	status := "failed"
 	if success {
 		status = "completed"
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		result, err := tx.ExecContext(ctx, `UPDATE executions SET status=?,completed_at=datetime('now') WHERE id=? AND task_id=? AND status='running'`, status, execution, task)
+		result, err := tx.ExecContext(ctx, `UPDATE executions SET status=?,error_message=COALESCE(NULLIF(?,''),error_message),
+			completed_at=datetime('now') WHERE id=? AND task_id=? AND status='running'`, status, message, execution, task)
 		if err != nil {
 			return err
 		}

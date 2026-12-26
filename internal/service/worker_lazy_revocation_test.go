@@ -182,6 +182,10 @@ func TestWorkerPermissionLookupFailureAfterModelResponse(t *testing.T) {
 		require.Equal(t, history[0].ID, event.ExecID)
 		require.Equal(t, events.ExecutionStreamError, event.Type)
 		require.Equal(t, "Could not verify execution permissions", event.Error)
+		saved, err := env.Executions.GetByID(actor, event.ExecID)
+		require.NoError(t, err)
+		require.NotNil(t, saved)
+		require.Equal(t, event.Error, saved.ErrorMessage)
 	default:
 		t.Fatal("missing terminal event after permission lookup failure")
 	}

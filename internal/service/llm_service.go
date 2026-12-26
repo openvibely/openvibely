@@ -1691,7 +1691,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 				close(stopDiffBroadcast)
 			}
 			if closer, ok := worker.runIdentities.(interface {
-				FinishRevoked(context.Context, string, string, bool) error
+				FinishRevoked(context.Context, string, string, bool, string) error
 			}); ok {
 				cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
 				defer stop()
@@ -1699,12 +1699,15 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 				// A failed lookup cannot establish successful completion.
 				denied := persistence.IsAccessDenied(accessErr)
 				success := err == nil && denied
-				if closeErr := closer.FinishRevoked(cleanup, task.ID, exec.ID, success); closeErr != nil {
+				var message string
+				if !denied {
+					_, message = persistence.AccessErrorOutcome(accessErr)
+				}
+				if closeErr := closer.FinishRevoked(cleanup, task.ID, exec.ID, success, message); closeErr != nil {
 					return exec, result.ChatContext, errors.Join(accessErr, closeErr)
 				}
 				if !denied {
-					status, message := persistence.AccessErrorOutcome(accessErr)
-					s.publishExecutionTerminal(exec.ID, status, message)
+					s.publishExecutionTerminal(exec.ID, models.ExecFailed, message)
 					s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 				}
 			}
