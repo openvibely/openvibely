@@ -5464,6 +5464,37 @@ func TestCleanupMergedWorktrees_KeepPolicy(t *testing.T) {
 	}
 }
 
+func TestCleanupMergedWorktreesWithoutRegisteredWorktrees(t *testing.T) {
+	ctx := testOrgContext(t)
+	env := teststores.New(t)
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	if err := env.Settings.Set(ctx, "worktree_cleanup", "after_merge"); err != nil {
+		t.Fatal(err)
+	}
+	orphan := func(repo string) string {
+		t.Helper()
+		path := filepath.Join(repo, ".worktrees", "task_c9e1a52b817437cef5c95387ccc011e1")
+		runGitTest(t, repo, "worktree", "add", "-b", "orphan", path, "HEAD")
+		return path
+	}
+	sole, shared := createTestGitRepo(t), createTestGitRepo(t)
+	for name, repo := range map[string]string{"sole": sole, "shared A": shared, "shared B": shared} {
+		if err := env.Projects.Create(ctx, &models.Project{Name: name, RepoPath: repo}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removable, protected := orphan(sole), orphan(shared)
+	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(removable); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan to be removed, stat error = %v", err)
+	}
+	if _, err := os.Stat(protected); err != nil {
+		t.Fatalf("shared repository worktree should remain: %v", err)
+	}
+}
+
 func TestCleanupOrphanedWorktrees(t *testing.T) {
 	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)

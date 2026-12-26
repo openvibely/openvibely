@@ -3330,10 +3330,6 @@ func (ws *WorktreeService) cleanupMergedWorktrees(ctx context.Context, reference
 		return fmt.Errorf("listing tasks with worktrees: %w", err)
 	}
 
-	if len(tasks) == 0 {
-		return nil
-	}
-
 	applog.Debugf("[worktree] cleanup scan: checking %d tasks with worktrees", len(tasks))
 
 	cleanedCount := 0
