@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -303,6 +304,9 @@ func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
 	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", scenario)
 }
 
+// Linux installs a dedicated batch for the default-size model fixtures.
+var batchedModelPage func(*testing.T, *exec.Cmd, string, func())
+
 func runTaskModelScenario(t *testing.T, e *echo.Echo, path, scenario string) {
 	t.Helper()
 	if testing.Short() {
@@ -349,15 +353,24 @@ func runTaskModelScenario(t *testing.T, e *echo.Echo, path, scenario string) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer srv.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--user-data-dir="+t.TempDir(), srv.URL+path)
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run")
+	waitForResult := func() {
+		t.Helper()
+		select {
+		case outcome := <-result:
+			require.Equal(t, "pass", outcome)
+		case <-time.After(45 * time.Second):
+			t.Fatal("browser timed out")
+		}
+	}
+	if batchedModelPage != nil && cmd.Path != os.Getenv("OPENVIBELY_NATIVE_TEST_HOST") {
+		batchedModelPage(t, cmd, srv.URL+path, waitForResult)
+		return
+	}
+	cmd.Args = append(cmd.Args, "--user-data-dir="+t.TempDir(), srv.URL+path)
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(45 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	waitForResult()
 }
 
 func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
