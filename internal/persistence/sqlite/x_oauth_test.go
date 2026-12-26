@@ -489,3 +489,113 @@ func TestXProjectDefaultSwitch(t *testing.T) {
 	require.Equal(t, second.Revision+1, previous.Revision)
 	require.True(t, assignment(other, "22").Default)
 }
+
+func TestXPermissionsDisconnectedGrant(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
+	project := createThreadInputProject(t, ctx, db).ID
+	s := NewChannelStore(db)
+	const field = "inbound.sender"
+	sender := channel.Member{ID: "77", RunAs: models.BootstrapUserID}
+	require.NoError(t, NewXAuthRepo(db).Create(ctx, &models.XAuthorizedUser{ProjectID: project, XUserID: sender.ID, ApplicationUserID: sender.RunAs}))
+	verify := func(id string) {
+		t.Helper()
+		o, err := s.Resolve(ctx, project, "x", id)
+		require.NoError(t, err)
+		require.NoError(t, s.RecordMember(ctx, o, field, sender, false))
+	}
+	for _, id := range []string{"11", "22"} {
+		c := channel.Connection{ID: id, Scope: "app", Account: id, OwnerID: models.DefaultOrgID, Config: `{}`}
+		require.NoError(t, s.XCommit(ctx, project, persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}, false, false))
+		verify(id)
+	}
+	apply := func(snap channel.Snapshot, save bool, edits ...channel.Edit) ([]channel.Snapshot, error) {
+		return s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: edits}}, save)
+	}
+	read := func() channel.Snapshot {
+		t.Helper()
+		rows, err := s.Permissions(ctx, project, []channel.Changes{{Provider: "x"}}, false)
+		require.NoError(t, err)
+		return rows[0]
+	}
+	add := channel.Edit{IDs: []string{""}, Field: field, Op: "add", Members: []channel.Member{{ID: sender.ID}}}
+	preview := func(snap channel.Snapshot) {
+		t.Helper()
+		rows, err := apply(snap, false, add)
+		require.NoError(t, err, "preview with %d accounts", snap.Total)
+		require.Equal(t, []channel.Member{sender}, rows[0].Defaults[field].Members)
+	}
+	preview(read())
+	// Save an override on 22 while it still inherits the provider's list.
+	mode := channel.Edit{IDs: []string{"22"}, Field: field, Op: "mode", Mode: "list"}
+	receiver := channel.Edit{IDs: []string{"22"}, Field: "inbound.account", Op: "mode", Mode: "all"}
+	_, err := apply(read(), true, mode, receiver)
+	require.NoError(t, err)
+	g, err := s.XLoad(ctx, "22")
+	require.NoError(t, err)
+	require.NoError(t, s.XSwitch(ctx, project, "22", g.C.Revision, "disable"))
+	paused := read()
+	require.Equal(t, 2, paused.Total)
+	require.False(t, paused.Accounts[1].Enabled)
+	require.Equal(t, 1, paused.Custom)
+	preview(paused)
+
+	require.NoError(t, s.XSwitch(ctx, project, "22", paused.Accounts[1].Revision, "disconnect"))
+	active := read()
+	preview(active)
+	require.Equal(t, 1, active.Total)
+	require.Equal(t, "11", active.Accounts[0].ID)
+	require.Zero(t, active.Custom)
+	require.Zero(t, active.Filters[field].CustomMode)
+	require.Empty(t, active.Defaults[field].Members)
+	bulk := channel.Edit{IDs: []string{"11", "22"}, Field: field, Op: "mode", Mode: "all"}
+	for _, save := range []bool{false, true} {
+		_, err = apply(paused, save, bulk)
+		require.ErrorIs(t, err, channel.ErrConflict)
+		_, err = apply(active, save, bulk)
+		require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	}
+	_, err = apply(active, true, add)
+	require.NoError(t, err)
+	saved := read()
+	require.Equal(t, []channel.Member{sender}, saved.Accounts[0].Values[field].Members)
+	require.Empty(t, saved.Defaults[field].UnverifiedIDs)
+
+	// Reconnecting restores the mode override, but not the old verification.
+	g, err = s.XLoad(ctx, "22")
+	require.NoError(t, err)
+	g.Token = []byte("replacement")
+	require.NoError(t, s.XCommit(ctx, project, g, false, false))
+	reconnected := read()
+	require.Equal(t, 2, reconnected.Total)
+	account := reconnected.Accounts[1]
+	require.Equal(t, "22", account.ID)
+	require.True(t, account.Enabled)
+	require.Equal(t, "list", account.Values[field].Mode)
+	require.True(t, account.Values[field].InheritsList)
+	require.Equal(t, []string{sender.ID}, account.Values[field].UnverifiedIDs)
+	require.Equal(t, []string{sender.ID}, reconnected.Defaults[field].UnverifiedIDs)
+	listening, err := s.XListening(ctx, "22")
+	require.NoError(t, err)
+	require.False(t, listening)
+	replace := add
+	replace.Op = "replace"
+	for _, save := range []bool{false, true} {
+		_, err = apply(reconnected, save, replace)
+		require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	}
+	verify("22")
+	listening, err = s.XListening(ctx, "22")
+	require.NoError(t, err)
+	require.True(t, listening)
+	reverified := read()
+	require.Empty(t, reverified.Defaults[field].UnverifiedIDs)
+	_, err = apply(reverified, true, replace)
+	require.NoError(t, err)
+
+	for _, a := range reverified.Accounts {
+		require.NoError(t, s.XSwitch(ctx, project, a.ID, a.Revision, "disconnect"))
+	}
+	_, err = s.Permissions(ctx, project, []channel.Changes{{Provider: "x"}}, false)
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+}

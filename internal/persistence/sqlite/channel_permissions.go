@@ -83,7 +83,13 @@ func canChannelAct(ctx context.Context, q sqlExecutor, project, user string, man
 }
 
 func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {
-	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0 ORDER BY c.id`, project, provider)
+	// Disconnect keeps the assignment for reconnect but clears the X grant.
+	// A paused account still has its grant and participates in inherited lists.
+	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id
+		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+		WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0
+		AND (a.provider<>'x' OR NOT EXISTS (SELECT 1 FROM x_grants g WHERE g.connection=c.id AND length(g.sealed)=0))
+		ORDER BY c.id`, project, provider)
 	if err != nil {
 		return nil, nil, err
 	}
