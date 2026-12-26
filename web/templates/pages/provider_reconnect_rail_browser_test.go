@@ -185,13 +185,13 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 }
 
 func TestBrowserFunctional_RailReconnectRefreshesProviderCards(t *testing.T) {
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "rail-provider-cards")
 	for _, outcome := range []string{"success", "network-failure", "navigation", "menu-refresh", "menu-reconnect", "menu-signout", "manual-rail", "manual-card", "manual-join-cancel", "manual-join-success", "manual-card-refresh", "manual-card-refresh-cancel"} {
-		t.Run(outcome, func(t *testing.T) { testRailReconnectProviderCards(t, outcome) })
+		t.Run(outcome, func(t *testing.T) { testRailReconnectProviderCards(t, outcome, runPage) })
 	}
 }
 
-func testRailReconnectProviderCards(t *testing.T, outcome string) {
-	chrome := chatNavigationChromePath(t)
+func testRailReconnectProviderCards(t *testing.T, outcome string, runPage func(*testing.T, string, func(*composerFocusCDP))) {
 	var mu sync.Mutex
 	saved := false
 	manual := strings.HasPrefix(outcome, "manual-")
@@ -273,7 +273,7 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 		}
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/providers?project_id=project", "rail-provider-cards", func(b *composerFocusCDP) {
+	runPage(t, server.URL+"/providers?project_id=project", func(b *composerFocusCDP) {
 		b.waitFor("account ready", `String(!!document.querySelector('.rail-account'))`, "true")
 		b.waitFor("old error visible", `String(document.querySelector('[data-provider-card="openai"]').textContent.includes('Sign-in expired'))`, "true")
 		if manual {
