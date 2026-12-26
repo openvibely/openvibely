@@ -174,11 +174,15 @@ const permissionBrowserChecks = `<script>
   assert(q('.cp-popup output[aria-label="Run as for 300"]').value==='Unverified','revoked sender shown as verified');
   assert(q('.cp-popup output[aria-label="Run as for 200"]').value==='local-owner','verified sender lost Run as');
   const filter=q('.cp-popup input'),otherHidden=()=>q('.cp-popup [aria-label="Remove 100"]').parentElement.hidden;
+  const heading=()=>q('.cp-popup strong').textContent;
   filter.value='20';filter.dispatchEvent(new Event('input'));
+  assert(heading()==='Access list (3)','filter changed total');
   q('.cp-popup [aria-label="Remove 200"]').click();
+  assert(heading()==='Access list (2)','stale count after filtered removal');
   assert(filter.value==='20'&&otherHidden(),'removal lost the list filter');
   filter.value='';filter.dispatchEvent(new Event('input'));assert(!otherHidden(),'clearing filter did not restore entries');
-  q('.cp-popup input').value='400';click('Add');click('Done');
+  q('.cp-popup input').value='400';click('Add');
+  assert(heading()==='Access list (3)','stale count after addition');click('Done');
   await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
   click('Actions');q('.cp-field').click();click('Allow');await wait(()=>!q('[data-save]').hidden);
   const [p]=await (await fetch(location.href+'&provider=discord')).json();

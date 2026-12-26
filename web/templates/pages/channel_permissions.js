@@ -557,7 +557,7 @@
         entries = el('div');
       const heading = el(
         'strong',
-        multi ? `${label(op)} · ${subset.length} eligible` : `Access list (${v.count})`,
+        multi ? `${label(op)} · ${subset.length} eligible` : null,
         !multi && a.id && !v.inherits_list ? 'cp-custom' : '',
       );
       // Add preserves existing bindings. Replace resolves each sender again.
@@ -596,6 +596,7 @@
         }
       }
       function draw() {
+        if (!multi) heading.textContent = `Access list (${members.length})`;
         entries.replaceChildren();
         members.forEach((m, i) => {
           const row = el('div', null, 'cp-line');
