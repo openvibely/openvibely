@@ -25,6 +25,8 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/internal/update"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
@@ -128,6 +130,37 @@ func TestLogStartupOAuthWarningsPreservesWarningMatrix(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMCPStartupAlert(t *testing.T) {
+	env := teststores.New(t)
+	projects := authz.NewProjectStore(env.Projects, &authz.Authorizer{Store: env.ProjectAccess})
+	bc := events.NewBroadcaster()
+	sub, err := bc.SubscribeProject("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bc.Unsubscribe(sub)
+	alerts := service.NewAlertService(env.Alerts, bc)
+	failure := errors.New("plugin server failed to start")
+	createMCPStartupAlert(projects, alerts, failure)
+
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	rows, err := alerts.ListByProject(owner, "default", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Title != "Plugin MCP startup warning" || rows[0].Message != failure.Error() {
+		t.Fatalf("expected one startup warning, got %+v", rows)
+	}
+	select {
+	case ev := <-sub:
+		if ev.Type != events.AlertCreated || ev.AlertID != rows[0].ID {
+			t.Fatalf("unexpected alert event %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing startup alert event")
 	}
 }
 

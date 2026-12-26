@@ -435,6 +435,27 @@ type updateCoordinatorCheckStopper interface {
 	StopChecks()
 }
 
+func createMCPStartupAlert(projectRepo persistence.ProjectStore, alertSvc *service.AlertService, mcpErr error) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	alertCtx, alertCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer alertCancel()
+	projects, projectErr := projectRepo.List(alertCtx)
+	if projectErr != nil {
+		applog.Infof("warning: could not load project for MCP startup alert: %v", projectErr)
+	} else if len(projects) > 0 {
+		a := &models.Alert{
+			ProjectID: projects[0].ID,
+			Type:      models.AlertCustom,
+			Severity:  models.SeverityError,
+			Title:     "Plugin MCP startup warning",
+			Message:   mcpErr.Error(),
+		}
+		if alertErr := alertSvc.Create(alertCtx, a); alertErr != nil {
+			applog.Infof("warning: failed to create MCP startup alert: %v", alertErr)
+		}
+	}
+}
+
 func newUpdateDrain(updateTracker *update.WorkTracker, workerRepo persistence.WorkerStore) *update.DrainManager {
 	updateDrain := update.NewDrainManager(
 		updateTracker.Active,
@@ -1200,23 +1221,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	mcpBootCtx, mcpBootCancel := context.WithTimeout(context.Background(), 45*time.Second)
 	if mcpErr := agentplugins.EnsureInstalledPluginMCPRunning(mcpBootCtx, workDir); mcpErr != nil {
 		applog.Infof("warning: persistent plugin MCP startup incomplete: %v", mcpErr)
-		alertCtx, alertCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		projects, projectErr := projectRepo.List(alertCtx)
-		if projectErr != nil {
-			applog.Infof("warning: could not load project for MCP startup alert: %v", projectErr)
-		} else if len(projects) > 0 {
-			a := &models.Alert{
-				ProjectID: projects[0].ID,
-				Type:      models.AlertCustom,
-				Severity:  models.SeverityError,
-				Title:     "Plugin MCP startup warning",
-				Message:   mcpErr.Error(),
-			}
-			if alertErr := alertSvc.Create(alertCtx, a); alertErr != nil {
-				applog.Infof("warning: failed to create MCP startup alert: %v", alertErr)
-			}
-		}
-		alertCancel()
+		createMCPStartupAlert(projectRepo, alertSvc, mcpErr)
 	}
 	mcpBootCancel()
 	logStartupPhase("installed plugin servers")
