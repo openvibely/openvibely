@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -451,4 +452,50 @@ func postInputRequestJSONToEcho(t *testing.T, e *echo.Echo, path, body string, w
 	e.ServeHTTP(rec, req)
 	require.Equal(t, wantStatus, rec.Code, rec.Body.String())
 	return rec
+}
+
+// Fails only the persisted resolution write, leaving reads and creates real.
+type failingChatInputResolveStore struct {
+	persistence.ChatInputRequestStore
+}
+
+func (f failingChatInputResolveStore) Resolve(context.Context, string, string, string) (*persistence.ChatInputRequestRecord, error) {
+	return nil, fmt.Errorf("injected resolve failure")
+}
+
+func TestChatInputRequestAnswerPersistFailureDoesNotDeliverAndRetryResolves(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().WithName("Persist retry").Build()
+	pending, err := tc.handler.chatInputRequests.create(project.ID, "exec-persist", []chatInputRequestQuestion{{ID: "create", Question: "Create it?", Options: []chatInputRequestOption{{Label: "Yes", Description: "Create it"}, {Label: "No", Description: "Skip it"}}}})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	waited := make(chan []chatInputRequestAnswer, 1)
+	go func() {
+		answers, err := tc.handler.chatInputRequests.wait(ctx, pending.ID)
+		if err == nil {
+			waited <- answers
+		}
+	}()
+
+	store := tc.handler.chatInputRequestRepo
+	tc.handler.chatInputRequestRepo = failingChatInputResolveStore{store}
+	postInputRequestJSON(t, tc, "/chat/input-requests/"+pending.ID+"/answer", `{"project_id":"`+project.ID+`","answers":[{"question_id":"create","label":"Yes"}]}`, http.StatusInternalServerError)
+	select {
+	case answers := <-waited:
+		t.Fatalf("persistence failure delivered answer to waiter: %+v", answers)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	tc.handler.chatInputRequestRepo = store
+	postInputRequestJSON(t, tc, "/chat/input-requests/"+pending.ID+"/answer", `{"project_id":"`+project.ID+`","answers":[{"question_id":"create","label":"Yes"}]}`, http.StatusOK)
+	select {
+	case answers := <-waited:
+		require.Len(t, answers, 1)
+		require.Equal(t, "Yes", answers[0].Label)
+	case <-time.After(2 * time.Second):
+		t.Fatal("retry did not deliver the answer to the waiter")
+	}
+	postInputRequestJSON(t, tc, "/chat/input-requests/"+pending.ID+"/answer", `{"project_id":"`+project.ID+`","answers":[{"question_id":"create","label":"No"}]}`, http.StatusConflict)
 }
