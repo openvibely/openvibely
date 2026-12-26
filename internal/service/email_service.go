@@ -197,6 +197,7 @@ type emailIMAPTerminator interface {
 }
 
 type emailPollRun struct {
+	mailbox    string
 	ctx        context.Context
 	cancel     context.CancelFunc
 	done       chan struct{}
@@ -458,6 +459,7 @@ func (s *EmailService) startLocked() error {
 	ctx, cancel := context.WithCancel(listenerCtx)
 	s.generation++
 	run := &emailPollRun{
+		mailbox:    emailMailboxIdentity(cfg),
 		ctx:        ctx,
 		cancel:     cancel,
 		done:       make(chan struct{}),

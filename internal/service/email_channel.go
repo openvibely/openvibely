@@ -89,6 +89,18 @@ func (m *mailboxRuntime) Send(ctx context.Context, a channel.Action) channel.Res
 	}
 	return channel.Result{Blocked: true}
 }
+
+// Retire only the singleton that Channels took over. Restarting another
+// mailbox could mark its pending messages seen during startup.
+func (s *EmailService) stopAdoptedMailbox(c channel.Connection) {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	identity := emailMailboxIdentity(EmailRuntimeConfig{IMAPHost: c.Scope, Address: c.Account})
+	if s.pollRun != nil && s.pollRun.mailbox == identity {
+		s.stopLocked()
+	}
+}
+
 func (s *EmailService) mailboxManaged(ctx context.Context, cfg EmailRuntimeConfig) bool {
 	r := s.channelMessageRouter
 	if r == nil || r.native == nil {

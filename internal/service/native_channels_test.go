@@ -35,6 +35,57 @@ func nativeMode(field, value string) channel.Edit {
 func nativeList(id, field, entry string) channel.Edit {
 	return channel.Edit{IDs: []string{id}, Field: field, Op: "add", Members: []channel.Member{{ID: entry}}}
 }
+func TestNativeChannelMailboxSavePreservesUnrelatedListener(t *testing.T) {
+	h := newEmailPollReceiptTestHarness(t)
+	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := h.env.ChannelConnections
+	project := h.project.ID
+	m := channel.NewManager(2, db)
+	defer m.Shutdown(ctx)
+	r := NewChannelMessageRouter(h.env.ChannelTargets, h.env.Settings)
+	r.SetProjectAuthorization(NewProjectAccessService(h.env.ProjectAccess), true)
+	r.ConfigureConnections(db, m, db.Authorize)
+	h.svc.SetChannelMessageRouter(r)
+	h.svc.emailInboundReceiptStore = h.env.EmailInboundReceipts
+	r.OpenNative(h.svc, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	h.svc.connectIMAP = func(_ context.Context, c EmailRuntimeConfig) (emailIMAPClient, error) {
+		if c.Password != "secret-"+c.Address {
+			return nil, channel.ErrTerminal
+		}
+		return newFakeEmailIMAPClient(), nil
+	}
+	legacy := EmailRuntimeConfig{
+		Address: "bot@example.com", Password: "secret-bot@example.com",
+		IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", IMAPPort: 993, SMTPPort: 587,
+		MarkExistingSeenOnStart: true, PollInterval: time.Hour,
+	}
+	h.svc.configLoader = func(context.Context) (EmailRuntimeConfig, error) { return legacy, nil }
+	require.NoError(t, h.svc.Start())
+	defer h.svc.Stop()
+	require.True(t, h.svc.IsRunning())
+	run := h.svc.pollRun
+
+	other := legacy
+	other.Address = "other@example.com"
+	other.Password = "secret-other@example.com"
+	op := NativeChange{Provider: "email", Operation: "save", Assignment: channel.Assignment{Active: true}, Email: other}
+	require.NoError(t, r.ManageNative(ctx, project, op))
+	require.Same(t, run, h.svc.pollRun)
+	cards := r.NativeAccounts(ctx, project)
+	require.Len(t, cards, 1)
+	edit := op
+	edit.ID, edit.Revision, edit.Assignment = cards[0].Connection.ID, cards[0].Connection.Revision, cards[0].Assignment
+	require.NoError(t, r.ManageNative(ctx, project, edit))
+	require.Same(t, run, h.svc.pollRun)
+	require.NoError(t, run.ctx.Err())
+
+	// Adopting the same mailbox must still retire the singleton listener.
+	op.Email = legacy
+	require.NoError(t, r.ManageNative(ctx, project, op))
+	require.False(t, h.svc.IsRunning())
+	require.ErrorIs(t, run.ctx.Err(), context.Canceled)
+}
+
 func TestNativeChannelMailboxes(t *testing.T) {
 	h := newEmailPollReceiptTestHarness(t)
 	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
