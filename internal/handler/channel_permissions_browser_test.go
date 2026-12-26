@@ -39,6 +39,19 @@ func TestChannelPermissionsBrowser(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: "100", RunAs: actor.UserID}, false))
 	}
+	// A revoked binding must not prevent edits to other entries in the same list.
+	origin, err := db.Resolve(ctx, p.ID, "discord", "account04")
+	require.NoError(t, err)
+	for _, id := range []string{"200", "300", "400"} {
+		require.NoError(t, db.RecordMember(ctx, origin, "inbound.sender", channel.Member{ID: id, RunAs: actor.UserID}, false))
+	}
+	seed, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "discord"}}, false)
+	require.NoError(t, err)
+	_, err = db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "discord", Version: seed[0].Version, Edits: []channel.Edit{{
+		IDs: []string{"account04"}, Field: "inbound.sender", Op: "add", Members: []channel.Member{{ID: "200"}, {ID: "300"}},
+	}}}}, true)
+	require.NoError(t, err)
+	require.NoError(t, db.RecordMember(ctx, origin, "inbound.sender", channel.Member{ID: "300", RunAs: actor.UserID}, true))
 	const route = "/channels/permissions"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -76,7 +89,11 @@ func TestChannelPermissionsBrowser(t *testing.T) {
 		require.True(t, v.InheritsMode)
 		require.False(t, v.InheritsList)
 		require.Equal(t, "off", v.Mode)
-		require.Equal(t, []channel.Member{{ID: "100", RunAs: actor.UserID}}, v.Members)
+		want := []channel.Member{{ID: "100", RunAs: actor.UserID}}
+		if a.ID == "account04" {
+			want = append(want, channel.Member{ID: "300", RunAs: actor.UserID}, channel.Member{ID: "400", RunAs: actor.UserID})
+		}
+		require.ElementsMatch(t, want, v.Members)
 	}
 }
 
@@ -134,6 +151,9 @@ const permissionBrowserChecks = `<script>
   assert(initial===top(),'clear shift');click('Next');q('.cp-fields').querySelectorAll('button')[1].click();
   await checkBinding();q('.cp-popup').hidePopover();
   click('Defaults');assert(!q('.cp-check'),'defaults selection');click('Accounts');click('Save changes');await wait(()=>q('[data-save]').hidden);
+  sender(4).click();q('.cp-popup [aria-label="Remove 200"]').click();
+  q('.cp-popup input').value='400';click('Add');click('Done');
+  await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
   click('Actions');q('.cp-field').click();click('Allow');await wait(()=>!q('[data-save]').hidden);
   const [p]=await (await fetch(location.href+'&provider=discord')).json();
   const res=await fetch(location.href,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({changes:[{provider:'discord',version:p.version,edits:[{ids:['account01'],field:'actions.send',op:'mode',mode:'allow'}]}]})});

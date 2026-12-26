@@ -544,11 +544,11 @@
     }
     if (f.list) {
       operation(`Reset list to default (${base.count})`, customLists, (t) => stage('reset_list', {}, t));
-      listEditor('replace', targets, items);
+      listEditor(null, targets, items);
     } else show(anchor, ...items);
     function listEditor(op, subset, prefix) {
-      const members = multi ? [] : structuredClone(v.members || []);
-      const original = JSON.stringify(members);
+      const original = multi ? [] : v.members || [];
+      const members = original.slice();
       const input = el('input', null, 'input input-sm input-bordered');
       input.placeholder = 'External ID';
       input.setAttribute('aria-label', 'External ID');
@@ -637,7 +637,18 @@
       const done = button(
         'Done',
         async () => {
-          if ((!multi && original === JSON.stringify(members)) || (op !== 'replace' && !members.length)) {
+          if (!multi) {
+            // Leave unchanged members and their verified assignments untouched.
+            const before = new Set(original.map((m) => m.id));
+            const after = new Set(members.map((m) => m.id));
+            const edits = [];
+            for (const [operation, from, to] of [['remove', before, after], ['add', after, before]]) {
+              const delta = [...from].filter((id) => !to.has(id)).map((id) => ({ id }));
+              if (delta.length) edits.push({ p, edit: { ids: [a.id], field: key, op: operation, members: delta } });
+            }
+            if (edits.length) return update(edits);
+          }
+          if (!multi || (op !== 'replace' && !members.length)) {
             popup.hidePopover();
             anchor.focus();
             return;
