@@ -144,16 +144,8 @@ func runBinaryUpdateE2E(t *testing.T, releaseVersion, replacementVersion, wantSt
 		t.Cleanup(func() { _ = os.Chmod(commandDir, 0o755) })
 	}
 	replacement := filepath.Join(root, "replacement", executableName("openvibely"))
-	buildGoCommand(t, "./cmd/server", current, map[string]string{
-		"github.com/openvibely/openvibely/internal/buildinfo.Version":  "0.5.0",
-		"github.com/openvibely/openvibely/internal/buildinfo.Commit":   "e2e-current",
-		"github.com/openvibely/openvibely/internal/buildinfo.Artifact": "binary",
-	})
-	buildGoCommand(t, "./cmd/server", replacement, map[string]string{
-		"github.com/openvibely/openvibely/internal/buildinfo.Version":  replacementVersion,
-		"github.com/openvibely/openvibely/internal/buildinfo.Commit":   "e2e-replacement",
-		"github.com/openvibely/openvibely/internal/buildinfo.Artifact": "binary",
-	})
+	buildServerCommand(t, current, "0.5.0")
+	buildServerCommand(t, replacement, replacementVersion)
 	if layout == binaryE2ESymlinkLayout {
 		if err := os.Symlink(current, launchPath); err != nil {
 			t.Fatal(err)
@@ -251,11 +243,7 @@ func runExecutableRecoveryProcessE2E(t *testing.T, distribution, runningVersion,
 	registerPackagedCleanupDiagnostics(t, root)
 	baseName := "openvibely"
 	build := func(output, version string) {
-		buildGoCommand(t, "./cmd/server", output, map[string]string{
-			"github.com/openvibely/openvibely/internal/buildinfo.Version":  version,
-			"github.com/openvibely/openvibely/internal/buildinfo.Commit":   "e2e-recovery-" + version,
-			"github.com/openvibely/openvibely/internal/buildinfo.Artifact": "binary",
-		})
+		buildServerCommand(t, output, version)
 	}
 	if distribution == buildinfo.DistributionDesktop {
 		baseName = "openvibely-desktop"
@@ -1052,6 +1040,17 @@ func buildGoCommandWithTags(t *testing.T, pkg, output string, values map[string]
 			t.Fatal(err)
 		}
 	}
+}
+
+// Use the same release identity for normal installation and recovery so
+// each scenario gets a private copy of the same versioned executable.
+func buildServerCommand(t *testing.T, output, version string) {
+	t.Helper()
+	buildGoCommand(t, "./cmd/server", output, map[string]string{
+		"github.com/openvibely/openvibely/internal/buildinfo.Version":  version,
+		"github.com/openvibely/openvibely/internal/buildinfo.Commit":   "e2e-server-" + version,
+		"github.com/openvibely/openvibely/internal/buildinfo.Artifact": "binary",
+	})
 }
 
 func buildDesktopCommand(t *testing.T, output, version string) {
