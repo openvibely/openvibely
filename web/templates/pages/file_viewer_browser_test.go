@@ -94,6 +94,9 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 			name := strings.TrimPrefix(r.URL.Path, "/fixture/")
 			kind := components.FilePreviewKind(name)
 			text := map[string]string{"access.LOG": accessLog, "example.txt": "const sample = 42;", "labels.json": splitEmoji, "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
+			if name == "files.txt" {
+				text = strings.Repeat("src/<name>.go\n", 5000)
+			}
 			if name == "coverage.txt" {
 				text = "mode: atomic\nexample.com/pkg/file.go:12.1,15.4 3 1\n"
 			}
@@ -205,6 +208,12 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		b.waitFor("coverage counters stay literal", `(() => {
 			const code = document.querySelector('#image-gallery [data-file-code]');
 			return String(code?.textContent === "mode: atomic\nexample.com/pkg/file.go:12.1,15.4 3 1\n" && !code.children.length && typeof window.hljs === 'undefined');
+		})()`, "true")
+		b.click("[data-file-close]")
+		b.evaluate(`window.OVFileViewer.open('/fixture/files.txt'); 'open'`)
+		b.waitFor("large text listing preserves literal paths without loading the highlighter", `(() => {
+			const code = document.querySelector('#image-gallery [data-file-code]');
+			return String(code?.textContent === "src/<name>.go\n".repeat(5000) && !code.children.length && typeof window.hljs === 'undefined');
 		})()`, "true")
 		b.click("[data-file-close]")
 		b.evaluate(`window.OVFileViewer.open('/fixture/example.txt'); 'open'`)
