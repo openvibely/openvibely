@@ -47,8 +47,29 @@ func TestAutomaticPackagedUpdateE2E(t *testing.T) {
 		}, tags)
 		builds[version] = output
 	}
+	// The archive is read-only. Each scenario still signs its own release,
+	// starts its own server and installs into a fresh directory.
+	archives := make(map[string]automaticArchive)
 	for _, scenario := range []string{"default_on", "disable_enable", "wait_for_work", "cancel_restart_retry", "rollback_no_auto_retry", "failed_install_retry", "missing_stage", "corrupt_stage", "retry_download_failure", "interrupted_retry_download", "expired_metadata_retry", "reuse_stage"} {
-		t.Run(scenario, func(t *testing.T) { runAutomaticPackagedScenario(t, distribution, builds, scenario) })
+		t.Run(scenario, func(t *testing.T) {
+			version := "0.6.0"
+			if scenario == "rollback_no_auto_retry" {
+				version = "0.7.0"
+			}
+			archive, ok := archives[version]
+			if !ok {
+				started := time.Now()
+				if distribution == "desktop" {
+					archive.data, archive.filetype, archive.filename, archive.kind = packageDesktopArtifact(t, builds[version])
+				} else {
+					archive.data, archive.filetype, archive.filename = packageBinaryArtifact(t, builds[version])
+					archive.kind = "executable"
+				}
+				archives[version] = archive
+				t.Logf("phase package %s: %s", version, time.Since(started))
+			}
+			runAutomaticPackagedScenario(t, distribution, builds["0.5.0"], scenario, archive)
+		})
 	}
 }
 
@@ -295,7 +316,12 @@ func (a *automaticAppE2E) quiet(downloads *atomic.Int32, want int32) {
 	}
 }
 
-func runAutomaticPackagedScenario(t *testing.T, distribution string, builds map[string]string, scenario string) {
+type automaticArchive struct {
+	data                     []byte
+	filetype, filename, kind string
+}
+
+func runAutomaticPackagedScenario(t *testing.T, distribution, installedBuild, scenario string, archive automaticArchive) {
 	root := t.TempDir()
 	registerPackagedCleanupDiagnostics(t, root)
 	t.Cleanup(func() {
@@ -313,11 +339,11 @@ func runAutomaticPackagedScenario(t *testing.T, distribution string, builds map[
 		a.validationOutcome = packagedUpdateOutcomeRolledBack
 	}
 	if distribution == "desktop" && runtime.GOOS == "darwin" {
-		a.installUnit, a.installed, _ = installDesktopUnit(t, root, "OpenVibely.app", builds["0.5.0"])
+		a.installUnit, a.installed, _ = installDesktopUnit(t, root, "OpenVibely.app", installedBuild)
 	} else {
 		a.installed = filepath.Join(root, executableName("openvibely"))
 		a.installUnit = a.installed
-		if err := copyFile(builds["0.5.0"], a.installed, 0755); err != nil {
+		if err := copyFile(installedBuild, a.installed, 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -330,21 +356,9 @@ func runAutomaticPackagedScenario(t *testing.T, distribution string, builds map[
 	var failDownload atomic.Bool
 	var downloadGate atomic.Pointer[chan struct{}]
 	var expiry atomic.Int64
-	replacement := "0.6.0"
-	if scenario == "rollback_no_auto_retry" {
-		replacement = "0.7.0"
-	}
-	var artifact []byte
-	var filetype, filename, kind string
-	if distribution == "desktop" {
-		artifact, filetype, filename, kind = packageDesktopArtifact(t, builds[replacement])
-	} else {
-		artifact, filetype, filename = packageBinaryArtifact(t, builds[replacement])
-		kind = "executable"
-	}
 	key, private := writeE2ETrustRoot(t, root)
 	a.key = key
-	server := serveControlledSignedRelease(t, artifact, filetype, filename, kind, "0.6.0", private, func(w http.ResponseWriter, r *http.Request) bool {
+	server := serveControlledSignedRelease(t, archive.data, archive.filetype, archive.filename, archive.kind, "0.6.0", private, func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path == "/api/updates/check" {
 			select {
 			case <-releaseGate:
