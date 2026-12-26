@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/coder/websocket"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
@@ -184,7 +185,40 @@ window.__hiddenToVisible = function() {
 </script>`
 }
 
-func runReconnectChromeFixture(t *testing.T, body string) string {
+var batchedVirtualPage func(*testing.T, *exec.Cmd, func(string))
+
+// Match --virtual-time-budget=8000. Pause the blank target before navigating
+// so time cannot advance while Chrome waits for fixture resources.
+func checkVirtualPage(t *testing.T, endpoint, url string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, endpoint, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	b := &composerFocusCDP{t: t, ctx: ctx, conn: conn}
+	b.call("Emulation.setVirtualTimePolicy", map[string]any{"policy": "pause"}, nil)
+	var nav struct{ ErrorText string }
+	b.call("Page.navigate", map[string]any{"url": url}, &nav)
+	if nav.ErrorText != "" {
+		t.Fatal(nav.ErrorText)
+	}
+	b.call("Emulation.setVirtualTimePolicy", map[string]any{"policy": "pauseIfNetworkFetchesPending", "budget": 8000}, nil)
+	for !b.budgetExpired {
+		_, message, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("waiting for virtual time budget: %v", err)
+		}
+		b.captureEvent(message)
+	}
+	if got := b.evaluate(`document.querySelector('[data-test-result]')?.dataset.testResult || 'missing'`); got != "pass" {
+		t.Fatalf("reconnect browser fixture failed (%s): %s", got, b.evaluate(`(document.querySelector('[data-test-result]')?.outerHTML || document.documentElement.outerHTML).slice(0,6000)`))
+	}
+}
+
+func runReconnectChromeFixture(t *testing.T, body string) {
 	t.Helper()
 	chrome := reconnectTestChrome(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, assetReq *http.Request) {
@@ -196,6 +230,15 @@ func runReconnectChromeFixture(t *testing.T, body string) string {
 	}))
 	defer server.Close()
 
+	cmd := exec.Command(chrome,
+		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+		"--disable-background-networking", "--no-first-run", "--no-default-browser-check",
+	)
+	if batchedVirtualPage != nil {
+		batchedVirtualPage(t, cmd, func(endpoint string) { checkVirtualPage(t, endpoint, server.URL) })
+		return
+	}
+	cmd.Args = append(cmd.Args, "--virtual-time-budget=8000", "--dump-dom", server.URL)
 	stdoutPath := filepath.Join(t.TempDir(), "chrome-stdout.html")
 	stderrPath := filepath.Join(t.TempDir(), "chrome-stderr.log")
 	stdout, err := os.Create(stdoutPath)
@@ -209,12 +252,6 @@ func runReconnectChromeFixture(t *testing.T, body string) string {
 	}
 	defer stderr.Close()
 
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-		"--disable-background-networking", "--no-first-run", "--no-default-browser-check",
-
-		"--virtual-time-budget=8000", "--dump-dom", server.URL,
-	)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := startBrowserProcess(t, cmd); err != nil {
@@ -248,7 +285,6 @@ func runReconnectChromeFixture(t *testing.T, body string) string {
 		}
 		t.Fatalf("reconnect browser fixture failed:\nResult: %s\nDOM: %s\nChrome: %s", resultState, result, stderrOutput)
 	}
-	return result
 }
 
 func TestBrowserFunctional_ChatReconnectTransitionsPreserveCurrentDOMState(t *testing.T) {

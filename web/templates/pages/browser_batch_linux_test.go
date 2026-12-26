@@ -10,9 +10,13 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	var batch testutil.ChromeBatch
+	var batch, virtual testutil.ChromeBatch
+	batchedVirtualPage = virtual.WithPage
 	batchedFixturePage = batch.WithPage
 	m.Run()
+	if err := virtual.Close(); err != nil {
+		panic(err)
+	}
 	if err := batch.Close(); err != nil {
 		panic(err)
 	}
@@ -34,4 +38,14 @@ func TestBrowserFunctional_BatchStorageIsolation(t *testing.T) {
 			b.waitFor("fixture state stored", `[document.cookie,localStorage.getItem("marker")].join("|")`, "key=value|set")
 		})
 	}
+}
+
+// A real-time early exit misses the first timer. Running past the original
+// dump-dom budget also fails by allowing the second timer to overwrite it.
+func TestBrowserFunctional_VirtualPageBudget(t *testing.T) {
+	runReconnectChromeFixture(t, `<main id="reconnect-result"></main><script>
+		const result = document.getElementById('reconnect-result')
+		setTimeout(() => result.dataset.testResult = 'pass', 7500)
+		setTimeout(() => result.dataset.testResult = 'fail', 8500)
+	</script>`)
 }
