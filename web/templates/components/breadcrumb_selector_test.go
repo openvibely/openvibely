@@ -485,15 +485,22 @@ func TestBreadcrumbPreviewOnlyForCompleteLists(t *testing.T) {
 		{"Automation", "p", false, false, true},
 		{"Automation", "p", true, false, false},
 		{"Automation", "p", false, true, false},
+		{"Automation", "p", true, true, false},
+		{"Automation", models.AllProjectsID, false, true, false},
 		{"Automation", models.AllProjectsID, false, false, false},
 		{"Custom page", "p", false, false, true},
 		{"Custom page", "p", true, false, false},
 		{"Custom page", "p", false, true, false},
+		{"Custom page", "p", true, true, false},
+		{"Custom page", models.AllProjectsID, false, true, false},
 		{"Custom page", models.AllProjectsID, false, false, false},
 	} {
 		var out bytes.Buffer
 		if err := BreadcrumbSelectorResults(tc.kind, "", []models.BreadcrumbSelectorItem{{ID: "1", Name: "one"}}, tc.more, tc.active, tc.project).Render(context.Background(), &out); err != nil {
 			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "data-complete-resource-search") != (tc.active && !tc.more && tc.project == "p" && tc.kind != "Task") {
+			t.Errorf("unexpected refinement marker for %+v", tc)
 		}
 		if strings.Contains(out.String(), "data-complete-task-list") != (tc.preview && tc.kind == "Task") ||
 			strings.Contains(out.String(), "data-complete-automation-list") != (tc.preview && tc.kind == "Automation") ||
@@ -539,6 +546,13 @@ func testUngroupedBreadcrumbPreview(t *testing.T, kind, prefix string) {
 				document.body.dataset.testResult='pass';
 				return;
 			}
+			if (results.querySelector('[data-complete-resource-search]')) {
+				if (filter('uild d') !== 'docs') throw Error('settled refinement failed');
+				if (filter('ui') !== 'post,docs,build') throw Error('widening revived earlier rows');
+				if (filter('uild_') !== 'post,docs,build') throw Error('wildcard narrowed locally');
+				if (filter('Post') !== 'post,docs,build') throw Error('unrelated query used a partial list');
+				return;
+			}
 			if (filter('BUILD') !== 'build,docs,post') throw Error('wrong order');
 			if (filter('') !== 'today,post,docs,build') throw Error('clear did not restore list');
 			if (!window.selected) {
@@ -547,7 +561,7 @@ func testUngroupedBreadcrumbPreview(t *testing.T, kind, prefix string) {
 				if (window.selected !== '` + prefix + `docs') throw Error('Enter selected wrong item');
 				document.querySelector('[data-breadcrumb-selector-button]').click();
 			} else {
-				if (filter('Post') !== 'post') throw Error('missing preview');
+				if (filter('uild') !== 'post,docs,build') throw Error('missing preview');
 			}
 		} catch (e) {
 			document.body.dataset.testResult='fail';
@@ -568,10 +582,12 @@ func testUngroupedBreadcrumbPreview(t *testing.T, kind, prefix string) {
 			w.Write(htmx2011)
 		case "/results":
 			list := items
-			if r.URL.Query().Get("search") == "Post" {
+			if r.URL.Query().Get("search") == "uild" {
+				list = items[1:]
+			} else if r.URL.Query().Get("search") == "Post" {
 				list = nil
 			}
-			_ = BreadcrumbSelectorResults(kind, "today", list, false, false, "project-1").Render(r.Context(), w)
+			_ = BreadcrumbSelectorResults(kind, "today", list, false, r.URL.Query().Get("search") != "", "project-1").Render(r.Context(), w)
 		default:
 			http.NotFound(w, r)
 		}
