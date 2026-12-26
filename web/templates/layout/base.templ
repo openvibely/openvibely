@@ -5659,11 +5659,23 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				</style>
 				<script>
 					(function() {
-						// A bookmark or pasted URL has no app referrer and starts a fresh
-						// sessionStorage namespace. Only an already open web tab can answer.
-						// Without a reply the first launch follows its normal animation.
+						// Direct links start a fresh sessionStorage namespace. A ready tab
+						// can answer over BroadcastChannel. If the user just left the app,
+						// remember only the exit time for a one-minute return window.
 						var nativeWindow = !!document.querySelector('#ov-splash .ov-splash-drag-region');
 						if (!nativeWindow && window === window.top && !document.getElementById('desktop-login-transition')) {
+							var exitKey = 'openvibely.splash.closed';
+							window.addEventListener('pagehide', function() {
+								if (document.getElementById('ov-splash')) return;
+								try { localStorage.setItem(exitKey, String(Date.now())); } catch (_) {}
+							});
+							try {
+								var exit = Number(localStorage.getItem(exitKey));
+								var elapsed = Date.now() - exit;
+								if (Number.isSafeInteger(exit) && exit > 0 && elapsed >= 0 && elapsed < 60000) {
+									document.getElementById('ov-splash').dataset.recentExit = 'true';
+								}
+							} catch (_) {}
 							window.addEventListener('pageshow', function() {
 								var channel;
 								try { channel = new BroadcastChannel('openvibely.splash'); } catch (_) { return; }
@@ -5686,7 +5698,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						var seen = false;
 						try { seen = sessionStorage.getItem('openvibely.splash') === '1'; sessionStorage.setItem('openvibely.splash', '1'); } catch (_) { seen = true; }
 						var internalLink = document.referrer.startsWith(location.origin + '/') && !splash.querySelector('.ov-splash-drag-region');
-						if (seen || internalLink || navigator.webdriver || /HeadlessChrome/i.test(navigator.userAgent) || (nav && nav.type !== 'navigate') || matchMedia('(prefers-reduced-motion: reduce)').matches) { splash.remove(); return; }
+						if (seen || splash.dataset.recentExit || internalLink || navigator.webdriver || /HeadlessChrome/i.test(navigator.userAgent) || (nav && nav.type !== 'navigate') || matchMedia('(prefers-reduced-motion: reduce)').matches) { splash.remove(); return; }
 						var av = splash.querySelector('.ov-splash-avatar'), img = av.querySelector('img'), tint = av.querySelector('.ov-splash-tint'), src = '';
 						function syncAvatar() {
 							var next = document.documentElement.getAttribute('data-theme') === 'light' ? av.dataset.srcLight : av.dataset.srcDark;

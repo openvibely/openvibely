@@ -43,6 +43,30 @@ func TestBrowserFunctional_SplashAndDitherCompatibleThemeColors(t *testing.T) {
 	colorJS := js[colorStart : colorStart+colorEnd]
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/return" {
+			fmt.Fprint(w, `<!doctype html><body><script>
+				sessionStorage.clear();
+				localStorage.clear();
+				const testCase = location.search.slice(1);
+				const key = 'openvibely.splash.closed';
+				Date.now = () => 1800000000000;
+				if (testCase === 'blocked') {
+					Object.defineProperty(window, 'localStorage', {get() { throw new Error('blocked'); }});
+				} else if (testCase !== 'cold') {
+					localStorage.setItem(key, String(Date.now() - Number(testCase)));
+				}
+			</script>`+splash+`<script>
+				window.result = testCase + ':' + (document.getElementById('ov-splash') ? 'shown' : 'skipped');
+				if (testCase === 'cold') {
+					dispatchEvent(new Event('pagehide'));
+					window.result += ':' + localStorage.getItem(key);
+					document.getElementById('ov-splash').remove();
+					dispatchEvent(new Event('pagehide'));
+					window.result += ':' + localStorage.getItem(key);
+				}
+			</script></body>`)
+			return
+		}
 		if r.URL.Path == "/direct" {
 			// Simulate a ready peer on the same origin, without a referrer or opener.
 			fmt.Fprint(w, `<!doctype html><body><script>
@@ -84,6 +108,15 @@ func TestBrowserFunctional_SplashAndDitherCompatibleThemeColors(t *testing.T) {
 			document.body.appendChild(frame);
 			'linked'`)
 		b.waitFor("in-app link skips repeated splash", "String(window.linkSplash)", "skipped")
+	})
+	runComposerFocusCDP(t, chrome, server.URL+"/return?cold", "splash-return", func(b *composerFocusCDP) {
+		b.waitFor("only a ready page records its exit", "String(window.result)", "cold:shown:null:1800000000000")
+		for _, tc := range []struct{ age, want string }{
+			{"59999", "skipped"}, {"60000", "shown"}, {"-1", "shown"}, {"invalid", "shown"}, {"blocked", "shown"},
+		} {
+			b.call("Page.navigate", map[string]any{"url": server.URL + "/return?" + tc.age}, nil)
+			b.waitFor("splash after "+tc.age, "String(window.result)", tc.age+":"+tc.want)
+		}
 	})
 	runComposerFocusCDP(t, chrome, server.URL+"/direct", "splash-open-peer", func(b *composerFocusCDP) {
 		b.waitFor("direct link consults an active tab", "String(window.asked)", "true")
