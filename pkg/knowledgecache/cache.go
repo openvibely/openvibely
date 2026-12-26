@@ -2,6 +2,7 @@
 package knowledgecache
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ type Cache struct {
 	pending map[string]bool
 	closed  bool
 
-	watchMu sync.Mutex // watched and recursive watch registration
+	watchMu chan struct{} // watched and recursive watch registration
 	watched map[string]bool
 	watcher *fsnotify.Watcher
 	slots   chan struct{}
@@ -52,6 +53,7 @@ func New(delay time.Duration) (*Cache, error) {
 	}
 	c := &Cache{
 		watcher: w,
+		watchMu: make(chan struct{}, 1),
 		entries: make(map[string]entry),
 		flights: make(map[string]*flight),
 		roots:   make(map[string]bool),
@@ -117,9 +119,12 @@ func (c *Cache) Invalidate(path string) {
 	defer c.mu.Unlock()
 	c.invalidateLocked(filepath.Clean(path))
 }
-func (c *Cache) addTree(root string) bool {
+func (c *Cache) addTree(ctx context.Context, root string) bool {
 	ok := true
 	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return filepath.SkipAll
+		}
 		if err != nil {
 			ok = false
 			return nil
@@ -140,7 +145,7 @@ func (c *Cache) addTree(root string) bool {
 }
 
 // Watch a parent as well so replacing or creating the root does not lose coverage.
-func (c *Cache) watchRoot(root string) bool {
+func (c *Cache) watchRoot(ctx context.Context, root string) bool {
 	parent := filepath.Dir(root)
 	for {
 		if info, err := os.Stat(parent); err == nil && info.IsDir() {
@@ -161,7 +166,7 @@ func (c *Cache) watchRoot(root string) bool {
 	if _, err := os.Stat(root); os.IsNotExist(err) {
 		return true
 	}
-	return c.addTree(root)
+	return c.addTree(ctx, root)
 }
 
 // Get coalesces same-key misses and bounds independent builds. Watch traversal
@@ -169,23 +174,44 @@ func (c *Cache) watchRoot(root string) bool {
 // marks it unusable for publication, including while it is waiting for a slot.
 // Failure to establish watches disables caching for that entry.
 func (c *Cache) Get(key string, roots []string, build func() any) any {
-	if c == nil {
-		return build()
-	}
+	value, _ := c.get(context.Background(), context.Background(), key, roots, func() (any, error) { return build(), nil })
+	return value
+}
+
+// GetContext bounds the combined wait for another refresh, a builder slot and
+// watch registration. The build callback retains its own operation deadline.
+func (c *Cache) GetContext(ctx context.Context, key string, roots []string, build func() (any, error)) (any, error) {
+	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return c.get(ctx, wait, key, roots, build)
+}
+
+func (c *Cache) get(ctx, wait context.Context, key string, roots []string, build func() (any, error)) (any, error) {
 	for {
+		if err := wait.Err(); err != nil {
+			return nil, err
+		}
+		if c == nil {
+			return build()
+		}
 		c.mu.Lock()
 		if e, ok := c.entries[key]; ok {
 			c.mu.Unlock()
-			return e.value
+			return e.value, nil
 		}
 		if f := c.flights[key]; f != nil {
 			c.mu.Unlock()
-			<-f.done
-			c.mu.Lock()
-			valid := !f.invalid
-			c.mu.Unlock()
-			if valid {
-				return f.value
+			select {
+			case <-wait.Done():
+				return nil, wait.Err()
+			case <-f.done:
+			}
+			if err := wait.Err(); err != nil {
+				return nil, err
+			}
+			// Closing done publishes the final value and invalidation state.
+			if !f.invalid {
+				return f.value, nil
 			}
 			continue
 		}
@@ -197,15 +223,13 @@ func (c *Cache) Get(key string, roots []string, build func() any) any {
 			}
 		}
 		c.mu.Unlock()
-		return c.build(key, f, build)
+		return c.build(ctx, wait, key, f, build)
 	}
 }
 
-func (c *Cache) build(key string, f *flight, build func() any) (value any) {
-	c.slots <- struct{}{}
-	// Always wake waiters and release capacity, even if a callback panics.
-	completed := false
-	watched := true
+func (c *Cache) build(ctx, wait context.Context, key string, f *flight, build func() (any, error)) (value any, err error) {
+	// Install cleanup before queuing so abandoned builders wake their waiters.
+	completed, watched := false, true
 	defer func() {
 		c.mu.Lock()
 		if !completed {
@@ -218,18 +242,36 @@ func (c *Cache) build(key string, f *flight, build func() any) (value any) {
 		delete(c.flights, key)
 		close(f.done)
 		c.mu.Unlock()
-		<-c.slots
 	}()
-	c.watchMu.Lock()
+	select {
+	case <-wait.Done():
+		return nil, wait.Err()
+	case c.slots <- struct{}{}:
+	}
+	defer func() { <-c.slots }()
+	select {
+	case <-wait.Done():
+		return nil, wait.Err()
+	case c.watchMu <- struct{}{}:
+	}
 	for _, root := range f.roots {
-		if root != "" && !c.watchRoot(root) {
+		if wait.Err() != nil {
+			break
+		}
+		if root != "" && !c.watchRoot(wait, root) {
 			watched = false
 		}
 	}
-	c.watchMu.Unlock()
-	value = build()
-	completed = true
-	return value
+	<-c.watchMu
+	if err := wait.Err(); err != nil {
+		return nil, err
+	}
+	value, err = build()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	completed = err == nil
+	return value, err
 }
 func (c *Cache) run() {
 	defer close(c.exited)
@@ -258,7 +300,7 @@ func (c *Cache) run() {
 			}
 			c.pending[e.Name] = true
 			c.mu.Unlock()
-			c.watchMu.Lock()
+			c.watchMu <- struct{}{}
 			if e.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
 				for path := range c.watched {
 					if within(path, e.Name) {
@@ -269,13 +311,13 @@ func (c *Cache) run() {
 			if e.Op&fsnotify.Create != 0 {
 				for _, root := range roots {
 					if within(e.Name, root) {
-						c.addTree(e.Name)
+						c.addTree(context.Background(), e.Name)
 					} else if within(root, e.Name) {
-						c.watchRoot(root)
+						c.watchRoot(context.Background(), root)
 					}
 				}
 			}
-			c.watchMu.Unlock()
+			<-c.watchMu
 			if tick == nil {
 				timer = time.NewTimer(c.delay)
 				tick = timer.C
