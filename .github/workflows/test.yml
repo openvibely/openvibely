@@ -204,7 +204,17 @@ jobs:
             exit 1
           fi
 
+      - name: Run changed template test packages with coverage
+        if: steps.scope.outputs.templates_only == 'true'
+        env:
+          OPENVIBELY_SKIP_BROWSER_TESTS: "1"
+          PACKAGES: ${{ steps.scope.outputs.packages }}
+        run: |
+          read -ra packages <<< "$PACKAGES"
+          go test "${packages[@]}" ./internal/tooling -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
+
       - name: Run all tests with coverage
+        if: steps.scope.outputs.templates_only != 'true'
         env:
           OPENVIBELY_SKIP_BROWSER_TESTS: "1"
         # The timeout covers the whole package, including the handler Chrome integration tests.
@@ -243,12 +253,16 @@ jobs:
         if: steps.scope.outputs.packages == '' || contains(steps.scope.outputs.packages, './web/templates/components')
         run: go test ./web/templates/components -run '^TestBrowserPerformance_' -count=1 -timeout 120s
 
+      # A template-only profile covers just the selected test binaries.
+      # Do not report it as repository-wide coverage.
       - name: Show coverage summary (excluding generated/fixture code)
+        if: steps.scope.outputs.templates_only != 'true'
         run: |
           ./scripts/filter-coverage.sh coverage.txt coverage.filtered.out
           go tool cover -func=coverage.filtered.out | tail -1
 
       - name: Upload coverage reports to Codecov
+        if: steps.scope.outputs.templates_only != 'true'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
