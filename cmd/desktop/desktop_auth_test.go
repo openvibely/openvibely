@@ -68,7 +68,7 @@ func TestDesktopAuthentication(t *testing.T) {
 	for _, origin := range []string{"wails://localhost", "http://wails.localhost", "https://wails.localhost"} {
 		t.Run(origin, func(t *testing.T) {
 			proxy := desktopAssetProxy(target)
-			request := func(method, path, requestOrigin, form, cookie string) *httptest.ResponseRecorder {
+			request := func(method, path, requestOrigin, form, cookie string, referer ...string) *httptest.ResponseRecorder {
 				req := httptest.NewRequest(method, origin+path, strings.NewReader(form))
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				if strings.HasPrefix(path, "/channels/x/oauth/") {
@@ -79,6 +79,9 @@ func TestDesktopAuthentication(t *testing.T) {
 				}
 				if requestOrigin != "" {
 					req.Header.Set("Origin", requestOrigin)
+				}
+				if len(referer) > 0 {
+					req.Header.Set("Referer", referer[0])
 				}
 				if cookie != "" {
 					req.Header.Set("Cookie", cookie)
@@ -118,6 +121,11 @@ func TestDesktopAuthentication(t *testing.T) {
 			// Invalid JSON stops before opening an external browser.
 			check(request("POST", "/channels/x/oauth/desktop?project_id=default", origin, "{", ""), 400)
 			check(request("POST", "/channels/x/oauth/status?project_id=default", origin, `{"State":"expired"}`, ""), 410)
+			channels := origin + "/channels"
+			check(request("POST", "/channels/x/oauth/desktop?project_id=default", "", "{", "", channels), 400)
+			check(request("POST", "/channels/x/oauth/status?project_id=default", "", `{"State":"expired"}`, "", channels), 410)
+			check(request("POST", "/channels/x/oauth/desktop?project_id=default", "", "{", "", "https://other.example/channels"), 403)
+			check(request("POST", "/channels/x/oauth/desktop?project_id=default", "null", "{", "", channels), 403)
 			for _, badOrigin := range []string{"https://evil.example", "null", "wails://localhost.evil", "http://localhost"} {
 				check(request("GET", "/auth/me", badOrigin, "", ""), 401)
 				check(request("POST", "/organization", badOrigin, "name=bad", ""), 403)
