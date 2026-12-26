@@ -49,6 +49,14 @@ class TestScope(unittest.TestCase):
         self.assertEqual(self.scope(head), "")
         self.assertEqual(self.scope(""), "")
 
+    def test_template_tests_only(self):
+        self.write("web/templates/components/picker_test.go")
+        self.write("web/templates/pages/extra_test.go")
+        self.commit()
+        self.assertEqual(self.scope(self.base),
+                         "packages=./web/templates/components ./web/templates/pages\n"
+                         "templates_only=true")
+
     def test_production_renamed_to_test(self):
         self.git("mv", "internal/handler/handler.go", "internal/handler/handler_test.go")
         self.commit()

@@ -39,3 +39,5 @@ if __name__ == "__main__":
     packages = test_packages(sys.argv[1])
     if packages:
         print("packages=" + " ".join(packages))
+        if all(package.startswith("./web/templates/") for package in packages):
+            print("templates_only=true")
