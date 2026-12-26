@@ -143,7 +143,6 @@ type XManage struct {
 	Client                               string
 	Project                              string
 	AssignmentRevision                   int64
-	Active                               bool
 	AppCap                               int64
 	AppRevision                          string
 	Secret, AppBearer                    *string
@@ -195,7 +194,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 			return nil, err
 		}
 		return map[string]bool{"ReloadFailed": x.reloadSettings(ctx, project, g) != nil}, nil
-	case "assignment", "assign":
+	case "assignment":
 		// A visible source grant and authority over the destination are both required.
 		owner, err := x.db.XAdmin(ctx, in.Project, "")
 		if err != nil || owner != g.C.OwnerID || len(g.Token) == 0 {
@@ -205,16 +204,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if err != nil && !errors.Is(err, channel.ErrUnavailable) {
 			return nil, err
 		}
-		if in.Operation == "assignment" {
-			return a, nil
-		}
-		if a.Revision != in.AssignmentRevision || (!in.Active && (!a.Active || in.Project == project)) {
-			return nil, channel.ErrConflict
-		}
-		if err := x.db.Assign(ctx, in.Project, id, in.Active, in.Active && in.Default, a.Revision); err != nil {
-			return nil, err
-		}
-		return nil, x.router.ReloadConnections(ctx)
+		return a, nil
 	case "set_app_cap":
 		if in.AppRevision != xAppRevision(g) {
 			return nil, channel.ErrConflict

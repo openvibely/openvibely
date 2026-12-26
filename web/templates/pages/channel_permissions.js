@@ -466,7 +466,7 @@
       base = p.defaults[key];
     const items = [],
       wide = 'btn btn-sm btn-ghost w-full';
-    function stage(op, extra = {}, eligible = targets) {
+    function stage(op, extra, eligible) {
       const groups = new Map();
       for (const row of eligible) {
         if (!groups.has(row.p)) groups.set(row.p, []);

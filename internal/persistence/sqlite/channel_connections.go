@@ -125,7 +125,8 @@ func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, projec
 		}
 	}
 	if expected == 0 {
-		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE id=? AND legacy=0`, project, active, def, id))
+		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE id=? AND legacy=0
+			ON CONFLICT(project_id,connection_id) DO NOTHING`, project, active, def, id))
 	}
 	// Fence stale edits on every save, but only invalidate work when access changes.
 	if err := channelChange(q.ExecContext(ctx, `UPDATE channel_assignments

@@ -283,20 +283,22 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		for _, a := range accounts {
 			require.Contains(t, body, `data-card-select-id="channel:x:1:`+a.Connection.ID+`"`)
 		}
-		op := service.XManage{Operation: "assign", Project: other.ID, Connection: accounts[0].Connection.ID, Revision: 1, Active: true}
+		op := service.XManage{Operation: "assignment", Project: other.ID, Connection: accounts[0].Connection.ID, Revision: 1}
 		apply := func(status int) {
 			b, err := json.Marshal(op)
 			require.NoError(t, err)
 			call("accounts"+query, string(b), nil, status)
 		}
 		apply(200)
+		op.Operation, op.Project = "save_settings", ""
+		op.Settings = &persistence.XSettings{Assignments: []persistence.XAssignmentEdit{{Project: other.ID, Active: true}}}
+		apply(200)
 		apply(409)
 		list, err := h.xAccounts.List(ctx, other.ID)
 		require.NoError(t, err)
 		require.Len(t, list, 1)
 		require.Equal(t, op.Connection, list[0].Connection.ID)
-		op.Active = false
-		op.AssignmentRevision = list[0].Assignment.Revision
+		op.Settings.Assignments[0] = persistence.XAssignmentEdit{Project: other.ID, Revision: list[0].Assignment.Revision}
 		apply(200)
 		list, err = h.xAccounts.List(ctx, other.ID)
 		require.NoError(t, err)
@@ -308,7 +310,6 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		before, err := db.XLoad(ctx, op.Connection)
 		require.NoError(t, err)
 		enabled := false
-		op.Operation = "save_settings"
 		op.AppRevision, op.AppCap = accounts[0].AppRevision, 1200
 		op.Settings = &persistence.XSettings{Enabled: &enabled, Assignments: []persistence.XAssignmentEdit{
 			{Project: p.ID, Active: true, Default: true, Revision: accounts[0].Assignment.Revision},
