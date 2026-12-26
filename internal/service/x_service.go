@@ -434,12 +434,7 @@ func xValidatedURLSuffixEnd(candidate string) (int, bool) {
 	}
 
 	lower := strings.ToLower(candidate)
-	protocolLength := 0
-	if strings.HasPrefix(lower, "http://") {
-		protocolLength = len("http://")
-	} else if strings.HasPrefix(lower, "https://") {
-		protocolLength = len("https://")
-	}
+	protocolLength := xURLProtocolLength(candidate)
 	if protocolLength == 0 {
 		return len(candidate), true
 	}
@@ -473,27 +468,7 @@ func xValidatedURLSuffixEnd(candidate string) (int, bool) {
 }
 
 func xURLWithinProviderLimit(candidate string) bool {
-	authorityStart := 0
-	lower := strings.ToLower(candidate)
-	if strings.HasPrefix(lower, "http://") {
-		authorityStart = len("http://")
-	} else if strings.HasPrefix(lower, "https://") {
-		authorityStart = len("https://")
-	}
-
-	domainEnd := authorityStart
-	for domainEnd < len(candidate) {
-		r, size := utf8.DecodeRuneInString(candidate[domainEnd:])
-		switch r {
-		case ':', '/', '?', '#':
-			goto domainComplete
-		default:
-			domainEnd += size
-		}
-	}
-
-domainComplete:
-	domain := candidate[authorityStart:domainEnd]
+	domain := xURLDomain(candidate)
 	encodedDomain, ok := xURLIDNAEncodedDomain(domain)
 	if !ok {
 		return false
@@ -503,7 +478,7 @@ domainComplete:
 	// between the original UTF-16 domain and its Punycode form. A
 	// protocol-less URL is checked as if it had the default https:// protocol.
 	length := xUTF16Length(candidate) + xUTF16Length(encodedDomain) - xUTF16Length(domain)
-	if authorityStart == 0 {
+	if !xURLHasProtocol(candidate) {
 		length += xUTF16Length("https://")
 	}
 	return length <= xMaxURLLength
@@ -594,31 +569,25 @@ func xUTF16Length(text string) int {
 	return len(utf16.Encode([]rune(text)))
 }
 
+func xURLProtocolLength(candidate string) int {
+	for _, prefix := range []string{"http://", "https://"} {
+		if len(candidate) >= len(prefix) && strings.EqualFold(candidate[:len(prefix)], prefix) {
+			return len(prefix)
+		}
+	}
+	return 0
+}
+
 func xURLHasProtocol(candidate string) bool {
-	lower := strings.ToLower(candidate)
-	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+	return xURLProtocolLength(candidate) > 0
 }
 
 func xURLDomain(candidate string) string {
-	authorityStart := 0
-	lower := strings.ToLower(candidate)
-	if strings.HasPrefix(lower, "http://") {
-		authorityStart = len("http://")
-	} else if strings.HasPrefix(lower, "https://") {
-		authorityStart = len("https://")
+	domain := candidate[xURLProtocolLength(candidate):]
+	if end := strings.IndexAny(domain, ":/?#"); end >= 0 {
+		return domain[:end]
 	}
-
-	domainEnd := authorityStart
-	for domainEnd < len(candidate) {
-		r, size := utf8.DecodeRuneInString(candidate[domainEnd:])
-		switch r {
-		case ':', '/', '?', '#':
-			return candidate[authorityStart:domainEnd]
-		default:
-			domainEnd += size
-		}
-	}
-	return candidate[authorityStart:domainEnd]
+	return domain
 }
 
 func xASCIIURLSuffixRanges(domain string) []xTextRange {
