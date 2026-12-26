@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"compress/gzip"
 	"errors"
 	"io"
 	"mime"
@@ -11,6 +12,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/pkg/filecontent"
 	"github.com/openvibely/openvibely/web/templates/components"
+	"golang.org/x/net/http/httpguts"
 )
 
 // serveFileContent is called only after the owner route authorizes this file.
@@ -81,7 +83,18 @@ func serveFile(c echo.Context, open fileSource, name string) error {
 				text = string([]rune(text)[:min(len([]rune(text)), 1500000)]) + "\n[Preview limited. Download the original for full contents.]"
 			}
 		}
-		return components.FilePreview(name, kind, text, base).Render(c.Request().Context(), c.Response())
+		preview := components.FilePreview(name, kind, text, base)
+		if kind == "json" && len(text) >= 32<<10 {
+			h := c.Response().Header()
+			h.Add("Vary", "Accept-Encoding, Sec-Fetch-Site, Sec-Fetch-Dest")
+			if gzipJSONPreview(c.Request()) {
+				h.Set("Content-Encoding", "gzip")
+				out, _ := gzip.NewWriterLevel(c.Response(), gzip.BestCompression)
+				err := preview.Render(c.Request().Context(), out)
+				return errors.Join(err, out.Close())
+			}
+		}
+		return preview.Render(c.Request().Context(), c.Response())
 	}
 	if c.QueryParam("thumbnail") == "1" && (ext == ".heic" || ext == ".heif") {
 		data, err := readAllLimited(f, filecontent.MaxFileBytes)
@@ -125,4 +138,14 @@ func serveFile(c echo.Context, open fileSource, name string) error {
 	}
 	http.ServeContent(c.Response(), c.Request(), name, f.modTime, f)
 	return nil
+}
+
+// JSON trees contain repeated markup. Only compress same-origin viewer fetches,
+// leaving navigations, ranges and weighted encoding preferences untouched.
+func gzipJSONPreview(r *http.Request) bool {
+	h := r.Header
+	enc := h.Values("Accept-Encoding")
+	return r.Method == http.MethodGet && h.Get("Range") == "" && h.Get("Sec-Fetch-Site") == "same-origin" &&
+		h.Get("Sec-Fetch-Dest") == "empty" && len(enc) == 1 && !strings.Contains(enc[0], ";") &&
+		httpguts.HeaderValuesContainsToken(enc, "gzip")
 }

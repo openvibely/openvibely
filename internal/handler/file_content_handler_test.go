@@ -2,7 +2,9 @@ package handler
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -146,4 +148,51 @@ func TestFilePreviewReportsUnsupportedEncoding(t *testing.T) {
 	c = e.NewContext(httptest.NewRequest(http.MethodGet, "/file?download=1", nil), rec)
 	require.NoError(t, serveFileContent(c, path, "legacy.txt"))
 	require.Equal(t, []byte("caf\xe9"), rec.Body.Bytes())
+}
+
+func TestFilePreviewJSONCompression(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "large.json")
+	body := "[" + strings.Repeat(`{"label":"example"},`, 2000) + "null]"
+	require.NoError(t, os.WriteFile(path, []byte(body), 0600))
+	e := echo.New()
+	request := func(opts, encoding, site, dest, byteRange string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/file?"+opts, nil)
+		r.Header.Set("Accept-Encoding", encoding)
+		r.Header.Set("Sec-Fetch-Site", site)
+		r.Header.Set("Sec-Fetch-Dest", dest)
+		if byteRange != "" {
+			r.Header.Set("Range", byteRange)
+		}
+		rec := httptest.NewRecorder()
+		require.NoError(t, serveFileContent(e.NewContext(r, rec), path, "large.json"))
+		return rec
+	}
+	raw := request("view=1", "", "same-origin", "empty", "")
+	require.Contains(t, raw.Body.String(), "data-json-tree")
+	rec := request("view=1", "br, GZip", "same-origin", "empty", "")
+	require.Equal(t, "gzip", rec.Header().Get("Content-Encoding"))
+	require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+	require.Contains(t, rec.Header().Get("Vary"), "Accept-Encoding")
+	require.Less(t, rec.Body.Len(), raw.Body.Len())
+	reader, err := gzip.NewReader(rec.Body)
+	require.NoError(t, err)
+	got, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+	require.Equal(t, raw.Body.Bytes(), got)
+	for _, plain := range []*httptest.ResponseRecorder{
+		request("view=1", "gzip;q=0, br", "same-origin", "empty", ""),
+		request("view=1", "gzip", "cross-site", "empty", ""),
+		request("view=1", "gzip", "same-origin", "document", ""),
+		request("view=1", "gzip", "same-origin", "empty", "bytes=0-1"),
+	} {
+		require.Empty(t, plain.Header().Get("Content-Encoding"))
+		require.Equal(t, raw.Body.Bytes(), plain.Body.Bytes())
+	}
+	download := request("download=1", "gzip", "same-origin", "empty", "")
+	require.Empty(t, download.Header().Get("Content-Encoding"))
+	require.Equal(t, body, download.Body.String())
+	require.NoError(t, os.WriteFile(path, []byte("[]"), 0600))
+	require.Empty(t, request("view=1", "gzip", "same-origin", "empty", "").Header().Get("Content-Encoding"))
 }
