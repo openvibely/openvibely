@@ -375,6 +375,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
  window.fetch=async()=>new Response(JSON.stringify({message:'Editor access required'}),{status:403,headers:{'X-OpenVibely-Permission-Denied':'true'}});window.showToast=m=>toasts.push(m);
  const row=document.querySelector('[data-detail-property="git_auto_action"]'),value=row.dataset.value;row.click();
  const option=document.querySelector('[data-options="git_auto_action"] [data-value="merge"]');option.click();
+ if([...window.ovTaskPropertyEdits.values()].some(edit=>edit.name==='git_auto_action'&&edit.flush))return 'Git Auto save still waiting for debounce';
  if(row.dataset.value!=='merge'||option.disabled||document.querySelector('#task-property-picker').matches(':popover-open'))return 'selection was not immediate';
  for(let i=0;i<150&&row.dataset.value!==value;i++)await new Promise(r=>setTimeout(r,10));
  if(row.dataset.value!==value)return 'action changed';
@@ -387,7 +388,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			t.Fatal(result)
 		}
 		for _, action := range []string{"merge", "off"} {
-			b.evaluate(`document.querySelector('[data-detail-property="git_auto_action"]').click();document.querySelector('[data-options="git_auto_action"] [data-value="` + action + `"]').click();'select'`)
+			queued := b.evaluate(`document.querySelector('[data-detail-property="git_auto_action"]').click();document.querySelector('[data-options="git_auto_action"] [data-value="` + action + `"]').click();
+String([...window.ovTaskPropertyEdits.values()].some(edit=>edit.name==='git_auto_action'&&edit.flush))`)
+			if action == "off" && queued != "true" {
+				t.Fatal("Auto Off did not debounce with a selected target")
+			}
 			b.waitFor("git action saved", `document.querySelector('[data-detail-property="git_auto_action"]').dataset.value`, action)
 			if action == "off" {
 				b.waitFor("target request held", `typeof window.releaseTarget`, "function")
