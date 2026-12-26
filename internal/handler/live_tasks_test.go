@@ -712,11 +712,17 @@ func TestLiveTasksPriorityBatching(t *testing.T) {
 			case 3:
 				require.Equal(t, 65*time.Millisecond, time.Since(start))
 				require.Equal(t, 2, patch.Tasks[task.ID].Priority)
+				time.Sleep(100 * time.Millisecond)
+				start = time.Now()
+				require.NoError(t, stores.Stores.Tasks.UpdateDetailProperty(ctx, task.ID, "tag", "bug"))
+			case 4:
+				require.Zero(t, time.Since(start))
+				require.Equal(t, "bug", patch.Tasks[task.ID].TagValue)
 				return false
 			}
 			return true
 		})
-		require.Equal(t, 3, frames)
+		require.Equal(t, 4, frames)
 	})
 }
 
