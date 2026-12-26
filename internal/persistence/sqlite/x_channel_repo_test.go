@@ -78,6 +78,25 @@ func TestXVerifiedSenderBinding(t *testing.T) {
 	require.Equal(t, "sender", id)
 	_, err = recovered.ResolveApplicationUser(ctx, "foreign", "123")
 	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: "default", XUserID: "456"}))
+	store := NewChannelStore(db)
+	_, err = db.Exec(`UPDATE users SET disabled=1 WHERE id=?`, models.BootstrapUserID)
+	require.NoError(t, err)
+	require.NoError(t, store.XBindLocalSenders(ctx))
+	_, err = recovered.ResolveApplicationUser(ctx, "default", "456")
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	_, err = db.Exec(`UPDATE users SET disabled=0 WHERE id=?`, models.BootstrapUserID)
+	require.NoError(t, err)
+	for range 2 {
+		require.NoError(t, store.XBindLocalSenders(ctx))
+		id, err = recovered.ResolveApplicationUser(ctx, "default", "456")
+		require.NoError(t, err)
+		require.Equal(t, models.BootstrapUserID, id)
+		id, err = recovered.ResolveApplicationUser(ctx, "default", "123")
+		require.NoError(t, err)
+		require.Equal(t, "sender", id)
+	}
+
 }
 
 func TestXSenderManagementRechecksAndRollsBack(t *testing.T) {

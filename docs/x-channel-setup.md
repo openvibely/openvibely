@@ -74,7 +74,7 @@ Saving checks the format locally. X checks the secret on the next OAuth exchange
 
 ## Enable mentions
 
-1. Assign one receiving project. In Channels, bind the allowed sender's numeric X ID to an active application user with project access under **Authorized mention authors for this project**.
+1. Assign one receiving project. In Channels, bind the allowed sender's numeric X ID to an active application user with project access under **Authorized mention authors for this project**. When login is enabled, the application user ID is required. With login disabled, a blank ID selects the default local user. At startup, OpenVibely also binds previously unbound senders in the default organization to that user when login is disabled and the user is an active administrator.
 2. Verify the handle for each receiving connection using `POST /channels/x/accounts?project_id=PROJECT` with `{"Operation":"verify","Connection":"ID","Revision":1,"Field":"inbound.sender","Handle":"@jimbob"}`. Check that the returned numeric ID matches and the Run as user is present. If only the X profile is returned, complete the binding and verify again.
 3. Use channel permissions to enable `inbound.account` for the receiver and set `inbound.sender` to a list containing the verified ID. An inherited list requires verification on each applicable account. Recheck bindings after configuration changes. Authorizing a sender does not grant public posting rights.
 

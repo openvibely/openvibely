@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -89,6 +90,17 @@ func (h *Handler) xAuthorizedUserProjectID(c echo.Context) (string, error) {
 	return h.getCurrentProjectID(c)
 }
 
+func (h *Handler) createXSender(ctx context.Context, u *models.XAuthorizedUser) error {
+	u.ApplicationUserID = strings.TrimSpace(u.ApplicationUserID)
+	if u.ApplicationUserID == "" {
+		if h.authMode != auth.AuthModeDisabled {
+			return statusErr(http.StatusBadRequest, "An application user ID is required when login is enabled")
+		}
+		u.ApplicationUserID = models.BootstrapUserID
+	}
+	return h.xAuthRepo.Create(h.projectRuntimePrincipalContext(ctx), u)
+}
+
 func (h *Handler) AddXAuthorizedUser(c echo.Context) error {
 	if handled, err := h.remoteChannelTrust(c, "x", "create"); handled {
 		return err
@@ -107,8 +119,8 @@ func (h *Handler) AddXAuthorizedUser(c echo.Context) error {
 	if _, err := strconv.ParseUint(userID, 10, 64); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "X user ID must be numeric")
 	}
-	u := &models.XAuthorizedUser{ProjectID: projectID, XUserID: userID, Username: strings.TrimPrefix(strings.TrimSpace(c.FormValue("x_username")), "@"), ApplicationUserID: strings.TrimSpace(c.FormValue("application_user_id"))}
-	if err := h.xAuthRepo.Create(h.projectRuntimePrincipalContext(c.Request().Context()), u); err != nil {
+	u := &models.XAuthorizedUser{ProjectID: projectID, XUserID: userID, Username: strings.TrimPrefix(strings.TrimSpace(c.FormValue("x_username")), "@"), ApplicationUserID: c.FormValue("application_user_id")}
+	if err := h.createXSender(c.Request().Context(), u); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 	return returnToChannels(c)

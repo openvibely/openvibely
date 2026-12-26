@@ -15,6 +15,16 @@ type XAuthRepo struct {
 	channels *ChannelStore
 }
 
+// XBindLocalSenders repairs legacy authorizations only on login-disabled startup.
+// Each receiving account still needs its own verified inbound sender.
+func (s *ChannelStore) XBindLocalSenders(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE x_authorized_users SET application_user_id=?1, verified_by=?1
+ WHERE application_user_id='' AND verified_by='' AND project_id IN (
+ SELECT p.project_id FROM project_organizations p JOIN org_memberships m ON m.org_id=p.org_id
+ JOIN users u ON u.id=m.user_id WHERE p.org_id=?2 AND u.id=?1 AND u.disabled=0 AND m.role IN ('owner','admin'))`, models.BootstrapUserID, models.DefaultOrgID)
+	return err
+}
+
 func (r *XAuthRepo) ListByProject(ctx context.Context, projectID string) ([]models.XAuthorizedUser, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT id, project_id, x_user_id, username, added_at, application_user_id, verified_by FROM x_authorized_users WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` ORDER BY username, x_user_id`, strings.TrimSpace(projectID))
 	if err != nil {

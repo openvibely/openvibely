@@ -66,7 +66,7 @@ var actChannelTrust = defineAction("channel.trust", func(h *Handler, ctx context
 			if _, e := strconv.ParseUint(a.ExternalID, 10, 64); e != nil {
 				return struct{}{}, statusErr(http.StatusBadRequest, "X user ID must be numeric")
 			}
-			err = h.xAuthRepo.Create(ctx, &models.XAuthorizedUser{ProjectID: a.ProjectID, XUserID: a.ExternalID, Username: strings.TrimPrefix(strings.TrimSpace(a.Name), "@"), ApplicationUserID: a.ApplicationUserID})
+			err = h.createXSender(ctx, &models.XAuthorizedUser{ProjectID: a.ProjectID, XUserID: a.ExternalID, Username: strings.TrimPrefix(strings.TrimSpace(a.Name), "@"), ApplicationUserID: a.ApplicationUserID})
 		case "delete":
 			err = h.xAuthRepo.Delete(ctx, a.ProjectID, a.ID)
 		default:
