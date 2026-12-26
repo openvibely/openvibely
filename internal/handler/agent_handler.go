@@ -1608,7 +1608,7 @@ func (h *Handler) materializeDBAgentsInPages(c echo.Context) error {
 	}
 	ctx := cardcursor.With(c.Request().Context(), nil)
 	projectRoot := h.currentProjectSkillRoot(c)
-	usedKeys := h.usedAgentKeys(nil, projectRoot)
+	usedKeys := h.usedAgentKeys(ctx, projectRoot)
 
 	// Reserve every existing key before generating any legacy key so page
 	// boundaries cannot cause two rows to receive the same directory name.
@@ -1797,7 +1797,7 @@ func agentNameValidationHTTPError(err error) error {
 	return nil
 }
 
-func cleanupCreatedAgentMaterialization(agent *models.Agent, projectRoot, agentSkillRoot string) error {
+func cleanupCreatedAgentMaterialization(ctx context.Context, agent *models.Agent, projectRoot, agentSkillRoot string) error {
 	if agent == nil {
 		return errors.New("agent cleanup is not configured")
 	}
@@ -1810,10 +1810,7 @@ func cleanupCreatedAgentMaterialization(agent *models.Agent, projectRoot, agentS
 	if scope != string(models.AgentScopeProject) {
 		scope = string(models.AgentScopeGlobal)
 	}
-	root := agentSkillRoot
-	if scope == string(models.AgentScopeProject) {
-		root = projectRoot
-	}
+	root := service.AgentFileRoots(ctx, agentSkillRoot, projectRoot).ExactRootForScope(scope)
 	if root == "" {
 		return nil
 	}
@@ -1837,7 +1834,7 @@ func rollbackCreatedAgent(c echo.Context, agent *models.Agent, projectRoot strin
 	if err := agentRepo.Delete(contextFromEcho(c), agent.ID); err != nil {
 		cleanupErrs = append(cleanupErrs, err)
 	}
-	if err := cleanupCreatedAgentMaterialization(agent, projectRoot, agentSkillRoot); err != nil {
+	if err := cleanupCreatedAgentMaterialization(contextFromEcho(c), agent, projectRoot, agentSkillRoot); err != nil {
 		cleanupErrs = append(cleanupErrs, err)
 	}
 	return errors.Join(cleanupErrs...)
@@ -2098,16 +2095,9 @@ func (h *Handler) DeleteAgent(c echo.Context) error {
 		if scope != "project" {
 			scope = "global"
 		}
-		var agentDir string
-		switch scope {
-		case "project":
-			if projectRoot := h.projectSkillRootForAgent(c, agent); projectRoot != "" {
-				agentDir = filepath.Join(projectRoot, "agents", key)
-			}
-		default:
-			agentDir = filepath.Join(h.agentSkillRoot, "agents", key)
-		}
-		if agentDir != "" {
+		roots := service.AgentFileRoots(c.Request().Context(), h.agentSkillRoot, h.projectSkillRootForAgent(c, agent))
+		if root := roots.ExactRootForScope(scope); root != "" {
+			agentDir := filepath.Join(root, "agents", key)
 			if stat, statErr := os.Stat(agentDir); statErr == nil && stat.IsDir() {
 				if removeErr := os.RemoveAll(agentDir); removeErr != nil {
 					applog.Infof("[handler] DeleteAgent remove on-disk dir warning key=%q path=%q: %v", key, agentDir, removeErr)
@@ -2174,9 +2164,9 @@ func (h *Handler) deleteAgents(ctx context.Context, scope string, ids []string, 
 	cleanupFailures := make([]string, 0)
 	for _, agent := range agents {
 		if key := strings.TrimSpace(agent.Key); key != "" && h.agentSkillRoot != "" {
-			root := h.agentSkillRoot
+			root := service.AgentFileRoots(ctx, h.agentSkillRoot, "").Global
 			if agent.Scope == models.AgentScopeProject {
-				root = service.ProjectSkillRootForResolver(ctx, h.projectRepo, agent.ProjectID)
+				root = service.AgentFileRoots(ctx, "", service.ProjectSkillRootForResolver(ctx, h.projectRepo, agent.ProjectID)).Project
 			}
 			if root != "" {
 				dir := filepath.Join(root, "agents", key)

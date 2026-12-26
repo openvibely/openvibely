@@ -331,18 +331,26 @@ func (w *WorkerService) cachedKnowledgeSkills(ctx context.Context, task models.T
 
 func (w *WorkerService) loadCachedKnowledgeSkills(ctx context.Context, task models.Task) (knowledgeSkills, error) {
 	root := projectSkillRoot(ctx, w.projectRepo, task.ProjectID)
+	agentKey := ""
 	agentID := ""
 	if task.AgentDefinitionID != nil {
 		agentID = *task.AgentDefinitionID
 	}
 	if agent := w.taskAgentDefinition(ctx, task); agent != nil {
+		agentKey = agent.Key
 		agentID += fmt.Sprintf(":%s:%s:%t:%v", agent.Key, agent.ProjectID, agent.Enabled, agent.ArchivedAt)
 	}
-	key := "skills:" + task.ProjectID + ":" + root + ":" + w.globalSkillRoot + ":" + agentID
+	files := AgentReadRoots(ctx, w.globalSkillRoot, root, agentKey)
+	key := "skills:" + task.ProjectID + ":" + root + ":" + w.globalSkillRoot + ":" + agentID + ":" + files.Global + ":" + files.Project
 	var roots []string
 	for _, r := range []string{root, w.globalSkillRoot} {
 		if r != "" {
-			roots = append(roots, filepath.Join(r, "skills"), filepath.Join(r, "agents"))
+			roots = append(roots, filepath.Join(r, "skills"))
+		}
+	}
+	for _, r := range []string{files.Project, files.Global} {
+		if r != "" {
+			roots = append(roots, filepath.Join(r, "agents"))
 		}
 	}
 	value, err := knowledgecache.Shared().GetContext(ctx, key, roots, func() (any, error) {

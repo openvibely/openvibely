@@ -52,7 +52,8 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 	// Register definitions even if the first catalog lookup fails. Each call
 	// reloads both authorized scopes so retries see the current overrides.
 	readers := refreshingSkillReaders(buildReaders(agentskills.NewCatalog(task.ID, nil)), func(callCtx context.Context) (*llmcontracts.RuntimeTools, error) {
-		catalog, err := agentskills.BuildAgentCatalogContext(callCtx, task.ID, s.globalSkillRoot, projectRoot, agent.Key)
+		roots := AgentReadRoots(ctx, s.globalSkillRoot, projectRoot, agent.Key)
+		catalog, err := agentskills.BuildAgentCatalogContext(callCtx, task.ID, roots.Global, roots.Project, agent.Key)
 		if err != nil {
 			return nil, err
 		}
@@ -67,16 +68,17 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 	})
 	var writers []*llmcontracts.RuntimeTools
 	if agentExplicitlyAllowsTool(agent, "skill_manage") || agentExplicitlyAllowsTool(agent, "skill_import") || agentExplicitlyAllowsTool(agent, "agent_skill_manage") {
-		importer := s.agentSkillImporter(ctx, task)
 		var recorder agentlibrary.MutationRecorder
 		if s.mutationRecorder != nil {
 			recorder = s.mutationRecorder(task)
 		}
 		editMeta := skillAnalyticsContext{ProjectID: task.ProjectID, TaskID: task.ID, ThreadID: turnThreadID(task.ID, turn), AgentID: agent.ID, Source: models.SkillEventSourceManual, Surface: skillAnalyticsSurface(task, turn)}
 		if agentExplicitlyAllowsTool(agent, "skill_manage") || agentExplicitlyAllowsTool(agent, "skill_import") {
+			importer := s.agentSkillImporter(agentlibrary.SkillRoots{Global: s.globalSkillRoot, Project: projectRoot})
 			writers = append(writers, instrumentSkillEditRuntimeTools(s.skillAnalyticsRepo, agentlibrary.SkillMutationTools(importer, recorder), editMeta))
 		}
 		if agentExplicitlyAllowsTool(agent, "agent_skill_manage") {
+			importer := s.agentSkillImporter(AgentFileRoots(ctx, s.globalSkillRoot, projectRoot))
 			writers = append(writers, instrumentSkillEditRuntimeTools(s.skillAnalyticsRepo, agentlibrary.LibraryAgentSkillMutationTools(importer, recorder), editMeta))
 		}
 	}
@@ -113,15 +115,10 @@ func mergeSkillCatalogs(turnID string, catalogs ...*agentskills.Catalog) *agents
 	return agentskills.NewCatalog(turnID, entries)
 }
 
-func (s *LLMService) agentSkillImporter(ctx context.Context, task models.Task) *agentlibrary.Importer {
+func (s *LLMService) agentSkillImporter(roots agentlibrary.SkillRoots) *agentlibrary.Importer {
 	if s == nil || s.agentRepo == nil || s.lifecycleRepo == nil {
 		return nil
 	}
-	projectRoot := ""
-	if s.projectRepo != nil && task.ProjectID != "" {
-		projectRoot = projectSkillRoot(ctx, s.projectRepo, task.ProjectID)
-	}
-	roots := agentlibrary.SkillRoots{Global: s.globalSkillRoot, Project: projectRoot}
 	return agentlibrary.NewImporter(roots, agentlibrary.NewRepoApplier(s.agentRepo, s.lifecycleRepo))
 }
 

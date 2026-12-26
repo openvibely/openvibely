@@ -63,7 +63,7 @@ type AgentLibraryMaintenanceService struct {
 	declarationMu          sync.Mutex
 	declarationCache       map[string]declarationCacheEntry
 	activeProjectRoot      string
-	activeOrgID            string
+	activeGlobalRoot       string
 	activeProjectRootKnown bool
 	protectedDeclarationMu sync.Mutex
 	protectedDeclarations  map[string]declarationCacheEntry
@@ -127,13 +127,11 @@ func (s *AgentLibraryMaintenanceService) syncRootDeclarations(ctx context.Contex
 		hookStore = s.lifecycleRepo
 	}
 	applier := agentlibrary.NewRepoApplier(s.agentRepo, hookStore)
-	orgID, _ := persistence.MaintenanceOrg(ctx)
-	if principal, ok := models.PrincipalFromContext(ctx); ok {
-		orgID = principal.OrgID
-	}
-	// Parsed files are shared, but each organization needs its own agent records.
-	scopeChanged := !s.activeProjectRootKnown || s.activeProjectRoot != projectRoot || s.activeOrgID != orgID
-	globalResult, err := s.syncRootDeclarationsFromRoot(ctx, s.agentsRootPath, applier, scopeChanged, "")
+	roots := AgentFileRoots(ctx, s.agentsRootPath, projectRoot)
+	projectRoot = roots.Project
+	// Reapply cached declarations whenever either resolved root changes.
+	scopeChanged := !s.activeProjectRootKnown || s.activeProjectRoot != projectRoot || s.activeGlobalRoot != roots.Global
+	globalResult, err := s.syncRootDeclarationsFromRoot(ctx, roots.Global, applier, scopeChanged, "")
 	if err != nil {
 		return globalResult.changed, err
 	}
@@ -154,7 +152,7 @@ func (s *AgentLibraryMaintenanceService) syncRootDeclarations(ctx context.Contex
 		changed = changed || restored
 	}
 	s.activeProjectRoot = projectRoot
-	s.activeOrgID = orgID
+	s.activeGlobalRoot = roots.Global
 	s.activeProjectRootKnown = true
 	return changed, nil
 }
@@ -277,10 +275,11 @@ func (s *AgentLibraryMaintenanceService) pruneMissingDeclarationPaths(agentsDir 
 }
 
 func (s *AgentLibraryMaintenanceService) applyCachedGlobalDeclarations(ctx context.Context, applier *agentlibrary.RepoApplier, keys map[string]struct{}) (bool, error) {
-	if len(keys) == 0 || s.agentsRootPath == "" {
+	global := AgentFileRoots(ctx, s.agentsRootPath, "").Global
+	if len(keys) == 0 || global == "" {
 		return false, nil
 	}
-	prefix := filepath.Clean(filepath.Join(s.agentsRootPath, "agents")) + string(os.PathSeparator)
+	prefix := filepath.Clean(filepath.Join(global, "agents")) + string(os.PathSeparator)
 	paths := make([]string, 0)
 	for path, cached := range s.declarationCache {
 		if cached.declaration == nil || !strings.HasPrefix(filepath.Clean(path), prefix) {

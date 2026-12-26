@@ -4017,3 +4017,68 @@ func TestBuildAgentModelOptionsLabels(t *testing.T) {
 		t.Fatalf("got %+v, want %+v", options, want)
 	}
 }
+
+func TestAgentFilesIndependentAcrossOrganizations(t *testing.T) {
+	h, e, _, db := setupTestHandlerWithStores(t)
+	require.NoError(t, db.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	root := t.TempDir()
+	h.SetAgentRepo(db.Agents)
+	h.SetAgentSkillRoot(root)
+	restart := func() {
+		svc := service.NewAgentLibraryMaintenanceService(db.Tasks, db.Schedules, db.Agents)
+		svc.SetAgentsRootPath(root)
+		h.SetAgentLibraryMaintenanceService(svc)
+	}
+	restart()
+	owner := func(org string) context.Context {
+		return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org, Role: "owner"})
+	}
+	list := func(ctx context.Context) {
+		req := httptest.NewRequest(http.MethodGet, "/agents?scope=global", nil).WithContext(ctx)
+		require.NoError(t, h.ListAgents(e.NewContext(req, httptest.NewRecorder())))
+	}
+	first, second := owner(models.DefaultOrgID), owner("second")
+	save := func(ctx context.Context, description string) string {
+		a := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeGlobal, SystemPrompt: "review", Model: "inherit", Enabled: true, SelectableAsPrimary: true}
+		require.NoError(t, db.Agents.Create(ctx, a))
+		form := url.Values{
+			"name": {"Reviewer"}, "key": {"reviewer"}, "description": {description}, "system_prompt": {"review"},
+			"model": {"inherit"}, "scope": {"global"}, "enabled": {"true"}, "tools_json": {"[]"},
+			"plugins_json": {"[]"}, "skills_json": {"[]"}, "mcp_servers_json": {"[]"},
+		}
+		req := httptest.NewRequest(http.MethodPut, "/agents/"+a.ID, strings.NewReader(form.Encode())).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		c := e.NewContext(req, httptest.NewRecorder())
+		c.SetParamNames("id")
+		c.SetParamValues(a.ID)
+		require.NoError(t, h.UpdateAgent(c))
+		list(ctx)
+		return a.ID
+	}
+	check := func(ctx context.Context, id, description string) {
+		list(ctx)
+		a, err := db.Agents.GetByKey(ctx, "reviewer")
+		require.NoError(t, err)
+		require.NotNil(t, a)
+		require.Equal(t, id, a.ID)
+		require.Equal(t, description, a.Description)
+	}
+	id1 := save(first, "Go review")
+	id2 := save(second, "Python review")
+	check(first, id1, "Go review")
+	restart()
+	check(second, id2, "Python review")
+	check(first, id1, "Go review")
+	req := httptest.NewRequest(http.MethodDelete, "/agents/"+id2, nil).WithContext(second)
+	c := e.NewContext(req, httptest.NewRecorder())
+	c.SetParamNames("id")
+	c.SetParamValues(id2)
+	require.NoError(t, h.DeleteAgent(c))
+	restart()
+	list(second)
+	deleted, err := db.Agents.GetByKey(second, "reviewer")
+	require.NoError(t, err)
+	require.Nil(t, deleted)
+	require.FileExists(t, filepath.Join(root, "agents", "reviewer", "SKILLS.md"))
+	check(first, id1, "Go review")
+}

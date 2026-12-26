@@ -284,7 +284,8 @@ func (h *Handler) enabledSkillsForAnalytics(c echo.Context) []persistence.Enable
 				if agent.ProjectID != "" && agent.ProjectID != projectID && h.projectRepo != nil {
 					projectForAgent = serviceProjectSkillRoot(c, h, agent.ProjectID)
 				}
-				catalog, err := agentskills.BuildAgentCatalog("skill-analytics-agent", h.agentSkillRoot, projectForAgent, agent.Key)
+				roots := service.AgentReadRoots(c.Request().Context(), h.agentSkillRoot, projectForAgent, agent.Key)
+				catalog, err := agentskills.BuildAgentCatalogContext(c.Request().Context(), "skill-analytics-agent", roots.Global, roots.Project, agent.Key)
 				if err != nil {
 					continue
 				}

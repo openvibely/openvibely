@@ -26,7 +26,8 @@ func (w *WorkerService) loadSkillCatalog(ctx context.Context, task models.Task) 
 		if !agent.Enabled || agent.ArchivedAt != nil || agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
 			return agentskills.NewCatalog(task.ID, nil), nil
 		}
-		return agentskills.BuildAgentCatalogContext(ctx, task.ID, w.globalSkillRoot, projectRoot, agent.Key)
+		roots := AgentReadRoots(ctx, w.globalSkillRoot, projectRoot, agent.Key)
+		return agentskills.BuildAgentCatalogContext(ctx, task.ID, roots.Global, roots.Project, agent.Key)
 	}
 	return agentskills.BuildCatalogContext(ctx, task.ID, w.globalSkillRoot, projectRoot)
 }
@@ -36,7 +37,8 @@ func (w *WorkerService) renderAvailableSkillsForTask(ctx context.Context, task m
 		if !agent.Enabled || agent.ArchivedAt != nil || agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
 			return ""
 		}
-		return agentskills.RenderAvailableAgentSkillsMarkdownContext(ctx, w.globalSkillRoot, projectRoot, agent.Key)
+		roots := AgentReadRoots(ctx, w.globalSkillRoot, projectRoot, agent.Key)
+		return agentskills.RenderAvailableAgentSkillsMarkdownContext(ctx, roots.Global, roots.Project, agent.Key)
 	}
 	return agentskills.RenderAvailableSkillsMarkdownContext(ctx, w.globalSkillRoot, projectRoot)
 }
@@ -135,7 +137,8 @@ func (w *WorkerService) buildLifecycleRuntimeTools(ctx context.Context, task mod
 	// a disabled global-write grant never leaves a writable global root available.
 	tools.Executor = func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
 		permissions := projectManagedPermissions(ctx, w.projectRepo, task.ProjectID)
-		switch strings.ToLower(strings.TrimSpace(name)) {
+		name = strings.ToLower(strings.TrimSpace(name))
+		switch name {
 		case "skill_manage", "skill_import", "agent_skill_manage":
 			if !permissions.WriteSkills {
 				return "skill writing is not permitted", true, true, nil
@@ -143,6 +146,9 @@ func (w *WorkerService) buildLifecycleRuntimeTools(ctx context.Context, task mod
 			roots := agentlibrary.SkillRoots{Project: projectRoot}
 			if permissions.AllowGlobalSkillWrites {
 				roots.Global = w.globalSkillRoot
+			}
+			if name == "agent_skill_manage" {
+				roots = AgentFileRoots(ctx, roots.Global, roots.Project)
 			}
 			scopedImporter := agentlibrary.NewImporter(roots, agentlibrary.NewRepoApplier(w.agentRepo, w.lifecycleRepo))
 			return lifecycleRuntimeTools(catalog, inspector, scopedImporter, recorder, w.globalSkillRoot, projectRoot, assignedAgentKey, agentScope).Executor(ctx, name, input)
