@@ -69,7 +69,7 @@ onmessage = event => {
       // SheetJS ignores FS for any leading "sep=". Declare the comma so the header stays data.
       if (text.startsWith('sep=')) text = 'sep=,\n' + text;
     }
-    importScripts('/static/vendor/xlsx.full.min.js');
+    importScripts('/static/vendor/xlsx.full.min.js?v=cc015130aa85');
     const workbook = text !== null
       ? XLSX.read(text, {type: 'string', ...options})
       : XLSX.read(request.buffer, {type: 'array', ...options});

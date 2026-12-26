@@ -161,6 +161,15 @@ cp -R "$assets/file-vendor/." "$dist/vendor/"
 rm "$dist/vendor/SHA256SUMS"
 cp -R "$assets/files/." "$dist/"
 
+# The layout versions file-sheets.js via static.URL. Version its nested
+# dependencies from the inside out using the same 12-character digest.
+xlsx_hash=$(shasum -a 256 "$dist/vendor/xlsx.full.min.js" | cut -c1-12)
+sed "s|'/static/vendor/xlsx[.]full[.]min[.]js'|'/static/vendor/xlsx.full.min.js?v=$xlsx_hash'|" \
+  "$assets/files/file-spreadsheet-worker.js" > "$dist/file-spreadsheet-worker.js"
+worker_hash=$(shasum -a 256 "$dist/file-spreadsheet-worker.js" | cut -c1-12)
+sed "s|'/static/file-spreadsheet-worker[.]js'|'/static/file-spreadsheet-worker.js?v=$worker_hash'|" \
+  "$assets/files/file-sheets.js" > "$dist/file-sheets.js"
+
 # Tailwind drops rules in @layer components whose classes never appear in the content
 # files, which removes the DaisyUI components the app does not use.
 {
