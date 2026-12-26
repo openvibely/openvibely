@@ -486,30 +486,42 @@ func TestBreadcrumbPreviewOnlyForCompleteLists(t *testing.T) {
 		{"Automation", "p", true, false, false},
 		{"Automation", "p", false, true, false},
 		{"Automation", models.AllProjectsID, false, false, false},
-		{"Custom page", "p", false, false, false},
+		{"Custom page", "p", false, false, true},
+		{"Custom page", "p", true, false, false},
+		{"Custom page", "p", false, true, false},
+		{"Custom page", models.AllProjectsID, false, false, false},
 	} {
 		var out bytes.Buffer
 		if err := BreadcrumbSelectorResults(tc.kind, "", []models.BreadcrumbSelectorItem{{ID: "1", Name: "one"}}, tc.more, tc.active, tc.project).Render(context.Background(), &out); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(out.String(), "data-complete-task-list") != (tc.preview && tc.kind == "Task") ||
-			strings.Contains(out.String(), "data-complete-automation-list") != (tc.preview && tc.kind == "Automation") {
+			strings.Contains(out.String(), "data-complete-automation-list") != (tc.preview && tc.kind == "Automation") ||
+			strings.Contains(out.String(), "data-complete-page-list") != (tc.preview && tc.kind == "Custom page") {
 			t.Errorf("unexpected preview marker for %+v", tc)
 		}
 	}
 }
 
 func TestBrowserFunctional_BreadcrumbAutomationPreview(t *testing.T) {
+	testUngroupedBreadcrumbPreview(t, "Automation", "/automations/")
+}
+
+func TestBrowserFunctional_BreadcrumbCustomPagePreview(t *testing.T) {
+	testUngroupedBreadcrumbPreview(t, "Custom page", "/p/")
+}
+
+func testUngroupedBreadcrumbPreview(t *testing.T, kind, prefix string) {
 	chrome := testChromePath(t)
 	var selector bytes.Buffer
-	if err := BreadcrumbSelector(models.BreadcrumbSelector{ID: "automation-selector", Kind: "Automation", CurrentID: "today", CurrentName: "Daily", SearchURL: "/results"}).Render(t.Context(), &selector); err != nil {
+	if err := BreadcrumbSelector(models.BreadcrumbSelector{ID: "automation-selector", Kind: kind, CurrentID: "today", CurrentName: "Daily", SearchURL: "/results"}).Render(t.Context(), &selector); err != nil {
 		t.Fatal(err)
 	}
 	items := []models.BreadcrumbSelectorItem{
-		{ID: "today", Name: "Daily", URL: "/automations/today"},
-		{ID: "post", Name: "Post build", URL: "/automations/post"},
-		{ID: "docs", Name: "Build docs", URL: "/automations/docs"},
-		{ID: "build", Name: "Build", URL: "/automations/build"},
+		{ID: "today", Name: "Daily", URL: prefix + "today"},
+		{ID: "post", Name: "Post build", URL: prefix + "post"},
+		{ID: "docs", Name: "Build docs", URL: prefix + "docs"},
+		{ID: "build", Name: "Build", URL: prefix + "build"},
 	}
 	runner := `<script>
 	window.openVibelyNavigate = url => { window.selected = url; };
@@ -523,7 +535,7 @@ func TestBrowserFunctional_BreadcrumbAutomationPreview(t *testing.T) {
 		}
 		try {
 			if (results.querySelector('[data-breadcrumb-selector-empty]')) {
-				if (results.querySelector('[role=option]')) throw Error('removed automation still visible');
+				if (results.querySelector('[role=option]')) throw Error('removed item still visible');
 				document.body.dataset.testResult='pass';
 				return;
 			}
@@ -532,7 +544,7 @@ func TestBrowserFunctional_BreadcrumbAutomationPreview(t *testing.T) {
 			if (!window.selected) {
 				filter('Build docs');
 				input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
-				if (window.selected !== '/automations/docs') throw Error('Enter selected wrong automation');
+				if (window.selected !== '` + prefix + `docs') throw Error('Enter selected wrong item');
 				document.querySelector('[data-breadcrumb-selector-button]').click();
 			} else {
 				if (filter('Post') !== 'post') throw Error('missing preview');
@@ -559,11 +571,11 @@ func TestBrowserFunctional_BreadcrumbAutomationPreview(t *testing.T) {
 			if r.URL.Query().Get("search") == "Post" {
 				list = nil
 			}
-			_ = BreadcrumbSelectorResults("Automation", "today", list, false, false, "project-1").Render(r.Context(), w)
+			_ = BreadcrumbSelectorResults(kind, "today", list, false, false, "project-1").Render(r.Context(), w)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-	runHeadlessChromeFixture(t, chrome, server.URL+"/", "automation preview", 3500, 20*time.Second)
+	runHeadlessChromeFixture(t, chrome, server.URL+"/", kind+" preview", 3500, 20*time.Second)
 }
