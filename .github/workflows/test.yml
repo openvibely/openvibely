@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_call:
 
+# Only a newer revision of the same PR can supersede a test run.
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
