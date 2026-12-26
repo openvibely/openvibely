@@ -22,7 +22,7 @@ func TestAllStreamingExecutionIngressUsesSynchronousUpdateAdmission(t *testing.T
 		case "review_handler.go", "swarm_handler.go", "task_handler.go":
 			launcher = "h.startDirectTaskFollowup("
 		case "chat_processing.go":
-			launcher = "return h.startStreamingResponse(params)"
+			launcher = "return h.startStreamingResponse(ctx, params)"
 		}
 		if !strings.Contains(text, launcher) {
 			t.Errorf("%s does not use shared admission launcher", name)

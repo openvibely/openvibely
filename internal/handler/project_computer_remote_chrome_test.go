@@ -31,17 +31,17 @@ func TestRemoteComputerChromeProfilesWithoutHandoff(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(profileRoot, "Default"), 0700))
 	db := teststores.New(t)
 	project := &models.Project{Name: "Remote manual import"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
-	require.NoError(t, db.Projects.Computers().Configure(t.Context(), project.ID, "local"))
+	require.NoError(t, db.Projects.Create(targetOwnerContext(t), project))
+	require.NoError(t, db.Projects.Computers().Configure(targetOwnerContext(t), project.ID, "local"))
 	task := &models.Task{ProjectID: project.ID, Title: "Task", Status: models.StatusCompleted, Category: models.CategoryCompleted, Priority: 1}
-	require.NoError(t, db.Tasks.Create(t.Context(), task))
+	require.NoError(t, db.Tasks.Create(targetOwnerContext(t), task))
 	svc := service.NewProjectComputerService(db.Projects, handlerComputerProvisioner{})
-	scoped, err := svc.ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := svc.ForTask(targetOwnerContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	require.NoError(t, scoped.SetEnabled(t.Context(), project.ID, true))
-	require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
+	require.NoError(t, scoped.SetEnabled(targetOwnerContext(t), project.ID, true))
+	require.NoError(t, scoped.SetTaskEnabled(targetOwnerContext(t), project.ID, true))
 	h := &Handler{projectRepo: db.Projects, computerSvc: svc}
 
-	_, err = actComputerChrome(h, t.Context(), computerChromeArgs{ComputerArgs: ComputerArgs{ProjectID: project.ID, TaskID: task.ID}})
+	_, err = actComputerChrome(h, targetOwnerContext(t), computerChromeArgs{ComputerArgs: ComputerArgs{ProjectID: project.ID, TaskID: task.ID}})
 	require.NoError(t, err)
 }

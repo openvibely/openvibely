@@ -7,12 +7,13 @@ import (
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
 func TestAlertService_SetDecisionPublishesInvalidationWithoutReloadingAlert(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectRepo := storeEnv.Stores.Projects
 	alertRepo := storeEnv.Stores.Alerts

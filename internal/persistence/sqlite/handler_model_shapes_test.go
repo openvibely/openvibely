@@ -11,7 +11,7 @@ import (
 func TestHandlerModelQueryShapes(t *testing.T) {
 	db, c := testutil.NewStatementCountingTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	c.Reset()
 	c.SetEnabled(true)
 	_, err := repo.ListPickerOptions(ctx)

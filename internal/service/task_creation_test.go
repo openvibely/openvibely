@@ -31,7 +31,7 @@ func TestExecuteTaskCreations(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -40,14 +40,14 @@ func TestExecuteTaskCreations(t *testing.T) {
 		{Title: "Sub-task Two", Prompt: "Do sub-task two", Category: "backlog", Priority: 3},
 	}
 
-	summary := ExecuteTaskCreations(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskCreations(testOrgContext(t), requests, project.ID, taskSvc)
 
 	if !strings.Contains(summary, "Created 2 task(s)") {
 		t.Errorf("expected summary to contain 'Created 2 task(s)', got %q", summary)
 	}
 
 	// Verify tasks were actually created in the database
-	tasks, err := taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, err := taskRepo.ListByProject(testOrgContext(t), project.ID, "")
 	if err != nil {
 		t.Fatalf("failed to list tasks: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestExecuteTaskCreationsWithIndexedReturn_PreservesRequestIndexAfterFailure
 	taskSvc := NewTaskService(taskRepo, env.Attachments, NewWorkerService(nil, 0, nil))
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Indexed Creation Project"}
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestExecuteTaskCreations_ActiveTaskWaitsForWorkerAdmissionAtCapacity(t *tes
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	maxWorkers := 1
 	project := &models.Project{Name: "Runtime Tool Capacity Project", MaxWorkers: &maxWorkers}
@@ -150,7 +150,7 @@ func TestExecuteTaskCreations_ActiveTaskWaitsForWorkerAdmissionAtCapacity(t *tes
 
 func TestExecuteTaskCreations_PersistsIndependentAutoMergeOptions(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Runtime auto-merge project"}
@@ -202,7 +202,7 @@ func TestExecuteTaskCreations_SummaryMatchesFrontendRegex(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -210,7 +210,7 @@ func TestExecuteTaskCreations_SummaryMatchesFrontendRegex(t *testing.T) {
 		{Title: "My Test Task", Prompt: "Do something", Category: "backlog", Priority: 2},
 	}
 
-	createdTasks, summary := ExecuteTaskCreationsWithReturn(context.Background(), requests, project.ID, taskSvc)
+	createdTasks, summary := ExecuteTaskCreationsWithReturn(testOrgContext(t), requests, project.ID, taskSvc)
 	if len(createdTasks) != 1 {
 		t.Fatalf("expected 1 created task, got %d", len(createdTasks))
 	}
@@ -268,7 +268,7 @@ func TestExecuteTaskEdits(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -281,7 +281,7 @@ func TestExecuteTaskEdits(t *testing.T) {
 		Status:    models.StatusPending,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -289,7 +289,7 @@ func TestExecuteTaskEdits(t *testing.T) {
 		{ID: task.ID, Title: "Updated Title", Priority: 4},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, nil, "")
 
 	if !strings.Contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected summary to contain 'Edited 1 task(s)', got %q", summary)
@@ -305,7 +305,7 @@ func TestExecuteTaskEdits(t *testing.T) {
 	}
 
 	// Verify task was actually updated in database
-	updated, err := taskRepo.GetByID(context.Background(), task.ID)
+	updated, err := taskRepo.GetByID(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -330,7 +330,7 @@ func TestExecuteTaskEdits_TaskNotFound(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -338,7 +338,7 @@ func TestExecuteTaskEdits_TaskNotFound(t *testing.T) {
 		{ID: "nonexistent", Title: "New Title"},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, nil, "")
 
 	if !strings.Contains(summary, "Failed to edit 1 task(s)") {
 		t.Errorf("expected failure summary, got %q", summary)
@@ -357,11 +357,11 @@ func TestExecuteTaskEdits_WrongProject(t *testing.T) {
 
 	projectRepo := env.Projects
 	project1 := &models.Project{Name: "Project 1"}
-	if err := projectRepo.Create(context.Background(), project1); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project1); err != nil {
 		t.Fatalf("failed to create project1: %v", err)
 	}
 	project2 := &models.Project{Name: "Project 2"}
-	if err := projectRepo.Create(context.Background(), project2); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project2); err != nil {
 		t.Fatalf("failed to create project2: %v", err)
 	}
 
@@ -373,7 +373,7 @@ func TestExecuteTaskEdits_WrongProject(t *testing.T) {
 		Category:  models.CategoryBacklog,
 		Status:    models.StatusPending,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -382,7 +382,7 @@ func TestExecuteTaskEdits_WrongProject(t *testing.T) {
 		{ID: task.ID, Title: "Hacked Title"},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project2.ID, taskSvc, nil, "")
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project2.ID, taskSvc, nil, "")
 
 	if !strings.Contains(summary, "Failed to edit 1 task(s)") {
 		t.Errorf("expected failure summary for wrong project, got %q", summary)
@@ -401,7 +401,7 @@ func TestExecuteTaskEdits_NoChanges(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -413,7 +413,7 @@ func TestExecuteTaskEdits_NoChanges(t *testing.T) {
 		Status:    models.StatusPending,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -422,7 +422,7 @@ func TestExecuteTaskEdits_NoChanges(t *testing.T) {
 		{ID: task.ID, Title: "My Task"},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, nil, "")
 
 	if !strings.Contains(summary, "no changes") {
 		t.Errorf("expected 'no changes' in summary, got %q", summary)
@@ -445,7 +445,7 @@ func TestExecuteTaskEdits_CategoryChange(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -457,7 +457,7 @@ func TestExecuteTaskEdits_CategoryChange(t *testing.T) {
 		Status:    models.StatusPending,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -465,7 +465,7 @@ func TestExecuteTaskEdits_CategoryChange(t *testing.T) {
 		{ID: task.ID, Category: "active"},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, nil, "")
 
 	if !strings.Contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected edit success, got %q", summary)
@@ -475,7 +475,7 @@ func TestExecuteTaskEdits_CategoryChange(t *testing.T) {
 	}
 
 	// Verify category was updated
-	updated, err := taskRepo.GetByID(context.Background(), task.ID)
+	updated, err := taskRepo.GetByID(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -496,7 +496,7 @@ func TestExecuteTaskEdits_CategoryChange(t *testing.T) {
 func TestExecuteTaskEdits_CategoryActiveNoOpDoesNotDoubleSubmit(t *testing.T) {
 	for _, status := range []models.TaskStatus{models.StatusPending, models.StatusQueued, models.StatusRunning} {
 		t.Run(string(status), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			env := teststores.New(t)
 			taskRepo := env.Tasks
 			workerSvc := newTestWorkerService(t)
@@ -528,7 +528,7 @@ func TestExecuteTaskEdits_CategoryActiveNoOpDoesNotDoubleSubmit(t *testing.T) {
 func TestExecuteTaskEdits_CategoryBacklogCancelsActiveRunningOrQueuedTask(t *testing.T) {
 	for _, status := range []models.TaskStatus{models.StatusRunning, models.StatusQueued} {
 		t.Run(string(status), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			env := teststores.New(t)
 			taskRepo := env.Tasks
 			workerSvc := newTestWorkerService(t)
@@ -573,7 +573,7 @@ func TestExecuteTaskEdits_CategoryBacklogCancelsActiveRunningOrQueuedTask(t *tes
 }
 
 func TestExecuteTaskEdits_RejectsInvalidPriorities(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, env.Attachments, nil)
@@ -635,7 +635,7 @@ func TestExecuteTaskEdits_RejectsInvalidPriorities(t *testing.T) {
 }
 
 func TestExecuteTaskEdits_PersistsValidPriorities(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, env.Attachments, nil)
@@ -672,7 +672,7 @@ func TestExecuteTaskEdits_PersistsValidPriorities(t *testing.T) {
 }
 
 func TestExecuteTaskEdits_TitleAndCategoryChangePersistsAndSubmits(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
@@ -722,7 +722,7 @@ func TestExecuteTaskEdits_TitleAndCategoryChangePersistsAndSubmits(t *testing.T)
 }
 
 func TestExecuteTaskEdits_TitleOnlyDoesNotSubmit(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
@@ -758,18 +758,18 @@ func TestExecuteTaskEdits_AgentReassignment(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
 	// Create agent configs for testing
 	llmConfigRepo := env.LLMConfigs
 	initialAgent := &models.LLMConfig{Name: "Initial Agent", Provider: "anthropic", Model: "claude-sonnet-4-5-20250929"}
-	if err := llmConfigRepo.Create(context.Background(), initialAgent); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), initialAgent); err != nil {
 		t.Fatalf("failed to create initial agent: %v", err)
 	}
 	newAgent := &models.LLMConfig{Name: "New Agent", Provider: "anthropic", Model: "claude-sonnet-4-5-20250929"}
-	if err := llmConfigRepo.Create(context.Background(), newAgent); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), newAgent); err != nil {
 		t.Fatalf("failed to create new agent: %v", err)
 	}
 
@@ -783,7 +783,7 @@ func TestExecuteTaskEdits_AgentReassignment(t *testing.T) {
 		Priority:  2,
 		AgentID:   &initialAgent.ID,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -792,7 +792,7 @@ func TestExecuteTaskEdits_AgentReassignment(t *testing.T) {
 		{ID: task.ID, AgentID: newAgent.ID},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, nil, "")
 
 	if !strings.Contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected summary to contain 'Edited 1 task(s)', got %q", summary)
@@ -802,7 +802,7 @@ func TestExecuteTaskEdits_AgentReassignment(t *testing.T) {
 	}
 
 	// Verify agent was actually updated in database
-	updated, err := taskRepo.GetByID(context.Background(), task.ID)
+	updated, err := taskRepo.GetByID(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -823,14 +823,14 @@ func TestExecuteTaskEdits_AgentReassignmentNoChange(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
 	// Create an agent config
 	llmConfigRepo := env.LLMConfigs
 	agent := &models.LLMConfig{Name: "Same Agent", Provider: "anthropic", Model: "claude-sonnet-4-5-20250929"}
-	if err := llmConfigRepo.Create(context.Background(), agent); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), agent); err != nil {
 		t.Fatalf("failed to create agent: %v", err)
 	}
 
@@ -844,7 +844,7 @@ func TestExecuteTaskEdits_AgentReassignmentNoChange(t *testing.T) {
 		Priority:  2,
 		AgentID:   &agent.ID,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -853,7 +853,7 @@ func TestExecuteTaskEdits_AgentReassignmentNoChange(t *testing.T) {
 		{ID: task.ID, AgentID: agent.ID},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, nil, "")
 
 	// Should report "no changes" since agent_id is already set to this value
 	if !strings.Contains(summary, "no changes") {
@@ -870,18 +870,18 @@ func TestExecuteTaskEdits_AgentConfigIDAlias(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
 	// Create agent configs for testing
 	llmConfigRepo := env.LLMConfigs
 	initialAgent := &models.LLMConfig{Name: "Initial Agent", Provider: "anthropic", Model: "claude-sonnet-4-5-20250929"}
-	if err := llmConfigRepo.Create(context.Background(), initialAgent); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), initialAgent); err != nil {
 		t.Fatalf("failed to create initial agent: %v", err)
 	}
 	newAgent := &models.LLMConfig{Name: "New Agent", Provider: "anthropic", Model: "claude-sonnet-4-5-20250929"}
-	if err := llmConfigRepo.Create(context.Background(), newAgent); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), newAgent); err != nil {
 		t.Fatalf("failed to create new agent: %v", err)
 	}
 
@@ -895,7 +895,7 @@ func TestExecuteTaskEdits_AgentConfigIDAlias(t *testing.T) {
 		Priority:  2,
 		AgentID:   &initialAgent.ID,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -904,7 +904,7 @@ func TestExecuteTaskEdits_AgentConfigIDAlias(t *testing.T) {
 		{ID: task.ID, AgentConfigID: newAgent.ID},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, nil, "")
 
 	if !strings.Contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected summary to contain 'Edited 1 task(s)', got %q", summary)
@@ -914,7 +914,7 @@ func TestExecuteTaskEdits_AgentConfigIDAlias(t *testing.T) {
 	}
 
 	// Verify agent was actually updated in database
-	updated, err := taskRepo.GetByID(context.Background(), task.ID)
+	updated, err := taskRepo.GetByID(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -935,14 +935,14 @@ func TestExecuteTaskEdits_AgentAssignmentFromNil(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
 	// Create an agent config
 	llmConfigRepo := env.LLMConfigs
 	agent := &models.LLMConfig{Name: "First Agent", Provider: "anthropic", Model: "claude-sonnet-4-5-20250929"}
-	if err := llmConfigRepo.Create(context.Background(), agent); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), agent); err != nil {
 		t.Fatalf("failed to create agent: %v", err)
 	}
 
@@ -956,7 +956,7 @@ func TestExecuteTaskEdits_AgentAssignmentFromNil(t *testing.T) {
 		Priority:  2,
 		AgentID:   nil,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -965,7 +965,7 @@ func TestExecuteTaskEdits_AgentAssignmentFromNil(t *testing.T) {
 		{ID: task.ID, AgentID: agent.ID},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, nil, "")
 
 	if !strings.Contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected edit success, got %q", summary)
@@ -975,7 +975,7 @@ func TestExecuteTaskEdits_AgentAssignmentFromNil(t *testing.T) {
 	}
 
 	// Verify agent was assigned
-	updated, err := taskRepo.GetByID(context.Background(), task.ID)
+	updated, err := taskRepo.GetByID(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -989,7 +989,7 @@ func TestExecuteTaskEdits_AgentAssignmentFromNil(t *testing.T) {
 
 func TestExecuteTaskEdits_PrimaryAgentDefinitionByIDPreservesModelConfig(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, env.Attachments, NewWorkerService(nil, 0, nil))
 	agentRepo := env.Agents
@@ -1031,7 +1031,7 @@ func TestExecuteTaskEdits_PrimaryAgentDefinitionByIDPreservesModelConfig(t *test
 
 func TestExecuteTaskEdits_PrimaryAgentDefinitionByName(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, env.Attachments, NewWorkerService(nil, 0, nil))
 	agentRepo := env.Agents
@@ -1065,7 +1065,7 @@ func TestExecuteTaskEdits_PrimaryAgentDefinitionByName(t *testing.T) {
 
 func TestExecuteTaskEdits_ClearPrimaryAgentDefinitionPreservesModelConfig(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, env.Attachments, NewWorkerService(nil, 0, nil))
 	agentRepo := env.Agents
@@ -1106,7 +1106,7 @@ func TestExecuteTaskEdits_ClearPrimaryAgentDefinitionPreservesModelConfig(t *tes
 
 func TestExecuteTaskEdits_PrimaryAgentDefinitionRejectsInvalidWithoutPartialEdit(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, env.Attachments, NewWorkerService(nil, 0, nil))
 	agentRepo := env.Agents
@@ -1144,7 +1144,7 @@ func TestExecuteTaskEdits_PrimaryAgentDefinitionRejectsInvalidWithoutPartialEdit
 
 func TestExecuteTaskEdits_PrimaryAgentDefinitionRejectsCrossProject(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, env.Attachments, NewWorkerService(nil, 0, nil))
 	agentRepo := env.Agents
@@ -1182,7 +1182,7 @@ func TestExecuteTaskEdits_PrimaryAgentDefinitionRejectsCrossProject(t *testing.T
 
 func TestExecuteTaskEdits_AgentIDStillOnlyChangesModelConfig(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, env.Attachments, NewWorkerService(nil, 0, nil))
 	agentRepo := env.Agents
@@ -1229,7 +1229,7 @@ func TestExecuteTaskEdits_InvalidCategory(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1241,7 +1241,7 @@ func TestExecuteTaskEdits_InvalidCategory(t *testing.T) {
 		Status:    models.StatusPending,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -1250,14 +1250,14 @@ func TestExecuteTaskEdits_InvalidCategory(t *testing.T) {
 		{ID: task.ID, Category: "invalid_category"},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, nil, "")
 
 	if !strings.Contains(summary, "no changes") {
 		t.Errorf("expected 'no changes' for invalid category, got %q", summary)
 	}
 
 	// Verify category was NOT changed
-	updated, err := taskRepo.GetByID(context.Background(), task.ID)
+	updated, err := taskRepo.GetByID(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -1275,7 +1275,7 @@ func TestExecuteTaskEdits_WithAttachments(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1287,7 +1287,7 @@ func TestExecuteTaskEdits_WithAttachments(t *testing.T) {
 		Status:    models.StatusPending,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -1303,7 +1303,7 @@ func TestExecuteTaskEdits_WithAttachments(t *testing.T) {
 		{ID: task.ID, Title: "Updated With Attachment", Attachments: []string{tmpFile}},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, attachmentRepo, uploadsDir)
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, attachmentRepo, uploadsDir)
 
 	if !strings.Contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected summary to contain 'Edited 1 task(s)', got %q", summary)
@@ -1313,7 +1313,7 @@ func TestExecuteTaskEdits_WithAttachments(t *testing.T) {
 	}
 
 	// Verify task was updated
-	updated, err := taskRepo.GetByID(context.Background(), task.ID)
+	updated, err := taskRepo.GetByID(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -1326,7 +1326,7 @@ func TestExecuteTaskEdits_WithAttachments(t *testing.T) {
 	}
 
 	// Verify attachment record was created
-	attachments, err := attachmentRepo.ListByTask(context.Background(), task.ID)
+	attachments, err := attachmentRepo.ListByTask(testOrgContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to list attachments: %v", err)
 	}
@@ -1352,7 +1352,7 @@ func TestExecuteTaskEdits_AttachmentsNonexistentFile(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1364,7 +1364,7 @@ func TestExecuteTaskEdits_AttachmentsNonexistentFile(t *testing.T) {
 		Status:    models.StatusPending,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -1377,7 +1377,7 @@ func TestExecuteTaskEdits_AttachmentsNonexistentFile(t *testing.T) {
 		},
 	}
 
-	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, attachmentRepo, uploadsDir)
+	summary := ExecuteTaskEdits(testOrgContext(t), requests, project.ID, taskSvc, attachmentRepo, uploadsDir)
 
 	// Should still succeed (title updated) but skip the missing file
 	if !strings.Contains(summary, "Edited 1 task(s)") {
@@ -1388,7 +1388,7 @@ func TestExecuteTaskEdits_AttachmentsNonexistentFile(t *testing.T) {
 	}
 
 	// No attachments should have been created
-	attachments, _ := attachmentRepo.ListByTask(context.Background(), task.ID)
+	attachments, _ := attachmentRepo.ListByTask(testOrgContext(t), task.ID)
 	if len(attachments) != 0 {
 		t.Errorf("expected 0 attachments for missing file, got %d", len(attachments))
 	}
@@ -1405,7 +1405,7 @@ func TestExecuteTaskExecutions(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1419,7 +1419,7 @@ func TestExecuteTaskExecutions(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), featureTask1); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), featureTask1); err != nil {
 		t.Fatalf("failed to create feature task 1: %v", err)
 	}
 
@@ -1432,7 +1432,7 @@ func TestExecuteTaskExecutions(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  3,
 	}
-	if err := taskRepo.Create(context.Background(), featureTask2); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), featureTask2); err != nil {
 		t.Fatalf("failed to create feature task 2: %v", err)
 	}
 
@@ -1445,7 +1445,7 @@ func TestExecuteTaskExecutions(t *testing.T) {
 		Tag:       models.TagBug,
 		Priority:  4,
 	}
-	if err := taskRepo.Create(context.Background(), bugTask); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), bugTask); err != nil {
 		t.Fatalf("failed to create bug task: %v", err)
 	}
 
@@ -1454,7 +1454,7 @@ func TestExecuteTaskExecutions(t *testing.T) {
 		{Tags: []string{"feature"}, MinPriority: 0},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 
 	if !strings.Contains(summary, "Executed 2 task(s)") {
 		t.Errorf("expected summary to contain 'Executed 2 task(s)', got %q", summary)
@@ -1476,18 +1476,18 @@ func TestExecuteTaskExecutions(t *testing.T) {
 	}
 
 	// Verify feature tasks were moved to active
-	featureTask1Updated, _ := taskRepo.GetByID(context.Background(), featureTask1.ID)
+	featureTask1Updated, _ := taskRepo.GetByID(testOrgContext(t), featureTask1.ID)
 	if featureTask1Updated.Category != models.CategoryActive {
 		t.Errorf("expected feature task 1 to be moved to active, got %q", featureTask1Updated.Category)
 	}
 
-	featureTask2Updated, _ := taskRepo.GetByID(context.Background(), featureTask2.ID)
+	featureTask2Updated, _ := taskRepo.GetByID(testOrgContext(t), featureTask2.ID)
 	if featureTask2Updated.Category != models.CategoryActive {
 		t.Errorf("expected feature task 2 to be moved to active, got %q", featureTask2Updated.Category)
 	}
 
 	// Verify bug task remained in backlog
-	bugTaskUpdated, _ := taskRepo.GetByID(context.Background(), bugTask.ID)
+	bugTaskUpdated, _ := taskRepo.GetByID(testOrgContext(t), bugTask.ID)
 	if bugTaskUpdated.Category != models.CategoryBacklog {
 		t.Errorf("expected bug task to remain in backlog, got %q", bugTaskUpdated.Category)
 	}
@@ -1502,7 +1502,7 @@ func TestExecuteTaskExecutions_ByTaskID_ExecutesOnlyTarget(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1515,7 +1515,7 @@ func TestExecuteTaskExecutions_ByTaskID_ExecutesOnlyTarget(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), target); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), target); err != nil {
 		t.Fatalf("failed to create target task: %v", err)
 	}
 
@@ -1528,7 +1528,7 @@ func TestExecuteTaskExecutions_ByTaskID_ExecutesOnlyTarget(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), other); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), other); err != nil {
 		t.Fatalf("failed to create other task: %v", err)
 	}
 
@@ -1536,7 +1536,7 @@ func TestExecuteTaskExecutions_ByTaskID_ExecutesOnlyTarget(t *testing.T) {
 		{TaskID: target.ID, Tags: []string{"feature"}, MinPriority: 1},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 	if !strings.Contains(summary, "Executed 1 task(s)") {
 		t.Fatalf("expected summary to contain Executed 1 task(s), got %q", summary)
 	}
@@ -1547,11 +1547,11 @@ func TestExecuteTaskExecutions_ByTaskID_ExecutesOnlyTarget(t *testing.T) {
 		t.Fatalf("expected summary to exclude non-target task, got %q", summary)
 	}
 
-	targetUpdated, _ := taskRepo.GetByID(context.Background(), target.ID)
+	targetUpdated, _ := taskRepo.GetByID(testOrgContext(t), target.ID)
 	if targetUpdated.Category != models.CategoryActive {
 		t.Errorf("expected target task to move to active, got %q", targetUpdated.Category)
 	}
-	otherUpdated, _ := taskRepo.GetByID(context.Background(), other.ID)
+	otherUpdated, _ := taskRepo.GetByID(testOrgContext(t), other.ID)
 	if otherUpdated.Category != models.CategoryBacklog {
 		t.Errorf("expected non-target task to remain backlog, got %q", otherUpdated.Category)
 	}
@@ -1571,7 +1571,7 @@ func TestExecuteTaskExecutions_ByTitle_ExecutesOnlyTarget(t *testing.T) {
 
 			projectRepo := env.Projects
 			project := &models.Project{Name: "Test Project"}
-			if err := projectRepo.Create(context.Background(), project); err != nil {
+			if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 				t.Fatalf("failed to create project: %v", err)
 			}
 
@@ -1583,7 +1583,7 @@ func TestExecuteTaskExecutions_ByTitle_ExecutesOnlyTarget(t *testing.T) {
 				Status:    models.StatusPending,
 				Priority:  2,
 			}
-			if err := taskRepo.Create(context.Background(), target); err != nil {
+			if err := taskRepo.Create(testOrgContext(t), target); err != nil {
 				t.Fatalf("failed to create target task: %v", err)
 			}
 
@@ -1595,7 +1595,7 @@ func TestExecuteTaskExecutions_ByTitle_ExecutesOnlyTarget(t *testing.T) {
 				Status:    models.StatusPending,
 				Priority:  2,
 			}
-			if err := taskRepo.Create(context.Background(), other); err != nil {
+			if err := taskRepo.Create(testOrgContext(t), other); err != nil {
 				t.Fatalf("failed to create other task: %v", err)
 			}
 
@@ -1603,7 +1603,7 @@ func TestExecuteTaskExecutions_ByTitle_ExecutesOnlyTarget(t *testing.T) {
 				{Title: tt.query},
 			}
 
-			summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+			summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 			if !strings.Contains(summary, "Executed 1 task(s)") {
 				t.Fatalf("expected summary to contain Executed 1 task(s), got %q", summary)
 			}
@@ -1614,14 +1614,14 @@ func TestExecuteTaskExecutions_ByTitle_ExecutesOnlyTarget(t *testing.T) {
 				t.Fatalf("expected summary to exclude non-target task, got %q", summary)
 			}
 
-			targetUpdated, err := taskRepo.GetByID(context.Background(), target.ID)
+			targetUpdated, err := taskRepo.GetByID(testOrgContext(t), target.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if targetUpdated.Category != models.CategoryActive {
 				t.Errorf("expected title-targeted task to move to active, got %q", targetUpdated.Category)
 			}
-			otherUpdated, err := taskRepo.GetByID(context.Background(), other.ID)
+			otherUpdated, err := taskRepo.GetByID(testOrgContext(t), other.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1645,7 +1645,7 @@ func TestExecuteTaskExecutions_WithPriorityFilter(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1659,7 +1659,7 @@ func TestExecuteTaskExecutions_WithPriorityFilter(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  1,
 	}
-	if err := taskRepo.Create(context.Background(), lowPriorityTask); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), lowPriorityTask); err != nil {
 		t.Fatalf("failed to create low priority task: %v", err)
 	}
 
@@ -1672,7 +1672,7 @@ func TestExecuteTaskExecutions_WithPriorityFilter(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  4,
 	}
-	if err := taskRepo.Create(context.Background(), highPriorityTask); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), highPriorityTask); err != nil {
 		t.Fatalf("failed to create high priority task: %v", err)
 	}
 
@@ -1681,7 +1681,7 @@ func TestExecuteTaskExecutions_WithPriorityFilter(t *testing.T) {
 		{Tags: []string{"feature"}, MinPriority: 3},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 
 	if !strings.Contains(summary, "Executed 1 task(s)") {
 		t.Errorf("expected summary to contain 'Executed 1 task(s)', got %q", summary)
@@ -1694,12 +1694,12 @@ func TestExecuteTaskExecutions_WithPriorityFilter(t *testing.T) {
 	}
 
 	// Verify only high priority task was moved
-	highPriorityUpdated, _ := taskRepo.GetByID(context.Background(), highPriorityTask.ID)
+	highPriorityUpdated, _ := taskRepo.GetByID(testOrgContext(t), highPriorityTask.ID)
 	if highPriorityUpdated.Category != models.CategoryActive {
 		t.Errorf("expected high priority task to be moved to active, got %q", highPriorityUpdated.Category)
 	}
 
-	lowPriorityUpdated, _ := taskRepo.GetByID(context.Background(), lowPriorityTask.ID)
+	lowPriorityUpdated, _ := taskRepo.GetByID(testOrgContext(t), lowPriorityTask.ID)
 	if lowPriorityUpdated.Category != models.CategoryBacklog {
 		t.Errorf("expected low priority task to remain in backlog, got %q", lowPriorityUpdated.Category)
 	}
@@ -1714,7 +1714,7 @@ func TestExecuteTaskExecutions_NoMatchingTasks(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1723,7 +1723,7 @@ func TestExecuteTaskExecutions_NoMatchingTasks(t *testing.T) {
 		{Tags: []string{"feature"}, MinPriority: 0},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 
 	if !strings.Contains(summary, "Failed") {
 		t.Errorf("expected failure section in summary, got %q", summary)
@@ -1745,7 +1745,7 @@ func TestExecuteTaskExecutions_InvalidTag(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1754,7 +1754,7 @@ func TestExecuteTaskExecutions_InvalidTag(t *testing.T) {
 		{Tags: []string{"invalid\ntag"}, MinPriority: 0},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 
 	if !strings.Contains(summary, "Failed") {
 		t.Errorf("expected failure section, got %q", summary)
@@ -1780,7 +1780,7 @@ func TestExecuteTaskExecutions_NoMatchingTasksWithPriority(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1794,7 +1794,7 @@ func TestExecuteTaskExecutions_NoMatchingTasksWithPriority(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  1,
 	}
-	if err := taskRepo.Create(context.Background(), lowPriorityTask); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), lowPriorityTask); err != nil {
 		t.Fatalf("failed to create low priority task: %v", err)
 	}
 
@@ -1803,7 +1803,7 @@ func TestExecuteTaskExecutions_NoMatchingTasksWithPriority(t *testing.T) {
 		{Tags: []string{"feature"}, MinPriority: 4},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 
 	// Verify error message includes both tags AND priority filter
 	if !strings.Contains(summary, "Failed") {
@@ -1820,7 +1820,7 @@ func TestExecuteTaskExecutions_NoMatchingTasksWithPriority(t *testing.T) {
 	}
 
 	// Verify the low priority task was NOT moved to active
-	updated, _ := taskRepo.GetByID(context.Background(), lowPriorityTask.ID)
+	updated, _ := taskRepo.GetByID(testOrgContext(t), lowPriorityTask.ID)
 	if updated.Category != models.CategoryBacklog {
 		t.Errorf("expected task to remain in backlog, got %q", updated.Category)
 	}
@@ -1835,7 +1835,7 @@ func TestExecuteTaskExecutions_MultipleTagsWithPriorityNoMatch(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1849,7 +1849,7 @@ func TestExecuteTaskExecutions_MultipleTagsWithPriorityNoMatch(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), featureTask); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), featureTask); err != nil {
 		t.Fatalf("failed to create feature task: %v", err)
 	}
 
@@ -1862,7 +1862,7 @@ func TestExecuteTaskExecutions_MultipleTagsWithPriorityNoMatch(t *testing.T) {
 		Tag:       models.TagBug,
 		Priority:  1,
 	}
-	if err := taskRepo.Create(context.Background(), bugTask); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), bugTask); err != nil {
 		t.Fatalf("failed to create bug task: %v", err)
 	}
 
@@ -1871,7 +1871,7 @@ func TestExecuteTaskExecutions_MultipleTagsWithPriorityNoMatch(t *testing.T) {
 		{Tags: []string{"feature", "bug"}, MinPriority: 4},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 
 	// Verify error message is clear about the combined filter
 	if !strings.Contains(summary, "Failed") {
@@ -1897,7 +1897,7 @@ func TestExecuteTaskExecutions_PriorityOnly(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -1911,7 +1911,7 @@ func TestExecuteTaskExecutions_PriorityOnly(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  4,
 	}
-	if err := taskRepo.Create(context.Background(), urgentFeature); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), urgentFeature); err != nil {
 		t.Fatalf("failed to create urgent feature task: %v", err)
 	}
 
@@ -1924,7 +1924,7 @@ func TestExecuteTaskExecutions_PriorityOnly(t *testing.T) {
 		Tag:       models.TagBug,
 		Priority:  4,
 	}
-	if err := taskRepo.Create(context.Background(), urgentBug); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), urgentBug); err != nil {
 		t.Fatalf("failed to create urgent bug task: %v", err)
 	}
 
@@ -1936,7 +1936,7 @@ func TestExecuteTaskExecutions_PriorityOnly(t *testing.T) {
 		Status:    models.StatusPending,
 		Priority:  4,
 	}
-	if err := taskRepo.Create(context.Background(), urgentNoTag); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), urgentNoTag); err != nil {
 		t.Fatalf("failed to create urgent no-tag task: %v", err)
 	}
 
@@ -1949,7 +1949,7 @@ func TestExecuteTaskExecutions_PriorityOnly(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  1,
 	}
-	if err := taskRepo.Create(context.Background(), lowPriorityTask); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), lowPriorityTask); err != nil {
 		t.Fatalf("failed to create low priority task: %v", err)
 	}
 
@@ -1958,7 +1958,7 @@ func TestExecuteTaskExecutions_PriorityOnly(t *testing.T) {
 		{MinPriority: 4},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 
 	if !strings.Contains(summary, "Executed 3 task(s)") {
 		t.Errorf("expected summary to contain 'Executed 3 task(s)', got %q", summary)
@@ -1978,14 +1978,14 @@ func TestExecuteTaskExecutions_PriorityOnly(t *testing.T) {
 
 	// Verify all urgent tasks were moved to active
 	for _, id := range []string{urgentFeature.ID, urgentBug.ID, urgentNoTag.ID} {
-		updated, _ := taskRepo.GetByID(context.Background(), id)
+		updated, _ := taskRepo.GetByID(testOrgContext(t), id)
 		if updated.Category != models.CategoryActive {
 			t.Errorf("expected task %s to be moved to active, got %q", id, updated.Category)
 		}
 	}
 
 	// Verify low priority task remained in backlog
-	lowUpdated, _ := taskRepo.GetByID(context.Background(), lowPriorityTask.ID)
+	lowUpdated, _ := taskRepo.GetByID(testOrgContext(t), lowPriorityTask.ID)
 	if lowUpdated.Category != models.CategoryBacklog {
 		t.Errorf("expected low priority task to remain in backlog, got %q", lowUpdated.Category)
 	}
@@ -2000,7 +2000,7 @@ func TestExecuteTaskExecutions_PriorityOnlyNoMatch(t *testing.T) {
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -2014,7 +2014,7 @@ func TestExecuteTaskExecutions_PriorityOnlyNoMatch(t *testing.T) {
 		Tag:       models.TagFeature,
 		Priority:  1,
 	}
-	if err := taskRepo.Create(context.Background(), lowPriorityTask); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), lowPriorityTask); err != nil {
 		t.Fatalf("failed to create low priority task: %v", err)
 	}
 
@@ -2023,7 +2023,7 @@ func TestExecuteTaskExecutions_PriorityOnlyNoMatch(t *testing.T) {
 		{MinPriority: 4},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 
 	if !strings.Contains(summary, "Failed") {
 		t.Errorf("expected failure section in summary, got %q", summary)
@@ -2045,7 +2045,7 @@ func TestExecuteTaskExecutions_CompletedBacklogTasksExcludedByDefault(t *testing
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -2059,7 +2059,7 @@ func TestExecuteTaskExecutions_CompletedBacklogTasksExcludedByDefault(t *testing
 		Tag:       models.TagBug,
 		Priority:  4,
 	}
-	if err := taskRepo.Create(context.Background(), completedUrgent1); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), completedUrgent1); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -2072,7 +2072,7 @@ func TestExecuteTaskExecutions_CompletedBacklogTasksExcludedByDefault(t *testing
 		Tag:       models.TagBug,
 		Priority:  4,
 	}
-	if err := taskRepo.Create(context.Background(), completedUrgent2); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), completedUrgent2); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -2085,7 +2085,7 @@ func TestExecuteTaskExecutions_CompletedBacklogTasksExcludedByDefault(t *testing
 		Status:    models.StatusPending,
 		Priority:  1,
 	}
-	if err := taskRepo.Create(context.Background(), lowPriority); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), lowPriority); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -2094,7 +2094,7 @@ func TestExecuteTaskExecutions_CompletedBacklogTasksExcludedByDefault(t *testing
 		{MinPriority: 4},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 
 	if !strings.Contains(summary, "No tasks found matching") {
 		t.Errorf("expected no matches when completed tasks are excluded by default, got %q", summary)
@@ -2102,7 +2102,7 @@ func TestExecuteTaskExecutions_CompletedBacklogTasksExcludedByDefault(t *testing
 
 	// Verify completed tasks were NOT moved to active or reset
 	for _, id := range []string{completedUrgent1.ID, completedUrgent2.ID} {
-		updated, _ := taskRepo.GetByID(context.Background(), id)
+		updated, _ := taskRepo.GetByID(testOrgContext(t), id)
 		if updated.Category != models.CategoryBacklog {
 			t.Errorf("expected task %s to remain in backlog, got %q", id, updated.Category)
 		}
@@ -2112,7 +2112,7 @@ func TestExecuteTaskExecutions_CompletedBacklogTasksExcludedByDefault(t *testing
 	}
 
 	// Verify low priority task remained in backlog
-	lowUpdated, _ := taskRepo.GetByID(context.Background(), lowPriority.ID)
+	lowUpdated, _ := taskRepo.GetByID(testOrgContext(t), lowPriority.ID)
 	if lowUpdated.Category != models.CategoryBacklog {
 		t.Errorf("expected low priority task to remain in backlog, got %q", lowUpdated.Category)
 	}
@@ -2127,7 +2127,7 @@ func TestExecuteTaskExecutions_CompletedCategoryTasksExcludedByDefault(t *testin
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -2142,7 +2142,7 @@ func TestExecuteTaskExecutions_CompletedCategoryTasksExcludedByDefault(t *testin
 		Priority:  2,
 		Tag:       models.TagBug,
 	}
-	if err := taskRepo.Create(context.Background(), bugTask); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), bugTask); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -2151,14 +2151,14 @@ func TestExecuteTaskExecutions_CompletedCategoryTasksExcludedByDefault(t *testin
 		{Tags: []string{"bug"}, MinPriority: 0},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 
 	if !strings.Contains(summary, "No tasks found matching") {
 		t.Errorf("expected no matches when completed category tasks are excluded by default, got %q", summary)
 	}
 
 	// Verify task was not reactivated
-	updated, err := taskRepo.GetByID(context.Background(), bugTask.ID)
+	updated, err := taskRepo.GetByID(testOrgContext(t), bugTask.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -2179,7 +2179,7 @@ func TestExecuteTaskExecutions_CompletedCategoryTasksIncludedWhenExplicitlyReque
 
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -2192,7 +2192,7 @@ func TestExecuteTaskExecutions_CompletedCategoryTasksIncludedWhenExplicitlyReque
 		Priority:  2,
 		Tag:       models.TagBug,
 	}
-	if err := taskRepo.Create(context.Background(), bugTask); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), bugTask); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -2200,7 +2200,7 @@ func TestExecuteTaskExecutions_CompletedCategoryTasksIncludedWhenExplicitlyReque
 		{Tags: []string{"bug"}, IncludeCompleted: true},
 	}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+	summary := ExecuteTaskExecutions(testOrgContext(t), requests, project.ID, taskSvc)
 	if !strings.Contains(summary, "Executed 1 task(s)") {
 		t.Errorf("expected summary to contain 'Executed 1 task(s)', got %q", summary)
 	}
@@ -2208,7 +2208,7 @@ func TestExecuteTaskExecutions_CompletedCategoryTasksIncludedWhenExplicitlyReque
 		t.Errorf("expected summary to contain 'Fix login bug', got %q", summary)
 	}
 
-	updated, err := taskRepo.GetByID(context.Background(), bugTask.ID)
+	updated, err := taskRepo.GetByID(testOrgContext(t), bugTask.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -2258,7 +2258,7 @@ func TestBuildModelContextString_Empty(t *testing.T) {
 
 func TestExecuteTaskCreations_ResolvesAgentNameInSharedService(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	workerSvc := NewWorkerService(nil, 0, nil)
@@ -2291,7 +2291,7 @@ func TestExecuteTaskCreations_ResolvesAgentNameInSharedService(t *testing.T) {
 
 func TestExecuteTaskCreations_ResolvesSingleSelectableAgentByTrimmedName(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, env.Attachments, NewWorkerService(nil, 0, nil))
 	agentRepo := env.Agents
@@ -2331,7 +2331,7 @@ func TestExecuteTaskCreations_ResolvesSingleSelectableAgentByTrimmedName(t *test
 
 func TestExecuteTaskCreations_UnresolvedAgentNameFailsInsteadOfCreatingUnassignedTask(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
 	workerSvc := NewWorkerService(nil, 0, nil)
@@ -2362,7 +2362,7 @@ func TestExecuteTaskCreations_UnresolvedAgentNameFailsInsteadOfCreatingUnassigne
 
 func TestExecuteTaskCreations_RejectsSystemAgentByNameAndID(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, env.Attachments, NewWorkerService(nil, 0, nil))
 	agentRepo := env.Agents
@@ -2414,7 +2414,7 @@ func TestExecuteTaskCreations_WithChainConfig(t *testing.T) {
 	workerSvc := NewWorkerService(nil, 0, nil)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	requests := []TaskCreationRequest{
 		{
 			Title:    "Plan the feature",
@@ -2471,7 +2471,7 @@ func TestExecuteTaskCreations_ToolCallChainConfig(t *testing.T) {
 	workerSvc := NewWorkerService(nil, 0, nil)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	requests := []TaskCreationRequest{
 		{
 			Title:    "Compute 1+1",
@@ -2547,7 +2547,7 @@ func TestExecuteTaskEdits_WithChainConfig(t *testing.T) {
 	workerSvc := NewWorkerService(nil, 0, nil)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a task first
 	task := &models.Task{
@@ -2626,7 +2626,7 @@ func TestExecuteTaskEdits_DisableChain(t *testing.T) {
 	workerSvc := NewWorkerService(nil, 0, nil)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create a task with chaining enabled
 	task := &models.Task{
@@ -3071,7 +3071,7 @@ func TestBuildChatContext_FiltersChatTasks(t *testing.T) {
 
 func TestAutoStartTasks_EnabledInModel(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -3128,7 +3128,7 @@ func TestAutoStartTasks_EnabledInModel(t *testing.T) {
 
 func TestAutoStartTasks_DisabledInModel(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -3272,7 +3272,7 @@ func TestTaskCreationSelectionPreservesBehaviorWithCompactRows(t *testing.T) {
 
 func TestTaskCreationDefaultModelSentinelSkipsAutoSelection(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -3308,7 +3308,7 @@ func TestTaskCreationDefaultModelSentinelSkipsAutoSelection(t *testing.T) {
 
 func TestAutoStartTasks_ExplicitCategoryOverrides(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -3365,7 +3365,7 @@ func TestAutoStartTasks_ExplicitCategoryOverrides(t *testing.T) {
 
 func TestAutoStartTasks_SingleAgentAvailable(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -3421,7 +3421,7 @@ func TestAutoStartTasks_SingleAgentAvailable(t *testing.T) {
 
 func TestExecuteTaskCreationsWithReturn_PersistsGoal(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Goal Creation Project", RepoPath: t.TempDir()}
 	if err := env.Projects.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)

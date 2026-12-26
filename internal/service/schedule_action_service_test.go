@@ -15,7 +15,7 @@ import (
 
 func TestScheduleActionServiceCreateRejectsMalformedInputsWithoutPersistence(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -54,7 +54,7 @@ func TestScheduleActionServiceCreateRejectsMalformedInputsWithoutPersistence(t *
 
 func TestScheduleActionServiceCreateClearsCancellationRequestForScheduledRun(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -78,7 +78,7 @@ func TestScheduleActionServiceCreateClearsCancellationRequestForScheduledRun(t *
 
 func TestScheduleActionServiceCreateOneTimeResetsCompletedAlreadyScheduledTask(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -107,7 +107,7 @@ func TestScheduleActionServiceCreateOneTimeResetsCompletedAlreadyScheduledTask(t
 
 func TestScheduleActionServiceCreateDoesNotResetRunningAlreadyScheduledTask(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -132,7 +132,7 @@ func TestScheduleActionServiceCreateRecurringPreservesTerminalAlreadyScheduledTa
 	for _, status := range []models.TaskStatus{models.StatusCompleted, models.StatusFailed} {
 		t.Run(string(status), func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			projectRepo := env.Projects
 			taskRepo := env.Tasks
 			scheduleRepo := env.Schedules
@@ -158,7 +158,7 @@ func TestScheduleActionServiceCreateRecurringPreservesTerminalAlreadyScheduledTa
 
 func TestScheduleActionServiceModifyRejectsMalformedInputsWithoutMutation(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -196,7 +196,7 @@ func TestScheduleActionServiceModifyRejectsMalformedInputsWithoutMutation(t *tes
 
 func TestScheduleActionServiceCreateRejectsMultipleWeeklyDaysWithoutPersistence(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -224,7 +224,7 @@ func TestScheduleActionServiceCreateRejectsMultipleWeeklyDaysWithoutPersistence(
 
 func TestScheduleActionServiceModifyRejectsMultipleWeeklyDaysWithoutMutation(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -254,7 +254,7 @@ func TestScheduleActionServiceModifyRejectsMultipleWeeklyDaysWithoutMutation(t *
 
 func TestScheduleActionServiceAcceptsTimeBoundariesAndSupportedWeekdays(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -286,7 +286,7 @@ func TestScheduleActionServiceAcceptsTimeBoundariesAndSupportedWeekdays(t *testi
 
 func TestScheduleActionServiceCreateAbsoluteAppliesBrowserFormDefaultsAndLifecycle(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -326,7 +326,7 @@ func TestScheduleActionServiceCreateAbsoluteAppliesBrowserFormDefaultsAndLifecyc
 
 func TestScheduleActionServiceModifyAbsoluteAppliesBrowserNextRunAndLifecycle(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -369,7 +369,7 @@ func TestScheduleActionServiceModifyAbsoluteAppliesBrowserNextRunAndLifecycle(t 
 
 func TestScheduleActionServiceModifyRuntimeTimingAppliesLifecycleButDisableDoesNot(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -401,7 +401,7 @@ func TestScheduleActionServiceModifyRuntimeTimingAppliesLifecycleButDisableDoesN
 
 func TestScheduleActionServiceModifyRepeatOnceTimeChangeKeepsScheduleRunnable(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -443,7 +443,7 @@ func TestScheduleActionServiceModifyRepeatOnceTimeChangeKeepsScheduleRunnable(t 
 
 func TestScheduleActionServiceModifyRepeatOnceEnableRequiresTimeAndCombinedEditRestoresNextRun(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -490,7 +490,7 @@ func TestScheduleActionServiceTogglePreservesTimingForRepeatingAndOneTimeSchedul
 	for _, repeatType := range []models.RepeatType{models.RepeatDaily, models.RepeatOnce} {
 		t.Run(string(repeatType), func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			projectRepo := env.Projects
 			taskRepo := env.Tasks
 			scheduleRepo := env.Schedules
@@ -540,7 +540,7 @@ func TestScheduleActionServiceTogglePreservesTimingForRepeatingAndOneTimeSchedul
 
 func TestScheduleActionServiceToggleResumesDueOneTimeScheduleWithoutChangingTaskState(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -570,7 +570,7 @@ func TestScheduleActionServiceToggleResumesDueOneTimeScheduleWithoutChangingTask
 
 func TestScheduleActionServiceToggleFiredOneTimeRequiresNewTimeWithoutMutation(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -600,7 +600,7 @@ func TestScheduleActionServiceToggleFiredOneTimeRequiresNewTimeWithoutMutation(t
 
 func TestScheduleActionServiceToggleClearsCancellationMarkerForAlreadyPendingTask(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -632,7 +632,7 @@ func TestScheduleActionServiceToggleClearsCancellationMarkerForAlreadyPendingTas
 
 func TestScheduleActionServiceToggleSkipsLifecycleWhenPauseWinsAfterEnable(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -668,7 +668,7 @@ func TestScheduleActionServiceToggleSkipsLifecycleWhenPauseWinsAfterEnable(t *te
 
 func TestScheduleActionServiceResumeLifecycleSkipsTaskResetAfterPauseWins(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -702,7 +702,7 @@ func TestScheduleActionServiceResumeLifecycleSkipsTaskResetAfterPauseWins(t *tes
 }
 func TestScheduleActionServiceToggleResetsTerminalTaskOnlyWhenResumingRunnableSchedule(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -740,7 +740,7 @@ func TestScheduleActionServiceModifyLiteralTitle(t *testing.T) {
 	} {
 		t.Run(tt.query, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			taskRepo := env.Tasks
 			scheduleRepo := env.Schedules
 			tasks := []models.Task{
@@ -775,7 +775,7 @@ func TestScheduleActionServiceModifyLiteralTitle(t *testing.T) {
 
 func TestScheduleRecurrenceEditDoesNotReplayPastAnchor(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projects := env.Projects
 	tasks := env.Tasks
 	schedules := env.Schedules
@@ -800,7 +800,7 @@ func TestConversationScheduleActions(t *testing.T) {
 	for _, repeat := range []models.RepeatType{models.RepeatOnce, models.RepeatDaily} {
 		for _, action := range []string{"browser create", "runtime create", "browser edit", "runtime edit", "browser resume", "runtime resume"} {
 			t.Run(string(repeat)+"/"+action, func(t *testing.T) {
-				ctx := context.Background()
+				ctx := testOrgContext(t)
 				env := teststores.New(t)
 				tasks := env.Tasks
 				schedules := env.Schedules
@@ -856,7 +856,7 @@ func TestScheduleActionServiceModifyAbsoluteOneTimeValidation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			taskRepo := env.Tasks
 			scheduleRepo := env.Schedules
 			project := &models.Project{Name: "Absolute validation"}
@@ -947,7 +947,7 @@ func TestScheduleActionFirstRun(t *testing.T) {
 
 func TestScheduleActionModifySpringForward(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Spring forward"}
 	require.NoError(t, env.Projects.Create(ctx, project))
 	task := &models.Task{ProjectID: project.ID, Title: "Target", Prompt: "prompt", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
@@ -1007,7 +1007,7 @@ func TestNextScheduleActionWeekdaySpringForward(t *testing.T) {
 
 func TestScheduleActionFirstRunInDSTGap(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Recurring gap"}
 	require.NoError(t, env.Projects.Create(ctx, project))
 	svc := NewScheduleActionService(env.Tasks, env.Schedules)
@@ -1037,7 +1037,7 @@ func TestScheduleActionFirstRunInDSTGap(t *testing.T) {
 }
 
 func TestScheduleActionModifyNamedWeekdayPreservesMatchingMoves(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Chat recurrence"}
 	require.NoError(t, env.Projects.Create(ctx, project))
@@ -1080,7 +1080,7 @@ func TestScheduleActionModifyNamedWeekdayPreservesMatchingMoves(t *testing.T) {
 }
 
 func TestScheduleActionModifyNamedWeekdayAfterOriginalSlot(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Pending move"}
 	require.NoError(t, env.Projects.Create(ctx, project))
@@ -1107,7 +1107,7 @@ func TestScheduleActionModifyNamedWeekdayAfterOriginalSlot(t *testing.T) {
 
 func TestScheduleChatEdits(t *testing.T) {
 	scheduletest.CheckEdits(t, func(t *testing.T, initial models.Schedule) (persistence.ScheduleStore, string, string, func(string, string, models.RepeatType, int)) {
-		ctx := t.Context()
+		ctx := testOrgContext(t)
 		env := teststores.New(t)
 		task := &models.Task{ProjectID: "default", Title: "Review", Prompt: "Review", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
 		require.NoError(t, env.Tasks.Create(ctx, task))
@@ -1122,7 +1122,7 @@ func TestScheduleChatEdits(t *testing.T) {
 }
 
 func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Chat recurrence"}
 	require.NoError(t, env.Projects.Create(ctx, project))
@@ -1226,7 +1226,7 @@ func (s *dragAfterScheduleRead) GetByID(ctx context.Context, id string) (*models
 }
 
 func TestScheduleActionServiceSettingsSavePreservesConcurrentDrag(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Calendar"}
 	require.NoError(t, env.Projects.Create(ctx, project))
@@ -1283,7 +1283,7 @@ func TestScheduleActionServiceSettingsSavePreservesConcurrentDrag(t *testing.T) 
 }
 
 func TestScheduleActionModifyRecurringToOnceWithTimezone(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Chat conversion"}
 	require.NoError(t, env.Projects.Create(ctx, project))
@@ -1329,7 +1329,7 @@ func TestScheduleActionModifyRecurringToOnceWithTimezone(t *testing.T) {
 
 func TestModifyScheduleClockPreservesClampedMonthlyDay(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := &models.Project{Name: "Monthly clock edits"}
 	require.NoError(t, env.Projects.Create(ctx, project))
 	task := &models.Task{ProjectID: project.ID, Title: "Month end", Prompt: "prompt", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}

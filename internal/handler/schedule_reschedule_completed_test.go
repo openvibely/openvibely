@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -32,7 +31,7 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 		Status:    models.StatusCompleted,
 		Prompt:    "test prompt",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -48,19 +47,19 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 		Enabled:        true,
 	}
 
-	if err := scheduleRepo.Create(context.Background(), schedule); err != nil {
+	if err := scheduleRepo.Create(targetOwnerContext(t), schedule); err != nil {
 		t.Fatalf("failed to create schedule: %v", err)
 	}
 
 	// Mark it as ran (simulating scheduler execution)
 	lastRun := time.Now().UTC().Add(-1 * time.Hour)
 	nextRun := schedule.ComputeNextRun(lastRun) // For RepeatOnce, this returns nil
-	if err := storeEnv.Fixtures.SetScheduleRunTimes(context.Background(), schedule.ID, lastRun, nextRun); err != nil {
+	if err := storeEnv.Fixtures.SetScheduleRunTimes(targetOwnerContext(t), schedule.ID, lastRun, nextRun); err != nil {
 		t.Fatalf("failed to mark as ran: %v", err)
 	}
 
 	// Verify initial state
-	schedule, err := scheduleRepo.GetByID(context.Background(), schedule.ID)
+	schedule, err := scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to reload schedule: %v", err)
 	}
@@ -71,7 +70,7 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 		t.Fatal("expected LastRun to be set")
 	}
 
-	task, err = taskRepo.GetByID(context.Background(), task.ID)
+	task, err = taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to reload task: %v", err)
 	}
@@ -99,7 +98,7 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/schedules/"+schedule.ID, strings.NewReader(formData.Encode()))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("id")
 	c.SetParamValues(schedule.ID)
 
@@ -110,7 +109,7 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 	}
 
 	// Verify schedule was updated correctly
-	updated, err := scheduleRepo.GetByID(context.Background(), schedule.ID)
+	updated, err := scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to reload after update: %v", err)
 	}
@@ -124,7 +123,7 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 	}
 
 	// CRITICAL: Verify task status was reset to pending so it can run again
-	updatedTask, err := taskRepo.GetByID(context.Background(), task.ID)
+	updatedTask, err := taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to reload task after schedule update: %v", err)
 	}

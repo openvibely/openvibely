@@ -36,13 +36,13 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 	scopedAgent := createRichTaskUIAgent(t, stores.Agents, "Destination project agent")
 	scopedAgent.Scope = models.AgentScopeProject
 	scopedAgent.ProjectID = project.ID
-	require.NoError(t, stores.Agents.Update(t.Context(), scopedAgent))
+	require.NoError(t, stores.Agents.Update(testOrgContext(t), scopedAgent))
 	createRichTaskUIAgent(t, stores.Agents, "Shared draft agent")
 
 	task := models.Task{ProjectID: project.ID, Title: "Cross project browser task", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, stores.Tasks.Create(t.Context(), &task))
+	require.NoError(t, stores.Tasks.Create(testOrgContext(t), &task))
 	other := models.Task{ProjectID: "default", Title: "Other project task", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, stores.Tasks.Create(t.Context(), &other))
+	require.NoError(t, stores.Tasks.Create(testOrgContext(t), &other))
 	registry := service.NewAutomationAdapterRegistry()
 	drafts := service.NewAutomationDraftService(stores.Automations, registry)
 	validator := service.NewAutomationSaveValidator(registry, drafts)
@@ -52,7 +52,7 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 	require.NoError(t, err)
 	seed.Name = "Browser automation"
 	seed.Nodes = []models.AutomationDraftNode{{Key: "task", Name: "Task", Type: models.AutomationNodeAgentTask, Role: "task", Config: map[string]any{"prompt": "Review changes", "category": "backlog", "priority": 2}}}
-	_, err = compiler.Save(t.Context(), service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: seed})
+	_, err = compiler.Save(testOrgContext(t), service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: seed})
 	require.NoError(t, err)
 
 	runner := `<script>
@@ -314,13 +314,13 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/browser-rename" {
-			current, err := stores.Tasks.GetByID(r.Context(), task.ID)
+			current, err := stores.Tasks.GetByID(bootstrapRequest(r).Context(), task.ID)
 			if err != nil || current == nil {
 				http.Error(w, "task lookup failed", http.StatusInternalServerError)
 				return
 			}
 			current.Title += " renamed"
-			if err := stores.Tasks.Update(r.Context(), current); err != nil {
+			if err := stores.Tasks.Update(bootstrapRequest(r).Context(), current); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -385,8 +385,8 @@ func TestAllProjectsDesktopRestoresSavedLocationInChrome(t *testing.T) {
 	h.insightsSvc = service.NewInsightsService(stores.Insights, stores.Tasks, stores.Projects, stores.LLMConfigs)
 	h.SetDesktopMode(true)
 	h.usageAnalyticsSvc = service.NewUsageAnalyticsService(stores.Usage, stores.LLMConfigs)
-	require.NoError(t, h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
-	require.NoError(t, h.settingsRepo.Set(t.Context(), "ui.project_locations", `{"__all_projects__":"/analytics?project_id=__all_projects__&range=7d#usage"}`))
+	require.NoError(t, h.settingsRepo.Set(preferenceOwnerContext(t), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
+	require.NoError(t, h.settingsRepo.Set(preferenceOwnerContext(t), "ui.project_locations", `{"__all_projects__":"/analytics?project_id=__all_projects__&range=7d#usage"}`))
 	runner := `<script>
  (async()=>{try{
  const deadline=Date.now()+12000;

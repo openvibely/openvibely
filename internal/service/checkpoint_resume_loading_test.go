@@ -34,7 +34,7 @@ func (r *resumeReadStore) GetChatCompactionCheckpoint(ctx context.Context, typ, 
 
 func checkpointResumeFixture(t testing.TB, provider models.LLMProvider, size, turns int) (*LLMService, *resumeReadStore, llmcontracts.AgentRequest, models.ChatCompactionCheckpoint) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "resume", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))

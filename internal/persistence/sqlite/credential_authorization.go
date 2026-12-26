@@ -11,10 +11,13 @@ import (
 // Caller role claims are never used. This check runs under the credential write
 // transaction, serializing against membership revocation on the same database.
 func requireCredentialActor(ctx context.Context, tx sqlExecutor) error {
+	if !hasOrganizationScope(ctx) {
+		return persistence.ErrProjectDenied
+	}
 	actor, ok := models.PrincipalFromContext(ctx)
 	if !ok {
 		return nil
-	} // provider refresh and legacy internal callers
+	}
 	var allowed int
 	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id=? AND m.role IN ('owner','admin')`, actor.UserID, activeOrg(ctx)).Scan(&allowed)
 	if err != nil {
