@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,8 +24,10 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,12 +38,21 @@ import (
 
 const updateE2EEnv = "OPENVIBELY_UPDATE_E2E"
 
+// Only the manual suite rebuilds identical commands across scenarios. Keep
+// pristine copies outside each installation, scoped to this top-level test.
+var manualBuilds struct {
+	sync.Mutex
+	root string
+}
+
 func TestPackagedUpdateE2E(t *testing.T) {
 	if os.Getenv(updateE2EEnv) != "1" {
 		t.Skip(updateE2EEnv + "=1 is required for packaged update E2E tests")
 	}
 	distribution := strings.TrimSpace(os.Getenv("OPENVIBELY_UPDATE_E2E_DISTRIBUTION"))
 	assertPackagedUpdateMatrixTarget(t, distribution)
+	manualBuilds.root = t.TempDir()
+	t.Cleanup(func() { manualBuilds.root = "" })
 	switch distribution {
 	case "", "binary":
 		t.Run("binary real app succeeds", testPackagedUpdateE2EBinarySucceeds)
@@ -1001,23 +1013,44 @@ func buildGoCommandWithTags(t *testing.T, pkg, output string, values map[string]
 	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"build", "-o", output}
+	var args []string
 	if len(tags) > 0 {
 		args = append(args, "-tags", strings.Join(tags, ","))
 	}
 	if len(values) > 0 {
 		var ldflags []string
-		for key, value := range values {
-			ldflags = append(ldflags, "-X", key+"="+value)
+		for _, key := range slices.Sorted(maps.Keys(values)) {
+			ldflags = append(ldflags, "-X", key+"="+values[key])
 		}
 		args = append(args, "-ldflags", strings.Join(ldflags, " "))
 	}
 	args = append(args, pkg)
+	destination := output
+	if manualBuilds.root != "" {
+		manualBuilds.Lock()
+		defer manualBuilds.Unlock()
+		// Exclude only the output path. Tags, linker values and package all matter.
+		key := sha256.Sum256([]byte(strings.Join(args, "\x00")))
+		cached := filepath.Join(manualBuilds.root, executableName(fmt.Sprintf("%x", key)))
+		if err := copyFile(cached, output, 0755); err == nil {
+			t.Logf("reused %s", pkg)
+			return
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		destination = cached
+	}
+	args = append([]string{"build", "-o", destination}, args...)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = repoRoot(t)
 	outputBytes, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go %s failed: %v\n%s", strings.Join(args, " "), err, outputBytes)
+	}
+	if destination != output {
+		if err := copyFile(destination, output, 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
