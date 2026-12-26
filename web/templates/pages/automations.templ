@@ -2236,6 +2236,7 @@ yamlViewport.scrollTop = 0;
                             if (event.target !== group) return;
                             if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); nodePanel.open(group.dataset.nodeKey, true); return; }
 							if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); removeNode(group.dataset.nodeKey); return; }
+							if (event.ctrlKey || event.metaKey || event.altKey) return;
 							var dx = 0, dy = 0;
 							if (event.key === 'ArrowLeft') dx = -10; if (event.key === 'ArrowRight') dx = 10;
 						if (event.key === 'ArrowUp') dy = -10; if (event.key === 'ArrowDown') dy = 10;
