@@ -760,7 +760,7 @@ func TestXOAuthDesktopHandoff(t *testing.T) {
 	s := service.NewXService(env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil)
 	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 	api := &xfixture.API{}
-	h.SetXAccounts(service.OpenXAccounts(t.Context(), db, s, xfixture.Redirect, xfixture.LoadKey, api))
+	h.SetXAccounts(service.NewXAccounts(db, s, xfixture.Key, xfixture.Redirect, api))
 	original := openOAuthURL
 	t.Cleanup(func() { openOAuthURL = original })
 	var opened string

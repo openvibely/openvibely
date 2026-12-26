@@ -229,7 +229,7 @@
         callback.querySelector('input').value = url || '';
         setupProblem = headers.get('X-OV-X-Setup-Error') || '';
         const origin = url && new URL(url).origin;
-        if (origin && origin !== location.origin) {
+        if (!native && origin && origin !== location.origin) {
           originProblem = `Open Channels at ${origin} to connect X, or correct APP_BASE_URL or OV_X_REDIRECT_URI and restart.`;
         }
       });

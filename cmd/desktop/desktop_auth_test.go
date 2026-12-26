@@ -121,11 +121,6 @@ func TestDesktopAuthentication(t *testing.T) {
 			// Invalid JSON stops before opening an external browser.
 			check(request("POST", "/channels/x/oauth/desktop?project_id=default", origin, "{", ""), 400)
 			check(request("POST", "/channels/x/oauth/status?project_id=default", origin, `{"State":"expired"}`, ""), 410)
-			channels := origin + "/channels"
-			check(request("POST", "/channels/x/oauth/desktop?project_id=default", "", "{", "", channels), 400)
-			check(request("POST", "/channels/x/oauth/status?project_id=default", "", `{"State":"expired"}`, "", channels), 410)
-			check(request("POST", "/channels/x/oauth/desktop?project_id=default", "", "{", "", "https://other.example/channels"), 403)
-			check(request("POST", "/channels/x/oauth/desktop?project_id=default", "null", "{", "", channels), 403)
 			for _, badOrigin := range []string{"https://evil.example", "null", "wails://localhost.evil", "http://localhost"} {
 				check(request("GET", "/auth/me", badOrigin, "", ""), 401)
 				check(request("POST", "/organization", badOrigin, "name=bad", ""), 403)

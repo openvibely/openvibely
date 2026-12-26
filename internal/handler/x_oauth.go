@@ -35,6 +35,10 @@ func (h *Handler) xCallbackOrigin(req *http.Request) bool {
 	return h.xAccounts.CallbackOrigin(scheme, req.Host)
 }
 
+func setXCookie(c echo.Context, state, browser, callback string) {
+	c.SetCookie(&http.Cookie{Name: "ov_x_" + state, Value: browser, HttpOnly: true, Secure: strings.HasPrefix(callback, "https:"), SameSite: http.SameSiteLaxMode, MaxAge: 600, Path: "/channels/x/oauth/callback"})
+}
+
 func (h *Handler) xAccountsAPI(c echo.Context) error {
 	req := c.Request()
 	ctx := h.projectRuntimePrincipalContext(req.Context())
@@ -74,11 +78,26 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 	var result any
 	var err error
 	switch c.Path() {
-	case "/channels/x/oauth/start":
-		origin := req.Header.Get("Origin")
-		scheme, host, _ := strings.Cut(origin, "://")
-		if !h.xCallbackOrigin(req) || origin != "" && !x.CallbackOrigin(scheme, host) {
-			return echo.NewHTTPError(403, "X callback origin mismatch. Open Channels at the registered callback origin. For HTTPS proxies, check AUTH_TRUSTED_PROXIES and X-Forwarded-Proto.")
+	case "/channels/x/oauth/continue":
+		return h.continueXDesktop(c, actor)
+	case "/channels/x/oauth/status":
+		var in struct{ State string }
+		if !h.xNativeRequest(c) || !decode(&in) {
+			return echo.NewHTTPError(403)
+		}
+		return h.xDesktopStatus(c, actor, project, in.State)
+	case "/channels/x/oauth/start", "/channels/x/oauth/desktop":
+		desktop := c.Path() == "/channels/x/oauth/desktop"
+		if desktop {
+			if !h.xNativeRequest(c) {
+				return echo.NewHTTPError(403)
+			}
+		} else {
+			origin := req.Header.Get("Origin")
+			scheme, host, _ := strings.Cut(origin, "://")
+			if !h.xCallbackOrigin(req) || origin != "" && !x.CallbackOrigin(scheme, host) {
+				return echo.NewHTTPError(403, "X callback origin mismatch. Open Channels at the registered callback origin. For HTTPS proxies, check AUTH_TRUSTED_PROXIES and X-Forwarded-Proto.")
+			}
 		}
 		var in service.XConnect
 		if !decode(&in) || !prepareAuthors(in.Settings) {

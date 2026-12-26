@@ -8,6 +8,12 @@ You supply and fund an [X developer app](https://developer.x.com/). Check [curre
 2. Enable OAuth 2.0 user authentication in your X developer app. Register the displayed URL exactly, including the port and `/channels/x/oauth/callback`. Use the same browser and origin throughout sign-in. If a local port changes, update the registered URL or use a fixed port.
 3. Enter your app details and spending limits in Channels and complete sign-in. Manage authorized senders there afterward. Keep secrets out of chat, tasks and URLs.
 
+### Desktop sign-in
+
+Keep the X settings dialog open while you sign in. The desktop app opens your system browser at the registered callback origin, then redirects you to X. If OpenVibely asks you to log in, use the same OpenVibely account as in the desktop app. Finish within ten minutes and return to the app. Channels refreshes automatically. If you closed the dialog, reopen Channels to see the result.
+
+Only register `/channels/x/oauth/callback` with X. The single-use `/channels/x/oauth/continue` link is for the browser handoff. Keep its query string out of logs alongside the OAuth callback query string.
+
 ## Server configuration and recovery
 
 - **Callback URL.** `OV_X_REDIRECT_URI` overrides the entire URL. Otherwise OpenVibely uses `APP_BASE_URL` or, when unset, the local listener at `http://127.0.0.1:<actual-port>`. Use HTTPS for remote deployments. Plain HTTP is accepted only on `127.0.0.1` or `[::1]`. Use an origin without a path for `APP_BASE_URL`, such as `https://ov.example.com`. An explicit callback must end at `/channels/x/oauth/callback` with no query or fragment. Restart after changing settings.
