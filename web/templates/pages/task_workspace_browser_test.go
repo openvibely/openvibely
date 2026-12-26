@@ -497,8 +497,14 @@ window.fetch = (url, ...args) => {
  if (!String(url).includes('/details/property')) return originalRemoveFetch(url, ...args);
  window.fetch = originalRemoveFetch;
  return Promise.resolve(new Response('Could not remove tag', {status: 500}));
-}; 'ready'`)
+};
+document.querySelector('[data-remove-tag]').addEventListener('click', () => {
+ window.removalSent = new Promise(resolve => setTimeout(() => resolve(String(window.fetch === originalRemoveFetch)), 0));
+}, {once:true}); 'ready'`)
 		b.click(`[data-remove-tag]`)
+		if got := b.evaluateAwait(`window.removalSent`); got != "true" {
+			t.Fatal("tag removal still waiting on debounce")
+		}
 		b.waitFor("failed removal shows error", `document.querySelector('[data-tag-remove-error]').textContent`, "Could not remove tag")
 		publishInspector(3, "Docs/Security")
 		b.waitFor("unrelated priority update", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "3")
