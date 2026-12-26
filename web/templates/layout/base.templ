@@ -7317,7 +7317,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
  url.searchParams.delete('cursor');
  if (!replace && state.cursor) url.searchParams.set('cursor', state.cursor);
 							url.searchParams.set('card_page', '1');
-							if (state.search) url.searchParams.set('search', state.search);
+							// A complete Skills page already filters the same search text locally.
+							// Refresh that small page intact so backspacing can restore matches immediately.
+							var refreshAllSkills = replace && state.search && state.completeSkills;
+							if (state.search && !refreshAllSkills) url.searchParams.set('search', state.search);
 							else url.searchParams.delete('search');
 							var options = {
 								method: 'GET',
@@ -7339,6 +7342,13 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								var selector = state.root.getAttribute('data-card-pagination-list');
 								var incomingList = parseResponse(payload.html, selector);
 								var received = cardsFor(incomingList, state.root).length;
+								if (refreshAllSkills && payload.header !== 'false') {
+									// The collection grew past a page. Request authoritative filtered results.
+									state.completeSkills = false;
+									state.loading = false;
+									requestPage(state, 0, true);
+									return;
+								}
 								var replacementSnapshot = state.replaceSnapshot;
 								if (replacementSnapshot) replacementSnapshot.restoreFocus = document.activeElement === replacementSnapshot.activeElement;
 									if (replace) {
@@ -7389,6 +7399,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							var statusHasMore = status && status.getAttribute('data-card-pagination-has-more');
 							if (statusHasMore !== null) initialHasMore = statusHasMore;
 							var initialCardCount = cardsFor(list, root).length;
+							var completeSkills = root.id === 'skills-container' && initialHasMore === 'false' && initialCardCount <= pageSize &&
+								!initialSearch && !root.querySelector('input[data-card-search]')?.value &&
+								!new URL(root.getAttribute('data-card-pagination-url'), window.location.href).searchParams.has('search');
 							var hasMore = initialHasMore === null ? initialCardCount >= pageSize : initialHasMore === 'true';
 							var state = {
 								root: root,
@@ -7396,6 +7409,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								pageSize: pageSize,
 								nextPage: Math.max(1, Math.ceil(initialCardCount / pageSize)),
 								nextOffset: initialCardCount,
+								completeSkills: completeSkills,
  cursor: status && status.getAttribute('data-card-pagination-cursor') || '',
 								hasMore: hasMore,
 								loading: false,
