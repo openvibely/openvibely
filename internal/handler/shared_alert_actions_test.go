@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +19,7 @@ func TestSharedProjectAlertActionsReachRemoteCopy(t *testing.T) {
 	h, e := setupHubHandler(t)
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	const repo = "https://github.com/acme/foo.git"
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	localProject := createProject(t, h, "Foo")
 	setRepoURL(t, h, localProject.ID, repo)
@@ -60,7 +59,7 @@ func TestSharedProjectAlertActionsReachRemoteCopy(t *testing.T) {
 	}
 	requireRead := func(a *models.Alert) {
 		t.Helper()
-		reader := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+		reader := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 		got, err := owner.alertSvc.GetByID(reader, a.ProjectID, a.ID)
 		require.NoError(t, err)
 		require.True(t, got.IsRead)

@@ -1,6 +1,7 @@
 package sqlite_test
 
 import (
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
@@ -14,7 +15,7 @@ func TestProjectIdentityExactProjection(t *testing.T) {
 	for _, id := range []string{"default", "missing-project"} {
 		counter.Reset()
 		counter.SetEnabled(true)
-		_, err := repo.GetIdentityByID(t.Context(), id)
+		_, err := repo.GetIdentityByID(persistence.WithServerMaintenance(t.Context()), id)
 		counter.SetEnabled(false)
 		require.NoError(t, err)
 		statements := counter.Statements()
@@ -28,7 +29,7 @@ func TestProjectSelectorExactProjection(t *testing.T) {
 	repo := sqlite.NewStores(db, nil).Projects
 	counter.Reset()
 	counter.SetEnabled(true)
-	_, err := repo.ListSelectorOptions(t.Context())
+	_, err := repo.ListSelectorOptions(persistence.WithServerMaintenance(t.Context()))
 	counter.SetEnabled(false)
 	require.NoError(t, err)
 	statements := counter.Statements()

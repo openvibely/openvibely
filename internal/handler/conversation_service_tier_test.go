@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/stretchr/testify/require"
 	"net/http"
@@ -18,7 +17,7 @@ func TestConversationServiceTier(t *testing.T) {
 				provider = models.ProviderOpenAI
 			}
 			h, e, repo := setupTestHandler(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, repo, func(a *models.LLMConfig) {
 				a.Provider = provider
 				a.Model = model
@@ -63,7 +62,7 @@ func TestConversationServiceTier(t *testing.T) {
 
 func TestChatServiceTierQueuesSnapshot(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, repo, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderOpenAI
 		a.Model = "gpt-6.1-sol"

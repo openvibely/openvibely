@@ -16,7 +16,7 @@ import (
 
 func TestUsageRepo_TaskDimensionsAndExclusiveEnd(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewUsageRepo(db)
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id,name) VALUES ('usage-dim-project','Usage dimensions'); INSERT INTO agents (id,name,description,system_prompt,model,enabled,selectable_as_primary) VALUES ('usage-definition','Agent','','','inherit',1,1); INSERT INTO tasks (id,project_id,title,category,status,agent_definition_id) VALUES ('usage-assigned','usage-dim-project','Assigned','active','running','usage-definition'),('usage-unassigned','usage-dim-project','Unassigned','active','running',NULL)`); err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestUsageRepo_TaskDimensionsAndExclusiveEnd(t *testing.T) {
 func TestUsageRepo_RecordUsageEventAndAggregate(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewUsageRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	projectID := "proj-usage"
 	taskID := "task-usage"
@@ -174,7 +174,7 @@ func TestUsageRepo_CostUnavailableWhenProviderCostMissing(t *testing.T) {
 func TestUsageRepo_LocaltimeDayBucketing(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewUsageRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Use a specific UTC time; the expected period label must match the local date.
 	// Both SQLite's 'localtime' modifier and Go's time.Local use the OS timezone,
@@ -255,7 +255,7 @@ func TestUsageRepo_LocaltimeDayBucketing(t *testing.T) {
 func TestUsageRepo_LocaltimeBucketingCrossesMidnight(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewUsageRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Build two event times: one on local day N, one on local day N+1.
 	// We derive both using time.Local so the test is timezone-agnostic.
@@ -300,7 +300,7 @@ func TestUsageRepo_LocaltimeBucketingCrossesMidnight(t *testing.T) {
 func TestUsageRepo_ModelUsageGlobalVisibility(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewUsageRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Record Anthropic and OpenAI events without a project_id (simulating direct/lifecycle calls).
 	if err := repo.RecordUsageEvent(ctx, &models.LLMUsageEvent{
@@ -376,7 +376,7 @@ func TestUsageRepo_ProjectDateBoundedAggregatesComputeLocaltimeAtReadTime(t *tes
 	setUsageRepoTestLocalTimezone(t, "UTC")
 	db := testutil.NewTestDB(t)
 	repo := NewUsageRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectID := "project-timezone-change"
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name) VALUES (?, ?)`, projectID, "Timezone Change Usage Project"); err != nil {
 		t.Fatalf("insert project: %v", err)
@@ -436,7 +436,7 @@ func TestUsageRepo_ProjectDateBoundedAggregatesPreserveDSTSensitiveLocaltimeSema
 	setUsageRepoTestLocalTimezone(t, "America/New_York")
 	db := testutil.NewTestDB(t)
 	repo := NewUsageRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectID := "project-dst"
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name) VALUES (?, ?)`, projectID, "DST Usage Project"); err != nil {
 		t.Fatalf("insert project: %v", err)
@@ -553,7 +553,7 @@ func explainUsageQueryPlan(t *testing.T, db *sql.DB, query string, args ...any) 
 
 func TestUsageRepo_FractionalQueryBoundsKeepBoundaryEventInCorrectWindow(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewUsageRepo(db)
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id,name) VALUES ('usage-frac-project','Usage fractional')`); err != nil {
 		t.Fatal(err)

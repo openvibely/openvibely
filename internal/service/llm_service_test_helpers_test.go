@@ -1,8 +1,6 @@
 package service
 
 import (
-	"context"
-
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -13,7 +11,7 @@ import (
 // a copy with ProviderTest so it routes to the mock caller in tests.
 func ensureDefaultAgent(t *testing.T, repo persistence.LLMConfigStore) *models.LLMConfig {
 	t.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	agent, _ := repo.GetDefault(ctx)
 	if agent != nil {
 		a := *agent

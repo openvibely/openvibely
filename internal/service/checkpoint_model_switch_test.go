@@ -7,9 +7,17 @@ import (
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
+
+func checkpointProjectContext(t *testing.T, env *teststores.Env, id string) context.Context {
+	t.Helper()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	require.NoError(t, env.Fixtures.SeedProjects(ctx, []models.Project{{ID: id, Name: id}}))
+	return ctx
+}
 
 // Portable checkpoint history must survive selecting a different saved model,
 // including a different configuration for the same provider. Native state is
@@ -32,7 +40,7 @@ func TestPortableCheckpointAcrossSavedModelSelections(t *testing.T) {
 					name += "_different_config"
 				}
 				t.Run(strategy+"/"+name, func(t *testing.T) {
-					ctx := context.Background()
+					ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 					stores := teststores.New(t).Stores
 					modelName := func(p models.LLMProvider) string {
 						switch p {
@@ -102,8 +110,9 @@ func TestProviderSpecificCheckpointStillRequiresCompatibility(t *testing.T) {
 	for _, field := range []string{"provider_state", "session_state"} {
 		for _, change := range []string{"none", "config_id", "endpoint", "model", "provider"} {
 			t.Run(field+"/"+change, func(t *testing.T) {
-				ctx := context.Background()
-				stores := teststores.New(t).Stores
+				env := teststores.New(t)
+				stores := env.Stores
+				ctx := checkpointProjectContext(t, env, "compatibility")
 				source := models.LLMConfig{ID: "source-model", Provider: models.ProviderOpenAI, Model: "gpt-6-astra", BaseURL: "https://one.example/v1"}
 				checkpoint := models.ChatCompactionCheckpoint{ScopeType: "chat_project", ScopeID: "compatibility", ModelConfigID: source.ID, CompatibilityKey: providerCompatibilityKey(source), History: buildCompactedReplacementHistory(nil, "NATIVE_CHECKPOINT_HISTORY")}
 				if field == "provider_state" {
@@ -166,8 +175,9 @@ func TestSessionSettingsUpdatePreservesPortableCheckpoint(t *testing.T) {
 				name += "/same"
 			}
 			t.Run(name, func(t *testing.T) {
-				ctx := context.Background()
-				stores := teststores.New(t).Stores
+				env := teststores.New(t)
+				stores := env.Stores
+				ctx := checkpointProjectContext(t, env, "session-save")
 				source := models.LLMConfig{ID: "previous", Provider: models.ProviderOpenAI, Model: "gpt-6-astra"}
 				checkpoint := models.ChatCompactionCheckpoint{ScopeType: "chat_project", ScopeID: "session-save", ModelConfigID: source.ID, CompatibilityKey: providerCompatibilityKey(source), SourceExecutionID: "covered", Strategy: "local_summary", Summary: "KEEP_SUMMARY", History: buildCompactedReplacementHistory(nil, "KEEP_SUMMARY")}
 				if native {
@@ -219,7 +229,7 @@ func TestSessionSettingsUpdatePreservesPortableCheckpoint(t *testing.T) {
 // Page chat uses orchestration prompts (Followup=false), but its persisted
 // conversation task must own session state and summaries, even after restart.
 func TestPageConversationCheckpointIsolation(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	agent := models.LLMConfig{ID: "page-model", Provider: models.ProviderOpenAI, Model: "test"}
 	pageA := &models.Task{ProjectID: "default", Title: "Page A conversation", Category: models.CategoryPageChat, Status: models.StatusCompleted}

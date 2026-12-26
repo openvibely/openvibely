@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -96,12 +95,12 @@ func serversRequest(method, target string, form url.Values) *http.Request {
 	}
 	req.Header.Set("Origin", "http://example.com")
 	req.Header.Set("HX-Request", "true")
-	return req
+	return bootstrapRequest(req)
 }
 
 func savedServerID(t *testing.T, h *Handler) string {
 	t.Helper()
-	servers, err := h.loadSavedServers(context.Background())
+	servers, err := h.loadSavedServers(preferenceOwnerContext(t))
 	require.NoError(t, err)
 	require.Len(t, servers, 1)
 	return servers[0].ID
@@ -136,19 +135,19 @@ func TestSaveServerConnectsAndRunsRemoteActions(t *testing.T) {
 	require.Contains(t, rec.Body.String(), "Signed in as Alice")
 	id := savedServerID(t, h)
 
-	raw, err := h.settingsRepo.Get(context.Background(), uiPreferenceSavedServersKey)
+	raw, err := h.settingsRepo.Get(targetOwnerContext(t), uiPreferenceSavedServersKey)
 	require.NoError(t, err)
 	require.Contains(t, raw, `"password":"secret"`)
-	saved, err := h.findSavedServer(context.Background(), id)
+	saved, err := h.findSavedServer(targetOwnerContext(t), id)
 	require.NoError(t, err)
 	require.Equal(t, "secret", saved.Password)
 	require.Contains(t, rec.Body.String(), `data-server-password="secret"`)
 
 	require.Eventually(t, func() bool {
-		groups := h.remoteServerGroups(context.Background())
+		groups := h.remoteServerGroups(targetOwnerContext(t))
 		return len(groups) == 1 && len(groups[0].Projects) > 0
 	}, 5*time.Second, 50*time.Millisecond)
-	groups := h.remoteServerGroups(context.Background())
+	groups := h.remoteServerGroups(targetOwnerContext(t))
 	var names []string
 	for _, p := range groups[0].Projects {
 		names = append(names, p.Name)
@@ -162,8 +161,10 @@ func TestSaveServerConnectsAndRunsRemoteActions(t *testing.T) {
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPatch, "/tasks/"+remoteTask+"/category", url.Values{"category": {string(models.CategoryCompleted)}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	moved, err := owner.taskRepo.GetByID(context.Background(), task.ID)
+	ownerCtx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	moved, err := owner.taskRepo.GetByID(ownerCtx, task.ID)
 	require.NoError(t, err)
+	require.NotNil(t, moved)
 	require.Equal(t, models.CategoryCompleted, moved.Category)
 
 	revoked.Store(true)
@@ -187,7 +188,7 @@ func TestCapacityAPIRejectsRemoteProject(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	id := savedServerID(t, h)
 	require.Eventually(t, func() bool {
-		return h.remoteSignedIn(context.Background(), id) && !h.remoteDown(context.Background(), id)
+		return h.remoteSignedIn(targetOwnerContext(t), id) && !h.remoteDown(targetOwnerContext(t), id)
 	}, 5*time.Second, 50*time.Millisecond)
 
 	rec = httptest.NewRecorder()
@@ -204,14 +205,14 @@ func TestFailedReconnectKeepsExistingSession(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"url": {remote.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code)
 	id := savedServerID(t, h)
-	before := h.remoteSessions.get(principalUserID(context.Background()), id)
+	before := h.remoteSessions.get(principalUserID(targetOwnerContext(t)), id)
 	require.NotNil(t, before)
 
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers/"+id+"/connect", url.Values{"password": {"wrong"}}))
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Header().Get("HX-Trigger"), "incorrect username or password")
-	require.Same(t, before, h.remoteSessions.get(principalUserID(context.Background()), id))
+	require.Same(t, before, h.remoteSessions.get(principalUserID(targetOwnerContext(t)), id))
 }
 
 func TestServersRejectCrossOriginMutations(t *testing.T) {
@@ -267,9 +268,9 @@ func signInTwoUsers(t *testing.T, h *Handler, e *echo.Echo, serverURL string) (s
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Work"}, "url": {serverURL}, "username": {"alice"}, "password": {"secret"}, "enabled": {"true"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	id := savedServerID(t, h)
-	server, err := h.findSavedServer(context.Background(), id)
+	server, err := h.findSavedServer(targetOwnerContext(t), id)
 	require.NoError(t, err)
-	session, err := h.remoteSessions.login(context.Background(), *server, "secret")
+	session, err := h.remoteSessions.login(targetOwnerContext(t), *server, "secret")
 	require.NoError(t, err)
 	h.remoteSessions.put("bob", id, session)
 	t.Cleanup(func() { h.remoteHub().Close("bob", id) })
@@ -288,7 +289,15 @@ func requireNobodySignedIn(t *testing.T, h *Handler, id string) {
 	}
 }
 
-func TestDeleteServerSignsEveryoneOut(t *testing.T) {
+// Saved servers are personal. An identical ID in Bob's list is independent.
+func requireOnlyOwnerSignedOut(t *testing.T, h *Handler, id string) {
+	t.Helper()
+	require.Nil(t, h.remoteSessions.get(models.BootstrapUserID, id))
+	require.Nil(t, h.remoteHub().Get(models.BootstrapUserID, id))
+	require.NotNil(t, h.remoteSessions.get("bob", id))
+	require.NotNil(t, h.remoteHub().Get("bob", id))
+}
+func TestDeleteServerSignsOnlyOwnerOut(t *testing.T) {
 	h, e := setupHubHandler(t)
 	srv, _, _ := fakeRemoteOV(t, "secret")
 	id, _ := signInTwoUsers(t, h, e, srv.URL)
@@ -296,10 +305,10 @@ func TestDeleteServerSignsEveryoneOut(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodDelete, "/servers/"+id, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	requireNobodySignedIn(t, h, id)
+	requireOnlyOwnerSignedOut(t, h, id)
 }
 
-func TestDisableServerSignsEveryoneOutAndBlocksSignIn(t *testing.T) {
+func TestDisableServerSignsOnlyOwnerOutAndBlocksSignIn(t *testing.T) {
 	h, e := setupHubHandler(t)
 	srv, _, _ := fakeRemoteOV(t, "secret")
 	id, _ := signInTwoUsers(t, h, e, srv.URL)
@@ -307,16 +316,16 @@ func TestDisableServerSignsEveryoneOutAndBlocksSignIn(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers/"+id, url.Values{"name": {"Work"}, "url": {srv.URL}, "username": {"alice"}, "enabled": {"false"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	requireNobodySignedIn(t, h, id)
+	requireOnlyOwnerSignedOut(t, h, id)
 
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers/"+id+"/connect", url.Values{"password": {"secret"}}))
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Header().Get("HX-Trigger"), "This server is disabled.")
-	requireNobodySignedIn(t, h, id)
+	requireOnlyOwnerSignedOut(t, h, id)
 }
 
-func TestChangeServerURLSignsEveryoneOut(t *testing.T) {
+func TestChangeServerURLSignsOnlyOwnerOut(t *testing.T) {
 	h, e := setupHubHandler(t)
 	srv, _, _ := fakeRemoteOV(t, "secret")
 	other, _, _ := fakeRemoteOV(t, "secret")
@@ -325,7 +334,7 @@ func TestChangeServerURLSignsEveryoneOut(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers/"+id, url.Values{"name": {"Work"}, "url": {other.URL}, "username": {"alice"}, "enabled": {"true"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	requireNobodySignedIn(t, h, id)
+	requireOnlyOwnerSignedOut(t, h, id)
 }
 
 func TestStaleExpiryKeepsNewSession(t *testing.T) {
@@ -435,13 +444,13 @@ func TestServerPasswordReplacementAndDeletion(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers/"+id, url.Values{"url": {srv.URL}, "username": {"alice"}, "password": {"updated-password"}, "enabled": {"true"}}))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), "Signed in as Alice")
-	saved, err := h.findSavedServer(context.Background(), id)
+	saved, err := h.findSavedServer(targetOwnerContext(t), id)
 	require.NoError(t, err)
 	require.Equal(t, "updated-password", saved.Password)
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodDelete, "/servers/"+id, nil))
 	require.Equal(t, http.StatusOK, rec.Code)
-	raw, err := h.settingsRepo.Get(context.Background(), uiPreferenceSavedServersKey)
+	raw, err := h.settingsRepo.Get(targetOwnerContext(t), uiPreferenceSavedServersKey)
 	require.NoError(t, err)
 	require.NotContains(t, raw, "updated-password")
 	require.NotContains(t, raw, "old-password")
@@ -465,7 +474,7 @@ func TestServerIconPersistence(t *testing.T) {
 	require.Equal(t, http.StatusOK, save("", "spider", true))
 	id := savedServerID(t, h)
 	get := func() string {
-		s, err := h.findSavedServer(context.Background(), id)
+		s, err := h.findSavedServer(targetOwnerContext(t), id)
 		require.NoError(t, err)
 		return s.Icon
 	}
@@ -538,14 +547,14 @@ func TestWebLocalServicesDisabledComposerAndSubmission(t *testing.T) {
 		}
 	}
 	local.enabled = false
-	before, err := stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
+	before, err := stores.Tasks.CountByProjectAndCategory(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks?project_id="+models.AllProjectsID+"&from=new&thread=1", url.Values{"destination_project": {project.ID}, "message": {"1+1"}, "category": {"active"}}))
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "Local services are disabled")
 	require.NotContains(t, rec.Body.String(), "preparing for an update")
-	after, err := stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
+	after, err := stores.Tasks.CountByProjectAndCategory(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, before, after, "rejected draft must not create a failed task")
 }

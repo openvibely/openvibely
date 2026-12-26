@@ -138,3 +138,32 @@ func (s *ProjectAccessService) RecordInstanceAction(ctx context.Context, action,
 	actor, _ := models.PrincipalFromContext(ctx)
 	return s.store.Record(ctx, "", actor.UserID, action, "instance", details)
 }
+
+// Recovery uses saved resource ownership, never the organization's display
+// name, a request parameter or a role cached on the original session.
+func (s *ProjectAccessService) ResourceActor(ctx context.Context, kind, id, project, user string) (context.Context, error) {
+	return resourceActor(ctx, s.store, kind, id, project, user)
+}
+
+type runScopeStore interface {
+	RunScope(context.Context, string, string) (string, string, error)
+}
+
+func resourceActor(ctx context.Context, store any, kind, id, project, user string) (context.Context, error) {
+	if user == "" {
+		return ctx, persistence.ErrProjectDenied
+	}
+	p, _ := models.PrincipalFromContext(ctx)
+	org := p.OrgID
+	if resolver, ok := store.(runScopeStore); ok {
+		saved, owner, err := resolver.RunScope(ctx, kind, id)
+		if err != nil {
+			return ctx, err
+		}
+		if saved == "" || owner == "" || project != "" && saved != project || org != "" && org != owner {
+			return ctx, persistence.ErrProjectDenied
+		}
+		org = owner
+	}
+	return models.WithPrincipal(ctx, models.Principal{UserID: user, OrgID: org}), nil
+}

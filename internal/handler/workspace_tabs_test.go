@@ -12,6 +12,10 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
+func preferenceOwnerContext(t *testing.T) context.Context {
+	return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+}
+
 func TestWorkspaceTabPreferencesRoundTrip(t *testing.T) {
 	h, _ := setupProjectTestHandler(t)
 	state := models.WorkspaceTabs{Version: 1, Selected: "pair", Tabs: []models.WorkspaceTab{
@@ -26,7 +30,7 @@ func TestWorkspaceTabPreferencesRoundTrip(t *testing.T) {
 		body, _ := json.Marshal(value)
 		e := echo.New()
 		rec := httptest.NewRecorder()
-		c := e.NewContext(httptest.NewRequest("POST", "/ui/preferences", strings.NewReader(string(body))), rec)
+		c := e.NewContext(httptest.NewRequestWithContext(preferenceOwnerContext(t), "POST", "/ui/preferences", strings.NewReader(string(body))), rec)
 		if err := h.SaveUIPreferences(c); err != nil {
 			e.HTTPErrorHandler(err, c)
 		}
@@ -36,17 +40,17 @@ func TestWorkspaceTabPreferencesRoundTrip(t *testing.T) {
 		t.Fatalf("save status %d", status)
 	}
 	raw, _ := json.Marshal(state)
-	if got := h.uiPreferences(context.Background()).WorkspaceTabs; got != string(raw) {
+	if got := h.uiPreferences(preferenceOwnerContext(t)).WorkspaceTabs; got != string(raw) {
 		t.Fatalf("restored %s", got)
 	}
 	state.Tabs[1].Tasks[1] = state.Tabs[1].Tasks[0]
 	if status := save(map[string]any{"workspace_tabs": state, "project_locations": map[string]string{"p": "/tasks?project_id=p"}}); status != 400 {
 		t.Fatalf("invalid state status %d", status)
 	}
-	if got := h.uiPreferences(context.Background()).WorkspaceTabs; got != string(raw) {
+	if got := h.uiPreferences(preferenceOwnerContext(t)).WorkspaceTabs; got != string(raw) {
 		t.Fatal("invalid write replaced saved state")
 	}
-	if got, _ := h.settingsRepo.Get(context.Background(), "ui.project_locations"); got != "" {
+	if got, _ := h.settingsRepo.Get(preferenceOwnerContext(t), "ui.project_locations"); got != "" {
 		t.Fatal("invalid state partially changed navigation preferences")
 	}
 }
@@ -55,7 +59,7 @@ func TestWorkspaceTabPreferencesRejectAccountMismatch(t *testing.T) {
 	h, _ := setupProjectTestHandler(t)
 	e := echo.New()
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/ui/preferences", strings.NewReader(`{"workspace_tabs":{"version":1,"selected":"p","tabs":[{"id":"p","kind":"project","project_id":"p"}]}}`))
+	req := httptest.NewRequestWithContext(preferenceOwnerContext(t), "POST", "/ui/preferences", strings.NewReader(`{"workspace_tabs":{"version":1,"selected":"p","tabs":[{"id":"p","kind":"project","project_id":"p"}]}}`))
 	req.Header.Set("X-Preference-User-ID", "a-different-user")
 	c := e.NewContext(req, rec)
 	if err := h.SaveUIPreferences(c); err != nil {
@@ -64,7 +68,7 @@ func TestWorkspaceTabPreferencesRejectAccountMismatch(t *testing.T) {
 	if rec.Code != 409 {
 		t.Fatalf("status %d", rec.Code)
 	}
-	if got, _ := h.settingsRepo.Get(context.Background(), uiPreferenceWorkspaceTabsKey); got != "" {
+	if got, _ := h.settingsRepo.Get(preferenceOwnerContext(t), uiPreferenceWorkspaceTabsKey); got != "" {
 		t.Fatal("stored another account's tabs")
 	}
 }

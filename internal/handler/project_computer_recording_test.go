@@ -60,14 +60,14 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 			defer func() { uploadsDir = old }()
 			db := teststores.New(t)
 			config := &models.LLMConfig{Name: "Teach", Provider: models.ProviderOpenAICompatible, Model: "project", ContextWindow: tc.projectWindow, AuthMethod: models.AuthMethodAPIKey}
-			require.NoError(t, db.LLMConfigs.Create(t.Context(), config))
+			require.NoError(t, db.LLMConfigs.Create(targetOwnerContext(t), config))
 			global := &models.LLMConfig{Name: "Global", Provider: models.ProviderOpenAICompatible, Model: "global", ContextWindow: tc.globalWindow, IsDefault: true, AuthMethod: models.AuthMethodAPIKey}
-			require.NoError(t, db.LLMConfigs.Create(t.Context(), global))
+			require.NoError(t, db.LLMConfigs.Create(targetOwnerContext(t), global))
 			p := &models.Project{Name: "Teach", DefaultAgentConfigID: &config.ID}
 			if !tc.projectDefault {
 				p.DefaultAgentConfigID = nil
 			}
-			require.NoError(t, db.Projects.Create(t.Context(), p))
+			require.NoError(t, db.Projects.Create(targetOwnerContext(t), p))
 			task := &models.Task{ProjectID: p.ID, Title: "Teach", Prompt: "Test", Category: models.CategoryActive, Status: models.StatusRunning, AgentID: nil}
 			expected := config
 			if !tc.projectDefault {
@@ -79,7 +79,7 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 			}
 			if tc.definitionModel != "" {
 				definition := &models.Agent{Name: "Teaching", Key: "teaching", Scope: models.AgentScopeProject, ProjectID: p.ID, Model: tc.definitionModel, Enabled: true, SelectableAsPrimary: true}
-				require.NoError(t, db.Agents.Create(t.Context(), definition))
+				require.NoError(t, db.Agents.Create(targetOwnerContext(t), definition))
 				task.AgentDefinitionID = &definition.ID
 				if tc.definitionModel != "inherit" {
 					effective := *expected
@@ -87,9 +87,9 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 					expected = &effective
 				}
 			}
-			require.NoError(t, db.Tasks.Create(t.Context(), task))
+			require.NoError(t, db.Tasks.Create(targetOwnerContext(t), task))
 			active := &models.Execution{TaskID: task.ID, AgentConfigID: config.ID, Status: models.ExecRunning}
-			require.NoError(t, db.Executions.Create(t.Context(), active))
+			require.NoError(t, db.Executions.Create(targetOwnerContext(t), active))
 			recordingPath := filepath.Join(uploadsDir, "computer-teaching", fmt.Sprintf("%x.json", sha256.Sum256([]byte(p.ID+"/"+task.ID))))
 			var acknowledgments atomic.Int32
 			var failSave atomic.Bool
@@ -158,10 +158,10 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 			}))
 			defer helper.Close()
 			svc := service.NewProjectComputerService(db.Projects, liveComputerFixture{service.ComputerConnection{Endpoint: helper.URL}})
-			scoped, err := svc.ForTask(t.Context(), p.ID, task.ID)
+			scoped, err := svc.ForTask(targetOwnerContext(t), p.ID, task.ID)
 			require.NoError(t, err)
-			require.NoError(t, scoped.SetEnabled(t.Context(), p.ID, true))
-			require.NoError(t, scoped.SetTaskEnabled(t.Context(), p.ID, true))
+			require.NoError(t, scoped.SetEnabled(targetOwnerContext(t), p.ID, true))
+			require.NoError(t, scoped.SetTaskEnabled(targetOwnerContext(t), p.ID, true))
 			h := &Handler{agentRepo: db.Agents, projectRepo: db.Projects, computerSvc: svc, taskRepo: db.Tasks, execRepo: db.Executions, threadInputRepo: db.ThreadInputs, llmConfigRepo: db.LLMConfigs}
 			e := echo.New()
 			e.GET("/projects/:id/computer/recording", h.ProjectComputerRecording)
@@ -174,7 +174,7 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 					req.Header.Set("Origin", origin)
 				}
 				res := httptest.NewRecorder()
-				e.ServeHTTP(res, req)
+				e.ServeHTTP(res, bootstrapRequest(req))
 				var out struct{ Recording computerTeachRecording }
 				_ = json.Unmarshal(res.Body.Bytes(), &out)
 				return res, out.Recording
@@ -205,16 +205,16 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 			require.Equal(t, r.ID, recovered.ID)
 			if tc.definitionModel != "" {
 				key := strings.Join([]string{expected.ID, string(expected.Provider), expected.Model, expected.BaseURL, string(expected.AuthMethod)}, "|")
-				require.NoError(t, db.Executions.SaveChatContextUsage(t.Context(), "task", task.ID, key, models.ChatContextUsage{ContextTokens: 1000000}))
+				require.NoError(t, db.Executions.SaveChatContextUsage(targetOwnerContext(t), "task", task.ID, key, models.ChatContextUsage{ContextTokens: 1000000}))
 				rejected, _ := send("POST", map[string]any{"action": "save", "id": r.ID}, "")
 				require.Equal(t, 400, rejected.Code, rejected.Body.String())
 				require.Contains(t, rejected.Body.String(), "demonstration does not fit")
-				queued, lookupErr := db.ThreadInputs.GetByID(t.Context(), "teach-"+r.ID)
+				queued, lookupErr := db.ThreadInputs.GetByID(targetOwnerContext(t), "teach-"+r.ID)
 				require.NoError(t, lookupErr)
 				require.Nil(t, queued, "over-budget recording must not be queued")
 				require.Equal(t, r.ID, recorder.Status().ID, "retain raw captures after rejection")
 				// A later reduced context permits retrying the same recording.
-				require.NoError(t, db.Executions.SaveChatContextUsage(t.Context(), "task", task.ID, key, models.ChatContextUsage{ContextTokens: 1}))
+				require.NoError(t, db.Executions.SaveChatContextUsage(targetOwnerContext(t), "task", task.ID, key, models.ChatContextUsage{ContextTokens: 1}))
 			}
 			// Fail the status rename after admission, leaving capture available.
 			if tc.name == "project_larger" {
@@ -225,7 +225,7 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 				require.Equal(t, 500, res.Code)
 				require.Zero(t, acknowledgments.Load())
 				require.Equal(t, r.ID, recorder.Status().ID)
-				admitted, lookupErr := db.ThreadInputs.GetByID(t.Context(), "teach-"+r.ID)
+				admitted, lookupErr := db.ThreadInputs.GetByID(targetOwnerContext(t), "teach-"+r.ID)
 				require.NoError(t, lookupErr)
 				require.NotNil(t, admitted)
 				failSave.Store(false)
@@ -236,7 +236,7 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 			require.Equal(t, 200, res.Code, res.Body.String())
 			res, _ = send("POST", map[string]any{"action": "save", "id": r.ID}, "")
 			require.Equal(t, 200, res.Code, res.Body.String())
-			queued, err := db.ThreadInputs.GetByID(t.Context(), "teach-"+r.ID)
+			queued, err := db.ThreadInputs.GetByID(targetOwnerContext(t), "teach-"+r.ID)
 			require.NoError(t, err)
 			require.NotNil(t, queued)
 			require.Equal(t, active.ID, queued.RunExecutionID)
@@ -312,7 +312,7 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 				require.Equal(t, 200, res.Code)
 				require.Equal(t, before, acknowledgments.Load())
 			}
-			pending, listErr := db.ThreadInputs.ListPendingForTask(t.Context(), task.ID)
+			pending, listErr := db.ThreadInputs.ListPendingForTask(targetOwnerContext(t), task.ID)
 			require.NoError(t, listErr)
 			require.Len(t, pending, 1)
 			require.Equal(t, "teach-"+r.ID, pending[0].ID)
