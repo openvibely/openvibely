@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/stretchr/testify/require"
 )
@@ -37,6 +38,7 @@ func TestXQueuedInputRuntimeKeepsOriginProject(t *testing.T) {
 
 func TestXAuthorizationCreateUsesExplicitFormProject(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
+	h.SetAuthMode(auth.AuthModeDisabled)
 	p1 := createProject(t, h, "X Explicit One")
 	p2 := createProject(t, h, "X Explicit Two")
 	auth := db.XAuth
@@ -53,6 +55,23 @@ func TestXAuthorizationCreateUsesExplicitFormProject(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, authorizedTwo, 1)
 	require.Equal(t, "123", authorizedTwo[0].XUserID)
+	require.Equal(t, models.BootstrapUserID, authorizedTwo[0].ApplicationUserID)
+	require.Equal(t, models.BootstrapUserID, authorizedTwo[0].VerifiedBy)
+}
+
+func TestXAuthorizationRequiresUserWithLogin(t *testing.T) {
+	h, e, _, db := setupTestHandlerWithStores(t)
+	project := createProject(t, h, "X Login")
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetXRepositories(db.XAuth, db.XTaskContexts)
+	c := xFormContext(e, http.MethodPost, "/channels/x/authorized-users", url.Values{"project_id": {project.ID}, "x_user_id": {"123"}, "application_user_id": {"  "}})
+	var httpErr *echo.HTTPError
+	require.ErrorAs(t, h.AddXAuthorizedUser(c), &httpErr)
+	require.Equal(t, http.StatusBadRequest, httpErr.Code)
+	require.Contains(t, httpErr.Message, "application user ID")
+	users, err := db.XAuth.ListByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	require.Empty(t, users)
 }
 
 func TestXAuthorizationDeleteIsProjectScoped(t *testing.T) {

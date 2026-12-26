@@ -823,7 +823,7 @@ templ settingsContent(view ChannelsSettingsView) {
 					<h3 class="font-bold text-lg mb-2">Configure X (formerly Twitter)</h3>
 					<div class="alert alert-info text-sm mb-4"><span>X requires OAuth 2.0 with PKCE. Ask an administrator to connect the account using the X OAuth setup API.</span></div>
 					<div class="divider">Authorized mention authors for this project</div>
-<p class="text-sm opacity-70">An administrator must verify the numeric X account ID before binding it to an application user. Authenticated runs use that user’s project permissions. Existing unbound entries must be replaced.</p>
+<p class="text-sm opacity-70">An administrator must verify the numeric X account ID before binding it to an application user. With login disabled, leave the application user ID blank to use the default local user. Verify the sender on each receiving X account.</p>
 					<form method="post" action="/channels/x/authorized-users" hx-post="/channels/x/authorized-users" hx-swap="none" class="flex gap-2">
 						if models.IsAggregateProject(view.CurrentProjectID) {
  <select name="project_id" class="select select-bordered" required aria-label="Project">
@@ -849,7 +849,7 @@ templ settingsContent(view ChannelsSettingsView) {
  if user.ApplicationUserID != "" {
  <span class="ml-2 text-xs">Application user: { user.ApplicationUserID }</span>
  } else {
- <span class="ml-2 text-xs">Unbound (auth-off only)</span>
+ <span class="ml-2 text-xs">Unbound — remove and add again</span>
  }
 							</span>
 							<button class="btn btn-ghost btn-xs text-error" hx-delete={ "/channels/x/authorized-users/" + user.ID + "?project_id=" + user.ProjectID } hx-swap="none">Delete</button>

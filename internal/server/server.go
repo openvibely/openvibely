@@ -1359,6 +1359,11 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	discordSvc.SetStartGate(local.Enabled)
 	xSvc.SetStartGate(local.Enabled)
 	if db, ok := localStores.ChannelConnections.(persistence.XStore); ok {
+		if cfg.AuthMode == auth.AuthModeDisabled {
+			if err := db.XBindLocalSenders(srvCtx); err != nil {
+				applog.Infof("[X] warning: could not bind existing senders to the local user: %v", err)
+			}
+		}
 		accounts := service.NewXAccounts(db, xSvc, os.Getenv("OV_X_GRANT_KEY"), os.Getenv("OV_X_REDIRECT_URI"), nil)
 		h.SetXAccounts(accounts)
 		if accounts != nil {
