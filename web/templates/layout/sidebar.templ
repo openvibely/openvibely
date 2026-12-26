@@ -835,7 +835,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         var liveSSEHandlers = {
 								onopen: function() {
                                     mergeLive = true;
-                                    console.log('[SSE-Live] Connected to shared live events');
 									window._tabVisibility.dispatchSSEEvent('sse-live-connected', {
 										reconnected: liveSSEHasConnected
 									});

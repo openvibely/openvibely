@@ -5071,7 +5071,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					if (draggedTaskIds.length === 0) return;
 
 					const targetCategory = dropZone.getAttribute('data-category');
-					console.log('[drag] CATEGORY DROP target=' + targetCategory + ' tasks=' + draggedTaskIds.join(','));
 					const projectID = dropZone.getAttribute('data-project-id');
 
 					// Only single task reordering is supported for now
@@ -5080,7 +5079,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						const currentCategory = draggedElement.getAttribute('data-task-category');
 
 						const dropPosition = getDropPosition(event, dropZone);
-						console.log('[drag] DROP POSITION=' + dropPosition);
 
 						if (currentCategory === targetCategory) {
 							htmx.ajax('PATCH', kanbanMutationPath(`/tasks/${taskID}/reorder`), {
@@ -5150,7 +5148,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					if (draggedTaskIds.length === 0) return;
 
 					const targetStatus = dropZone.getAttribute('data-status');
-					console.log('[drag] ACTIVE DROP targetStatus=' + targetStatus + ' tasks=' + draggedTaskIds.join(','));
 					const projectID = dropZone.getAttribute('data-project-id');
 
 					if (draggedTaskIds.length === 1) {
@@ -5162,7 +5159,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         const currentStatus = sourceZone ? sourceZone.getAttribute('data-status') : draggedElement.getAttribute('data-task-status');
 
 						const dropPosition = getDropPosition(event, dropZone);
-						console.log('[drag] DROP POSITION=' + dropPosition);
 
 						if (currentCategory !== 'active') {
 							beginKanbanMove([taskID], {category: 'active', status: targetStatus}, 'PATCH', `/tasks/${taskID}/category`, { category: 'active', target_status: targetStatus }, 'Cannot move task to Active category');
@@ -5436,7 +5432,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									const status = zone.getAttribute('data-status');
 									const key = category || (status ? 'active-' + status : 'zone-' + index);
 									savedScrollPositions.set(key, zone.scrollTop);
-									console.log('[scroll] SAVE ' + key + ' = ' + zone.scrollTop);
 								}
 							});
 						}
@@ -5502,7 +5497,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									const savedPosition = savedScrollPositions.get(key);
 									if (savedPosition !== undefined) {
 										zone.scrollTop = savedPosition;
-										console.log('[scroll] RESTORE ' + key + ' = ' + savedPosition);
 									}
 								});
 								savedScrollPositions.clear();

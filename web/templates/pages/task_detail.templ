@@ -1707,10 +1707,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 
 				if (data.type === 'diff_snapshot') {
 					taskPageRoot._taskPageAdapter.updateDiff();
-					return;
-				}
-				if (data.type === 'file_modified') {
-					console.log('File modified:', data.file_path, 'via', data.tool_name);
 				}
 			}
 
@@ -1721,12 +1717,10 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				if (_fileChangesListening && _fileChangesTaskId === taskId) return;
 				_fileChangesTaskId = taskId;
 				_fileChangesListening = true;
-				console.log('File changes live listener active for task:', taskId);
 			}
 
 			function _stopFileChangesSSE() {
 				_fileChangesListening = false;
-				console.log('File changes live listener paused');
 			}
 
 				function _computeDiffFingerprint(container) {
