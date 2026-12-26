@@ -63,6 +63,7 @@ type AgentLibraryMaintenanceService struct {
 	declarationMu          sync.Mutex
 	declarationCache       map[string]declarationCacheEntry
 	activeProjectRoot      string
+	activeOrgID            string
 	activeProjectRootKnown bool
 	protectedDeclarationMu sync.Mutex
 	protectedDeclarations  map[string]declarationCacheEntry
@@ -126,14 +127,19 @@ func (s *AgentLibraryMaintenanceService) syncRootDeclarations(ctx context.Contex
 		hookStore = s.lifecycleRepo
 	}
 	applier := agentlibrary.NewRepoApplier(s.agentRepo, hookStore)
-	projectChanged := !s.activeProjectRootKnown || s.activeProjectRoot != projectRoot
-	globalResult, err := s.syncRootDeclarationsFromRoot(ctx, s.agentsRootPath, applier, projectChanged, "")
+	orgID, _ := persistence.MaintenanceOrg(ctx)
+	if principal, ok := models.PrincipalFromContext(ctx); ok {
+		orgID = principal.OrgID
+	}
+	// Parsed files are shared, but each organization needs its own agent records.
+	scopeChanged := !s.activeProjectRootKnown || s.activeProjectRoot != projectRoot || s.activeOrgID != orgID
+	globalResult, err := s.syncRootDeclarationsFromRoot(ctx, s.agentsRootPath, applier, scopeChanged, "")
 	if err != nil {
 		return globalResult.changed, err
 	}
 	changed := globalResult.changed
 	if projectRoot != "" {
-		projectResult, syncErr := s.syncRootDeclarationsFromRoot(ctx, projectRoot, applier, projectChanged || changed, projectID)
+		projectResult, syncErr := s.syncRootDeclarationsFromRoot(ctx, projectRoot, applier, scopeChanged || changed, projectID)
 		if syncErr != nil {
 			return changed, syncErr
 		}
@@ -148,6 +154,7 @@ func (s *AgentLibraryMaintenanceService) syncRootDeclarations(ctx context.Contex
 		changed = changed || restored
 	}
 	s.activeProjectRoot = projectRoot
+	s.activeOrgID = orgID
 	s.activeProjectRootKnown = true
 	return changed, nil
 }

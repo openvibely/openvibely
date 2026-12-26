@@ -11,7 +11,42 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
 )
+
+func TestAgentLibraryMaintenanceService_CachedDeclarationsFollowOrganization(t *testing.T) {
+	owner := func(org string) context.Context {
+		return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org, Role: "owner"})
+	}
+	for _, tc := range []struct {
+		name        string
+		first, next context.Context
+	}{
+		{"default-first", owner(models.DefaultOrgID), owner("second")},
+		{"second-first", owner("second"), owner(models.DefaultOrgID)},
+		{"maintenance", persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), persistence.WithMaintenanceOrg(t.Context(), "second")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := teststores.New(t)
+			require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+			root := t.TempDir()
+			writeAgentRootDeclaration(t, root, "shared", "Global", "global", "")
+			svc := &AgentLibraryMaintenanceService{agentRepo: env.Agents, agentsRootPath: root}
+			require.NoError(t, svc.SyncRootDeclarations(tc.first, ""))
+			a, err := env.Agents.GetByKey(tc.first, "shared")
+			require.NoError(t, err)
+			require.NotNil(t, a)
+			metrics := svc.DeclarationSyncMetrics()
+			require.NoError(t, svc.SyncRootDeclarationsForProject(tc.next, "", ""))
+			b, err := env.Agents.GetByKey(tc.next, "shared")
+			require.NoError(t, err)
+			require.NotNil(t, b)
+			require.Equal(t, "Global", b.Name)
+			require.NotEqual(t, a.ID, b.ID)
+			require.Equal(t, metrics, svc.DeclarationSyncMetrics())
+		})
+	}
+}
 
 func TestAgentLibraryMaintenanceService_ProjectDeclarationsRetainPrecedenceAcrossContextChanges(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
