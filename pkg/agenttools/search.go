@@ -56,6 +56,7 @@ func SearchFiles(ctx context.Context, root, pattern string, opts SearchOptions) 
 	s := fileSearcher{
 		ctx:          ctx,
 		re:           re,
+		literals:     literalAlternatives(pattern),
 		opts:         opts,
 		reader:       bufio.NewReaderSize(nil, 32*1024),
 		lineBuffer:   make([]byte, 0, 128),
@@ -112,12 +113,42 @@ func SearchFiles(ctx context.Context, root, pattern string, opts SearchOptions) 
 type fileSearcher struct {
 	ctx          context.Context
 	re           *regexp.Regexp
+	literals     [][]byte
 	opts         SearchOptions
 	reader       *bufio.Reader
 	lineBuffer   []byte
 	binarySample []byte
 	matches      []string
 	fileMatches  []string
+}
+
+// For short lists of plain alternatives such as TODO|FIXME, substring
+// searches avoid running the regexp engine on every line. Keep the number
+// of passes bounded. RuneError can also match malformed UTF-8 in a regexp.
+func literalAlternatives(pattern string) [][]byte {
+	if n := strings.Count(pattern, "|"); n == 0 || n > 7 || strings.ContainsRune(pattern, utf8.RuneError) {
+		return nil
+	}
+	var literals [][]byte
+	for word := range strings.SplitSeq(pattern, "|") {
+		if word == "" || regexp.QuoteMeta(word) != word {
+			return nil
+		}
+		literals = append(literals, []byte(word))
+	}
+	return literals
+}
+
+func (s *fileSearcher) match(line []byte) bool {
+	if s.literals == nil {
+		return s.re.Match(line)
+	}
+	for _, word := range s.literals {
+		if bytes.Contains(line, word) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *fileSearcher) full() bool {
@@ -169,7 +200,7 @@ func (s *fileSearcher) searchFile(path string, reportErrors bool) error {
 	lastWasNewline := true // strings.Split treats an empty file as one empty line.
 	matchLine := func(line []byte) {
 		lineNumber++
-		if (remaining < 0 || len(s.fileMatches) < remaining) && s.re.Match(line) {
+		if (remaining < 0 || len(s.fileMatches) < remaining) && s.match(line) {
 			text := string(line)
 			if s.opts.MaxLineLength > 0 {
 				text = truncateLine(text, s.opts.MaxLineLength)
