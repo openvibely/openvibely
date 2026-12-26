@@ -186,7 +186,7 @@ type GitHubServiceProvider interface {
 	HandleInstallCallback(ctx context.Context, installationID string) error
 	Disconnect(ctx context.Context) error
 	CloneProjectRepo(ctx context.Context, projectID, repoURL string) (string, string, error)
-	RecloneProjectRepo(ctx context.Context, projectID, currentRepoPath, repoURL string) (string, string, error)
+	RecloneProjectRepoAndSave(ctx context.Context, projectID, currentRepoPath, repoURL string, save func(string, string) error) error
 	RecoverProjectRepo(ctx context.Context, projectID, currentRepoPath, repoURL string) error
 	ResolveRepo(ctx context.Context, repoURL, repoPath string) (*service.GitHubRepoRef, error)
 	DefaultBranch(ctx context.Context, repo *service.GitHubRepoRef) (string, error)

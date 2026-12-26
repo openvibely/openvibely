@@ -139,6 +139,24 @@ func (ws *WorktreeService) SyncRepository(ctx context.Context, p *models.Project
 }
 
 func (ws *WorktreeService) syncRepositoryLocked(ctx context.Context, p *models.Project, s models.RepositorySync) (int64, error) {
+	// A managed checkout can be swapped at the same path while we wait.
+	// Hold the clone lock from the identity check through the Git update.
+	if ws.syncCredentials != nil {
+		unlock, err := ws.syncCredentials.lockProjectClone(ctx, p.ID)
+		if err != nil {
+			return 0, err
+		}
+		defer unlock()
+	}
+	if ws.projectRepo != nil {
+		current, err := ws.projectRepo.GetByID(ctx, p.ID)
+		if err != nil {
+			return 0, err
+		}
+		if current == nil || current.RepositorySyncFingerprint() != p.RepositorySyncFingerprint() {
+			return 0, errors.New("Repository changed. Reopen Project Settings.")
+		}
+	}
 	if err := ValidateRepositorySync(ctx, p, s); err != nil {
 		return 0, err
 	}
