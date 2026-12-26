@@ -172,7 +172,7 @@ func applyCalendarAction(ctx context.Context, exec sqlExecutor, projectID string
 		schedules := map[string]models.Schedule{}
 		for id := range ids {
 			var s models.Schedule
-			err := exec.QueryRowContext(ctx, `SELECT s.id, s.run_at, s.timezone, s.local_time, s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE s.id = ? AND t.project_id = ?`, id, projectID).Scan(&s.ID, &s.RunAt, &s.Timezone, &s.LocalTime, (*occurrenceMoves)(&s.OccurrenceMoves), &s.RepeatType, &s.RepeatInterval, &s.Enabled, &s.NextRun)
+			err := exec.QueryRowContext(ctx, `SELECT s.id, s.run_at, s.timezone, s.local_time, s.monthly_day, s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE s.id = ? AND t.project_id = ?`, id, projectID).Scan(&s.ID, &s.RunAt, &s.Timezone, &s.LocalTime, &s.MonthlyDay, (*occurrenceMoves)(&s.OccurrenceMoves), &s.RepeatType, &s.RepeatInterval, &s.Enabled, &s.NextRun)
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrScheduleCalendarSelection
 			}
@@ -331,14 +331,14 @@ func applyCalendarAction(ctx context.Context, exec sqlExecutor, projectID string
 			}
 			// Reconcile missed starts even when no scheduler tick occurred during
 			// the pause. Keep each schedule's independently enabled/paused state.
-			rows, err := exec.QueryContext(ctx, `SELECT s.id, s.run_at, s.timezone, s.local_time, s.occurrence_moves, s.repeat_type, s.repeat_interval, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE t.project_id = ? AND s.enabled = 1 AND s.next_run IS NOT NULL AND s.next_run <= ?`, projectID, now)
+			rows, err := exec.QueryContext(ctx, `SELECT s.id, s.run_at, s.timezone, s.local_time, s.monthly_day, s.occurrence_moves, s.repeat_type, s.repeat_interval, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE t.project_id = ? AND s.enabled = 1 AND s.next_run IS NOT NULL AND s.next_run <= ?`, projectID, now)
 			if err != nil {
 				return err
 			}
 			var overdue []models.Schedule
 			for rows.Next() {
 				var schedule models.Schedule
-				if err := rows.Scan(&schedule.ID, &schedule.RunAt, &schedule.Timezone, &schedule.LocalTime, (*occurrenceMoves)(&schedule.OccurrenceMoves), &schedule.RepeatType, &schedule.RepeatInterval, &schedule.NextRun); err != nil {
+				if err := rows.Scan(&schedule.ID, &schedule.RunAt, &schedule.Timezone, &schedule.LocalTime, &schedule.MonthlyDay, (*occurrenceMoves)(&schedule.OccurrenceMoves), &schedule.RepeatType, &schedule.RepeatInterval, &schedule.NextRun); err != nil {
 					rows.Close()
 					return err
 				}
@@ -514,8 +514,8 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, updated models.S
 	id, zone, repeat, interval := updated.ID, updated.Timezone, updated.RepeatType, updated.RepeatInterval
 	old := models.Schedule{ID: id}
 	var project string
-	err := exec.QueryRowContext(ctx, `SELECT t.project_id,s.timezone,s.run_at,s.local_time,s.repeat_type,s.repeat_interval,s.occurrence_moves
- FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=? AND `+scheduleAccess(ctx, true), id).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
+	err := exec.QueryRowContext(ctx, `SELECT t.project_id,s.timezone,s.run_at,s.local_time,s.monthly_day,s.repeat_type,s.repeat_interval,s.occurrence_moves
+ FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=? AND `+scheduleAccess(ctx, true), id).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.MonthlyDay, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
 	if errors.Is(err, sql.ErrNoRows) {
 		return persistence.ErrNotFound
 	}
@@ -642,9 +642,9 @@ func changeScheduleSkip(ctx context.Context, exec sqlExecutor, projectID string,
 // Read the recurrence under the same write lock that advances next_run.
 func currentScheduleNextRun(ctx context.Context, exec sqlExecutor, schedule models.Schedule, from time.Time) (*time.Time, error) {
 	var current models.Schedule
-	err := exec.QueryRowContext(ctx, `SELECT run_at, timezone, local_time, occurrence_moves, repeat_type, repeat_interval
+	err := exec.QueryRowContext(ctx, `SELECT run_at, timezone, local_time, monthly_day, occurrence_moves, repeat_type, repeat_interval
  FROM schedules WHERE id = ? AND task_id = ?`, schedule.ID, schedule.TaskID).Scan(
-		&current.RunAt, &current.Timezone, &current.LocalTime, (*occurrenceMoves)(&current.OccurrenceMoves), &current.RepeatType, &current.RepeatInterval)
+		&current.RunAt, &current.Timezone, &current.LocalTime, &current.MonthlyDay, (*occurrenceMoves)(&current.OccurrenceMoves), &current.RepeatType, &current.RepeatInterval)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil // The guarded update will match no rows.
 	}

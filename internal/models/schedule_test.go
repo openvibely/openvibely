@@ -564,3 +564,24 @@ func TestScheduleSkipTimezoneShiftAcrossSpringForward(t *testing.T) {
 		t.Fatalf("interval skip shift = %d, want -5 hours", got)
 	}
 }
+
+func TestScheduleWithCadencePreservesMonthlyDayAfterFebruary(t *testing.T) {
+	for _, tc := range []struct{ year, febDay int }{{2027, 28}, {2028, 29}} {
+		start := time.Date(tc.year-1, time.December, 31, 9, 0, 0, 0, time.UTC)
+		now := time.Date(tc.year, time.January, 10, 0, 0, 0, 0, time.UTC)
+		s := Schedule{RunAt: start, Timezone: "UTC", RepeatType: RepeatMonthly, RepeatInterval: 2}
+		s.NextRun = s.ComputeNextRun(now)
+		updated := s.WithCadence(RepeatMonthly, 1, now)
+		got := updated.NextRun
+		for _, want := range []time.Time{
+			time.Date(tc.year, time.February, tc.febDay, 9, 0, 0, 0, time.UTC),
+			time.Date(tc.year, time.March, 31, 9, 0, 0, 0, time.UTC),
+			time.Date(tc.year, time.April, 30, 9, 0, 0, 0, time.UTC),
+		} {
+			if got == nil || !got.Equal(want) {
+				t.Errorf("next run = %v, want %v", got, want)
+			}
+			got = updated.ComputeNextRun(want)
+		}
+	}
+}
