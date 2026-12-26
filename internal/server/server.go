@@ -1415,15 +1415,39 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	emailSvc.SetStartGate(local.Enabled)
 	discordSvc.SetStartGate(local.Enabled)
 	xSvc.SetStartGate(local.Enabled)
+	// Bind listener explicitly so we know the actual port before serving.
+	addr := fmt.Sprintf(":%s", cfg.Port)
+	ln, listenErr := net.Listen("tcp", addr)
+	if listenErr != nil {
+		srvCancel()
+		sharedAccountUsage.Stop()
+		stopUpdateCoordinatorChecks(updateCoordinator)
+		closeDatabase()
+		return nil, fmt.Errorf("failed to listen on %s: %w", addr, listenErr)
+	}
+
+	boundAddr := ln.Addr().String()
+
+	// Derive a usable base URL.
+	host, port, _ := net.SplitHostPort(boundAddr)
+	if host == "" || host == "::" || host == "0.0.0.0" {
+		host = "127.0.0.1"
+	}
+	baseURL := fmt.Sprintf("http://%s:%s", host, port)
+
 	if db, ok := localStores.ChannelConnections.(persistence.XStore); ok {
 		if cfg.AuthMode == auth.AuthModeDisabled {
 			if err := db.XBindLocalSenders(srvCtx); err != nil {
 				applog.Infof("[X] warning: could not bind existing senders to the local user: %v", err)
 			}
 		}
-		accounts := service.NewXAccounts(db, xSvc, os.Getenv("OV_X_GRANT_KEY"), os.Getenv("OV_X_REDIRECT_URI"), nil)
+		accounts := service.OpenXAccounts(srvCtx, db, xSvc, xCallbackURL(cfg, baseURL), func(existing bool) (string, error) {
+			return xGrantKey(cfg.AppDataDir, existing)
+		}, nil)
 		h.SetXAccounts(accounts)
-		if accounts != nil {
+		if problem := accounts.SetupProblem(); problem != "" {
+			applog.Infof("[X] %s", problem)
+		} else {
 			accounts.SetAlertService(alertSvc)
 			go accounts.RunDisabledCleanup(srvCtx)
 			oauthRefreshSvc.RegisterChannel(accounts.RefreshGrants)
@@ -1551,19 +1575,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		}
 		timer.Stop()
 	}
-	// Bind listener explicitly so we know the actual port before serving.
-	addr := fmt.Sprintf(":%s", cfg.Port)
-	ln, listenErr := net.Listen("tcp", addr)
-	if listenErr != nil {
-		srvCancel()
-		sharedAccountUsage.Stop()
-		stopUpdateCoordinatorChecks(updateCoordinator)
-		closeDatabase()
-		return nil, fmt.Errorf("failed to listen on %s: %w", addr, listenErr)
-	}
-
-	boundAddr := ln.Addr().String()
-
 	// Handler initialization must finish wiring the broadcaster before maintenance.
 	llmSvc.ProjectComputerService().StartIdleMaintenance(persistence.WithServerMaintenance(srvCtx))
 	sharedAccountUsage.Start()
@@ -1571,12 +1582,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	oauthRefreshSvc.Start(srvCtx)
 	applog.Infof("starting server on %s", boundAddr)
 
-	// Derive a usable base URL.
-	host, port, _ := net.SplitHostPort(boundAddr)
-	if host == "" || host == "::" || host == "0.0.0.0" {
-		host = "127.0.0.1"
-	}
-	baseURL := fmt.Sprintf("http://%s:%s", host, port)
 	h.SetComputerDesktopBackendURL(baseURL)
 	if cfg.Mode == config.ModeDesktop {
 		h.SetDesktopInvitationBaseURL(baseURL)

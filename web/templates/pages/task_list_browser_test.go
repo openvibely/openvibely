@@ -607,6 +607,19 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 		b.evaluate(`document.querySelector('[data-task-list-group="Backlog"]').open=true; 'open backlog'`)
 
 		b.waitFor("drag rows loaded", `String(!!document.querySelector('[data-task-list-row="drag-b"]'))`, "true")
+		b.evaluate(`document.querySelector('[data-task-list-row="drag-a"]').dispatchEvent(new MouseEvent('mouseover',{bubbles:true})); 'hover first'`)
+		b.waitFor("first preview opens", `document.querySelector('.task-list-hovercard:not([hidden]) strong')?.textContent || ''`, "First task")
+		if got := b.evaluate(`(() => {
+			const second = document.querySelector('[data-task-list-row="drag-b"]');
+			const over = el => el.dispatchEvent(new MouseEvent('mouseover', {bubbles:true}));
+			over(second.closest('.task-list-rows'));
+			over(second);
+			return document.querySelector('.task-list-hovercard:not([hidden]) strong')?.textContent || 'no preview';
+		})()`); got != "Second task" {
+			t.Fatalf("preview after crossing the row gap = %q", got)
+		}
+		b.evaluate(`document.querySelector('[data-task-list-row="drag-b"]').closest('.task-list-rows').dispatchEvent(new MouseEvent('mouseover',{bubbles:true})); 'rest in gap'`)
+		b.waitFor("resting between rows dismisses preview", `String(document.querySelector('.task-list-hovercard').hidden)`, "true")
 		// A press that never crosses the drag threshold must release deferred updates too.
 		b.evaluate(`document.body.addEventListener('htmx:beforeSwap',e=>{if(e.detail.target.id==='task-list-groups')window.pressUpdateDeferred=!e.detail.shouldSwap}); 'watch'`)
 		for _, end := range []string{
