@@ -61,6 +61,7 @@ templ ScheduleDateTime(value string) {
   .schedule-datetime-time [role=option] { display:block; width:100%; height:30px; border-radius:6px; font-size:13px; }
   @media(max-width:380px) { .schedule-datetime-popup { padding:8px; } .schedule-datetime-body { grid-template-columns:minmax(0,1fr) 36px 36px 46px; gap:2px; } .schedule-datetime-calendar { padding-right:3px; } }
  </style>
+ @templateui.TaskInitializer() {
  <script>
  (() => {
   queueMicrotask(()=>window.refreshScheduleDateTimes(document));
@@ -343,4 +344,5 @@ templ ScheduleDateTime(value string) {
   });
  })();
  </script>
+ }
 }

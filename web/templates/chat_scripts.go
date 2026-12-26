@@ -27,6 +27,9 @@ const (
 
 func WithChatScripts(ctx context.Context, headers http.Header, fragment bool) context.Context {
 	if fragment && headers.Get("X-OV-Chat-Scripts") == ChatScriptVersion() {
+		if headers.Get("Sec-Fetch-Site") == "same-origin" {
+			ctx = context.WithValue(ctx, taskInitKey{}, headers.Get("X-OV-Task-Initializers"))
+		}
 		return context.WithValue(ctx, chatScriptKey{}, ChatScriptsReady)
 	}
 	if !fragment && headers.Get("Sec-Fetch-Dest") == "document" {

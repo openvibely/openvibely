@@ -167,6 +167,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     <div class="modal-action"><button type="button" class="btn btn-ghost" data-goal-action="pause" hidden>Pause</button><button type="button" class="btn btn-ghost" data-goal-action="resume" hidden>Resume</button><button type="button" class="btn btn-outline btn-error" data-goal-action="clear" hidden>Clear goal</button><button type="button" class="btn btn-ghost" data-editor-cancel>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div>
    </form>
  }
+ @templateui.TaskInitializer() {
  <script>
  (function() {
   var root = document.currentScript.closest('[data-task-workspace-root], :is(#task-detail-content,[id^=task-detail-content--])');
@@ -737,6 +738,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   });
  })();
  </script>
+ }
 }
 
 templ taskGitOptions() {

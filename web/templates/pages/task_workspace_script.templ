@@ -1,5 +1,7 @@
 package pages
 
+import templateui "github.com/openvibely/openvibely/web/templates"
+
 import "github.com/openvibely/openvibely/web/templates/components"
 import "github.com/openvibely/openvibely/web/static"
 
@@ -7,6 +9,7 @@ templ TaskWorkspaceScript() {
 	@components.TaskPaneDOMScript()
 	@components.SidePanelScript()
  <script src={ static.URL("task-workspaces.js") }></script>
+	@templateui.TaskInitializer() {
 	<script>
 	(function() {
 		var root = document.currentScript?.closest(':is(#task-detail-content,[id^=task-detail-content--])') || document.getElementById('task-detail-content');
@@ -908,4 +911,5 @@ templ TaskWorkspaceScript() {
 		refreshSummary();
 	})();
 	</script>
+	}
 }

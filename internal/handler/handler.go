@@ -924,7 +924,11 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 
 	// Tasks (project-scoped via ?project_id= query param)
 	e.GET("/tasks", h.workspacePage(h.ListTasks))
-	e.GET("/tasks/new", h.NewTask)
+	compressComposer := middleware.GzipWithConfig(middleware.GzipConfig{
+		MinLength: 4096,
+		Skipper:   skipChatCompression,
+	})
+	e.GET("/tasks/new", h.NewTask, compressComposer)
 	e.GET("/api/tasks/tags", h.GetTaskTags)
 	e.GET("/api/tasks/git-branches", h.GetGitBranches)
 	e.GET("/tasks/presence", h.TaskTabPresence)
@@ -1230,10 +1234,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/tasks/:taskId/reviews/submit", h.SubmitReview)
 
 	// Chat
-	e.GET("/chat", h.Chat, middleware.GzipWithConfig(middleware.GzipConfig{
-		MinLength: 4096,
-		Skipper:   skipChatCompression,
-	}))
+	e.GET("/chat", h.Chat, compressComposer)
 	e.GET("/chat/output/:id", h.ChatOutputBefore)
 	e.POST("/chat/send", h.ChatSend)
 	e.POST("/chat/stop", h.ChatStop)
