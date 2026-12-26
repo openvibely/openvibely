@@ -169,8 +169,9 @@ func (s *InsightsService) detectBugPatterns(ctx context.Context, project *models
 	}
 
 	// The stored title is truncated for display, so match open insights by the
-	// task they describe instead of by title.
-	openInsights, err := s.insightsRepo.ListByType(ctx, project.ID, models.InsightBugPattern, 1000)
+	// task they describe instead of by title. The repo applies LIMIT before the
+	// status filter below, so a cap here would hide open insights; -1 means no limit.
+	openInsights, err := s.insightsRepo.ListByType(ctx, project.ID, models.InsightBugPattern, -1)
 	if err != nil {
 		return nil, err
 	}
