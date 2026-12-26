@@ -1689,7 +1689,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	// An admitted provider call can return after revocation. Close that call
 	// before any steering, worktree, credential or notification side effects.
 	if worker, ok := ctx.Value(runGuardKey{}).(*WorkerService); ok && ctx.Err() == nil {
-		if denied := worker.checkRunPermission(ctx, task); denied != nil {
+		if accessErr := worker.checkRunPermission(ctx, task); accessErr != nil {
 			if stopDiffBroadcast != nil {
 				close(stopDiffBroadcast)
 			}
@@ -1698,11 +1698,14 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			}); ok {
 				cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
 				defer stop()
-				if closeErr := closer.FinishRevoked(cleanup, task.ID, exec.ID, err == nil); closeErr != nil {
-					return exec, result.ChatContext, errors.Join(denied, closeErr)
+				// Only confirmed revocation preserves the provider's outcome.
+				// A failed lookup cannot establish successful completion.
+				success := err == nil && persistence.IsAccessDenied(accessErr)
+				if closeErr := closer.FinishRevoked(cleanup, task.ID, exec.ID, success); closeErr != nil {
+					return exec, result.ChatContext, errors.Join(accessErr, closeErr)
 				}
 			}
-			return exec, result.ChatContext, denied
+			return exec, result.ChatContext, accessErr
 		}
 	}
 	output := result.Output
