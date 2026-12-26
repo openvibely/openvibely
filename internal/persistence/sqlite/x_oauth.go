@@ -28,6 +28,28 @@ func xAdmin(ctx context.Context, q sqlExecutor, project, id string) (string, err
 func (s *ChannelStore) XAdmin(ctx context.Context, project, id string) (string, error) {
 	return xAdmin(ctx, s.db, project, id)
 }
+
+// XKeyProbe includes disabled and disconnected accounts. App credentials
+// survive disconnect even after the user token has been removed.
+func (s *ChannelStore) XKeyProbe(ctx context.Context) (*persistence.XGrant, error) {
+	var g persistence.XGrant
+	err := s.db.QueryRowContext(ctx, `SELECT a.owner,a.client,a.sealed,coalesce(g.connection,''),coalesce(c.account,''),g.sealed
+ FROM x_apps a LEFT JOIN x_grants g ON g.client=a.client LEFT JOIN channel_connections c ON c.id=g.connection
+ ORDER BY length(g.sealed)>0 DESC LIMIT 1`).Scan(&g.C.OwnerID, &g.C.Scope, &g.App, &g.C.ID, &g.C.Account, &g.Token)
+	if err == sql.ErrNoRows {
+		// Fail closed even if a partially restored database lost its app rows.
+		var orphan bool
+		if err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM x_grants UNION ALL SELECT 1 FROM x_mention_inbox)`).Scan(&orphan); err != nil {
+			return nil, err
+		}
+		if orphan {
+			return nil, channel.ErrUnavailable
+		}
+		return nil, nil
+	}
+	return &g, err
+}
+
 func (s *ChannelStore) XApp(ctx context.Context, org, id string) ([]byte, int64, error) {
 	var b []byte
 	var cap int64

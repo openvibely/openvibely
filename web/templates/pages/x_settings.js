@@ -1,15 +1,20 @@
 (() => {
   const modal = document.getElementById('x_config_modal');
   if (!modal || modal.openAccount) return;
+  const native = document.documentElement.dataset.openvibelyNativeWindow === 'true';
   const $ = (q) => modal.querySelector(q),
     form = $('[data-x-form]'),
     fields = $('[data-x-fields]');
   const f = form.elements,
     project = f.project,
     account = f.account,
+    callback = $('[data-x-callback]'),
+    setupError = $('[data-x-setup-error]'),
     message = $('[data-x-message]');
   let accounts = [],
     current,
+    setupProblem = '',
+    originProblem = '',
     generation = 0,
     selectedCard;
   const assignments = new Map();
@@ -65,7 +70,7 @@
     message.classList.toggle('text-error', failed);
     if (text) window.openVibelyScrollIntoPanel?.(message);
   }
-  async function api(path, body) {
+  async function api(path, body, onHeaders) {
     const res = await fetch(
       '/channels/x/' + path + params(),
       body
@@ -74,6 +79,7 @@
     );
     const result = await res.json();
     if (!res.ok) throw Error(result.message || 'X request failed');
+    onHeaders?.(res.headers);
     return result;
   }
   function identity() {
@@ -121,10 +127,19 @@
     if (Object.keys(settings).length) return settings;
   }
   function updateSave() {
-    save.disabled = fields.disabled || fields.hidden || checkingApp;
-    const unchanged = current && !pendingSettings() && f.AppCap.valueAsNumber === current.AppCap &&
-      JSON.stringify(accountSettings()) === originalAccount;
-    save.textContent = unchanged ? 'Reconnect X' : 'Save';
+    const payload = accountSettings();
+    const accountChanged = JSON.stringify(payload) !== originalAccount;
+    payload.AppCap = f.AppCap.valueAsNumber;
+    const limitChanged = current && payload.AppCap !== current.AppCap;
+    const settings = pendingSettings();
+    // Only OAuth needs the registered browser origin. A mixed edit still requires consent.
+    const settingsOnly = !accountChanged && (settings || limitChanged);
+    const problem = setupProblem || (settingsOnly ? '' : originProblem);
+    setupError.textContent = problem;
+    setupError.hidden = !problem;
+    save.disabled = fields.disabled || fields.hidden || checkingApp || !!problem;
+    save.textContent = current && !accountChanged && !settings && !limitChanged ? 'Reconnect X' : 'Save';
+    return { payload, accountChanged, limitChanged, settings };
   }
   form.addEventListener('input', updateSave);
   let appTimer, appRequest = 0;
@@ -197,6 +212,8 @@
   }
   account.onchange = () => configure(accounts.find((a) => a.Connection.ID === account.value));
   function load(target, callbackStatus) {
+    setupProblem = originProblem = '';
+    callback.hidden = true;
     configure(null);
     account.replaceChildren(new Option('New account', ''));
     accounts = [];
@@ -205,7 +222,17 @@
     save.disabled = true;
     if (!project.value) return;
     run(async (active) => {
-      const rows = await api('accounts');
+      const rows = await api('accounts', null, (headers) => {
+        if (!active()) return;
+        const url = headers.get('X-OV-X-Callback');
+        callback.hidden = !url;
+        callback.querySelector('input').value = url || '';
+        setupProblem = headers.get('X-OV-X-Setup-Error') || '';
+        const origin = url && new URL(url).origin;
+        if (!native && origin && origin !== location.origin) {
+          originProblem = `Open Channels at ${origin} to connect X, or correct APP_BASE_URL or OV_X_REDIRECT_URI and restart.`;
+        }
+      });
       if (!active()) return;
       accounts = rows || [];
       const a = accounts.find((a) => (callbackStatus ? a.Connection.ID === target : selection(a) === target));
@@ -263,11 +290,8 @@
   }
   form.onsubmit = (e) => {
     e.preventDefault();
+    const { payload, accountChanged, limitChanged, settings } = updateSave();
     if (save.disabled) return;
-    const payload = accountSettings();
-    const accountChanged = JSON.stringify(payload) !== originalAccount;
-    payload.AppCap = f.AppCap.valueAsNumber;
-    const limitChanged = current && payload.AppCap !== current.AppCap;
     if (payload.Cap < payload.Estimate || payload.AppCap < payload.Estimate)
       return notify('Limits must cover one request.', true);
     if (!payload.AutomationConsent && (payload.Intake || payload.Scopes.length))
@@ -278,7 +302,6 @@
     )
       return notify('Responses require mentions, written approval and tweet.write.', true);
     run(async (active) => {
-      const settings = pendingSettings();
       const warnings = [];
       if (removed.size) warnings.push(`Remove ${removed.size} mention author(s) across all X accounts in this project?`);
       if (limitChanged) warnings.push('Change the limit for every account using this app?');
@@ -308,13 +331,31 @@
       }
       if (settings) payload.Settings = settings;
       if (limitChanged) payload.AppRevision = current.AppRevision;
+      const query = new URLSearchParams(location.search);
+      query.set('project_id', project.value);
+      if (native) {
+        const { state } = await api('oauth/desktop', payload);
+        if (!active()) return;
+        f.Secret.value = f.AppBearer.value = '';
+        notify('Complete X sign-in in your system browser using the same OpenVibely account.');
+        while (active()) {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          if (!active()) return;
+          const { status, id } = await api('oauth/status', { State: state });
+          if (!active()) return;
+          if (status === 'pending') continue;
+          if (!id) return notify('X authorization failed. Please try again.', true);
+          sessionStorage.setItem('ov-x-result', JSON.stringify({ id, status, query: query.toString() }));
+          location.replace('/channels?' + query);
+          return;
+        }
+        return;
+      }
       const result = await api('oauth/start', payload);
       if (!active()) return;
-      const redirect = new URL(result.url),
-        query = new URLSearchParams(location.search);
+      const redirect = new URL(result.url);
       if (redirect.origin !== 'https://x.com' || !redirect.searchParams.get('state'))
         throw Error('Invalid X authorization URL');
-      query.set('project_id', project.value);
       sessionStorage.setItem('ov-x:' + redirect.searchParams.get('state'), query.toString());
       f.Secret.value = f.AppBearer.value = '';
       location.assign(redirect.href);
