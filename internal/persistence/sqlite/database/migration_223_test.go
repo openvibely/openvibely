@@ -9,7 +9,7 @@ import (
 )
 
 func TestMigration223TaskTitleEdits(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "titles.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "titles.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 222))

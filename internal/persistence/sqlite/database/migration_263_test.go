@@ -13,7 +13,7 @@ func TestChannelUpgrade263(t *testing.T) {
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	for range 2 {
-		db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "fixture.db"))
+		db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "fixture.db"))
 		require.NoError(t, goose.UpTo(db, ".", 262))
 		_, err := db.Exec(`INSERT OR REPLACE INTO app_settings(key,value) VALUES ('slack_bot_user_id','UBOT'),('slack_team_id','T'),('slack_bot_token','fixture'),('telegram_bot_token','fixture'),('email_address','mail@example.org'),('discord_bot_user_id','123'),('x_account_id','42'),('x_access_token','fixture'),('x_mentions_since_id','99'),('x_send_responses','false'),('send_message_allow_explicit_targets','false');
  INSERT INTO user_github_connections(user_id,pat,login) VALUES('local-owner','fixture','login');
@@ -52,7 +52,7 @@ func TestChannelUpgrade263(t *testing.T) {
 func TestChannelUpgrade263SlackCredentials(t *testing.T) {
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "slack.db"))
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "slack.db"))
 	require.NoError(t, goose.UpTo(db, ".", 262))
 	for _, tc := range []struct{ name, mode, manual, oauth, want string }{
 		{"manual only", "manual", "fixture-manual", "", "settings:slack"},
@@ -82,7 +82,7 @@ func TestChannelUpgrade263SlackCredentials(t *testing.T) {
 func TestChannelUpgrade264PreservesGrantRevision(t *testing.T) {
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "assignment.db"))
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "assignment.db"))
 	require.NoError(t, goose.UpTo(db, ".", 263))
 	_, err := db.Exec(`INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled)
 		VALUES('bot','x','organization','default','app','42','Bot','fixture',1);

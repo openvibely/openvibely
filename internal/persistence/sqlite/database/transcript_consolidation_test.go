@@ -47,7 +47,7 @@ func transcriptStageTo(db *sql.DB, target migrations.TranscriptStage) error {
 }
 
 func TestConsolidatedTranscriptMigration(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "upgrade.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "upgrade.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 216))
@@ -78,7 +78,7 @@ func TestConsolidatedTranscriptMigration(t *testing.T) {
 }
 
 func TestTranscriptUpgradeFromMain218(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "main.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "main.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 218))
