@@ -112,10 +112,11 @@ func (s revokeAfterClaimStore) ClaimReservedTaskForDispatch(ctx context.Context,
 type claimAccessStore struct {
 	persistence.ProjectAccessStore
 	unavailable atomic.Bool
+	failNext    atomic.Bool
 }
 
 func (s *claimAccessStore) Role(ctx context.Context, user, project string) (string, error) {
-	if s.unavailable.Load() {
+	if s.unavailable.Load() || s.failNext.Swap(false) {
 		return "", errors.New("database busy")
 	}
 	return s.ProjectAccessStore.Role(ctx, user, project)
@@ -156,6 +157,48 @@ func TestWorkerPermissionLookupFailureAfterModelResponse(t *testing.T) {
 	stored, err := env.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusFailed, stored.Status)
+}
+
+func TestWorkerSwarmChildLookupFailureAfterClaimUpdatesParent(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	model := &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test-model", AuthMethod: models.AuthMethodAPIKey, IsDefault: true}
+	require.NoError(t, env.LLMConfigs.Create(testOrgContext(t), model))
+	parent := &models.Task{ProjectID: "default", Title: "Swarm", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent}
+	require.NoError(t, env.Tasks.Create(ctx, parent))
+	child := &models.Task{ProjectID: parent.ProjectID, Title: "Child", Category: models.CategoryActive, Status: models.StatusPending, SwarmRole: models.SwarmRoleWorker, ParentTaskID: &parent.ID, AgentID: &model.ID}
+	require.NoError(t, env.Tasks.Create(ctx, child))
+
+	caller := testutil.NewMockLLMCaller()
+	llm := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, nil, env.Attachments)
+	llm.SetLLMCaller(caller)
+	worker := NewWorkerService(llm, 1, env.Projects)
+	worker.SetTaskRepo(env.Tasks)
+	worker.SetLLMConfigRepo(env.LLMConfigs)
+	worker.SetExecutionRepo(env.Executions)
+	access := &claimAccessStore{ProjectAccessStore: env.ProjectAccess}
+	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, access, false)
+	worker.afterOrdinaryTaskClaim = func(models.Task) { access.failNext.Store(true) }
+	swarm := NewSwarmService(nil, env.Tasks, env.Executions, worker)
+	completed := make(chan error, 1)
+	worker.SetOnTaskComplete(func(actor context.Context, task models.Task, _ error) {
+		completed <- swarm.OnChildCompleted(actor, task.ID)
+	})
+	worker.Start(t.Context())
+	defer worker.Stop()
+	require.NoError(t, worker.SubmitAs(ctx, *child))
+	select {
+	case err := <-completed:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing swarm child completion callback")
+	}
+	for _, id := range []string{child.ID, parent.ID} {
+		stored, err := env.Tasks.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, models.StatusFailed, stored.Status)
+	}
+	require.Zero(t, caller.CallCount())
 }
 
 func TestWorkerRevokedAfterReservedClaim(t *testing.T) {

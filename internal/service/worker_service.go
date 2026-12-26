@@ -675,9 +675,16 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		if err != nil {
 			applog.Infof("[worker] closing task after access check for %s execution %s: %v", task.ID, reservedExecutionID, err)
 			retryReserved = ordinaryReserved && expected == models.ExecQueued
-		} else if changed && reservedExecutionID != "" {
+		} else if changed {
 			status, message := persistence.AccessErrorOutcome(cause)
-			w.llmSvc.publishExecutionTerminal(reservedExecutionID, status, message)
+			if reservedExecutionID != "" {
+				w.llmSvc.publishExecutionTerminal(reservedExecutionID, status, message)
+			}
+			// A failed child still needs parent reconciliation. The deferred
+			// callback rechecks the initiator's access before running.
+			if expected == models.ExecRunning && status == models.ExecFailed && models.IsSwarmChildRole(task.SwarmRole) {
+				completionAttempted = true
+			}
 		}
 	}
 
