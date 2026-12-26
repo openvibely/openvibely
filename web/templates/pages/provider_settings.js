@@ -128,6 +128,7 @@
   const usesWorkspace = form => root.dataset.hosted === 'true' && form.elements.provider.value === 'openvibely';
   const connectToPreview = 'Connect your account on the Provider tab to see its models.';
   function resetPreview(form) {
+    form.querySelector('[data-provider-error]').textContent = '';
     form._previewID = '';
     form._previewRequest?.abort();
     form._previewRequest = null;
