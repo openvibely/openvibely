@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"github.com/openvibely/openvibely/internal/pageplugins"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -10,8 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/openvibely/openvibely/internal/pageplugins"
 
 	"github.com/labstack/echo/v4"
 	desktopicons "github.com/openvibely/openvibely/assets/desktop/icons"
@@ -25,13 +24,11 @@ import (
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/update"
-	"github.com/openvibely/openvibely/pkg/filecontent"
 	"github.com/openvibely/openvibely/web/static"
 	echoSwagger "github.com/swaggo/echo-swagger"
 )
 
 type Handler struct {
-	alertVideoThumbnails       filecontent.VideoThumbnails
 	taskPreferences            taskPreferenceHub
 	remoteCatalogs             taskPreferenceHub
 	recentMerges               mergeConfirmations
@@ -97,7 +94,9 @@ type Handler struct {
 	liveSubscriptionCount      atomic.Int64
 	liveLimits                 livelimits.Limits
 	telegramService            *service.TelegramService
-	xAccounts                  *service.XAccounts
+	xService                   *service.XService
+	xServiceMu                 sync.RWMutex
+	xConfigMu                  sync.Mutex
 	emailService               EmailServiceProvider
 	telegramAuthRepo           persistence.TelegramAuthStore
 	telegramUserProjectRepo    persistence.TelegramUserProjectStore
@@ -105,7 +104,9 @@ type Handler struct {
 	emailAuthRepo              persistence.EmailAuthStore
 	discordAuthRepo            persistence.DiscordAuthStore
 	xAuthRepo                  persistence.XAuthStore
+	xUserProjectRepo           persistence.XUserProjectStore
 	xTaskContextRepo           persistence.XTaskContextStore
+	xInboundReceiptRepo        persistence.XInboundReceiptStore
 	emailTaskContextRepo       persistence.EmailTaskContextStore
 	slackTaskContextRepo       persistence.SlackTaskContextStore
 	discordTaskContextRepo     persistence.DiscordTaskContextStore
@@ -605,9 +606,52 @@ func (h *Handler) SetDiscordService(svc DiscordServiceProvider) {
 	h.wireChannelIntegrationSummaryDeps(svc)
 }
 
-func (h *Handler) SetXRepositories(auth persistence.XAuthStore, contexts persistence.XTaskContextStore) {
+func (h *Handler) SetXRepositories(auth persistence.XAuthStore, selections persistence.XUserProjectStore, contexts persistence.XTaskContextStore, receipts persistence.XInboundReceiptStore) {
 	h.xAuthRepo = auth
+	h.xUserProjectRepo = selections
 	h.xTaskContextRepo = contexts
+	h.xInboundReceiptRepo = receipts
+}
+
+func (h *Handler) SetXService(svc *service.XService) {
+	h.xServiceMu.Lock()
+	h.xService = svc
+	h.xServiceMu.Unlock()
+	if h.llmSvc != nil {
+		h.llmSvc.SetXService(svc)
+	}
+}
+
+func (h *Handler) getXService() *service.XService {
+	h.xServiceMu.RLock()
+	defer h.xServiceMu.RUnlock()
+	return h.xService
+}
+
+func (h *Handler) swapXService(svc *service.XService) *service.XService {
+	h.xServiceMu.Lock()
+	old := h.xService
+	h.xService = svc
+	h.xServiceMu.Unlock()
+	if h.llmSvc != nil {
+		h.llmSvc.SetXService(svc)
+	}
+	return old
+}
+
+// StopXService stops whichever dynamically configured X service is currently
+// active. Server shutdown must not retain only the startup instance because the
+// Channels settings flow can replace it at runtime.
+func (h *Handler) StopXService() {
+	h.xConfigMu.Lock()
+	defer h.xConfigMu.Unlock()
+	old := h.swapXService(nil)
+	if h.channelMessageRouter != nil {
+		h.channelMessageRouter.SetXService(nil)
+	}
+	if old != nil {
+		old.Stop()
+	}
 }
 
 func (h *Handler) SetChannelMessageRouter(router *service.ChannelMessageRouter) {
@@ -1141,11 +1185,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/channels/discord/configure", h.handleDiscordConfigure)
 	e.POST("/channels/discord/remove", h.handleDiscordRemove)
 	e.POST("/channels/discord/test", h.handleDiscordTest)
-	e.POST("/channels/x/oauth/start", h.xAccountsAPI)
-	e.GET("/channels/x/oauth/callback", h.xAccountsAPI)
-	e.GET("/channels/x/accounts", h.xAccountsAPI)
-	e.POST("/channels/x/accounts", h.xAccountsAPI)
-	e.POST("/channels/x/action", h.xAccountsAPI)
+	e.POST("/channels/x/configure", h.handleXConfigure)
+	e.POST("/channels/x/test", h.handleXTest)
 	e.POST("/channels/x/remove", h.handleXRemove)
 	e.POST("/channels/x/authorized-users", h.AddXAuthorizedUser)
 	e.DELETE("/channels/x/authorized-users/:id", h.RemoveXAuthorizedUser)
@@ -1261,8 +1302,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/chat/input-requests/:id/open", h.OpenChatInputRequest)
 	e.GET("/alerts", h.ListAlerts)
 	e.GET("/alerts/:id/details", h.GetAlertDetail)
-	e.GET("/alerts/:id/attachment", h.DownloadAlertAttachment)
-	e.POST("/alerts/:id/attachment", h.saveDesktopFile(h.DownloadAlertAttachment))
 	e.POST("/alerts/:id/read", h.MarkAlertRead)
 	e.POST("/alerts/:id/approve", h.ApproveAlert)
 	e.POST("/alerts/:id/reject", h.RejectAlert)
