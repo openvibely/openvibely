@@ -229,3 +229,34 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
 		b.waitFor("channel dialog dismissal", `(function(){var result=document.getElementById('reconnect-result');return result && (result.getAttribute('data-test-error') || result.getAttribute('data-test-result')) || 'pending';})()`, "pass")
 	})
 }
+
+func TestBrowserFunctional_XDesktopOAuth(t *testing.T) {
+	var buf bytes.Buffer
+	if err := SettingsContent(defaultChannelsSettingsView("project-1")).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	fixture := `<!doctype html><html data-openvibely-native-window="true"><body><script>
+ const account={Connection:{ID:'one',Revision:1,Enabled:true,Scope:'app',DisplayName:'company'},Options:{},Assignment:{Default:false},Cap:100,Estimate:1,AppCap:500};
+ window.fetch=async (url,options)=>{
+   if (!options?.body) return Response.json([account],{headers:{'X-OV-X-Callback':'http://127.0.0.1:9111/channels/x/oauth/callback'}});
+   const body=JSON.parse(options.body);
+   if(url==='/channels/x/oauth/desktop?project_id=project-1' && body.Connection==='one') return Response.json({state:'desktop-flow'});
+   if(url==='/channels/x/oauth/status?project_id=project-1' && body.State==='desktop-flow') return Response.json({status:'connected',id:'one'});
+   throw Error('Unexpected request '+url);
+ };
+ </script>` + buf.String() + `<script>
+ const modal=document.getElementById('x_config_modal');
+ if(location.pathname!=='/channels'){
+  modal.openAccount('one','connected');
+  setTimeout(()=>modal.querySelector('[form="x-consent"]').click(),100);
+ }
+ </script></body></html>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(fixture))
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL, "x-desktop-oauth", func(b *composerFocusCDP) {
+		b.waitFor("desktop account refresh", `location.pathname==='/channels' && location.search==='?project_id=project-1' && document.querySelector('#x_config_modal[open] [data-x-message]')?.textContent || 'pending'`, "Connected @company")
+	})
+}

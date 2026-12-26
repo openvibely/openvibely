@@ -35,6 +35,10 @@ func (h *Handler) xCallbackOrigin(req *http.Request) bool {
 	return h.xAccounts.CallbackOrigin(scheme, req.Host)
 }
 
+func setXCookie(c echo.Context, state, browser, callback string) {
+	c.SetCookie(&http.Cookie{Name: "ov_x_" + state, Value: browser, HttpOnly: true, Secure: strings.HasPrefix(callback, "https:"), SameSite: http.SameSiteLaxMode, MaxAge: 600, Path: "/channels/x/oauth/callback"})
+}
+
 func (h *Handler) xAccountsAPI(c echo.Context) error {
 	req := c.Request()
 	ctx := h.projectRuntimePrincipalContext(req.Context())
@@ -70,14 +74,30 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		}
 		return true
 	}
+	actor, _ := models.PrincipalFromContext(ctx)
 	var result any
 	var err error
 	switch c.Path() {
-	case "/channels/x/oauth/start":
-		origin := req.Header.Get("Origin")
-		scheme, host, _ := strings.Cut(origin, "://")
-		if !h.xCallbackOrigin(req) || origin != "" && !x.CallbackOrigin(scheme, host) {
-			return echo.NewHTTPError(403, "X callback origin mismatch. Open Channels at the registered callback origin. For HTTPS proxies, check AUTH_TRUSTED_PROXIES and X-Forwarded-Proto.")
+	case "/channels/x/oauth/continue":
+		return h.continueXDesktop(c, actor)
+	case "/channels/x/oauth/status":
+		var in struct{ State string }
+		if !h.xNativeRequest(c) || !decode(&in) {
+			return echo.NewHTTPError(403)
+		}
+		return h.xDesktopStatus(c, actor, project, in.State)
+	case "/channels/x/oauth/start", "/channels/x/oauth/desktop":
+		desktop := c.Path() == "/channels/x/oauth/desktop"
+		if desktop {
+			if !h.xNativeRequest(c) {
+				return echo.NewHTTPError(403)
+			}
+		} else {
+			origin := req.Header.Get("Origin")
+			scheme, host, _ := strings.Cut(origin, "://")
+			if !h.xCallbackOrigin(req) || origin != "" && !x.CallbackOrigin(scheme, host) {
+				return echo.NewHTTPError(403, "X callback origin mismatch. Open Channels at the registered callback origin. For HTTPS proxies, check AUTH_TRUSTED_PROXIES and X-Forwarded-Proto.")
+			}
 		}
 		var in service.XConnect
 		if !decode(&in) || !prepareAuthors(in.Settings) {
@@ -89,7 +109,10 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		if err == nil {
 			u, _ := url.Parse(redirect)
 			q := u.Query()
-			c.SetCookie(&http.Cookie{Name: "ov_x_" + q.Get("state"), Value: browser, HttpOnly: true, Secure: strings.HasPrefix(q.Get("redirect_uri"), "https:"), SameSite: http.SameSiteLaxMode, MaxAge: 600, Path: "/channels/x/oauth/callback"})
+			if desktop {
+				return h.launchXDesktop(c, actor, project, q.Get("state"), browser, redirect)
+			}
+			setXCookie(c, q.Get("state"), browser, q.Get("redirect_uri"))
 			result = map[string]string{"url": redirect}
 		}
 	case "/channels/x/oauth/callback":
@@ -105,19 +128,31 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		if q.Has("error") {
 			code = ""
 		}
+		state := q.Get("state")
+		desktop, e := h.claimXDesktop(actor, state, cookie.Value)
+		if e != nil {
+			return e
+		}
 		var id string
-		id, err = x.Callback(ctx, cookie.Value, req.Host, q.Get("state"), code)
-		if strings.Contains(req.Header.Get("Accept"), "text/html") {
-			// Return the browser to its initiating tab. The callback code and state
-			// must never reach the settings URL or its subresources.
-			status := "connected"
-			if err != nil {
-				status = "authorization_failed"
-				if id != "" {
-					// The grant was committed before ReloadConnections failed.
-					status = "reload_failed"
-				}
+		id, err = x.Callback(ctx, cookie.Value, req.Host, state, code)
+		status := "connected"
+		if err != nil {
+			status = "authorization_failed"
+			if id != "" {
+				// The grant was committed before ReloadConnections failed.
+				status = "reload_failed"
 			}
+		}
+		if desktop {
+			h.finishXDesktop(state, status, id)
+			message := "X authorization failed. Return to OpenVibely to try again."
+			if id != "" {
+				message = "X authorized. You can close this tab and return to OpenVibely."
+			}
+			return c.HTML(200, `<!doctype html><title>X authorization</title><p>`+message+`</p>`)
+		}
+		if strings.Contains(req.Header.Get("Accept"), "text/html") {
+			// Only the result belongs in browser storage, never the callback code or state.
 			data, _ := json.Marshal(map[string]string{"id": id, "status": status})
 			return c.HTML(200, `<!doctype html><title>X authorization</title><script>
    const key='ov-x:'+new URLSearchParams(location.search).get('state');

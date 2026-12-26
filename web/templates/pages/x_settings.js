@@ -1,6 +1,7 @@
 (() => {
   const modal = document.getElementById('x_config_modal');
   if (!modal || modal.openAccount) return;
+  const native = document.documentElement.dataset.openvibelyNativeWindow === 'true';
   const $ = (q) => modal.querySelector(q),
     form = $('[data-x-form]'),
     fields = $('[data-x-fields]');
@@ -228,7 +229,7 @@
         callback.querySelector('input').value = url || '';
         setupProblem = headers.get('X-OV-X-Setup-Error') || '';
         const origin = url && new URL(url).origin;
-        if (origin && origin !== location.origin) {
+        if (!native && origin && origin !== location.origin) {
           originProblem = `Open Channels at ${origin} to connect X, or correct APP_BASE_URL or OV_X_REDIRECT_URI and restart.`;
         }
       });
@@ -330,13 +331,31 @@
       }
       if (settings) payload.Settings = settings;
       if (limitChanged) payload.AppRevision = current.AppRevision;
+      const query = new URLSearchParams(location.search);
+      query.set('project_id', project.value);
+      if (native) {
+        const { state } = await api('oauth/desktop', payload);
+        if (!active()) return;
+        f.Secret.value = f.AppBearer.value = '';
+        notify('Complete X sign-in in your system browser using the same OpenVibely account.');
+        while (active()) {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          if (!active()) return;
+          const { status, id } = await api('oauth/status', { State: state });
+          if (!active()) return;
+          if (status === 'pending') continue;
+          if (!id) return notify('X authorization failed. Please try again.', true);
+          sessionStorage.setItem('ov-x-result', JSON.stringify({ id, status, query: query.toString() }));
+          location.replace('/channels?' + query);
+          return;
+        }
+        return;
+      }
       const result = await api('oauth/start', payload);
       if (!active()) return;
-      const redirect = new URL(result.url),
-        query = new URLSearchParams(location.search);
+      const redirect = new URL(result.url);
       if (redirect.origin !== 'https://x.com' || !redirect.searchParams.get('state'))
         throw Error('Invalid X authorization URL');
-      query.set('project_id', project.value);
       sessionStorage.setItem('ov-x:' + redirect.searchParams.get('state'), query.toString());
       f.Secret.value = f.AppBearer.value = '';
       location.assign(redirect.href);

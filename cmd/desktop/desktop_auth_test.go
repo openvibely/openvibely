@@ -60,6 +60,9 @@ func TestDesktopAuthenticatedStartupNavigation(t *testing.T) {
 // Exercise the production backend, including CSRF checks, persisted sessions,
 // invitation acceptance and logout, without a browser-side cookie jar.
 func TestDesktopAuthentication(t *testing.T) {
+	for _, key := range []string{"OV_X_GRANT_KEY", "OV_X_REDIRECT_URI", "APP_BASE_URL"} {
+		t.Setenv(key, "")
+	}
 	backend := desktopAuthBackend(t)
 	target, _ := url.Parse(backend.BaseURL)
 	for _, origin := range []string{"wails://localhost", "http://wails.localhost", "https://wails.localhost"} {
@@ -68,6 +71,9 @@ func TestDesktopAuthentication(t *testing.T) {
 			request := func(method, path, requestOrigin, form, cookie string) *httptest.ResponseRecorder {
 				req := httptest.NewRequest(method, origin+path, strings.NewReader(form))
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				if strings.HasPrefix(path, "/channels/x/oauth/") {
+					req.Header.Set("Content-Type", "application/json")
+				}
 				if path == "/events/native-ticket" {
 					req.Header.Set("X-OpenVibely-Live", "1")
 				}
@@ -108,6 +114,10 @@ func TestDesktopAuthentication(t *testing.T) {
 			}
 			check(request("GET", "/auth/me", origin, "", ""), 200)
 			check(request("POST", "/events/native-ticket", origin, "", ""), 200)
+			// Exercise both X routes through the actual Wails proxy and backend.
+			// Invalid JSON stops before opening an external browser.
+			check(request("POST", "/channels/x/oauth/desktop?project_id=default", origin, "{", ""), 400)
+			check(request("POST", "/channels/x/oauth/status?project_id=default", origin, `{"State":"expired"}`, ""), 410)
 			for _, badOrigin := range []string{"https://evil.example", "null", "wails://localhost.evil", "http://localhost"} {
 				check(request("GET", "/auth/me", badOrigin, "", ""), 401)
 				check(request("POST", "/organization", badOrigin, "name=bad", ""), 403)
