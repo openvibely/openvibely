@@ -611,6 +611,7 @@
           row.append(remove);
           entries.append(row);
         });
+        filterEntries();
       }
       function add() {
         const id = input.value.trim();
@@ -620,12 +621,13 @@
         draw();
         input.focus();
       }
-      input.oninput = () => {
+      function filterEntries() {
         const term = input.value.trim().toLowerCase();
         Array.from(entries.children).forEach((row, i) => {
           row.hidden = !members[i].id.toLowerCase().includes(term);
         });
-      };
+      }
+      input.oninput = filterEntries;
       input.onkeydown = (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();

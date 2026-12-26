@@ -151,7 +151,12 @@ const permissionBrowserChecks = `<script>
   assert(initial===top(),'clear shift');click('Next');q('.cp-fields').querySelectorAll('button')[1].click();
   await checkBinding();q('.cp-popup').hidePopover();
   click('Defaults');assert(!q('.cp-check'),'defaults selection');click('Accounts');click('Save changes');await wait(()=>q('[data-save]').hidden);
-  sender(4).click();q('.cp-popup [aria-label="Remove 200"]').click();
+  sender(4).click();
+  const filter=q('.cp-popup input'),otherHidden=()=>q('.cp-popup [aria-label="Remove 100"]').parentElement.hidden;
+  filter.value='20';filter.dispatchEvent(new Event('input'));
+  q('.cp-popup [aria-label="Remove 200"]').click();
+  assert(filter.value==='20'&&otherHidden(),'removal lost the list filter');
+  filter.value='';filter.dispatchEvent(new Event('input'));assert(!otherHidden(),'clearing filter did not restore entries');
   q('.cp-popup input').value='400';click('Add');click('Done');
   await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
   click('Actions');q('.cp-field').click();click('Allow');await wait(()=>!q('[data-save]').hidden);
