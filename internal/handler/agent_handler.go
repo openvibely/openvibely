@@ -1783,7 +1783,7 @@ func (h *Handler) ListAgents(c echo.Context) error {
 		},
 	}
 	return h.renderCardBrowserPage(
-		c,
+		c, "Agents",
 		currentProjectID,
 		page,
 		hasMore,

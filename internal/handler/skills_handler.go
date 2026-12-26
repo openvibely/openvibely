@@ -181,7 +181,7 @@ func (h *Handler) ListSkills(c echo.Context) error {
 		},
 	}
 	return h.renderCardBrowserPage(
-		c,
+		c, "Skills",
 		currentProjectID,
 		page,
 		hasMore,

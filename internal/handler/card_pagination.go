@@ -170,10 +170,14 @@ func setCardPageResponse(c echo.Context, hasMore bool) {
 	c.Response().Header().Set("Cache-Control", "no-store")
 }
 
-func (h *Handler) renderCardBrowserPage(c echo.Context, currentProjectID string, page cardPageRequest, hasMore bool, content templ.Component, fullPage func([]models.Project, string) templ.Component) error {
+func (h *Handler) renderCardBrowserPage(c echo.Context, title, currentProjectID string, page cardPageRequest, hasMore bool, content templ.Component, fullPage func([]models.Project, string) templ.Component) error {
 	if isHTMX(c) || page.IsFragment {
 		setCardPageResponse(c, hasMore)
 		return render(c, http.StatusOK, content)
+	}
+	// HTMX extracts only the title and history element on a cache miss.
+	if c.Request().Header.Get("HX-History-Restore-Request") == "true" {
+		return renderHistory(c, title, content)
 	}
 	projects, _ := h.projectSvc.ListSelectorOptions(c.Request().Context())
 	return render(c, http.StatusOK, fullPage(projects, currentProjectID))

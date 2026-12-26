@@ -1911,3 +1911,45 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
 	require.Equal(t, int32(2), retryRequests.Load())
 	require.Equal(t, int32(1), livePageRequests.Load())
 }
+
+func TestCardBrowserHistoryRestoresTitleAndList(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	tc.handler.SetAgentRepo(tc.stores.Agents)
+	tc.handler.SetAutomationServices(service.NewAutomationGraphService(tc.stores.Automations), nil)
+	project := tc.CreateProject().Build()
+	for path, title := range map[string]string{
+		"agents": "Agents", "alerts": "Alerts", "automations": "Automations",
+		"skills": "Skills", "providers": "Providers", "models": "Providers",
+	} {
+		t.Run(path, func(t *testing.T) {
+			get := func(htmx, restore bool) string {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodGet, "/"+path+"?project_id="+project.ID, nil)
+				if htmx {
+					req.Header.Set("HX-Request", "true")
+				}
+				if restore {
+					req.Header.Set("HX-History-Restore-Request", "true")
+				}
+				rec := httptest.NewRecorder()
+				tc.echo.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code)
+				if restore {
+					require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+				}
+				return rec.Body.String()
+			}
+			full := get(false, false)
+			fragment := get(true, false)
+			restore := get(true, true)
+			wantTitle := "<title>" + title + " - OpenVibely</title>"
+			require.Contains(t, full, wantTitle)
+			require.Contains(t, full, `id="ov-splash"`)
+			require.NotContains(t, fragment, "<!doctype html>")
+			require.Contains(t, restore, wantTitle)
+			require.Contains(t, restore, `id="main-content" hx-history-elt`)
+			require.Contains(t, restore, `data-openvibely-page-title="`+title+` - OpenVibely"`)
+			require.NotContains(t, restore, `id="ov-splash"`)
+		})
+	}
+}

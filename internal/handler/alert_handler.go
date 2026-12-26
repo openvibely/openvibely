@@ -69,7 +69,7 @@ func (h *Handler) ListAlerts(c echo.Context) error {
 
 	listState := alertCardListState(currentProjectID, filter)
 	return h.renderCardBrowserPage(
-		c,
+		c, "Alerts",
 		currentProjectID,
 		page,
 		hasMore,
