@@ -84,12 +84,12 @@ type GitPreferences struct {
 
 // TaskEvent represents a task state change event
 type TaskEvent struct {
-	ClassificationChanged bool               `json:"-"` // Local task feed scheduling hint for an explicit inspector choice.
-	AudienceOrgID         string             `json:"-"`
-	ActorUserID           string             `json:"actor_user_id,omitempty" remote:"raw"` // verified actor on the originating server
-	GitPreferences        *GitPreferences    `json:"preferences,omitempty"`
-	Merge                 *MergeNotification `json:"merge,omitempty"`
-	GitPickerID           string             `json:"picker_id,omitempty" remote:"raw"`
+	PriorityChanged bool               `json:"-"` // Local task feed scheduling hint for an explicit inspector choice.
+	AudienceOrgID   string             `json:"-"`
+	ActorUserID     string             `json:"actor_user_id,omitempty" remote:"raw"` // verified actor on the originating server
+	GitPreferences  *GitPreferences    `json:"preferences,omitempty"`
+	Merge           *MergeNotification `json:"merge,omitempty"`
+	GitPickerID     string             `json:"picker_id,omitempty" remote:"raw"`
 
 	ShowTaskToast       bool          `json:"show_task_toast,omitempty"` // Set per recipient by the originating server.
 	MentionRecipient    string        `json:"-"`                         // Local only. Peers use their authenticated socket identity.
