@@ -81,6 +81,17 @@ type providerKeyPreview struct {
 	expires              time.Time
 }
 
+// Release the catalog after 15 minutes. The bounded map keeps the small
+// binding so Save can refresh a draft only for the original connection.
+func (h *Handler) expireKeyPreviewCatalog(id string) {
+	h.providerRefreshMu.Lock()
+	defer h.providerRefreshMu.Unlock()
+	if preview, ok := h.providerKeyPreviews[id]; ok {
+		preview.catalog = nil
+		h.providerKeyPreviews[id] = preview
+	}
+}
+
 func (h *Handler) forgetKeyPreview(id string) {
 	h.providerRefreshMu.Lock()
 	defer h.providerRefreshMu.Unlock()
@@ -126,7 +137,7 @@ func (h *Handler) PreviewAPIKeyModels(c echo.Context) error {
 	}
 	h.providerKeyPreviews[id] = preview
 	h.providerRefreshMu.Unlock()
-	time.AfterFunc(lifetime, func() { h.forgetKeyPreview(id) })
+	time.AfterFunc(lifetime, func() { h.expireKeyPreviewCatalog(id) })
 	return h.renderProviderPreview(c, cfg, catalog, id)
 }
 
@@ -171,10 +182,20 @@ func (h *Handler) stageProviderModels(c echo.Context, cfg *models.LLMConfig, key
 		h.providerRefreshMu.Lock()
 		preview, ok := h.providerKeyPreviews[id]
 		h.providerRefreshMu.Unlock()
-		if !ok || time.Now().After(preview.expires) || preview.actorID != actor.UserID || preview.fingerprint != providerDiscoveryConfig(*cfg).DiscoveryFingerprint() {
-			return echo.NewHTTPError(409, map[string]string{"code": "preview_expired", "message": "The connection changed or the preview expired. Reload models before saving."})
+		discovery := providerDiscoveryConfig(*cfg)
+		if !ok || preview.actorID != actor.UserID || preview.fingerprint != discovery.DiscoveryFingerprint() {
+			return echo.NewHTTPError(409, map[string]string{"code": "preview_expired", "message": "Couldn’t verify the original connection. Review your edits before reloading models."})
 		}
 		catalog = preview.catalog
+		if catalog == nil || !time.Now().Before(preview.expires) {
+			ctx, cancel := context.WithTimeout(c.Request().Context(), 45*time.Second)
+			defer cancel()
+			fresh, err := h.fetchPreviewCatalog(ctx, discovery)
+			if err != nil {
+				return err
+			}
+			catalog = fresh
+		}
 	} else {
 		modelOAuthSetups.Lock()
 		if session := modelOAuthSetups.sessions[key]; session != nil && session.config.OAuthAccessToken == cfg.OAuthAccessToken {
@@ -200,14 +221,17 @@ func (h *Handler) stageProviderModels(c echo.Context, cfg *models.LLMConfig, key
 		}
 		available[m.ID] = m
 	}
+	unavailable := func(id string) error {
+		return echo.NewHTTPError(400, map[string]string{"code": "preview_model_unavailable", "message": "Model “" + id + "” is no longer available. Your changes haven’t been saved."})
+	}
 	defaultID := c.FormValue("default_id")
 	if _, ok := available[defaultID]; defaultID != "" && !ok {
-		return echo.NewHTTPError(400, "Unknown default model")
+		return unavailable(defaultID)
 	}
 	for _, edit := range edits {
 		model, ok := available[edit.ID]
 		if !ok {
-			return echo.NewHTTPError(400, "Unknown provider model")
+			return unavailable(edit.ID)
 		}
 		if err := validateProviderModelEdit(previewConfig(cfg, model), edit); err != nil {
 			return err

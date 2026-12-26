@@ -136,7 +136,9 @@
     form.querySelector('[data-provider-model]').replaceChildren();
     const fields = form.querySelector('[data-preview-fields]');
     fields.hidden = fields.disabled = true;
-    form.querySelector('[data-preview-retry]').hidden = true;
+    const retry = form.querySelector('[data-preview-retry]');
+    retry.hidden = true;
+    retry.textContent = 'Retry';
     form.querySelector('[data-preview-status]').textContent = form.elements.auth_method.value === 'api_key'
       ? 'Enter your API key on the Provider tab to see available models.' : connectToPreview;
   }
@@ -568,10 +570,12 @@
         if (!response.ok || result.saved !== true) {
           let message = 'Could not save. Please retry.';
           message = result.message || result.error || message;
-          if (result.code === 'preview_expired') {
-            resetPreview(form);
-            form.querySelector('[data-preview-status]').textContent = 'Reload models to continue.';
-            form.querySelector('[data-preview-retry]').hidden = false;
+          if (result.code === 'preview_expired' || result.code === 'preview_model_unavailable') {
+            // Keep the draft in the form. A second Save must submit the same settings.
+            api.Tab(form.querySelectorAll('[role="tab"]')[1], 'models');
+            const retry = form.querySelector('[data-preview-retry]');
+            retry.textContent = 'Discard model edits and reload';
+            retry.hidden = false;
           }
           if (result.code === 'model_worker_limit') window.showToast?.(message, 'error');
           throw Error(message);
@@ -693,6 +697,7 @@
     }
     createForm.querySelector('[data-preview-retry]').addEventListener('click', () => {
       createForm.querySelector('[data-provider-error]').textContent = '';
+      if (createForm._models) resetPreview(createForm);
       previewModels(createForm);
     });
     // A second account can require a name even when saving from Models.

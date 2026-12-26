@@ -211,6 +211,21 @@ assert(previewPicker.value==='model-second'&&context.value!=='32000','new key re
 context.value='64000';form.querySelector('[data-model-default]').click();
 createTabs[0].click();createTabs[1].click();await settle();
 assert(keyPreviews===4&&!keySaves&&context.value==='64000','switching tabs lost API key edits');
+const saveKeyFetch=window.fetch;
+for(const code of ['preview_expired','preview_model_unavailable']) {
+ createTabs[0].click();
+ let rejected;
+ window.fetch=async(path,options)=>{rejected=options.body;return {ok:false,json:async()=>({code,message:'Review your models.'})}};
+ form.requestSubmit(save);await settle();
+ assert(rejected.get('preview_id')==='preview-second'&&rejected.get('default_id')==='model-second'&&JSON.parse(rejected.get('model_settings'))[0].context_window===64000,'Save dropped the draft after a preview error');
+ assert(addDialog.open&&!previewFields.disabled&&!previewFields.closest('section').hidden&&context.value==='64000'&&form.querySelector('[data-model-default]').checked,'preview error cleared model choices');
+ const reload=form.querySelector('[data-preview-retry]');
+ assert(!reload.hidden&&reload.textContent.includes('Discard'),'missing explicit discard action');
+}
+window.fetch=saveKeyFetch;
+form.querySelector('[data-preview-retry]').click();await settle();
+assert(keyPreviews===5&&context.value!=='64000'&&!form.elements.default_id.value&&!previewFields.disabled,'explicit discard failed to reload models');
+context.value='64000';form.querySelector('[data-model-default]').click();
 window.htmx.ajax=async()=>{throw Error('offline')};
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
