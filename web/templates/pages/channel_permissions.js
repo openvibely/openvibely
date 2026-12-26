@@ -25,8 +25,8 @@
   };
   const label = (key) => labels[key] || key.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
   const fieldName = (field) => (field === 'inbound.channel' ? 'Channels' : label(field.split('.')[1]));
-  const selected = new Map(),
-    size = 20;
+  const size = 20;
+  let selected = new Map();
   let category = 'actions',
     defaults = false,
     page = 0,
@@ -335,8 +335,9 @@
           (order === 1 ? -1 : 1) * (x.a.name || x.a.id).localeCompare(y.a.name || y.a.id)
         );
       });
-    for (const r of all)
-      if (selected.has(r.a.id)) selected.set(r.a.id, { ...r, keys: selected.get(r.a.id).keys });
+    // A preview can remove individual fields or entire accounts from the filter.
+    // Keep only selected matches across all pages, with their current eligible keys.
+    if (selected.size) selected = new Map(list.filter((r) => selected.has(r.a.id)).map((r) => [r.a.id, r]));
     $('.cp-tabs')
       .querySelectorAll('button')
       .forEach((b) => b.setAttribute('aria-pressed', b.textContent.toLowerCase() === category));
@@ -361,12 +362,15 @@
     $('[data-normal]').hidden = !!selected.size;
     bulk.hidden = !selected.size;
     if (selected.size) renderBulk();
-    else bulkKey = listOp = '';
+    else {
+      bulk.replaceChildren();
+      bulkKey = listOp = '';
+    }
     const rowClass = 'cp-row' + (defaults ? ' cp-provider' : '');
     const head = el('div', null, rowClass);
     head.role = 'row';
     if (!defaults) {
-      const n = list.filter((r) => selected.has(r.a.id)).length;
+      const n = selected.size;
       const box = check('Select all matching accounts', n > 0 && n === list.length, (on) =>
         list.forEach((r) => (on ? selected.set(r.a.id, r) : selected.delete(r.a.id))),
       );

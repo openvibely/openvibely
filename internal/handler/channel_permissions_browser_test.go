@@ -18,7 +18,8 @@ import (
 )
 
 // Use the real preview/save handlers and a verified sender on each installation.
-func TestChannelPermissionsBrowser(t *testing.T) {
+func runChannelPermissionsBrowser(t *testing.T, checks string) channel.Snapshot {
+	t.Helper()
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
@@ -79,7 +80,7 @@ func TestChannelPermissionsBrowser(t *testing.T) {
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, r)
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = w.Write([]byte(strings.Replace(rec.Body.String(), "</body>", permissionBrowserChecks+"</body>", 1)))
+		_, _ = w.Write([]byte(strings.Replace(rec.Body.String(), "</body>", permissionBrowserStart+checks+permissionBrowserEnd+"</body>", 1)))
 	}))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -94,22 +95,27 @@ func TestChannelPermissionsBrowser(t *testing.T) {
 	snapshots, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "discord"}}, false)
 	require.NoError(t, err)
 	require.Len(t, snapshots[0].Accounts, 24)
-	for _, a := range snapshots[0].Accounts {
+	return snapshots[0]
+}
+
+func TestChannelPermissionsBrowser(t *testing.T) {
+	snapshot := runChannelPermissionsBrowser(t, permissionBrowserChecks)
+	for _, a := range snapshot.Accounts {
 		v := a.Values["inbound.sender"]
 		require.Equal(t, a.ID != "account04", v.InheritsMode)
 		require.False(t, v.InheritsList)
 		mode := "off"
-		want := []channel.Member{{ID: "100", RunAs: actor.UserID}}
+		want := []channel.Member{{ID: "100", RunAs: models.BootstrapUserID}}
 		if a.ID == "account04" {
 			mode = "list"
-			want = append(want, channel.Member{ID: "300", RunAs: actor.UserID}, channel.Member{ID: "400", RunAs: actor.UserID})
+			want = append(want, channel.Member{ID: "300", RunAs: models.BootstrapUserID}, channel.Member{ID: "400", RunAs: models.BootstrapUserID})
 		}
 		require.Equal(t, mode, v.Mode)
 		require.ElementsMatch(t, want, v.Members)
 	}
 }
 
-const permissionBrowserChecks = `<script>
+const permissionBrowserStart = `<script>
 (async()=>{
  const result=document.createElement('div');result.id='browser-result';document.body.append(result);
  const root=document.querySelector('[data-permissions]'),q=s=>root.querySelector(s);
@@ -126,6 +132,9 @@ const permissionBrowserChecks = `<script>
   };
   sourceFilter('All','List overridden');
   assert(q('[data-count]').textContent==='1 of 24','list filter missed account override');
+`
+
+const permissionBrowserChecks = `
   click('Outbound');sourceFilter('List overridden','Mode overridden');
   click('Actions');sourceFilter('All');
   click('Inbound');sourceFilter('Mode overridden','All');
@@ -210,6 +219,49 @@ const permissionBrowserChecks = `<script>
   const [p]=await (await fetch(location.href+'&provider=discord')).json();
   const res=await fetch(location.href,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({changes:[{provider:'discord',version:p.version,edits:[{ids:['account01'],field:'actions.send',op:'mode',mode:'allow'}]}]})});
   assert(res.ok,'concurrent update');click('Save changes');await wait(()=>q('[role=alert]').textContent.includes('changed'));assert(!q('[data-save]').hidden,'lost draft');click('Cancel');
+`
+
+const permissionBrowserEnd = `
   result.dataset.status='pass';
  }catch(e){result.textContent=String(e.stack);}
 })();</script>`
+
+func TestChannelPermissionsBrowserFilteredBulk(t *testing.T) {
+	snapshot := runChannelPermissionsBrowser(t, `
+  q('.cp-check').click();pick('Operation','reset_list');await wait(()=>!root.inert);
+  assert(q('[data-count]').textContent==='0 of 24','expected no matches');
+  assert(q('[data-bulk]').hidden&&!q('[aria-label=Setting]')&&!q('[data-normal]').hidden,'stale bulk controls');
+  assert(!q('[data-save]').hidden,'reset lost when selection cleared');
+  click('Save changes');await wait(()=>q('[data-save]').hidden);
+  const [saved]=await (await fetch(location.href+'&provider=discord')).json();
+  const value=saved.accounts.find(a=>a.id==='account04').values['inbound.sender'];
+  assert(value.mode==='off'&&value.inherits_list,'reset changed mode or was not saved');
+
+  // Give every account a sender override and account00 a second matching field.
+  sourceFilter('List overridden','All');q('.cp-check').click();
+  pick('Permission','inbound.sender');pick('Setting','list');await wait(()=>!root.inert);
+  click('Clear');q('.cp-field').click();click('Access list');await wait(()=>!root.inert);
+  sourceFilter('All','Mode overridden');q('.cp-check').click();pick('Permission','inbound.sender');
+  const resetSender=async id=>{
+    q('[data-field-id*="'+id+'"][data-field-id*="inbound.sender"]').click();
+    Array.from(q('.cp-popup').querySelectorAll('button')).find(b=>b.textContent.startsWith('Use defaults')).click();
+    await wait(()=>!root.inert);
+  };
+  await resetSender('account00'); // Still matches on the other field only.
+  await resetSender('account01'); // No matching fields remain.
+  assert(q('[data-count]').textContent==='23 of 24','filtered account count');
+  const bulk=q('[data-bulk]').textContent;
+  assert(bulk.includes('23 selected')&&bulk.includes('22 eligible'),'stale eligible fields');
+  click('Next');
+  assert(root.querySelectorAll('.cp-check:checked').length===4,'lost selection on page two');
+  pick('Setting','all');await wait(()=>!root.inert);
+  click('Save changes');await wait(()=>q('[data-save]').hidden);
+`)
+	for _, a := range snapshot.Accounts {
+		want := "all"
+		if a.ID == "account00" || a.ID == "account01" {
+			want = "off"
+		}
+		require.Equal(t, want, a.Values["inbound.sender"].Mode, a.ID)
+	}
+}
