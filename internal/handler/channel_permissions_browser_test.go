@@ -117,10 +117,17 @@ const permissionBrowserChecks = `<script>
   const top=()=>q('.cp-check').getBoundingClientRect().top,initial=top();q('.cp-check').click();
   assert(initial===top(),'selection shift');assert(q('[data-bulk]').textContent.includes('24 selected'),'pagination');
   pick('Permission','inbound.sender');pick('Operation','add');click('Edit list');
+  q('.cp-popup input').value='999';click('Add');click('Done');
+  await wait(()=>q('.cp-popup [role=alert]')?.textContent.includes('unverified'));
+  assert(q('.cp-popup [aria-label="Remove 999"]'),'lost rejected entry');
+  assert(q('[aria-label=Operation]').value==='add'&&q('[data-bulk]').textContent.includes('24 selected'),'lost bulk selection');
+  q('.cp-popup').hidePopover();click('Edit list');
+  assert(q('.cp-popup strong').textContent.startsWith('Add'),'lost operation on retry');
   const input=q('.cp-popup input');input.value='100';input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
   await checkBinding();
   input.value='10';input.dispatchEvent(new Event('input'));click('Done');
   await wait(()=>!q('[data-save]').hidden);assert(q('[role=status]').textContent.includes('24 accounts'),'count');
+  assert(q('[aria-label=Operation]').value==='','operation did not reset after success');
   let question=''; window.openVibelyConfirm=async text=>{question=text;return false;};
   pick('Operation','replace');click('Edit list');click('Done');await wait(()=>question.includes('24 accounts'));
   q('.cp-popup').hidePopover();click('Clear');

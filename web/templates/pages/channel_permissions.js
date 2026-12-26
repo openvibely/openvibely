@@ -160,7 +160,10 @@
         saved = data;
         changes = [];
         selected.clear();
-      } else changes = next;
+      } else {
+        changes = next;
+        listOp = '';
+      }
       popup.hidePopover();
       render();
       if (!dirty) changes = [];
@@ -468,7 +471,6 @@
         if (!groups.has(row.p)) groups.set(row.p, []);
         groups.get(row.p).push(row.a.id);
       }
-      listOp = '';
       update(Array.from(groups, ([p, ids]) => ({ p, edit: { ids, field: key, op, ...extra } })));
     }
     function operation(text, eligible, run, active = false) {
