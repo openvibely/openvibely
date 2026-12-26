@@ -2019,13 +2019,42 @@ window.addEventListener('DOMContentLoaded', function() {
     if (document.activeElement !== editor) fail('YAML editor did not accept keyboard focus');
     var caretColor = window.getComputedStyle(editor).caretColor;
     if (!caretColor || caretColor === 'auto' || caretColor === 'transparent' || caretColor === 'rgba(0, 0, 0, 0)') fail('YAML editor caret is not visible');
+    var promptYAML = 'prompt: |\n  Review changes.\n  Run tests.\n  Report failures.';
+    var indentedPrompt = 'prompt: |\n    Review changes.\n    Run tests.\n  Report failures.';
+    function selectPrompt(start, end, direction) {
+      editor.value = promptYAML;
+      editor.dispatchEvent(new Event('input', {bubbles: true}));
+      editor.setSelectionRange(start, end, direction);
+    }
+    function checkBlockTab(expected, start, end, direction) {
+      if (editor.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: 'Tab'}))) fail('block Tab did not prevent focus traversal');
+      if (editor.value !== expected) fail('block Tab changed YAML unexpectedly: ' + JSON.stringify(editor.value));
+      if (document.activeElement !== editor) fail('block Tab lost editor focus');
+      if (editor.selectionStart !== start || editor.selectionEnd !== end || editor.selectionDirection !== direction) {
+        fail('block Tab lost selection: ' + [editor.selectionStart, editor.selectionEnd, editor.selectionDirection]);
+      }
+    }
+    var firstInstruction = promptYAML.indexOf('  Review');
+    var secondEnd = promptYAML.indexOf('\n  Report');
+    selectPrompt(firstInstruction, secondEnd, 'forward');
+    checkBlockTab(indentedPrompt, firstInstruction + 2, secondEnd + 4, 'forward');
+    await waitFor(function() { return diagnostic.textContent === indentedPrompt; }, 'exact indented prompt echoed by YAML validation');
+    checkBlockTab('prompt: |\n      Review changes.\n      Run tests.\n  Report failures.', firstInstruction + 4, secondEnd + 8, 'forward');
+    var partialStart = promptYAML.indexOf('changes');
+    var partialEnd = promptYAML.indexOf('tests');
+    selectPrompt(partialStart, partialEnd, 'backward');
+    checkBlockTab(indentedPrompt, partialStart + 2, partialEnd + 4, 'backward');
+    selectPrompt(firstInstruction, secondEnd + 1, 'forward');
+    checkBlockTab(indentedPrompt, firstInstruction + 2, secondEnd + 5, 'forward');
+    editor.value = originalYAML;
+    editor.dispatchEvent(new Event('input', {bubbles: true}));
     var tabBeforeValue = editor.value;
     var tabCursor = tabBeforeValue.indexOf('name:');
     editor.setSelectionRange(tabCursor, tabCursor);
     editor.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: 'Tab'}));
     await new Promise(function(resolve) { requestAnimationFrame(resolve); });
-    if (editor.value.slice(tabCursor, tabCursor + 2) !== '  ') fail('pressing Tab in the YAML editor must insert two spaces, got: ' + JSON.stringify(editor.value.slice(tabCursor, tabCursor + 4)));
-    if (editor.selectionStart !== tabCursor + 2) fail('pressing Tab must move the caret past the inserted two spaces');
+    if (editor.value !== tabBeforeValue.slice(0, tabCursor) + '  ' + tabBeforeValue.slice(tabCursor)) fail('pressing Tab in the YAML editor must insert two spaces, got: ' + JSON.stringify(editor.value.slice(tabCursor, tabCursor + 4)));
+    if (editor.selectionStart !== tabCursor + 2 || editor.selectionEnd !== tabCursor + 2) fail('pressing Tab must move the caret past the inserted two spaces');
     if (document.activeElement !== editor) fail('pressing Tab must not move focus away from the YAML editor');
     var shiftTabCursor = tabCursor + 2;
     editor.setSelectionRange(shiftTabCursor, shiftTabCursor);
@@ -2332,6 +2361,10 @@ window.addEventListener('DOMContentLoaded', function() {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
+			if source := r.FormValue("automation_yaml"); strings.HasPrefix(source, "prompt: |") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"valid": false, "message": source})
+				return
+			}
 			if strings.Contains(r.FormValue("automation_yaml"), "preloaded parser failure") {
 				_, _ = w.Write([]byte(fmt.Sprintf(`{"valid":false,"message":"Malformed YAML: yaml: line %d: did not find expected node content"}`, yamlParseRequests.Add(1))))
 				return

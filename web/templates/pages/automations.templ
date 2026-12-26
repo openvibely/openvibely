@@ -1875,7 +1875,17 @@ yamlViewport.scrollTop = 0;
 									yamlPendingSelectionStart = start;
 									yamlPendingSelectionEnd = end;
 									yamlPendingInputType = 'insertText';
-									yamlEditor.setRangeText('  ', start, end, 'end');
+									if (start === end) {
+										yamlEditor.setRangeText('  ', start, end, 'end');
+									} else {
+										var direction = yamlEditor.selectionDirection;
+										var blockStart = value.slice(0, start).lastIndexOf('\n') + 1;
+										// A selection ending at column zero excludes the following line.
+										var blockEnd = value.charAt(end - 1) === '\n' ? end - 1 : end;
+										var lines = value.slice(blockStart, blockEnd).split('\n');
+										yamlEditor.setRangeText('  ' + lines.join('\n  '), blockStart, blockEnd, 'end');
+										yamlEditor.setSelectionRange(start + 2, end + 2 * lines.length, direction);
+									}
 								}
 								yamlEditor.dispatchEvent(new Event('input', {bubbles: true}));
 							});
