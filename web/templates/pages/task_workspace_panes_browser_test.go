@@ -18,7 +18,7 @@ import (
 )
 
 func TestBrowserFunctional_TaskWorkspacePanes(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "workspace-panes")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -109,7 +109,7 @@ func TestBrowserFunctional_TaskWorkspacePanes(t *testing.T) {
 	}))
 	defer server.Close()
 	t.Run("fast forward after Changes refresh", func(t *testing.T) {
-		runComposerFocusCDP(t, chrome, server.URL, "pane-ff", func(b *composerFocusCDP) {
+		runPage(t, server.URL, func(b *composerFocusCDP) {
 			b.waitFor("pane host loaded", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
 			b.evaluate(`openVibelyTaskPaneHost.create(document.getElementById('pane-host')).show({kind:'split', tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}]});
 window.rightPane=()=>document.querySelector('[data-task-workspace-root][data-task-id="right"]');'mount'`)
@@ -123,7 +123,7 @@ window.rightPane=()=>document.querySelector('[data-task-workspace-root][data-tas
 		})
 	})
 	t.Run("breadcrumb shortcut follows focus", func(t *testing.T) {
-		runComposerFocusCDP(t, chrome, server.URL, "pane-shortcuts", func(b *composerFocusCDP) {
+		runPage(t, server.URL, func(b *composerFocusCDP) {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 			b.waitFor("pane host loaded", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
 			b.evaluate(`openVibelyTaskPaneHost.create(document.getElementById('pane-host')).show({kind:'split', tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}]});
@@ -158,7 +158,7 @@ composer.focus();'focus'`)
 		})
 	})
 	t.Run("questions follow pane ownership", func(t *testing.T) {
-		runComposerFocusCDP(t, chrome, server.URL+"/?project_id=sidebar", "pane-questions", func(b *composerFocusCDP) {
+		runPage(t, server.URL+"/?project_id=sidebar", func(b *composerFocusCDP) {
 			b.waitFor("host ready", `String(!!window.openVibelyTaskPaneHost && !!window.openVibelyLive && !!document.getElementById('pane-host'))`, "true")
 			b.evaluate(`window.subs={};window.openVibelyLive.live=(project,id,options)=>{subs[id]=options.listeners;return {close(){}}};
 window.host=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));
@@ -197,7 +197,7 @@ window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:t
 		})
 	})
 	t.Run("queued panes use live events without periodic polls", func(t *testing.T) {
-		runComposerFocusCDP(t, chrome, server.URL, "task-pane-polling", func(b *composerFocusCDP) {
+		runPage(t, server.URL, func(b *composerFocusCDP) {
 			b.waitFor("host ready", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
 			b.evaluate(`window.host=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));
 window.pair={tasks:['poll-left','poll-right'].map(id=>({task_id:id,project_id:'project-'+id}))};
@@ -218,7 +218,7 @@ host.show(pair);'mount'`)
 		})
 	})
 	t.Run("incomplete pane retries once and damaged pane rebuilds", func(t *testing.T) {
-		runComposerFocusCDP(t, chrome, server.URL, "pane-incomplete", func(b *composerFocusCDP) {
+		runPage(t, server.URL, func(b *composerFocusCDP) {
 			b.waitFor("pane host", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
 			b.evaluate(`window.host=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));
 window.showPane=id=>host.show({tasks:[{task_id:id,project_id:'project-'+id}]});
@@ -244,7 +244,7 @@ window.fetch=async (url,opts)=>{
 		})
 	})
 	t.Run("late thread snapshot while workspace parked", func(t *testing.T) {
-		runComposerFocusCDP(t, chrome, server.URL, "pane-parked", func(b *composerFocusCDP) {
+		runPage(t, server.URL, func(b *composerFocusCDP) {
 			b.waitFor("pane host", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
 			b.evaluate(`window.connections={};openVibelyLive.live=(project,id,handlers)=>{connections[id]=handlers;return {close(){delete connections[id]}}};
 window.host=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));
@@ -268,7 +268,7 @@ parked.restore();host.show(pair);return 'restored'})()`)
 		})
 	})
 	t.Run("connection isolation", func(t *testing.T) {
-		runComposerFocusCDP(t, chrome, server.URL, "task-pane-connections", func(b *composerFocusCDP) {
+		runPage(t, server.URL, func(b *composerFocusCDP) {
 			b.waitFor("pane host loaded", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
 			b.evaluate(`window.connections={};
 openVibelyLive.live=(project,id,handlers)=>{connections[id]=handlers;return {close(){delete connections[id]}}};
@@ -287,7 +287,7 @@ refreshes.clear();connections.right.onopen();'resume right'`)
 			b.waitFor("real reconnect still reaches both", `JSON.stringify([...refreshes].sort())`, `["global","left","right"]`)
 		})
 	})
-	runComposerFocusCDP(t, chrome, server.URL, "full-task-workspace-panes", func(b *composerFocusCDP) {
+	runPage(t, server.URL, func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("pane host loaded", `String(typeof window.openVibelyTaskPaneHost?.create === 'function' && !!document.getElementById('pane-host'))`, "true")
 		b.evaluate(`window.sharedToggle=()=>document.querySelector('[data-task-group-toggle]:not([hidden])');'toggle helper'`)
