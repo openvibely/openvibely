@@ -56,5 +56,17 @@ func TestBrowserFunctional_SplashAndDitherCompatibleThemeColors(t *testing.T) {
 		b.evaluate(`document.documentElement.style.setProperty('--ov-primary','#d06030');'theme'`)
 		b.waitFor("imported theme visor updates", `getComputedStyle(document.querySelector('.ov-splash-wave')).stroke`, "rgb(208, 96, 48)")
 		b.waitFor("canvas accepts imported accent", `(function(){var c=document.getElementById('probe').getContext('2d');c.fillStyle=dotColor(document.getElementById('stage'));c.fillRect(0,0,1,1);return Array.from(c.getImageData(0,0,1,1).data).join(',');})()`, "208,96,48,255")
+
+		// A link opened without an opener gets a fresh sessionStorage namespace.
+		// Exercise a same-origin referrer with no previous splash flag.
+		b.evaluate(`sessionStorage.removeItem('openvibely.splash');
+			var frame = document.createElement('iframe');
+			frame.onload = function() {
+				window.linkSplash = frame.contentDocument.getElementById('ov-splash') ? 'shown' : 'skipped';
+			};
+			frame.src = '/chat';
+			document.body.appendChild(frame);
+			'linked'`)
+		b.waitFor("in-app link skips repeated splash", "String(window.linkSplash)", "skipped")
 	})
 }
