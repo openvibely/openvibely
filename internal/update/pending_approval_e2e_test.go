@@ -86,7 +86,7 @@ func preparePendingApprovalE2E(t *testing.T, appData string, workGate ...<-chan 
 	if err := os.MkdirAll(appData, 0700); err != nil {
 		t.Fatal(err)
 	}
-	backend := teststores.OpenBackend(t, filepath.Join(appData, "openvibely.db"), nil)
+	backend := teststores.NewMigratedBackend(t, filepath.Join(appData, "openvibely.db"), nil)
 	f := &pendingApprovalE2E{stores: backend.Stores()}
 	modelServer := httptest.NewServer(f.modelHandler(t, workGate...))
 	t.Cleanup(modelServer.Close)

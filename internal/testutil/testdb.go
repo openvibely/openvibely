@@ -383,6 +383,28 @@ func NewStatementCountingTestDB(t testing.TB) (*sql.DB, *SQLStatementCounter) {
 	return db, counter
 }
 
+// CreateMigratedTestDB creates a private, unseeded copy of the migrated
+// SQLite template. Refuse to overwrite existing restart or upgrade fixtures.
+func CreateMigratedTestDB(t testing.TB, path string) {
+	t.Helper()
+	schemaOnce.Do(initSchema)
+	if schemaErr != nil {
+		t.Fatalf("initialize test schema: %v", schemaErr)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatalf("create test database: %v", err)
+	}
+	_, writeErr := f.Write(cachedTemplate)
+	closeErr := f.Close()
+	if writeErr != nil {
+		t.Fatalf("write test database: %v", writeErr)
+	}
+	if closeErr != nil {
+		t.Fatalf("close test database: %v", closeErr)
+	}
+}
+
 // NewFileBackedSplitStatementCountingTestDB creates a migrated file-backed
 // SQLite fixture with separate one-connection writer and query-only reader
 // handles, matching the production 1W + 1R topology. Both handles share
@@ -394,15 +416,7 @@ func NewFileBackedSplitStatementCountingTestDB(t testing.TB) (reader, writer *sq
 	driverName := fmt.Sprintf("sqlite_file_split_statement_counter_%d", countingDriverID.Add(1))
 	sql.Register(driverName, &statementCountingDriver{inner: &sqlite.Driver{}, counter: counter})
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	// Materialize a private file from the same migrated image the in-memory
-	// fixtures use. The writer enables WAL before the reader is opened.
-	schemaOnce.Do(initSchema)
-	if schemaErr != nil {
-		t.Fatalf("initialize test schema: %v", schemaErr)
-	}
-	if err := os.WriteFile(dbPath, cachedTemplate, 0600); err != nil {
-		t.Fatalf("write file-backed test database: %v", err)
-	}
+	CreateMigratedTestDB(t, dbPath)
 	dsn := dbPath + "?_loc=UTC"
 	writer = openFileBackedWriter(t, driverName, dsn)
 	seedTestDefaultAgent(t, writer)
