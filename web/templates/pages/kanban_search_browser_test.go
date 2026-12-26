@@ -183,6 +183,17 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		check("no-results hidden", `!(`+noResults("active")+`)`)
 		check("status cleared", `document.querySelector('[data-kanban-search-status]').textContent === ''`)
 
+		// Like native keyboard activation, click() has a zero click count.
+		check("keyboard activation reveals a stationary input immediately", `(() => {
+			`+toggle+`.click();
+			const field = `+input+`, box = `+search+`, rect = field.getBoundingClientRect();
+			return document.activeElement === field && rect.width > 50 &&
+				getComputedStyle(field).opacity === '1' && box.getAnimations().length === 0 &&
+				document.elementFromPoint(rect.left + 10, rect.top + 10) === field;
+		})()`)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
+
 		// Exercise a real pointer: a synthetic click cannot catch hover overriding selection.
 		b.click(`[data-kanban-menu-key="column-backlog"] > button`)
 		b.waitFor("column menu positioned", `String(!document.querySelector('[data-kanban-menu-positioning]'))`, "true")

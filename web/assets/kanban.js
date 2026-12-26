@@ -425,6 +425,7 @@
         if (!toggle) return;
         const search = toggle.closest('[data-kanban-search]');
         const open = search.dataset.open !== 'true';
+        if (open) search.toggleAttribute('data-keyboard-open', event.detail === 0);
         if (!setSearchOpen(search, open)) search.querySelector('[data-kanban-search-input]').focus();
         else if (!open) toggle.focus();
     });
