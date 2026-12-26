@@ -64,9 +64,16 @@ func ScheduleLocalTime(rt RepeatType, requested string, first time.Time) string 
 	return ""
 }
 
+// suppressedSlot is outside the supported calendar range. It records a slot
+// excluded from the series without assigning it a replacement instant.
+const suppressedSlot int64 = -1 << 63
+
 type Schedule struct {
-	LocalTime string `json:"local_time,omitempty"`
-	// OccurrenceMoves maps original UTC Unix seconds to their replacement instants.
+	// MonthlyDay preserves the intended day when RunAt is a shorter month's last day.
+	// Zero uses the local day of RunAt.
+	MonthlyDay int    `json:"monthly_day,omitempty"`
+	LocalTime  string `json:"local_time,omitempty"`
+	// OccurrenceMoves maps original UTC Unix seconds to replacement instants or suppressedSlot.
 	OccurrenceMoves     map[int64]int64 `json:"occurrence_moves,omitempty"`
 	Timezone            string          `json:"timezone,omitempty"`
 	ID                  string          `json:"id"`
@@ -120,7 +127,7 @@ func (s Schedule) ResolveTimingEdit(previous Schedule, startEdited bool, now tim
 				s.RunAt = ResolveScheduleWallTime(previous.NextRun.In(previous.Location()), s.Location()).UTC()
 			}
 		}
-		s.LocalTime, s.OccurrenceMoves = "", nil
+		s.LocalTime, s.OccurrenceMoves, s.MonthlyDay = "", nil, 0
 		run := s.RunAt
 		s.NextRun = &run
 		return s
@@ -134,7 +141,7 @@ func (s Schedule) ResolveTimingEdit(previous Schedule, startEdited bool, now tim
 	if previous.NextRun != nil && (previous.RepeatType != s.RepeatType || previous.RepeatInterval != s.RepeatInterval) {
 		previous = previous.WithCadence(s.RepeatType, s.RepeatInterval, now)
 	}
-	s.RunAt, s.LocalTime = previous.RunAt, previous.LocalTime
+	s.RunAt, s.LocalTime, s.MonthlyDay = previous.RunAt, previous.LocalTime, previous.MonthlyDay
 	s.NextRun, s.OccurrenceMoves = previous.NextRun, previous.OccurrenceMoves
 	return s
 }
@@ -193,6 +200,10 @@ func (s Schedule) WithCalendarTimezone(zone string, now time.Time) Schedule {
 	}
 	for original, actual := range moves {
 		slot := regularSlot(time.Unix(original, 0).In(oldLoc), loc)
+		if actual == suppressedSlot {
+			s.OccurrenceMoves[slot.Unix()] = suppressedSlot
+			continue
+		}
 		moved := time.Unix(actual, 0)
 		if moved.After(now) {
 			moved = ResolveScheduleWallTime(moved.In(oldLoc), loc)
@@ -223,7 +234,13 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 	moves := s.OccurrenceMoves
 	// Without moves, the saved next run is already the exact start to keep.
 	if repeat != RepeatOnce && len(moves) > 0 {
-		if regular := s.nextRegularRun(now); regular != nil {
+		regular := s.nextRegularRun(now)
+		// An excluded slot has no occurrence to re-anchor. A real drag still
+		// anchors the series at its original time, even when moved earlier.
+		for regular != nil && moves[regular.Unix()] == suppressedSlot {
+			regular = s.nextRegularRun(*regular)
+		}
+		if regular != nil {
 			anchor = regular.UTC()
 		}
 		// A delayed run can still be pending after its original slot has
@@ -232,6 +249,18 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 			if actual > now.Unix() && original < anchor.Unix() {
 				anchor = time.Unix(original, 0).UTC()
 			}
+		}
+	}
+	// Start at the pending slot. Backdating RunAt to encode a longer day
+	// would introduce calendar entries before the start of the new cadence.
+	day := s.MonthlyDay
+	s.MonthlyDay = 0
+	if repeat == RepeatMonthly && s.RepeatType == RepeatMonthly {
+		if day == 0 {
+			day = s.WallAnchor().Day()
+		}
+		if day > anchor.In(s.Location()).Day() {
+			s.MonthlyDay = day
 		}
 	}
 	s.LocalTime = ScheduleLocalTime(repeat, s.WallAnchor().Format("15:04"), anchor.In(s.Location()))
@@ -245,6 +274,18 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 // WithExplicitStart restores the selected start while retaining later moves
 // that still belong to the edited series.
 func (s Schedule) WithExplicitStart(previous Schedule, now time.Time) Schedule {
+	s.MonthlyDay = 0
+	return s.withEditedStart(previous, now)
+}
+
+// WithMonthlyClock changes the time of a monthly series without choosing a
+// new day. Keep the rule even when the start falls in a shorter month.
+func (s Schedule) WithMonthlyClock(previous Schedule, now time.Time) Schedule {
+	s.MonthlyDay = previous.MonthlyDay
+	return s.withEditedStart(previous, now)
+}
+
+func (s Schedule) withEditedStart(previous Schedule, now time.Time) Schedule {
 	if previous.Timezone != s.Timezone && previous.RepeatType != RepeatOnce {
 		previous = previous.WithRecurringTimezone(s.Timezone, now)
 	}
@@ -273,7 +314,7 @@ func (s Schedule) withMatchingMoves(moves map[int64]int64, now time.Time, explic
 			}
 			// Keep a non-nil map even if the last move is removed so an
 			// unchanged rule can still persist the reset.
-			if explicitStart && actual > now.Unix() && (original == start || actual < start) {
+			if explicitStart && (actual == suppressedSlot || (actual > now.Unix() && (original == start || actual < start))) {
 				continue
 			}
 			s.OccurrenceMoves[original] = actual
@@ -299,6 +340,9 @@ func (s *Schedule) ComputeNextRun(from time.Time) *time.Time {
 		next = s.nextRegularRun(*next)
 	}
 	for _, stamp := range s.OccurrenceMoves {
+		if stamp == suppressedSlot {
+			continue
+		}
 		moved := time.Unix(stamp, 0).UTC()
 		if moved.After(from) && (next == nil || moved.Before(*next)) {
 			next = &moved
@@ -317,7 +361,9 @@ func (s *Schedule) MoveOccurrences(sources []int64, move func(time.Time) time.Ti
 	originals := make(map[int64][]int64, len(s.OccurrenceMoves))
 	for original, actual := range s.OccurrenceMoves {
 		moves[original] = actual
-		originals[actual] = append(originals[actual], original)
+		if actual != suppressedSlot {
+			originals[actual] = append(originals[actual], original)
+		}
 	}
 	targets := make(map[int64]bool, len(sources)) // true when restoring a slot to its original time
 	for _, source := range sources {
@@ -437,7 +483,7 @@ func (s *Schedule) nextRegularRun(from time.Time) *time.Time {
 			case RepeatWeekly:
 				wall = anchor.AddDate(0, 0, 7*n)
 			case RepeatMonthly:
-				wall = AddMonthsClamped(anchor, n)
+				wall = addMonthsOnDay(anchor, n, s.MonthlyDay)
 			}
 			next = ResolveScheduleWallTime(wall, loc)
 		}
@@ -496,6 +542,10 @@ func ResolveScheduleWallTime(wall time.Time, loc *time.Location) time.Time {
 // Unlike time.AddDate, this never rolls a month-end date into the following
 // month (e.g. Jan 31 + 1 month yields Feb 28/29, not Mar 3).
 func AddMonthsClamped(anchor time.Time, months int) time.Time {
+	return addMonthsOnDay(anchor, months, anchor.Day())
+}
+
+func addMonthsOnDay(anchor time.Time, months, day int) time.Time {
 	year := anchor.Year()
 	// Zero-based month index makes arithmetic across year boundaries simple.
 	monthIdx := int(anchor.Month()) - 1 + months
@@ -507,7 +557,9 @@ func AddMonthsClamped(anchor time.Time, months int) time.Time {
 	}
 	targetMonth := time.Month(monthIdx + 1)
 
-	day := anchor.Day()
+	if day == 0 {
+		day = anchor.Day()
+	}
 	if last := lastDayOfMonth(year, targetMonth, anchor.Location()); day > last {
 		day = last
 	}

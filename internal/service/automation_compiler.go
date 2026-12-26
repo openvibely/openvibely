@@ -384,6 +384,7 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 					}
 					updated := schedule.ResolveTimingEdit(*stored, startEdited, now)
 					scheduleWrite.RunAt, scheduleWrite.LocalTime = updated.RunAt, updated.LocalTime
+					scheduleWrite.MonthlyDay = updated.MonthlyDay
 					scheduleWrite.NextRun, scheduleWrite.OccurrenceMoves = updated.NextRun, updated.OccurrenceMoves
 					if !startEdited {
 						node.Config["run_at"] = updated.WallAnchor().Format("2006-01-02T15:04")

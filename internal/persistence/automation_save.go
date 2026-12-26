@@ -48,6 +48,7 @@ type AutomationSaveSchedule struct {
 	NextRun             *time.Time
 	OccurrenceMoves     map[int64]int64
 	LocalTime           string
+	MonthlyDay          int
 	Timezone            string
 	NodeKey             string
 	ExistingScheduleID  string
