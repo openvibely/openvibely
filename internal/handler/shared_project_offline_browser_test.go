@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -301,13 +300,5 @@ func testSharedTabOffline(t *testing.T, page string) {
 	} else if page == "existing" || strings.HasPrefix(page, "delete-local") {
 		path = "/tasks/" + opened.ID + "?from=tasks&project_id="
 	}
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+path+url.QueryEscape(sharedID))
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(150 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	runLivePage(t, chrome, server.URL+path+url.QueryEscape(sharedID), result, 150*time.Second)
 }
