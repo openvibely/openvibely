@@ -397,6 +397,8 @@ func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, no
 			if err := moveSession(ctx, tx, sessionHash, target); err != nil {
 				return err
 			}
+		} else if err := setPreferences(ctx, tx, id, map[string]string{"account.last_org": target}); err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE org_invitations SET used=1 WHERE token_hash=? AND org_id=?`, hash, target)
 		return err

@@ -134,6 +134,15 @@ func TestOrganizationSwitchAndInvite(t *testing.T) {
 			require.Equal(t, first.OrgID, session(alice).OrgID)
 		}
 	}
+
+	// Alice last selected the default organization. Rejoin Studio with her
+	// password in a separate browser, then sign in again without a cookie.
+	token, err := s.Invite(secondCtx, second.UserID, "member")
+	require.NoError(t, err)
+	join := orgRequest(e, "POST", "/invite", url.Values{"token": {token}, "username": {"alice"}, "password": {"alice-password-long"}}, nil)
+	require.Equal(t, second.OrgID, session(orgCookie(t, join)).OrgID)
+	require.Equal(t, second.OrgID, session(login("alice", "alice-password-long")).OrgID)
+	require.Equal(t, first.OrgID, session(alice).OrgID)
 }
 
 func TestOrganizationAuthOffSelection(t *testing.T) {
