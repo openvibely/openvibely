@@ -655,7 +655,28 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				}
 				b.waitFor("live action ready", `String(!!window._sidebarSSE && !!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
-				time.Sleep(650 * time.Millisecond)
+				// Mount requests the first summary. A connected socket schedules
+				// another, which must settle before we start counting GETs. The
+				// connecting cases hold the handshake until the merge request.
+				if !connecting {
+					b.evaluateAwait(`new Promise((resolve,reject)=>{
+						let summaries=0;
+						const observer=new PerformanceObserver(list=>{
+							for(const entry of list.getEntries()){
+								if(new URL(entry.name).pathname.endsWith('/changes/summary')) summaries++;
+							}
+							if(summaries<2) return;
+							observer.disconnect();
+							clearTimeout(timeout);
+							resolve('ready');
+						});
+						const timeout=setTimeout(()=>{
+							observer.disconnect();
+							reject(new Error('waiting for live connection summary, received '+summaries));
+						},5000);
+						observer.observe({type:'resource',buffered:true});
+					})`)
+				}
 				if scenario == "auto-cleanup" {
 					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
 					b.waitFor("cleanup available", `String(!!document.querySelector('#worktree-info-panel [data-worktree-cleanup]:enabled:not([hidden])'))`, "true")
