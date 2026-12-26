@@ -484,6 +484,24 @@ func TestDoStreamTurnConnectionRetryBoundedWhenNotOptedIn(t *testing.T) {
 	}
 }
 
+func TestDoStreamTurnPlainRateLimitOverridesNetworkWording(t *testing.T) {
+	for _, message := range []string{
+		"API error 429: retry after the timeout",
+		"rate limit exceeded: connection reset",
+	} {
+		want := errors.New(message)
+		attempts := 0
+		policy := StreamTurnPolicy{After: instantPolicy().After}
+		_, err := DoStreamTurn(context.Background(), policy, func(context.Context) (string, error) {
+			attempts++
+			return "", want
+		})
+		if err != want || attempts != 1 {
+			t.Errorf("%q: got error %v after %d attempts, want original error after one attempt", message, err, attempts)
+		}
+	}
+}
+
 func TestDoStreamTurnDoesNotRetry429(t *testing.T) {
 	attempts := 0
 	policy := StreamTurnPolicy{
