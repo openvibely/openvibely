@@ -207,6 +207,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.click(`[data-detail-property="tag"]`)
 		previousOption := `String(!!document.querySelector('[data-custom-option][data-value="From Another Task"]'))`
 		b.waitFor("old tags cleared before refresh completes", previousOption, "false")
+		b.waitFor("built-in tags clickable before custom tags arrive", `String(['bug','feature'].every(value => {
+			const button = document.querySelector('[data-options="tag"] [data-value="'+value+'"]');
+			const r = button.getBoundingClientRect();
+			return r.height && button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+		}))`, "true")
 		setSearch("feat")
 		b.waitFor("loading spinner centered", `String((() => { const spinner = document.querySelector('[data-tag-loading] .loading-spinner'); const bounds = spinner.getBoundingClientRect(), row = spinner.parentElement.getBoundingClientRect(); return spinner.checkVisibility() && Math.abs(bounds.left + bounds.width / 2 - row.left - row.width / 2) < 1; })())`, "true")
 		b.waitFor("partial Feature hidden during refresh", `String(document.querySelector('[data-options="tag"] [data-value="feature"]').checkVisibility())`, "false")
