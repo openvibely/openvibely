@@ -874,9 +874,25 @@ func TestBrowserFunctional_SidebarContextSearch(t *testing.T) {
 		b.waitFor("closed search has no visibility delay", `String(getComputedStyle(document.querySelector('.task-list-search')).visibility==='hidden' && getComputedStyle(document.querySelector('.task-list-search')).transitionDelay==='0s')`, "true")
 		b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": "no-preference"}}}, nil)
 
+		b.evaluate(`window.unfilteredTop = document.querySelector('[data-task-list-row="search-one"]').getBoundingClientRect().top; 'saved'`)
 		b.evaluate(`window.search=document.getElementById('task-list-search-input');window.toggle=document.getElementById('task-list-search-toggle');toggle.click();'open'`)
 		b.waitFor("input opens in sidebar", `String(document.activeElement===search && !!search.closest('#task-list-panel') && toggle.getAttribute('aria-expanded')==='true')`, "true")
 		b.waitFor("search fits the sidebar", `(()=>{var panel=document.getElementById('task-list-panel').getBoundingClientRect(),field=search.getBoundingClientRect();return String(field.width>60 && field.left>=panel.left && field.right<=panel.right && field.top>=panel.top)})()`, "true")
+		b.evaluateAwait(`Promise.all(document.querySelector('.task-list-search-slot').getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{}))).then(()=>"settled")`)
+		if result := b.evaluate(`(() => {
+			const row = document.querySelector('[data-task-list-row="search-one"]');
+			search.value = 'keyboard';
+			search.dispatchEvent(new Event('input'));
+			if (!row.hidden) return 'row was not filtered';
+			search.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
+			const rect = row.getBoundingClientRect();
+			if (search.value || document.activeElement !== toggle || toggle.getAttribute('aria-expanded') !== 'false') return 'search still active';
+			if (rect.top !== window.unfilteredTop || !row.contains(document.elementFromPoint(rect.left+rect.width/2, rect.top+rect.height/2))) return 'restored row still moving or covered';
+			return 'restored';
+		})()`); result != "restored" {
+			t.Fatal(result)
+		}
+		b.evaluate(`toggle.click();'reopen after Escape'`)
 		b.evaluateAwait(`Promise.all(document.querySelector('.task-list-search-slot').getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{}))).then(()=>"settled")`)
 		var togglePoint struct{ X, Y float64 }
 		if err := json.Unmarshal([]byte(b.evaluate(`(()=>{var r=toggle.getBoundingClientRect();return JSON.stringify({X:r.left+r.width/2,Y:r.top+r.height/2})})()`)), &togglePoint); err != nil {
