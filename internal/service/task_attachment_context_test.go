@@ -131,6 +131,107 @@ func TestPublishTaskSteeringAttachmentsKeepsUploadsUntilCommitted(t *testing.T) 
 	}
 }
 
+type steeringCreateStore struct {
+	persistence.AttachmentStore
+	fail bool
+}
+
+func (s *steeringCreateStore) Create(ctx context.Context, att *models.Attachment) error {
+	if s.fail {
+		return errors.New("injected attachment create failure")
+	}
+	return s.AttachmentStore.Create(ctx, att)
+}
+
+func TestTaskSteeringSameNameAttachments(t *testing.T) {
+	for _, mode := range []string{"batch", "sequential"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			db := teststores.New(t)
+			store := &steeringCreateStore{AttachmentStore: db.Attachments}
+			svc := NewLLMService(db.LLMConfigs, db.Executions, db.Tasks, db.Projects, db.Schedules, store)
+			svc.SetThreadInputRepo(db.ThreadInputs)
+			svc.taskSvc = &TaskService{uploadsDir: t.TempDir()}
+			task := &models.Task{ProjectID: "default", Title: "Steering files", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
+			require.NoError(t, db.Tasks.Create(ctx, task))
+			agent := ensureDefaultAgent(t, db.LLMConfigs)
+			agent.Provider = models.LLMProvider("task-mid-turn-steer-test")
+			svc.routing = nil
+
+			svc.providerAdapters = map[models.LLMProvider]ProviderAdapter{
+				agent.Provider: providerAdapterFunc(func(req llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
+					queue := func(session string) string {
+						t.Helper()
+						dir := filepath.Join(svc.taskSvc.uploadsDir, "chat", "pending", session)
+						require.NoError(t, os.MkdirAll(dir, 0o755))
+						require.NoError(t, os.WriteFile(filepath.Join(dir, "image.png"), []byte(session), 0o644))
+						input := &models.ThreadInput{
+							Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID,
+							AgentConfigID: req.Agent.ID, ExpectedTurnID: req.ExecID, Content: session, AttachmentSessionID: session,
+						}
+						require.NoError(t, db.ThreadInputs.CreateSteeringForActiveExecution(ctx, input, req.ExecID))
+						return dir
+					}
+					callback := llmcontracts.LocalSteeringCallbackFromContext(req.Ctx)
+					require.NotNil(t, callback)
+					refs := map[string]string{}
+					read := func() llmcontracts.LocalSteeringInput {
+						t.Helper()
+						input, err := callback(req.Ctx)
+						require.NoError(t, err)
+						require.NotNil(t, input.Commit)
+						for _, msg := range input.Messages {
+							require.Len(t, msg.Attachments, 1)
+							refs[msg.Text] = msg.Attachments[0].ReferencePath
+						}
+						return input
+					}
+					check := func(want ...string) {
+						t.Helper()
+						rows, err := db.Attachments.ListByTask(ctx, task.ID)
+						require.NoError(t, err)
+						require.Len(t, rows, len(want))
+						var contents []string
+						for _, row := range rows {
+							data, err := os.ReadFile(row.FilePath)
+							require.NoError(t, err)
+							contents = append(contents, string(data))
+							require.Equal(t, refs[string(data)], row.FilePath)
+							require.Contains(t, attachmentcontext.Text(req.Ctx), fmt.Sprintf("%q", row.FilePath))
+						}
+						require.ElementsMatch(t, want, contents)
+					}
+					history := []any{map[string]any{"type": "message", "role": "user", "content": "inspect"}}
+					queue("first")
+					if mode == "sequential" {
+						require.NoError(t, read().Commit(req.Ctx, history))
+						check("first")
+					}
+					pending := queue("second")
+					input := read()
+					if mode == "sequential" {
+						// A failed insert and a failed history commit must each leave the first file intact.
+						store.fail = true
+						require.ErrorContains(t, input.Commit(req.Ctx, history), "injected attachment create failure")
+						store.fail = false
+						check("first")
+						require.Error(t, input.Commit(req.Ctx, []any{make(chan int)}))
+						check("first")
+						require.FileExists(t, filepath.Join(pending, "image.png"))
+					}
+					require.NoError(t, input.Commit(req.Ctx, history))
+					require.NoDirExists(t, pending)
+					require.NotEqual(t, refs["first"], refs["second"])
+					check("first", "second")
+					return llmcontracts.AgentResult{Output: "done"}, nil
+				}),
+			}
+			_, err := svc.ExecuteTaskWithAgent(ctx, *task, *agent)
+			require.NoError(t, err)
+		})
+	}
+}
+
 type failingAttachmentListStore struct {
 	persistence.AttachmentStore
 	calls, failAt int
