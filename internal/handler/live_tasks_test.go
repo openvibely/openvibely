@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
@@ -678,6 +680,44 @@ func testBlockedSwarmGrouping(t *testing.T, category models.TaskCategory) {
    await check(status==='failed'?'Backlog':'Active');
  }
  `)
+}
+
+func TestLiveTasksPriorityBatching(t *testing.T) {
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+	task := createAutomationLiveBoardTask(t, t.Context(), stores.Stores.Tasks, "default", "Priority", models.CategoryBacklog)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		updates, err := bus.SubscribeTaskView("default")
+		require.NoError(t, err)
+		defer bus.Unsubscribe(updates)
+		cmd := liveCommand{TaskState: true, ProjectID: "default", updates: updates}
+		start := time.Now()
+		frames := 0
+		env.Handler.streamTasks(ctx, cmd, func(frame liveFrame) bool {
+			frames++
+			patch := frame.Data.(taskPatch)
+			switch frames {
+			case 1:
+				require.True(t, patch.Snapshot)
+				require.NoError(t, stores.Stores.Tasks.UpdateDetailProperty(ctx, task.ID, "priority", "3"))
+			case 2:
+				require.Zero(t, time.Since(start))
+				require.Equal(t, 3, patch.Tasks[task.ID].Priority)
+				for _, value := range []string{"4", "2"} {
+					require.NoError(t, stores.Stores.Tasks.UpdateDetailProperty(ctx, task.ID, "priority", value))
+				}
+			case 3:
+				require.Equal(t, 65*time.Millisecond, time.Since(start))
+				require.Equal(t, 2, patch.Tasks[task.ID].Priority)
+				return false
+			}
+			return true
+		})
+		require.Equal(t, 3, frames)
+	})
 }
 
 func TestLiveTasksMixedActorBatch(t *testing.T) {

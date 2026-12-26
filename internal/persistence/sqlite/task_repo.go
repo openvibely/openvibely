@@ -1093,12 +1093,16 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 
 // Resolve the project after commit rather than trusting caller-supplied project IDs.
 func (r *TaskRepo) invalidateBoard(ctx context.Context, id string) {
+	r.invalidateBoardProperty(ctx, id, "")
+}
+
+func (r *TaskRepo) invalidateBoardProperty(ctx context.Context, id, field string) {
 	if r.broadcaster == nil {
 		return
 	}
 	var project string
 	if err := r.db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=? AND category NOT IN ('chat','page_chat')`, id).Scan(&project); err == nil {
-		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id, PriorityChanged: field == "priority"})
 	}
 }
 
@@ -1162,7 +1166,7 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 		_, err = execBoundSQLite(ctx, r.db, query, value, id)
 	}
 	if err == nil {
-		r.invalidateBoard(ctx, id)
+		r.invalidateBoardProperty(ctx, id, field)
 	}
 	return err
 }
