@@ -88,14 +88,6 @@ type XAccounts struct {
 	alerts         *AlertService
 }
 
-func NewXAccounts(db persistence.XStore, s *XService, key, redirect string, transport http.RoundTripper) *XAccounts {
-	x := OpenXAccounts(context.Background(), db, s, redirect, func(bool) (string, error) { return key, nil }, transport)
-	if x.setupProblem != "" {
-		return nil
-	}
-	return x
-}
-
 func validXCallback(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") || strings.ContainsAny(raw, "?#") || u.EscapedPath() != "/channels/x/oauth/callback" {

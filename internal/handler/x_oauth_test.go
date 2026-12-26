@@ -149,7 +149,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		}
 		return 0, ""
 	}
-	h.SetXAccounts(service.NewXAccounts(db, s, xfixture.Key, origin+"/channels/x/oauth/callback", api))
+	h.SetXAccounts(service.OpenXAccounts(t.Context(), db, s, origin+"/channels/x/oauth/callback", xfixture.LoadKey, api))
 	h.xAccounts.SetAlertService(service.NewAlertService(env.Alerts, live))
 	call := func(path, body string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -760,7 +760,7 @@ func TestXOAuthDesktopHandoff(t *testing.T) {
 	s := service.NewXService(env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil)
 	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 	api := &xfixture.API{}
-	h.SetXAccounts(service.NewXAccounts(db, s, xfixture.Key, xfixture.Redirect, api))
+	h.SetXAccounts(service.OpenXAccounts(t.Context(), db, s, xfixture.Redirect, xfixture.LoadKey, api))
 	original := openOAuthURL
 	t.Cleanup(func() { openOAuthURL = original })
 	var opened string

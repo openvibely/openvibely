@@ -31,7 +31,7 @@ func TestXRateScopeAndRestart(t *testing.T) {
 	require.InDelta(t, 60, retry.Delay.Seconds(), 1.1)
 	require.ErrorAs(t, x.request(ctx, g, token, "POST", "/dm_conversations/with/12/messages", nil, nil, nil), &retry)
 	require.InDelta(t, 120, retry.Delay.Seconds(), 1.1)
-	restart := NewXAccounts(x.db, x.base, xfixture.Key, xfixture.Redirect, api)
+	restart := OpenXAccounts(t.Context(), x.db, x.base, xfixture.Redirect, xfixture.LoadKey, api)
 	require.ErrorAs(t, restart.request(ctx, g, token, "POST", "/tweets", nil, nil, nil), &retry)
 	require.ErrorAs(t, restart.request(ctx, g, token, "POST", "/dm_conversations/with/99/messages", nil, nil, nil), &retry)
 	require.Equal(t, 2, calls)

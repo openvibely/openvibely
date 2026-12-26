@@ -53,8 +53,8 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	router.ConfigureConnections(db, manager, db.Authorize)
 	base.SetRuntime(nil, nil, nil, func(context.Context, ChannelChatRunRequest) {}, nil, nil, nil, router)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 3)}
-	x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
-	require.NotNil(t, x)
+	x := OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
+	require.Empty(t, x.SetupProblem())
 	connect := func(code string) string {
 		t.Helper()
 		link, err := x.Begin(ctx, p.ID, "browser", XConnect{Client: "app", AppBearer: "app-bearer", AppCap: 500, Cap: 200, Estimate: 1, XOptions: XOptions{Intake: true, Responses: true, WrittenApproval: true, AutomationConsent: true, Scopes: strings.Fields("tweet.write dm.read dm.write bookmark.read bookmark.write follows.write media"), DMOptIn: []string{"77"}, ReplyOptIn: []string{"77"}}})
@@ -273,7 +273,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	manager = channel.NewManager(4, db)
 	defer manager.Shutdown(ctx)
 	router.ConfigureConnections(db, manager, db.Authorize)
-	x = NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+	x = OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
 	x.SetAlertService(NewAlertService(env.Alerts, nil))
 	require.NoError(t, router.ReloadConnections(ctx))
 	waitStream := func() *io.PipeWriter {
@@ -762,7 +762,7 @@ func TestXStreamDeniedOrThrottled(t *testing.T) {
 				}
 				return code, "{}"
 			}}
-			x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+			x := OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
 			c := channel.Connection{ID: "test", Provider: "x", Account: "11", Scope: "app", OwnerID: models.DefaultOrgID, Config: `{"Intake":true}`}
 			g := persistence.XGrant{C: c, App: []byte("app"), Token: []byte("fixture"), AppCap: 100, Cap: 10, Estimate: 1}
 			require.NoError(t, db.XCommit(ctx, project.ID, g, false, false))
@@ -806,7 +806,7 @@ func TestXStreamHundredReceivers(t *testing.T) {
 	router.ConfigureConnections(db, manager, db.Authorize)
 	base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
-	x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+	x := OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
 	app := x.seal(appLabel(channel.Connection{OwnerID: models.DefaultOrgID, Scope: "app"}), xApp{Bearer: "app-bearer"})
 	var wg sync.WaitGroup
 	for n := range 100 {
@@ -868,7 +868,7 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 		router.ConfigureConnections(db, manager, db.Authorize)
 		router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
 		base.SetRuntime(nil, nil, nil, func(_ context.Context, req ChannelChatRunRequest) { delivered <- req.Message }, nil, nil, nil, router)
-		return NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api), manager
+		return OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api), manager
 	}
 	x, manager := start()
 	c := channel.Connection{ID: "receiver", Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: "11", DisplayName: "user11", Config: `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`}
