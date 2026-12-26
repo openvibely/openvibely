@@ -6634,34 +6634,55 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								} else if (checked) state.ids[id] = true; else delete state.ids[id];
 								state.last = id; render();
 							}
-							function alignSelectionGutter(card, gutter) {
+							function selectionGutterTop(card) {
 								var title = card && card.querySelector ? card.querySelector('h3') : null;
-								if (!title || !gutter) return;
+								if (!title) return;
 								var cardRect = card.getBoundingClientRect();
 								var titleRect = title.getBoundingClientRect();
 								if (!cardRect.height || !titleRect.height) return;
 								var lineHeight = parseFloat(window.getComputedStyle(title).lineHeight);
 								if (!Number.isFinite(lineHeight)) lineHeight = titleRect.height;
-								gutter.style.top = (titleRect.top - cardRect.top + Math.max(0, (lineHeight - 20) / 2)) + 'px';
+								return (titleRect.top - cardRect.top + Math.max(0, (lineHeight - 20) / 2)) + 'px';
+							}
+							function onSelectionClick(event) {
+								event.currentTarget._openVibelyShift = !!event.shiftKey;
+								event.stopPropagation();
+							}
+							function onSelectionChange(event) {
+								event.stopPropagation();
+								var checkbox = event.currentTarget;
+								toggle(checkbox.closest('[data-search-card]'), checkbox.checked, !!checkbox._openVibelyShift);
+								checkbox._openVibelyShift = false;
+							}
+							function installSelectionGutter(card, index, selectable) {
+								card.classList.add('relative');
+								var gutter = document.createElement('div'); gutter.className = 'absolute left-5 top-8 z-20 hidden md:block'; gutter.setAttribute('data-card-selection-gutter', '');
+								var checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.className = 'checkbox checkbox-sm'; checkbox.setAttribute('aria-label', 'Select ' + (card.getAttribute('data-card-select-id') || card.getAttribute('data-channel-type') || 'card'));
+								if (!selectable) {
+									var reason = card.getAttribute('data-card-select-disabled-reason');
+									if (!reason && key === 'channels') reason = 'This channel cannot be selected';
+									if (!reason) reason = 'This card cannot be selected';
+									var help = document.createElement('span'); help.id = key + '-selection-help-' + index; help.className = 'sr-only'; help.textContent = reason;
+									checkbox.disabled = true; checkbox.title = reason; checkbox.setAttribute('aria-disabled', 'true'); checkbox.setAttribute('aria-describedby', help.id); gutter.appendChild(help);
+								}
+								checkbox.addEventListener('click', onSelectionClick);
+								checkbox.addEventListener('change', onSelectionChange);
+								gutter.appendChild(checkbox); card.insertBefore(gutter, card.firstChild);
+								if (state.mobile) gutter.classList.remove('hidden');
+								return gutter;
 							}
 							function installCards() {
+								// Keep layout reads together so a refreshed window only lays out once per phase.
+								var pending = [];
 								cards().forEach(function(card, index) {
 									if (card.querySelector(':scope > [data-card-selection-gutter]')) return;
-									card.classList.add('relative');
-									var gutter = document.createElement('div'); gutter.className = 'absolute left-5 top-8 z-20 hidden md:block'; gutter.setAttribute('data-card-selection-gutter', '');
-									var checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.className = 'checkbox checkbox-sm'; checkbox.setAttribute('aria-label', 'Select ' + (card.getAttribute('data-card-select-id') || card.getAttribute('data-channel-type') || 'card'));
-									if (!eligible(card)) {
-										var reason = card.getAttribute('data-card-select-disabled-reason');
-										if (!reason && key === 'channels') reason = 'This channel cannot be selected';
-										if (!reason) reason = 'This card cannot be selected';
-										var help = document.createElement('span'); help.id = key + '-selection-help-' + index; help.className = 'sr-only'; help.textContent = reason;
-										checkbox.disabled = true; checkbox.title = reason; checkbox.setAttribute('aria-disabled', 'true'); checkbox.setAttribute('aria-describedby', help.id); gutter.appendChild(help);
-									}
-									checkbox.addEventListener('click', function(event) { checkbox._openVibelyShift = !!event.shiftKey; event.stopPropagation(); });
-									checkbox.addEventListener('change', function(event) { event.stopPropagation(); toggle(card, checkbox.checked, !!checkbox._openVibelyShift); checkbox._openVibelyShift = false; });
-									gutter.appendChild(checkbox); card.insertBefore(gutter, card.firstChild); alignSelectionGutter(card, gutter);
-									if (state.mobile) gutter.classList.remove('hidden');
+									pending.push({card: card, index: index, selectable: eligible(card)});
 								});
+								pending.forEach(function(item) {
+									item.gutter = installSelectionGutter(item.card, item.index, item.selectable);
+								});
+								pending.forEach(function(item) { item.top = selectionGutterTop(item.card); });
+								pending.forEach(function(item) { if (item.top) item.gutter.style.top = item.top; });
 								render();
 							}
 							function enterMobile() { state.mobile = true; cards().forEach(function(card) { var gutter = card.querySelector(':scope > [data-card-selection-gutter]'); if (gutter) gutter.classList.remove('hidden'); }); render(); }
