@@ -7,7 +7,7 @@
 #   scripts/build-assets.sh --check-latest  # show the newest published version of each pin
 #
 # Updating a library: change its version and URL below, set its sha256 to the new file's
-# (`curl -sL <url> | shasum -a 256`), run this script, and commit the script and dist/.
+# (`curl -sL <url> | shasum -a 256`), run this script, and commit the script, dist/ and precompressed/.
 #
 # Rebuild whenever templates change: the stylesheets only contain classes that appear
 # written out in full in web/templates or internal Go files.
@@ -95,7 +95,8 @@ daisyui=$(fetch "$DAISYUI_URL" "$DAISYUI_SHA256")
 # previous embedded bundle.
 output_dist="$dist"
 dist=$(mktemp -d "$root/web/static/.dist-build.XXXXXX")
-trap 'rm -rf "$dist"' EXIT
+compressed=$(mktemp -d "$root/web/static/.dist-build.XXXXXX")
+trap 'rm -rf "$dist" "$compressed"' EXIT
 mkdir -p "$dist/vendor"
 cp "$assets/retry.js" "$dist/retry.js"
 cp "$assets/panel-scroll.js" "$dist/panel-scroll.js"
@@ -199,13 +200,15 @@ for stylesheet in app.css app-utilities.css; do
     exit 1
   fi
 done
-rm -rf "$output_dist"
+go run "$root/scripts/precompress/main.go" "$dist" "$compressed"
+rm -rf "$output_dist" "$root/web/static/precompressed"
+mv "$compressed" "$root/web/static/precompressed"
 mv "$dist" "$output_dist"
 
 if [[ "$mode" == "--check" ]]; then
-  if [[ -n "$(git -C "$root" status --porcelain -- web/static/dist)" ]]; then
-    echo "web/static/dist is out of date; run scripts/build-assets.sh and commit the result." >&2
-    git -C "$root" status --short -- web/static/dist >&2
+  if [[ -n "$(git -C "$root" status --porcelain -- web/static/dist web/static/precompressed)" ]]; then
+    echo "embedded web assets are out of date; run scripts/build-assets.sh and commit the result." >&2
+    git -C "$root" status --short -- web/static/dist web/static/precompressed >&2
     exit 1
   fi
 fi
