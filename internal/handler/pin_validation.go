@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -16,7 +17,7 @@ func (h *Handler) pinValidationCatalog(ctx context.Context, servers []layout.Rem
 	if err != nil {
 		return nil, nil, err
 	}
-	userID := principalUserID(ctx)
+	userID := remote.SessionOwner(ctx)
 	r := &h.remoteSessions
 	r.Lock()
 	defer r.Unlock()

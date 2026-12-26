@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -29,7 +30,7 @@ func createGoalTestTask(t *testing.T, ctx context.Context, taskRepo *TaskRepo, p
 
 func TestTaskGoalRepo_BlockedAuditAndStaleGoalGuard(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createGoalTestProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	task := createGoalTestTask(t, ctx, taskRepo, project.ID)
@@ -91,7 +92,7 @@ func TestWithImmediateTxCommitUsesCallerContext(t *testing.T) {
 
 func TestTaskRepo_CreateWithGoalCommitDoesNotPanic(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createGoalTestProject(t, ctx, db)
 	repo := NewTaskRepo(db, nil)
 	goalRepo := NewTaskGoalRepo(db)
@@ -129,7 +130,7 @@ func TestTaskRepo_CreateWithGoalCommitDoesNotPanic(t *testing.T) {
 
 func TestTaskRepo_CreateWithGoalAtomic(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createGoalTestProject(t, ctx, db)
 	repo := NewTaskRepo(db, nil)
 	goalRepo := NewTaskGoalRepo(db)
@@ -150,7 +151,7 @@ func TestTaskRepo_CreateWithGoalAtomic(t *testing.T) {
 
 func TestTaskGoalRepoDeleteRemovesOnlyRequestedTaskGoal(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createGoalTestProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	first := createGoalTestTask(t, ctx, taskRepo, project.ID)

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +37,7 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	remoteCopy := remoteid.ID(savedServerID(t, h), remoteProject.ID)
 	remoteAgent := createAgent(t, owner.llmConfigRepo)
-	ctx := context.Background()
+	ctx := preferenceOwnerContext(t)
 	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
 	shared := h.sharedProjects(ctx, h.remoteServerGroups(ctx))[0]
 

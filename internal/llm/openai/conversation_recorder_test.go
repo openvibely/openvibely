@@ -17,7 +17,7 @@ import (
 )
 
 func TestResponsesRecorderAfterSteeringSavesOnlyCurrentContext(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "recorder", Category: models.CategoryChat, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))
@@ -211,7 +211,7 @@ func (s *recorderStore) AppendConversationChanges(ctx context.Context, _ models.
 }
 
 func TestResponsesExchangeRecorderDeltaRecoveryAndRewrite(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "delta", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))

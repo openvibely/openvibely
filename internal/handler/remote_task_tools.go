@@ -8,6 +8,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -17,7 +18,7 @@ import (
 // Share one fresh project lookup between the cache check and the actual search.
 func (h *Handler) withTaskDiscoveryScope(ctx context.Context, projectID string) context.Context {
 	ctx = withProjectLookups(h.projectRuntimePrincipalContext(ctx))
-	ids := []string{principalUserID(ctx), projectID}
+	ids := []string{remote.SessionOwner(ctx), projectID}
 	for _, peer := range h.taskPeerProjects(ctx, projectID) {
 		ids = append(ids, peer.ProjectID)
 	}
@@ -67,7 +68,7 @@ type peerTaskLookup struct {
 
 func (h *Handler) runtimePeerTask(ctx context.Context, project, id string) (*models.Task, error) {
 	lookup, _ := ctx.Value(peerTaskLookupKey{}).(*peerTaskLookup)
-	if lookup == nil || lookup.project != project || lookup.user != principalUserID(ctx) {
+	if lookup == nil || lookup.project != project || lookup.user != remote.SessionOwner(ctx) {
 		return h.peerTask(ctx, project, id)
 	}
 	if lookup.task != nil && lookup.task.ID == id {

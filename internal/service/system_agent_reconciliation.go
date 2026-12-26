@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 
 	"github.com/openvibely/openvibely/internal/agentlibrary"
 	"github.com/openvibely/openvibely/internal/models"
@@ -25,6 +26,102 @@ type systemAgentDeclarationSpec struct {
 type systemAgentLifecycleHookReconcileResult struct {
 	existing []models.AgentLifecycleHook
 	desired  map[string]struct{}
+}
+
+// ensureSystemAgent keeps the existing ID, model choice and optional enabled
+// setting. Only organization maintenance can retire older system profiles.
+func ensureSystemAgent(ctx context.Context, repo persistence.AgentStore, want *models.Agent) (*models.Agent, error) {
+	if persistence.ServerMaintenance(ctx) {
+		ctx = persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)
+	}
+	principal, user := models.PrincipalFromContext(ctx)
+	if user && (principal.UserID == "" || principal.OrgID == "") {
+		return nil, persistence.ErrOrgDenied
+	}
+	if !user {
+		if org, scoped := persistence.MaintenanceOrg(ctx); !scoped || org == "" {
+			return nil, persistence.ErrOrgDenied
+		}
+	}
+	agent, err := repo.GetByKey(ctx, want.Key)
+	if err != nil {
+		return nil, err
+	}
+	if agent == nil {
+		agent, err = repo.GetBySystemKind(ctx, want.SystemKind)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if agent != nil && (agent.ProjectID != "" || agent.Scope != models.AgentScopeGlobal ||
+		(agent.SystemKind != "" && agent.SystemKind != want.SystemKind)) {
+		return nil, persistence.ErrOrgDenied
+	}
+	var duplicates []string
+	if keys := models.SystemAgentLegacyKeys(want.SystemKind); len(keys) != 0 {
+		rows, err := repo.ListIncludingArchived(ctx)
+		if err != nil {
+			return nil, err
+		}
+		legacy, ids := legacySystemAgents(rows, want.SystemKind, keys)
+		duplicates = ids
+		if agent == nil {
+			agent = legacy
+		}
+	}
+	if agent == nil {
+		agent = want
+		err = repo.Create(ctx, agent)
+	} else if applySystemAgentDeclaration(agent, want) {
+		err = repo.Update(ctx, agent)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !user {
+		for _, id := range duplicates {
+			if id == agent.ID {
+				continue
+			}
+			cleaner, ok := repo.(persistence.SystemAgentCleaner)
+			if !ok {
+				return nil, persistence.ErrOrgDenied
+			}
+			if err := cleaner.DeleteLegacySystemAgent(ctx, agent.ID, id); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return agent, nil
+}
+
+// Pick a live upgrade candidate in declaration order. Archived duplicates
+// remain eligible for cleanup, but are never restored as the current agent.
+func legacySystemAgents(rows []models.Agent, kind string, keys []string) (*models.Agent, []string) {
+	var candidate *models.Agent
+	var ids []string
+	best := len(keys) + 1
+	for i := range rows {
+		old := &rows[i]
+		rank := slices.Index(keys, old.Key)
+		if old.IsLegacySystemAgent(kind) {
+			ids = append(ids, old.ID)
+		} else if rank < 0 || old.CreatedBy != models.AgentCreatedByAgent || old.SystemKind != old.Key {
+			continue
+		}
+		// Generated profiles with a matching old key and kind but stale
+		// project scope can be repaired in place, never deleted.
+		if old.GeneratedStatus == models.AgentStatusArchived || old.ArchivedAt != nil {
+			continue
+		}
+		if rank < 0 {
+			rank = len(keys)
+		}
+		if rank < best {
+			best, candidate = rank, old
+		}
+	}
+	return candidate, ids
 }
 
 func systemAgentFromDeclaration(decl *agentlibrary.SkillDeclaration, spec systemAgentDeclarationSpec) *models.Agent {
