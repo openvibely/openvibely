@@ -116,6 +116,13 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         assert(Math.abs(messages.scrollTop-4*292)<5,id+' drag did not scrub');
         rail.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,bubbles:true}));
         rail.children[2].click();assert(Math.abs(messages.scrollTop-4*292)<5,id+' drag release clicked original prompt');
+        // The next marker is 292 px away in a 450 px pane. A stationary
+        // pointer release should land immediately even within one screen.
+        rail.children[5].dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:2,bubbles:true}));
+        rail.dispatchEvent(new PointerEvent('pointerup',{pointerId:2,bubbles:true}));
+        rail.children[5].click();
+        assert(Math.abs(messages.scrollTop-5*292)<5,id+' pointer jump still moving');
+        assert(rail.children[4].getAttribute('aria-current')==='false' && rail.children[5].getAttribute('aria-current')==='true',id+' pointer marker lagged');
         rail.children[18].click();
         if(matchMedia('(prefers-reduced-motion: reduce)').matches)assert(messages.getAnimations({subtree:true}).length===0,id+' reduced motion ignored');
         await until(()=>messages.scrollTop>4500,id+' distant jump failed');
@@ -125,6 +132,13 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         rail.children[18].focus();
         rail.children[18].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}));
         assert(document.activeElement===rail.children[17],id+' keyboard navigation');
+        // Enter and Space produce a click with detail 0. A nearby prompt
+        // must be in position before another key can move the selection.
+        rail.children[17].click();
+        assert(Math.abs(messages.scrollTop-17*292)<5,id+' keyboard jump still moving');
+        assert(document.activeElement===rail.children[17] && tracker.userScrolledUp,id+' keyboard jump lost focus or resumed following');
+        rail.children[18].click();
+        assert(Math.abs(messages.scrollTop-18*292)<5,id+' repeated keyboard jump lagged');
         // Native focus scrolling must keep the selected prompt preview visible.
         const keyboardPreview=nav.querySelector('.ov-prompt-preview');
         for(const [key,index] of [['End',49],['Home',0]]){
