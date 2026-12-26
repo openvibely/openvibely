@@ -263,7 +263,9 @@ window.addEventListener('DOMContentLoaded', async function() {
   check(servers.querySelectorAll('[data-value] svg').length === 2 && !option(unrelated.dataset.server), 'only relevant server icons');
   completed.dataset.projectId = '__all_projects__'; updateCatalog();
   check(option(unrelated.dataset.server), 'All Projects includes other connected servers');
+  option(unrelated.dataset.server).focus();
   completed.dataset.projectId = repo; updateCatalog();
+  check(document.activeElement === serverSearch, 'missing server returns focus to search');
   serverSearch.value = 'MiNI'; serverSearch.dispatchEvent(new Event('input'));
   check(option('local').hidden && !option(id).hidden, 'server name search');
   serverSearch.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
@@ -285,7 +287,9 @@ window.addEventListener('DOMContentLoaded', async function() {
   filter('priority','4').click();
   check(visible().length === 1 && !col('backlog').querySelector('.card').hidden, 'server and priority intersect independently per column');
   filter('priority','4').click();
+  option(id).focus();
   remote.dataset.serverName = 'Renamed'; updateCatalog();
+  check(document.activeElement === option(id), 'catalog refresh restores focus by server ID');
   check(option(id).textContent.includes('Renamed') && option(id).getAttribute('aria-pressed') === 'true', 'rename preserves selection');
   remote.remove(); completed.dataset.projectId = 'batch-project';
   window.openVibelySharedProjects[repo] = ['batch-project']; updateCatalog();
