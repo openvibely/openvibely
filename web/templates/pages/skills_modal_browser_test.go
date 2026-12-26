@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/openvibely/openvibely/web/static"
@@ -116,5 +117,58 @@ func TestBrowserFunctional_SkillEditModalCloseDoesNotLeaveCardFocusOutline(t *te
 		if len(parts) != 4 || parts[0] != "false" || parts[2] != "none" {
 			t.Fatalf("skill card retained modal-close focus outline: %q", state)
 		}
+	})
+}
+
+func TestBrowserFunctional_SkillSearchRestoresCompletePage(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var grew atomic.Bool
+	skills := []SkillCard{{Handle: "first", Name: "First"}, {Handle: "second", Name: "Second"}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/skills" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Query().Get("card_page") == "1" {
+			items := skills
+			if r.URL.Query().Get("search") == "first" {
+				items = items[:1]
+			}
+			w.Header().Set("X-OpenVibely-Card-Page-Has-More", "false")
+			if grew.Load() {
+				if r.URL.Query().Get("search") == "third" {
+					items = []SkillCard{{Handle: "third", Name: "Third"}}
+				} else {
+					w.Header().Set("X-OpenVibely-Card-Page-Has-More", "true")
+				}
+			}
+			_ = SkillsContentForProjectPage(items, true, "default", false).Render(r.Context(), w)
+			return
+		}
+		_ = SkillsPage(nil, "default", skills, true, false).Render(r.Context(), w)
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/skills", "skill-search", func(b *composerFocusCDP) {
+		b.waitFor("skills visible", `String(document.readyState==="complete" && !!document.querySelector('[data-skill-handle="second"]')?.offsetHeight)`, "true")
+		b.evaluate(`window.querySkill = value => {
+		  const input=document.querySelector('[data-card-search]');
+		  input.value=value; input.dispatchEvent(new Event('input',{bubbles:true}));
+		}; window.firstCard=document.querySelector('[data-skill-handle="first"]'); querySkill('first'); 'filtered'`)
+		b.waitFor("filtered list refreshed", `String(!firstCard.isConnected && location.search.includes('search=first'))`, "true")
+		if got := b.evaluate(`(() => {
+		 const second=document.querySelector('[data-skill-handle="second"]');
+		 if (!second || second.offsetHeight) return 'other skill should be hidden in place';
+		 querySkill('');
+		 return second.offsetHeight?'restored':'missing';
+		})()`); got != "restored" {
+			t.Fatal(got)
+		}
+		grew.Store(true)
+		b.evaluate(`querySkill('third'); 'search after growth'`)
+		b.waitFor("server filter after collection grows past one page", `String(!!document.querySelector('[data-skill-handle="third"]')?.offsetHeight)`, "true")
 	})
 }
