@@ -118,15 +118,37 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    assert(local.Settings.Assignments[0].Default && local.Settings.Assignments[1].Revision===4 && local.Settings.Assignments[1].Active,'Dropped assignment edits');
    change(form.Cap,'250');connect.click();await wait();
    assert(requests[4].url.includes('oauth/start') && requests[4].body.Cap===250 && JSON.stringify(requests[4].body.Settings)===JSON.stringify(local.Settings),'OAuth lost management edits');
+   x.close();await wait();
+   const edits=[];
+   window.fetch = async (url, options) => {
+     if (!options?.body) return Response.json([account], {headers:{'X-OV-X-Callback':'http://localhost:'+location.port+'/channels/x/oauth/callback'}});
+     const body=JSON.parse(options.body);edits.push(body);
+     if(body.Operation==='set_app_cap')return Response.json({AppCap:body.AppCap, AppRevision:'changed'});
+     return Response.json({message:'Simulated stale save'},{status:409});
+   };
+   x.openAccount('one','connected');await wait();
+   const setupError=x.querySelector('[data-x-setup-error]');
+   assert(connect.disabled && !setupError.hidden,'Wrong origin allowed reconnect');
+   change(form.AppCap,'2500');connect.click();await wait();
+   assert(edits[0]?.Operation==='set_app_cap' && edits[0].AppCap===2500,'Origin mismatch blocked shared limit save');
+   assert(connect.disabled && !setupError.hidden,'Reconnect enabled after shared limit save');
+   form.Enabled.click();
+   assert(!connect.disabled && setupError.hidden,'Origin mismatch blocked management edits');
+   change(form.Cap,'250');connect.click();await wait();
+   assert(connect.disabled && !setupError.hidden && edits.length===1,'Mixed changes bypassed OAuth origin check');
+   change(form.Cap,String(account.Cap));connect.click();await wait();
+   assert(edits[1]?.Operation==='save_settings' && !edits[1].Settings.Enabled,'Reverting OAuth edit did not restore management save');
    window.openVibelyConfirm=confirm;
    x.close();await wait();
    window.fetch = async (_, options) => {
-     if (!options?.body) return Response.json([]);
+     if (!options?.body) return Response.json([], {headers:{'X-OV-X-Callback':location.origin+'/channels/x/oauth/callback'}});
      const body = JSON.parse(options.body);
      assert(body.Operation === 'lookup_app', 'Unexpected app operation');
      return Response.json({AppCap:body.Client === 'shared' ? 5000 : 0});
    };
    x.openAccount();await wait();
+   const callback = x.querySelector('[data-x-callback]');
+   assert(!callback.hidden && callback.querySelector('input').value === location.origin+'/channels/x/oauth/callback', 'Registration URL missing');
    const enterClient = async client => {
      form.Client.value = client;form.Client.dispatchEvent(new Event('input'));
      assert(connect.disabled, 'Can submit before app lookup');
@@ -137,6 +159,11 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    assert(form.AppCap.value === '5000' && form.AppCap.readOnly && x.querySelector('[data-x-secrets]').hidden, 'Missing cross-project app settings');
    await enterClient('new');
    assert(!form.AppCap.value && !form.AppCap.readOnly && !x.querySelector('[data-x-secrets]').hidden, 'New app fields unavailable');
+   x.close();await wait();
+   window.fetch = async () => Response.json([], {headers:{'X-OV-X-Setup-Error':'Restore x-grant.key'}});
+   x.openAccount();await wait();
+   assert(!x.querySelector('[data-x-fields]').hidden && !form.Client.matches(':disabled') && connect.disabled,'Invalid key hid form or enabled OAuth');
+   assert(x.querySelector('[data-x-setup-error]').textContent==='Restore x-grant.key' && callback.hidden, 'Setup error missing or stale URL');
    x.close();await wait();
    window.fetch = originalFetch;
    const prompt = () => field('delete_channel_confirm_modal').querySelector('p').textContent.trim();
@@ -200,5 +227,36 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL, "channel-config-dismissal", func(b *composerFocusCDP) {
 		b.waitFor("channel dialog dismissal", `(function(){var result=document.getElementById('reconnect-result');return result && (result.getAttribute('data-test-error') || result.getAttribute('data-test-result')) || 'pending';})()`, "pass")
+	})
+}
+
+func TestBrowserFunctional_XDesktopOAuth(t *testing.T) {
+	var buf bytes.Buffer
+	if err := SettingsContent(defaultChannelsSettingsView("project-1")).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	fixture := `<!doctype html><html data-openvibely-native-window="true"><body><script>
+ const account={Connection:{ID:'one',Revision:1,Enabled:true,Scope:'app',DisplayName:'company'},Options:{},Assignment:{Default:false},Cap:100,Estimate:1,AppCap:500};
+ window.fetch=async (url,options)=>{
+   if (!options?.body) return Response.json([account],{headers:{'X-OV-X-Callback':'http://127.0.0.1:9111/channels/x/oauth/callback'}});
+   const body=JSON.parse(options.body);
+   if(url==='/channels/x/oauth/desktop?project_id=project-1' && body.Connection==='one') return Response.json({state:'desktop-flow'});
+   if(url==='/channels/x/oauth/status?project_id=project-1' && body.State==='desktop-flow') return Response.json({status:'connected',id:'one'});
+   throw Error('Unexpected request '+url);
+ };
+ </script>` + buf.String() + `<script>
+ const modal=document.getElementById('x_config_modal');
+ if(location.pathname!=='/channels'){
+  modal.openAccount('one','connected');
+  setTimeout(()=>modal.querySelector('[form="x-consent"]').click(),100);
+ }
+ </script></body></html>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(fixture))
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL, "x-desktop-oauth", func(b *composerFocusCDP) {
+		b.waitFor("desktop account refresh", `location.pathname==='/channels' && location.search==='?project_id=project-1' && document.querySelector('#x_config_modal[open] [data-x-message]')?.textContent || 'pending'`, "Connected @company")
 	})
 }

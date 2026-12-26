@@ -27,6 +27,9 @@
         },
         create(host) {
             const panes = new Map();
+            // At most one set per host. Snapshot by request so concurrent
+            // opens can finish out of order without mixing markup.
+            let bundle;
             // Only inactive, unpinned panes count against the rendered-page budget.
             const inactive = new Map();
             const expiry = 30 * 60 * 1000;
@@ -284,8 +287,9 @@
                         pane.element.replaceChildren(loading);
                     }
                     let response;
+                    const previous = bundle;
                     try {
-                        response = await fetch(url, {signal: request.signal, headers: {'HX-Request': 'true', 'X-Task-Pane': '1'}, credentials: 'same-origin'});
+                        response = await fetch(url, {signal: request.signal, headers: {'HX-Request': 'true', 'X-Task-Pane': '1', 'X-OV-Pane-Blocks': previous?.key || 'init'}, credentials: 'same-origin'});
                     } catch (error) {
                         // A transport failure need not displace an already usable draft.
                         if (pane.loaded) return;
@@ -310,7 +314,15 @@
                     }
                     let html;
                     try {
-                        html = await response.text();
+                        const key = response.headers.get('X-OV-Pane-Blocks');
+                        if (!key) html = await response.text();
+                        else {
+                            const {parts, blocks} = await response.json();
+                            const shared = blocks || (previous?.key === key && previous.blocks);
+                            if (!Array.isArray(shared) || parts.length !== shared.length + 1) throw new Error('Invalid task pane');
+                            html = parts.map((part, i) => part + (shared[i] || '')).join('');
+                            if (blocks && !request.signal.aborted) bundle = {key, blocks};
+                        }
                     } catch (error) {
                         // A download can fail after successful headers. Leave the refresh pending.
                         if (pane.loaded) return;

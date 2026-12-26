@@ -48,6 +48,7 @@ type Handler struct {
 	diffChunks                 diffChunkCache
 	channelOAuthMu             sync.Mutex
 	channelOAuthFlows          map[string]channelOAuthFlow
+	xDesktopFlows              map[string]xDesktopFlow // protected by channelOAuthMu
 	runIdentities              persistence.RunIdentityStore
 	organizationSvc            *service.OrganizationService
 	projectAccessSvc           *service.ProjectAccessService
@@ -1143,6 +1144,9 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/channels/discord/remove", h.handleDiscordRemove)
 	e.POST("/channels/discord/test", h.handleDiscordTest)
 	e.POST("/channels/x/oauth/start", h.xAccountsAPI)
+	e.POST("/channels/x/oauth/desktop", h.xAccountsAPI)
+	e.POST("/channels/x/oauth/status", h.xAccountsAPI)
+	e.GET("/channels/x/oauth/continue", h.xAccountsAPI)
 	e.GET("/channels/x/oauth/callback", h.xAccountsAPI)
 	e.GET("/channels/x/accounts", h.xAccountsAPI)
 	e.POST("/channels/x/accounts", h.xAccountsAPI)

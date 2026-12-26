@@ -78,9 +78,9 @@ func desktopAssetProxy(backendURL *url.URL) http.Handler {
 		// Translate authentication, organization, and saved-server origin checks. Other
 		// native routes use the original Wails origin for their capabilities.
 		if trusted && desktopAuthPath(r.URL.Path) {
-			// WebKit omits both headers on same-origin XMLHttpRequest (HTMX).
-			// This handler is reached only through Wails, never over HTTP.
-			if r.Header.Get("Origin") == "" && r.Header.Get("Referer") == "" {
+			// WebKit can omit Origin with or without a Referer. desktopTrustedRequest
+			// has already validated the Referer when it was supplied.
+			if r.Header.Get("Origin") == "" {
 				r.Header.Set("Origin", backendURL.Scheme+"://"+r.Host)
 			}
 			for _, header := range []string{"Origin", "Referer"} {
@@ -217,5 +217,6 @@ func desktopOriginMatches(u *url.URL, host string) bool {
 }
 
 func desktopAuthPath(path string) bool {
-	return path == "/servers" || strings.HasPrefix(path, "/servers/") || path == "/login" || path == "/logout" || path == "/invite" || path == "/settings/account" || path == "/organization" || strings.HasPrefix(path, "/organization/")
+	return path == "/channels/x/oauth/desktop" || path == "/channels/x/oauth/status" ||
+		path == "/servers" || strings.HasPrefix(path, "/servers/") || path == "/login" || path == "/logout" || path == "/invite" || path == "/settings/account" || path == "/organization" || strings.HasPrefix(path, "/organization/")
 }

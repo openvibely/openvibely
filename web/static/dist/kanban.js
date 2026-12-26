@@ -388,6 +388,10 @@
             });
     }
     let searchTimer = 0;
+    function applySearch() {
+        window.kanbanClearSelection();
+        refresh();
+    }
     function setSearchOpen(search, open, focus = true) {
         const input = search.querySelector('[data-kanban-search-input]');
         if (!open && input.value.trim()) return false;
@@ -442,7 +446,11 @@
     document.addEventListener('input', event => {
         if (!event.target.matches || !event.target.matches('[data-kanban-search-input]')) return;
         clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => { window.kanbanClearSelection(); refresh(); }, 150);
+        // Search is local. Only coalesce edits when composition is in progress
+        // or a large board makes updating every card on each key expensive.
+        const board = document.getElementById('kanban-board');
+        if (!event.isComposing && board && !board.getElementsByClassName('card').item(50)) applySearch();
+        else searchTimer = setTimeout(applySearch, 150);
     });
     document.addEventListener('keydown', event => {
         if (event.key !== 'Escape' || !event.target.matches || !event.target.matches('[data-kanban-search-input]')) return;

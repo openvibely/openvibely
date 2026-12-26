@@ -31,7 +31,7 @@ func setupXGrant(t *testing.T, env *teststores.Env, base *XService, project stri
 	router.ConfigureConnections(db, manager, db.Authorize)
 	base.channelMessageRouter = router
 	api := &xfixture.API{}
-	x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+	x := OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
 	x.SetAlertService(NewAlertService(env.Alerts, nil))
 	c := channel.Connection{ID: "idle", Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: "11", Config: `{"Scopes":["tweet.read"]}`}
 	token := xToken{Access: "old", Refresh: "refresh-11", Until: time.Now().Add(ttl).Unix(), Scope: "tweet.read"}
@@ -66,7 +66,7 @@ func TestXRefreshFailureClassification(t *testing.T) {
 			require.NoError(t, e)
 			require.Equal(t, g.Token, saved.Token)
 			api.Hook = nil
-			restart := NewXAccounts(x.db, x.base, xfixture.Key, xfixture.Redirect, api)
+			restart := OpenXAccounts(t.Context(), x.db, x.base, xfixture.Redirect, xfixture.LoadKey, api)
 			switch tc.name {
 			case "revoked":
 				require.ErrorIs(t, err, channel.ErrTerminal)
@@ -129,7 +129,7 @@ func TestXRefreshUnauthorized(t *testing.T) {
 
 func TestXRefreshIdleSharedLease(t *testing.T) {
 	ctx, x, api, g, _ := setupXRefresh(t, 30*time.Minute)
-	other := NewXAccounts(x.db, x.base, xfixture.Key, xfixture.Redirect, api)
+	other := OpenXAccounts(t.Context(), x.db, x.base, xfixture.Redirect, xfixture.LoadKey, api)
 	worker := NewOAuthRefreshService(nil, nil)
 	checked := make(chan error, 2)
 	for _, accounts := range []*XAccounts{x, other} {
