@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/openvibely/openvibely/internal/applog"
@@ -1436,12 +1437,36 @@ func (s *GitHubService) githubTreePathEntry(ctx context.Context, token string, r
 	return githubTreeEntry{}, false, nil
 }
 
+// Keep inline text small enough to avoid turning a batch of files into an
+// unbounded tree request. These are local budgets, not GitHub API limits.
+const (
+	githubTreeInlineFileBytes = 64 << 10
+	githubTreeInlineBudget    = 2 << 20
+)
+
+// GitHub accepts either content or sha for a blob. JSON strings cannot
+// round-trip arbitrary bytes, so binary and special files keep using blobs.
+func inlineTreeContent(change githubBranchChange, remaining int) (string, int) {
+	if (change.Mode != "100644" && change.Mode != "100755") ||
+		len(change.Content) > githubTreeInlineFileBytes || len(change.Content) > remaining ||
+		!utf8.Valid(change.Content) || bytes.IndexByte(change.Content, 0) >= 0 {
+		return "", 0
+	}
+	text := string(change.Content)
+	encoded, _ := json.Marshal(text)
+	if len(encoded) > remaining {
+		return "", 0
+	}
+	return text, len(encoded)
+}
+
 func (s *GitHubService) createGitHubTree(ctx context.Context, token string, repo *GitHubRepoRef, baseTreeSHA string, changes []githubBranchChange) (string, error) {
 	// Preserve deterministic original ordering of the tree entries. Each blob
 	// SHA is written back into the entry at its original index, so parallel
 	// uploads never reorder the tree or misattribute a SHA to the wrong path.
 	tree := make([]map[string]any, len(changes))
 	blobIndexes := make([]int, 0, len(changes))
+	remaining := githubTreeInlineBudget
 	for i, change := range changes {
 		entryType := "blob"
 		if change.Delete {
@@ -1450,33 +1475,63 @@ func (s *GitHubService) createGitHubTree(ctx context.Context, token string, repo
 		entry := map[string]any{"path": change.Path, "mode": change.Mode, "type": entryType}
 		if change.Delete {
 			entry["sha"] = nil
+		} else if text, cost := inlineTreeContent(change, remaining); cost > 0 {
+			entry["content"] = text
+			remaining -= cost
 		} else {
 			blobIndexes = append(blobIndexes, i)
 		}
 		tree[i] = entry
 	}
 
-	// Deletion-only changes never start blob workers.
-	if len(blobIndexes) > 0 {
-		group, groupCtx := errgroup.WithContext(ctx)
-		group.SetLimit(githubTreeBlobUploadConcurrency)
-		for _, idx := range blobIndexes {
-			idx := idx
-			change := changes[idx]
-			group.Go(func() error {
-				blobSHA, err := s.createGitHubBlob(groupCtx, token, repo, change.Content)
-				if err != nil {
-					return fmt.Errorf("creating blob for %s: %w", change.Path, err)
-				}
-				tree[idx]["sha"] = blobSHA
-				return nil
-			})
+	upload := func(indexes []int) error {
+		// Deletion-only changes never start blob workers.
+		if len(indexes) > 0 {
+			group, groupCtx := errgroup.WithContext(ctx)
+			group.SetLimit(githubTreeBlobUploadConcurrency)
+			for _, idx := range indexes {
+				idx := idx
+				change := changes[idx]
+				group.Go(func() error {
+					blobSHA, err := s.createGitHubBlob(groupCtx, token, repo, change.Content)
+					if err != nil {
+						return fmt.Errorf("creating blob for %s: %w", change.Path, err)
+					}
+					tree[idx]["sha"] = blobSHA
+					return nil
+				})
+			}
+			if err := group.Wait(); err != nil {
+				return publishStepError("upload file contents for branch", "", err)
+			}
 		}
-		if err := group.Wait(); err != nil {
-			return "", publishStepError("upload file contents for branch", "", err)
+
+		return nil
+	}
+	if err := upload(blobIndexes); err != nil {
+		return "", err
+	}
+	sha, err := s.postGitHubTree(ctx, token, repo, baseTreeSHA, tree)
+	// A proxy or enterprise instance may enforce a smaller request limit.
+	// Only retry an explicit 413, never a dropped connection or ambiguous write.
+	var response *httpretry.ResponseError
+	if remaining == githubTreeInlineBudget || !errors.As(err, &response) || response.StatusCode != http.StatusRequestEntityTooLarge {
+		return sha, err
+	}
+	blobIndexes = blobIndexes[:0]
+	for i, entry := range tree {
+		if _, ok := entry["content"]; ok {
+			delete(entry, "content")
+			blobIndexes = append(blobIndexes, i)
 		}
 	}
+	if err := upload(blobIndexes); err != nil {
+		return "", err
+	}
+	return s.postGitHubTree(ctx, token, repo, baseTreeSHA, tree)
+}
 
+func (s *GitHubService) postGitHubTree(ctx context.Context, token string, repo *GitHubRepoRef, baseTreeSHA string, tree []map[string]any) (string, error) {
 	payload := map[string]any{"base_tree": baseTreeSHA, "tree": tree}
 	body, _ := json.Marshal(payload)
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/git/trees", githubAPIBaseURLForRepo(repo, s.apiBaseURL), url.PathEscape(repo.Owner), url.PathEscape(repo.Name))

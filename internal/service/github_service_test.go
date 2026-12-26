@@ -2394,7 +2394,6 @@ func TestPublishBranchPublishesCleanCommittedLocalBranchChanges(t *testing.T) {
 
 	remoteBaseSHA := "1111111111111111111111111111111111111111"
 	remoteBranchSHA := "2222222222222222222222222222222222222222"
-	var sawBlob bool
 	var sawTree bool
 	var sawCommit bool
 	var sawRef bool
@@ -2414,18 +2413,11 @@ func TestPublishBranchPublishesCleanCommittedLocalBranchChanges(t *testing.T) {
 			_, _ = w.Write([]byte(`{"tree":{"sha":"old-remote-tree"}}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/openvibely/openvibely/compare/"+remoteBaseSHA+"..."+remoteBranchSHA:
 			_, _ = w.Write([]byte(`{"status":"ahead"}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/repos/openvibely/openvibely/git/blobs":
-			sawBlob = true
-			body, _ := io.ReadAll(r.Body)
-			if !strings.Contains(string(body), base64.StdEncoding.EncodeToString([]byte("committed branch update\n"))) {
-				t.Fatalf("expected committed README content in blob payload, got %s", string(body))
-			}
-			_, _ = w.Write([]byte(`{"sha":"blob-readme"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/openvibely/openvibely/git/trees":
 			sawTree = true
 			body, _ := io.ReadAll(r.Body)
 			text := string(body)
-			if !strings.Contains(text, `"base_tree":"base-tree"`) || !strings.Contains(text, `"path":"README.md"`) {
+			if !strings.Contains(text, `"base_tree":"base-tree"`) || !strings.Contains(text, `"path":"README.md"`) || !strings.Contains(text, `"content":"committed branch update\n"`) {
 				t.Fatalf("unexpected tree payload: %s", text)
 			}
 			_, _ = w.Write([]byte(`{"sha":"new-tree"}`))
@@ -2467,8 +2459,8 @@ func TestPublishBranchPublishesCleanCommittedLocalBranchChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("PublishBranch returned error: %v", err)
 	}
-	if !sawBlob || !sawTree || !sawCommit || !sawRef {
-		t.Fatalf("expected blob/tree/commit/ref API calls, got blob=%v tree=%v commit=%v ref=%v", sawBlob, sawTree, sawCommit, sawRef)
+	if !sawTree || !sawCommit || !sawRef {
+		t.Fatalf("expected tree/commit/ref API calls, got tree=%v commit=%v ref=%v", sawTree, sawCommit, sawRef)
 	}
 }
 
@@ -3943,7 +3935,7 @@ func TestCreateGitHubTreeParallelBlobUploadsOverlapWithinBound(t *testing.T) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/git/blobs"):
 			count := atomic.AddInt32(&blobCount, 1)
-			content := decodeBlobContent(t, body)
+			content := strings.TrimPrefix(decodeBlobContent(t, body), "\x00")
 
 			mu.Lock()
 			inFlight++
@@ -3984,7 +3976,7 @@ func TestCreateGitHubTreeParallelBlobUploadsOverlapWithinBound(t *testing.T) {
 	for i := range changes {
 		changes[i] = githubBranchChange{
 			Path:    fmt.Sprintf("dir/file-%02d.txt", i),
-			Content: []byte(fmt.Sprintf("content-%02d", i)),
+			Content: []byte(fmt.Sprintf("\x00content-%02d", i)),
 			Mode:    "100644",
 		}
 	}
@@ -4129,7 +4121,7 @@ func TestCreateGitHubTreeCancelsRemainingWorkOnBlobFailure(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/git/blobs"):
-			content := decodeBlobContent(t, body)
+			content := strings.TrimPrefix(decodeBlobContent(t, body), "\x00")
 			switch content {
 			case "blocked":
 				blockedOnce.Do(func() { close(blockedStarted) })
@@ -4165,11 +4157,11 @@ func TestCreateGitHubTreeCancelsRemainingWorkOnBlobFailure(t *testing.T) {
 
 	svc := newTreeTestGitHubService(server.URL)
 	changes := []githubBranchChange{
-		{Path: "blocked.txt", Content: []byte("blocked"), Mode: "100644"},
-		{Path: "broken/path.txt", Content: []byte("boom"), Mode: "100644"},
-		{Path: "peer-1.txt", Content: []byte("peer-1"), Mode: "100644"},
-		{Path: "peer-2.txt", Content: []byte("peer-2"), Mode: "100644"},
-		{Path: "queued.txt", Content: []byte("queued"), Mode: "100644"},
+		{Path: "blocked.txt", Content: []byte("\x00blocked"), Mode: "100644"},
+		{Path: "broken/path.txt", Content: []byte("\x00boom"), Mode: "100644"},
+		{Path: "peer-1.txt", Content: []byte("\x00peer-1"), Mode: "100644"},
+		{Path: "peer-2.txt", Content: []byte("\x00peer-2"), Mode: "100644"},
+		{Path: "queued.txt", Content: []byte("\x00queued"), Mode: "100644"},
 	}
 
 	_, err := svc.createGitHubTree(context.Background(), "token", &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, "base-tree", changes)
@@ -4193,7 +4185,7 @@ func TestCreateGitHubTreeCancelsRemainingWorkOnBlobFailure(t *testing.T) {
 }
 
 // benchmarkCreateGitHubTree exercises createGitHubTree against a delayed mock so
-// the parallel upload path is measured for representative file counts.
+// the request cost is measured for representative text file counts.
 func benchmarkCreateGitHubTree(b *testing.B, fileCount int) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
