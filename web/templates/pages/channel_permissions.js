@@ -480,11 +480,7 @@
     }
     function operation(text, eligible, run, active = false) {
       if (!eligible.length) return;
-      const b = button(
-        text + (eligible.length < selected.size ? ` (${eligible.length} eligible)` : ''),
-        () => run(eligible),
-        wide + (active ? ' btn-active' : ''),
-      );
+      const b = button(text, () => run(eligible), wide + (active ? ' btn-active' : ''));
       if (active) b.setAttribute('aria-pressed', 'true');
       items.push(b);
       return b;

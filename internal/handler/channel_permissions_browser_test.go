@@ -244,7 +244,8 @@ func TestChannelPermissionsBrowserFilteredBulk(t *testing.T) {
   sourceFilter('All','Mode overridden');q('.cp-check').click();pick('Permission','inbound.sender');
   const resetSender=async id=>{
     q('[data-field-id*="'+id+'"][data-field-id*="inbound.sender"]').click();
-    Array.from(q('.cp-popup').querySelectorAll('button')).find(b=>b.textContent.startsWith('Use defaults')).click();
+    assert(!q('.cp-popup').textContent.includes('eligible'),'bulk count in individual dropdown');
+    click('Use defaults');
     await wait(()=>!root.inert);
   };
   await resetSender('account00'); // Still matches on the other field only.
