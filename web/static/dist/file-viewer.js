@@ -78,7 +78,46 @@
    frame.addEventListener('load',reveal,{once:true});
   });
  }
+ // JSON Lines records are independent. Keep the entire source in the DOM
+ // for Find and Copy, but only tokenize batches as they come into view.
+ let jsonLinesObserver;
+ function highlightFile(code){
+  const hljs=window.hljs;
+  if(!hljs)return;
+  if(!/\.(jsonl|ndjson)$/i.test(code.closest('[data-file-viewer]')?.dataset.fileName)||!hljs.getLanguage('json')){
+   hljs.highlightElement(code);return;
+  }
+  code.classList.add('language-json');
+  const source=code.textContent;
+  if(source.length<16384||!window.IntersectionObserver){hljs.highlightElement(code);return}
+  function color(part){
+   part.className='language-json';hljs.highlightElement(part);part.classList.remove('hljs');
+  }
+  jsonLinesObserver=new IntersectionObserver((entries,observer)=>{
+   for(const {target,isIntersecting} of entries){
+    if(!isIntersecting||!target.isConnected)continue;
+    observer.unobserve(target);
+    // Replacing a selected text node would clear a user's selection.
+    const selection=window.getSelection();
+    if(!selection||selection.isCollapsed||!selection.containsNode(target,true))color(target);
+   }
+  });
+  code.replaceChildren();code.classList.add('hljs');
+  let start=0;
+  while(start<source.length){
+   let end=start;
+   for(let i=0;i<48;i++){
+    end=source.indexOf('\n',end)+1;
+    if(!end){end=source.length;break}
+   }
+   const part=document.createElement('span');
+   part.textContent=source.slice(start,end);code.append(part);
+   if(!start)color(part);else jsonLinesObserver.observe(part);
+   start=end;
+  }
+ }
  function clear(){
+  jsonLinesObserver?.disconnect();jsonLinesObserver=null;
   restoreHTML();
   svgPreview?.dispose();svgPreview=null;
   dialog.querySelectorAll('header [data-sheet-tabs],header [data-sheet-count]').forEach(node=>node.remove());
@@ -121,7 +160,7 @@
    if(codeBlocks.length)await window.ensureFileHighlighting();
    if(template.content.querySelector('[data-file-markdown]'))await window.ensureConversationRenderer();
    if(id!==ticket||!dialog.open)return;
-   codeBlocks.forEach(code=>window.hljs?.highlightElement(code));
+   codeBlocks.forEach(highlightFile);
    template.content.querySelectorAll('[data-file-markdown]').forEach(node=>{node.innerHTML=window.renderChatMarkdown(node.textContent)});
    const canvas=item.element?.closest('.file-html-canvas')||item.element?.nextElementSibling;
    const liveFrame=canvas?.classList.contains('file-html-canvas')?canvas.querySelector('iframe'):null;
