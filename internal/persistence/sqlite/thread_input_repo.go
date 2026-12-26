@@ -411,8 +411,8 @@ func (r *ThreadInputRepo) SubscribeSteeringWakeups(activeExecutionID string) (<-
 	listeners[wakeup] = struct{}{}
 	r.steeringWakeupsMu.Unlock()
 
-	// Register before checking the database so a steer created in either side
-	// of this boundary is observed. Duplicate notifications are coalesced.
+	// A concurrent notification can fill the slot before the query returns.
+	// The caller cannot drain it until we return the channel.
 	var pending int
 	err := r.db.QueryRowContext(context.Background(), `
 		SELECT EXISTS(
@@ -433,7 +433,7 @@ func (r *ThreadInputRepo) SubscribeSteeringWakeups(activeExecutionID string) (<-
 		activeExecutionID,
 	).Scan(&pending)
 	if err == nil && pending != 0 {
-		wakeup <- struct{}{}
+		signalSteeringWakeup(wakeup)
 	}
 
 	return wakeup, func() {
@@ -454,10 +454,14 @@ func (r *ThreadInputRepo) notifySteeringWakeups(activeExecutionID string) {
 	r.steeringWakeupsMu.Lock()
 	defer r.steeringWakeupsMu.Unlock()
 	for wakeup := range r.steeringWakeups[strings.TrimSpace(activeExecutionID)] {
-		select {
-		case wakeup <- struct{}{}:
-		default:
-		}
+		signalSteeringWakeup(wakeup)
+	}
+}
+
+func signalSteeringWakeup(wakeup chan<- struct{}) {
+	select {
+	case wakeup <- struct{}{}:
+	default:
 	}
 }
 
