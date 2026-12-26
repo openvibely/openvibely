@@ -22,7 +22,7 @@ func ConfigureBrowserStorage(t testing.TB, cmd *exec.Cmd) {
 		return
 	}
 	root := t.TempDir()
-	profile, cache, scratch := filepath.Join(root, "profile"), filepath.Join(root, "cache"), filepath.Join(root, "tmp")
+	scratch := filepath.Join(root, "tmp")
 	if runtime.GOOS == "linux" {
 		// Chrome adds com.google.Chrome.XXXXXX/SingletonSocket to TMPDIR.
 		// Linux Unix socket paths are limited to 108 bytes, so neither a test
@@ -38,6 +38,12 @@ func ConfigureBrowserStorage(t testing.TB, cmd *exec.Cmd) {
 			}
 		})
 	}
+	configureBrowserDirs(t, cmd, root, scratch)
+}
+
+func configureBrowserDirs(t testing.TB, cmd *exec.Cmd, root, scratch string) {
+	t.Helper()
+	profile, cache := filepath.Join(root, "profile"), filepath.Join(root, "cache")
 	for _, dir := range []string{profile, cache, scratch} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatalf("create browser storage: %v", err)

@@ -344,7 +344,20 @@ func (c *composerFocusCDP) navigateHistory(delta int) {
 	c.call("Page.navigateToHistoryEntry", map[string]any{"entryId": history.Entries[target].ID}, nil)
 }
 
+var batchedFixturePage func(*testing.T, *exec.Cmd, func(string))
+
 func runComposerFocusCDP(t *testing.T, chrome, targetURL, profileName string, run func(*composerFocusCDP)) {
+	t.Helper()
+	if batchedFixturePage != nil && strings.HasPrefix(t.Name(), "TestBrowserFunctional_") {
+		batchedFixturePage(t, fixtureChromeCommand(chrome), func(endpoint string) {
+			runFixtureTarget(t, endpoint, targetURL, run)
+		})
+		return
+	}
+	runDedicatedComposerFocusCDP(t, chrome, targetURL, profileName, run)
+}
+
+func runDedicatedComposerFocusCDP(t *testing.T, chrome, targetURL, profileName string, run func(*composerFocusCDP)) {
 	t.Helper()
 	port, stop := launchFixtureChrome(t, chrome, profileName)
 	defer stop()
@@ -408,6 +421,15 @@ func TestBrowserFunctional_IsolatedFixturePages(t *testing.T) {
 	}
 }
 
+func fixtureChromeCommand(chrome string) *exec.Cmd {
+	return exec.Command(chrome,
+		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
+		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
+		"--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
+	)
+}
+
 func launchFixtureChrome(t *testing.T, chrome, profileName string) (int, func()) {
 	t.Helper()
 	debugListener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -429,14 +451,8 @@ func launchFixtureChrome(t *testing.T, chrome, profileName string) (int, func())
 		t.Fatalf("create Chrome stderr: %v", err)
 	}
 	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
-		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-		fmt.Sprintf("--remote-debugging-port=%d", debugPort),
-		"about:blank",
-	)
+	cmd := fixtureChromeCommand(chrome)
+	cmd.Args = append(cmd.Args, fmt.Sprintf("--remote-debugging-port=%d", debugPort), "about:blank")
 	cmd.Stderr = stderrFile
 	if err := startBrowserProcess(t, cmd); err != nil {
 		t.Fatalf("start Chrome: %v", err)
@@ -476,11 +492,16 @@ func runFixturePage(t *testing.T, debugPort int, targetID, targetURL string, run
 		t.Fatalf("find Chrome debugging page target %q", targetID)
 	}
 
+	runFixtureTarget(t, target.WebSocketDebuggerURL, targetURL, run)
+}
+
+func runFixtureTarget(t *testing.T, endpoint, targetURL string, run func(*composerFocusCDP)) {
+	t.Helper()
 	// Some fixtures perform several independent 15-second condition waits. Keep
 	// the connection lifetime from expiring underneath a later wait.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, target.WebSocketDebuggerURL, nil)
+	conn, _, err := websocket.Dial(ctx, endpoint, nil)
 	if err != nil {
 		t.Fatalf("connect to Chrome debugging target: %v", err)
 	}

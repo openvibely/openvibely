@@ -1560,7 +1560,8 @@ func TestBrowserFunctional_BreadcrumbStationaryPointerDistinguishesSelection(t *
 		_ = TaskDetailPage([]models.Project{{ID: task.ProjectID, Name: "Project"}}, task, nil, nil, nil, nil, nil, nil, "details", nil).Render(r.Context(), w)
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/tasks/hover-task", "breadcrumb-pointer", func(b *composerFocusCDP) {
+	// Headless incognito contexts draw a different native focus ring.
+	runDedicatedComposerFocusCDP(t, chrome, server.URL+"/tasks/hover-task", "breadcrumb-pointer", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1500, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		// Stylesheets and the sidebar move the breadcrumb until the page finishes loading.
 		b.waitFor("breadcrumb", `String(document.readyState==='complete' && !!document.querySelector('[data-breadcrumb-selector-button]'))`, "true")
