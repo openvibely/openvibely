@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -200,7 +199,7 @@ func TestTaskMovePullRequestImportIsAtomic(t *testing.T) {
 // Production repositories read through a query-only pool. Handoff writes must
 // use the registered writer, not the repository's reader connection directly.
 func TestTaskMoveDedicatedWriter(t *testing.T) {
-	connections, err := database.NewReadWrite(filepath.Join(t.TempDir(), "handoff.db"))
+	connections, err := database.NewReadWrite(poolTestPath(t, "handoff.db"))
 	require.NoError(t, err)
 	defer connections.Close()
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)

@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"path/filepath"
 	"sync"
 	"testing"
 
@@ -414,7 +413,7 @@ func TestXToggleAndReauthorizationPreserveRestrictedOutboundTargets(t *testing.T
 }
 
 func TestXThreadProgressSurvivesRestart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "thread.db")
+	path := poolTestPath(t, "thread.db")
 	db, err := database.New(path)
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
