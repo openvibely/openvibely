@@ -102,7 +102,7 @@ templ searchableSelectorScript() {
 	@searchableSelectorScriptOnce.Once() {
 	<script>
 		(function() {
-			var controllerVersion = 36;
+			var controllerVersion = 38;
 			var previousController = window.openVibelySearchableSelectorController;
 			document.querySelectorAll('[data-searchable-selector-search]').forEach(function(input) { input.type = 'text'; });
 			document.querySelectorAll('[data-project-selector-clear]').forEach(function(control) { control.remove(); });
@@ -181,21 +181,22 @@ templ searchableSelectorScript() {
             const breadcrumbSections = new WeakMap();
             function previewBreadcrumbs(root, fresh) {
                 const kind = root?.dataset.searchableSelectorKind;
-                if (kind !== 'Task' && kind !== 'Automation') return;
-                const list = root.querySelector('[data-complete-task-list], [data-complete-automation-list]');
+                if (kind !== 'Task' && kind !== 'Automation' && kind !== 'Custom page') return;
+                const list = root.querySelector('[data-complete-task-list], [data-complete-automation-list], [data-complete-page-list]');
                 if (!list) return;
                 const state = nodes(root);
                 if (!state.dialog.open) return;
                 let sections = breadcrumbSections.get(list);
                 if (fresh) {
-                    // Automation results have no group headers. The two selectors
-                    // use the same ranking within a group.
-                    sections = kind === 'Automation' ? [{items:[]}] : [];
+                    // Only tasks have group headers. Keep server order within each rank.
+                    sections = kind === 'Task' ? [] : [{items:[]}];
                     for (const row of list.children) {
                         if (row.hasAttribute('data-breadcrumb-selector-section')) {
                             sections.push({heading:row, label:row.textContent, items:[]});
                         } else {
                             const title = row.querySelector('[data-selector-title]').textContent;
+                            // Page titles use Go's Unicode case folding on the server.
+                            if (kind === 'Custom page' && /[^ -~]/.test(title)) return;
                             sections[sections.length-1].items.push({row, name:title.replace(/[A-Z]/g, c => c.toLowerCase())});
                         }
                     }
@@ -224,7 +225,7 @@ templ searchableSelectorScript() {
                 if (!rows.length) {
                     const empty = document.createElement('div');
                     empty.className = 'px-3 py-8 text-center';
-                    empty.textContent = kind === 'Automation' ? 'No automations found' : 'No tasks found';
+                    empty.textContent = kind === 'Custom page' ? 'No Custom pages found' : kind === 'Automation' ? 'No automations found' : 'No tasks found';
                     list.append(empty);
                 }
                 list.parentElement.scrollTop = 0;
@@ -285,7 +286,7 @@ templ searchableSelectorScript() {
             function open(root, event) { if (root) selectorMenu(root).open(event); }
 			function hideSelector(root) {
 				var state = nodes(root);
-                breadcrumbSections.delete(root.querySelector('[data-complete-task-list], [data-complete-automation-list]'));
+                breadcrumbSections.delete(root.querySelector('[data-complete-task-list], [data-complete-automation-list], [data-complete-page-list]'));
                 // Native dialog closure restores focus synchronously. Suppress the
                 // return outline before that focus event, not afterward.
                 if (state.button && root.__selectorKeyboard) {
