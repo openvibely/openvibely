@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -128,29 +129,37 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 		{"lazy list line before fence", "1. Step one\ncontinued lazily\n\n    ```mermaid\n    flowchart TD\n     A[Start] --> B[End]\n", "    ```\n\n2. Step two"},
 		{"tab after list marker", "1.\t```mermaid\n    flowchart TD\n     A[Start] --> B[End]\n", "    ```\n\nAfter"},
 	}
-	for _, nc := range nested {
-		t.Run("nested fence "+nc.name, func(t *testing.T) {
-			phase.Store(0)
-			runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-live-chat-nested", func(browser *composerFocusCDP) {
-				browser.waitFor("chat page", `String(document.readyState==='complete'&&!!document.getElementById('chat-messages')&&typeof window.renderMermaidDiagrams==='function'&&typeof window._chatLiveEventHandlers?.chatEvent==='function')`, "true")
-				phase.Store(1)
-				browser.evaluate(`(function(){window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{type:'chat_new_message',project_id:'` + project.ID + `',exec_id:'` + execID + `',message:'diagram',source:'web'}}));return 'ok';})()`)
-				browser.waitFor("live stream", `String(!!window.__terminalStreamFor('`+execID+`'))`, "true")
-				pair := `document.getElementById('chat-execution-` + execID + `')`
-				emit := func(text string) {
-					j, _ := json.Marshal(text)
-					browser.evaluate(`(function(){window.__terminalStreamFor('` + execID + `').emit('message',` + string(j) + `);return 'ok';})()`)
-				}
-				emit(nc.open)
-				browser.waitFor("open nested fence shown as code", `String(!!`+pair+`.querySelector('code.language-mermaid'))`, "true")
-				if got := browser.evaluateAwait(`(async function(){await new Promise(r=>setTimeout(r,500));var p=` + pair + `;return !!p.querySelector('.chat-mermaid')+':'+!!p.querySelector('[data-mermaid-error]')})()`); got != "false:false" {
-					t.Fatalf("open nested fence rendered or errored (diagram:error) = %s", got)
-				}
-				emit(nc.close)
-				browser.waitFor("nested diagram rendered while running", `(function(){var p=`+pair+`;return p.getAttribute('data-exec-status')+':'+!!p.querySelector('.chat-mermaid img')+':'+!!p.querySelector('[data-mermaid-error]')})()`, "running:true:false")
-			})
+	// Each fence gets a separate live execution in one conversation. Reuse
+	// the page and renderer, but always check the current execution's DOM.
+	t.Run("nested fences", func(t *testing.T) {
+		phase.Store(0)
+		runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-live-chat-nested", func(browser *composerFocusCDP) {
+			browser.waitFor("chat page", `String(document.readyState==='complete'&&!!document.getElementById('chat-messages')&&typeof window.renderMermaidDiagrams==='function'&&typeof window._chatLiveEventHandlers?.chatEvent==='function')`, "true")
+			phase.Store(1)
+			for i, nc := range nested {
+				t.Run(nc.name, func(t *testing.T) {
+					parent := browser.t
+					browser.t = t
+					defer func() { browser.t = parent }()
+					execID := fmt.Sprintf("nested-%d", i)
+					browser.evaluate(`(function(){window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{type:'chat_new_message',project_id:'` + project.ID + `',exec_id:'` + execID + `',message:'diagram',source:'web'}}));return 'ok';})()`)
+					browser.waitFor("live stream", `String(!!window.__terminalStreamFor('`+execID+`'))`, "true")
+					pair := `document.getElementById('chat-execution-` + execID + `')`
+					emit := func(text string) {
+						j, _ := json.Marshal(text)
+						browser.evaluate(`(function(){window.__terminalStreamFor('` + execID + `').emit('message',` + string(j) + `);return 'ok';})()`)
+					}
+					emit(nc.open)
+					browser.waitFor("open nested fence shown as code", `String(!!`+pair+`.querySelector('code.language-mermaid'))`, "true")
+					if got := browser.evaluateAwait(`(async function(){await new Promise(r=>setTimeout(r,500));var p=` + pair + `;return !!p.querySelector('.chat-mermaid')+':'+!!p.querySelector('[data-mermaid-error]')})()`); got != "false:false" {
+						t.Fatalf("open nested fence rendered or errored (diagram:error) = %s", got)
+					}
+					emit(nc.close)
+					browser.waitFor("nested diagram rendered while running", `(function(){var p=`+pair+`;return p.getAttribute('data-exec-status')+':'+!!p.querySelector('.chat-mermaid img')+':'+!!p.querySelector('[data-mermaid-error]')})()`, "running:true:false")
+				})
+			}
 		})
-	}
+	})
 	t.Run("cached diagrams get unique image names", func(t *testing.T) {
 		phase.Store(0)
 		runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-live-chat-names", func(browser *composerFocusCDP) {
