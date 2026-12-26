@@ -71,6 +71,67 @@ func TestWorkspaceCleanupRequiresCompleteCatalog(t *testing.T) {
 	require.Contains(t, renderTabs(nil), cleanup, "successful empty catalog must still remove revoked tabs")
 }
 
+func TestWorkspaceIncompleteSelectorBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	prefs := layout.UIPreferences{
+		WorkspaceAvailability: &layout.WorkspaceAvailability{LocalProjects: []models.ProjectAPIItem{{ID: "a"}, {ID: "b"}}},
+		PinnedProjectIDs:      []string{"a", "b"},
+		WorkspaceTabs:         `{"version":1,"selected":"a","tabs":[{"id":"a","kind":"project","project_id":"a"},{"id":"b","kind":"project","project_id":"b"}]}`,
+	}
+	ctx := layout.WithUIPreferences(t.Context(), prefs)
+	var loads atomic.Int32
+	runLiveBrowser(t, handlerTestChromePath(t), "/chat", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat" {
+			http.NotFound(w, r)
+			return
+		}
+		var projects []models.Project
+		if loads.Add(1) > 1 {
+			projects = []models.Project{{ID: "a", Name: "A"}, {ID: "b", Name: "B"}}
+		}
+		var page strings.Builder
+		if err := layout.Base("Chat", projects, "a").Render(ctx, &page); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(strings.Replace(page.String(), "<head>", `<head><script>
+ const originalFetch = window.fetch;
+ const writes = [];
+ window.fetch = (url, options) => {
+   if (url === '/ui/preferences') {
+     const data = JSON.parse(options.body);
+     if (data.workspace_tabs || data.pinned_project_ids) writes.push(data);
+     return Promise.resolve(new Response(null,{status:204}));
+   }
+   return originalFetch(url, options);
+ };
+ window.addEventListener('load',()=>{
+   const report = body => fetch('/browser-result',{method:'POST',body});
+   if (!window.openVibelyTaskTabs) return report('tabs not installed');
+   if (!sessionStorage.checked) {
+     window.openVibelyProjectTabsRender();
+     window.openVibelyProjectTabsSync();
+     if (writes.length) return report('incomplete selector saved '+JSON.stringify(writes));
+     const select = document.getElementById('project-selector');
+     select.add(new Option('A','a')); select.add(new Option('B','b'));
+     select.value='a';
+     window.openVibelyProjectTabsRender();
+     window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
+     if (!document.querySelector('[data-project-tab="b"]')) return report('lost background pin on recovery');
+     select.value='b';window.openVibelyProjectTabsSync();
+     if (window.openVibelyTaskTabs.snapshot().selected !== 'b') return report('sync did not resume');
+     sessionStorage.checked='yes';location.reload();return;
+   }
+   const tabs=Array.from(document.querySelectorAll('[data-project-tab]'),el=>el.dataset.projectTab);
+   report(tabs.join(',')==='a,b'?'pass':'restored '+tabs);
+ });
+ </script>`, 1)))
+	}))
+}
+
 func TestProjectLookupRequestReuse(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
 	project := createProject(t, h, "Project 1")

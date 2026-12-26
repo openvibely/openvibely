@@ -44,7 +44,7 @@ func (h *Handler) pinValidationCatalog(ctx context.Context, servers []layout.Rem
 func (h *Handler) workspaceAvailability(ctx context.Context, servers []layout.RemoteServer) *layout.WorkspaceAvailability {
 	loaded, waiting, err := h.pinValidationCatalog(ctx, servers)
 	if err != nil {
-		return nil
+		return &layout.WorkspaceAvailability{RepositoriesPending: true}
 	}
 	// A refresh between rendering the selector and checking readiness can
 	// make the selector incomplete. Defer cleanup for that server.
@@ -58,9 +58,6 @@ func (h *Handler) workspaceAvailability(ctx context.Context, servers []layout.Re
 		}
 	}
 	local := h.repositoryProjects(ctx)
-	if local == nil {
-		return nil
-	}
 	return &layout.WorkspaceAvailability{
 		LocalProjects:       local,
 		WaitingServers:      slices.Sorted(maps.Keys(waiting)),
