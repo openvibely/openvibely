@@ -55,6 +55,7 @@ templ SearchableSelector(config SearchableSelectorConfig) {
 							hx-indicator={ "#" + config.ID + "-loading" }
 							data-searchable-selector-search
 							data-breadcrumb-selector-search
+							oninput="window.openVibelySearchableSelector && window.openVibelySearchableSelector.preview(this.closest('[data-searchable-selector]'))"
 						/>
 					}
 						if !config.Local {
@@ -230,9 +231,6 @@ templ searchableSelectorScript() {
                 reconcileHighlight(root, true);
                 position(root);
             }
-            listen(document, 'input', function(event) {
-                if (event.target.matches?.('[data-breadcrumb-selector-search]')) previewBreadcrumbs(rootFor(event.target));
-            });
 			function applyLocalFilter(root) {
 				if (!root || !root.hasAttribute('data-searchable-selector-local')) return;
 				var state = nodes(root); if (!state.search || !state.value) return;
@@ -563,7 +561,7 @@ templ searchableSelectorScript() {
 			listen(window, 'resize', function() { document.querySelectorAll('[data-searchable-selector]').forEach(position); });
 			listen(document, 'scroll', function(event) { if (rootFor(event.target) && event.target.closest('[data-searchable-selector-dialog]')) return; document.querySelectorAll('[data-searchable-selector]').forEach(position); }, true);
 			listen(window, 'popstate', function() { document.querySelectorAll('[data-searchable-selector-dialog][open]').forEach(function(dialog) { close(rootFor(dialog), false); }); });
-			window.openVibelySearchableSelector = { sync: syncLocal, filter: applyLocalFilter, position: position, highlight: highlight, close: close };
+			window.openVibelySearchableSelector = { sync: syncLocal, preview: previewBreadcrumbs, filter: applyLocalFilter, position: position, highlight: highlight, close: close };
 		})();
 	</script>
 	}
