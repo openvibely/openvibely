@@ -132,6 +132,54 @@ func TestWorkspaceIncompleteSelectorBrowser(t *testing.T) {
 	}))
 }
 
+func TestWorkspaceTaskCatalogRecoveryBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	ctx := layout.WithUIPreferences(t.Context(), layout.UIPreferences{
+		WorkspaceAvailability: &layout.WorkspaceAvailability{LocalProjects: []models.ProjectAPIItem{{ID: "a"}}},
+		PinnedProjectIDs:      []string{"a"},
+		WorkspaceTabs:         `{"version":1,"selected":"saved","tabs":[{"id":"a","kind":"project","project_id":"a"},{"id":"saved","kind":"task","tasks":[{"task_id":"one","project_id":"a"}]}]}`,
+	})
+	runLiveBrowser(t, handlerTestChromePath(t), "/tasks?resume=organization", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/chat" {
+			w.Write([]byte(`<div id="new-page">Chat</div>`))
+			return
+		}
+		if r.URL.Path != "/tasks" {
+			http.NotFound(w, r)
+			return
+		}
+		var page strings.Builder
+		if err := layout.Base("Tasks", nil, "a").Render(ctx, &page); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(strings.Replace(page.String(), "<head>", `<head><script>
+ window.addEventListener('load',async()=>{
+  const report=body=>fetch('/browser-result',{method:'POST',body});
+  try {
+   const tabs=window.openVibelyTaskTabs;
+   if (tabs.snapshot().selected!=='saved'||document.querySelector('[data-workspace-tab-host]')) return report('expected deferred task');
+   const restore=tabs.restore;
+   let calls=0;
+   tabs.restore=()=>{calls++;restore()};
+   if (sessionStorage.navigate) await htmx.ajax('GET','/chat',{target:'#main-content',swap:'innerHTML'});
+   const select=document.getElementById('project-selector');
+   select.add(new Option('A','a'));select.value='a';
+   window.openVibelyProjectTabsRender();
+   for(let i=0;i<2;i++)window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
+   await Promise.resolve();
+   if (sessionStorage.navigate) return report(!calls&&document.getElementById('new-page')?'pass':'interrupted newer navigation');
+   if (calls!==1||new URL(location.href).searchParams.get('workspace_task')!=='one'||!document.querySelector('[data-workspace-tab-host]')) return report('task restoration count '+calls+' at '+location.href);
+   sessionStorage.navigate='yes';location.assign('/tasks');
+  } catch(e) { report(String(e)+' '+e.stack); }
+ });
+ </script>`, 1)))
+	}))
+}
+
 func TestProjectLookupRequestReuse(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
 	project := createProject(t, h, "Project 1")

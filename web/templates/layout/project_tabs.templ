@@ -351,10 +351,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    // A partial selector cannot tell us which saved tabs have been closed.
    const pendingPins = document.getElementById('workspace-pending-pins');
    let catalogPending = !!pendingPins;
-   if (catalogPending) {
-    if (!Array.isArray(recoveredTabs)) recoveredTabs = JSON.parse(pendingPins.textContent);
-    window.addEventListener('openvibely-project-catalog-updated', function() { catalogPending = false; }, {once:true});
-   }
+   if (catalogPending && !Array.isArray(recoveredTabs)) recoveredTabs = JSON.parse(pendingPins.textContent);
    // A tab whose server is still connecting stays in ids, hidden until its project loads.
    var ids = Array.from(new Set((Array.isArray(recoveredTabs) ? recoveredTabs : JSON.parse(bar.dataset.pinnedProjects)).map(tabFor)));
    const availability = document.getElementById('workspace-availability');
@@ -717,15 +714,24 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    var sidebarTab = tabFor(select.value);
    if (!ids.includes(sidebarTab)) closedActive = sidebarTab;
    render();
-   if (catalogPending) return;
-   workspaceTabs.restore();
-   if (closedActive) {
-    var restored = workspaceTabs.snapshot();
-    if (restored.tabs.some(tab => tab.id === restored.selected && tab.kind === 'project')) {
-     closedActive = '';
-     sync();
+   function restoreLaunch() {
+    workspaceTabs.restore();
+    if (closedActive) {
+     var restored = workspaceTabs.snapshot();
+     if (restored.tabs.some(tab => tab.id === restored.selected && tab.kind === 'project')) {
+      closedActive = '';
+      sync();
+     }
     }
    }
+   if (!catalogPending) return restoreLaunch();
+   // A late catalog must not replace a page or tab opened while loading.
+   const generation = window.openVibelyNavigationGeneration?.();
+   const launchTab = workspaceTabs.snapshot().selected;
+   window.addEventListener('openvibely-project-catalog-updated', function() {
+    catalogPending = false;
+    if (generation === window.openVibelyNavigationGeneration?.() && launchTab === workspaceTabs.snapshot().selected) restoreLaunch();
+   }, {once:true});
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', installProjectTabs, {once: true});
   else installProjectTabs();
