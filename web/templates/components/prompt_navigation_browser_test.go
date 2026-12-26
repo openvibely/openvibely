@@ -122,6 +122,7 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         rail.dispatchEvent(new PointerEvent('pointerup',{pointerId:2,bubbles:true}));
         rail.children[5].click();
         assert(Math.abs(messages.scrollTop-5*292)<5,id+' pointer jump still moving');
+        assert(rail.children[4].getAttribute('aria-current')==='false' && rail.children[5].getAttribute('aria-current')==='true',id+' pointer marker lagged');
         rail.children[18].click();
         if(matchMedia('(prefers-reduced-motion: reduce)').matches)assert(messages.getAnimations({subtree:true}).length===0,id+' reduced motion ignored');
         await until(()=>messages.scrollTop>4500,id+' distant jump failed');

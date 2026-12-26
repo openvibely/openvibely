@@ -252,15 +252,19 @@
             entry.bubble = entry.reveal();
             entry.target = entry.bubble;
             const offset = entry.bubble.getBoundingClientRect().top - messages.getBoundingClientRect().top - messages.clientTop;
+            const longJump = Math.abs(offset) > messages.clientHeight / 2;
             messages.scrollTo({top: messages.scrollTop + offset,
-                behavior: scrub || keyboard || reduced() || Math.abs(offset) > messages.clientHeight / 2 ? 'instant' : 'smooth'});
+                behavior: scrub || keyboard || reduced() || longJump ? 'instant' : 'smooth'});
             if (!scrub && !reduced()) {
                 highlighted?.cancel();
                 highlighted = entry.bubble.animate([{backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)'},
                     {backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)', offset: .35},
                     {backgroundColor: getComputedStyle(entry.bubble).backgroundColor}], {duration: 1400, easing: 'ease-out'});
             }
-            schedule();
+            // A stationary click can move every current marker out of view.
+            // Reconcile it with the prompt immediately, but keep scrub events batched.
+            if (longJump && !scrub && !keyboard) position();
+            else schedule();
         }
         function refresh() {
             if (disposed) return;
