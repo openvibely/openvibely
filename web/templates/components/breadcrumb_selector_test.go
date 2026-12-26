@@ -192,14 +192,32 @@ func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInCh
 	    await new Promise(function(resolve){ setTimeout(resolve,300); });
 	    if(document.activeElement!==hovered || replacements) throw new Error('task event disturbed keyboard selection');
 	    observer.disconnect();
-	    window.openVibelySearchableSelector.close(document.querySelector('[data-breadcrumb-selector]'), true);
+	    var input=document.querySelector('[data-breadcrumb-selector-search]');
+	    var destination='';
+	    window.openVibelyNavigate=url=>{ destination=url; };
+	    input.focus();
+	    input.value='Other';
+	    input.dispatchEvent(new Event('input', {bubbles:true}));
+	    input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
+	    if(dialog.open || destination!=='/tasks/two') throw new Error('Enter did not select preview before the server response');
+	    input.value='';
 	    button.click();
 	    await waitFor(function(){ return dialog.open && results.textContent.indexOf('After SSE') !== -1; });
-	    var input=document.querySelector('[data-breadcrumb-selector-search]');
 	    var beforeSearch=results.firstElementChild;
+	    function filter(q) {
+	      input.value=q;
+	      input.dispatchEvent(new Event('input', {bubbles:true}));
+	      return Array.from(results.querySelectorAll('[data-breadcrumb-selector-option]'), row=>row.dataset.searchableSelectorId).join(',');
+	    }
+	    if(filter('other')!=='two' || !results.querySelector('[data-selector-active][href="/tasks/two"]')) throw new Error('matching option unavailable before debounce');
+	    if(filter('')!=='one,two' || !results.querySelector('[aria-current="true"]')) throw new Error('clear did not restore order');
+	    if(filter('nobody')!=='') throw new Error('unmatched task is still selectable');
+	    if(filter('SSE')!=='one') throw new Error('current task missing');
+	    if(filter('_')!=='one,two') throw new Error('unsupported query narrowed locally');
 	    input.value='Other';
 	    input.dispatchEvent(new Event('input', {bubbles:true}));
 	    await waitFor(function(){ return results.firstElementChild!==beforeSearch; });
+	    if(results.querySelector('[data-breadcrumb-selector-option]') || !results.querySelector('[data-breadcrumb-selector-empty]')) throw new Error('stale task remained after server removal');
 	    document.body.setAttribute('data-test-result','pass');
 	  })().catch(function(error){ var message=String(error.stack||error); document.body.setAttribute('data-test-result','fail'); document.body.setAttribute('data-test-error',message); document.body.appendChild(document.createTextNode(' BREADCRUMB_SSE_TEST_ERROR: '+message)); });
 	});
@@ -217,7 +235,9 @@ func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInCh
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(htmx2011)
 		case "/results":
-			if resultRequests.Add(1) == 1 {
+			if r.URL.Query().Get("search") == "Other" {
+				_ = BreadcrumbSelectorResults("Task", "one", nil, false, true, "project-1").Render(r.Context(), w)
+			} else if resultRequests.Add(1) == 1 {
 				_, _ = fmt.Fprint(w, beforeResults)
 			} else {
 				_, _ = fmt.Fprint(w, afterResults)
@@ -449,6 +469,27 @@ func TestBreadcrumbSelectorResultsMarksCurrentAndUsesAuthoritativeURLs(t *testin
 	for _, forbidden := range []string{`text-warning`, `break-words`} {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("breadcrumb selector results should not contain %q", forbidden)
+		}
+	}
+}
+
+func TestBreadcrumbPreviewOnlyForCompleteTaskLists(t *testing.T) {
+	for _, tc := range []struct {
+		kind, project         string
+		more, active, preview bool
+	}{
+		{"Task", "p", false, false, true},
+		{"Task", "p", true, false, false},
+		{"Task", "p", false, true, false},
+		{"Task", models.AllProjectsID, false, false, false},
+		{"Automation", "p", false, false, false},
+	} {
+		var out bytes.Buffer
+		if err := BreadcrumbSelectorResults(tc.kind, "", []models.BreadcrumbSelectorItem{{ID: "1", Name: "one"}}, tc.more, tc.active, tc.project).Render(context.Background(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "data-complete-task-list") != tc.preview {
+			t.Errorf("unexpected preview marker for %+v", tc)
 		}
 	}
 }
