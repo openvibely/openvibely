@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -96,7 +97,7 @@ func TestWorkerAlreadyRunningFinishesAfterRevocationWithoutPolling(t *testing.T)
 
 type revokeAfterClaimStore struct {
 	persistence.TaskStore
-	persistence.UnauthorizedExecutionCanceller
+	persistence.ExecutionAdmissionFinalizer
 	afterClaim func()
 }
 
@@ -108,7 +109,27 @@ func (s revokeAfterClaimStore) ClaimReservedTaskForDispatch(ctx context.Context,
 	return claim, admitted, err
 }
 
+type claimAccessStore struct {
+	persistence.ProjectAccessStore
+	unavailable atomic.Bool
+}
+
+func (s *claimAccessStore) Role(ctx context.Context, user, project string) (string, error) {
+	if s.unavailable.Load() {
+		return "", errors.New("database busy")
+	}
+	return s.ProjectAccessStore.Role(ctx, user, project)
+}
+
 func TestWorkerRevokedAfterReservedClaim(t *testing.T) {
+	testWorkerAccessAfterClaim(t, models.ExecCancelled, models.StatusCancelled, models.CategoryBacklog)
+}
+
+func TestWorkerLookupFailureAfterReservedClaim(t *testing.T) {
+	testWorkerAccessAfterClaim(t, models.ExecFailed, models.StatusFailed, models.CategoryActive)
+}
+
+func testWorkerAccessAfterClaim(t *testing.T, wantExec models.ExecutionStatus, wantStatus models.TaskStatus, wantCategory models.TaskCategory) {
 	env := teststores.New(t)
 	ctx := t.Context()
 	org := NewOrganizationService(env.Organizations, "test")
@@ -129,28 +150,34 @@ func TestWorkerRevokedAfterReservedClaim(t *testing.T) {
 	llm := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, nil, env.Attachments)
 	llm.SetLLMCaller(caller)
 	worker := NewWorkerService(llm, 1, env.Projects)
-	revoked := make(chan error, 1)
-	worker.SetTaskRepo(revokeAfterClaimStore{env.Tasks, env.Tasks.(persistence.UnauthorizedExecutionCanceller), func() {
-		revoked <- env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, task.ProjectID, user.UserID, "viewer")
+	access := &claimAccessStore{ProjectAccessStore: env.ProjectAccess}
+	afterClaim := make(chan error, 1)
+	worker.SetTaskRepo(revokeAfterClaimStore{env.Tasks, env.Tasks.(persistence.ExecutionAdmissionFinalizer), func() {
+		if wantExec == models.ExecFailed {
+			access.unavailable.Store(true)
+			afterClaim <- nil
+			return
+		}
+		afterClaim <- env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, task.ProjectID, user.UserID, "viewer")
 	}})
 	worker.SetLLMConfigRepo(env.LLMConfigs)
 	worker.SetExecutionRepo(env.Executions)
-	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
+	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, access, false)
 	worker.Start(ctx)
 	defer worker.Stop()
 	select {
-	case err := <-revoked:
+	case err := <-afterClaim:
 		require.NoError(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("worker did not claim the reservation")
 	}
 	require.Eventually(t, func() bool {
 		execution, err := env.Executions.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), admissions[0].ExecutionID)
-		return err == nil && execution != nil && execution.Status == models.ExecCancelled
+		return err == nil && execution != nil && execution.Status == wantExec
 	}, 3*time.Second, 10*time.Millisecond)
 	stored, err := env.Tasks.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 	require.NoError(t, err)
-	require.Equal(t, models.StatusCancelled, stored.Status)
-	require.Equal(t, models.CategoryBacklog, stored.Category)
+	require.Equal(t, wantStatus, stored.Status)
+	require.Equal(t, wantCategory, stored.Category)
 	require.Zero(t, caller.CallCount())
 }

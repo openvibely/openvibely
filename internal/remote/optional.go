@@ -281,15 +281,15 @@ func (s *TaskStore) SaveTaskModel(ctx context.Context, taskID string, agent *mod
 	return store.SaveTaskModel(ctx, taskID, agent, effort, tier, choice, prefs, previous)
 }
 
-func (s *TaskStore) CancelUnauthorizedExecution(ctx context.Context, task, execution string, expected models.ExecutionStatus) (bool, error) {
-	store, ok := s.local.(persistence.UnauthorizedExecutionCanceller)
+func (s *TaskStore) CloseExecutionOnAccessError(ctx context.Context, task, execution string, expected models.ExecutionStatus, cause error) (bool, error) {
+	store, ok := s.local.(persistence.ExecutionAdmissionFinalizer)
 	if _, remote := remoteid.ServerOf(task); remote || !ok {
 		return false, ErrUnsupported
 	}
 	if _, remote := remoteid.ServerOf(execution); remote {
 		return false, ErrUnsupported
 	}
-	return store.CancelUnauthorizedExecution(ctx, task, execution, expected)
+	return store.CloseExecutionOnAccessError(ctx, task, execution, expected, cause)
 }
 
 // Recovery happens on the owning server. Never forward a local scope lookup

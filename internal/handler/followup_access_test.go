@@ -319,6 +319,47 @@ func TestAuthenticatedFollowupRestart(t *testing.T) {
 	}
 }
 
+type unavailableChatAccess struct{ persistence.ProjectAccessStore }
+
+func (unavailableChatAccess) Role(context.Context, string, string) (string, error) {
+	return "", fmt.Errorf("database busy")
+}
+
+func TestChatAccessLookupFailure(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h := tc.handler
+	h.SetProjectAccessService(service.NewProjectAccessService(unavailableChatAccess{tc.stores.ProjectAccess}))
+	h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
+	caller := testutil.NewMockLLMCaller()
+	h.llmSvc.SetLLMCaller(caller)
+	model := createAgent(t, tc.llmConfigRepo)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	task := &models.Task{Title: "Followup", ProjectID: "default", Category: models.CategoryActive, Status: models.StatusQueued}
+	require.NoError(t, tc.stores.Tasks.Create(ctx, task))
+	exec := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecQueued, IsFollowup: true}
+	require.NoError(t, tc.stores.Executions.Create(ctx, exec))
+	h.executionStreamHub = events.NewExecutionStreamHub()
+	stream, unsubscribe, err := h.executionStreamHub.Subscribe(exec.ID)
+	require.NoError(t, err)
+	defer unsubscribe()
+	h.processStreamingResponse(streamingResponseParams{TaskID: task.ID, ProjectID: task.ProjectID, ExecID: exec.ID, PrincipalID: "user:" + models.BootstrapUserID, IsTaskFollowup: true, Agent: *model})
+	require.Zero(t, caller.CallCount())
+	select {
+	case event := <-stream:
+		require.Equal(t, events.ExecutionStreamError, event.Type)
+		require.Equal(t, "Could not verify execution permissions", event.Error)
+	case <-time.After(time.Second):
+		t.Fatal("missing failure event")
+	}
+	stored, err := tc.stores.Executions.GetByID(ctx, exec.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecFailed, stored.Status)
+	card, err := tc.stores.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusFailed, card.Status)
+	require.Equal(t, models.CategoryActive, card.Category)
+}
+
 func TestRevokedBeforeStreamingCancelsWithoutFailure(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ctx := t.Context()

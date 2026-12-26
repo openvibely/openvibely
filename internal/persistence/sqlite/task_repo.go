@@ -1784,37 +1784,42 @@ func (r *TaskRepo) updateStatus(ctx context.Context, id string, status models.Ta
 // case the follow-up must retain the task state it established, even if it has
 // already reached a terminal status.
 func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, executionID string) (bool, error) {
-	return r.finalizeCancellation(ctx, taskID, executionID, "")
+	return r.finalizeStoppedRun(ctx, taskID, executionID, "", nil)
 }
 
-// CancelUnauthorizedExecution closes only the run at the observed admission
+// CloseExecutionOnAccessError closes only the run at the observed admission
 // stage. A delayed queue rejection must never stop an already claimed run.
-func (r *TaskRepo) CancelUnauthorizedExecution(ctx context.Context, taskID, executionID string, expected models.ExecutionStatus) (bool, error) {
+func (r *TaskRepo) CloseExecutionOnAccessError(ctx context.Context, taskID, executionID string, expected models.ExecutionStatus, cause error) (bool, error) {
 	if expected != models.ExecQueued && expected != models.ExecRunning {
 		return false, errors.New("invalid execution admission status")
 	}
-	return r.finalizeCancellation(ctx, taskID, executionID, expected)
+	return r.finalizeStoppedRun(ctx, taskID, executionID, expected, cause)
 }
 
-func (r *TaskRepo) finalizeCancellation(ctx context.Context, taskID, executionID string, deniedAt models.ExecutionStatus) (bool, error) {
-	cancelled := false
+func (r *TaskRepo) finalizeStoppedRun(ctx context.Context, taskID, executionID string, expectedStatus models.ExecutionStatus, cause error) (bool, error) {
+	execStatus, message := persistence.AccessErrorOutcome(cause)
+	taskStatus := models.StatusCancelled
+	if expectedStatus != "" && execStatus == models.ExecFailed {
+		taskStatus = models.StatusFailed
+	}
+	closed := false
 	var task *models.Task
 	finalized := false
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		// Legacy worker claims do not have an execution until dispatch. Only
 		// touch the matching board state if no execution owns it instead.
-		withoutExecution := deniedAt != "" && executionID == ""
-		if deniedAt != "" && !withoutExecution {
-			result, err := exec.ExecContext(ctx, `UPDATE executions SET status='cancelled', completed_at=datetime('now'),
-				error_message='Execution authorization denied'
-				WHERE task_id=? AND id=? AND status=? AND dispatch_id IS NULL`, taskID, executionID, deniedAt)
+		withoutExecution := expectedStatus != "" && executionID == ""
+		if expectedStatus != "" && !withoutExecution {
+			result, err := exec.ExecContext(ctx, `UPDATE executions SET status=?, completed_at=datetime('now'),
+				error_message=?
+				WHERE task_id=? AND id=? AND status=? AND dispatch_id IS NULL`, execStatus, message, taskID, executionID, expectedStatus)
 			if err != nil {
 				return err
 			}
 			if n, err := result.RowsAffected(); err != nil || n == 0 {
 				return err
 			}
-			cancelled = true
+			closed = true
 		}
 		if !withoutExecution {
 			var successor bool
@@ -1839,7 +1844,7 @@ func (r *TaskRepo) finalizeCancellation(ctx context.Context, taskID, executionID
 		if task == nil {
 			return fmt.Errorf("task not found: %s", taskID)
 		}
-		if deniedAt != "" {
+		if expectedStatus != "" {
 			if withoutExecution {
 				actor, ok := models.PrincipalFromContext(ctx)
 				if !ok || actor.UserID == "" {
@@ -1850,7 +1855,7 @@ func (r *TaskRepo) finalizeCancellation(ctx context.Context, taskID, executionID
 					return err
 				}
 				expected := models.StatusRunning
-				if deniedAt == models.ExecQueued {
+				if expectedStatus == models.ExecQueued {
 					expected = models.StatusPending
 				}
 				if task.Category != models.CategoryActive || task.Status != expected {
@@ -1868,7 +1873,7 @@ func (r *TaskRepo) finalizeCancellation(ctx context.Context, taskID, executionID
 		category := task.Category
 		displayOrder := task.DisplayOrder
 		movedToBacklog := false
-		if category == models.CategoryActive {
+		if taskStatus == models.StatusCancelled && category == models.CategoryActive {
 			category = models.CategoryBacklog
 			movedToBacklog = true
 			if err := exec.QueryRowContext(ctx,
@@ -1878,10 +1883,10 @@ func (r *TaskRepo) finalizeCancellation(ctx context.Context, taskID, executionID
 			}
 		}
 		if _, err := exec.ExecContext(ctx, `UPDATE tasks
-			SET status = 'cancelled', category = ?, display_order = ?,
+			SET status = ?, category = ?, display_order = ?,
 				completed_at = CASE WHEN ? THEN NULL ELSE completed_at END,
 				updated_at = datetime('now')
-			WHERE id = ?`, category, displayOrder, movedToBacklog, taskID); err != nil {
+			WHERE id = ?`, taskStatus, category, displayOrder, movedToBacklog, taskID); err != nil {
 			return fmt.Errorf("finalizing task cancellation: %w", err)
 		}
 		finalized = true
@@ -1891,19 +1896,19 @@ func (r *TaskRepo) finalizeCancellation(ctx context.Context, taskID, executionID
 		return false, err
 	}
 	if finalized && r.broadcaster != nil {
-		if task.Status != models.StatusCancelled {
+		if task.Status != taskStatus {
 			r.broadcaster.Publish(events.TaskEvent{
 				ActorUserID: models.ActorUserID(ctx),
 				Type:        events.TaskStatusChanged,
 				TaskID:      task.ID,
 				TaskName:    task.Title,
 				ProjectID:   task.ProjectID,
-				Status:      string(models.StatusCancelled),
+				Status:      string(taskStatus),
 				OldStatus:   string(task.Status),
 				Category:    string(task.Category),
 			})
 		}
-		if task.Category == models.CategoryActive {
+		if taskStatus == models.StatusCancelled && task.Category == models.CategoryActive {
 			r.broadcaster.Publish(events.TaskEvent{
 				ActorUserID: models.ActorUserID(ctx),
 				Type:        events.TaskCategoryChanged,
@@ -1916,7 +1921,7 @@ func (r *TaskRepo) finalizeCancellation(ctx context.Context, taskID, executionID
 		}
 	}
 	// An older execution can be closed without changing its successor's card.
-	return finalized || cancelled, nil
+	return finalized || closed, nil
 }
 
 func isActiveBoardStatus(status models.TaskStatus) bool {

@@ -50,7 +50,7 @@ func (h *Handler) StartChannelTaskRun(ctx context.Context, req service.ChannelTa
 		}
 		if err != nil {
 			accessParams.IsTaskFollowup = true
-			h.cancelUnauthorizedTurn(accessParams, models.ExecQueued)
+			h.closeTurnOnAccessError(accessParams, models.ExecQueued, err)
 			return
 		}
 		ctx = models.WithUserAction(authorized)

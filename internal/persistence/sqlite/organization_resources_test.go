@@ -278,7 +278,7 @@ func TestRejectReservationOnlyClosesAffectedRun(t *testing.T) {
 	repo := NewTaskRepo(db, nil)
 	cancel := func(task, execution string, expected models.ExecutionStatus, want bool) {
 		t.Helper()
-		changed, err := repo.CancelUnauthorizedExecution(t.Context(), task, execution, expected)
+		changed, err := repo.CloseExecutionOnAccessError(t.Context(), task, execution, expected, persistence.ErrProjectDenied)
 		require.NoError(t, err)
 		require.Equal(t, want, changed)
 	}

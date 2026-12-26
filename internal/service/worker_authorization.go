@@ -10,16 +10,16 @@ import (
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
-// CancelUnauthorizedExecution is restricted to local admission cleanup. The
-// revoked request cannot authorize a general task update or completion hook.
-func CancelUnauthorizedExecution(actor context.Context, tasks persistence.TaskStore, task, execution string, expected models.ExecutionStatus) (bool, error) {
-	store, ok := tasks.(persistence.UnauthorizedExecutionCanceller)
+// CloseExecutionOnAccessError is restricted to local admission cleanup. The
+// unverified request cannot authorize a general task update or completion hook.
+func CloseExecutionOnAccessError(actor context.Context, tasks persistence.TaskStore, task, execution string, expected models.ExecutionStatus, cause error) (bool, error) {
+	store, ok := tasks.(persistence.ExecutionAdmissionFinalizer)
 	if !ok {
-		return false, errors.New("task store does not support admission cancellation")
+		return false, errors.New("task store does not support admission cleanup")
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(actor), 30*time.Second)
 	defer cancel()
-	return store.CancelUnauthorizedExecution(ctx, task, execution, expected)
+	return store.CloseExecutionOnAccessError(ctx, task, execution, expected, cause)
 }
 
 // SetRunAuthorization enables durable identity checks on production workers.

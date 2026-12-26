@@ -670,13 +670,14 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		w.dispatchNext()
 	}()
 
-	cancelDenied := func(actor context.Context, expected models.ExecutionStatus) {
-		changed, err := CancelUnauthorizedExecution(actor, w.taskRepo, task.ID, reservedExecutionID, expected)
+	closeOnAccessError := func(actor context.Context, expected models.ExecutionStatus, cause error) {
+		changed, err := CloseExecutionOnAccessError(actor, w.taskRepo, task.ID, reservedExecutionID, expected, cause)
 		if err != nil {
-			applog.Infof("[worker] closing denied task %s execution %s: %v", task.ID, reservedExecutionID, err)
+			applog.Infof("[worker] closing task after access check for %s execution %s: %v", task.ID, reservedExecutionID, err)
 			retryReserved = ordinaryReserved && expected == models.ExecQueued
 		} else if changed && reservedExecutionID != "" {
-			w.llmSvc.publishExecutionTerminal(reservedExecutionID, models.ExecCancelled, "Execution authorization denied")
+			status, message := persistence.AccessErrorOutcome(cause)
+			w.llmSvc.publishExecutionTerminal(reservedExecutionID, status, message)
 		}
 	}
 
@@ -695,7 +696,7 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		if err != nil {
 			executionErr = fmt.Errorf("task execution authorization: %w", err)
 			if !isPrepared && w.taskRepo != nil && (errors.Is(err, persistence.ErrProjectDenied) || errors.Is(err, persistence.ErrOrgDenied)) {
-				cancelDenied(authorizedCtx, models.ExecQueued)
+				closeOnAccessError(authorizedCtx, models.ExecQueued, err)
 			} else if ordinaryReserved {
 				retryReserved = taskCtx.Err() == nil
 			}
@@ -886,7 +887,7 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			executionErr = err
 			completionAttempted = false
 			if !isPrepared && w.taskRepo != nil {
-				cancelDenied(taskCtx, models.ExecRunning)
+				closeOnAccessError(taskCtx, models.ExecRunning, err)
 			}
 			return
 		}

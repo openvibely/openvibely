@@ -6,10 +6,18 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-// UnauthorizedExecutionCanceller is local to the server dispatching the run.
+// ExecutionAdmissionFinalizer is local to the server dispatching the run.
 // It is deliberately excluded from the RPC task store.
-type UnauthorizedExecutionCanceller interface {
-	CancelUnauthorizedExecution(ctx context.Context, taskID, executionID string, expected models.ExecutionStatus) (bool, error)
+type ExecutionAdmissionFinalizer interface {
+	CloseExecutionOnAccessError(ctx context.Context, taskID, executionID string, expected models.ExecutionStatus, cause error) (bool, error)
+}
+
+// AccessErrorOutcome keeps the stored result and the live terminal event in sync.
+func AccessErrorOutcome(cause error) (models.ExecutionStatus, string) {
+	if errors.Is(cause, ErrProjectDenied) || errors.Is(cause, ErrOrgDenied) {
+		return models.ExecCancelled, "Execution authorization denied"
+	}
+	return models.ExecFailed, "Could not verify execution permissions"
 }
 
 // Explicit deletion may discard only the transfer observed by the caller.
