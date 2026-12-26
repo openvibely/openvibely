@@ -42,6 +42,15 @@ jobs:
     steps:
       - name: Check out repo
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Identify test-only pull requests
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/test-scope.py "$BASE_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Prepare Linux desktop dependency cache
         id: linux-desktop-cache-key
@@ -202,11 +211,13 @@ jobs:
         run: go test ./... -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
 
       - name: Run component functional browser tests
+        if: steps.scope.outputs.packages == '' || contains(steps.scope.outputs.packages, './web/templates/components')
         # Aggregate budget for sequential fixtures; each browser session keeps
         # its own timeout and reserves time for diagnostics and cleanup.
         run: go test ./web/templates/components -run '^TestBrowserFunctional_' -count=1 -timeout 20m -v
 
       - name: Run page functional browser tests
+        if: steps.scope.outputs.packages == '' || contains(steps.scope.outputs.packages, './web/templates/pages')
         # This is the aggregate budget for all sequential browser fixtures;
         # individual browser sessions and condition waits remain bounded.
         run: go test ./web/templates/pages -run '^TestBrowserFunctional_' -count=1 -timeout 60m -v
@@ -229,6 +240,7 @@ jobs:
           '
 
       - name: Run browser performance regressions
+        if: steps.scope.outputs.packages == '' || contains(steps.scope.outputs.packages, './web/templates/components')
         run: go test ./web/templates/components -run '^TestBrowserPerformance_' -count=1 -timeout 120s
 
       - name: Show coverage summary (excluding generated/fixture code)
