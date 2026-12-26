@@ -237,6 +237,9 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.waitFor("YAML retains save and hides graph tools", `String(document.querySelector('[data-automation-graph-tool]').hidden&&document.querySelector('[data-automation-node-tool]').hidden&&document.querySelector('[data-automation-builder-save]').getBoundingClientRect().width>0)`, "true")
 		b.click("[data-automation-builder-actions] > button")
 		b.click("[data-automation-view-graph]")
+		// Switching back can submit a YAML preview and replace the builder.
+		// Wait for the new graph controls before measuring the native click.
+		b.waitFor("graph tools restored after YAML preview", `String(!!document.querySelector('[data-automation-add-node-open]')?.getClientRects().length && !document.querySelector('.htmx-swapping,.htmx-settling'))`, "true")
 		b.click("[data-automation-add-node-open]")
 		b.evaluate(`document.querySelector('[name="node_kind"]').value='task';document.querySelector('[name="node_name"]').value='Validate work';'named'`)
 		b.click("[data-automation-create-node]")
