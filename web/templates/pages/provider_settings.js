@@ -133,7 +133,11 @@
     // form.reset() retains values assigned to hidden inputs.
     form.elements.default_id.value = form.elements.model_settings.value = '';
   }
+  function releasePreview(id) {
+    if (id) fetch(actionURL('/providers/preview'), {method:'DELETE', headers:{'X-Provider-Preview':id}}).catch(() => {});
+  }
   function resetPreview(form) {
+    releasePreview(form._previewID);
     form.querySelector('[data-provider-error]').textContent = '';
     form._previewID = '';
     form._previewRequest?.abort();
@@ -296,7 +300,10 @@
       } else {
         result = await request('/models/oauth/setup/models', {headers:{'X-Model-OAuth-Setup':session}, signal});
       }
-      if (!current()) return;
+      if (!current()) {
+        releasePreview(result.preview_id);
+        return;
+      }
       if (!result.models?.length) throw Error('No models available for this account.');
       form._previewID = result.preview_id || '';
       const fields = form.querySelector('[data-preview-fields]');

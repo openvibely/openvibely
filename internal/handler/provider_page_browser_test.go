@@ -217,7 +217,9 @@ assert(cancelled>beforeCancel&&!form.elements.oauth_setup_session.value&&save.di
 form.elements.provider.value='openai';form.elements.auth_method.value='api_key';window.ovProviderForm(form);
 addDialog.showModal();form.elements.name.value='Team';
 let keySaves=0,keyPreviews=0,keyBody,finishKeyPreview;
+const released=[];
 window.fetch=async(path,options)=>{
+ if(path==='/providers/preview'&&options.method==='DELETE'){released.push(options.headers['X-Provider-Preview']);return {ok:true}}
  if(path==='/providers/preview'){
   keyPreviews++;
   assert(options.method==='POST'&&options.body.get('provider')==='openai'&&options.body.get('auth_method')==='api_key','invalid key preview request');
@@ -237,13 +239,16 @@ assert(!form.querySelector('[data-preview-retry]').hidden&&previewFields.hidden&
 changeKey('old');createTabs[1].click();changeKey('first');createTabs[1].click();await settle();
 finishKeyPreview({ok:true,json:async()=>({preview_id:'stale',models:[{id:'stale',label:'Stale'}]})});await settle();
 assert(previewPicker.value==='model-first'&&!previewFields.hidden&&!keySaves,'late response replaced current key models');
+assert(released.join(',')==='stale','late preview was not released');
 context.value='32000';form.querySelector('[data-model-default]').click();
 const keyFetch=window.fetch;
-window.fetch=async()=>({ok:false,json:async()=>({message:'Save failed for first key'})});
+window.fetch=async(path,options)=>path==='/providers'?{ok:false,json:async()=>({message:'Save failed for first key'})}:keyFetch(path,options);
 form.requestSubmit(save);await settle();
 window.fetch=keyFetch;
 assert(previewError.textContent==='Save failed for first key','missing API key save error');
+assert(released.length===1&&form._previewID==='preview-first','failed Save discarded preview');
 changeKey('second');
+assert(released.join(',')==='stale,preview-first','key change did not release the previous preview');
 assert(!previewError.textContent,'previous save error survived changing API key');
 assert(previewFields.hidden&&!form.elements.default_id.value&&!previewPicker.options.length&&keyPreviews===3,'changing key retained draft or discovered while typing');
 createTabs[1].click();await settle();
@@ -264,6 +269,7 @@ for(const code of ['preview_expired','preview_model_unavailable']) {
 }
 window.fetch=saveKeyFetch;
 form.querySelector('[data-preview-retry]').click();await settle();
+assert(released.join(',')==='stale,preview-first,preview-second','discard did not release the previous preview');
 assert(keyPreviews===5&&context.value!=='64000'&&!form.elements.default_id.value&&!previewFields.disabled,'explicit discard failed to reload models');
 context.value='64000';form.querySelector('[data-model-default]').click();
 window.htmx.ajax=async()=>{throw Error('offline')};
@@ -274,8 +280,24 @@ assert(keyBody.get('api_key')==='second'&&keyBody.get('preview_id')==='preview-s
 window.htmx.ajax=async()=>{refreshes++};
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
 assert(keySaves===1&&!addDialog.open,'API key retry did not only refresh');
-// Hosted OpenVibely discovers models without asking for a key or starting OAuth.
 addDialog.dispatchEvent(new Event('close'));
+assert(released.length===3,'successful Save already consumed the preview');
+let localPreviews=0;
+window.fetch=async(path,options)=>{
+ if(options.method==='DELETE')return keyFetch(path,options);
+ return {ok:true,json:async()=>({preview_id:'local-'+(++localPreviews),models:[{id:'sample',label:'Sample'}]})};
+};
+form.elements.provider.value='local';window.ovProviderForm(form);addDialog.showModal();
+createTabs[1].click();await settle();createTabs[0].click();
+form.elements.base_url.value='http://localhost:9000/v1';form.elements.base_url.dispatchEvent(new Event('input',{bubbles:true}));
+assert(released.at(-1)==='local-1','endpoint change did not release preview');
+createTabs[1].click();await settle();createTabs[0].click();
+form.elements.provider.value='ollama';window.ovProviderForm(form);
+assert(released.at(-1)==='local-2','provider change did not release preview');
+createTabs[1].click();await settle();
+form.querySelector('.provider-footer button[type="button"]').click();addDialog.dispatchEvent(new Event('close'));
+assert(released.slice(3).join(',')==='local-1,local-2,local-3','Cancel should release only the active preview');
+// Hosted OpenVibely discovers models without asking for a key or starting OAuth.
 const providerRoot=form.closest('[data-provider-settings-root]');
 providerRoot.dataset.hosted='true';window.ovProviderForm(form);addDialog.showModal();
 let workspacePreviews=0,workspaceSave;

@@ -1065,6 +1065,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/providers", h.ListProviders)
 	e.POST("/providers", h.CreateProvider)
 	e.POST("/providers/preview", h.PreviewAPIKeyModels)
+	e.DELETE("/providers/preview", h.CancelProviderPreview)
 	e.GET("/providers/:id/settings", h.GetProviderSettings)
 	e.GET("/providers/:id/reconnect", h.ProviderReconnectModal)
 	e.POST("/providers/:id/settings", h.SaveProviderSettings)

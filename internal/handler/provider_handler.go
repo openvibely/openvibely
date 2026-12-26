@@ -388,7 +388,7 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 	}
 	if cfg.PendingProviderCatalog != nil {
 		if cfg.AuthMethod == models.AuthMethodAPIKey {
-			h.forgetKeyPreview(c.FormValue("preview_id"))
+			h.forgetKeyPreview(c.Request().Context(), c.FormValue("preview_id"))
 		}
 		h.broadcastProviderCatalog()
 	} else {

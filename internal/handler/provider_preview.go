@@ -81,10 +81,18 @@ type providerKeyPreview struct {
 	createdAt            time.Time
 }
 
-func (h *Handler) forgetKeyPreview(id string) {
+func (h *Handler) CancelProviderPreview(c echo.Context) error {
+	h.forgetKeyPreview(c.Request().Context(), c.Request().Header.Get("X-Provider-Preview"))
+	return c.NoContent(http.StatusNoContent)
+}
+
+func (h *Handler) forgetKeyPreview(ctx context.Context, id string) {
+	actor, _ := models.PrincipalFromContext(h.projectRuntimePrincipalContext(ctx))
 	h.providerRefreshMu.Lock()
 	defer h.providerRefreshMu.Unlock()
-	delete(h.providerKeyPreviews, id)
+	if preview, ok := h.providerKeyPreviews[id]; ok && preview.actorID == actor.UserID && preview.orgID == actor.OrgID {
+		delete(h.providerKeyPreviews, id)
+	}
 }
 
 func (h *Handler) PreviewAPIKeyModels(c echo.Context) error {
@@ -107,6 +115,9 @@ func (h *Handler) PreviewAPIKeyModels(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	actor, _ := models.PrincipalFromContext(h.projectRuntimePrincipalContext(ctx))
 	id := rand.Text()
 	preview := providerKeyPreview{actorID: actor.UserID, fingerprint: discovery.DiscoveryFingerprint(), catalog: catalog, createdAt: time.Now()}
@@ -125,7 +136,11 @@ func (h *Handler) PreviewAPIKeyModels(c echo.Context) error {
 	}
 	h.providerKeyPreviews[id] = preview
 	h.providerRefreshMu.Unlock()
-	return h.renderProviderPreview(c, cfg, catalog, id)
+	err = h.renderProviderPreview(c, cfg, catalog, id)
+	if err != nil || c.Request().Context().Err() != nil {
+		h.forgetKeyPreview(ctx, id)
+	}
+	return err
 }
 
 func (h *Handler) renderProviderPreview(c echo.Context, cfg *models.LLMConfig, catalog []models.DiscoveredModel, id string) error {

@@ -153,6 +153,21 @@ func TestProviderReasoningEffortPreviewAndEdit(t *testing.T) {
 	}
 }
 
+func TestProviderPreviewCanceledDuringDiscovery(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
+		cancel()
+		return []models.DiscoveredModel{{ID: "first", Visible: true}}, nil
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/providers/preview", strings.NewReader("provider=openai&auth_method=api_key&api_key=fixture"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	e.ServeHTTP(httptest.NewRecorder(), req)
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.Empty(t, h.providerKeyPreviews)
+}
+
 func TestProviderKeyPreviewRetainedUntilSaveOrEviction(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	calls := 0
@@ -170,7 +185,26 @@ func TestProviderKeyPreviewRetainedUntilSaveOrEviction(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
 		return result.ID
 	}
+	discard := func(ctx context.Context, id string) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/providers/preview", nil)
+		req.Header.Set("X-Provider-Preview", id)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		assertCode(t, rec, http.StatusNoContent)
+	}
 	oldest := preview()
+	discard(models.WithPrincipal(t.Context(), models.Principal{UserID: "other", OrgID: models.DefaultOrgID}), oldest)
+	discard(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "other"}), oldest)
+	require.Contains(t, h.providerKeyPreviews, oldest)
+
+	// Repeatedly opening and canceling another dialog must not evict the active draft.
+	for range 16 {
+		id := preview()
+		discard(t.Context(), id)
+		require.NotContains(t, h.providerKeyPreviews, id)
+	}
+	require.Contains(t, h.providerKeyPreviews, oldest)
 	retained := preview()
 	for id, age := range map[string]time.Duration{oldest: 2 * time.Hour, retained: time.Hour} {
 		entry := h.providerKeyPreviews[id]
@@ -181,12 +215,13 @@ func TestProviderKeyPreviewRetainedUntilSaveOrEviction(t *testing.T) {
 		preview()
 	}
 	require.Len(t, h.providerKeyPreviews, 16)
+	callsBeforeSave := calls
 	form.Set("default_id", "first")
 	form.Set("preview_id", oldest)
 	assertCode(t, postForm(e, "/providers", form), 409)
 	form.Set("preview_id", retained)
 	assertCode(t, postForm(e, "/providers", form), 303)
-	require.Equal(t, 17, calls, "Save should reuse the hour-old catalog")
+	require.Equal(t, callsBeforeSave, calls, "Save should reuse the hour-old catalog")
 	require.NotContains(t, h.providerKeyPreviews, retained)
 }
 
