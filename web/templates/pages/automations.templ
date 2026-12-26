@@ -1859,24 +1859,42 @@ yamlViewport.scrollTop = 0;
 						}
 						if (previousLine !== yamlDiagnosticLine) updateYAMLLineNumbers();
 					}
-					function validateYAMLWhileTyping() {
+					// Syntax depends only on the YAML. Remember two validated revisions
+					// in this editor so Undo and Redo can restore the matching error.
+					var yamlDiagnostics = new Map();
+					function applyYAMLDiagnostic(source, message) {
+						if (source.length <= 65536) {
+							// Keep the revision we just restored for the next Undo.
+							yamlDiagnostics.delete(source);
+							yamlDiagnostics.set(source, message);
+							if (yamlDiagnostics.size > 2) yamlDiagnostics.delete(yamlDiagnostics.keys().next().value);
+						}
+						showYAMLDiagnostic(message);
+					}
+					function validateYAMLWhileTyping(event) {
 						if (!yamlEditor || !yamlEditor.dataset.automationYamlParseUrl) return;
-						var request = ++yamlParseRequest;
 						window.clearTimeout(yamlParseTimer);
-						yamlParseTimer = window.setTimeout(function() {
-							fetch(yamlEditor.dataset.automationYamlParseUrl, {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({automation_yaml: automationYAMLValue()})})
-								.then(async function(response) { if (await window.openVibelyPermissionErrors?.fetch(response)) return null; return response.ok ? response.json() : Promise.reject(new Error('YAML validation is unavailable.')); })
-								.then(function(result) { if (result !== null && request === yamlParseRequest) showYAMLDiagnostic(result.valid ? '' : result.message); })
-								.catch(function(error) { if (request === yamlParseRequest) showYAMLDiagnostic(error.message); });
-						}, 300);
+						++yamlParseRequest;
+						if (event && (event.inputType === 'historyUndo' || event.inputType === 'historyRedo')) {
+							var source = automationYAMLValue();
+							if (yamlDiagnostics.has(source)) {
+								applyYAMLDiagnostic(source, yamlDiagnostics.get(source));
+								return;
+							}
+						}
+						yamlParseTimer = window.setTimeout(validateYAMLNow, 300);
 					}
 					function validateYAMLNow() {
 						if (!yamlEditor || !yamlEditor.dataset.automationYamlParseUrl) return;
 						var request = ++yamlParseRequest;
 						window.clearTimeout(yamlParseTimer);
-						fetch(yamlEditor.dataset.automationYamlParseUrl, {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({automation_yaml: automationYAMLValue()})})
+						var source = automationYAMLValue();
+						fetch(yamlEditor.dataset.automationYamlParseUrl, {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({automation_yaml: source})})
 							.then(async function(response) { if (await window.openVibelyPermissionErrors?.fetch(response)) return null; return response.ok ? response.json() : Promise.reject(new Error('YAML validation is unavailable.')); })
-							.then(function(result) { if (result !== null && request === yamlParseRequest) showYAMLDiagnostic(result.valid ? '' : result.message); })
+							.then(function(result) {
+								if (result === null || request !== yamlParseRequest) return;
+								applyYAMLDiagnostic(source, result.valid ? '' : result.message);
+							})
 							.catch(function(error) { if (request === yamlParseRequest) showYAMLDiagnostic(error.message); });
 					}
 					if (yamlEditor) {
@@ -1913,7 +1931,7 @@ yamlViewport.scrollTop = 0;
 								yamlPendingValue = yamlEditor.value;
 								yamlPendingInputType = event && event.inputType ? event.inputType : '';
 							});
-							yamlEditor.addEventListener('input', function() {
+							yamlEditor.addEventListener('input', function(event) {
 								if (yamlRenderingValue) return;
 								var previous = yamlSourceValue;
 								if (yamlFoldedLines.size === 0) {
@@ -1969,7 +1987,7 @@ yamlViewport.scrollTop = 0;
 									}
 								}
 								if (!updateYAMLSingleLine(previous)) updateYAMLLineNumbers();
-								validateYAMLWhileTyping();
+								validateYAMLWhileTyping(event);
 								});						updateYAMLLineNumbers();
 						validateYAMLWhileTyping();
 						yamlEditor.addEventListener('mousedown', function() { window.requestAnimationFrame(updateYAMLActiveRail); });

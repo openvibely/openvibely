@@ -1961,10 +1961,18 @@ window.addEventListener('DOMContentLoaded', function() {
     }, 'visible-panel YAML diagnostic');
     var diagnostic = document.querySelector('[data-automation-yaml-diagnostic]');
     if (!diagnostic || !diagnostic.textContent.includes('line 2')) fail('preloaded YAML was not validated when the YAML panel became visible');
+    var malformedSource = editor.value;
     editor.value = editor.value.replace('# preloaded parser failure\n', '');
     editor.dispatchEvent(new Event('input', {bubbles: true}));
     await waitFor(function() { return diagnostic.classList.contains('hidden'); }, 'valid YAML diagnostic to clear');
     if (!diagnostic.classList.contains('hidden')) fail('valid YAML did not clear the preloaded diagnostic');
+    var validSource = editor.value;
+    editor.value = malformedSource;
+    editor.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'historyUndo'}));
+    if (diagnostic.classList.contains('hidden') || !diagnostic.textContent.includes('line 2')) fail('undo did not restore the latest matching diagnostic');
+    editor.value = validSource;
+    editor.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'historyRedo'}));
+    if (!diagnostic.classList.contains('hidden')) fail('redo did not clear the stale diagnostic');
     window.setAutomationCanvasView(canvasRoot, 'graph');
     detailsButton.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
     expectBuilderActive('graph', 'selected node details');
