@@ -104,7 +104,6 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	require.Equal(t, &rm.ID, stored.AgentID)
 	// A remote picker receives its catalog via the same browser socket, with
 	// the hub's preferences. Provider changes travel back through the peer hub.
-	e.GET("/events/ws", h.LiveWebSocket)
 	browser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.ServeHTTP(w, signedIn(r)) }))
 	defer browser.Close()
 	client := dialLive(t, browser.URL)

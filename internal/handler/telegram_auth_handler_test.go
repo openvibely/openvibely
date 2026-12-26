@@ -34,7 +34,6 @@ func setupTelegramAuthHandler(t *testing.T) (*Handler, *echo.Echo, persistence.T
 	e := echo.New()
 	h.RegisterRoutes(e)
 
-	// Create a project
 	ctx := context.Background()
 	project := &models.Project{Name: "Test Project"}
 	if err := projectSvc.Create(ctx, project); err != nil {
@@ -135,7 +134,6 @@ func TestAddTelegramAuthorizedUser_StripsAtPrefix(t *testing.T) {
 		t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Verify the username is stored without @ and lowercased
 	users, err := telegramAuthRepo.ListByProject(context.Background(), projectID)
 	if err != nil {
 		t.Fatalf("ListByProject failed: %v", err)
@@ -185,7 +183,6 @@ func TestRemoveTelegramAuthorizedUser(t *testing.T) {
 	otherProject := createProject(t, h, "Other Telegram Auth Project")
 	ctx := context.Background()
 
-	// Add a user first
 	user := &models.TelegramAuthorizedUser{
 		ProjectID:      projectID,
 		TelegramUserID: 777,
@@ -215,7 +212,6 @@ func TestRemoveTelegramAuthorizedUser(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// The selected project fragment must not render another project's user.
 	body := rec.Body.String()
 	if strings.Contains(body, "To Remove") {
 		t.Errorf("expected removed user to disappear from response, got %q", body)
@@ -224,7 +220,6 @@ func TestRemoveTelegramAuthorizedUser(t *testing.T) {
 		t.Errorf("foreign user appeared in selected-project response, got %q", body)
 	}
 
-	// Verify in DB
 	deleted, err := telegramAuthRepo.GetByID(ctx, user.ID)
 	if err != nil {
 		t.Fatalf("GetByID deleted user failed: %v", err)

@@ -48,9 +48,7 @@ func testCachedProjectNavigation(t *testing.T, chrome string, completedFragment 
 		task.Category = models.CategoryChat
 		task.Status = models.StatusRunning
 	})
-	second := createExec(t, tc.handler, secondTask.ID, first.AgentConfigID, func(execution *models.Execution) {
-		execution.Status = models.ExecRunning
-	})
+	second := createExec(t, tc.handler, secondTask.ID, first.AgentConfigID)
 	require.NoError(t, tc.execRepo.FinalizeOutput(ctx, second.ID, "partial"))
 	second.Output = "partial"
 	projects := []models.Project{{ID: "default", Name: "Project A"}, secondProject}

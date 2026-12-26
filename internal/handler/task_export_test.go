@@ -55,7 +55,6 @@ func TestTasksPage_NoImportExportControls(t *testing.T) {
 			t.Fatalf("expected status 200, got %d", rec.Code)
 		}
 
-		assertNotContains(t, rec, "Import/Export")
 		assertNotContains(t, rec, "Import Tasks")
 		assertNotContains(t, rec, "Export")
 		assertNotContains(t, rec, "backlog-import-file")

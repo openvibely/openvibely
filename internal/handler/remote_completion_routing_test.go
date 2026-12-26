@@ -72,7 +72,6 @@ func TestRemoteHistoryPaginationUsesOwnerExecutionID(t *testing.T) {
 			} else {
 				taskID = remoteid.ID(serverID, task.ID)
 			}
-			// Wait for the saved connection and verify the unpaginated read first.
 			require.Eventually(t, func() bool {
 				rows, _, err := store.ListDisplayExecutions(caller, projectID, taskID, "", 1, 1024)
 				return err == nil && len(rows) == 1 && rows[0].ID == remoteid.ID(serverID, executions[2].ID)

@@ -827,8 +827,6 @@ func TestViewSchedule_PrimaryAgentOptionsAreEligibleAndProjectScoped(t *testing.
 	projectAgent := createScheduleTestAgent(t, agentRepo, "Project Runner", models.AgentScopeProject, project.ID, true)
 	ineligible := createScheduleTestAgent(t, agentRepo, "Protected Maintenance", models.AgentScopeGlobal, "", false)
 	other := createScheduleTestAgent(t, agentRepo, "Other Runner", models.AgentScopeProject, otherProject.ID, true)
-	_ = global
-	_ = projectAgent
 
 	rec := tc.HTTP().Get("/schedule?project_id=" + project.ID).Execute()
 	if rec.Code != http.StatusOK {
@@ -843,7 +841,6 @@ func TestViewSchedule_PrimaryAgentOptionsAreEligibleAndProjectScoped(t *testing.
 		`>No Agent</option>`,
 		global.Name,
 		projectAgent.Name,
-		`/tasks?project_id=` + project.ID + `&amp;from=schedule`,
 		`action="/tasks?project_id=` + project.ID + `&amp;from=schedule"`,
 		`grid grid-cols-1 gap-3 sm:grid-cols-2`,
 	} {
@@ -1331,7 +1328,6 @@ func TestDeleteSchedule_BrowserDeletePreservesScheduledTaskCategory(t *testing.T
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).
 		WithCategory(models.CategoryScheduled).
-		WithStatus(models.StatusPending).
 		Build()
 	schedule := tc.CreateSchedule(task.ID).Build()
 
@@ -1408,7 +1404,6 @@ func TestGetExecution_Success(t *testing.T) {
 	project := tc.CreateProject().WithName("Execution Detail Project").Build()
 	task := tc.CreateTask(project.ID).WithPrompt("same-project task prompt").Build()
 	exec := tc.CreateExecution(task.ID, agent.ID).
-		WithStatus(models.ExecRunning).
 		WithPromptSent("same-project prompt sent").
 		Build()
 	if err := tc.execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "same-project output", "", 0, 0); err != nil {
@@ -1434,7 +1429,6 @@ func TestGetExecution_RejectsForeignProjectExecution(t *testing.T) {
 		WithPrompt("foreign task prompt sentinel").
 		Build()
 	exec := tc.CreateExecution(foreignTask.ID, agent.ID).
-		WithStatus(models.ExecRunning).
 		WithPromptSent("foreign prompt sentinel").
 		Build()
 	if err := tc.execRepo.Complete(context.Background(), exec.ID, models.ExecFailed, "foreign output sentinel", "foreign error sentinel", 0, 0); err != nil {
@@ -1470,8 +1464,6 @@ func TestWorkerSettings_HTMX(t *testing.T) {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
 }
-
-// ---- UpdateWorkerSettings ----
 
 // ---- UpdateProjectWorkerLimit ----
 

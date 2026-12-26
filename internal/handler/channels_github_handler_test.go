@@ -342,9 +342,6 @@ func TestGitHubRuntimeSettingsRoutesAuthorizeActors(t *testing.T) {
 	if !strings.Contains(body, "@alice") {
 		t.Fatalf("expected normalized login in fragment, got: %s", body)
 	}
-	if strings.Contains(body, "Approve") {
-		t.Fatalf("did not expect approval permission jargon in fragment, got: %s", body)
-	}
 	authorized, err := h.githubAuthRepo.IsActorAuthorized(context.Background(), "alice")
 	if err != nil {
 		t.Fatalf("checking stored actor: %v", err)

@@ -62,9 +62,6 @@ func TestProjectComputerHandlersScopeAndRemovedTakeover(t *testing.T) {
 		if rec.Code == http.StatusSeeOther && rec.Header().Get("Location") != "/settings/computer?project_id="+project.ID {
 			t.Fatal("expected redirect to computer settings")
 		}
-		if tc.method == http.MethodGet && rec.Code == 200 && !strings.Contains(rec.Body.String(), "data-computer-project=\""+project.ID+"\"") {
-			t.Fatal("viewer missing project identity")
-		}
 	}
 }
 

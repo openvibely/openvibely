@@ -17,7 +17,6 @@ func TestLiveNotificationLossTriggersReconcile(t *testing.T) {
 			h := tc.handler
 			h.computerSvc = service.NewProjectComputerService(h.projectRepo, liveComputerFixture{})
 			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
 			subscribed := make(chan struct{})
 			release := make(chan struct{})
 			frames := make(chan liveFrame, 256)
@@ -118,7 +117,6 @@ func TestLiveReconcileRetainsOwnerCheckButIsConnectionWide(t *testing.T) {
 func TestLiveNormalDeliveryDoesNotReconcile(t *testing.T) {
 	tc, _ := liveTestServer(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	frames := make(chan liveFrame, 8)
 	done := make(chan struct{})
 	go func() {

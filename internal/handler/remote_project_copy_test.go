@@ -19,9 +19,6 @@ import (
 )
 
 func TestRemoteProjectCopyCreatesMissingDestinationAndReusesIt(t *testing.T) {
-	oldUploads := uploadsDir
-	uploadsDir = t.TempDir()
-	t.Cleanup(func() { uploadsDir = oldUploads })
 	h, e := setupHubHandler(t)
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	p := createProject(t, h, "Cloud project")

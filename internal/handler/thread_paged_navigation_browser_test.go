@@ -109,9 +109,6 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
 	}
 
 	for i, s := range samples {
-		if s.Output == "" {
-			continue
-		}
 		ex := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 			ex.Status = models.ExecCompleted
 			ex.PromptSent = s.Prompt

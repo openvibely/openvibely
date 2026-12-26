@@ -93,7 +93,6 @@ func createTaskTB(t testing.TB, h *Handler, projectID, title string, opts ...fun
 	return task
 }
 
-// createSchedule creates a test schedule for a task.
 func createSchedule(t *testing.T, h *Handler, taskID string, runAt time.Time, opts ...func(*models.Schedule)) *models.Schedule {
 	t.Helper()
 	s := &models.Schedule{
@@ -109,7 +108,6 @@ func createSchedule(t *testing.T, h *Handler, taskID string, runAt time.Time, op
 	return s
 }
 
-// createExec creates a test execution.
 func createExec(t *testing.T, h *Handler, taskID, agentID string, opts ...func(*models.Execution)) *models.Execution {
 	t.Helper()
 	ex := &models.Execution{
@@ -125,7 +123,6 @@ func createExec(t *testing.T, h *Handler, taskID, agentID string, opts ...func(*
 	return ex
 }
 
-// htmxGet makes an HTMX GET request and returns the recorder.
 func htmxGet(e *echo.Echo, path string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.Header.Set("HX-Request", "true")
@@ -134,7 +131,6 @@ func htmxGet(e *echo.Echo, path string) *httptest.ResponseRecorder {
 	return rec
 }
 
-// htmxPost makes an HTMX POST request with form data and returns the recorder.
 func htmxPost(e *echo.Echo, path string, form url.Values) *httptest.ResponseRecorder {
 	var body string
 	if form != nil {
@@ -148,7 +144,6 @@ func htmxPost(e *echo.Echo, path string, form url.Values) *httptest.ResponseReco
 	return rec
 }
 
-// htmxPatch makes an HTMX PATCH request with form data and returns the recorder.
 func htmxPatch(e *echo.Echo, path string, form url.Values) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPatch, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -158,7 +153,6 @@ func htmxPatch(e *echo.Echo, path string, form url.Values) *httptest.ResponseRec
 	return rec
 }
 
-// htmxPut makes an HTMX PUT request with form data and returns the recorder.
 func htmxPut(e *echo.Echo, path string, form url.Values) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -168,7 +162,6 @@ func htmxPut(e *echo.Echo, path string, form url.Values) *httptest.ResponseRecor
 	return rec
 }
 
-// htmxDelete makes an HTMX DELETE request and returns the recorder.
 func htmxDelete(e *echo.Echo, path string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodDelete, path, nil)
 	req.Header.Set("HX-Request", "true")
@@ -177,7 +170,6 @@ func htmxDelete(e *echo.Echo, path string) *httptest.ResponseRecorder {
 	return rec
 }
 
-// postForm makes a regular POST request with form data and returns the recorder.
 func postForm(e *echo.Echo, path string, form url.Values) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -186,7 +178,6 @@ func postForm(e *echo.Echo, path string, form url.Values) *httptest.ResponseReco
 	return rec
 }
 
-// assertCode checks that the response has the expected status code.
 func assertCode(t *testing.T, rec *httptest.ResponseRecorder, want int) {
 	t.Helper()
 	if rec.Code != want {
@@ -194,7 +185,6 @@ func assertCode(t *testing.T, rec *httptest.ResponseRecorder, want int) {
 	}
 }
 
-// assertContains checks that the response body contains the given string.
 func assertContains(t *testing.T, rec *httptest.ResponseRecorder, substr string) {
 	t.Helper()
 	if !strings.Contains(rec.Body.String(), substr) {
@@ -202,7 +192,6 @@ func assertContains(t *testing.T, rec *httptest.ResponseRecorder, substr string)
 	}
 }
 
-// assertNotContains checks that the response body does NOT contain the given string.
 func assertNotContains(t *testing.T, rec *httptest.ResponseRecorder, substr string) {
 	t.Helper()
 	if strings.Contains(rec.Body.String(), substr) {
@@ -211,12 +200,6 @@ func assertNotContains(t *testing.T, rec *httptest.ResponseRecorder, substr stri
 }
 
 func boolPtr(b bool) *bool { return &b }
-
-func setupTestHandlerWithInsights(t *testing.T) (*Handler, *echo.Echo) {
-	t.Helper()
-	env := wireTestHandler(t, teststores.New(t).Stores, testHandlerOptions{insights: true})
-	return env.Handler, env.Echo
-}
 
 func TestHandler_GetTask_HTMX(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
@@ -488,12 +471,6 @@ func TestHandler_TaskExecutionWindowsPreserveSharedBoundaries(t *testing.T) {
 	require.True(t, hasEarlier)
 	require.Equal(t, []string{"exec-015", "exec-016", "exec-017", "exec-018", "exec-019"}, executionIDs(threadEarlier))
 
-	for _, execution := range historyOlder {
-		require.NotContains(t, executionIDs(history), execution.ID)
-	}
-	for _, execution := range threadEarlier {
-		require.NotContains(t, executionIDs(thread), execution.ID)
-	}
 }
 
 func TestHandler_TaskExecutionWindowRoutesNormalizeInvalidLimits(t *testing.T) {
@@ -1039,9 +1016,6 @@ func BenchmarkHandler_GetTaskDetailStatus_AgentProjection(b *testing.B) {
 			targetAgent = agent
 		}
 	}
-	if targetAgent == nil {
-		b.Fatal("target Agent definition was not created")
-	}
 
 	model := createAgentTB(b, llmConfigRepo)
 	project := createProjectTB(b, h, "Agent Projection Benchmark Project")
@@ -1339,7 +1313,6 @@ func TestHandler_GetTask_ThreadTabAliasActivatesThread(t *testing.T) {
 	project := createProject(t, h, "Thread Alias Project")
 	task := createTask(t, h, project.ID, "Thread Alias Task", func(tk *models.Task) {
 		tk.Priority = 1
-		tk.Status = models.StatusPending
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"?tab=thread", nil)
@@ -1485,13 +1458,11 @@ func TestHandler_GetTaskThreadPollUsesCompactTaskMetadata(t *testing.T) {
 	project := createProject(t, h, "Thread Poll Projection Project")
 	task := createTask(t, h, project.ID, "Thread Poll Projection Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.AgentID = &agent.ID
 		tk.Prompt = strings.Repeat("large-current-task-prompt", 8192)
 	})
 	require.NoError(t, db.Fixtures.SetTaskPayload(ctx, task.ID, storefixture.TaskPayload{Prompt: task.Prompt, ChainConfig: strings.Repeat("large-chain-config", 8192), SwarmConfig: strings.Repeat("large-swarm-config", 8192)}))
 	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "stable execution prompt"
 		ex.Output = "working"
 	})
@@ -1519,12 +1490,10 @@ func TestHandler_GetTaskThreadPollIgnoresTaskPromptAndConfigChanges(t *testing.T
 	project := createProject(t, h, "Thread Poll Stable Project")
 	task := createTask(t, h, project.ID, "Thread Poll Stable Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.AgentID = &agent.ID
 		tk.Prompt = strings.Repeat("first prompt payload", 4096)
 	})
 	createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "stable execution prompt"
 		ex.Output = "working"
 	})
@@ -1582,13 +1551,11 @@ func TestHandler_GetTaskThreadPollPreservesComposerModelSelection(t *testing.T) 
 			}
 			task := createTask(t, h, project.ID, "Thread Poll Model Selection Task "+tc.name, func(tk *models.Task) {
 				tk.Status = models.StatusRunning
-				tk.Category = models.CategoryActive
 				if tc.configureTask != nil {
 					tc.configureTask(tk, explicit, projectDefault, globalDefault)
 				}
 			})
 			createExec(t, h, task.ID, globalDefault.ID, func(ex *models.Execution) {
-				ex.Status = models.ExecRunning
 				ex.PromptSent = "hello"
 			})
 
@@ -1902,7 +1869,6 @@ func TestHandler_DeleteModel_HTMX(t *testing.T) {
 	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Agent To Delete"
-		a.Provider = models.ProviderTest
 		a.APIKey = "sk-test"
 		a.Temperature = 0.5
 		a.IsDefault = false
@@ -1958,14 +1924,12 @@ func TestHandler_ModelDeletionResetsProtectedAgentOverrides(t *testing.T) {
 			if tc.name != "default transfer" {
 				target = createAgent(t, repo, func(a *models.LLMConfig) {
 					a.Name = "Protected override target"
-					a.Provider = models.ProviderTest
 					a.Model = "protected-override-target"
 					a.IsDefault = false
 				})
 			}
 			replacement := createAgent(t, repo, func(a *models.LLMConfig) {
 				a.Name = "Protected override replacement"
-				a.Provider = models.ProviderTest
 				a.Model = "protected-override-replacement"
 				a.IsDefault = false
 			})
@@ -2019,7 +1983,6 @@ func TestHandler_DeleteModel_DefaultAgent_AutoReassignsWhenAnotherExists(t *test
 
 	replacement := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Replacement Default"
-		a.Provider = models.ProviderTest
 		a.IsDefault = false
 	})
 
@@ -2657,7 +2620,6 @@ func TestHandler_ProjectWorkerStats(t *testing.T) {
 	assertContains(t, rec, "Test Project 1")
 	assertContains(t, rec, "Test Project 2")
 	assertNotContains(t, rec, `hx-get="/workers"`)
-	assertContains(t, rec, "id=\"global-row\"")
 	assertContains(t, rec, "Global worker limit")
 	assertContains(t, rec, "id=\"limit-input-global\"")
 	body := rec.Body.String()
@@ -3179,7 +3141,6 @@ func TestHandler_UpdateTask_AppendsMetadataMoveToActiveOrder(t *testing.T) {
 	})
 	moving := createTask(t, h, "default", "Metadata Move To Active", func(task *models.Task) {
 		task.Category = models.CategoryBacklog
-		task.Status = models.StatusPending
 	})
 
 	form := url.Values{}
@@ -3323,7 +3284,6 @@ func TestHandler_UpdateTaskCategory_AttachesSwarmChildrenForKanbanRefresh(t *tes
 	require.NoError(t, h.taskRepo.Create(ctx, child))
 	other := createTask(t, h, "default", "Unrelated Backlog Task", func(tk *models.Task) {
 		tk.Category = models.CategoryBacklog
-		tk.Status = models.StatusPending
 	})
 
 	form := url.Values{}
@@ -3597,7 +3557,6 @@ func TestHandler_UpdateTaskStatus_MovesToRunning(t *testing.T) {
 	ctx := context.Background()
 	task := createTask(t, tc.handler, "default", "Test Completed Task", func(tk *models.Task) {
 		tk.Status = models.StatusCompleted
-		tk.Category = models.CategoryActive
 	})
 	goal, err := tc.handler.taskGoalSvc.SetGoal(ctx, task.ID, "finish the objective", service.GoalOptions{Actor: "test"})
 	require.NoError(t, err)
@@ -3707,7 +3666,6 @@ func TestHandler_ListTasks_DeleteAllUsesSharedConfirmationModal(t *testing.T) {
 	})
 	createTask(t, h, project.ID, "Backlog Delete All Task", func(task *models.Task) {
 		task.Category = models.CategoryBacklog
-		task.Status = models.StatusPending
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks?project_id="+url.QueryEscape(project.ID), nil)
@@ -4351,11 +4309,9 @@ func TestHandler_UploadMultipleAttachments(t *testing.T) {
 	project := createProject(t, h, "Test Project")
 	task := createTask(t, h, project.ID, "Task with Attachments")
 
-	// Create multipart form with multiple files
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
 
-	// Add first file
 	file1, err := writer.CreateFormFile("files", "test1.txt")
 	if err != nil {
 		t.Fatalf("failed to create form file 1: %v", err)
@@ -4378,7 +4334,6 @@ func TestHandler_UploadMultipleAttachments(t *testing.T) {
 
 	writer.Close()
 
-	// Create request
 	req := httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/attachments", body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	req.Header.Set("HX-Request", "true")
@@ -4397,7 +4352,6 @@ func TestHandler_UploadMultipleAttachments(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// Verify all 3 attachments were created
 	attachments, err := h.attachmentRepo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to list attachments: %v", err)
@@ -4407,7 +4361,6 @@ func TestHandler_UploadMultipleAttachments(t *testing.T) {
 		t.Errorf("expected 3 attachments, got %d", len(attachments))
 	}
 
-	// Verify filenames
 	filenames := make(map[string]bool)
 	for _, att := range attachments {
 		filenames[att.FileName] = true
@@ -4473,7 +4426,6 @@ func TestHandler_AttachmentPersistenceCompletedTask(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// Verify attachment was created
 	attachments, err := h.attachmentRepo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to list attachments: %v", err)
@@ -4505,7 +4457,6 @@ func TestHandler_AttachmentPersistenceCompletedTask(t *testing.T) {
 		t.Errorf("expected 1 attachment after reopening, got %d - attachments vanished!", len(attachmentsAfterReopen))
 	}
 
-	// Verify the response HTML contains the attachment
 	responseBody := rec2.Body.String()
 	if !strings.Contains(responseBody, "completed-task-file.txt") {
 		t.Error("expected response to contain the attachment filename")
@@ -4520,7 +4471,6 @@ func TestHandler_DeleteAttachment(t *testing.T) {
 	tempUploadsDir := t.TempDir()
 	attachmentPath := filepath.Join(tempUploadsDir, task.ID, "test-delete.txt")
 
-	// Create an attachment directly
 	attachment := &models.Attachment{
 		TaskID:    task.ID,
 		FileName:  "test-delete.txt",
@@ -4541,7 +4491,6 @@ func TestHandler_DeleteAttachment(t *testing.T) {
 		t.Fatalf("failed to create test file: %v", err)
 	}
 
-	// Create DELETE request
 	req := httptest.NewRequest(http.MethodDelete, "/attachments/"+attachment.ID, nil)
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
@@ -4559,7 +4508,6 @@ func TestHandler_DeleteAttachment(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// Verify attachment was deleted from database
 	attachments, err := h.attachmentRepo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to list attachments: %v", err)
@@ -4712,7 +4660,6 @@ func TestHandler_DeleteAlert_DoesNotRefreshBadgeOverHTTP(t *testing.T) {
 	a1 := createAlert(t, h, project.ID, "Test Alert 1")
 	a2 := createAlert(t, h, project.ID, "Test Alert 2")
 
-	// Delete first alert
 	rec := htmxDelete(e, "/alerts/"+a1.ID+"?project_id="+project.ID)
 	assertCode(t, rec, http.StatusOK)
 	assertNoHTTPBadgeUpdate(t, rec)
@@ -5249,7 +5196,6 @@ func TestTabDuplication_CacheControlMiddleware(t *testing.T) {
 func TestTabDuplication_PagesReturnFullLayoutOrPartial(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 	createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
-		a.Provider = models.ProviderTest
 		a.Model = "claude-3-sonnet-20240229"
 		a.APIKey = "test-key"
 	})
@@ -5710,7 +5656,6 @@ func TestTasks_DeleteButton_LightMode_NoDefaultCircularBackground(t *testing.T) 
 	h, e, _ := setupTestHandler(t)
 	createTask(t, h, "default", "Delete Backlog", func(tk *models.Task) {
 		tk.Category = models.CategoryBacklog
-		tk.Status = models.StatusPending
 	})
 	createTask(t, h, "default", "Delete Active", func(tk *models.Task) {
 		tk.Category = models.CategoryActive
@@ -6848,7 +6793,6 @@ func TestHandler_TaskThreadSend_CompletedTaskIgnoresAndRepairsStaleRunningExecut
 		tk.AgentID = &agent.ID
 	})
 	staleExec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "stale active turn"
 		ex.IsFollowup = true
 	})
@@ -6913,7 +6857,6 @@ func TestHandler_TaskThreadSend_QueuesDuringClaimedRerunBeforeExecutionExists(t 
 	project := createProject(t, h, "Thread Claimed Rerun Project")
 	task := createTask(t, h, project.ID, "Thread Claimed Rerun Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.Prompt = "stored original prompt"
 		tk.AgentID = &agent.ID
 	})
@@ -6946,8 +6889,6 @@ func TestHandler_TaskThreadSend_FollowupBeforeFirstWorkerClaimDoesNotBlockDispat
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Thread Followup Before Claim Project")
 	task := createTask(t, h, project.ID, "Thread Followup Before Claim Task", func(tk *models.Task) {
-		tk.Status = models.StatusPending
-		tk.Category = models.CategoryActive
 		tk.Prompt = "stored original prompt"
 		tk.AgentID = &agent.ID
 	})
@@ -6992,7 +6933,6 @@ func TestHandler_TaskThreadSend_QueuesDuringStartingFirstTurnBeforeExecutionExis
 	project := createProject(t, h, "Thread Starting First Turn Project")
 	task := createTask(t, h, project.ID, "Thread Starting First Turn Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.Prompt = "tell me a story about a duck"
 		tk.AgentID = &agent.ID
 	})
@@ -7023,11 +6963,9 @@ func TestHandler_TaskThreadSend_QueuesBehindActiveTurn(t *testing.T) {
 	project := createProject(t, h, "Thread FIFO Project")
 	task := createTask(t, h, project.ID, "Thread FIFO Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.AgentID = &agent.ID
 	})
 	activeExec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "active turn"
 		ex.IsFollowup = true
 	})
@@ -7076,7 +7014,6 @@ func TestHandler_TaskThreadSend_QueuesBehindRunningScheduledExecution(t *testing
 		tk.AgentID = &agent.ID
 	})
 	activeExec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "scheduled active turn"
 	})
 
@@ -7167,7 +7104,6 @@ func TestHandler_RunTask_PromotesPendingTaskThreadInputInsteadOfOriginalPrompt(t
 	require.NoError(t, err)
 	require.Len(t, execs, 1)
 	assert.Equal(t, "queued follow-up should run", execs[0].PromptSent)
-	assert.NotEqual(t, "original task prompt", execs[0].PromptSent)
 	assert.True(t, execs[0].IsFollowup)
 	input, err := h.threadInputRepo.GetByID(ctx, queued.ID)
 	require.NoError(t, err)
@@ -7187,11 +7123,9 @@ func TestHandler_TaskThreadSteer_CreatesPendingSteeringInput(t *testing.T) {
 	project := createProject(t, h, "Thread Steering Project")
 	task := createTask(t, h, project.ID, "Thread Steering Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.AgentID = &agent.ID
 	})
 	activeExec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "active turn"
 		ex.Output = "partial wrong implementation"
 		ex.IsFollowup = true
@@ -7234,7 +7168,6 @@ func TestHandler_TaskThreadSteer_CreatesPendingSteeringInputForScheduledTask(t *
 		tk.AgentID = &agent.ID
 	})
 	activeExec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "scheduled active turn"
 		ex.Output = "partial scheduled output"
 	})
@@ -7271,11 +7204,9 @@ func TestHandler_TaskThreadCancel_CancelsQueuedFollowups(t *testing.T) {
 	project := createProject(t, h, "Thread Cancel Queue Project")
 	task := createTask(t, h, project.ID, "Thread Cancel Queue Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.AgentID = &agent.ID
 	})
 	_ = createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "active turn"
 		ex.IsFollowup = true
 	})
@@ -7457,7 +7388,6 @@ func TestTaskThreadFreshQueuedSteer(t *testing.T) {
 		task.AgentID = &agent.ID
 	})
 	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "active turn"
 	})
 	endpoint := "/tasks/" + task.ID + "/thread"
@@ -7507,11 +7437,9 @@ func TestHandler_TaskThreadSend_QueuedPickerUsesCurrentTaskModel(t *testing.T) {
 	project := createProject(t, h, "Queued picker send race")
 	task := createTask(t, h, project.ID, "Queued picker send race", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.AgentID = &sentWith.ID
 	})
 	createExec(t, h, task.ID, sentWith.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "active turn"
 	})
 
@@ -7719,7 +7647,6 @@ func TestHandler_TaskThreadSend_RejectsWhitespaceOnlyMessage(t *testing.T) {
 			var activeExecutionID string
 			if tt.name == "active" {
 				active := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-					ex.Status = models.ExecRunning
 					ex.PromptSent = "active task turn"
 				})
 				activeExecutionID = active.ID
@@ -8109,7 +8036,6 @@ func TestHandler_GetTaskThreadPollOmitsPreservedTerminalOutput(t *testing.T) {
 	project := createProject(t, h, "Compact Thread Poll Project")
 	task := createTask(t, h, project.ID, "Compact Thread Poll Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 	})
 	completed := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecCompleted
@@ -8118,7 +8044,6 @@ func TestHandler_GetTaskThreadPollOmitsPreservedTerminalOutput(t *testing.T) {
 	largeOutput := "preserved-terminal-sentinel-" + strings.Repeat("tool output ", 10000)
 	require.NoError(t, h.execRepo.Complete(ctx, completed.ID, models.ExecCompleted, largeOutput, "", 100, 500))
 	createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "currently running prompt"
 		ex.IsFollowup = true
 	})
@@ -8144,11 +8069,9 @@ func TestHandler_GetTaskThreadExecutionFragment(t *testing.T) {
 	project := createProject(t, h, "Thread Fragment Project")
 	task := createTask(t, h, project.ID, "Thread Fragment Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.AgentID = &agent.ID
 	})
 	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "queued follow-up now running"
 		ex.IsFollowup = true
 	})
@@ -8190,7 +8113,6 @@ func TestHandler_GetTaskThreadFailedAuthoritativeFragmentOrdersTerminalErrorLast
 	require.Greater(t, errorIndex, outputIndex)
 	require.Equal(t, 1, strings.Count(body, `role="alert">Error: terminal failure &lt;unsafe&gt;`))
 	require.Contains(t, body, `data-terminal-error="true"`)
-	require.Contains(t, body, "terminal failure &lt;unsafe&gt;")
 	require.NotContains(t, body, "terminal failure <unsafe>")
 }
 
@@ -8201,7 +8123,6 @@ func TestHandler_GetTaskThreadExecutionFragmentRejectsWrongTask(t *testing.T) {
 	task := createTask(t, h, project.ID, "Thread Fragment Task A")
 	other := createTask(t, h, project.ID, "Thread Fragment Task B")
 	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "wrong task"
 	})
 
@@ -8294,11 +8215,9 @@ func TestHandler_GetTaskThread_ServerRendersSelectedComposerModelLabel(t *testin
 	})
 	task := createTask(t, h, project.ID, "Running Selected Model Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.AgentID = &agent.ID
 	})
 	createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "Running prompt"
 	})
 
@@ -8328,19 +8247,14 @@ func TestHandler_GetTaskThread_ServerRendersSwarmChildProjectDefaultModelLabel(t
 
 	parent := createTask(t, h, project.ID, "Swarm Parent", func(tk *models.Task) {
 		tk.Status = models.StatusBlocked
-		tk.Category = models.CategoryActive
-		tk.AgentID = nil
 		tk.SwarmRole = models.SwarmRoleParent
 	})
 	worker := createTask(t, h, project.ID, "Swarm Worker", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
-		tk.AgentID = nil
 		tk.ParentTaskID = &parent.ID
 		tk.SwarmRole = models.SwarmRoleWorker
 	})
 	createExec(t, h, worker.ID, projectAgent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "Running swarm child prompt"
 	})
 
@@ -8361,8 +8275,6 @@ func TestHandler_GetTaskThread_DoesNotPollWhenActivePending(t *testing.T) {
 	project := createProject(t, h, "Pending Thread Polling Project")
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Temperature = 1.0 })
 	task := createTask(t, h, project.ID, "Pending Task", func(tk *models.Task) {
-		tk.Status = models.StatusPending
-		tk.Category = models.CategoryActive
 		tk.Prompt = "Pending prompt"
 		tk.AgentID = &agent.ID
 	})
@@ -8381,7 +8293,6 @@ func TestHandler_GetTaskThread_DoesNotPollWhenBacklogPending(t *testing.T) {
 	project := createProject(t, h, "Backlog Pending Thread Polling Project")
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Temperature = 1.0 })
 	task := createTask(t, h, project.ID, "Backlog Pending Task", func(tk *models.Task) {
-		tk.Status = models.StatusPending
 		tk.Category = models.CategoryBacklog
 		tk.Prompt = "Pending prompt"
 		tk.AgentID = &agent.ID
@@ -8401,7 +8312,6 @@ func TestHandler_GetTaskThread_DoesNotPollWhenQueued(t *testing.T) {
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Temperature = 1.0 })
 	task := createTask(t, h, project.ID, "Queued Task", func(tk *models.Task) {
 		tk.Status = models.StatusQueued
-		tk.Category = models.CategoryActive
 		tk.Prompt = "Queued prompt"
 		tk.AgentID = &agent.ID
 	})
@@ -8423,7 +8333,6 @@ func TestHandler_GetTaskThread_DraftClearLogic_DoesNotTreatPollingGetAsSend(t *t
 	agent := createAgent(t, llmConfigRepo)
 	task := createTask(t, h, project.ID, "Thread Draft Clear Regression Task", func(tk *models.Task) {
 		tk.Status = models.StatusQueued
-		tk.Category = models.CategoryActive
 		tk.AgentID = &agent.ID
 	})
 
@@ -8448,12 +8357,10 @@ func TestHandler_GetTaskThread_RunningPlaceholder_NoLiteralThinkingText(t *testi
 	project := createProject(t, h, "Thread Running Placeholder Project")
 	task := createTask(t, h, project.ID, "Thread Running Placeholder Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.Prompt = "Thread prompt"
 		tk.AgentID = &agent.ID
 	})
 	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "Thread prompt"
 	})
 	assert.NoError(t, h.execRepo.FinalizeOutput(ctx, exec.ID, ""))
@@ -8476,12 +8383,10 @@ func TestHandler_GetTaskThread_RunningWithPartialOutput_ShowsStreamingDots(t *te
 	project := createProject(t, h, "Thread Running Partial Output Project")
 	task := createTask(t, h, project.ID, "Thread Running Partial Output Task", func(tk *models.Task) {
 		tk.Status = models.StatusRunning
-		tk.Category = models.CategoryActive
 		tk.Prompt = "Thread prompt"
 		tk.AgentID = &agent.ID
 	})
 	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "Thread prompt"
 	})
 	assert.NoError(t, h.execRepo.FinalizeOutput(ctx, exec.ID, "Partial thread output"))
@@ -8491,7 +8396,6 @@ func TestHandler_GetTaskThread_RunningWithPartialOutput_ShowsStreamingDots(t *te
 	body := rec.Body.String()
 
 	assert.Contains(t, body, "task-thread-view")
-	assert.Contains(t, body, "streaming-dots-resume-"+exec.ID)
 	assert.Contains(t, body, `id="streaming-dots-resume-`+exec.ID+`" class="flex items-center gap-1 mt-2 opacity-40"`)
 	assert.NotContains(t, body, `id="streaming-dots-resume-`+exec.ID+`" class="hidden`)
 	assert.Contains(t, body, "ov-loading-dots ov-loading-dots-xs")
@@ -8528,7 +8432,6 @@ func TestHandler_GetTaskThread_ScheduledTaskExecutionSurvivesStaleRecoverySweep(
 		tk.AgentID = &agent.ID
 	})
 	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "Consolidate memories"
 	})
 	assert.NoError(t, h.execRepo.FinalizeOutput(ctx, exec.ID, "partial consolidation output"))
@@ -8713,7 +8616,6 @@ func TestHandler_GetTaskThread_PreservesHistoryAfterFailureAndRetry(t *testing.T
 	// Initial successful run (existing history that must never disappear)
 	initial := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.PromptSent = "Original continuity prompt"
-		ex.IsFollowup = false
 	})
 	h.execRepo.Complete(ctx, initial.ID, models.ExecCompleted, "initial success output", "", 50, 100)
 
@@ -8780,7 +8682,6 @@ func TestHandler_GetTaskThread_PreservesHistoryAfterRateLimitFailure(t *testing.
 
 	initial := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.PromptSent = "Original continuity prompt"
-		ex.IsFollowup = false
 	})
 	if err := h.execRepo.Complete(ctx, initial.ID, models.ExecCompleted, "initial success output", "", 50, 100); err != nil {
 		t.Fatalf("complete initial execution: %v", err)

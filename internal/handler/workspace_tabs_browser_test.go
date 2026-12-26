@@ -447,7 +447,6 @@ const workspaceTabsRealBrowserScript = `
   }
   window.addEventListener('sse-task-event',onQueued);
  });
- // Keep Chrome virtual time from running past the server while SQLite saves.
  const waitForQueued=i=>wait(()=>queued.has(refs[i].task_id),'live queued row '+i);
  // Composer action refreshes also bubble afterRequest through the form.
  // Resolve only the send itself, not a descendant's unrelated response.

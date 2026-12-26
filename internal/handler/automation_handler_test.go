@@ -524,7 +524,6 @@ func TestAutomationWebBuilderKeepsUnsavedChangesBrowserLocal(t *testing.T) {
 	require.Len(t, versions, 1)
 	require.EqualValues(t, "published", versions[0].State)
 	require.Equal(t, 1, versions[0].Version)
-	assertNoDraft()
 	savedName := storedAutomationHandler(t, tc, project.ID, automationID).Name
 	require.Equal(t, "Saved replacement without version token", savedName)
 	graph, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
@@ -927,7 +926,6 @@ func TestAutomationBlankBuilderOffersGraphYAMLAndNodePanel(t *testing.T) {
 	require.NotContains(t, opened.Body.String(), "Apply changes")
 	require.NotContains(t, opened.Body.String(), `data-delete-automation-open`, "an unsaved browser design is not an Automation yet")
 	require.NotContains(t, opened.Body.String(), "Suggested nodes")
-	require.Zero(t, automationHandlerState(t, tc).Automations)
 
 	candidate := automationCandidateFromResponse(t, opened)
 	require.Empty(t, candidate.Nodes)
@@ -2022,7 +2020,6 @@ func TestAutomationGitHubTemplateSaveUsesVisibleGitHubSetupAndBrowserActionField
 	require.Equal(t, http.StatusOK, invalid.Code, invalid.Body.String())
 	require.Empty(t, invalid.Header().Get("HX-Redirect"))
 	require.Contains(t, invalid.Body.String(), "Human review node")
-	require.Contains(t, invalid.Body.String(), "review")
 	require.Contains(t, invalid.Body.String(), "terminal Outcome")
 }
 
@@ -2331,7 +2328,6 @@ func TestAutomationBuilderRecoversDeletedRetainedNativeResources(t *testing.T) {
 	}).Execute()
 	require.Equal(t, http.StatusOK, edit.Code, edit.Body.String())
 	require.Contains(t, edit.Body.String(), `data-automation-node-detail="optimization_finder"`)
-	require.Contains(t, edit.Body.String(), "optimization_finder")
 	unchanged := automationCandidateFromResponse(t, edit)
 	unchangedYAML, err := service.EncodeAutomationDraftYAML(unchanged)
 	require.NoError(t, err)
@@ -2351,11 +2347,9 @@ func TestAutomationBuilderRecoversDeletedRetainedNativeResources(t *testing.T) {
 	}).Execute()
 	require.Equal(t, http.StatusOK, staleEdit.Code, staleEdit.Body.String())
 	require.Contains(t, staleEdit.Body.String(), `data-automation-node-detail="optimization_finder"`)
-	require.Contains(t, staleEdit.Body.String(), "optimization_finder")
 	staleLive := tc.HTTP().Get("/automations/" + automationID + "?project_id=" + project.ID).Execute()
 	require.Equal(t, http.StatusOK, staleLive.Code, staleLive.Body.String())
 	require.Contains(t, staleLive.Body.String(), `data-automation-live-node-detail="optimization_finder"`)
-	require.Contains(t, staleLive.Body.String(), "optimization_finder")
 
 	saved := tc.HTMX().Post("/automations/" + automationID + "/builder?project_id=" + project.ID).WithForm(url.Values{
 		"project_id": {project.ID}, "builder_source": {"template"}, "automation_yaml": {unchangedYAML}, "save_changes": {"true"},
@@ -2376,7 +2370,6 @@ func TestAutomationBuilderRecoversDeletedRetainedNativeResources(t *testing.T) {
 	live := tc.HTTP().Get("/automations/" + automationID + "?project_id=" + project.ID).Execute()
 	require.Equal(t, http.StatusOK, live.Code, live.Body.String())
 	require.Contains(t, live.Body.String(), `data-automation-live-node-detail="optimization_finder"`)
-	require.Contains(t, live.Body.String(), "optimization_finder")
 	require.NotContains(t, live.Body.String(), "Save did not apply: schedule for node")
 }
 
@@ -3540,7 +3533,6 @@ func TestAutomationChatSaveRejectsCandidateIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, output, `"active":false`)
 	require.Contains(t, output, "unsupported_candidate_identity")
-	require.Contains(t, output, "candidate")
 	require.Zero(t, automationHandlerState(t, tc).Automations)
 	require.Equal(t, initialTasks, automationHandlerState(t, tc).Tasks)
 	require.Zero(t, automationHandlerState(t, tc).Schedules)
@@ -3856,7 +3848,6 @@ func TestReplacedAutomationOriginTaskGitHubMutationsRemainFailClosed(t *testing.
 	completedAt := time.Now().UTC().Truncate(time.Second)
 	require.NoError(t, tc.stores.Fixtures.SeedAutomationActivity(ctx, models.AutomationActivity{ID: legacyActivityID, ProjectID: project.ID, AutomationID: first.Definition.Automation.ID, VersionID: first.Definition.Version.ID, NodeID: originalNodeID, WorkItemID: legacyWorkItemID, ActivityKey: "work-item:" + legacyWorkItemID + ":implementation-task", ActivityType: "create_task", Status: models.AutomationActivityCompleted, CompletedAt: &completedAt}, []models.AutomationActivityResource{{ResourceType: "task", ResourceID: originalTask.ID, Relation: "child"}}))
 	require.NoError(t, tc.stores.Fixtures.SetTaskCreationOrigin(ctx, originalTask.ID, ""))
-	originalTask.CreatedVia = ""
 
 	unrelatedTask := models.Task{ProjectID: project.ID, Title: "Unrelated pre-feature task", Category: models.CategoryBacklog,
 		Priority: 2, Status: models.StatusPending, Prompt: "Remain unrelated."}

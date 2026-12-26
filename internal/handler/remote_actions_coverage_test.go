@@ -292,9 +292,6 @@ func TestRemoteChatActions(t *testing.T) {
 
 func TestRemoteTaskAttachmentActions(t *testing.T) {
 	e := newActionEnv(t)
-	old := uploadsDir
-	uploadsDir = t.TempDir()
-	t.Cleanup(func() { uploadsDir = old })
 	_, ref := e.task(t, "Attachments")
 	token := generateSessionID()
 	_, res := runAction[struct{}](t, e.h, e.ctx, "upload.stage", stageUploadArgs{TaskID: ref.TaskID, Token: token, Name: "spec.txt", Data: []byte("spec")})

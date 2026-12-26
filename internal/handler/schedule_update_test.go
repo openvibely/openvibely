@@ -21,7 +21,6 @@ func TestUpdateSchedule_RecurringAfterRun(t *testing.T) {
 	scheduleRepo := storeEnv.Stores.Schedules
 	taskRepo := storeEnv.Stores.Tasks
 
-	// Create a task
 	task := &models.Task{
 		Title:     "Test Task",
 		ProjectID: "default",
@@ -65,11 +64,9 @@ func TestUpdateSchedule_RecurringAfterRun(t *testing.T) {
 	originalNextRun := *schedule.NextRun
 
 	// Now simulate user updating the schedule (changing interval to 2)
-	// Set up the handler
 	h := &Handler{
 		taskRepo:     taskRepo,
 		scheduleRepo: scheduleRepo,
-		taskSvc:      nil, // Not needed for this test
 	}
 
 	e := echo.New()
@@ -85,13 +82,11 @@ func TestUpdateSchedule_RecurringAfterRun(t *testing.T) {
 	c.SetParamNames("id")
 	c.SetParamValues(schedule.ID)
 
-	// Call UpdateSchedule
 	err = h.UpdateSchedule(c)
 	if err != nil {
 		t.Fatalf("UpdateSchedule failed: %v", err)
 	}
 
-	// Reload the schedule
 	updated, err := scheduleRepo.GetByID(context.Background(), schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to reload after update: %v", err)
@@ -106,7 +101,6 @@ func TestUpdateSchedule_RecurringAfterRun(t *testing.T) {
 		t.Fatalf("next run %v, want %v", updated.NextRun, expected)
 	}
 
-	// Verify the interval was updated
 	if updated.RepeatInterval != 2 {
 		t.Errorf("RepeatInterval should be 2, got %d", updated.RepeatInterval)
 	}

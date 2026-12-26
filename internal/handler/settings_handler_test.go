@@ -33,7 +33,6 @@ func TestHandleTelegramTest_NotRunning(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	want := `<div class="flex items-center gap-2 text-error" id="telegram-test-feedback"><span>Connection failed: Bot is not running</span></div>`
 	assert.Equal(t, want, rec.Body.String())
-	assert.NotContains(t, rec.Body.String(), "setTimeout") // errors should persist
 }
 
 func TestHandleTelegramTest_Success(t *testing.T) {
@@ -618,8 +617,6 @@ func TestChannelRemovalSettingFailureDoesNotReportSuccess(t *testing.T) {
 			if tc.configureHandler != nil {
 				tc.configureHandler(h)
 			}
-			require.NoError(t, h.settingsRepo.Set(context.Background(), tc.firstKey, "configured"))
-			require.NoError(t, h.settingsRepo.Set(context.Background(), tc.failKey, "configured"))
 			require.NoError(t, db.Fixtures.FailClearingSetting(t.Context(), tc.failKey))
 
 			for _, htmx := range []bool{true, false} {

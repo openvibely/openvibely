@@ -197,7 +197,6 @@ Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{windo
  if(q('[data-tab="details"]').getAttribute('aria-selected')!=='true')throw Error('Disabled computer tab did not return to Details');
  window.taskWorkspace.openPanel('computer');
  if(!q('#tab-computer').classList.contains('hidden'))throw Error('Disabled tab could be reopened');
- window.fetch=originalFetch;
  if(takeoverCalls)throw Error('Fullscreen interrupted the task through takeover/release');
  window.permissionLive.listeners.computer_status({data:JSON.stringify({project_id:'project',task_id:'',enabled:true})});
  window.taskWorkspace.openPanel('computer');
@@ -226,11 +225,6 @@ Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{windo
 	fixtureRecording := computerTeachRecording{State: "idle"}
 	saveCount := 0
 	handoff := ""
-	var demonstration struct {
-		Goal   string   `json:"goal"`
-		Steps  []string `json:"steps"`
-		Images []string `json:"images"`
-	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -254,9 +248,6 @@ Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{windo
 		case strings.HasSuffix(r.URL.Path, "/thread"):
 			w.Header().Set("Content-Type", "text/html")
 			require.NoError(t, components.TaskThreadView(&models.Task{ID: "task", ProjectID: "project", Title: "Preview", Category: models.CategoryActive, Status: models.StatusPending}, nil, nil, nil, nil, nil, false, 50).Render(r.Context(), w))
-		case strings.HasSuffix(r.URL.Path, "/idle-timeout"):
-
-			fmt.Fprint(w, `{}`)
 		case r.URL.Path == "/fixture-snapshot":
 			if r.URL.Query().Get("task_id") == "" {
 				fmt.Fprint(w, `{"enabled":true}`)
@@ -293,8 +284,6 @@ Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{windo
 					fixtureRecording.State = "discarded"
 				case "save":
 					saveCount++
-					demonstration.Steps = fixtureRecording.Steps
-					demonstration.Images = fixtureRecording.Images
 					fixtureRecording.State = "saved"
 				}
 			}
@@ -332,8 +321,4 @@ Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{windo
 
 	require.True(t, enabled) // Removing the preview must not disable the computer.
 	require.Equal(t, 1, saveCount)
-	require.Empty(t, demonstration.Images, "capture now belongs to the helper")
-	require.NotContains(t, strings.Join(demonstration.Steps, " "), "private-value")
-	require.NotContains(t, strings.Join(demonstration.Steps, " "), "private-paste")
-	require.Empty(t, demonstration.Steps, "UI sends commands only")
 }

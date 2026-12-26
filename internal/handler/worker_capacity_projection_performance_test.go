@@ -3,31 +3,17 @@ package handler
 import (
 	"context"
 	"fmt"
-	"runtime"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
-const workerCapacityProjectionSamples = 5
-
 type workerCapacityProjectionFixture struct {
 	h           *Handler
 	projectRepo persistence.ProjectStore
-}
-
-type workerCapacityProjectionMeasurement struct {
-	latency                time.Duration
-	allocatedBytes         uint64
-	allocations            uint64
-	fragmentBytes          int
-	compactProjectRowBytes int
-	sqlStatementCount      int
 }
 
 func TestHandlerProjectWorkerCapacityUsesCompactProductionProjection(t *testing.T) {
@@ -125,55 +111,6 @@ func seedWorkerCapacityProjectionFixture(tb testing.TB, stores *teststores.Env, 
 				tb.Fatal(err)
 			}
 		}
-	}
-}
-
-func (fixture *workerCapacityProjectionFixture) measure(t *testing.T, render func(testing.TB) (string, error)) workerCapacityProjectionMeasurement {
-	t.Helper()
-	for range 2 {
-		if _, err := render(t); err != nil {
-			t.Fatalf("warm render: %v", err)
-		}
-	}
-
-	latencies := make([]time.Duration, 0, workerCapacityProjectionSamples)
-	allocatedBytes := make([]uint64, 0, workerCapacityProjectionSamples)
-	allocations := make([]uint64, 0, workerCapacityProjectionSamples)
-	fragmentBytes := make([]int, 0, workerCapacityProjectionSamples)
-	for range workerCapacityProjectionSamples {
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		startedAt := time.Now()
-		fragment, err := render(t)
-		elapsed := time.Since(startedAt)
-		runtime.ReadMemStats(&after)
-		if err != nil {
-			t.Fatalf("render: %v", err)
-		}
-		latencies = append(latencies, elapsed)
-		allocatedBytes = append(allocatedBytes, after.TotalAlloc-before.TotalAlloc)
-		allocations = append(allocations, after.Mallocs-before.Mallocs)
-		fragmentBytes = append(fragmentBytes, len(fragment))
-	}
-	capacityProjects, err := fixture.projectRepo.ListWorkerCapacityProjects(context.Background())
-	if err != nil {
-		t.Fatalf("list compact project rows: %v", err)
-	}
-
-	compactProjectRowBytes := projectWorkerRowBytes(capacityProjects)
-
-	slices.Sort(latencies)
-	slices.Sort(allocatedBytes)
-	slices.Sort(allocations)
-	slices.Sort(fragmentBytes)
-	middle := workerCapacityProjectionSamples / 2
-	return workerCapacityProjectionMeasurement{
-		latency:                latencies[middle],
-		allocatedBytes:         allocatedBytes[middle],
-		allocations:            allocations[middle],
-		fragmentBytes:          fragmentBytes[middle],
-		compactProjectRowBytes: compactProjectRowBytes,
-		sqlStatementCount:      workerCapacitySnapshotSQLStatementCount,
 	}
 }
 

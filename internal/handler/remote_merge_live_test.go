@@ -79,7 +79,6 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	defer owner.broadcaster.Unsubscribe(local)
 	post := func() *httptest.ResponseRecorder {
 		req := serversRequest(http.MethodPost, "/tasks/"+taskID+"/worktree/merge?project_id="+projectID, url.Values{"merge_type": {"ff"}, "merge_source": {"changes_tab"}, "changes_target": {target}})
-		req.Header.Set("HX-Request", "true")
 		req.Header.Set("X-OpenVibely-Live-Merge", mode)
 		res := httptest.NewRecorder()
 		e.ServeHTTP(res, req)

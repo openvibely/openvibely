@@ -5,22 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
-const taskUIAgentPerformanceSamples = 5
-
 type taskUIAgentRenderFixture struct {
-	connections       *teststores.Env
 	h                 *Handler
 	e                 http.Handler
 	agentRepo         persistence.AgentStore
@@ -32,15 +25,6 @@ type taskUIAgentRenderFixture struct {
 type taskUIAgentRenderCase struct {
 	name    string
 	request func(*taskUIAgentRenderFixture) *http.Request
-}
-
-type taskUIAgentRenderMetrics struct {
-	latency            time.Duration
-	allocatedBytes     uint64
-	allocations        uint64
-	responseHTMLBytes  int
-	concurrentReadWait time.Duration
-	concurrentWaits    int64
 }
 
 func BenchmarkHandlerTaskUIAgentProjection(b *testing.B) {
@@ -128,7 +112,6 @@ func newTaskUIAgentRenderFixture(tb testing.TB) *taskUIAgentRenderFixture {
 	h, e := wired.Handler, wired.Echo
 	h.SetAgentRepo(connections.Agents)
 	return &taskUIAgentRenderFixture{
-		connections:       connections,
 		h:                 h,
 		e:                 e,
 		agentRepo:         connections.Agents,
@@ -226,120 +209,4 @@ func taskUIAgentRenderCases() []taskUIAgentRenderCase {
 
 func (fixture *taskUIAgentRenderFixture) compactAgentLoader(ctx context.Context) ([]persistence.AgentTaskUIOption, error) {
 	return fixture.agentRepo.ListTaskUIOptions(ctx)
-}
-
-func (fixture *taskUIAgentRenderFixture) measure(t *testing.T, loader func(context.Context) ([]persistence.AgentTaskUIOption, error), request func(*taskUIAgentRenderFixture) *http.Request) taskUIAgentRenderMetrics {
-	t.Helper()
-	fixture.h.taskUIAgentOptionsLoader = loader
-	for range 2 {
-		fixture.render(t, request)
-	}
-
-	latencies := make([]time.Duration, 0, taskUIAgentPerformanceSamples)
-	allocatedBytes := make([]uint64, 0, taskUIAgentPerformanceSamples)
-	allocations := make([]uint64, 0, taskUIAgentPerformanceSamples)
-	responseBytes := make([]int, 0, taskUIAgentPerformanceSamples)
-	concurrentWaits := make([]time.Duration, 0, taskUIAgentPerformanceSamples)
-	concurrentWaitCounts := make([]int64, 0, taskUIAgentPerformanceSamples)
-	for range taskUIAgentPerformanceSamples {
-		latency, bytes, allocs, response := fixture.measureRenderSample(t, request)
-		latencies = append(latencies, latency)
-		allocatedBytes = append(allocatedBytes, bytes)
-		allocations = append(allocations, allocs)
-		responseBytes = append(responseBytes, response)
-		wait, waitCount := fixture.measureConcurrentRead(t, loader, request)
-		concurrentWaits = append(concurrentWaits, wait)
-		concurrentWaitCounts = append(concurrentWaitCounts, waitCount)
-	}
-	slices.Sort(latencies)
-	slices.Sort(allocatedBytes)
-	slices.Sort(allocations)
-	slices.Sort(responseBytes)
-	slices.Sort(concurrentWaits)
-	slices.Sort(concurrentWaitCounts)
-	middle := taskUIAgentPerformanceSamples / 2
-	return taskUIAgentRenderMetrics{
-		latency:            latencies[middle],
-		allocatedBytes:     allocatedBytes[middle],
-		allocations:        allocations[middle],
-		responseHTMLBytes:  responseBytes[middle],
-		concurrentReadWait: concurrentWaits[middle],
-		concurrentWaits:    concurrentWaitCounts[middle],
-	}
-}
-
-func (fixture *taskUIAgentRenderFixture) measureRenderSample(t *testing.T, request func(*taskUIAgentRenderFixture) *http.Request) (time.Duration, uint64, uint64, int) {
-	t.Helper()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	startedAt := time.Now()
-	responseBytes := fixture.render(t, request)
-	elapsed := time.Since(startedAt)
-	runtime.ReadMemStats(&after)
-	return elapsed, after.TotalAlloc - before.TotalAlloc, after.Mallocs - before.Mallocs, responseBytes
-}
-
-func (fixture *taskUIAgentRenderFixture) measureConcurrentRead(t *testing.T, loader func(context.Context) ([]persistence.AgentTaskUIOption, error), request func(*taskUIAgentRenderFixture) *http.Request) (time.Duration, int64) {
-	t.Helper()
-	catalogEntered := make(chan struct{})
-	var catalogOnce sync.Once
-	fixture.h.taskUIAgentOptionsLoader = func(ctx context.Context) ([]persistence.AgentTaskUIOption, error) {
-		catalogOnce.Do(func() { close(catalogEntered) })
-		return loader(ctx)
-	}
-
-	type renderResult struct {
-		code int
-		body string
-	}
-	rendered := make(chan renderResult, 1)
-	go func() {
-		rec := httptest.NewRecorder()
-		fixture.e.ServeHTTP(rec, request(fixture))
-		rendered <- renderResult{code: rec.Code, body: rec.Body.String()}
-	}()
-	select {
-	case <-catalogEntered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Task UI Agent catalog did not start")
-	}
-
-	const concurrentReaders = 8
-	ready := make(chan struct{}, concurrentReaders)
-	start := make(chan struct{})
-	readErrors := make(chan error, concurrentReaders)
-	for range concurrentReaders {
-		go func() {
-			ready <- struct{}{}
-			<-start
-			_, err := fixture.connections.Projects.GetIdentityByID(context.Background(), "default")
-			readErrors <- err
-		}()
-	}
-	for range concurrentReaders {
-		<-ready
-	}
-	before := fixture.connections.Contention().Reads
-	close(start)
-	for range concurrentReaders {
-		if err := <-readErrors; err != nil {
-			t.Fatalf("concurrent lightweight project read: %v", err)
-		}
-	}
-	result := <-rendered
-	if result.code != http.StatusOK {
-		t.Fatalf("render with concurrent reads = status %d body %s", result.code, result.body)
-	}
-	after := fixture.connections.Contention().Reads
-	return after.WaitDuration - before.WaitDuration, after.WaitCount - before.WaitCount
-}
-
-func (fixture *taskUIAgentRenderFixture) render(t testing.TB, request func(*taskUIAgentRenderFixture) *http.Request) int {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	fixture.e.ServeHTTP(rec, request(fixture))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	return rec.Body.Len()
 }

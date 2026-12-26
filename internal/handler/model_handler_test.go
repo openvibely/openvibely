@@ -175,8 +175,6 @@ func TestResolveProviderAndAuth(t *testing.T) {
 			name:           "anthropic api key",
 			provider:       "anthropic",
 			anthropicAuth:  "api_key",
-			openaiAuth:     "",
-			authMethod:     "",
 			wantProvider:   models.ProviderAnthropic,
 			wantAuthMethod: models.AuthMethodAPIKey,
 		},
@@ -184,7 +182,6 @@ func TestResolveProviderAndAuth(t *testing.T) {
 			name:           "anthropic subscription unsupported auth normalizes to oauth",
 			provider:       "anthropic",
 			anthropicAuth:  "subscription",
-			openaiAuth:     "",
 			authMethod:     "unsupported",
 			wantProvider:   models.ProviderAnthropic,
 			wantAuthMethod: models.AuthMethodOAuth,
@@ -193,7 +190,6 @@ func TestResolveProviderAndAuth(t *testing.T) {
 			name:           "anthropic subscription oauth",
 			provider:       "anthropic",
 			anthropicAuth:  "subscription",
-			openaiAuth:     "",
 			authMethod:     "oauth",
 			wantProvider:   models.ProviderAnthropic,
 			wantAuthMethod: models.AuthMethodOAuth,
@@ -202,33 +198,25 @@ func TestResolveProviderAndAuth(t *testing.T) {
 			name:           "anthropic subscription defaults to oauth when auth_method absent",
 			provider:       "anthropic",
 			anthropicAuth:  "subscription",
-			openaiAuth:     "",
-			authMethod:     "",
 			wantProvider:   models.ProviderAnthropic,
 			wantAuthMethod: models.AuthMethodOAuth,
 		},
 		{
 			name:           "anthropic no auth type defaults to api key",
 			provider:       "anthropic",
-			anthropicAuth:  "",
-			openaiAuth:     "",
-			authMethod:     "",
 			wantProvider:   models.ProviderAnthropic,
 			wantAuthMethod: models.AuthMethodAPIKey,
 		},
 		{
 			name:           "openai api key",
 			provider:       "openai",
-			anthropicAuth:  "",
 			openaiAuth:     "api_key",
-			authMethod:     "",
 			wantProvider:   models.ProviderOpenAI,
 			wantAuthMethod: models.AuthMethodAPIKey,
 		},
 		{
 			name:           "openai subscription unsupported auth normalizes to oauth",
 			provider:       "openai",
-			anthropicAuth:  "",
 			openaiAuth:     "subscription",
 			authMethod:     "unsupported",
 			wantProvider:   models.ProviderOpenAI,
@@ -237,7 +225,6 @@ func TestResolveProviderAndAuth(t *testing.T) {
 		{
 			name:           "openai subscription oauth",
 			provider:       "openai",
-			anthropicAuth:  "",
 			openaiAuth:     "subscription",
 			authMethod:     "oauth",
 			wantProvider:   models.ProviderOpenAI,
@@ -246,62 +233,42 @@ func TestResolveProviderAndAuth(t *testing.T) {
 		{
 			name:           "openai subscription defaults to oauth when auth_method absent",
 			provider:       "openai",
-			anthropicAuth:  "",
 			openaiAuth:     "subscription",
-			authMethod:     "",
 			wantProvider:   models.ProviderOpenAI,
 			wantAuthMethod: models.AuthMethodOAuth,
 		},
 		{
 			name:           "openai defaults to api key",
 			provider:       "openai",
-			anthropicAuth:  "",
-			openaiAuth:     "",
-			authMethod:     "",
 			wantProvider:   models.ProviderOpenAI,
 			wantAuthMethod: models.AuthMethodAPIKey,
 		},
 		{
 			name:           "openai compatible api key",
 			provider:       "openai_compatible",
-			anthropicAuth:  "",
-			openaiAuth:     "",
-			authMethod:     "",
 			wantProvider:   models.ProviderOpenAICompatible,
 			wantAuthMethod: models.AuthMethodAPIKey,
 		},
 		{
 			name:           "openrouter provider preset maps to openai compatible api key",
 			provider:       "openai_compatible_openrouter",
-			anthropicAuth:  "",
-			openaiAuth:     "",
-			authMethod:     "",
 			wantProvider:   models.ProviderOpenAICompatible,
 			wantAuthMethod: models.AuthMethodAPIKey,
 		},
 		{
 			name:           "new provider preset maps to openai compatible api key",
 			provider:       "openai_compatible_groq",
-			anthropicAuth:  "",
-			openaiAuth:     "",
-			authMethod:     "",
 			wantProvider:   models.ProviderOpenAICompatible,
 			wantAuthMethod: models.AuthMethodAPIKey,
 		},
 		{
 			name:           "excluded provider preset is not normalized to openai compatible",
 			provider:       "openai_compatible_xai",
-			anthropicAuth:  "",
-			openaiAuth:     "",
-			authMethod:     "",
 			wantProvider:   models.LLMProvider("openai_compatible_xai"),
 			wantAuthMethod: models.AuthMethodAPIKey,
 		}, {
 			name:           "ollama",
 			provider:       "ollama",
-			anthropicAuth:  "",
-			openaiAuth:     "",
-			authMethod:     "",
 			wantProvider:   models.ProviderOllama,
 			wantAuthMethod: models.AuthMethodAPIKey,
 		}}
@@ -1077,8 +1044,6 @@ func TestDeleteModel_RejectsRetiredReplacement(t *testing.T) {
 func TestCreateModel_NormalizesAnthropicCatalogID(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
 	form := modelValidationForm("Canonical Anthropic")
-	form.Set("provider", "anthropic")
-	form.Set("anthropic_auth_type", "api_key")
 	form.Set("model", " CLAUDE-SONNET-5-5 ")
 	form.Set("reasoning_effort", "xhigh")
 	rec := htmxPost(e, "/models", form)
@@ -3398,7 +3363,6 @@ func TestUpdateModel_SwitchFromAPIKeyToSubscription(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create an Anthropic API key model
 	agent := &models.LLMConfig{
 		Name:      "Switch Test",
 		Provider:  models.ProviderAnthropic,
@@ -3412,7 +3376,6 @@ func TestUpdateModel_SwitchFromAPIKeyToSubscription(t *testing.T) {
 	}
 	_ = h // silence unused
 
-	// Update to subscription + OAuth
 	form := url.Values{}
 	form.Set("name", "Switch Test")
 	form.Set("provider", "anthropic")
@@ -3448,7 +3411,6 @@ func TestUpdateModel_ChangeAuthMethod_OAuthUnsupportedAuthFormNormalizesOAuth(t 
 	_, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a Claude Max model with OAuth auth method
 	agent := &models.LLMConfig{
 		Name:       "Sonnet OAuth",
 		Provider:   models.ProviderAnthropic,
@@ -3585,10 +3547,6 @@ func TestUpdateModel_DuplicateAuthMethodFormFields(t *testing.T) {
 		t.Fatalf("create error: %v", err)
 	}
 
-	// Simulate the browser bug: two auth_method values sent.
-	// The hidden OpenAI select sends "unsupported" first, then the Anthropic select sends "oauth".
-	// Go's FormValue returns the first value, so without the JS fix,
-	// the server receives "unsupported" instead of "oauth".
 	form := url.Values{
 		"name":                {"Dup Auth Test"},
 		"provider":            {"anthropic"},
@@ -3614,8 +3572,6 @@ func TestUpdateModel_DuplicateAuthMethodFormFields(t *testing.T) {
 		t.Fatalf("get error: %v", err)
 	}
 
-	// With duplicate form fields, Go's FormValue returns the first value ("unsupported").
-	// The handler normalizes stale subscription unsupported auth values back to OAuth.
 	if updated.AuthMethod != models.AuthMethodOAuth {
 		t.Errorf("auth_method = %q, want %q", updated.AuthMethod, models.AuthMethodOAuth)
 	}
@@ -3652,7 +3608,6 @@ func TestResolveProviderAndAuth_OAuthFormValue(t *testing.T) {
 			name:           "anthropic oauth defaults to oauth when auth_method absent",
 			provider:       "anthropic",
 			anthropicAuth:  "oauth",
-			authMethod:     "",
 			wantProvider:   models.ProviderAnthropic,
 			wantAuthMethod: models.AuthMethodOAuth,
 		},
@@ -3676,7 +3631,6 @@ func TestResolveProviderAndAuth_OAuthFormValue(t *testing.T) {
 			name:           "openai oauth defaults to oauth when auth_method absent",
 			provider:       "openai",
 			openaiAuth:     "oauth",
-			authMethod:     "",
 			wantProvider:   models.ProviderOpenAI,
 			wantAuthMethod: models.AuthMethodOAuth,
 		},
@@ -3789,7 +3743,6 @@ func TestCreateModel_OAuthAPI(t *testing.T) {
 func TestCreateModel_AnthropicOAuthEmptyAuthMethod(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 
-	// Do not set auth_method — simulates a disabled select being omitted by the browser.
 	form := url.Values{}
 	form.Set("name", "Anthropic OAuth Empty AuthMethod")
 	form.Set("provider", "anthropic")
@@ -3832,7 +3785,6 @@ func TestCreateModel_AnthropicOAuthEmptyAuthMethod(t *testing.T) {
 func TestCreateModel_OpenAIOAuthEmptyAuthMethod(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 
-	// Do not set auth_method — simulates a disabled select being omitted by the browser.
 	form := url.Values{}
 	form.Set("name", "OpenAI OAuth Empty AuthMethod")
 	form.Set("provider", "openai")
@@ -3961,7 +3913,6 @@ func TestUpdateModel_OpenAI_ChangeModelToGPT54(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create an OpenAI model with gpt-5.3-codex
 	agent := &models.LLMConfig{
 		Name:       "OpenAI GPT Test",
 		Provider:   models.ProviderOpenAI,
@@ -3975,7 +3926,6 @@ func TestUpdateModel_OpenAI_ChangeModelToGPT54(t *testing.T) {
 		t.Fatalf("create error: %v", err)
 	}
 
-	// Edit the model, changing from gpt-5.3-codex to gpt-5.4
 	form := url.Values{}
 	form.Set("name", "OpenAI GPT Test")
 	form.Set("provider", "openai")
@@ -4318,7 +4268,6 @@ func TestUpdateModel_SwitchFromSubscriptionToAPIKey(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a subscription model using OAuth.
 	agent := &models.LLMConfig{
 		Name:       "Sub to API",
 		Provider:   models.ProviderAnthropic,
@@ -4332,7 +4281,6 @@ func TestUpdateModel_SwitchFromSubscriptionToAPIKey(t *testing.T) {
 	}
 	_ = h
 
-	// Update to API key
 	form := url.Values{}
 	form.Set("name", "Sub to API")
 	form.Set("provider", "anthropic")
@@ -4422,7 +4370,6 @@ func TestCreateModel_HTMX_NoNavigationPreservesProjectContext(t *testing.T) {
 	if loc := rec.Header().Get("Location"); loc != "" {
 		t.Errorf("expected no Location header on HTMX response, got %q", loc)
 	}
-	// Response should contain the updated models list for in-place swap.
 	body := rec.Body.String()
 	if !strings.Contains(body, "providers-container") {
 		t.Errorf("HTMX response should contain providers-container div for in-place swap")
@@ -4434,7 +4381,6 @@ func TestCreateModel_HTMX_NoNavigationPreservesProjectContext(t *testing.T) {
 func TestUpdateModel_PreservesProjectIDInRedirect(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 
-	// Create a model to update.
 	agent := &models.LLMConfig{
 		Name:      "Update Redirect Model",
 		Provider:  models.ProviderAnthropic,
@@ -4491,9 +4437,6 @@ func TestDeleteModel_RedirectToPlainModels(t *testing.T) {
 		t.Fatalf("deleted model = %#v, err = %v; want nil, nil", deleted, err)
 	}
 }
-
-// TestCreateModel_RedirectWithoutProjectID verifies that when no project_id is in the
-// URL, the redirect goes to plain /models (no dangling query param).
 
 func TestEnrichCompatibleModelsUsesCustomDiscoveryMappings(t *testing.T) {
 	payload := map[string]any{"result": map[string]any{"models": []any{

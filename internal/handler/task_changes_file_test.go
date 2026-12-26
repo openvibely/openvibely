@@ -18,7 +18,6 @@ import (
 
 func TestHandler_GetTaskChangesFile_LoadsRequestedInlineFile(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 	projectRepo := db.Projects
@@ -191,7 +190,6 @@ diff --git a/b.txt b/b.txt
 
 func TestHandlerLoadTaskReviewComments_PreservesOptionalReadContract(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 	project := createProject(t, h, "Review comment loader")
@@ -362,8 +360,6 @@ func TestHandler_GetTaskChangesFile_LoadsTargetedWorktreeUntrackedFile(t *testin
 	if err := os.WriteFile(filepath.Join(worktreePath, "untracked.txt"), []byte("untracked lazy body\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	task.WorktreePath = worktreePath
-	task.WorktreeBranch = worktreeBranch
 	if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, worktreePath, worktreeBranch); err != nil {
 		t.Fatalf("update task worktree metadata: %v", err)
 	}
@@ -433,8 +429,6 @@ func TestHandler_GetTaskChangesFile_FallsBackToPreservedDiffWhenNonActiveBranchA
 	}
 	runGit(repoDir, "merge", "--no-ff", "--no-edit", worktreeBranch)
 
-	task.WorktreePath = worktreePath
-	task.WorktreeBranch = worktreeBranch
 	if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, worktreePath, worktreeBranch); err != nil {
 		t.Fatalf("update task worktree metadata: %v", err)
 	}
@@ -536,7 +530,6 @@ func TestCaptureTaskDiffOutput_UsesCurrentWorktreeLineageWhenMetadataIsStale(t *
 
 func TestHandler_GetTaskChangesFile_InvalidIndexReturnsBadRequest(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 	projectRepo := db.Projects

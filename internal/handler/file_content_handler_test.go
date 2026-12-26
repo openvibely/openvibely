@@ -19,7 +19,6 @@ import (
 
 func TestFilePreviewRoutesPreserveOriginalAndProjectScope(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	useTempUploadsDir(t)
 	project := tc.CreateProject().Build()
 	other := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).Build()
@@ -48,7 +47,6 @@ func TestFilePreviewRoutesPreserveOriginalAndProjectScope(t *testing.T) {
 }
 func TestFileUploadTextLimitAndVideoAdmission(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	useTempUploadsDir(t)
 	for _, tcFile := range []struct {
 		name   string
 		size   int
@@ -89,7 +87,6 @@ func TestChatBinaryAttachmentsReachModelPreparation(t *testing.T) {
 
 func TestGeneratedFileRoutesAndFilesPanelAreProjectScoped(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	useTempUploadsDir(t)
 	p := tc.CreateProject().Build()
 	other := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
@@ -114,7 +111,6 @@ func TestGeneratedFileRoutesAndFilesPanelAreProjectScoped(t *testing.T) {
 
 func TestSteeringDocumentReferenceUsesCommittedPath(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	useTempUploadsDir(t)
 	session := "reference-test"
 	source := filepath.Join(uploadsDir, "chat", "pending", session, "report.pdf")
 	require.NoError(t, os.MkdirAll(filepath.Dir(source), 0700))

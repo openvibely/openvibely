@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
@@ -21,7 +20,6 @@ func TestExecuteChatTaskCreations(t *testing.T) {
 	workerSvc := service.NewWorkerService(nil, 0, nil)
 	taskSvc := service.NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
-	// Create a project first
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Test Project"}
 	if err := projectRepo.Create(context.Background(), project); err != nil {
@@ -35,9 +33,6 @@ func TestExecuteChatTaskCreations(t *testing.T) {
 
 	_, summary := service.ExecuteTaskCreationsWithReturn(context.Background(), requests, project.ID, taskSvc)
 
-	if summary == "" {
-		t.Fatal("expected non-empty summary")
-	}
 	if !contains(summary, "Created 2 task(s)") {
 		t.Errorf("expected summary to contain 'Created 2 task(s)', got %q", summary)
 	}
@@ -48,12 +43,6 @@ func TestExecuteChatTaskCreations(t *testing.T) {
 		t.Errorf("expected summary to contain 'Task Two', got %q", summary)
 	}
 
-	// Verify summary includes task IDs for clickable links
-	if !contains(summary, "[TASK_ID:") {
-		t.Errorf("expected summary to contain [TASK_ID: markers for clickable links, got %q", summary)
-	}
-
-	// Verify tasks were actually created in the database
 	tasks, err := taskRepo.ListByProject(context.Background(), project.ID, "")
 	if err != nil {
 		t.Fatalf("failed to list tasks: %v", err)
@@ -62,7 +51,6 @@ func TestExecuteChatTaskCreations(t *testing.T) {
 		t.Fatalf("expected 2 tasks in DB, got %d", len(tasks))
 	}
 
-	// Verify each task ID appears in the summary
 	for i := range tasks {
 		expectedMarker := "[TASK_ID:" + tasks[i].ID + "]"
 		if !contains(summary, expectedMarker) {
@@ -70,7 +58,6 @@ func TestExecuteChatTaskCreations(t *testing.T) {
 		}
 	}
 
-	// Verify task details
 	var taskOne, taskTwo *models.Task
 	for i := range tasks {
 		switch tasks[i].Title {
@@ -119,7 +106,6 @@ func TestExecuteChatTaskCreations_DuplicateTitle(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Create a task first
 	existing := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Existing Task",
@@ -131,7 +117,6 @@ func TestExecuteChatTaskCreations_DuplicateTitle(t *testing.T) {
 		t.Fatalf("failed to create existing task: %v", err)
 	}
 
-	// Try to create a duplicate
 	requests := []service.TaskCreationRequest{
 		{Title: "Existing Task", Prompt: "Duplicate", Category: "backlog", Priority: 2},
 	}
@@ -166,7 +151,6 @@ func TestExecuteChatTaskCreations_InvalidCategory(t *testing.T) {
 		t.Errorf("expected success with defaulted category, got %q", summary)
 	}
 
-	// Verify category was defaulted to backlog
 	tasks, _ := taskRepo.ListByProject(context.Background(), project.ID, "backlog")
 	if len(tasks) != 1 {
 		t.Fatalf("expected 1 backlog task, got %d", len(tasks))
@@ -206,7 +190,6 @@ func TestBuildTaskContextString_FullPromptIncluded(t *testing.T) {
 	}
 
 	result := service.BuildTaskContextString(tasks)
-	// The full prompt should be included (it's under 500 chars)
 	if !contains(result, longPrompt) {
 		t.Errorf("expected full prompt to be included for prompts under 500 chars, got %q", result)
 	}
@@ -230,7 +213,6 @@ func TestBuildTaskContextString_VeryLongPromptTruncated(t *testing.T) {
 	if !contains(result, "...") {
 		t.Errorf("expected truncation marker '...' for long prompts, got %q", result)
 	}
-	// Should contain the first 500 chars
 	if !contains(result, longPrompt[:500]) {
 		t.Errorf("expected first 500 chars of prompt to be included")
 	}
@@ -286,7 +268,6 @@ func TestExecuteChatTaskEdits(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Create a task to edit
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Original Title",
@@ -305,9 +286,6 @@ func TestExecuteChatTaskEdits(t *testing.T) {
 
 	summary := executeChatTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
 
-	if summary == "" {
-		t.Fatal("expected non-empty summary")
-	}
 	if !contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected summary to contain 'Edited 1 task(s)', got %q", summary)
 	}
@@ -315,7 +293,6 @@ func TestExecuteChatTaskEdits(t *testing.T) {
 		t.Errorf("expected summary to contain [TASK_EDITED: marker, got %q", summary)
 	}
 
-	// Verify task was actually updated
 	updated, err := taskRepo.GetByID(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
@@ -375,7 +352,6 @@ func TestProcessChatAttachmentsForEdits(t *testing.T) {
 		t.Fatalf("failed to create agent: %v", err)
 	}
 
-	// Create a task to attach files to
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Target Task",
@@ -413,7 +389,6 @@ func TestProcessChatAttachmentsForEdits(t *testing.T) {
 		t.Fatalf("failed to create test file: %v", err)
 	}
 
-	// Create chat attachment record in database
 	chatAtt := &models.ChatAttachment{
 		ExecutionID: exec.ID,
 		FileName:    "screenshot.png",
@@ -430,30 +405,24 @@ func TestProcessChatAttachmentsForEdits(t *testing.T) {
 	uploadsDir = tmpDir
 	defer func() { uploadsDir = origUploadsDir }()
 
-	// Create edit requests with "chat" attachment keyword
 	editRequests := []service.TaskEditRequest{
 		{ID: task.ID, Attachments: []string{"chat"}},
 	}
 
-	// Process chat attachments
 	totalCopied, chatOnlyIDs := h.processChatAttachmentsForEdits(ctx, exec.ID, editRequests)
 
-	// Verify attachments were copied
 	if totalCopied != 1 {
 		t.Fatalf("expected 1 attachment copied, got %d", totalCopied)
 	}
 
-	// Verify the task was tracked as having "chat" keyword
 	if !chatOnlyIDs[task.ID] {
 		t.Errorf("expected task ID to be tracked in chatOnlyIDs")
 	}
 
-	// Verify "chat" keyword was removed from the request
 	if len(editRequests[0].Attachments) != 0 {
 		t.Errorf("expected 'chat' keyword to be removed from attachments, got %v", editRequests[0].Attachments)
 	}
 
-	// Verify task attachment record was created in database
 	attachments, err := h.attachmentRepo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to list task attachments: %v", err)
@@ -468,13 +437,11 @@ func TestProcessChatAttachmentsForEdits(t *testing.T) {
 		t.Errorf("expected media type 'image/png', got %q", attachments[0].MediaType)
 	}
 
-	// Verify file was copied to task directory
 	destPath := filepath.Join(tmpDir, "tasks", task.ID, "screenshot.png")
 	if _, err := os.Stat(destPath); os.IsNotExist(err) {
 		t.Errorf("expected file to be copied to %s, but it doesn't exist", destPath)
 	}
 
-	// Verify task prompt was updated with file reference
 	updatedTask, err := h.taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to get updated task: %v", err)
@@ -500,9 +467,6 @@ func TestExecuteChatTaskEditRequestsCopiesChatAttachmentsAndAppliesEdits(t *test
 		task.Category = models.CategoryBacklog
 	})
 
-	origUploadsDir := uploadsDir
-	uploadsDir = t.TempDir()
-	defer func() { uploadsDir = origUploadsDir }()
 	chatDir := filepath.Join(uploadsDir, "chat", exec.ID)
 	if err := os.MkdirAll(chatDir, 0o755); err != nil {
 		t.Fatalf("mkdir chat dir: %v", err)
@@ -549,9 +513,6 @@ func TestExecuteChatTaskEditRequestsTagClearingWithChatAttachments(t *testing.T)
 				task.Tag = "docs/security"
 			})
 
-			origUploadsDir := uploadsDir
-			uploadsDir = t.TempDir()
-			defer func() { uploadsDir = origUploadsDir }()
 			chatDir := filepath.Join(uploadsDir, "chat", exec.ID)
 			require.NoError(t, os.MkdirAll(chatDir, 0o755))
 			filePath := filepath.Join(chatDir, "notes.txt")
@@ -654,18 +615,9 @@ func TestProcessChatAttachmentsForEdits_NoChatAttachments(t *testing.T) {
 		t.Errorf("expected 0 when no chat attachments exist, got %d", totalCopied)
 	}
 
-	// "chat" should still be removed
 	if len(editRequests[0].Attachments) != 0 {
 		t.Errorf("expected 'chat' keyword removed even with no attachments, got %v", editRequests[0].Attachments)
 	}
-}
-
-func mustParseTime(s string) time.Time {
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		panic("mustParseTime: " + err.Error())
-	}
-	return t
 }
 
 func TestExecuteChatTaskEditRequestsChatAttachmentMergeSettingsAndScope(t *testing.T) {
@@ -681,9 +633,6 @@ func TestExecuteChatTaskEditRequestsChatAttachmentMergeSettingsAndScope(t *testi
 		task.Category = models.CategoryBacklog
 	})
 
-	origUploadsDir := uploadsDir
-	uploadsDir = t.TempDir()
-	defer func() { uploadsDir = origUploadsDir }()
 	chatDir := filepath.Join(uploadsDir, "chat", exec.ID)
 	if err := os.MkdirAll(chatDir, 0o755); err != nil {
 		t.Fatalf("mkdir chat dir: %v", err)
@@ -736,9 +685,6 @@ func TestExecuteChatTaskEditRequestsRejectsForeignChatAttachment(t *testing.T) {
 	})
 	exec := createExec(t, h, chatHost.ID, agent.ID)
 
-	origUploadsDir := uploadsDir
-	uploadsDir = t.TempDir()
-	defer func() { uploadsDir = origUploadsDir }()
 	chatDir := filepath.Join(uploadsDir, "chat", exec.ID)
 	if err := os.MkdirAll(chatDir, 0o755); err != nil {
 		t.Fatalf("mkdir chat dir: %v", err)

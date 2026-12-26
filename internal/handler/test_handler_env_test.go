@@ -44,23 +44,6 @@ type testHandlerOptions struct {
 	insights    bool
 }
 
-type testHandlerOption func(*testHandlerOptions)
-
-func withTestBroadcaster(b *events.Broadcaster) testHandlerOption {
-	return func(o *testHandlerOptions) { o.broadcaster = b }
-}
-
-func withTestTaskGoals() testHandlerOption {
-	return func(o *testHandlerOptions) { o.taskGoals = true }
-}
-
-func withTestInsights() testHandlerOption {
-	return func(o *testHandlerOptions) { o.insights = true }
-}
-
-// newTestHandlerEnv is the single place handler tests build a fully wired Handler. It also
-// waits for tracked background turns before the test's database closes.
-
 func setupTestHandlerWithStores(t testing.TB, options ...teststores.Option) (*Handler, *echo.Echo, persistence.LLMConfigStore, *teststores.Env) {
 	t.Helper()
 	stores := teststores.New(t, options...)

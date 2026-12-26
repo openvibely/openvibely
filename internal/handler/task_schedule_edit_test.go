@@ -76,7 +76,6 @@ func TestHandler_GetTask_FromSchedulePage(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a test task
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Test Schedule Task",
@@ -100,12 +99,10 @@ func TestHandler_GetTask_FromSchedulePage(t *testing.T) {
 
 	body := rec.Body.String()
 
-	// Verify full page task detail content is returned
 	if !strings.Contains(body, `id="task-detail-content"`) {
 		t.Error("expected task-detail-content in response")
 	}
 
-	// Verify no legacy dialog references
 	if strings.Contains(body, `task-dialog-container`) {
 		t.Error("response should not reference legacy task-dialog-container")
 	}
@@ -202,7 +199,6 @@ func TestHandler_UpdateTask_FromSchedulePage(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a test task
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Test Schedule Task",
@@ -233,7 +229,6 @@ func TestHandler_UpdateTask_FromSchedulePage(t *testing.T) {
 		t.Errorf("expected status 200, got %d", rec.Code)
 	}
 
-	// Verify the task was actually updated
 	updatedTask, err := h.taskSvc.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to get updated task: %v", err)
@@ -252,7 +247,6 @@ func TestHandler_CreateTask_FromSchedulePage(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a scheduled task via the schedule page (from=schedule)
 	form := url.Values{}
 	form.Add("title", "New Scheduled Task")
 	form.Add("prompt", "Do something on schedule")
@@ -274,7 +268,6 @@ func TestHandler_CreateTask_FromSchedulePage(t *testing.T) {
 
 	body := rec.Body.String()
 
-	// When from=schedule, should return schedule content (not kanban board)
 	if !strings.Contains(body, "schedule-content") {
 		t.Error("expected response to contain schedule-content when from=schedule")
 	}
@@ -282,7 +275,6 @@ func TestHandler_CreateTask_FromSchedulePage(t *testing.T) {
 		t.Error("should NOT return kanban-board when from=schedule")
 	}
 
-	// Verify the task was created with scheduled category
 	tasks, err := h.taskSvc.ListByProject(ctx, "default", "")
 	if err != nil {
 		t.Fatalf("failed to list tasks: %v", err)
@@ -301,7 +293,6 @@ func TestHandler_CreateTask_FromSchedulePage(t *testing.T) {
 		t.Errorf("expected category scheduled, got %s", found.Category)
 	}
 
-	// Verify a schedule was created for the task
 	schedules, err := h.scheduleRepo.ListByTask(ctx, found.ID)
 	if err != nil {
 		t.Fatalf("failed to list schedules: %v", err)
@@ -589,7 +580,6 @@ func TestHandler_CreateTask_FromSchedulePage_NotInKanbanBoard(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a scheduled task
 	form := url.Values{}
 	form.Add("title", "Hidden Scheduled Task")
 	form.Add("prompt", "This should not show in kanban")
@@ -608,7 +598,6 @@ func TestHandler_CreateTask_FromSchedulePage_NotInKanbanBoard(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// Request the kanban board - scheduled tasks should NOT appear
 	req2 := httptest.NewRequest(http.MethodGet, "/tasks?project_id=default", nil)
 	req2.Header.Set("HX-Request", "true")
 	req2.Header.Set("HX-Target", "kanban-board")
@@ -627,7 +616,6 @@ func TestHandler_CreateTask_FromSchedulePage_NotInKanbanBoard(t *testing.T) {
 		t.Error("scheduled task should NOT appear in the kanban board")
 	}
 
-	// But the task should still exist in the DB
 	tasks, err := h.taskSvc.ListByProject(ctx, "default", "")
 	if err != nil {
 		t.Fatalf("failed to list tasks: %v", err)
@@ -648,7 +636,6 @@ func TestHandler_UpdateTask_FromTasksPage(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a test task
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Test Task",
@@ -660,7 +647,6 @@ func TestHandler_UpdateTask_FromTasksPage(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Simulate updating task from tasks page
 	form := url.Values{}
 	form.Add("title", "Updated Title")
 	form.Add("description", "Updated description")
@@ -680,7 +666,6 @@ func TestHandler_UpdateTask_FromTasksPage(t *testing.T) {
 		t.Errorf("expected status 200, got %d", rec.Code)
 	}
 
-	// Verify the task was actually updated
 	updatedTask, err := h.taskSvc.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to get updated task: %v", err)

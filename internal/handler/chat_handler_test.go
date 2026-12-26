@@ -359,7 +359,6 @@ func TestHandler_ChatSend(t *testing.T) {
 		t.Fatalf("failed to create agent: %v", err)
 	}
 
-	// Create form data
 	form := url.Values{}
 	form.Set("message", "Hello, agent!")
 	form.Set("agent_id", agent.ID)
@@ -375,7 +374,6 @@ func TestHandler_ChatSend(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-	// Should contain the user message
 	if !strings.Contains(body, "Hello, agent!") {
 		t.Error("expected user message in response")
 	}
@@ -801,7 +799,6 @@ func TestHandler_ChatMessageWithExec_GeneratesCorrectHTML(t *testing.T) {
 		t.Fatalf("failed to create agent: %v", err)
 	}
 
-	// Create form data
 	form := url.Values{}
 	form.Set("message", "Test message")
 	form.Set("agent_id", agent.ID)
@@ -818,7 +815,6 @@ func TestHandler_ChatMessageWithExec_GeneratesCorrectHTML(t *testing.T) {
 
 	body := rec.Body.String()
 
-	// Should contain data-exec-id attribute
 	if !strings.Contains(body, "data-exec-id=") {
 		t.Error("expected data-exec-id attribute in streaming message div")
 	}
@@ -837,7 +833,6 @@ func TestHandler_ChatMessageWithExec_GeneratesCorrectHTML(t *testing.T) {
 		t.Error("obsolete SSE transport in JavaScript")
 	}
 
-	// Should read exec ID from data attribute
 	if !strings.Contains(body, "getAttribute('data-exec-id')") {
 		t.Error("expected JavaScript to read data-exec-id attribute")
 	}
@@ -862,7 +857,6 @@ func TestHandler_ChatSend_CreatesTaskWithChatCategory(t *testing.T) {
 		t.Fatalf("failed to create agent: %v", err)
 	}
 
-	// Create form data
 	form := url.Values{}
 	form.Set("message", "Test chat message")
 	form.Set("agent_id", agent.ID)
@@ -997,9 +991,6 @@ func TestHandler_Chat_LoadsRunningExecutions(t *testing.T) {
 	// Should track initial UTF-8 byte length to avoid duplication on reconnect
 	if !strings.Contains(body, "data-initial-byte-length") {
 		t.Error("expected data-initial-byte-length attribute to track partial content")
-	}
-	if !strings.Contains(body, `id="streaming-dots-resume-`+exec.ID+`"`) {
-		t.Error("expected streaming resume dots container for running execution")
 	}
 	if !strings.Contains(body, `id="streaming-dots-resume-`+exec.ID+`" class="flex items-center gap-1 mt-2 opacity-40"`) {
 		t.Error("expected streaming resume dots to be visible for partial running output")
@@ -1432,7 +1423,6 @@ func TestHandler_ChatSend_FiltersRunningExecutionsFromHistory(t *testing.T) {
 		t.Fatalf("failed to create running execution: %v", err)
 	}
 
-	// Send a new message - the running execution should be filtered from history
 	form := url.Values{}
 	form.Set("message", "Tell me about task chaining")
 	form.Set("agent_id", agent.ID)
@@ -2960,7 +2950,6 @@ func TestCopyChatAttachmentsToTask(t *testing.T) {
 
 	// Verify files were copied
 	taskDir := filepath.Join(tmpDir, "tasks", regularTask.ID)
-	assert.FileExists(t, filepath.Join(taskDir, "test1.txt"))
 	assert.FileExists(t, filepath.Join(taskDir, "test2.png"))
 
 	// Verify file contents
@@ -3157,7 +3146,6 @@ func TestCopyChatAttachmentsToTask_UnicodeDuplicateAndMissingSourceAreAtomic(t *
 	require.Equal(t, name, attachments[0].FileName)
 	require.Equal(t, "Screenshot 2026-07-10 at 9.49.00\u202fPM-1.png", attachments[1].FileName)
 	for _, att := range attachments {
-		require.FileExists(t, att.FilePath)
 		data, readErr := os.ReadFile(att.FilePath)
 		require.NoError(t, readErr)
 		require.Equal(t, []byte("png-one"), data)
@@ -3323,10 +3311,6 @@ func TestCopyChatAttachmentsToTask_NoAttachments(t *testing.T) {
 	assert.Empty(t, taskAttachments)
 }
 
-// TestProcessChatTaskCreations_DeferredAttachmentActivationExactlyOnce verifies that
-// the production Chat creation path publishes attachments before activating and
-// submits the resulting task exactly once.
-
 // TestHandler_Chat_FullPageVsHTMXPartial verifies that HTMX requests return partial content
 // while non-HTMX requests return full page with layout. This difference is why the server
 // must set Vary: HX-Request and Cache-Control: no-store (on partials) to prevent browsers
@@ -3373,13 +3357,10 @@ func TestHandler_Chat_FullPageVsHTMXPartial(t *testing.T) {
 	assert.Contains(t, htmxBody, ">Chat<")
 }
 
-// TestHandler_ChatSend_WithImageAttachment_AnthropicAgent verifies that sending a message
-// with an image attachment renders the user message when an Anthropic API agent is available.
 func TestHandler_ChatSend_WithImageAttachment_AnthropicAgent(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create an Anthropic agent (supports vision)
 	agent := &models.LLMConfig{
 		Name:        "Claude Sonnet (Vision)",
 		Provider:    models.ProviderTest,
@@ -4073,8 +4054,6 @@ func TestHandler_Chat_ReconnectPreservesProjectID(t *testing.T) {
 	// The rendered HTML must have a chat-specific root with the requested project ID.
 	assert.Contains(t, body, `id="chat-page-root"`,
 		"chat content must render with a page-specific root")
-	assert.Contains(t, body, `id="chat-page-root"`,
-		"chat root must have the requested project ID")
 	assert.Contains(t, body, `data-project-id="`+project2.ID+`"`,
 		"chat root must have the requested project ID")
 	assert.Contains(t, body, `h-full flex flex-col min-w-0 max-w-full`,
@@ -4368,8 +4347,6 @@ func TestHandler_Chat_PlanCompletionPrompt_ChatResponseDoneFallback(t *testing.T
 		"chat_response_done must invoke evaluatePlanCompletionPrompt as fallback")
 	assert.Contains(t, doneHandlerBody, "_chatStreamInProgress = false",
 		"chat_response_done must clear streaming flag")
-	assert.Contains(t, doneHandlerBody, "data.completed_output",
-		"chat_response_done fallback should use completed_output when present")
 	assert.Contains(t, doneHandlerBody, "syncCompletedOutputToBubble(data.exec_id, data.completed_output, data.status || '')",
 		"chat_response_done should reconcile the live bubble with authoritative output and status")
 	assert.Contains(t, doneHandlerBody, "if (data.is_task_followup) return;",
@@ -4455,8 +4432,6 @@ func TestHandler_Chat_LiveStreamingUsesRenderStreamingContent(t *testing.T) {
 	onMsgIdx := renderHelperIdx + onMsgOffset
 	onMsgBody := body[onMsgIdx : onMsgIdx+2400]
 
-	assert.Contains(t, body, "function renderBufferedOutput(force)",
-		"live streaming should define a batched render helper")
 	assert.Contains(t, body, "if (!window.renderStreamingContent)",
 		"batched render helper should provide text fallback when renderer is unavailable")
 	assert.Contains(t, body, "var renderPromise = liveRenderer(contentDiv, renderText, undefined, force)",
@@ -4686,7 +4661,6 @@ func TestHandler_Chat_PlanCompletionPrompt_StreamErrorClearsFlag(t *testing.T) {
 		"streaming bubble error handler must retry early execution lookup races")
 	assert.Contains(t, errBody, "scheduleExecutionStreamRetry()",
 		"streaming bubble error handler must reconnect before failing empty streams")
-	assert.Contains(t, body, "connectExecutionStream();")
 	assert.Contains(t, body, "}, 150 * streamRetryCount);",
 		"streaming bubble retry scheduler must reconnect with bounded backoff")
 	assert.Contains(t, errBody, "_chatStreamInProgress = false",
@@ -4821,8 +4795,6 @@ func TestHandler_Chat_AssistantBubbleRehydrationOnLoadAndSwap(t *testing.T) {
 		"chat page must expose explicit rehydration helper")
 	assert.NotContains(t, body, "if (window.rehydrateChatAssistantBubbles) window.rehydrateChatAssistantBubbles();",
 		"chat page must not restart the per-bubble initial render with a duplicate hydration pass")
-	assert.Contains(t, body, "if (!window._chatStreamInProgress && window.maybeShowPlanCompletionPromptFromHistory)",
-		"afterSwap prompt recovery must not run while an active stream is still in progress")
 }
 
 func TestHandler_Chat_PlanCompletionPrompt_ModeOrchestrateSuppresses(t *testing.T) {

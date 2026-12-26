@@ -21,16 +21,12 @@ import (
 // the changes tab still shows the preserved diff from the execution, not an empty live diff.
 func TestHandler_GetTaskChanges_MergedTaskShowsPreservedDiff(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
-	_ = e // Use the echo instance variable
 
-	// Get default project from test setup
 	projectRepo := db.Projects
 	projects, err := projectRepo.List(ctx)
 	if err != nil || len(projects) == 0 {
-		// Create a project if none exists
 		project := &models.Project{
 			Name:     "Test Project",
 			RepoPath: "/tmp/test-repo",
@@ -42,11 +38,9 @@ func TestHandler_GetTaskChanges_MergedTaskShowsPreservedDiff(t *testing.T) {
 	}
 	project := &projects[0]
 
-	// Create task using the handler's task repo
 	taskRepo := db.Tasks
 	execRepo := db.Executions
 
-	// Create a task with worktree that has been merged
 	task := &models.Task{
 		ProjectID:         project.ID,
 		Title:             "Merged Task",
@@ -61,7 +55,6 @@ func TestHandler_GetTaskChanges_MergedTaskShowsPreservedDiff(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Get a default agent config for the execution
 	llmConfigRepo := db.LLMConfigs
 	agents, _ := llmConfigRepo.List(ctx)
 	var agentID string
@@ -69,7 +62,6 @@ func TestHandler_GetTaskChanges_MergedTaskShowsPreservedDiff(t *testing.T) {
 		agentID = agents[0].ID
 	}
 
-	// Create an execution with preserved diff output
 	preservedDiff := `diff --git a/file.txt b/file.txt
 index abc123..def456 100644
 --- a/file.txt
@@ -94,10 +86,6 @@ index abc123..def456 100644
 	if err := execRepo.UpdateDiffOutput(ctx, exec.ID, preservedDiff); err != nil {
 		t.Fatalf("failed to update diff output: %v", err)
 	}
-	exec.DiffOutput = preservedDiff // Update local copy for consistency
-
-	// Verify task was created with worktree info
-	t.Logf("Created task ID: %s, WorktreeBranch: %s, MergeStatus: %s", task.ID, task.WorktreeBranch, task.MergeStatus)
 
 	// Fetch task again to verify it was saved correctly
 	fetchedTask, err := taskRepo.GetByID(ctx, task.ID)
@@ -118,37 +106,21 @@ index abc123..def456 100644
 		t.Logf("DiffOutput: %s", latestDiff)
 	}
 
-	// Create a request to get the changes tab
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
-	// Execute the handler
 	if err := h.GetTaskChanges(c); err != nil {
 		t.Fatalf("GetTaskChanges failed: %v", err)
 	}
 
-	// Verify the response contains the preserved diff
 	body := loadInlineTaskDiffCards(t, h, e, task.ID, rec.Body.String())
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected status 200, got %d. Body: %s", rec.Code, body)
 	}
 
-	// The response should contain the preserved diff content
-	if body == "" {
-		t.Error("expected non-empty response body")
-	}
-
-	// Debug: print the first 500 chars of response
-	if len(body) > 500 {
-		t.Logf("Response body (first 500 chars): %s", body[:500])
-	} else {
-		t.Logf("Response body: %s", body)
-	}
-
-	// Verify the diff content is present (check for a unique string from the diff)
 	if !containsString(body, "new content") {
 		t.Errorf("expected preserved diff to contain 'new content', but it was missing")
 	}
@@ -160,20 +132,14 @@ index abc123..def456 100644
 	}
 }
 
-// TestHandler_GetTaskChanges_UnmergedTaskShowsLiveDiff verifies that for unmerged tasks,
-// we still attempt to show live diff if the worktree exists.
 func TestHandler_GetTaskChanges_UnmergedTaskShowsLiveDiff(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
-	_ = e // Use the echo instance variable
 
-	// Get default project from test setup
 	projectRepo := db.Projects
 	projects, err := projectRepo.List(ctx)
 	if err != nil || len(projects) == 0 {
-		// Create a project if none exists
 		project := &models.Project{
 			Name:     "Test Project",
 			RepoPath: "/tmp/test-repo",
@@ -185,11 +151,9 @@ func TestHandler_GetTaskChanges_UnmergedTaskShowsLiveDiff(t *testing.T) {
 	}
 	project := &projects[0]
 
-	// Create task using repos
 	taskRepo := db.Tasks
 	execRepo := db.Executions
 
-	// Create a task with worktree that is NOT merged (status = pending)
 	task := &models.Task{
 		ProjectID:         project.ID,
 		Title:             "Unmerged Task",
@@ -204,7 +168,6 @@ func TestHandler_GetTaskChanges_UnmergedTaskShowsLiveDiff(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Get a default agent config for the execution
 	llmConfigRepo := db.LLMConfigs
 	agents, _ := llmConfigRepo.List(ctx)
 	var agentID string
@@ -212,7 +175,6 @@ func TestHandler_GetTaskChanges_UnmergedTaskShowsLiveDiff(t *testing.T) {
 		agentID = agents[0].ID
 	}
 
-	// Create an execution with preserved diff
 	exec := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: agentID,
@@ -223,21 +185,17 @@ func TestHandler_GetTaskChanges_UnmergedTaskShowsLiveDiff(t *testing.T) {
 		t.Fatalf("failed to create execution: %v", err)
 	}
 
-	// Set the diff output separately
 	preservedDiff := "diff --git a/file.txt b/file.txt\n+some changes"
 	if err := execRepo.UpdateDiffOutput(ctx, exec.ID, preservedDiff); err != nil {
 		t.Fatalf("failed to update diff output: %v", err)
 	}
-	exec.DiffOutput = preservedDiff
 
-	// Create a request to get the changes tab
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
-	// Execute the handler
 	if err := h.GetTaskChanges(c); err != nil {
 		t.Fatalf("GetTaskChanges failed: %v", err)
 	}
@@ -249,12 +207,6 @@ func TestHandler_GetTaskChanges_UnmergedTaskShowsLiveDiff(t *testing.T) {
 		t.Errorf("expected status 200, got %d", rec.Code)
 	}
 
-	if body == "" {
-		t.Error("expected non-empty response body")
-	}
-
-	// Since the worktree path doesn't exist in the test environment,
-	// it should show the preserved diff as a fallback
 	if !containsString(body, "some changes") {
 		t.Error("expected fallback to preserved diff when worktree doesn't exist")
 	}
@@ -264,7 +216,6 @@ func TestHandler_GetTaskChanges_UnmergedTaskShowsLiveDiff(t *testing.T) {
 // stale merge_status records do not hide changes after a successful manual merge.
 func TestHandler_GetTaskChanges_PendingMergeStatusButMergedBranchShowsPreservedDiff(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 
@@ -350,7 +301,6 @@ func TestHandler_GetTaskChanges_PendingMergeStatusButMergedBranchShowsPreservedD
 
 func TestHandler_GetTaskChanges_CompletedUnmergedWorktreeShowsUncommittedChanges(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 
@@ -406,14 +356,8 @@ func TestHandler_GetTaskChanges_CompletedUnmergedWorktreeShowsUncommittedChanges
 	}
 }
 
-// TestHandler_GetTaskChanges_FastForwardMergedBranchHidesMergeOptions
-// reproduces the stale-state bug where a task branch that is already reachable
-// from the target branch keeps surfacing local merge options on the Changes tab.
-// After the fix, the changes-tab response must NOT include local /worktree/merge
-// endpoint actions without inferring a stored merge status.
 func TestHandler_GetTaskChanges_StaleMergedBlankMetadataRecoverableBranchShowsFastForwardOption(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 	repoDir := createHandlerTestGitRepo(t)
@@ -485,7 +429,6 @@ func TestHandler_GetTaskChanges_StaleMergedBlankMetadataRecoverableBranchShowsFa
 
 func TestHandler_GetTaskChanges_StaleMergedDivergedBranchShowsLocalActions(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 	repoDir := createHandlerTestGitRepo(t)
@@ -569,7 +512,6 @@ func TestHandler_GetTaskChanges_StaleMergedDivergedBranchShowsLocalActions(t *te
 
 func TestHandler_GetTask_DirectChangesTabLoadsRecoveredChangesRoute(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 	repoDir := createHandlerTestGitRepo(t)
@@ -655,7 +597,6 @@ func TestHandler_GetTask_DirectChangesTabLoadsRecoveredChangesRoute(t *testing.T
 
 func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsRecoveredBranch(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 	repoDir := createHandlerTestGitRepo(t)
@@ -796,7 +737,6 @@ func TestHandler_MergeTaskBranch_StaleMergedBlankMetadataFastForwardSucceeds(t *
 
 func TestHandler_GetTaskChanges_FastForwardMergedBranchHidesMergeOptions(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 
@@ -898,7 +838,6 @@ func TestHandler_GetTaskChanges_FastForwardMergedBranchHidesMergeOptions(t *test
 // when the branch is already merged into its target.
 func TestHandler_MergeTaskBranch_RejectsAlreadyMergedBranch(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 
 	ctx := context.Background()
 	repoDir := createHandlerTestGitRepo(t)
@@ -1503,7 +1442,6 @@ func TestHandler_FinalDiffValidityAcrossReruns(t *testing.T) {
 
 func TestTaskMergeStateAfterFastForwardAndTargetRebase(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 	ctx := context.Background()
 	repo := createHandlerTestGitRepo(t)
 	target := gitCurrentBranch(t, repo)

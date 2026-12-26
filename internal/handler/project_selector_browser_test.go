@@ -83,11 +83,9 @@ func TestProjectRelatedModalClosePositionStaysStationaryInChrome(t *testing.T) {
 			var checks = [];
 			checks.push(await assertStationaryClose('project create', function() {
 				document.getElementById('new-project-btn').click();
-				return waitFor('#new_project_modal', function(node) { return node.open; });
 			}, '#new_project_modal'));
 			checks.push(await assertStationaryClose('project settings', function() {
 				document.getElementById('project-settings-btn').click();
-				return waitFor('#edit_project_modal', function(node) { return node.open; });
 			}, '#edit_project_modal'));
 			if (path === '/tasks') {
 				if(document.getElementById('new_task_modal')) fail('obsolete task dialog remains');
@@ -95,7 +93,6 @@ func TestProjectRelatedModalClosePositionStaysStationaryInChrome(t *testing.T) {
 				checks.push(await assertStationaryClose('schedule create task', function() {
 					if (typeof openNewScheduledTaskModal !== 'function') fail('openNewScheduledTaskModal is unavailable');
 					openNewScheduledTaskModal();
-					return waitFor('#new_scheduled_task_modal', function(node) { return node.open; });
 				}, '#new_scheduled_task_modal'));
 			} else {
 				fail('unexpected modal regression path ' + path);
@@ -217,7 +214,6 @@ func TestProjectSelectorSearchesOnProductionRenderedPageInChrome(t *testing.T) {
 			if (search.value !== 'swarm') fail('production project search did not receive typed text');
 			if (visible.length !== 1) fail('production project search painted ' + visible.length + ' rows instead of the sole match: query=' + JSON.stringify(search.value) + ', options=' + optionStates());
 			if (visible[0].dataset.projectName !== 'Swarm Workspace') fail('production project search did not paint only Swarm Workspace: ' + visible.map(function(option) { return option.dataset.projectName; }).join(','));
-			if (visible.some(function(option) { return option.dataset.projectName === 'Unrelated Workspace'; })) fail('production project search retained an unrelated row');
 			search.value = '';
 			search.dispatchEvent(new Event('input', {bubbles:true}));
 			await new Promise(function(resolve) { requestAnimationFrame(resolve); });

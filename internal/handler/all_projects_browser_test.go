@@ -91,7 +91,6 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
   const scope=new URL(config.path,location.href).searchParams.get('project_id')||config.parameters.project_id;
   assert(scope==='__all_projects__','task-card mutation missing workspace: '+config.path+' params='+JSON.stringify(config.parameters));
  }
- assert(card,'native task card missing');
  assert(document.activeElement===taskLink(),'task title lost focus before navigation');
  document.activeElement.click();
  const taskPane=()=>document.querySelector('#main-content [data-task-pane-slot]:not([hidden]) [data-task-pane][data-task-id="` + task.ID + `"]');
@@ -264,8 +263,6 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  assert(resumedRequests.length===1,'selection sent twice');
  // Closing the picker cancels the pending Send, not the draft.
  destination.value='';destination.dispatchEvent(new Event('change',{bubbles:true}));
- // Changing the destination refreshes server models asynchronously. Wait until
- // Send is enabled before exercising its missing-project picker behavior.
  await wait(()=>draftForm.dataset.destinationModelsPending==='false' && !draftForm.querySelector('button[type="submit"]').disabled);
  message.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  await wait(()=>composerOption() && composerOption().getClientRects().length>0);

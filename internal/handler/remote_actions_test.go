@@ -167,9 +167,6 @@ func TestRemoteActionCarriesEmbeddedTaskRef(t *testing.T) {
 func TestStageUploadWritesInOrderWithinLimits(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	old := uploadsDir
-	uploadsDir = t.TempDir()
-	t.Cleanup(func() { uploadsDir = old })
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
 	project := createProject(t, h, "Staging")
 	task := createTask(t, h, project.ID, "Stage task")
@@ -212,9 +209,6 @@ func TestStageUploadWritesInOrderWithinLimits(t *testing.T) {
 func TestRemotePendingUploadAndPreview(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	old := uploadsDir
-	uploadsDir = t.TempDir()
-	t.Cleanup(func() { uploadsDir = old })
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
 	project := createProject(t, h, "Remote uploads")
 	session, token := generateSessionID(), generateSessionID()

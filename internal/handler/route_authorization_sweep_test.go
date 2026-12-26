@@ -35,7 +35,6 @@ func TestEveryRegisteredMutationRouteDeniesProjectViewer(t *testing.T) {
 func sweepRegisteredRoutes(t *testing.T, role string) {
 	tc, e := organizationTestApp(t, true)
 	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
-	tc.handler.SetThreadInputRepo(tc.stores.ThreadInputs)
 	tc.handler.SetProjectFolderPicker(func(context.Context) (string, bool, error) { return "", true, nil })
 	guarded := authz.NewProjectStore(tc.stores.Projects, &authz.Authorizer{Store: tc.stores.ProjectAccess})
 	tc.handler.projectRepo = guarded
@@ -119,7 +118,6 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 			continue
 		}
 		count++
-		route := route
 		t.Run(route.Method+" "+route.Path, func(t *testing.T) {
 			segments := strings.Split(route.Path, "/")
 			scoped := false

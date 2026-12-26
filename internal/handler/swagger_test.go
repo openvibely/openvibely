@@ -37,7 +37,6 @@ func TestSwaggerEndpoint(t *testing.T) {
 	e := echo.New()
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
 
-	// Test Swagger UI index
 	req := httptest.NewRequest(http.MethodGet, "/swagger/index.html", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)

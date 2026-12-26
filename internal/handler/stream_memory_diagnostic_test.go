@@ -77,7 +77,6 @@ func TestStreamMemoryDiagnostic(t *testing.T) {
 	project := createProject(t, h, "Streaming memory diagnostic")
 	task := createTask(t, h, project.ID, "Streaming memory", func(t *models.Task) { t.Status = models.StatusRunning; t.Category = models.CategoryActive })
 	ex := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "Synthetic streaming measurement"
 	})
 	require.NoError(t, h.execRepo.AppendOutput(t.Context(), ex.ID, strings.Repeat("Initial streaming paragraph for the memory experiment.\n\n", 300)))

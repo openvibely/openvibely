@@ -200,8 +200,6 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.Contains(t, rec.Body.String(), `selected>@user11</option>`)
 	}
 	connect("22", "", requested)
-	_, errList := h.xAccounts.List(ctx, p.ID)
-	require.NoError(t, errList)
 	var accounts []service.XStatus
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	require.Len(t, accounts, 2)

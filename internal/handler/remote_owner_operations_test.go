@@ -166,7 +166,6 @@ func TestRemoteOwnerOperationsPreserveLocalState(t *testing.T) {
 	t.Run("HTTP model management stays local and remote task model reads remain available", func(t *testing.T) {
 		response := httptest.NewRecorder()
 		request := serversRequest(http.MethodPost, "/models?project_id="+url.QueryEscape(projectID), url.Values{"name": {"HTTP local model"}, "provider": {"anthropic"}, "anthropic_auth_type": {"api_key"}, "model": {"claude-sonnet-4-6"}, "api_key": {"test-key"}})
-		request.Header.Set("HX-Request", "true")
 		e.ServeHTTP(response, request)
 		require.Less(t, response.Code, 400, response.Body.String())
 		configs, err := h.llmConfigRepo.List(ctx)

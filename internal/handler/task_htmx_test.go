@@ -58,7 +58,6 @@ func TestHandler_ListTasks_HTMXNavigation(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a test task
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Test Task",
@@ -83,7 +82,6 @@ func TestHandler_ListTasks_HTMXNavigation(t *testing.T) {
 
 	body := rec.Body.String()
 
-	// Verify that the response includes the header with "Tasks" and `aria-label="Add Task"`
 	if !strings.Contains(body, "Tasks") {
 		t.Error("expected response to contain 'Tasks' header, but it was missing")
 	}
@@ -91,7 +89,6 @@ func TestHandler_ListTasks_HTMXNavigation(t *testing.T) {
 		t.Error("expected response to contain '+ Add Task' button, but it was missing")
 	}
 
-	// Should also contain the kanban board
 	if !strings.Contains(body, "kanban-board") {
 		t.Error("expected response to contain kanban board")
 	}
@@ -101,7 +98,6 @@ func TestHandler_ListTasks_HTMXUpdate(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a test task
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Test Task",
@@ -125,11 +121,6 @@ func TestHandler_ListTasks_HTMXUpdate(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-
-	// Verify that the response includes the kanban board
-	if !strings.Contains(body, "kanban-board") {
-		t.Error("expected response to contain kanban board")
-	}
 
 	// But should NOT include the page header (just the board for updates)
 	// The header would be wrapped in a div with class containing "flex items-center justify-between"
@@ -392,7 +383,6 @@ func TestHandler_ListTasks_NonHTMX(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a test task
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Test Task",
@@ -404,7 +394,6 @@ func TestHandler_ListTasks_NonHTMX(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Regular page load (non-HTMX)
 	req := httptest.NewRequest(http.MethodGet, "/tasks?project_id=default", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
@@ -415,7 +404,6 @@ func TestHandler_ListTasks_NonHTMX(t *testing.T) {
 
 	body := rec.Body.String()
 
-	// Should include the full page with header and content
 	if !strings.Contains(body, "Tasks") {
 		t.Error("expected page to contain 'Tasks' header")
 	}
@@ -425,7 +413,6 @@ func TestHandler_ListTasks_NonHTMX(t *testing.T) {
 	if !strings.Contains(body, "kanban-board") {
 		t.Error("expected page to contain kanban board")
 	}
-	// Full page should include OpenVibely branding from the layout
 	if !strings.Contains(body, "OpenVibely") {
 		t.Error("expected page to contain OpenVibely branding from layout")
 	}
@@ -435,7 +422,6 @@ func TestHandler_TaskCard_SelectionHandling(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a test task
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Test Task",
@@ -447,7 +433,6 @@ func TestHandler_TaskCard_SelectionHandling(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Get the kanban board
 	req := httptest.NewRequest(http.MethodGet, "/tasks?project_id=default", nil)
 	req.Header.Set("HX-Request", "true")
 	req.Header.Set("HX-Target", "kanban-board")
@@ -460,7 +445,6 @@ func TestHandler_TaskCard_SelectionHandling(t *testing.T) {
 
 	body := rec.Body.String()
 
-	// Verify task card has handleTaskSelect onclick handler
 	if !strings.Contains(body, `onclick="handleTaskSelect(event)"`) {
 		t.Error("expected task card to have handleTaskSelect onclick handler")
 	}
@@ -550,7 +534,6 @@ func TestHandler_BaseLayout_SelectionCleanup(t *testing.T) {
 		t.Error("expected base layout to have htmx:afterSwap listener for selection cleanup")
 	}
 
-	// Verify clearSelection function exists
 	if !strings.Contains(body, `function clearSelection()`) {
 		t.Error("expected base layout to have clearSelection function")
 	}

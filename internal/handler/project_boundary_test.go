@@ -119,7 +119,6 @@ func TestAPIChatStatusRejectsForeignExecutionAndQueuedInput(t *testing.T) {
 	require.NoError(t, tc.execRepo.Create(t.Context(), execution))
 	input := &models.ThreadInput{ProjectID: project.ID, TaskID: task.ID, Scope: models.ThreadInputScopeTask, InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: "private queued input"}
 	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(t.Context(), input))
-	tc.handler.SetThreadInputRepo(tc.stores.ThreadInputs)
 	for _, id := range []string{execution.ID, input.ID} {
 		rec := httptest.NewRecorder()
 		tc.echo.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/chat/message/"+id+"?project_id=default", nil))
@@ -132,7 +131,6 @@ func TestAPIChatStatusRejectsForeignExecutionAndQueuedInput(t *testing.T) {
 
 func TestThreadInputMutationsRejectForeignProject(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	tc.handler.SetThreadInputRepo(tc.stores.ThreadInputs)
 	project := tc.CreateProject().WithName("Input owner").Build()
 	// Releasing the edit hold promotes the queued input unless a turn is still running.
 	task := &models.Task{ProjectID: project.ID, Title: "Running thread", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "test prompt"}

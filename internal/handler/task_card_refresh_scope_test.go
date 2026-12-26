@@ -15,7 +15,6 @@ import (
 
 func TestTaskCardRefreshPreservesWorkspaceScope(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 	ctx := context.Background()
 	project := &models.Project{Name: "Card project", RepoPath: t.TempDir()}
 	require.NoError(t, db.Projects.Create(ctx, project))

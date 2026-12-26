@@ -227,7 +227,6 @@ func TestLiveCancelledOwnerFramesAreDiscarded(t *testing.T) {
 	for _, reuseID := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reuse=%v", reuseID), func(t *testing.T) {
 			ctx, stop := context.WithCancel(context.Background())
-			defer stop()
 			owner := &liveSubscription{stop: stop}
 			subscriptions := map[string]*liveSubscription{"run": owner}
 			out := make(chan liveFrame, 6)

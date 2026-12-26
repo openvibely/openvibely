@@ -609,7 +609,6 @@ func TestTaskAttachmentUploadsAllowPaddedBoundaryDelimiterWhitespaceAcrossSurfac
 		t.Run(tcCase.name, func(t *testing.T) {
 			tc := NewStoreTestContext(t)
 			project := tc.CreateProject().Build()
-			withTaskAttachmentUploadsDir(t)
 			files := []taskAttachmentTestFile{
 				{name: "padded-first.bin", contentType: "application/octet-stream", content: bytes.Repeat([]byte("a"), 14<<20)},
 				{name: "padded-second.bin", contentType: "application/octet-stream", content: bytes.Repeat([]byte("b"), 14<<20)},
@@ -641,7 +640,6 @@ func TestTaskAttachmentUploadsRejectOversizedFilesAcrossSurfaces(t *testing.T) {
 		t.Run(surface.name, func(t *testing.T) {
 			tc := NewStoreTestContext(t)
 			project := tc.CreateProject().Build()
-			withTaskAttachmentUploadsDir(t)
 
 			file := taskAttachmentTestFile{
 				name:        "too-large.txt",
@@ -784,7 +782,6 @@ func TestTaskCreateAndEditAttachmentFormsRejectOversizedMultipartBeforeMutation(
 			t.Setenv("TMPDIR", tmpMultipartDir)
 			tc := NewStoreTestContext(t)
 			project := tc.CreateProject().Build()
-			withTaskAttachmentUploadsDir(t)
 			method, target, assertNoMutation := tcCase.target(t, tc, project.ID)
 			req, body, totalSize := newSizedMultipartUploadRequestWithFilePrefix(t, method, target, map[string]string{
 				"title":    "mutated title",
@@ -1057,7 +1054,6 @@ func TestTaskAttachmentDuplicateNamesPersistIndependentlyAcrossSurfaces(t *testi
 		t.Run(tcCase.name, func(t *testing.T) {
 			tc := NewStoreTestContext(t)
 			project := tc.CreateProject().Build()
-			withTaskAttachmentUploadsDir(t)
 			taskID, method, target, fields := tcCase.setup(t, tc, project.ID)
 			rec := uploadTaskAttachmentFilesForTest(t, tc, method, target, fields, []taskAttachmentTestFile{
 				{name: "same.txt", contentType: "text/plain", content: []byte("content A")},
@@ -1081,7 +1077,6 @@ func TestUploadAttachment_DuplicateNameAcrossRequestsPreservesBothFiles(t *testi
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).WithCategory(models.CategoryBacklog).Build()
-	withTaskAttachmentUploadsDir(t)
 
 	for _, content := range [][]byte{[]byte("content A"), []byte("content B")} {
 		rec := uploadTaskAttachmentFilesForTest(t, tc, http.MethodPost, "/tasks/"+task.ID+"/attachments", nil, []taskAttachmentTestFile{{name: "same.txt", contentType: "text/plain", content: content}})
@@ -1101,7 +1096,6 @@ func TestTaskAttachmentDuplicateDeletionPreservesSurvivorForExecutionReconciliat
 			tc := NewStoreTestContext(t)
 			project := tc.CreateProject().Build()
 			task := tc.CreateTask(project.ID).WithCategory(models.CategoryBacklog).Build()
-			withTaskAttachmentUploadsDir(t)
 			rec := uploadTaskAttachmentFilesForTest(t, tc, http.MethodPost, "/tasks/"+task.ID+"/attachments", nil, []taskAttachmentTestFile{
 				{name: "same.txt", contentType: "text/plain", content: []byte("content A")},
 				{name: "same.txt", contentType: "text/plain", content: []byte("content B")},
@@ -1438,7 +1432,6 @@ func assertTaskAttachmentLimitToast(t *testing.T, rec *httptest.ResponseRecorder
 func TestTaskAttachmentUploadRejectsTooManyFilesBeforePersistence(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
-	withTaskAttachmentUploadsDir(t)
 	task := tc.CreateTask(project.ID).WithCategory(models.CategoryBacklog).Build()
 	var files []taskAttachmentTestFile
 	for i := 0; i < maxTaskAttachmentFilesPerRequest+1; i++ {
@@ -1466,7 +1459,6 @@ func TestTaskAttachmentUploadRejectsTooManyFilesBeforePersistence(t *testing.T) 
 func TestTaskAttachmentUploadAcceptsExactlyMaxFilesPerRequest(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
-	withTaskAttachmentUploadsDir(t)
 	task := tc.CreateTask(project.ID).WithCategory(models.CategoryBacklog).Build()
 	var files []taskAttachmentTestFile
 	for i := 0; i < maxTaskAttachmentFilesPerRequest; i++ {
@@ -1504,7 +1496,6 @@ func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
 		t.Run(fmt.Sprintf("create/%d", count), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
 			project := tc.CreateProject().Build()
-			withTaskAttachmentUploadsDir(t)
 			title := fmt.Sprintf("file count create %d", count)
 			req := newTaskAttachmentMultipartRequestWithFiles(t, http.MethodPost, "/tasks?project_id="+project.ID, map[string]string{
 				"title": title, "category": "backlog", "priority": "2", "prompt": "created with files",
@@ -1541,7 +1532,6 @@ func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
 		t.Run(fmt.Sprintf("edit/%d", count), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
 			project := tc.CreateProject().Build()
-			withTaskAttachmentUploadsDir(t)
 			task := tc.CreateTask(project.ID).WithTitle("file count edit").WithCategory(models.CategoryBacklog).WithPriority(2).Build()
 			req := newTaskAttachmentMultipartRequestWithFiles(t, http.MethodPut, "/tasks/"+task.ID, map[string]string{
 				"title": task.Title, "category": "backlog", "priority": "2", "prompt": task.Prompt,
@@ -1572,7 +1562,6 @@ func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
 func TestTaskAttachmentAggregateByteLimitAppliesWithinFileCount(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
-	withTaskAttachmentUploadsDir(t)
 	task := tc.CreateTask(project.ID).WithCategory(models.CategoryBacklog).Build()
 	req := newTaskAttachmentMultipartRequestWithFiles(t, http.MethodPost, "/tasks/"+task.ID+"/attachments", nil, []taskAttachmentTestFile{
 		{name: "small.txt", contentType: "text/plain", content: []byte("x")},

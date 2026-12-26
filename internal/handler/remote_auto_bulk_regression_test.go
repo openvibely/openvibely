@@ -53,7 +53,6 @@ func TestRemoteAutomationBulkSpansLocalAndTwoServers(t *testing.T) {
 		count := 3
 		prefix := "B"
 		if i == 0 {
-			count = 3
 			prefix = "A"
 		}
 		seed(owner.remoteExecutor.Stores, prefix, count)

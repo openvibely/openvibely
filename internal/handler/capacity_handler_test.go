@@ -133,11 +133,9 @@ func TestHandler_GetProjectCapacities(t *testing.T) {
 
 	// Create some tasks for project 1
 	createTask(t, h, project1.ID, "Task 1", func(tk *models.Task) {
-		tk.Status = models.StatusPending
 		tk.AgentID = &agent.ID
 	})
 	createTask(t, h, project1.ID, "Task 2", func(tk *models.Task) {
-		tk.Status = models.StatusPending
 		tk.AgentID = &agent.ID
 	})
 
@@ -281,11 +279,9 @@ func TestHandler_GetProjectCapacity(t *testing.T) {
 
 	// Create pending tasks
 	createTask(t, h, project.ID, "Pending 1", func(tk *models.Task) {
-		tk.Status = models.StatusPending
 		tk.AgentID = &agent.ID
 	})
 	createTask(t, h, project.ID, "Pending 2", func(tk *models.Task) {
-		tk.Status = models.StatusPending
 		tk.AgentID = &agent.ID
 	})
 
@@ -335,7 +331,6 @@ func TestHandler_GetProjectCapacity_NoLimit(t *testing.T) {
 
 	// Create pending task
 	createTask(t, h, project.ID, "Task", func(tk *models.Task) {
-		tk.Status = models.StatusPending
 		tk.AgentID = &agent.ID
 	})
 
@@ -365,7 +360,6 @@ func TestHandler_ProjectCapacityCollectionAndDetailUseIdenticalMapping(t *testin
 	require.NoError(t, h.projectSvc.Create(ctx, project))
 	h.workerSvc.SetProjectRepo(h.projectRepo)
 	createTask(t, h, project.ID, "Queued task", func(task *models.Task) {
-		task.Status = models.StatusPending
 		task.AgentID = &agent.ID
 	})
 
@@ -416,7 +410,6 @@ func TestHandler_ProjectCapacityCollectionAndDetailUseIdenticalMapping(t *testin
 }
 
 func TestHandler_ProjectCapacityCollectionAndDetailPreserveJSONBytes(t *testing.T) {
-	intPtr := func(value int) *int { return &value }
 	tests := []struct {
 		name            string
 		initialLimit    *int

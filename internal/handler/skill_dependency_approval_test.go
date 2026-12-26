@@ -852,7 +852,6 @@ func TestInstallationContinuationFailureRetriesOriginalUserPrompt(t *testing.T) 
 			model := createAgent(t, configs)
 			project := createProject(t, h, "ordinary retry")
 			task := createTask(t, h, project.ID, "original task", func(task *models.Task) {
-				task.Category = models.CategoryActive
 				task.Status = models.StatusFailed
 				task.AgentID = &model.ID
 				task.Prompt = "original task prompt"

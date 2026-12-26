@@ -133,7 +133,6 @@ func TestChannelTrustDirectHandlersRequireIdentity(t *testing.T) {
 			require.NoError(t, call("GET", tt.list, nil))
 			// Explicit revoked identities must not inherit the auth-off owner fallback.
 			require.ErrorIs(t, call("POST", tt.create, &user.Principal), authz.ErrDenied)
-			h.authMode = auth.AuthModeLocal
 		})
 	}
 }

@@ -38,11 +38,7 @@ func setupReviewHandlerForStores(t *testing.T, stores *teststores.Env, broadcast
 	env.WorkerSvc.SetLLMConfigRepo(llmConfigRepo)
 	reviewCommentRepo := stores.ReviewComments
 	h.SetReviewCommentRepo(reviewCommentRepo)
-	threadInputRepo := stores.ThreadInputs
-	h.SetThreadInputRepo(threadInputRepo)
-	env.LLMSvc.SetThreadInputRepo(threadInputRepo)
 
-	// Create a project and task
 	ctx := context.Background()
 	project := &models.Project{Name: "Review Test"}
 	if err := projectSvc.Create(ctx, project); err != nil {
@@ -50,12 +46,11 @@ func setupReviewHandlerForStores(t *testing.T, stores *teststores.Env, broadcast
 	}
 
 	agent := &models.LLMConfig{
-		Name:       "Review Test Agent",
-		Provider:   models.ProviderTest,
-		Model:      "test-model",
-		APIKey:     "test-key",
-		IsDefault:  true,
-		MaxWorkers: 0,
+		Name:      "Review Test Agent",
+		Provider:  models.ProviderTest,
+		Model:     "test-model",
+		APIKey:    "test-key",
+		IsDefault: true,
 	}
 	if err := llmConfigRepo.Create(ctx, agent); err != nil {
 		t.Fatalf("create agent: %v", err)
@@ -187,7 +182,6 @@ func TestDeleteReviewComment(t *testing.T) {
 	task, lookupErr := h.taskRepo.GetByID(ctx, taskID)
 	require.NoError(t, lookupErr)
 
-	// Create a comment first
 	comment := &models.ReviewComment{
 		TaskID:      taskID,
 		FilePath:    "main.go",
@@ -208,7 +202,6 @@ func TestDeleteReviewComment(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// Verify comment is gone
 	storedComments, err := reviewRepo.ListByTask(ctx, taskID)
 	require.NoError(t, err)
 	count := len(storedComments)
@@ -343,7 +336,6 @@ func TestAddMultipleComments_SameFile(t *testing.T) {
 	_, e, reviewRepo, _, _, taskID := setupReviewHandler(t)
 	ctx := context.Background()
 
-	// Add two comments to different lines
 	for _, lineNum := range []string{"10", "20"} {
 		form := url.Values{}
 		form.Set("file_path", "main.go")
@@ -361,7 +353,6 @@ func TestAddMultipleComments_SameFile(t *testing.T) {
 		}
 	}
 
-	// Verify both comments exist
 	storedComments, err := reviewRepo.ListByTask(ctx, taskID)
 	require.NoError(t, err)
 	count := len(storedComments)

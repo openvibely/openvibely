@@ -25,7 +25,6 @@ import (
 
 func TestChatAttachmentContextPreservesTurnOwnership(t *testing.T) {
 	h, _, configs, stores := setupTestHandlerWithStores(t)
-	h.chatAttachmentRepo = stores.ChatAttachments
 	ctx := context.Background()
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Attachments")
@@ -90,7 +89,6 @@ func TestAttachmentReferencesInUserMessagesAcrossProviders(t *testing.T) {
 		for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderOpenAICompatible, models.ProviderAnthropic, models.ProviderOllama} {
 			t.Run(string(provider)+"/"+state, func(t *testing.T) {
 				h, _, configs, stores := setupTestHandlerWithStores(t)
-				h.chatAttachmentRepo = stores.ChatAttachments
 				ctx := retrytest.Context()
 				agent := createAgent(t, configs)
 				project := createProject(t, h, "Wire attachments")

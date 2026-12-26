@@ -11,21 +11,17 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-// TestHandler_GetTask_HTMX_Refactored demonstrates the refactored test using new helpers
 func TestHandler_GetTask_HTMX_Refactored(t *testing.T) {
 	tc := NewStoreTestContext(t)
 
-	// Create test data using fluent builders
 	project := tc.CreateProject().WithName("Test Project").Build()
 	task := tc.CreateTask(project.ID).
 		WithTitle("Test Task").
 		WithPriority(1).
 		Build()
 
-	// Make HTMX request using fluent HTTP client
 	rec := tc.HTMX().Get("/tasks/" + task.ID).Execute()
 
-	// Assert using fluent assertions
 	tc.Assert(rec).
 		StatusCode(http.StatusOK).
 		Contains("task-detail-content").
@@ -33,11 +29,9 @@ func TestHandler_GetTask_HTMX_Refactored(t *testing.T) {
 		NotContains("task_detail_modal")
 }
 
-// TestHandler_GetTaskExecutions_Refactored demonstrates refactored execution test
 func TestHandler_GetTaskExecutions_Refactored(t *testing.T) {
 	tc := NewStoreTestContext(t)
 
-	// Create test data with builders
 	agent := tc.CreateLLMConfig().
 		WithName("test-agent").
 		WithProvider(models.ProviderAnthropic).
@@ -56,7 +50,6 @@ func TestHandler_GetTaskExecutions_Refactored(t *testing.T) {
 		WithOutput("Working on it...").
 		Build()
 
-	// Make request and assert
 	rec := tc.HTMX().Get(fmt.Sprintf("/tasks/%s/executions", task.ID)).Execute()
 
 	tc.Assert(rec).
@@ -66,14 +59,12 @@ func TestHandler_GetTaskExecutions_Refactored(t *testing.T) {
 		Contains("hx-trigger").
 		Contains("/executions")
 
-	// Custom assertion for execution status
 	body := rec.Body.String()
 	if !containsAny(body, "loading-spinner", "Model is working") {
 		t.Errorf("expected execution status in response")
 	}
 }
 
-// TestHandler_GetTask_StatusIndicator_Refactored shows test case table refactoring
 func TestHandler_GetTask_StatusIndicator_Refactored(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	agent := tc.CreateLLMConfig().Build()
@@ -96,7 +87,6 @@ func TestHandler_GetTask_StatusIndicator_Refactored(t *testing.T) {
 				return b.WithStatus(models.ExecCompleted).
 					WithOutput("Done!")
 			},
-			wantTexts:  nil,
 			wantAbsent: []string{"Task completed"},
 		},
 		{
@@ -109,8 +99,7 @@ func TestHandler_GetTask_StatusIndicator_Refactored(t *testing.T) {
 				return b.WithStatus(models.ExecFailed).
 					WithError("something went wrong")
 			},
-			wantTexts:  []string{"Task failed", "text-error"},
-			wantAbsent: nil,
+			wantTexts: []string{"Task failed", "text-error"},
 		},
 		{
 			name: "running_no_indicator",
@@ -121,27 +110,23 @@ func TestHandler_GetTask_StatusIndicator_Refactored(t *testing.T) {
 			execSetup: func(b *ExecutionBuilder) *ExecutionBuilder {
 				return b.WithStatus(models.ExecRunning)
 			},
-			wantTexts:  nil,
 			wantAbsent: []string{"Task completed", "Task failed"},
 		},
 	}
 
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			// Create task with custom setup
 			taskBuilder := testCase.taskSetup(tc.CreateTask(project.ID).
 				WithTitle(testCase.name).
 				WithPrompt("Do something").
 				WithPriority(2))
 			task := taskBuilder.Build()
 
-			// Create execution if task is not pending
 			if task.Status != models.StatusPending {
 				execBuilder := testCase.execSetup(tc.CreateExecution(task.ID, agent.ID))
 				execBuilder.Build()
 			}
 
-			// Make request and verify
 			rec := tc.HTMX().Get("/tasks/" + task.ID + "/thread").Execute()
 
 			assertions := tc.Assert(rec).StatusCode(http.StatusOK)
@@ -156,7 +141,6 @@ func TestHandler_GetTask_StatusIndicator_Refactored(t *testing.T) {
 	}
 }
 
-// TestCreateModel_AnthropicAPIKey_Refactored shows form submission refactoring
 func TestCreateModel_AnthropicAPIKey_Refactored(t *testing.T) {
 	tc := NewStoreTestContext(t)
 
@@ -170,21 +154,17 @@ func TestCreateModel_AnthropicAPIKey_Refactored(t *testing.T) {
 		"temperature":         {"0"},
 	}
 
-	// Make regular (non-HTMX) POST request
 	rec := tc.HTTP().Post("/models").WithForm(form).Execute()
 
-	// Assert redirect
 	tc.Assert(rec).
 		StatusCode(http.StatusSeeOther).
 		Location("/models")
 
-	// Verify model was created
 	configs, err := tc.llmConfigRepo.List(testContext())
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
 
-	// Find our created model
 	var found *models.LLMConfig
 	for i := range configs {
 		if configs[i].Name == "My Anthropic Model" {
@@ -204,7 +184,6 @@ func TestCreateModel_AnthropicAPIKey_Refactored(t *testing.T) {
 	}
 }
 
-// TestHandler_TasksPage_NoDialogContainer_Refactored shows simple GET test refactoring
 func TestHandler_TasksPage_NoDialogContainer_Refactored(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
@@ -217,11 +196,9 @@ func TestHandler_TasksPage_NoDialogContainer_Refactored(t *testing.T) {
 		NotContains(`task_detail_modal`)
 }
 
-// TestHandler_TaskThreadFollowup_Refactored shows complex interaction test
 func TestHandler_TaskThreadFollowup_Refactored(t *testing.T) {
 	tc := NewStoreTestContext(t)
 
-	// Setup test data
 	agent := tc.CreateLLMConfig().Build()
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).
@@ -230,13 +207,11 @@ func TestHandler_TaskThreadFollowup_Refactored(t *testing.T) {
 		WithCategory(models.CategoryCompleted).
 		Build()
 
-	// Create previous execution
 	tc.CreateExecution(task.ID, agent.ID).
 		WithStatus(models.ExecCompleted).
 		WithOutput("Task completed successfully").
 		Build()
 
-	// Send follow-up message
 	form := url.Values{
 		"message": {"Can you explain what you did?"},
 	}
@@ -245,7 +220,6 @@ func TestHandler_TaskThreadFollowup_Refactored(t *testing.T) {
 		WithForm(form).
 		Execute()
 
-	// Verify response
 	tc.Assert(rec).
 		StatusCode(http.StatusOK).
 		Contains("chat-bubble-user-msg").
@@ -267,7 +241,6 @@ func TestHandler_TaskThreadFollowup_Refactored(t *testing.T) {
 	}
 }
 
-// Helper functions
 func testContext() context.Context {
 	return context.Background()
 }
