@@ -56,8 +56,10 @@ window.addEventListener('load', async function() {
      return new FormData(form).get('plugins_json');
     };
     agentPluginState.installed=[{id:'alpha'},{id:'beta'}];
-    document.getElementById('plugin_search_input').value='alpha';
-    renderPluginCatalog();
+    const search=document.getElementById('plugin_search_input');
+    search.value='alpha';
+    search.dispatchEvent(new Event('input',{bubbles:true}));
+    check(document.querySelectorAll('.agent-plugin-checkbox').length===1,'small catalog did not filter on input');
     const toggle=document.querySelector('.agent-plugin-checkbox');
     toggle.click();
     check(savedPlugins()==='["beta"]','toggle dropped filtered plugin');
