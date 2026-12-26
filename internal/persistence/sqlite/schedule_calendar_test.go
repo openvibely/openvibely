@@ -1248,35 +1248,42 @@ func TestScheduleMonthlyIntervalRoundTripKeepsPendingFebruary(t *testing.T) {
 	ctx := context.Background()
 	task := createTestTask(t, NewTaskRepo(db, nil))
 	for _, year := range []int{2027, 2028} {
-		t.Run(fmt.Sprint(year), func(t *testing.T) {
-			now := time.Date(year, time.January, 10, 12, 0, 0, 0, time.UTC)
-			feb := time.Date(year, time.March, 0, 9, 0, 0, 0, time.UTC)
-			s := &models.Schedule{TaskID: task.ID, Timezone: "UTC", Enabled: true,
-				RunAt:      time.Date(year-1, time.December, 31, 9, 0, 0, 0, time.UTC),
-				RepeatType: models.RepeatMonthly, RepeatInterval: 2}
-			s.NextRun = s.ComputeNextRun(now)
-			require.NoError(t, repo.Create(ctx, s))
-			for _, interval := range []int{1, 2} {
-				edit := *s
-				edit.RepeatInterval = interval
-				edit = edit.ResolveTimingEdit(*s, false, now)
-				require.NoError(t, repo.UpdateForTask(ctx, &edit, task.ID))
-				reloaded, err := repo.GetByID(ctx, s.ID)
-				require.NoError(t, err)
-				s = reloaded
-				require.Equal(t, interval, s.RepeatInterval)
-				require.Equal(t, &feb, s.NextRun)
-				require.Equal(t, &feb, s.ComputeNextRun(now))
-				after := time.Date(year, time.May, 0, 9, 0, 0, 0, time.UTC)
-				if interval == 1 {
-					march := time.Date(year, time.March, 31, 9, 0, 0, 0, time.UTC)
-					require.Equal(t, &march, s.ComputeNextRun(feb))
-					require.Equal(t, &after, s.ComputeNextRun(march))
-				} else {
-					require.Equal(t, &after, s.ComputeNextRun(feb))
+		for _, intervals := range [][]int{{1, 2}, {12, 1}} {
+			t.Run(fmt.Sprint(year, intervals), func(t *testing.T) {
+				now := time.Date(year, time.January, 10, 12, 0, 0, 0, time.UTC)
+				feb := time.Date(year, time.March, 0, 9, 0, 0, 0, time.UTC)
+				s := &models.Schedule{TaskID: task.ID, Timezone: "UTC", Enabled: true,
+					RunAt:      time.Date(year-1, time.December, 31, 9, 0, 0, 0, time.UTC),
+					RepeatType: models.RepeatMonthly, RepeatInterval: 2}
+				s.NextRun = s.ComputeNextRun(now)
+				require.NoError(t, repo.Create(ctx, s))
+				for _, interval := range intervals {
+					edit := *s
+					edit.RepeatInterval = interval
+					edit = edit.ResolveTimingEdit(*s, false, now)
+					require.NoError(t, repo.UpdateForTask(ctx, &edit, task.ID))
+					reloaded, err := repo.GetByID(ctx, s.ID)
+					require.NoError(t, err)
+					s = reloaded
+					require.Equal(t, interval, s.RepeatInterval)
+					require.Equal(t, &feb, s.NextRun)
+					require.Equal(t, &feb, s.ComputeNextRun(now))
+					if interval == 12 {
+						nextFeb := time.Date(year+1, time.March, 0, 9, 0, 0, 0, time.UTC)
+						require.Equal(t, &nextFeb, s.ComputeNextRun(feb))
+					} else {
+						after := time.Date(year, time.April, 30, 9, 0, 0, 0, time.UTC)
+						if interval == 1 {
+							march := time.Date(year, time.March, 31, 9, 0, 0, 0, time.UTC)
+							require.Equal(t, &march, s.ComputeNextRun(feb))
+							require.Equal(t, &after, s.ComputeNextRun(march))
+						} else {
+							require.Equal(t, &after, s.ComputeNextRun(feb))
+						}
+					}
+					now = now.Add(time.Hour)
 				}
-				now = now.Add(time.Hour)
-			}
-		})
+			})
+		}
 	}
 }
