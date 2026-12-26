@@ -97,7 +97,7 @@
     notify(a ? ['@' + a.Connection.DisplayName, state, a.Problem].filter(Boolean).join(' · ') : '');
   }
   account.onchange = () => configure(accounts.find((a) => a.Connection.ID === account.value));
-  function load(target, callback) {
+  function load(target, callbackStatus) {
     configure(null);
     account.replaceChildren(new Option('New account', ''));
     accounts = [];
@@ -108,7 +108,7 @@
       const rows = await api('accounts');
       if (!active()) return;
       accounts = rows || [];
-      const a = accounts.find((a) => (callback ? a.Connection.ID === target : selection(a) === target));
+      const a = accounts.find((a) => (callbackStatus ? a.Connection.ID === target : selection(a) === target));
       if (target && !a) throw Error('X configuration changed. Refresh Channels.');
       const apps = new Set();
       for (const item of accounts) {
@@ -120,15 +120,21 @@
       $('[data-x-account]').hidden = !!a || account.options.length === 1;
       configure(a);
       fields.hidden = false;
-      if (callback) notify(a ? 'Connected @' + a.Connection.DisplayName : 'X authorization failed', !a);
+      if (callbackStatus === 'reload_failed') {
+        notify('Account authorized, but the connection failed to start.', true);
+      } else if (callbackStatus === 'connected' && a) {
+        notify('Connected @' + a.Connection.DisplayName);
+      } else if (callbackStatus) {
+        notify('X authorization failed', true);
+      }
     });
   }
   project.onchange = () => load(selectedCard);
-  modal.openAccount = (target, callback = false) => {
-    selectedCard = callback ? undefined : target;
+  modal.openAccount = (target, callbackStatus) => {
+    selectedCard = callbackStatus ? undefined : target;
     form.reset();
     modal.showModal();
-    load(target, callback);
+    load(target, callbackStatus);
   };
   modal.addEventListener('close', () => {
     generation++;
@@ -239,6 +245,6 @@
     sessionStorage.removeItem('ov-x-result');
     const result = JSON.parse(pending);
     if (new URLSearchParams(result.query).get('project_id') === project.value)
-      modal.openAccount(result.id, true);
+      modal.openAccount(result.id, result.status || 'authorization_failed');
   }
 })();

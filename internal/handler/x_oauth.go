@@ -71,12 +71,20 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		if strings.Contains(req.Header.Get("Accept"), "text/html") {
 			// Return the browser to its initiating tab. The callback code and state
 			// must never reach the settings URL or its subresources.
-			data, _ := json.Marshal(id)
+			status := "connected"
+			if err != nil {
+				status = "authorization_failed"
+				if id != "" {
+					// The grant was committed before ReloadConnections failed.
+					status = "reload_failed"
+				}
+			}
+			data, _ := json.Marshal(map[string]string{"id": id, "status": status})
 			return c.HTML(200, `<!doctype html><title>X authorization</title><script>
    const key='ov-x:'+new URLSearchParams(location.search).get('state');
    const query=sessionStorage.getItem(key);
    sessionStorage.removeItem(key);
-   if(query!==null)sessionStorage.setItem('ov-x-result',JSON.stringify({id:`+string(data)+`,query}));
+   if(query!==null)sessionStorage.setItem('ov-x-result',JSON.stringify({...`+string(data)+`,query}));
    location.replace('/channels?'+new URLSearchParams(query||''));
    </script><a href="/channels">Return to Channels</a>`)
 		}

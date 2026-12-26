@@ -30,6 +30,9 @@ func TestXOAuthAccountsHTTP(t *testing.T) {
 func TestXSettingsAssignments(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "settings")
 }
+func TestXOAuthBrowserReloadFailure(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "reload failed")
+}
 func TestXOutboundTargetAccounts(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "targets")
 }
@@ -149,7 +152,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		}
 		req := httptest.NewRequest(method, origin+"/channels/x/"+path, strings.NewReader(body)).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/json")
-		if failure == "settings" && strings.HasPrefix(path, "oauth/callback") && status == 200 {
+		if (failure == "settings" || failure == "reload failed") && strings.HasPrefix(path, "oauth/callback") && status == 200 {
 			req.Header.Set("Accept", "text/html")
 		}
 		if cookie != nil {
@@ -193,8 +196,21 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.True(t, cookie.HttpOnly)
 		require.Equal(t, strings.HasPrefix(origin, "https:"), cookie.Secure)
 		call(cb, "", nil, 400)
+		if failure == "reload failed" {
+			require.NoError(t, m.Shutdown(ctx))
+		}
 		callback := call(cb, "", cookie, 200)
+		if failure == "reload failed" {
+			accounts, err := h.xAccounts.List(ctx, p.ID)
+			require.NoError(t, err)
+			require.Len(t, accounts, 1)
+			require.Contains(t, callback.Body.String(), `"id":"`+accounts[0].Connection.ID+`"`)
+			require.Contains(t, callback.Body.String(), `"status":"reload_failed"`)
+			// Reusing the consumed state fails before any grant can be saved.
+			require.Contains(t, call(cb, "", cookie, 200).Body.String(), `"status":"authorization_failed"`)
+		}
 		if failure == "settings" {
+			require.Contains(t, callback.Body.String(), `"status":"connected"`)
 			require.Contains(t, callback.Body.String(), "ov-x-result")
 			require.NotContains(t, callback.Body.String(), q.Get("state"))
 		}
@@ -202,6 +218,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}
 	requested := []string{"tweet.write", "media"}
 	connect("11", "", requested)
+	if failure == "reload failed" {
+		return
+	}
 	if failure == "targets" {
 		h.SetChannelTargetRepo(env.ChannelTargets)
 		rec := httptest.NewRecorder()
