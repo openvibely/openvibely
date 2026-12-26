@@ -127,6 +127,18 @@ window.SpeechRecognition = class {
  check(!mentionList.inert && options.length===10 && options[1].dataset.searchableSelectorId==='t11','did not restore multiple matches');
  options[1].click();
  check(!dialog.open && input.value==='[Task 11](ov://task/t11) ','clicked wrong preview row');
+ // A settled search may be narrowed, never widened from a partial set.
+ set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ const refine=$('#task-mention-search');
+ set(refine,'Task');
+ await wait(()=>mentionList.querySelector('[data-complete-task-search]'));
+ set(refine,'Tas');
+ check(mentionList.inert,'widened search reused a filtered task list');
+ set(refine,'Task 1');
+ const refined=mentionList.querySelectorAll('[data-searchable-selector-option]');
+ check(!mentionList.inert && refined.length===10,'settled task query did not narrow immediately');
+ refined[1].click();
+ check(!dialog.open && input.value==='[Task 11](ov://task/t11) ','incorrect refined mention');
  // A partial paste can be selected immediately. A sole match still needs confirmation.
  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  const pasteSearch=$('#task-mention-search');
@@ -445,7 +457,12 @@ window.SpeechRecognition = class {
 				return
 			}
 			items := []models.BreadcrumbSelectorItem{{ID: "t1", Name: "One"}, {ID: "t2", Name: "Tab expansion"}}
-			if r.FormValue("search") == "Task 8" {
+			if r.FormValue("search") == "Task" {
+				items = nil
+				for i := 3; i <= 20; i++ {
+					items = append(items, models.BreadcrumbSelectorItem{ID: fmt.Sprintf("t%d", i), Name: fmt.Sprintf("Task %d", i)})
+				}
+			} else if r.FormValue("search") == "Task 8" {
 				items = nil
 			} else if r.FormValue("search") == "Task 1" {
 				items = []models.BreadcrumbSelectorItem{{ID: "t13", Name: "Task 13"}}

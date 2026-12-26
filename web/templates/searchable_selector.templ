@@ -212,7 +212,7 @@ templ searchableSelectorScript() {
                     })) return;
                     snapshot = {sections, query};
                     taskSections.set(list, snapshot);
-                    if (fresh && state.search.value.trim().toLowerCase() === query) return;
+                    if (fresh && (mention || state.search.value.trim().toLowerCase() === query)) return;
                 }
                 if (!snapshot) return;
                 const {sections, query} = snapshot;
@@ -222,6 +222,9 @@ templ searchableSelectorScript() {
                 q = /[^ -~]|[%_]/.test(q) ? '' : q.toLowerCase();
                 // Restore the server's rows on widening or unsupported input.
                 // No result survives the next replacement or dialog closure.
+                // The mention picker keeps results inert while a broader query
+                // needs the server. Never accept a partial set of candidates.
+                if (mention && !q.includes(query)) return;
                 if (!q.includes(query)) q = query;
                 const rank = item => item.row.getAttribute('aria-current') === 'true' ? -1 :
                     item.name === q ? 0 : item.name.startsWith(q) ? 1 : 2;
@@ -558,7 +561,7 @@ templ searchableSelectorScript() {
 					if (previous?.matches('[data-searchable-selector-fixed-action]')) previous.remove();
 					var action = target.querySelector(':scope > [data-searchable-selector-fixed-action]');
 					if (action) target.before(action);
-                    previewTasks(root, true, false, event.detail.requestConfig?.parameters?.search);
+                    previewTasks(root, true, !!root.mentionAnchor, event.detail.requestConfig?.parameters?.search);
 				}
 				var status = root.querySelector('[data-searchable-selector-status]');
 				reconcileHighlight(root, false);
