@@ -16,11 +16,6 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
-type chatRecallHookStore struct {
-	hooks []models.AgentLifecycleHook
-	seen  []models.LifecycleWhen
-}
-
 func createChatMemoryProject(t *testing.T, ctx context.Context, projectRepo persistence.ProjectStore) *models.Project {
 	t.Helper()
 	repoPath := t.TempDir()
@@ -39,36 +34,6 @@ func createChatMemoryProject(t *testing.T, ctx context.Context, projectRepo pers
 		t.Fatalf("create project: %v", err)
 	}
 	return project
-}
-
-func (s *chatRecallHookStore) HooksForWhen(ctx context.Context, when models.LifecycleWhen) ([]models.AgentLifecycleHook, error) {
-	s.seen = append(s.seen, when)
-	var out []models.AgentLifecycleHook
-	for _, h := range s.hooks {
-		if h.When == when && h.Enabled {
-			out = append(out, h)
-		}
-	}
-	return out, nil
-}
-
-func (s *chatRecallHookStore) CreateExecution(ctx context.Context, e *models.LifecycleExecution) error {
-	if e.ID == "" {
-		e.ID = "exec-" + string(e.When)
-	}
-	return nil
-}
-
-func (s *chatRecallHookStore) UpdateExecution(ctx context.Context, e *models.LifecycleExecution) error {
-	return nil
-}
-
-func (s *chatRecallHookStore) FindExecutionByIdempotencyKey(ctx context.Context, key string) (*models.LifecycleExecution, error) {
-	return nil, persistence.ErrNotFound
-}
-
-type chatRecallHookInvoker struct {
-	seen []string
 }
 
 type memoryReadingCaptureAdapter struct {
@@ -132,31 +97,6 @@ func (c *memoryToolIsolationCaptureAdapter) Call(req llmcontracts.AgentRequest) 
 		return llmcontracts.AgentResult{}, fmt.Errorf("expected sanitized memory recall agent definition to skip default tools")
 	}
 	return llmcontracts.AgentResult{Output: `{"memories":[],"content":"","confidence":0,"reason":"none","needs_clarification":false}`, TextOnlyOutput: `{"memories":[],"content":"","confidence":0,"reason":"none","needs_clarification":false}`, Usage: llmcontracts.Usage{TotalTokens: 1}}, nil
-}
-
-func (i *chatRecallHookInvoker) Invoke(ctx context.Context, hook models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
-	i.seen = append(i.seen, string(hook.When)+"/"+hook.SkillKey)
-	if hook.When == models.LifecycleRouteTask {
-		if _, ok := in.Extras["available_memories"]; !ok {
-			return nil, fmt.Errorf("missing available_memories recall index")
-		}
-		if _, ok := in.Extras["available_skills"]; ok {
-			return nil, fmt.Errorf("memory recall route hook received available_skills: %#v", in.Extras)
-		}
-		return json.Marshal(lifecycle.SelectedMemories{
-			Memories: []lifecycle.SelectedMemory{
-				{File: "chat_memory.md", Summary: "chat should use repo-local project memory."},
-				{File: "unindexed_chat.md", Summary: "this safe-looking file is not indexed."},
-			},
-			Content:    "",
-			Confidence: 0.9,
-			Reason:     "test",
-		})
-	}
-	if hook.When == models.LifecycleBeforeRun {
-		return json.Marshal(lifecycle.ContextBlock{Content: "Remember: chat should use repo-local project memory.", Sources: []string{"MEMORIES.md"}, Confidence: 0.9})
-	}
-	return json.Marshal(lifecycle.ActivitySummary{Summary: "updated memory", ChangedPaths: []string{"chat.md"}})
 }
 
 func TestLLMHookInvokerMemoryRecallRouteSuppressesDirectAgentScopedFileTools(t *testing.T) {

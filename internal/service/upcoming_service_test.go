@@ -455,7 +455,6 @@ README.md
 `
 	fts := parseFileTypes(input)
 
-	// Build a map for easy lookup
 	ftMap := map[string]int{}
 	for _, ft := range fts {
 		ftMap[ft.Extension] = ft.Count

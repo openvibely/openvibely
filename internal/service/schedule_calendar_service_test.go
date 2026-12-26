@@ -279,8 +279,6 @@ func TestCalendarPlannerCancelledHandoff(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, rows, 1)
 				queued = rows[0]
-			}
-			if transferred {
 				// Parent withdrawal must cancel the durable planner reservation
 				// even before the service cascades cancellation to its children.
 				require.NoError(t, tasks.UpdateStatus(ctx, parent.ID, models.StatusCancelled))

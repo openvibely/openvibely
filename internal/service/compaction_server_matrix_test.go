@@ -424,7 +424,6 @@ func runCompactionServerSummaryMatrix(t *testing.T, streamError bool) {
 						require.NoError(t, stores.Executions.Complete(ctx, oldExecution.ID, models.ExecCompleted, oldExecution.Output, "", 0, 0))
 						require.NoError(t, stores.Executions.Create(ctx, exec))
 						req.ExecID = exec.ID
-						req.ChatHistory = []models.Execution{oldExecution}
 						svc := NewLLMService(nil, stores.Executions, nil, nil, nil, stores.Attachments)
 						configureGeminiCompactionServer(svc, server.URL)
 						if warmup {
@@ -444,7 +443,6 @@ func runCompactionServerSummaryMatrix(t *testing.T, streamError bool) {
 							replay, replayErr := stores.Executions.ReplayMessagesByExecutionIDs(ctx, []string{oldExecution.ID})
 							require.NoError(t, replayErr)
 							oldExecution.ReplayMessages = replay[oldExecution.ID]
-							req.ChatHistory = []models.Execution{oldExecution}
 						}
 
 						// The summary deliberately omits this saved steering message.

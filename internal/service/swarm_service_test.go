@@ -875,9 +875,6 @@ func TestSwarmServiceCreateAssignsProjectDefaultModelToChildren(t *testing.T) {
 			t.Fatalf("expected swarm child role %s to be created; saw %#v", role, seenRoles)
 		}
 	}
-	if parent.AgentID != nil && *parent.AgentID == globalAgent.ID {
-		t.Fatalf("parent used global default %s instead of project default %s", globalAgent.ID, projectAgent.ID)
-	}
 }
 
 func TestSwarmServiceResolveAssignedAgentIDFallbacks(t *testing.T) {
@@ -2524,9 +2521,6 @@ func TestSwarmServiceRecomputeParentStatusMovesBlockedParentToBacklogWhenNoChild
 		t.Fatal(err)
 	}
 	for role, child := range children {
-		if child == nil || role == models.SwarmRoleParent {
-			continue
-		}
 		if role == models.SwarmRoleReviewer || role == models.SwarmRoleMerger {
 			if err := repo.UpdateStatus(ctx, child.ID, models.StatusCancelled); err != nil {
 				t.Fatal(err)

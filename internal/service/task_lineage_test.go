@@ -10,7 +10,6 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
-// TestIsTerminalStatus verifies the terminal status check helper.
 func TestIsTerminalStatus(t *testing.T) {
 	terminal := []models.TaskStatus{models.StatusCompleted, models.StatusFailed, models.StatusCancelled}
 	for _, s := range terminal {
@@ -39,7 +38,6 @@ func TestTaskLineage_PersistsInDB(t *testing.T) {
 		t.Fatalf("Create project: %v", err)
 	}
 
-	// Create parent task
 	parent := &models.Task{
 		ProjectID:   project.ID,
 		Title:       "Parent",
@@ -69,7 +67,6 @@ func TestTaskLineage_PersistsInDB(t *testing.T) {
 		t.Fatalf("Create child: %v", err)
 	}
 
-	// Read back and verify
 	got, err := taskRepo.GetByID(ctx, child.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
@@ -85,7 +82,6 @@ func TestTaskLineage_PersistsInDB(t *testing.T) {
 	}
 }
 
-// TestTaskLineage_HasNonTerminalDescendants verifies descendant check.
 func TestTaskLineage_HasNonTerminalDescendants(t *testing.T) {
 	ctx := context.Background()
 	broadcaster := events.NewBroadcaster()
@@ -207,7 +203,6 @@ func TestWorkerService_DependencyGating(t *testing.T) {
 	workerSvc.Start(ctx)
 	defer workerSvc.Stop()
 
-	// Submit child task
 	workerSvc.Submit(*child)
 
 	// With 0 workers, dispatchNext exits immediately at the global capacity check.

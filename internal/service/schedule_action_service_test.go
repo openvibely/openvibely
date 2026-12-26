@@ -207,7 +207,6 @@ func TestScheduleActionServiceCreateRejectsMultipleWeeklyDaysWithoutPersistence(
 	svc := NewScheduleActionService(taskRepo, scheduleRepo)
 
 	_, err := svc.Create(ctx, project.ID, ScheduleTaskRequest{TaskID: task.ID, Time: "09:30", Repeat: "weekly", Days: []string{"mon", "wed", "fri"}})
-	require.Error(t, err)
 	var actionErr *ScheduleActionError
 	require.ErrorAs(t, err, &actionErr)
 	require.Equal(t, ScheduleActionDaysError, actionErr.Kind)
@@ -238,7 +237,6 @@ func TestScheduleActionServiceModifyRejectsMultipleWeeklyDaysWithoutMutation(t *
 	svc := NewScheduleActionService(taskRepo, scheduleRepo)
 
 	_, err := svc.Modify(ctx, project.ID, ModifyScheduleRequest{ScheduleID: schedule.ID, Days: []string{"mon", "wed", "fri"}})
-	require.Error(t, err)
 	var actionErr *ScheduleActionError
 	require.ErrorAs(t, err, &actionErr)
 	require.Equal(t, ScheduleActionDaysError, actionErr.Kind)
@@ -460,7 +458,6 @@ func TestScheduleActionServiceModifyRepeatOnceEnableRequiresTimeAndCombinedEditR
 	enabled := true
 
 	_, err = svc.Modify(ctx, project.ID, ModifyScheduleRequest{ScheduleID: schedule.ID, Enabled: &enabled})
-	require.Error(t, err)
 	var actionErr *ScheduleActionError
 	require.ErrorAs(t, err, &actionErr)
 	require.Equal(t, ScheduleActionTimeError, actionErr.Kind)
@@ -585,7 +582,6 @@ func TestScheduleActionServiceToggleFiredOneTimeRequiresNewTimeWithoutMutation(t
 	require.NoError(t, err)
 
 	_, err = NewScheduleActionService(taskRepo, scheduleRepo).Toggle(ctx, project.ID, schedule.ID)
-	require.Error(t, err)
 	var actionErr *ScheduleActionError
 	require.ErrorAs(t, err, &actionErr)
 	require.Equal(t, ScheduleActionTimeError, actionErr.Kind)

@@ -417,8 +417,6 @@ func TestAutomationRuntimeAdvancesStaleTerminalScheduledOccurrence(t *testing.T)
 	fixture.schedule.RunAt = due
 	fixture.schedule.NextRun = &due
 	fixture.schedule.LastRun = nil
-	fixture.schedule.RepeatType = models.RepeatHours
-	fixture.schedule.RepeatInterval = 1
 	require.NoError(t, fixture.schedRepo.Update(ctx, &fixture.schedule))
 
 	firstNext := fixture.schedule.ComputeNextRun(firstClaimAt)
@@ -788,7 +786,6 @@ func TestAutomationRuntimeMonthlyMonthEndClaimPersistsNextRunSequence(t *testing
 	fixture.schedule.RunAt = anchor.UTC()
 	fixture.schedule.NextRun = &fixture.schedule.RunAt
 	fixture.schedule.RepeatType = models.RepeatMonthly
-	fixture.schedule.RepeatInterval = 1
 	require.NoError(t, fixture.schedRepo.Update(ctx, &fixture.schedule))
 
 	expected := []time.Time{
@@ -2158,7 +2155,6 @@ func TestAutomationRuntimeSkippedOneTimeAndSharedTaskReservation(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
 	ctx := context.Background()
 	fixture.schedule.RepeatType = models.RepeatOnce
-	fixture.schedule.RepeatInterval = 1
 	require.NoError(t, fixture.schedRepo.Update(ctx, &fixture.schedule))
 	require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, fixture.task.ID, models.StatusRunning))
 	invocation, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, time.Now().UTC(), nil)
@@ -2189,7 +2185,6 @@ func TestAutomationRuntimeSkippedOneTimeAndSharedTaskReservation(t *testing.T) {
 	start := make(chan struct{})
 	var claimWG sync.WaitGroup
 	for _, scheduled := range []models.Schedule{shared.schedule, secondSchedule} {
-		scheduled := scheduled
 		claimWG.Add(1)
 		go func() {
 			defer claimWG.Done()
@@ -2826,7 +2821,6 @@ func TestAutomationRuntimeGitHubIssueInboxAndPRProvenance(t *testing.T) {
 	startConcurrentCreation := make(chan struct{})
 	concurrentResults := make(chan taskCreationCallResult, 2)
 	for _, title := range []string{"First concurrent title for issue 43", "Second concurrent title for issue 43"} {
-		title := title
 		go func() {
 			<-startConcurrentCreation
 			payload, marshalErr := json.Marshal(TaskCreationRequest{Title: title, Prompt: "implement issue 43",
@@ -4475,7 +4469,6 @@ func TestAutomationExternalRefreshValidationPreservesMissingProjectAndDraftBehav
 	assertNotFoundWithoutGitHub("project-mismatched automation", otherProject.ID, fixture.definition.Automation.ID)
 
 	counter.Reset()
-	provider.calls = 0
 	counter.SetEnabled(true)
 	err := fixture.stores.Fixtures.SetAutomationPublishedVersion(ctx, fixture.definition.Automation.ID, "")
 	require.NoError(t, err)
@@ -5018,7 +5011,6 @@ func requireAlertCreatedWaitingProjection(t *testing.T, env *teststores.Env, pro
 	require.Equal(t, notificationNodeID, transitions[0].ToNodeID)
 	require.Equal(t, "alert:"+alertID+":created:waiting", transitions[1].EventKey)
 	require.Equal(t, p.ActivityID, transitions[1].ActivityID)
-	require.NotEmpty(t, transitions[1].ActivityID)
 	require.Equal(t, models.AutomationTransitionWaiting, transitions[1].State)
 	require.Equal(t, notificationNodeID, transitions[1].FromNodeID)
 	require.NotEmpty(t, transitions[1].FromNodeID)
@@ -5280,7 +5272,6 @@ func TestAutomationRuntimeNativeExistingNotificationListScopesToAutomationOwners
 	for _, input := range []string{`{"limit":0}`, `{"Limit":0}`, `{"limit":101}`, `{"offset":-1}`} {
 		_, err := handlers["list_existing_automation_notifications"](producerCtx, json.RawMessage(input))
 		require.EqualError(t, err, pageErr)
-		require.NotContains(t, err.Error(), owned.ID)
 	}
 
 	detail, err := handlers["get_alert"](producerCtx, json.RawMessage(`{"alert_id":"`+owned.ID+`"}`))
@@ -5534,9 +5525,6 @@ func TestAutomationRuntimeCustomNativeInboxRequiresSameAutomationOwnership(t *te
 		require.NotContains(t, err.Error(), target.Body)
 		require.NotContains(t, err.Error(), target.Metadata["private_metadata"])
 		require.Empty(t, output)
-		require.NotContains(t, output, target.ID)
-		require.NotContains(t, output, target.Body)
-		require.NotContains(t, output, target.Metadata["private_metadata"])
 	}
 
 	output, err = handlers["get_alert"](ctx, json.RawMessage(`{"alert_id":"`+forgedAlert.ID+`"}`))

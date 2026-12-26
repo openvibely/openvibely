@@ -252,7 +252,6 @@ func TestManagedKnowledgeAssignedAgentGrantsAndIndexRefresh(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, isErr)
 	refreshed := worker.prepareMainModelKnowledge(ctx, task, false)
-	require.Contains(t, managedcontext.Text(refreshed), "new.md")
 	require.Equal(t, 1, strings.Count(managedcontext.Text(refreshed), "new.md"))
 	_, handled, isErr, err := rt.Executor(ctx, "memory_delete", json.RawMessage(`{"handle":"new.md"}`))
 	require.NoError(t, err)

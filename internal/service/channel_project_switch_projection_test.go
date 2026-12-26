@@ -165,8 +165,6 @@ func BenchmarkChannelSwitchProjectHandlerProjection(b *testing.B) {
 
 			for _, tc := range channelSwitchProjectBenchmarkCases(count) {
 				for _, runner := range runners {
-					tc := tc
-					runner := runner
 					b.Run(tc.name+"/"+runner.name, func(b *testing.B) {
 						input := json.RawMessage(tc.input)
 						counter.Reset()

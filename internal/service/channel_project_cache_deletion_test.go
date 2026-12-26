@@ -164,9 +164,6 @@ func TestChannelProjectSelectionCacheMissCannotOverwriteSuccessfulSwitch(t *test
 		env := teststores.New(t)
 		ctx := context.Background()
 		projectRepo := env.Projects
-		projectA, err := projectRepo.GetByID(ctx, "default")
-		require.NoError(t, err)
-		require.NotNil(t, projectA)
 		projectB := &models.Project{Name: "Concurrent Slack B"}
 		require.NoError(t, projectRepo.Create(ctx, projectB))
 		projectC := &models.Project{Name: "Concurrent Slack C"}
@@ -217,9 +214,6 @@ func TestChannelProjectSelectionCacheMissCannotOverwriteSuccessfulSwitch(t *test
 		env := teststores.New(t)
 		ctx := context.Background()
 		projectRepo := env.Projects
-		projectA, err := projectRepo.GetByID(ctx, "default")
-		require.NoError(t, err)
-		require.NotNil(t, projectA)
 		projectB := &models.Project{Name: "Concurrent Discord B"}
 		require.NoError(t, projectRepo.Create(ctx, projectB))
 		projectC := &models.Project{Name: "Concurrent Discord C"}
@@ -263,9 +257,6 @@ func TestChannelProjectSelectionCacheMissCannotOverwriteSuccessfulSwitch(t *test
 		env := teststores.New(t)
 		ctx := context.Background()
 		projectRepo := env.Projects
-		projectA, err := projectRepo.GetByID(ctx, "default")
-		require.NoError(t, err)
-		require.NotNil(t, projectA)
 		projectB := &models.Project{Name: "Concurrent Telegram B"}
 		require.NoError(t, projectRepo.Create(ctx, projectB))
 		projectC := &models.Project{Name: "Concurrent Telegram C"}

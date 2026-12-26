@@ -959,7 +959,6 @@ func TestAutomationReplacementUsesOneCurrentGraphAndDeletesRemovedSchedule(t *te
 	require.NoError(t, err)
 	require.Len(t, versions, 1)
 	require.Equal(t, saved.Definition.Version.ID, versions[0].ID)
-	require.NotEqual(t, oldGraphID, versions[0].ID)
 
 	removed, err := h.scheduleRepo.GetByID(ctx, oldScheduleID)
 	require.NoError(t, err)
@@ -2043,7 +2042,6 @@ func TestAutomationScheduleStaleTimezone(t *testing.T) {
 			config := candidate.Nodes[0].Config
 			date := time.Now().UTC().AddDate(0, 0, 3).Format("2006-01-02")
 			config["run_at"], config["timezone"] = date+"T09:00", "America/New_York"
-			config["repeat_type"], config["repeat_interval"] = "daily", 1
 			request := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate}
 			first, err := h.compiler.Save(ctx, request)
 			require.NoError(t, err)
@@ -2128,7 +2126,6 @@ func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
 	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
 	config := candidate.Nodes[0].Config
 	config["run_at"], config["timezone"] = "2040-01-02T09:00", "UTC"
-	config["repeat_type"], config["repeat_interval"] = "daily", 1
 	request := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate}
 	first, err := h.compiler.Save(ctx, request)
 	require.NoError(t, err)

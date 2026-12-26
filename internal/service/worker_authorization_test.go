@@ -99,7 +99,6 @@ func TestWorkerSubmitAsDoesNotReplaceQueuedIdentity(t *testing.T) {
 	require.Len(t, worker.queue, 1)
 	events, err := env.ProjectAccess.Audit(ctx, "default")
 	require.NoError(t, err)
-	require.NotEmpty(t, events)
 	var runAsEvents []models.ProjectAuditEvent
 	for _, event := range events {
 		if event.Action == "task.run_as" {

@@ -91,7 +91,6 @@ func TestAutomaticPRFallbackSkipsGenericSubjects(t *testing.T) {
 	prompt := draft.prompt(task.WorktreeBranch)
 	require.NotContains(t, prompt, "Verified check:")
 	require.NotContains(t, prompt, "git diff --check")
-	require.NotContains(t, prompt, "Retry tests passed.")
 	writeAndCommitTestFile(t, dir, "retry.go", "two", task.Title)
 	writeAndCommitTestFile(t, dir, "retry.go", "three", "Update changes")
 	writeAndCommitTestFile(t, dir, "retry.go", "four", "Fixes #99")

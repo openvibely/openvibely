@@ -277,9 +277,6 @@ func enableComputerTaskForTest(t *testing.T, svc *ProjectComputerService, projec
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetEnabled(t.Context(), projectID, true); err != nil {
-		t.Fatal(err)
-	}
 	if err = scoped.SetTaskEnabled(t.Context(), projectID, true); err != nil {
 		t.Fatal(err)
 	}

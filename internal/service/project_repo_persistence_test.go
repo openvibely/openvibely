@@ -401,7 +401,6 @@ func TestExecuteTaskWithAgent_FailsOnMissingRepoPath(t *testing.T) {
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	svc.SetLLMCaller(mock)
 
-	// Create project with a non-existent repo path (simulates container restart)
 	project := &models.Project{
 		Name:     "Missing Repo Project",
 		RepoPath: "/nonexistent/repos/missing-project",
@@ -446,7 +445,6 @@ func TestExecuteTaskWithAgent_FailsOnMissingRepoPath(t *testing.T) {
 		t.Error("expected LLM mock NOT to be called when repo path is missing")
 	}
 
-	// Task should be marked failed
 	updated, err := taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
@@ -590,7 +588,6 @@ func TestEnsureRepoRoot_UnderDataVolume(t *testing.T) {
 		t.Fatalf("ensureRepoRoot: %v", err)
 	}
 
-	// Verify directory was created under the data volume
 	if _, err := os.Stat(got); err != nil {
 		t.Fatalf("expected repo root to exist at %s: %v", got, err)
 	}

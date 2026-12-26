@@ -15,7 +15,6 @@ import (
 // Sentinel used only to verify that provider routing preserves errors.
 var testOutputLimitError = errors.New("response truncated: max_tokens limit reached (output budget exhausted before task completed)")
 
-// Test cross-provider adapter routing consistency
 func TestProviderInterop_AdapterRouting(t *testing.T) {
 	svc := &LLMService{}
 	mock := testutil.NewMockLLMCaller()
@@ -57,7 +56,6 @@ func TestProviderInterop_AdapterRouting(t *testing.T) {
 
 }
 
-// Test tool call ID normalization (cross-provider compatibility)
 func TestProviderInterop_ToolCallIDNormalization(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -83,15 +81,12 @@ func TestProviderInterop_ToolCallIDNormalization(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Use the actual normalize function that exists
 			normalized := llmnormalize.NormalizeToolCallIDsInText(tt.input)
 
-			// Verify result is not empty
 			if len(normalized) == 0 {
 				t.Errorf("normalized text is empty for input %q", tt.input)
 			}
 
-			// Verify idempotency: normalizing twice should yield same result
 			normalized2 := llmnormalize.NormalizeToolCallIDsInText(normalized)
 			if normalized != normalized2 {
 				t.Errorf("normalization not idempotent: %q -> %q", normalized, normalized2)
@@ -102,7 +97,6 @@ func TestProviderInterop_ToolCallIDNormalization(t *testing.T) {
 	}
 }
 
-// Test request normalization ensures consistency across provider calls
 func TestProviderInterop_RequestNormalization(t *testing.T) {
 	agent := models.LLMConfig{
 		Name:       "Test Agent",
@@ -122,33 +116,26 @@ func TestProviderInterop_RequestNormalization(t *testing.T) {
 		WorkDir:     "/tmp",
 	}
 
-	// Test normalization using the actual exported function
 	normalized, err := llmnormalize.NormalizeRequest(req)
 	if err != nil {
 		t.Fatalf("normalize request: %v", err)
 	}
 
-	// Verify message whitespace is trimmed (NormalizeRequest trims message)
 	expectedMsg := "Test message with\nmultiple\nlines"
 	if normalized.Message != expectedMsg {
 		t.Errorf("expected normalized message %q, got %q", expectedMsg, normalized.Message)
 	}
 
-	// Verify agent config is preserved
 	if normalized.Agent.MaxTokens != req.Agent.MaxTokens {
 		t.Errorf("expected max_tokens to be preserved, got %d", normalized.Agent.MaxTokens)
 	}
 
-	// Verify operation is preserved
 	if normalized.Operation != req.Operation {
 		t.Errorf("expected operation to be preserved, got %s", normalized.Operation)
 	}
 
-	t.Logf("Request normalization successful: operation=%s model=%s message_len=%d",
-		normalized.Operation, normalized.Agent.Model, len(normalized.Message))
 }
 
-// Test canonical result construction consistency
 func TestProviderInterop_CanonicalResultConsistency(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -162,14 +149,12 @@ func TestProviderInterop_CanonicalResultConsistency(t *testing.T) {
 			output:   "Full output with markers",
 			textOnly: "Text only",
 			tokens:   100,
-			wantErr:  false,
 		},
 		{
 			name:     "Empty textOnly defaults to output",
 			output:   "Output text",
 			textOnly: "",
 			tokens:   50,
-			wantErr:  false,
 		},
 		{
 			name:     "Max tokens error",
@@ -195,12 +180,10 @@ func TestProviderInterop_CanonicalResultConsistency(t *testing.T) {
 
 			result, resErr := canonicalResult(tt.output, tt.textOnly, usage, err)
 
-			// Verify output
 			if result.Output != tt.output {
 				t.Errorf("expected output %q, got %q", tt.output, result.Output)
 			}
 
-			// Verify textOnly defaults
 			expectedTextOnly := tt.textOnly
 			if expectedTextOnly == "" {
 				expectedTextOnly = tt.output
@@ -209,34 +192,25 @@ func TestProviderInterop_CanonicalResultConsistency(t *testing.T) {
 				t.Errorf("expected textOnly %q, got %q", expectedTextOnly, result.TextOnlyOutput)
 			}
 
-			// Verify usage
 			if result.Usage.TotalTokens != tt.tokens {
 				t.Errorf("expected total tokens %d, got %d", tt.tokens, result.Usage.TotalTokens)
 			}
 
-			// Verify stop reason for max tokens
 			if tt.wantErr && result.StopReason != "max_tokens" {
 				t.Errorf("expected stop_reason max_tokens, got %q", result.StopReason)
 			}
 
-			// Verify error propagation
 			if tt.wantErr && resErr != testOutputLimitError {
 				t.Errorf("expected testOutputLimitError, got %v", resErr)
 			}
 
-			t.Logf("Canonical result verified: output_len=%d textOnly_len=%d tokens=%d err=%v",
-				len(result.Output), len(result.TextOnlyOutput), result.Usage.TotalTokens, resErr != nil)
 		})
 	}
 }
 
-// Test that provider-specific errors are wrapped consistently
 func TestProviderInterop_ErrorWrappingConsistency(t *testing.T) {
 	svc := &LLMService{}
 	mock := testutil.NewMockLLMCaller()
-	mock.Response = ""
-	mock.TextOnly = ""
-	mock.Tokens = 0
 	mock.Err = testOutputLimitError
 	svc.SetLLMCaller(mock)
 	svc.initProviderAdapters()
@@ -255,7 +229,6 @@ func TestProviderInterop_ErrorWrappingConsistency(t *testing.T) {
 		ExecID:    "exec-err-1",
 	})
 
-	// Should propagate max tokens error and set stop reason
 	if err != testOutputLimitError {
 		t.Errorf("expected testOutputLimitError, got %v", err)
 	}
@@ -264,5 +237,4 @@ func TestProviderInterop_ErrorWrappingConsistency(t *testing.T) {
 		t.Errorf("expected stop_reason max_tokens, got %q", res.StopReason)
 	}
 
-	t.Logf("Error wrapping verified: err=%v stop_reason=%s", err, res.StopReason)
 }

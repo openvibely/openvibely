@@ -29,7 +29,6 @@ func TestGetDefaultAgentForTask_ProjectDefault(t *testing.T) {
 	ctx := context.Background()
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
-	svc.SetLLMCaller(testutil.NewMockLLMCaller())
 
 	projectAgent := &models.LLMConfig{
 		Name:     "Project Agent",
@@ -75,7 +74,6 @@ func TestGetDefaultAgentForTask_FallsBackToGlobalDefault(t *testing.T) {
 	ctx := context.Background()
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
-	svc.SetLLMCaller(testutil.NewMockLLMCaller())
 
 	project := &models.Project{
 		Name: "No Default Agent Project",
@@ -107,7 +105,6 @@ func TestGetDefaultAgentForTask_EmptyProjectID(t *testing.T) {
 	ctx := context.Background()
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
-	svc.SetLLMCaller(testutil.NewMockLLMCaller())
 
 	agent, err := svc.getDefaultAgentForTask(ctx, "")
 	if err != nil {
@@ -132,7 +129,6 @@ func TestGetDefaultAgentForTask_DeletedProjectAgent(t *testing.T) {
 	ctx := context.Background()
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
-	svc.SetLLMCaller(testutil.NewMockLLMCaller())
 
 	projectAgent := &models.LLMConfig{
 		Name:     "Temporary Agent",

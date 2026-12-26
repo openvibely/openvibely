@@ -2039,22 +2039,6 @@ func automationValidationFixtureAgent(name, key string) *models.Agent {
 	}
 }
 
-func assertAutomationValidationProjection(t *testing.T, statement string) {
-	t.Helper()
-	query := strings.ToLower(strings.Join(strings.Fields(statement), " "))
-	projection := strings.TrimSpace(strings.SplitN(query, " from agents", 2)[0])
-	for _, required := range []string{"select id", "coalesce(key, '')", "project_id"} {
-		if !strings.Contains(projection, required) {
-			t.Fatalf("validation projection = %q, want %q in %s", projection, required, statement)
-		}
-	}
-	for _, forbidden := range []string{"system_prompt", "tools", "tool_config", "plugins", "mcp_servers", "skills", "permission_defaults_json", "model_defaults_json", "source_refs_json", "created_at", "updated_at"} {
-		if strings.Contains(projection, forbidden) {
-			t.Fatalf("validation projection selected forbidden column %q: %s", forbidden, statement)
-		}
-	}
-}
-
 func BenchmarkAutomationRuntimeReadProjection(b *testing.B) {
 	benchProject := func(b *testing.B, total int) (*AutomationGraphService, string) {
 		b.Helper()

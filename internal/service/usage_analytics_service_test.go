@@ -1974,13 +1974,7 @@ func TestNormalizeOpenAIAccountUsageDuplicateSemanticWindowsRenderOnce(t *testin
 }
 
 func TestNormalizeOpenAIAdditionalPrimaryWindowKeepsCurrentLimit(t *testing.T) {
-	env := teststores.New(t)
-	ctx := context.Background()
-	configRepo := env.LLMConfigs
 	cfg := models.LLMConfig{Name: "OpenAI OAuth", Provider: models.ProviderOpenAI, Model: "gpt-5.3-codex", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "test-token", OAuthAccountID: "acct-openai"}
-	if err := configRepo.Create(ctx, &cfg); err != nil {
-		t.Fatalf("create config: %v", err)
-	}
 	snapshot, err := normalizeOpenAIAccountUsage(cfg, map[string]any{
 		"additional_rate_limits": []any{
 			map[string]any{
