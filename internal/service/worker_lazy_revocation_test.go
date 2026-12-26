@@ -302,3 +302,38 @@ func testWorkerAccessAfterClaim(t *testing.T, wantExec models.ExecutionStatus, w
 		require.Empty(t, promoted)
 	}
 }
+
+func TestWorkerLookupFailureAfterOrdinaryClaimPromotesFollowup(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	model := &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test-model", AuthMethod: models.AuthMethodAPIKey, IsDefault: true}
+	require.NoError(t, env.LLMConfigs.Create(testOrgContext(t), model))
+	task := &models.Task{ProjectID: "default", Title: "Ordinary", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "Run", AgentID: &model.ID}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, AgentConfigID: model.ID, Content: "Next message", BindActiveTurn: true, Source: models.TaskOriginWeb}
+	require.NoError(t, env.ThreadInputs.CreateQueued(ctx, input))
+	require.Empty(t, input.RunExecutionID)
+
+	caller := testutil.NewMockLLMCaller()
+	llm := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, nil, env.Attachments)
+	llm.SetLLMCaller(caller)
+	var promoted []string
+	llm.SetQueuedTaskThreadPromoter(func(id string) { promoted = append(promoted, id) })
+	worker := NewWorkerService(llm, 1, env.Projects)
+	worker.SetTaskRepo(env.Tasks)
+	worker.SetLLMConfigRepo(env.LLMConfigs)
+	worker.SetExecutionRepo(env.Executions)
+	access := &claimAccessStore{ProjectAccessStore: env.ProjectAccess}
+	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, access, false)
+	worker.afterOrdinaryTaskClaim = func(models.Task) { access.failNext.Store(true) }
+	worker.Start(t.Context())
+	defer worker.Stop()
+	require.NoError(t, worker.SubmitAs(ctx, *task))
+	worker.wg.Wait()
+
+	stored, err := env.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusFailed, stored.Status)
+	require.Zero(t, caller.CallCount())
+	require.Equal(t, []string{task.ID}, promoted)
+}
