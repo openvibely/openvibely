@@ -489,7 +489,10 @@
       model_key: key(m), reasoning_effort: field(btn).value, service_tier: tierField(btn)?.value || ''};
     change.slot = kind === 'model' ? 'model' : kind + ':' + change.model_key;
     scope.edits.set(change.slot, change);
-    if (kind === 'model') change.label = m.displayName;
+    if (kind === 'model') {
+      change.label = m.displayName;
+      change.standaloneModel = !!m.provider && !m.levels.length && !m.fast;
+    }
     return change;
   }
 
@@ -581,9 +584,9 @@
     job.body = body;
     job[kind] = change;
     clearTimeout(scope.timer);
-    // A Details click commits a choice. Coalesce same-turn clicks, but keep
-    // the composer debounce if a later edit supersedes this selection.
-    if (change.fromInspector && scope.jobs.size === 1) {
+    // A task model without effort or Fast mode has no follow-up control
+    // to bundle. Keep drafts and adjustable models on the debounce.
+    if ((change.fromInspector || (endpoint && change.standaloneModel)) && scope.jobs.size === 1) {
       scope.timer = null;
       queueMicrotask(() => {
         if (scope.timer === null && scope.jobs.get(endpoint) === job && job.model === change) flushTaskChanges(scope);
