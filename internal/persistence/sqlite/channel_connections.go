@@ -15,9 +15,10 @@ import (
 )
 
 type ChannelStore struct {
-	uploads     string
-	db          *sql.DB
-	broadcaster *events.Broadcaster
+	emailAuthOff bool
+	uploads      string
+	db           *sql.DB
+	broadcaster  *events.Broadcaster
 }
 
 func NewChannelStore(db *sql.DB) *ChannelStore { return &ChannelStore{db: db} }
@@ -117,10 +118,10 @@ func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, projec
 	if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
 		return err
 	}
-	if active && def && provider == "x" {
+	if active && def && (provider == "x" || provider == "email" || provider == "github" && ownerKind == "organization") {
 		// Move the default within this transaction without revoking the previous account's grant.
 		if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET is_default=0, revision=revision+1
-			WHERE project_id=? AND provider='x' AND active=1 AND is_default=1 AND connection_id<>?`, project, id); err != nil {
+			WHERE project_id=? AND provider=? AND active=1 AND is_default=1 AND connection_id<>?`, project, provider, id); err != nil {
 			return err
 		}
 	}
@@ -294,6 +295,9 @@ func rememberChannel(ctx context.Context, q sqlExecutor, kind, id string, o chan
 // transaction so redelivery cannot duplicate the effect after a crash.
 func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(persistence.Tx) (string, error)) (bool, error) {
 	o := e.Origin
+	if o.Provider == "email" && !s.emailAuthOff {
+		return false, channel.ErrUnavailable
+	}
 	if e.Lease == "" || e.ID == "" || e.Kind == "" || o.Sender == "" || o.Principal == "" || work == nil {
 		return false, channel.ErrUnavailable
 	}
@@ -309,7 +313,7 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_permissions WHERE project_id=? AND provider=?)`, o.Project, o.Provider).Scan(&configured); err != nil {
 			return err
 		}
-		if configured {
+		if configured || o.Provider == "email" {
 			if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}); err != nil {
 				return err
 			}
@@ -521,6 +525,13 @@ func authorizeChannelOwner(ctx context.Context, q sqlExecutor, kind, owner, proj
 		if role != "owner" && role != "maintainer" {
 			return persistence.ErrProjectDenied
 		}
+	}
+	if kind == "endpoint" && project != "" {
+		var exists bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM webhook_endpoints w JOIN project_organizations p USING(project_id) WHERE w.id=? AND project_id=? AND org_id=?)`, owner, project, activeOrg(ctx)).Scan(&exists); err != nil || !exists {
+			return persistence.ErrProjectDenied
+		}
+		return nil
 	}
 	var allowed bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users u JOIN org_memberships m ON m.user_id=u.id

@@ -49,7 +49,7 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 		return nil, fmt.Errorf("source repository URL is required")
 	}
 	var response *GitHubPublishBranchResult
-	if managed, err := s.managedOperation(ctx, repo, "publish_pr", "PublishBranch", req, &response); managed {
+	if managed, err := s.managedOperation(&ctx, repo, "publish_branch", "PublishBranch", req, &response); managed {
 		return response, err
 	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))

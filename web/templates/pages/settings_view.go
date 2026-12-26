@@ -8,6 +8,8 @@ import (
 
 // ChannelsSettingsView contains all channel state rendered by the Channels settings page and fragment.
 type ChannelsSettingsView struct {
+	NativeAvailable        bool
+	NativeAccounts         []service.NativeAccount
 	Projects               []models.Project
 	TelegramToken          string
 	IsBotRunning           bool
@@ -28,8 +30,6 @@ type ChannelsSettingsView struct {
 	GitHubAuthMode               string
 	GitHubAppID                  string
 	GitHubAppSlug                string
-	GitHubPrivateKeyValue        string
-	GitHubPATValue               string
 	GitHubPersonal               bool
 	GitHubRevision               string
 	GitHubAuthorName             string
@@ -53,7 +53,6 @@ type ChannelsSettingsView struct {
 	DiscordSendResponses         bool
 	EmailStatus                  service.EmailConnectionStatus
 	EmailAuthorizedSenders       []models.EmailAuthorizedSender
-	EmailPasswordValue           string
 	EmailSendResponses           bool
 	EmailSkipAttachments         bool
 	EmailMarkExistingSeenOnStart bool

@@ -23,13 +23,19 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	if o.Assignment == 0 {
 		return 0, nil
 	} // legacy router retains its original checks
-	if !canChannelAct(ctx, q, o.Project, o.Principal, o.Provider == "github" && a.Operation != "read") {
+	if !canChannelAct(ctx, q, o.Project, o.Principal, o.Provider == "webhook" || o.Provider == "github" && a.Operation != "read") {
 		return 0, channel.ErrUnavailable
 	}
 	var eligible bool
 	var ref, config string
 	if err := q.QueryRowContext(ctx, `SELECT owner_kind!='user' OR owner_id=?,credential_ref,config FROM channel_connections WHERE id=?`, o.Principal, o.ConnectionID).Scan(&eligible, &ref, &config); err != nil || !eligible {
 		return 0, channel.ErrUnavailable
+	}
+	if o.Provider == "webhook" && ref == "webhook_endpoints:"+o.Account {
+		var ok bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM webhook_endpoints WHERE id=? AND project_id=? AND enabled=1 AND coalesce(nullif(run_as_user_id,''),?)=?)`, o.Account, o.Project, models.BootstrapUserID, o.Principal).Scan(&ok); err != nil || !ok || a.Target != o.Account || o.Sender != o.Account {
+			return 0, channel.ErrUnavailable
+		}
 	}
 	if o.Provider == "x" && ref == "x_grants" {
 		var opts channel.XOptions
@@ -41,7 +47,11 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 		live, err := verifiedMember(ctx, q, o.Project, o.ConnectionID, key, m)
 		return err == nil && live == m
 	}
-	if o.Sender != "" && o.Provider != "webhook" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}) {
+	if o.Provider == "email" && ref == "channel_mailboxes" {
+		if !channel.ValidAddress(a.Target) || o.Sender != "" && (o.Principal != models.BootstrapUserID || !verify("inbound.sender", channel.Member{ID: o.Sender})) {
+			return 0, channel.ErrUnavailable
+		}
+	} else if o.Sender != "" && o.Provider != "webhook" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}) {
 		return 0, channel.ErrUnavailable
 	}
 	if o.Provider == "x" && o.Sender != "" && !validXSender(ctx, q, o, o.Sender, o.Principal) {
@@ -99,6 +109,9 @@ func matchesChannelReview(ctx context.Context, q sqlExecutor, id, outcome string
 }
 
 func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
+	if a.Origin.Provider == "email" && a.Origin.Sender != "" && !s.emailAuthOff {
+		return channel.ErrUnavailable
+	}
 	var pendingID string
 	dispatch := persistence.IssueDispatch(ctx)
 	var issue *persistence.ReviewedIssue

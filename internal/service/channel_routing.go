@@ -184,6 +184,9 @@ func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, 
 		return channel.Result{Blocked: true}
 	}
 	ctx = withChannelActor(ctx, o.Principal)
+	if o.Provider == "github" && r.native != nil && persistence.ChannelReview(ctx) != "" {
+		return r.native.reviewGitHub(ctx, a)
+	}
 	var checkErr error
 	result := r.manager.Send(ctx, a, func(ctx context.Context, a channel.Action) error {
 		// Manager invokes this after all waits. Check ownership last, since
@@ -253,7 +256,13 @@ func (r *ChannelMessageRouter) ReloadConnections(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return r.manager.Reload(all)
+	listeners := all[:0]
+	for _, c := range all {
+		if c.Provider != "webhook" && !(c.Provider == "github" && strings.HasPrefix(c.CredentialRef, "native:")) {
+			listeners = append(listeners, c)
+		}
+	}
+	return r.manager.Reload(listeners)
 }
 
 // Receive is called after adapter authenticity checks. Verify must apply the
@@ -423,6 +432,9 @@ func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Tas
 			return true
 		}
 		a := channel.Action{Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
+		if o.Provider == "email" {
+			a.Subject = o.EmailSubject
+		}
 		if r.execution != "" {
 			id := "reply:" + r.execution
 			if r.connections.Queue(ctx, id, a, time.Now()) == nil {

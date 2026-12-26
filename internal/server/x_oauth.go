@@ -36,41 +36,49 @@ func xGrantKey(dir string, existing bool) (string, error) {
 	if explicit := os.Getenv("OV_X_GRANT_KEY"); explicit != "" {
 		return explicit, nil
 	}
-	path := filepath.Join(dir, xKeyFile)
+	key, err := privateGrantKey(dir, xKeyFile, existing)
+	if err != nil {
+		return "", errors.New(err.Error() + " Alternatively, set the original OV_X_GRANT_KEY and restart.")
+	}
+	return key, nil
+}
+
+func privateGrantKey(dir, filename string, existing bool) (string, error) {
+	path := filepath.Join(dir, filename)
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		if existing {
-			return "", errors.New("X credentials already exist. Restore x-grant.key in the app data directory or set the original OV_X_GRANT_KEY and restart.")
+			return "", errors.New("Credentials already exist. Restore " + filename + " in the app data directory and restart.")
 		}
-		if err = publishXKey(dir, path); err != nil && !errors.Is(err, os.ErrExist) {
-			return "", errors.New("Cannot create x-grant.key. Check app data directory permissions or set OV_X_GRANT_KEY and restart.")
+		if err = publishGrantKey(dir, path); err != nil && !errors.Is(err, os.ErrExist) {
+			return "", errors.New("Cannot create " + filename + ". Check app data directory permissions and restart.")
 		}
 		info, err = os.Lstat(path)
 	}
 	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
-		return "", errors.New("Check x-grant.key in the app data directory. Use a private regular file (mode 0600) and restart.")
+		return "", errors.New("Check " + filename + " in the app data directory. Use a private regular file (mode 0600) and restart.")
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return "", errors.New("Cannot open x-grant.key. Check file permissions or set the original OV_X_GRANT_KEY and restart.")
+		return "", errors.New("Cannot open " + filename + ". Check file permissions and restart.")
 	}
 	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(info, opened) {
-		return "", errors.New("Cannot verify x-grant.key. Check the original file and restart.")
+		return "", errors.New("Cannot verify " + filename + ". Check the original file and restart.")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 65))
 	if err != nil || len(b) == 0 || len(b) > 64 {
-		return "", errors.New("Cannot read x-grant.key. Restore the original key or set OV_X_GRANT_KEY and restart.")
+		return "", errors.New("Cannot read " + filename + ". Restore the original key and restart.")
 	}
 	return string(b), nil
 }
 
 // Publish a complete private file without overwriting a concurrent startup's key.
-func publishXKey(dir, path string) error {
+func publishGrantKey(dir, path string) error {
 	var key [32]byte
 	rand.Read(key[:])
-	f, err := os.CreateTemp(dir, ".x-grant-*")
+	f, err := os.CreateTemp(dir, ".channel-grant-*")
 	if err != nil {
 		return err
 	}

@@ -26,6 +26,7 @@ import (
 	_ "github.com/emersion/go-message/charset" // registers decoders for common non-UTF-8 charsets
 	messagemail "github.com/emersion/go-message/mail"
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
@@ -446,6 +447,9 @@ func (s *EmailService) startLocked() error {
 	if err != nil || !cfg.Configured() {
 		return err
 	}
+	if s.mailboxManaged(listenerCtx, cfg) {
+		return nil
+	}
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
@@ -755,6 +759,9 @@ func (s *EmailService) pollOnceForRun(ctx context.Context, cfg EmailRuntimeConfi
 	// Normalize the self address once here; direct ProcessIncoming callers intentionally
 	// resolve the current setting through processIncomingMessage instead.
 	mailboxIdentity := emailMailboxIdentity(cfg)
+	if p, ok := ctx.Value(mailboxKey{}).(mailboxPoll); ok {
+		mailboxIdentity = "mail:" + p.c.ID
+	}
 	selfAddress := persistence.NormalizeEmailAddress(cfg.Address)
 	acknowledgementSet, unresolved := s.filterEmailReceiptCandidates(ctx, mailboxIdentity, mailbox.UidValidity, metadata)
 	if !s.pollRunCanContinue(ctx, run) {
@@ -1111,6 +1118,9 @@ func parseIMAPMessage(msg *imap.Message, section *imap.BodySectionName, skipAtta
 		inbound.Subject = strings.TrimSpace(msg.Envelope.Subject)
 		inbound.MessageID = strings.TrimSpace(msg.Envelope.MessageId)
 		inbound.InReplyTo = strings.TrimSpace(msg.Envelope.InReplyTo)
+		if len(msg.Envelope.From) > 1 {
+			return inbound, fmt.Errorf("ambiguous sender")
+		}
 		if len(msg.Envelope.From) > 0 {
 			from := msg.Envelope.From[0]
 			inbound.FromName = strings.TrimSpace(from.PersonalName)
@@ -1124,7 +1134,15 @@ func parseIMAPMessage(msg *imap.Message, section *imap.BodySectionName, skipAtta
 			return inbound, fmt.Errorf("create email reader: %w", err)
 		}
 		h := mr.Header
-		if from, err := h.AddressList("From"); err == nil && len(from) > 0 {
+		if h.Has("From") {
+			from, err := h.AddressList("From")
+			if err != nil || len(from) != 1 || len(h.Values("From")) != 1 {
+				return inbound, fmt.Errorf("invalid sender")
+			}
+			if inbound.FromAddress != "" && inbound.FromAddress != persistence.NormalizeEmailAddress(from[0].Address) {
+				return inbound, fmt.Errorf("conflicting sender")
+			}
+
 			inbound.FromName = from[0].Name
 			inbound.FromAddress = persistence.NormalizeEmailAddress(from[0].Address)
 		}
@@ -1314,7 +1332,17 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	if err != nil {
 		return emailIncomingProcessResult{}
 	}
-	projectID, authorized, err := s.resolveAuthorizedProjectForInbound(ctx, msg.FromAddress)
+	var event channel.Event
+	var projectID string
+	var authorized bool
+	poll, managed := ctx.Value(mailboxKey{}).(mailboxPoll)
+	if managed {
+		event, err = s.mailEvent(ctx, poll, msg, messageKey)
+		projectID = event.Origin.Project
+		authorized = err == nil
+	} else {
+		projectID, authorized, err = s.resolveAuthorizedProjectForInbound(ctx, msg.FromAddress)
+	}
 	if err != nil {
 		applog.Infof("[email] project authorization lookup failed for sender=%s: %v", redactEmail(msg.FromAddress), err)
 		return emailIncomingProcessResult{}
@@ -1331,6 +1359,34 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	}
 	handedOff := false
 	receiptRecorded := false
+	var durable func(context.Context, *models.Task, *models.Execution, []models.ChatAttachment) (bool, error)
+	if managed {
+		event.Origin.EmailSession = sessionKey
+		durable = func(ctx context.Context, task *models.Task, execution *models.Execution, files []models.ChatAttachment) (bool, error) {
+			return s.acceptMail(ctx, event, "task", &task.ID, func(tx persistence.Tx) error {
+				if err := s.taskRepo.CreateInTx(ctx, tx, task); err != nil {
+					return err
+				}
+				execution.TaskID = task.ID
+				if err := s.execRepo.CreateInTx(ctx, tx, execution); err != nil {
+					return err
+				}
+				if repo, ok := s.emailTaskContextRepo.(interface {
+					UpsertInTx(context.Context, persistence.Tx, *models.EmailTaskContext) error
+				}); ok {
+					if err := repo.UpsertInTx(ctx, tx, &models.EmailTaskContext{TaskID: task.ID, EmailFrom: msg.FromAddress, EmailMessageID: msg.MessageID, EmailReferences: msg.References, EmailSubject: msg.Subject, EmailSessionKey: sessionKey}); err != nil {
+						return err
+					}
+				}
+				for i := range files {
+					if err := s.chatAttachmentRepo.CreateInTx(ctx, tx, &files[i]); err != nil {
+						return err
+					}
+				}
+				return s.channelMessageRouter.connections.Remember(ctx, tx, "execution", execution.ID, event.Origin)
+			})
+		}
+	}
 	runChannelChatIngress(ctx, channelChatIngressOptions{
 		Router:           s.channelMessageRouter,
 		PromoteQueued:    s.queuedTurnPromoter,
@@ -1363,11 +1419,14 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		// The project owns the queue. The email session only scopes history and replies.
 		FindActiveExecution: s.execRepo.FindLatestActiveChatExecution,
 		NewQueuedInput: func() *models.ThreadInput {
-			return &models.ThreadInput{EmailFrom: msg.FromAddress, EmailMessageID: msg.MessageID, EmailReferences: msg.References, EmailSubject: msg.Subject, EmailSessionKey: sessionKey}
+			return &models.ThreadInput{ConnectionID: event.Origin.ConnectionID, EmailFrom: msg.FromAddress, EmailMessageID: msg.MessageID, EmailReferences: msg.References, EmailSubject: msg.Subject, EmailSessionKey: sessionKey}
 		},
 		CreateQueuedInput: func(ctx context.Context, input *models.ThreadInput) (bool, error) {
 			if s.threadInputRepo == nil {
 				return false, fmt.Errorf("thread input repository is not configured")
+			}
+			if managed {
+				return s.acceptMail(ctx, event, "input", &input.ID, func(tx persistence.Tx) error { return s.threadInputRepo.CreateQueuedInTx(ctx, tx, input) })
 			}
 			if s.emailInboundReceiptStore == nil || mailboxIdentity == "" || messageKey == "" {
 				return false, s.threadInputRepo.CreateQueued(ctx, input)
@@ -1386,8 +1445,12 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		OnActiveLookupFailed:       func(context.Context) { applog.Infof("[email] active chat check failed") },
 		OnDurableHandoff:           func() { handedOff = true },
 		FirstTurn: channelChatIngressFirstTurnOptions{
-			Task:              &models.Task{Title: fmt.Sprintf("Email %s: %s", time.Now().Format("15:04:05.000"), util.Truncate(msg.Subject, 47)), CreatedVia: models.TaskOriginEmail},
-			ReplyContext:      ChannelReplyContext{Source: models.TaskOriginEmail, EmailFrom: msg.FromAddress, EmailMessageID: msg.MessageID, EmailReferences: msg.References, EmailSubject: msg.Subject, EmailSessionKey: sessionKey},
+			Task:                   &models.Task{Title: fmt.Sprintf("Email %s: %s", time.Now().Format("15:04:05.000"), util.Truncate(msg.Subject, 47)), CreatedVia: models.TaskOriginEmail},
+			CreateDurableFirstTurn: durable,
+			PrepareDurableAttachments: func(_ context.Context, id string, files []models.ChatAttachment) ([]models.ChatAttachment, error) {
+				return publishChannelChatAttachmentFiles(id, files, channelChatAttachmentLinkOptions{Platform: "email", UploadsDir: s.emailUploadsDir(), FallbackName: "email-attachment"})
+			},
+			ReplyContext:      ChannelReplyContext{ConnectionID: event.Origin.ConnectionID, Source: models.TaskOriginEmail, EmailFrom: msg.FromAddress, EmailMessageID: msg.MessageID, EmailReferences: msg.References, EmailSubject: msg.Subject, EmailSessionKey: sessionKey},
 			ChannelChatRunner: s.channelChatRunner,
 			CreateExecution: func(ctx context.Context, execution *models.Execution) (bool, error) {
 				if s.emailInboundReceiptStore == nil || mailboxIdentity == "" || messageKey == "" {
@@ -1664,18 +1727,22 @@ func BuildEmailPrompt(msg EmailInboundMessage) string {
 }
 
 func (s *EmailService) resolveEmailSessionKey(ctx context.Context, projectID string, msg EmailInboundMessage) (string, error) {
+	prefix := ""
+	if p, ok := ctx.Value(mailboxKey{}).(mailboxPoll); ok {
+		prefix = "mail:" + p.c.ID + ":"
+	}
 	if len(emailReferenceIDs(msg.References)) == 0 && s.emailTaskContextRepo != nil {
 		if inReplyTo := normalizeEmailMessageID(msg.InReplyTo); inReplyTo != "" {
 			sessionKey, err := s.emailTaskContextRepo.ResolveOutboundMessageSessionKey(ctx, projectID, msg.FromAddress, inReplyTo)
 			if err != nil {
 				return "", err
 			}
-			if sessionKey != "" {
+			if prefix == "" && sessionKey != "" && !strings.HasPrefix(sessionKey, "mail:") || strings.HasPrefix(sessionKey, prefix+"email:") {
 				return sessionKey, nil
 			}
 		}
 	}
-	return EmailSessionKey(msg.FromAddress, msg.MessageID, msg.References, msg.InReplyTo, msg.Subject), nil
+	return prefix + EmailSessionKey(msg.FromAddress, msg.MessageID, msg.References, msg.InReplyTo, msg.Subject), nil
 }
 
 func EmailSessionKey(sender, messageID, references, inReplyTo, subject string) string {
@@ -1771,8 +1838,8 @@ func (s *EmailService) SendTaskCompletionNotification(ctx context.Context, task 
 }
 
 func (s *EmailService) sendReply(ctx context.Context, cfg EmailRuntimeConfig, to, subject, body, inReplyTo, references, projectID, sessionKey string) error {
-	if !cfg.Configured() {
-		return fmt.Errorf("email channel is not fully configured")
+	if !cfg.Configured() || containsEmailHeaderControl(subject) {
+		return channel.ErrUnavailable
 	}
 	messageID, err := generateOutboundEmailMessageID(cfg.Address)
 	if err != nil {

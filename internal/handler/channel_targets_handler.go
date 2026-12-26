@@ -61,7 +61,7 @@ func (h *Handler) sendMessageExplicitTargetsAllowed(c echo.Context, projectID st
 
 func (h *Handler) handleOutboundTargetsFragment(c echo.Context) error {
 	projectID, targets, explicitAllowed := h.outboundTargetsData(c)
-	return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, h.xAccountCards(c.Request().Context(), projectID), explicitAllowed, ""))
+	return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, h.xAccountCards(c.Request().Context(), projectID), explicitAllowed, "", h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(c.Request().Context()), projectID)...))
 }
 
 func (h *Handler) handleOutboundTargetsCardFragment(c echo.Context) error {
@@ -163,7 +163,7 @@ func (h *Handler) handleSendMessageExplicitTargets(c echo.Context) error {
 			}
 			targets, explicitAllowed := h.outboundTargetsDataForProject(c, projectID)
 			c.Response().Header().Set("HX-Trigger", "outbound-targets-save-error")
-			return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, h.xAccountCards(c.Request().Context(), projectID), explicitAllowed, outboundTargetSaveErrorMessage(err)))
+			return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, h.xAccountCards(c.Request().Context(), projectID), explicitAllowed, outboundTargetSaveErrorMessage(err), h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(c.Request().Context()), projectID)...))
 		}
 	}
 	if h.settingsRepo != nil {
@@ -177,7 +177,7 @@ func (h *Handler) handleSendMessageExplicitTargets(c echo.Context) error {
 	}
 	targets, explicitAllowed := h.outboundTargetsDataForProject(c, projectID)
 	c.Response().Header().Set("HX-Trigger", "outbound-targets-card-refresh")
-	return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, h.xAccountCards(c.Request().Context(), projectID), explicitAllowed, "Saved outbound message targets."))
+	return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, h.xAccountCards(c.Request().Context(), projectID), explicitAllowed, "Saved outbound message targets.", h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(c.Request().Context()), projectID)...))
 }
 
 func outboundTargetSaveErrorMessage(err error) string {
@@ -258,6 +258,25 @@ func (h *Handler) saveOutboundTargetsDraft(c echo.Context, projectID string) err
 			}
 			if existing != nil && existing.ProjectID != projectID {
 				return echo.NewHTTPError(http.StatusNotFound, "Outbound target not found")
+			}
+		}
+		if target.Platform == "email" {
+			if len(connections) > 0 {
+				target.ConnectionID = strings.TrimSpace(connections[i])
+			} else if existing != nil && existing.Platform == "email" {
+				target.ConnectionID = existing.ConnectionID
+			}
+			if target.ConnectionID != "" && (existing == nil || existing.ConnectionID != target.ConnectionID || existing.TargetID != target.TargetID) {
+				valid := false
+				for _, account := range h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(c.Request().Context()), projectID) {
+					if account.Connection.Provider == "email" && account.Connection.ID == target.ConnectionID && account.Assignment.Active && account.Connection.Enabled {
+						valid = true
+						break
+					}
+				}
+				if !valid {
+					return echo.NewHTTPError(400, "Select an assigned mailbox")
+				}
 			}
 		}
 		if target.Platform == "x" {

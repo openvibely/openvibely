@@ -636,11 +636,15 @@ func TestChannelsPageBatchesSettingsReadsAndPreservesRenderedValues(t *testing.T
 	}
 
 	body := rec.Body.String()
+	for _, secret := range []string{"batch-private-key", "batch-pat", "email-secret"} {
+		if strings.Contains(body, secret) {
+			t.Fatal("Channels returned saved credentials")
+		}
+	}
 	for _, snippet := range []string{
 		`name="github_app_id" class="input input-bordered" value="98765"`,
 		`name="github_app_slug" class="input input-bordered" value="batch-app"`,
-		`batch-private-key`,
-		`value="batch-pat"`,
+
 		`name="github_api_endpoint"`,
 		`value="https://ghe.example/api/v3"`,
 		`name="slack_client_id" class="input input-bordered" value="slack-client-id"`,
@@ -649,7 +653,7 @@ func TestChannelsPageBatchesSettingsReadsAndPreservesRenderedValues(t *testing.T
 		`value="slack-bot-override"`,
 		`value="discord-bot-token"`,
 		`name="email_address" class="input input-bordered" value="bot@example.com"`,
-		`value="email-secret"`,
+
 		`name="email_imap_host" class="input input-bordered" value="imap.example.com"`,
 		`name="email_smtp_host" class="input input-bordered" value="smtp.example.com"`,
 		`name="email_poll_interval_seconds" class="input input-bordered" value="45"`,

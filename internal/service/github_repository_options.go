@@ -21,7 +21,7 @@ type GitHubRepositoryOptions struct {
 
 func (s *GitHubService) RepositoryOptions(ctx context.Context, repo *GitHubRepoRef) (*GitHubRepositoryOptions, error) {
 	var response *GitHubRepositoryOptions
-	if managed, err := s.managedOperation(ctx, repo, "read", "RepositoryOptions", []any{}, &response); managed {
+	if managed, err := s.managedOperation(&ctx, repo, "read", "RepositoryOptions", []any{}, &response); managed {
 		if err == nil && response != nil && response.Parent != nil {
 			response.Parent.ProjectID = repo.ProjectID
 		}
@@ -67,7 +67,7 @@ func (s *GitHubService) RepositoryBranches(ctx context.Context, repo *GitHubRepo
 		First  []string
 		Second bool
 	}
-	if managed, err := s.managedOperation(ctx, repo, "read", "RepositoryBranches", []any{page}, &response); managed {
+	if managed, err := s.managedOperation(&ctx, repo, "read", "RepositoryBranches", []any{page}, &response); managed {
 		return response.First, response.Second, err
 	}
 
@@ -118,6 +118,7 @@ func SameHostGitHubRepo(raw string, source *GitHubRepoRef) (*GitHubRepoRef, erro
 		return nil, fmt.Errorf("pull request repositories must use the same GitHub host")
 	}
 	target.ProjectID = source.ProjectID
+	target.ConnectionID = source.ConnectionID
 	target.APIBaseURL = source.APIBaseURL
 	return &target, nil
 }
@@ -132,7 +133,7 @@ func TaskPullRequestTarget(raw string, number int, source *GitHubRepoRef) (*GitH
 
 // ValidatePullRequestBase checks the destination before publishing a branch.
 func (s *GitHubService) ValidatePullRequestBase(ctx context.Context, repo *GitHubRepoRef, branch string) error {
-	if managed, err := s.managedOperation(ctx, repo, "read", "ValidatePullRequestBase", []any{branch}, nil); managed {
+	if managed, err := s.managedOperation(&ctx, repo, "read", "ValidatePullRequestBase", []any{branch}, nil); managed {
 		return err
 	}
 

@@ -181,10 +181,14 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 			return nil, err
 		}
 	}
-	if task.AgentDefinitionID != nil {
-		callback = func(tx persistence.Tx) error {
-			return h.webhookRepo.SetTaskAgentAssignmentsInTx(ctx, tx, task.ID, []string{*task.AgentDefinitionID})
+	callback = func(tx persistence.Tx) error {
+		if err := h.channelMessageRouter.CheckWebhook(ctx, tx, endpoint); err != nil {
+			return authz.ErrDenied
 		}
+		if task.AgentDefinitionID == nil {
+			return nil
+		}
+		return h.webhookRepo.SetTaskAgentAssignmentsInTx(ctx, tx, task.ID, []string{*task.AgentDefinitionID})
 	}
 	err = createWebhookTaskWithUniqueTitle(task, func() error {
 		if defaults.Swarm != nil {

@@ -112,13 +112,17 @@ func Fields(provider string) map[string]Field {
 				f["inbound.endpoint"] = Field{Modes: []string{"off", "enabled"}}
 				continue
 			}
+			if provider == "email" {
+				f["inbound.sender"] = Field{[]string{"off", "list", "all"}, true}
+				continue
+			}
 			for _, k := range append(slices.Clone(c.Targets), "sender") {
 				f["inbound."+k] = Field{[]string{"off", "list", "all"}, true}
 			}
 			continue
 		}
 		modes := []string{"off", "ask", "allow"}
-		if provider == "x" && slices.Contains([]string{"timeline", "search", "bookmarks"}, c.Operation) || c.Operation == "read" || c.Operation == "ack" || c.Operation == "publish_pr" || c.Operation == "replace_branch" || c.Operation == "forward_feedback" {
+		if provider == "x" && slices.Contains([]string{"timeline", "search", "bookmarks"}, c.Operation) || c.Operation == "read" || c.Operation == "ack" || c.Operation == "publish_branch" || c.Operation == "publish_pr" || c.Operation == "replace_branch" || c.Operation == "forward_feedback" {
 			modes = []string{"off", "allow"}
 		}
 		f["actions."+c.Operation] = Field{Modes: modes}
@@ -280,7 +284,7 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 			kind, target = a.Kind, a.Target
 		}
 		kind = policyKind(policyKind(kind, o.Conversation), target)
-		if o.Sender == "" || !gate("inbound."+kind, target) || o.Provider != "webhook" && !gate("inbound.sender", o.Sender) {
+		if o.Sender == "" || o.Provider != "email" && !gate("inbound."+kind, target) || o.Provider != "webhook" && !gate("inbound.sender", o.Sender) {
 			return ErrUnavailable
 		}
 	}

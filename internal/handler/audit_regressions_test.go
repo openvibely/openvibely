@@ -67,7 +67,7 @@ func TestMemberChannelsOmitsCredentials(t *testing.T) {
 			require.NotEmpty(t, card)
 			require.NotContains(t, card, " hidden", "redacting the token must not hide a configured bot")
 			for key, secret := range secrets {
-				if admin {
+				if admin && key != service.EmailSettingPassword && key != service.GitHubSettingPAT && key != service.GitHubSettingAppPrivateKey {
 					require.Contains(t, rec.Body.String(), secret, key)
 				} else {
 					require.NotContains(t, rec.Body.String(), secret, key)

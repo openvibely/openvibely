@@ -160,6 +160,7 @@ func (failingEmailInboundReceiptStore) WithHandoff(context.Context, string, stri
 }
 
 type emailPollReceiptTestHarness struct {
+	env                  *teststores.Env
 	ctx                  context.Context
 	svc                  *EmailService
 	project              *models.Project
@@ -201,7 +202,7 @@ func newEmailPollReceiptTestHarness(t *testing.T) *emailPollReceiptTestHarness {
 	svc.SetChannelChatRunner(func(context.Context, ChannelChatRunRequest) {})
 	receipts := &countingEmailInboundReceiptStore{inner: env.EmailInboundReceipts}
 	svc.emailInboundReceiptStore = receipts
-	return &emailPollReceiptTestHarness{ctx: ctx, svc: svc, project: project, agent: agent, taskRepo: taskRepo, execRepo: execRepo, threadInputRepo: threadInputRepo, emailTaskContextRepo: emailTaskContextRepo, receipts: receipts}
+	return &emailPollReceiptTestHarness{env: env, ctx: ctx, svc: svc, project: project, agent: agent, taskRepo: taskRepo, execRepo: execRepo, threadInputRepo: threadInputRepo, emailTaskContextRepo: emailTaskContextRepo, receipts: receipts}
 }
 
 func TestEmailPollOnceFailsClosedWhenReceiptBatchFails(t *testing.T) {

@@ -15,7 +15,7 @@ import (
 // point a failed request may have reached GitHub and must not be retried.
 func markIssueDispatch(ctx context.Context) error {
 	d := persistence.IssueDispatch(ctx)
-	if d == nil {
+	if d == nil || d.Dispatched {
 		return nil
 	}
 	if err := d.Store.MarkGitHubIssueDedupDispatched(ctx, d.Project, d.Repository, d.Fingerprint, d.Claim.OwnerToken); err != nil {

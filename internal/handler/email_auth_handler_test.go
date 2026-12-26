@@ -288,8 +288,8 @@ func TestChannelsPageEmailUI(t *testing.T) {
 			t.Fatalf("expected %s not to use checkbox styling", name)
 		}
 	}
-	if !strings.Contains(body, "super-secret-app-password") {
-		t.Fatal("email UI should render the saved app password in the masked secret input")
+	if strings.Contains(body, "super-secret-app-password") {
+		t.Fatal("email UI exposed the saved app password")
 	}
 	if strings.Contains(body, "pairing") || strings.Contains(body, "PIN") {
 		t.Fatal("email UI should not include pairing/pin language")

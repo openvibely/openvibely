@@ -1,0 +1,279 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/stretchr/testify/require"
+)
+
+func nativePolicy(t *testing.T, ctx context.Context, db persistence.ChannelStore, project, provider string, edits ...channel.Edit) channel.Snapshot {
+	t.Helper()
+	v, err := db.Permissions(ctx, project, []channel.Changes{{Provider: provider}}, false)
+	require.NoError(t, err)
+	if len(edits) > 0 {
+		v, err = db.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: v[0].Version, Edits: edits}}, true)
+		require.NoError(t, err)
+	}
+	return v[0]
+}
+func nativeMode(field, value string) channel.Edit {
+	return channel.Edit{IDs: []string{""}, Field: field, Op: "mode", Mode: value}
+}
+func nativeList(id, field, entry string) channel.Edit {
+	return channel.Edit{IDs: []string{id}, Field: field, Op: "add", Members: []channel.Member{{ID: entry}}}
+}
+func TestNativeChannelMailboxes(t *testing.T) {
+	h := newEmailPollReceiptTestHarness(t)
+	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := h.env.ChannelConnections
+	project := h.project.ID
+	m := channel.NewManager(2, db)
+	defer m.Shutdown(ctx)
+	r := NewChannelMessageRouter(h.env.ChannelTargets, h.env.Settings)
+	r.SetProjectAuthorization(NewProjectAccessService(h.env.ProjectAccess), true)
+	r.ConfigureConnections(db, m, db.Authorize)
+	h.svc.SetChannelMessageRouter(r)
+	h.svc.emailInboundReceiptStore = h.env.EmailInboundReceipts
+	r.OpenNative(h.svc, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	h.svc.connectIMAP = func(_ context.Context, c EmailRuntimeConfig) (emailIMAPClient, error) {
+		if c.Password != "secret-"+c.Address {
+			return nil, channel.ErrTerminal
+		}
+		return newFakeEmailIMAPClient(), nil
+	}
+	var delivered []string
+	h.svc.sendMail = func(_ context.Context, c EmailRuntimeConfig, to, subject, body, id, parent, refs string) error {
+		delivered = append(delivered, c.Address+"/"+to+"/"+parent+"/"+subject)
+		return nil
+	}
+	cfg := EmailRuntimeConfig{IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", IMAPPort: 993, SMTPPort: 587}
+	op := NativeChange{Provider: "email", Operation: "save", Assignment: channel.Assignment{Active: true}, Email: cfg}
+	op.Email.Address = "not an address"
+	require.Error(t, r.ManageNative(ctx, project, op))
+	for _, address := range []string{"one@example.com", "two@example.com"} {
+		op.Email.Address = address
+		op.Email.Password = "secret-" + address
+		require.NoError(t, r.ManageNative(ctx, project, op))
+	}
+	cards := r.NativeAccounts(ctx, project)
+	require.Len(t, cards, 2)
+	a, b := cards[0].Connection, cards[1].Connection
+	require.Eventually(t, func() bool { return m.Status(a.ID, 0).State == "ready" && m.Status(b.ID, 0).State == "ready" }, time.Second*4, 10*time.Millisecond)
+	sealed, err := r.native.db.Mailbox(ctx, a)
+	require.NoError(t, err)
+	require.NotContains(t, string(sealed), "secret-")
+	_, err = r.native.decrypt(b, sealed)
+	require.Error(t, err)
+	const sender = "alice@example.com"
+	for _, bad := range []string{"other@example.com", sender + ", second@example.com", sender + "\r\nBcc: test@example.org"} {
+		_, err = h.svc.mailEvent(ctx, mailboxPoll{c: a}, EmailInboundMessage{FromAddress: bad}, "event")
+		require.Error(t, err)
+	}
+	snap := nativePolicy(t, ctx, db, project, "email", nativeMode("actions.send", "allow"), nativeMode("actions.reply", "allow"), nativeMode("inbound.sender", "list"), nativeList("", "inbound.sender", sender), nativeList("", "outbound.email", sender), nativeList(a.ID, "outbound.email", "extra@example.com"))
+	require.True(t, snap.Accounts[0].Values["outbound.email"].InheritsMode)
+	require.False(t, snap.Accounts[0].Values["outbound.email"].InheritsList)
+	send := func(id, target string) bool {
+		return r.Send(ctx, project, SendMessageRequest{ConnectionID: id, Target: "email:" + target, Subject: "hello", Message: "test"}).OK
+	}
+	require.False(t, send("", sender))
+	require.True(t, send(a.ID, sender))
+	require.True(t, send(b.ID, sender))
+	require.False(t, send(b.ID, "extra@example.com"))
+	require.True(t, send(a.ID, "extra@example.com"))
+	require.Len(t, delivered, 3)
+	sessions := map[string]bool{}
+	for _, c := range []channel.Connection{a, b} {
+		msg := EmailInboundMessage{FromAddress: sender, MessageID: "<same@example.com>", Body: "hello", Subject: "shared"}
+		poll := mailboxPoll{c, "fixture"}
+		pctx := context.WithValue(ctx, mailboxKey{}, poll)
+		ev, err := h.svc.mailEvent(ctx, poll, msg, "same")
+		require.NoError(t, err)
+		o := ev.Origin
+		o.EmailSession, err = h.svc.resolveEmailSessionKey(pctx, project, msg)
+		require.NoError(t, err)
+		sessions[o.EmailSession] = true
+		require.True(t, r.sendBound(ctx, channel.Action{Origin: o, Operation: "reply", Kind: "email", Target: sender, Thread: o.Parent, Subject: o.EmailSubject, Body: "ok"}, nil).OK)
+		require.Equal(t, c.Account+"/"+sender+"/<same@example.com>/Re: shared", delivered[len(delivered)-1])
+		require.False(t, r.sendBound(ctx, channel.Action{Origin: o, Operation: "reply", Kind: "email", Target: sender, Thread: "<other>", Body: "bad"}, nil).OK)
+	}
+	require.Len(t, sessions, 2)
+	nativePolicy(t, ctx, db, project, "email", nativeMode("actions.send", "ask"))
+	require.False(t, send(a.ID, sender))
+	alerts, err := h.env.Alerts.ListByProject(ctx, project, 10)
+	require.NoError(t, err)
+	require.Len(t, alerts, 1)
+	before := len(delivered)
+	_, err = r.ReviewChannelAction(ctx, project, alerts[0].ID, "approved")
+	require.NoError(t, err)
+	require.Len(t, delivered, before+1)
+	require.Equal(t, a.Account+"/"+sender+"//hello", delivered[before])
+	_, _ = r.ReviewChannelAction(ctx, project, alerts[0].ID, "approved")
+	require.Len(t, delivered, before+1)
+	require.False(t, send(a.ID, "extra@example.com"))
+	again, err := h.env.Alerts.ListByProject(ctx, project, 10)
+	require.NoError(t, err)
+	require.Len(t, again, 2)
+
+	require.NoError(t, db.Assign(ctx, project, a.ID, false, false, 1))
+	for _, alert := range again {
+		if alert.ID != alerts[0].ID {
+			_, _ = r.ReviewChannelAction(ctx, project, alert.ID, "approved")
+		}
+	}
+	require.Len(t, delivered, before+1)
+	nativePolicy(t, ctx, db, project, "email", nativeMode("actions.send", "allow"))
+	require.False(t, send(a.ID, sender))
+	require.True(t, send(b.ID, sender))
+	require.NoError(t, m.Shutdown(ctx))
+	require.NoError(t, db.Assign(ctx, project, a.ID, true, false, 2))
+	for _, c := range []channel.Connection{a, b} {
+		require.NoError(t, db.Acquire(ctx, c, "fixture"))
+		pctx := context.WithValue(ctx, mailboxKey{}, mailboxPoll{c, "fixture"})
+		msg := EmailInboundMessage{FromAddress: sender, MessageID: "<same@example.com>", Body: "hello", Subject: "shared"}
+		for range 2 {
+			result := h.svc.processIncomingMessageWithNormalizedSelfAddress(pctx, msg, "mail:"+c.ID, "same", c.Account)
+			require.True(t, result.handled)
+		}
+		cursor, _, err := db.Checkpoint(ctx, c.ID)
+		require.NoError(t, err)
+		require.Equal(t, "same", cursor)
+	}
+	tasks, err := h.taskRepo.ListByProject(ctx, project, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	inputs, err := h.threadInputRepo.ListPendingForChat(ctx, project)
+	require.NoError(t, err)
+	require.Len(t, inputs, 1)
+	first, err := db.Origin(ctx, "task", tasks[0].ID)
+	require.NoError(t, err)
+	second, err := db.Origin(ctx, "input", inputs[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, a.ID, first.ConnectionID)
+	require.Equal(t, b.ID, second.ConnectionID)
+	require.NotEqual(t, first.EmailSession, second.EmailSession)
+	r.authOff = false
+	r.native.db.SetEmailAuthOff(false)
+	_, err = h.svc.mailEvent(ctx, mailboxPoll{c: b}, EmailInboundMessage{FromAddress: sender}, "event")
+	require.Error(t, err)
+	require.NotContains(t, nativePolicy(t, ctx, db, project, "email").Fields, "inbound.sender")
+}
+func TestNativeChannelGitHub(t *testing.T) {
+	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	m := channel.NewManager(1, db)
+	defer m.Shutdown(ctx)
+	r.ConfigureConnections(db, m, db.Authorize)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	g := personalServiceForTest(t)
+	g.SetChannelMessageRouter(r)
+	r.OpenNative(nil, g, "")
+	var calls []string
+	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, "Bearer owner-token", req.Header.Get("Authorization"))
+		calls = append(calls, req.URL.Path)
+		body := `{"number":3,"title":"fixture"}`
+		if req.URL.Path == "/user" {
+			body = `{"login":"alice"}`
+		}
+		if req.URL.Path == "/user/emails" {
+			body = `[]`
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	require.NoError(t, r.ManageNative(ctx, p.ID, NativeChange{Provider: "github", Operation: "save", Assignment: channel.Assignment{Active: true}}))
+	calls = nil
+	nativePolicy(t, ctx, db, p.ID, "github", nativeMode("actions.read", "allow"), nativeMode("actions.comment", "ask"), nativeList("", "outbound.repository", "github.com/acme/repo"))
+	repo, err := ResolveGitHubToolRepository(ctx, g, p.ID, "https://github.com/acme/repo", p)
+	require.NoError(t, err)
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.NoError(t, err)
+	other, err := ResolveGitHubToolRepository(ctx, g, p.ID, "https://github.com/acme/other", p)
+	require.NoError(t, err)
+	_, err = g.GetIssue(ctx, other, 3)
+	require.Error(t, err)
+	forged := *repo
+	forged.APIBaseURL = "https://elsewhere.example"
+	_, err = g.GetIssue(ctx, &forged, 3)
+	require.Error(t, err)
+	require.Error(t, g.CloseIssue(ctx, repo, 3))
+	for _, op := range []string{"labels", "create_issue", "publish_pr", "publish_branch", "replace_branch", "forward_feedback"} {
+		scope := ctx
+		_, err = g.managedOperation(&scope, repo, op, "denied", nil, nil)
+		require.Error(t, err, op)
+	}
+	outsider := models.WithPrincipal(ctx, models.Principal{UserID: "bob", OrgID: models.DefaultOrgID})
+	_, err = g.GetIssue(outsider, repo, 3)
+	require.Error(t, err)
+	require.ErrorIs(t, g.CommentOnIssue(ctx, repo, 3, "review this"), channel.ErrReview)
+	require.Len(t, calls, 1)
+	alerts, err := env.Alerts.ListByProject(ctx, p.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, alerts, 1)
+	_, err = r.ReviewChannelAction(ctx, p.ID, alerts[0].ID, "approved")
+	require.NoError(t, err)
+	require.Equal(t, []string{"/repos/acme/repo/issues/3", "/repos/acme/repo/issues/3/comments"}, calls)
+	_, err = g.DeletePersonalConnection(ctx, 1)
+	require.NoError(t, err)
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.Error(t, err)
+	require.Len(t, calls, 2)
+}
+
+func TestNativeChannelGitHubInstallations(t *testing.T) {
+	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	r.ConfigureConnections(db, nil, db.Authorize)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	g := NewGitHubService(env.Settings, "1", "test", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})), "")
+	g.SetChannelMessageRouter(r)
+	r.OpenNative(&EmailService{}, g, "")
+	var calls []string
+	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		body := `{"account":{"login":"org"}}`
+		path := req.URL.Path
+		switch path {
+		case "/app/installations/11", "/app/installations/12":
+		case "/app/installations/11/access_tokens", "/app/installations/12/access_tokens":
+			body = `{"token":"` + strings.Split(path, "/")[3] + `"}`
+		case "/repos/acme/repo/issues/3":
+			calls = append(calls, req.Header.Get("Authorization"))
+			body = `{"number":3}`
+		default:
+			t.Fatalf("unexpected GitHub path %s", path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})}
+	for _, id := range []string{"11", "12"} {
+		require.NoError(t, r.ManageNative(ctx, p.ID, NativeChange{Provider: "github", Operation: "save", Installation: id, Assignment: channel.Assignment{Active: true}}))
+	}
+	nativePolicy(t, ctx, db, p.ID, "github", nativeMode("actions.read", "allow"), nativeList("", "outbound.repository", "github.com/acme/repo"))
+	repo, err := ParseGitHubRepoURL("https://github.com/acme/repo")
+	require.NoError(t, err)
+	repo.ProjectID = p.ID
+	_, err = g.GetIssue(ctx, &repo, 3)
+	require.Error(t, err)
+	for _, a := range r.NativeAccounts(ctx, p.ID) {
+		repo.ConnectionID = a.Connection.ID
+		_, err = g.GetIssue(ctx, &repo, 3)
+		require.NoError(t, err)
+		require.Equal(t, "Bearer "+strings.TrimPrefix(a.Connection.Account, "app:"), calls[len(calls)-1])
+	}
+	require.Len(t, calls, 2)
+}

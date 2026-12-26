@@ -27,8 +27,6 @@ func TestSettingsContent_RendersGitHubStatusVariants(t *testing.T) {
 			var buf bytes.Buffer
 			view := defaultChannelsSettingsView("default")
 			view.GitHubStatus = tt.status
-			view.GitHubPrivateKeyValue = "private-key-value"
-			view.GitHubPATValue = "pat-value"
 			view.HasGitHubChannel = tt.status.Configured || tt.status.Connected
 			err := SettingsContent(view).Render(context.Background(), &buf)
 			if err != nil {
@@ -57,11 +55,8 @@ func TestSettingsContent_RendersGitHubStatusVariants(t *testing.T) {
 			if !strings.Contains(out, `onclick="toggleSecretTextareaVisibility('github_app_private_key', this)"`) {
 				t.Fatal("expected GitHub private key visibility toggle")
 			}
-			if !strings.Contains(out, `value="pat-value"`) {
-				t.Fatal("expected stored PAT value to be prefilled in edit dialog")
-			}
-			if !strings.Contains(out, "private-key-value") {
-				t.Fatal("expected stored private key value to be prefilled in edit dialog")
+			if !strings.Contains(out, `name="github_pat"`) || !strings.Contains(out, `name="github_app_private_key"`) {
+				t.Fatal("missing GitHub credential inputs")
 			}
 		})
 	}

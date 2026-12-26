@@ -66,6 +66,30 @@ func (s *ChannelStore) RecordMember(ctx context.Context, o channel.Origin, key s
 	})
 }
 func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string, m channel.Member) (channel.Member, error) {
+	if key == "outbound.email" || key == "inbound.sender" || key == "outbound.repository" {
+		var ref, scope string
+		if err := q.QueryRowContext(ctx, `SELECT credential_ref,scope FROM channel_connections WHERE id=?`, id).Scan(&ref, &scope); err != nil {
+			return m, channel.ErrInvalidPolicy
+		}
+		if ref == "channel_mailboxes" {
+			if !channel.ValidAddress(m.ID) || m.RunAs != "" {
+				return m, channel.ErrInvalidPolicy
+			}
+			if key == "inbound.sender" {
+				var allowed bool
+				if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM email_authorized_senders WHERE lower(email_address)=?)`, m.ID).Scan(&allowed); err != nil || !allowed {
+					return m, channel.ErrInvalidPolicy
+				}
+			}
+			return m, nil
+		}
+		if ref == "native:personal" || ref == "native:app" {
+			if key != "outbound.repository" || m.RunAs != "" || !channel.ValidRepository(scope, m.ID) {
+				return m, channel.ErrInvalidPolicy
+			}
+			return m, nil
+		}
+	}
 	var run string
 	err := q.QueryRowContext(ctx, `SELECT v.run_as FROM channel_verified_members v JOIN channel_connections c ON c.id=v.connection_id JOIN channel_assignments a USING(project_id,connection_id) WHERE v.project_id=? AND v.connection_id=? AND v.field=? AND v.native_id=? AND v.revision=c.revision AND v.grant_revision=a.grant_revision AND a.active=1`, project, id, key, m.ID).Scan(&run)
 	if err != nil || m.RunAs != "" && run != m.RunAs {
@@ -139,6 +163,9 @@ func policyVersion(project string, s channel.Snapshot, all []channel.AccountPoli
 // or change its stored Run as assignment.
 func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot, bindings string) error {
 	const key = "inbound.sender"
+	if snap.Provider == "email" {
+		return nil
+	}
 	defaults, ok := snap.Defaults[key]
 	if !ok {
 		return nil
@@ -290,6 +317,13 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				}
 			}
 			snap := channel.Snapshot{Provider: provider, CanEditDefaults: len(denied) == 0, Accounts: accounts, Revision: rev, Fields: channel.Fields(provider), Changed: []string{}}
+			if provider == "email" {
+				delete(snap.Fields, "actions.ack")
+				if !s.emailAuthOff {
+					delete(snap.Fields, "inbound.sender")
+					delete(snap.Fields, "actions.reply")
+				}
+			}
 			// ID-only edits resolve Run as at save time. Fence changes to the
 			// verified mappings even when the connection revision is unchanged.
 			var bindings string

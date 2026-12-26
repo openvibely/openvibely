@@ -1165,6 +1165,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/channels/email/test", h.handleEmailTest)
 	e.GET("/channels/permissions", h.channelPermissions)
 	e.POST("/channels/permissions", h.channelPermissions)
+	e.POST("/channels/account", h.manageNativeChannel)
 	e.GET("/channels/outbound-targets", h.handleOutboundTargetsFragment)
 	e.GET("/channels/outbound-targets/card", h.handleOutboundTargetsCardFragment)
 	e.POST("/channels/outbound-targets/test-draft", h.handleOutboundTargetDraftTest)

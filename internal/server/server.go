@@ -976,6 +976,19 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	channelMessageRouter.SetIssueAutomations(automationRepo)
 	alertSvc.SetChannelMessageRouter(channelMessageRouter)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
+	inventory, inventoryErr := stores.ChannelConnections.Desired(persistence.WithServerMaintenance(ctx))
+	existingMail := inventoryErr != nil
+	for _, connection := range inventory {
+		if connection.CredentialRef == "channel_mailboxes" {
+			existingMail = true
+			break
+		}
+	}
+	mailKey, keyErr := privateGrantKey(cfg.AppDataDir, "mail-grant.key", existingMail)
+	if keyErr != nil {
+		applog.Infof("[Email] Cannot open mailbox key. Check or restore mail-grant.key in the app data directory.")
+	}
+	channelMessageRouter.OpenNative(emailSvc, githubSvc, mailKey)
 	xSvc := service.NewXService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc)
 	xSvc.SetCredentialAuthorization(workerSvc)
 	xSvc.SetRepositories(xAuthRepo, xTaskContextRepo, stores.ThreadInputs)

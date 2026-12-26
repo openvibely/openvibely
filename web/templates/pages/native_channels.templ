@@ -1,0 +1,106 @@
+package pages
+
+import (
+	"fmt"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/web/templates/components"
+	"net/url"
+)
+
+func nativeName(p string) string {
+	if p == "github" {
+		return "GitHub"
+	}
+	return "Email"
+}
+
+templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
+	{{ c := a.Connection }}
+	{{ name := nativeName(c.Provider) + " " + c.DisplayName }}
+	<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all" data-channel-type={ c.Provider } data-card-sort-name={ name } data-search-card data-search-text={ name } hidden?={ !channelCardMatchesFilters(view,c.Provider,true,a.Running,name) } data-modal={ "account-" + c.ID } onclick="if (!event.target.closest('button, a, summary, details')) document.getElementById(this.dataset.modal).showModal()">
+		<div class="card-body relative">
+			<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
+				@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + name}) {
+					<li><button type="button" data-modal={ "account-" + c.ID } onclick="document.getElementById(this.dataset.modal).showModal()">Edit</button></li>
+					<li><a href={ "/channels/permissions?project_id=" + url.QueryEscape(view.CurrentProjectID) }>Permissions</a></li>
+				}
+			</div>
+			<div class="pr-12">
+				<h3 class="font-bold flex items-center gap-2">{ nativeName(c.Provider) }</h3>
+				<p class="text-sm opacity-60">{ c.DisplayName }</p>
+				<div class="mt-3 flex items-center gap-2">
+					if a.Assignment.Active {
+						<span class="badge badge-sm badge-outline">{ view.CurrentProjectName }</span>
+					} else {
+						<span class="badge badge-sm badge-outline">Unassigned</span>
+					}
+					if a.Assignment.Default {
+						<span class="badge badge-sm badge-primary">Default</span>
+					}
+					if !c.Enabled {
+						<span class="badge badge-sm badge-ghost">Disabled</span>
+					} else if a.Running {
+						<span class="badge badge-sm badge-success">Connected</span>
+					} else {
+						<span class="badge badge-sm badge-warning">Configured</span>
+					}
+				</div>
+			</div>
+		</div>
+	</div>
+}
+
+templ nativeDialog(project, provider string, a service.NativeAccount) {
+	{{ c := a.Connection }}
+	{{ id := "account-" + c.ID }}
+	if c.ID=="" {
+		{{ id = "add-" + provider }}
+	}
+	<dialog class="modal" id={ id } onclose="this.querySelector('form').reset();this.querySelector('select')?.dispatchEvent(new Event('change'));this.querySelector('output').textContent=''">
+		<div class="modal-box">
+			<button type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" aria-label="Close" onclick="this.closest('dialog').close()">✕</button>
+			<h3 class="font-bold text-lg mb-4 pr-10">{ nativeName(provider) } { c.DisplayName }</h3>
+			<form class="grid gap-3" hx-post={ "/channels/account?project_id=" + url.QueryEscape(project) } onsubmit="if(event.submitter?.value==='disconnect' && !confirm('Disconnect this account for all assigned projects?')){event.preventDefault();event.stopImmediatePropagation()}" hx-target="find output" hx-swap="innerHTML" hx-on::response-error="this.querySelector('output').textContent=event.detail.xhr.status===409?'Connection changed. Refresh and try again.':'Check the account, project access and credentials.'">
+				<input type="hidden" name="provider" value={ provider }/><input type="hidden" name="connection" value={ c.ID }/>
+				<input type="hidden" name="revision" value={ fmt.Sprint(c.Revision) }/><input type="hidden" name="assignment" value={ fmt.Sprint(a.Assignment.Revision) }/>
+				if provider=="email" {
+					if c.ID=="" {
+						<label class="form-control">Email address<input class="input input-bordered" name="address" type="email" required/></label>
+						<label class="form-control">
+							Provider
+							<select name="preset" class="select select-bordered" onchange="this.form.querySelector('fieldset').hidden=this.value!=='custom'">
+								<option value="custom">Custom</option><option value="gmail">Gmail</option><option value="outlook">Outlook</option><option value="yahoo">Yahoo</option><option value="fastmail">Fastmail</option><option value="icloud">iCloud</option>
+							</select>
+						</label>
+						<fieldset>
+							<div class="grid grid-cols-2 gap-2">
+								<input class="input input-bordered w-full" aria-label="IMAP host" name="imap" placeholder="IMAP host"/><input class="input input-bordered w-full" aria-label="IMAP port" name="imap_port" type="number" value="993"/>
+								<input class="input input-bordered w-full" aria-label="SMTP host" name="smtp" placeholder="SMTP host"/><input class="input input-bordered w-full" aria-label="SMTP port" name="smtp_port" type="number" value="587"/>
+							</div>
+						</fieldset>
+					}
+					<label class="form-control">App password<input type="password" autocomplete="new-password" class="input input-bordered" name="password" required?={ c.ID=="" }/></label>
+				} else if c.ID=="" {
+					<label class="form-control">Credential<select class="select select-bordered" onchange="this.form.elements.installation.disabled=this.selectedIndex===0;this.form.elements.installation.hidden=this.selectedIndex===0"><option>My GitHub token</option><option>GitHub App</option></select></label>
+					<input type="text" inputmode="numeric" class="input input-bordered" name="installation" placeholder="Installation ID" aria-label="Installation ID" required disabled hidden/>
+				}
+				<label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" name="assigned" checked?={ c.ID=="" || a.Assignment.Active }/>Assign to current project</label>
+				<label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" name="default" checked?={ a.Assignment.Default }/>Project default</label>
+				<output role="status" class="text-sm"></output>
+				<div class="modal-action flex-wrap gap-2">
+					if c.ID!="" {
+						<button class="btn btn-sm btn-ghost text-error" name="operation" value="disconnect">Disconnect</button>
+						if c.Enabled {
+							<button class="btn btn-sm" name="operation" value="disable">Disable</button>
+						} else {
+							<button class="btn btn-sm" name="operation" value="enable">Enable</button>
+						}
+						<button class="btn btn-sm" name="operation" value="test">Test</button>
+					}
+					<button type="button" class="btn btn-sm" onclick="this.closest('dialog').close()">Cancel</button>
+					<button class="btn btn-sm btn-primary" name="operation" value="save">Save</button>
+				</div>
+			</form>
+		</div>
+	</dialog>
+}

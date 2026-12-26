@@ -520,10 +520,13 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	setCardPageResponse(c, webhooksHasMore)
 
 	webhookBase := h.nativeLinkBaseURL(c)
-	if _, remote := remoteid.ServerOf(resolvedProjectID); remote {
+	_, remoteProject := remoteid.ServerOf(resolvedProjectID)
+	if remoteProject {
 		webhookBase = h.remoteServerURL(ctx, resolvedProjectID)
 	}
 	channelView := pages.ChannelsSettingsView{
+		NativeAvailable:        h.channelMessageRouter.NativeAvailable() && resolvedProjectID != "" && !models.IsAggregateProject(resolvedProjectID) && !remoteProject,
+		NativeAccounts:         h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(ctx), resolvedProjectID),
 		Projects:               projects,
 		TelegramToken:          token,
 		IsBotRunning:           isBotRunning,
@@ -534,36 +537,35 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		XAuthorOptions:         xAuthorOptions,
 		XAccounts:              xCards,
 
-		CurrentProjectID:             resolvedProjectID,
-		WebhookBaseURL:               webhookBase,
-		SendResponses:                sendResponses,
-		RichMessagesV2:               richMessagesV2,
-		GitHubStatus:                 githubStatus,
-		GitHubAuthMode:               githubAuthMode,
-		GitHubAppID:                  githubAppID,
-		GitHubAppSlug:                githubAppSlug,
-		GitHubPrivateKeyValue:        githubPrivateKeyValue,
-		GitHubPATValue:               githubPATValue,
-		GitHubAPIEndpoint:            githubAPIEndpoint,
-		GitHubHasPrivateKey:          githubHasPrivateKey,
-		GitHubHasPAT:                 githubHasPAT,
-		SlackStatus:                  slackStatus,
-		SlackClientID:                slackClientID,
-		SlackClientSecret:            slackClientSecret,
-		SlackAppToken:                slackAppToken,
-		SlackBotToken:                slackBotToken,
-		SlackBotTokenMode:            slackBotTokenMode,
-		SlackHasClientID:             slackHasClientID,
-		SlackHasClientSecret:         slackHasClientSecret,
-		SlackHasAppToken:             slackHasAppToken,
-		SlackHasBotToken:             slackHasBotToken,
-		SlackSendResponses:           slackSendResponses,
-		DiscordStatus:                discordStatus,
-		DiscordBotToken:              discordBotToken,
-		DiscordSendResponses:         discordSendResponses,
-		EmailStatus:                  emailStatus,
-		EmailAuthorizedSenders:       emailAuthorizedSenders,
-		EmailPasswordValue:           emailPasswordValue,
+		CurrentProjectID: resolvedProjectID,
+		WebhookBaseURL:   webhookBase,
+		SendResponses:    sendResponses,
+		RichMessagesV2:   richMessagesV2,
+		GitHubStatus:     githubStatus,
+		GitHubAuthMode:   githubAuthMode,
+		GitHubAppID:      githubAppID,
+		GitHubAppSlug:    githubAppSlug,
+
+		GitHubAPIEndpoint:      githubAPIEndpoint,
+		GitHubHasPrivateKey:    githubHasPrivateKey,
+		GitHubHasPAT:           githubHasPAT,
+		SlackStatus:            slackStatus,
+		SlackClientID:          slackClientID,
+		SlackClientSecret:      slackClientSecret,
+		SlackAppToken:          slackAppToken,
+		SlackBotToken:          slackBotToken,
+		SlackBotTokenMode:      slackBotTokenMode,
+		SlackHasClientID:       slackHasClientID,
+		SlackHasClientSecret:   slackHasClientSecret,
+		SlackHasAppToken:       slackHasAppToken,
+		SlackHasBotToken:       slackHasBotToken,
+		SlackSendResponses:     slackSendResponses,
+		DiscordStatus:          discordStatus,
+		DiscordBotToken:        discordBotToken,
+		DiscordSendResponses:   discordSendResponses,
+		EmailStatus:            emailStatus,
+		EmailAuthorizedSenders: emailAuthorizedSenders,
+
 		EmailSendResponses:           emailSendResponses,
 		EmailSkipAttachments:         emailSkipAttachments,
 		EmailMarkExistingSeenOnStart: emailMarkExistingSeenOnStart,
@@ -602,13 +604,10 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	// Members may manage their sender mappings, but never receive shared secrets.
 	if options := models.SenderOptions(ctx); (options.Authenticated || h.authEnabled()) && !options.Actor.IsOrgAdmin() {
 		channelView.TelegramToken = ""
-		channelView.GitHubPrivateKeyValue = ""
-		channelView.GitHubPATValue = ""
 		channelView.SlackClientSecret = ""
 		channelView.SlackAppToken = ""
 		channelView.SlackBotToken = ""
 		channelView.DiscordBotToken = ""
-		channelView.EmailPasswordValue = ""
 	}
 	if h.personalGitHub != nil {
 		own, err := h.personalGitHub.PersonalConnection(h.projectRuntimePrincipalContext(ctx))
@@ -619,7 +618,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		channelView.GitHubRevision = strconv.FormatInt(own.Revision, 10)
 		channelView.GitHubAuthorName = own.AuthorName
 		channelView.GitHubAuthorEmail = own.AuthorEmail
-		channelView.GitHubPATValue = own.PAT
+
 		channelView.GitHubHasPAT = own.PAT != ""
 		if githubAuthMode == service.GitHubAuthModePAT {
 			channelView.GitHubAPIEndpoint = own.APIEndpoint
@@ -827,10 +826,11 @@ func (h *Handler) configureGitHubOnOwner(ctx context.Context, form url.Values) e
 		authMode = service.GitHubAuthModeApp
 	}
 
+	serverChanged := strings.TrimRight(apiEndpoint, "/") != strings.TrimRight(snapshot[service.GitHubSettingAPIEndpoint], "/")
 	if authMode == service.GitHubAuthModePAT {
 		if pat == "" {
 			existingPAT := snapshot[service.GitHubSettingPAT]
-			if strings.TrimSpace(existingPAT) == "" {
+			if serverChanged || strings.TrimSpace(existingPAT) == "" {
 				return echo.NewHTTPError(http.StatusBadRequest, "GitHub personal access token is required")
 			}
 			pat = strings.TrimSpace(existingPAT)
@@ -841,7 +841,7 @@ func (h *Handler) configureGitHubOnOwner(ctx context.Context, form url.Values) e
 		}
 		if privateKey == "" {
 			existingPrivateKey := snapshot[service.GitHubSettingAppPrivateKey]
-			if strings.TrimSpace(existingPrivateKey) == "" {
+			if serverChanged || strings.TrimSpace(existingPrivateKey) == "" {
 				return echo.NewHTTPError(http.StatusBadRequest, "GitHub App private key is required")
 			}
 			privateKey = existingPrivateKey
@@ -1257,6 +1257,12 @@ func (h *Handler) configureEmailOnOwner(ctx context.Context, form url.Values) er
 		return echo.NewHTTPError(500, "failed to read email settings").SetInternal(err)
 	}
 	if password == "" {
+		for k, want := range map[string]string{service.EmailSettingAddress: emailAddress, service.EmailSettingIMAPHost: imapHost, service.EmailSettingSMTPHost: smtpHost, service.EmailSettingIMAPPort: strconv.Itoa(imapPort), service.EmailSettingSMTPPort: strconv.Itoa(smtpPort)} {
+			prior, e := h.settingsRepo.Get(ctx, k)
+			if e != nil || !strings.EqualFold(prior, want) {
+				return echo.NewHTTPError(400, "Enter the app password when changing mailbox or server")
+			}
+		}
 		password = strings.TrimSpace(existingPassword)
 	}
 

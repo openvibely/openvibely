@@ -15,6 +15,9 @@
   const labels = {
     x: 'X',
     github: 'GitHub',
+    publish_pr: 'Publish PR',
+    repository: 'Repositories',
+    replace_branch: 'Replace history',
     dm: 'DMs',
     list: 'Access list',
     all: 'Allow all',
@@ -24,7 +27,7 @@
     public: 'Public interactions',
   };
   const label = (key) => labels[key] || key.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
-  const fieldName = (field) => (field === 'inbound.channel' ? 'Channels' : label(field.split('.')[1]));
+  const fieldName = (field) => (field === 'outbound.email' ? 'Recipients' : field === 'inbound.channel' ? 'Channels' : label(field.split('.')[1]));
   const size = 20;
   let selected = new Map();
   let category = 'actions',
@@ -570,7 +573,7 @@
     } else show(anchor, ...items);
     function listEditor(op, subset, prefix, members = []) {
       const input = el('input', null, 'input input-sm input-bordered');
-      input.placeholder = 'External ID';
+      input.placeholder = p.provider === 'email' ? 'name@example.com' : p.provider === 'github' ? 'host/owner/repository' : 'External ID';
       input.setAttribute('aria-label', 'External ID');
       const line = el('div', null, 'cp-line'),
         entries = el('div');
@@ -622,7 +625,7 @@
         members.forEach((m, i) => {
           const row = el('div', null, 'cp-line');
           row.append(el('span', m.id));
-          if (key === 'inbound.sender' && op !== 'remove') {
+          if (p.provider !== 'email' && key === 'inbound.sender' && op !== 'remove') {
             const unverified = !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id);
             const binding = el('output', unverified ? 'Unverified' : m.run_as ? userLabel(m.run_as) : 'Checking…');
             binding.setAttribute('aria-label', 'Run as for ' + m.id);

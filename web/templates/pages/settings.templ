@@ -59,6 +59,7 @@ func XAccountSelection(id string, revision int64) string {
 }
 
 type channelSettingsCard struct {
+	Native service.NativeAccount
 	X XAccountCard
 	Kind    string
 	Name    string
@@ -82,6 +83,10 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 	}
 	// Outbound targets gate all outbound sends, so they stay first in every sort order.
 	pinned := len(cards)
+	for _, account := range view.NativeAccounts {
+		name := nativeName(account.Connection.Provider) + " " + account.Connection.DisplayName
+		cards = append(cards, channelSettingsCard{Kind: "native", Name: name, Native: account})
+	}
 	for _, account := range view.XAccounts {
 		cards = append(cards, channelSettingsCard{Kind: "x", Name: "X @" + account.Status.Username, X: account})
 	}
@@ -295,6 +300,10 @@ templ settingsContent(view ChannelsSettingsView) {
 					@pageCreateIcon()
 				</button>
 				<ul tabindex="0" class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content z-[100] menu w-48">
+					if view.NativeAvailable {
+						<li><button type="button" onclick="document.getElementById('add-github').showModal()">GitHub account</button></li>
+						<li><button type="button" onclick="document.getElementById('add-email').showModal()">Email mailbox</button></li>
+					}
 					if !view.HasGitHubChannel {
 						<li>
 							<button type="button" onclick="openGitHubChannelFromMenu(event)">
@@ -346,6 +355,9 @@ templ settingsContent(view ChannelsSettingsView) {
 					for _, card := range channelSettingsCards(view) {
 						if card.Kind == "outbound_targets" {
 							@OutboundTargetsCard(view.CurrentProjectID, outboundTargetProjectSummary(view.ChannelTargets), view.SendMessageExplicitTargets)
+						}
+						if card.Kind == "native" {
+							@nativeCard(view, card.Native)
 						}
 						if card.Kind == "x" {
 					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal(this.dataset.cardSelectId)" hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
@@ -786,7 +798,7 @@ templ settingsContent(view ChannelsSettingsView) {
 				</div>
 			</div>
 			@CardPaginationStatusWithBoundary(view.WebhooksHasMore)
-			if !view.HasGitHubChannel && !view.HasTelegramChannel && !view.HasSlackChannel && !view.HasDiscordChannel && !view.HasXChannel && !view.HasEmailChannel && len(view.Webhooks) == 0 && view.WebhooksPageOffset == 0 && view.WebhooksSearch == "" {
+			if !view.HasGitHubChannel && !view.HasTelegramChannel && !view.HasSlackChannel && !view.HasDiscordChannel && !view.HasXChannel && !view.HasEmailChannel && len(view.NativeAccounts) == 0 && len(view.Webhooks) == 0 && view.WebhooksPageOffset == 0 && view.WebhooksSearch == "" {
 					<div class="card bg-base-100 shadow-sm border border-dashed border-base-300" data-search-empty-state data-search-card data-search-text="No channels added yet">
 						<div class="card-body">
 							<h3 class="font-semibold">No channels added yet</h3>
@@ -794,7 +806,14 @@ templ settingsContent(view ChannelsSettingsView) {
 						</div>
 					</div>
 				}
-			@OutboundTargetsModal(view.CurrentProjectID, view.ChannelTargets, view.XAccounts, view.SendMessageExplicitTargets)
+			if view.NativeAvailable {
+				@nativeDialog(view.CurrentProjectID,"email",service.NativeAccount{})
+				@nativeDialog(view.CurrentProjectID,"github",service.NativeAccount{})
+			}
+			for _, account := range view.NativeAccounts {
+				@nativeDialog(view.CurrentProjectID,account.Connection.Provider,account)
+			}
+			@OutboundTargetsModal(view.CurrentProjectID, view.ChannelTargets, view.XAccounts, view.SendMessageExplicitTargets,view.NativeAccounts...)
 			<dialog id="delete_channel_confirm_modal" class="modal">
 				<div class="modal-box">
 					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeDeleteChannelConfirm()" aria-label="Close delete confirmation">
@@ -981,7 +1000,6 @@ templ settingsContent(view ChannelsSettingsView) {
 							@components.SecretInput(components.SecretInputConfig{
 								ID:           "github_pat",
 								Name:         "github_pat",
-								Value:        view.GitHubPATValue,
 								Class:        "input input-bordered w-full pr-10 font-mono text-xs",
 								Placeholder:  githubPATPlaceholder(view.GitHubHasPAT),
 								AutoComplete: "off",
@@ -1023,7 +1041,7 @@ templ settingsContent(view ChannelsSettingsView) {
 									name="github_app_private_key"
 									class="textarea textarea-bordered h-40 w-full pr-10 font-mono text-xs secret-textarea-masked"
 									placeholder={ githubPrivateKeyPlaceholder(view.GitHubHasPrivateKey) }
-								>{ view.GitHubPrivateKeyValue }</textarea>
+								></textarea>
 								<button
 									type="button"
 									class="password-toggle-btn btn btn-ghost btn-sm absolute right-1 top-2 h-8 min-h-0 px-2"
@@ -1295,7 +1313,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						</div>
 						<div class="form-control mb-3">
 							<label class="label"><span class="label-text">App Password</span></label>
-							@components.SecretInput(components.SecretInputConfig{ID: "email_password", Name: "email_password", Value: view.EmailPasswordValue, Class: "input input-bordered w-full pr-10 font-mono text-xs", Placeholder: slackSecretPlaceholder(view.EmailPasswordValue != "", "App password"), AutoComplete: "off", AriaLabel: "Toggle email password visibility"})
+							@components.SecretInput(components.SecretInputConfig{ID: "email_password", Name: "email_password", Class: "input input-bordered w-full pr-10 font-mono text-xs", Placeholder: slackSecretPlaceholder(view.EmailStatus.Configured, "App password"), AutoComplete: "off", AriaLabel: "Toggle email password visibility"})
 						</div>
 					<details
 						id="email_advanced_details"
@@ -1600,6 +1618,10 @@ templ settingsContent(view ChannelsSettingsView) {
 						const targetInput = form ? form.querySelector('input[name="target_id"]') : null;
 						const threadInput = form ? form.querySelector('input[name="thread_id"]') : null;
 						if (targetInput) {
+							const mailbox = form.elements.mailbox;
+							mailbox.disabled = platform !== 'email' || mailbox.options.length === 1;
+							mailbox.required = !mailbox.disabled;
+							mailbox.classList.toggle('hidden',mailbox.disabled);
 							const account = form.elements.x_account;
 							account.disabled = platform !== 'x';
 							account.required = platform === 'x';
@@ -1779,6 +1801,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						if (!rowKey || !group) return;
 						form.reset();
 						form.elements.platform.value = outboundTargetsDraftValue(group, 'target_platform');
+						if (form.elements.platform.value === 'email') form.elements.mailbox.value = outboundTargetsDraftValue(group,'target_connection_id');
 						if (form.elements.platform.value === 'x') {
 							const id = outboundTargetsDraftValue(group, 'target_connection_id');
 							if (id && id !== 'legacy:x') {
@@ -1815,9 +1838,9 @@ templ settingsContent(view ChannelsSettingsView) {
 						const threadID = (form.elements.thread_id.value || '').trim();
 						const isHome = !!form.elements.is_home.checked;
 						const defaultSubject = (form.elements.default_subject.value || '').trim();
-						const connectionID = platform === 'x' ? form.elements.x_account.value : '';
+						const connectionID = platform === 'x' ? form.elements.x_account.value : platform === 'email' ? form.elements.mailbox.value : '';
 						if (!platform || !targetID || (platform === 'x' && !connectionID)) return false;
-						const targetLabel = connectionID ? form.elements.x_account.selectedOptions[0].textContent : targetID;
+						const targetLabel = platform === 'email' && connectionID ? targetID+' · '+form.elements.mailbox.selectedOptions[0].textContent : connectionID ? form.elements.x_account.selectedOptions[0].textContent : targetID;
 						if (isHome) {
 							document.querySelectorAll('#outbound-targets-draft-tbody tr[data-platform="' + platform + '"] .outbound-target-home-cell').forEach(function(cell) {
 								cell.innerHTML = '';
@@ -2029,13 +2052,13 @@ templ OutboundTargetsCard(currentProjectID string, summary persistence.ChannelTa
 	</div>
 }
 
-templ OutboundTargetsModal(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool) {
+templ OutboundTargetsModal(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, accounts ...service.NativeAccount) {
 		<dialog id="outbound_targets_modal" data-project-id={ currentProjectID } class="modal" onclose="handleOutboundTargetsModalClose()">
 		<div class="modal-box max-w-5xl">
 			<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeOutboundTargetsModal()" aria-label="Close outbound message targets">
 				<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
-			@OutboundTargetsSection(currentProjectID, targets, xAccounts, explicitAllowed, "")
+			@OutboundTargetsSection(currentProjectID, targets, xAccounts, explicitAllowed, "", accounts...)
 		</div>
 		<form method="dialog" class="modal-backdrop">
 			<button>close</button>
@@ -2043,8 +2066,8 @@ templ OutboundTargetsModal(currentProjectID string, targets []models.ChannelTarg
 	</dialog>
 }
 
-templ OutboundTargetsFragment(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string) {
-	@OutboundTargetsSection(currentProjectID, targets, xAccounts, explicitAllowed, notice)
+templ OutboundTargetsFragment(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string, accounts ...service.NativeAccount) {
+	@OutboundTargetsSection(currentProjectID, targets, xAccounts, explicitAllowed, notice, accounts...)
 }
 
 templ OutboundTargetsCardFragment(currentProjectID string, summary persistence.ChannelTargetProjectSummary, explicitAllowed bool) {
@@ -2061,7 +2084,7 @@ func XTargetNames(accounts []XAccountCard) map[string]string {
 	return names
 }
 
-templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string) {
+templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string, accounts ...service.NativeAccount) {
 		{{ xNames := XTargetNames(xAccounts) }}
 		<div id="outbound-targets-section" data-project-id={ currentProjectID }>
 			<div>
@@ -2111,7 +2134,15 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 					<span id="outbound-target-kind-fixed-label" class="hidden select select-bordered select-sm w-full pointer-events-none opacity-60 flex items-center text-sm"></span>
 				</div>
 				<input name="name" class="input input-bordered input-sm" placeholder="name, e.g. ops"/>
-				<select name="x_account" aria-label="X account" class="select select-bordered select-sm md:col-span-2 hidden" disabled>
+				<select name="mailbox" aria-label="Sending mailbox" class="select select-bordered select-sm hidden" disabled>
+					<option value="">Select mailbox</option>
+					for _, account := range accounts {
+						if account.Connection.Provider == "email" && account.Assignment.Active && account.Connection.Enabled {
+							<option value={account.Connection.ID}>{account.Connection.DisplayName}</option>
+						}
+					}
+				</select>
+ <select name="x_account" aria-label="X account" class="select select-bordered select-sm md:col-span-2 hidden" disabled>
 					if len(xNames) == 0 {
 						<option value="">Connect an X account first</option>
 					} else {
@@ -2170,6 +2201,13 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 									<td class="font-mono text-xs break-all">
 										if target.Platform != "x" || models.IsAggregateProject(currentProjectID) {
 											{ target.TargetID }
+											if target.Platform == "email" {
+												for _, account := range accounts {
+													if account.Connection.ID == target.ConnectionID {
+														<span> · {account.Connection.DisplayName}</span>
+													}
+												}
+											}
 										} else if xNames[target.ConnectionID] != "" {
 											{ xNames[target.ConnectionID] }
 										} else {

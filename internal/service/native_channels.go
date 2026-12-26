@@ -1,0 +1,315 @@
+package service
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service/authz"
+)
+
+type nativeStore interface {
+	persistence.ChannelStore
+	CheckNativeOwner(context.Context, string, channel.Connection) error
+	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error
+	Mailbox(context.Context, channel.Connection) ([]byte, error)
+	SetEmailAuthOff(bool)
+	ResolveGitHub(context.Context, string, string, string) (channel.Origin, string, error)
+	GitHubCurrent(context.Context, channel.Action) error
+}
+type NativeAccounts struct {
+	db     nativeStore
+	mail   *EmailService
+	github *GitHubService
+	vault  cipher.AEAD
+}
+type NativeAccount struct {
+	Connection channel.Connection
+	Assignment channel.Assignment
+	Running    bool
+}
+
+func (r *ChannelMessageRouter) OpenNative(mail *EmailService, github *GitHubService, key string) {
+	db, ok := r.connections.(nativeStore)
+	if !ok {
+		return
+	}
+	db.SetEmailAuthOff(r.authOff)
+	n := &NativeAccounts{db: db, mail: mail, github: github}
+	r.native = n
+	if raw, err := base64.StdEncoding.DecodeString(key); err == nil && len(raw) == 32 && mail != nil && r.manager != nil {
+		block, _ := aes.NewCipher(raw)
+		n.vault, _ = cipher.NewGCMWithRandomNonce(block)
+		r.manager.Register("email", n.openMailbox)
+	}
+}
+func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project string) []NativeAccount {
+	if r == nil || r.native == nil || project == "" || models.IsAggregateProject(project) || r.requireProject(ctx, project, authz.Manage) != nil {
+		return nil
+	}
+	all, err := r.connections.Desired(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []NativeAccount
+	for _, c := range all {
+		if c.Legacy || c.Provider != "email" && c.Provider != "github" {
+			continue
+		}
+		a, err := r.connections.Assignment(ctx, project, c.ID)
+		if err == channel.ErrUnavailable {
+			err = r.native.db.CheckNativeOwner(ctx, project, c)
+		}
+		if err != nil {
+			continue
+		}
+		running := c.Enabled && a.Active
+		if c.Provider == "email" {
+			running = running && r.manager.Status(c.ID, 0).State == "ready"
+		}
+		c.Config = ""
+		c.CredentialRef = ""
+		out = append(out, NativeAccount{c, a, running})
+	}
+	return out
+}
+
+type NativeChange struct {
+	ID, Provider, Installation, Operation string
+	Revision                              int64
+	Assignment                            channel.Assignment
+	Email                                 EmailRuntimeConfig
+}
+
+func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string, op NativeChange) error {
+	if r == nil || r.native == nil || project == "" || models.IsAggregateProject(project) || r.requireProject(ctx, project, authz.Manage) != nil {
+		return channel.ErrUnavailable
+	}
+	n := r.native
+	p, ok := models.PrincipalFromContext(ctx)
+	if !ok || p.UserID == "" {
+		return channel.ErrUnavailable
+	}
+	org := p.OrgID
+	if org == "" {
+		org = models.DefaultOrgID
+	}
+	c := channel.Connection{ID: persistence.NewID(), Provider: op.Provider, Enabled: true, OwnerKind: "organization", OwnerID: org, Config: "{}"}
+	if op.ID != "" {
+		all, err := n.db.Desired(ctx)
+		if err != nil {
+			return err
+		}
+		var found bool
+		for _, v := range all {
+			if v.ID == op.ID && v.Provider == op.Provider && !v.Legacy && v.Revision == op.Revision {
+				c = v
+				found = true
+				break
+			}
+		}
+		if !found {
+			return channel.ErrConflict
+		}
+	} else if op.Revision != 0 || op.Operation != "save" {
+		return channel.ErrConflict
+	}
+	if c.Provider != "email" && c.Provider != "github" {
+		return channel.ErrUnavailable
+	}
+	if c.Provider == "github" && op.ID == "" && op.Installation == "" {
+		c.OwnerKind = "user"
+		c.OwnerID = p.UserID
+	}
+	if err := n.db.CheckNativeOwner(ctx, project, c); err != nil {
+		return err
+	}
+	if c.Provider == "email" && n.mail == nil || c.Provider == "github" && n.github == nil {
+		return channel.ErrUnavailable
+	}
+	var sealed []byte
+	if c.Provider == "email" && c.Revision > 0 {
+		var err error
+		sealed, err = n.db.Mailbox(ctx, c)
+		if err != nil {
+			return err
+		}
+	}
+	switch op.Operation {
+	case "disconnect":
+		c.Enabled = false
+		// Keep non-secret server settings so the same identity can reconnect.
+		if c.Provider == "email" && len(sealed) > 0 && n.vault != nil {
+			cfg, err := n.decrypt(c, sealed)
+			if err == nil {
+				cfg.Password = ""
+				raw, _ := json.Marshal(cfg)
+				sealed = n.vault.Seal(nil, nil, raw, mailLabel(c))
+			} else {
+				sealed = []byte{}
+			}
+		} else {
+			sealed = []byte{}
+		}
+		op.Assignment.Active = false
+		op.Assignment.Default = false
+	case "disable":
+		c.Enabled = false
+	case "save", "enable", "test":
+		if op.Operation == "enable" {
+			c.Enabled = true
+		}
+		verify := c.Enabled && (c.Revision == 0 || op.Assignment.Active || op.Operation == "enable") || op.Operation == "test"
+		if c.Provider == "email" {
+			if n.vault == nil {
+				return channel.ErrUnavailable
+			}
+			cfg := op.Email
+			if c.Revision > 0 {
+				saved, err := n.decrypt(c, sealed)
+				if err != nil {
+					return err
+				}
+				if cfg.Password != "" {
+					saved.Password = NormalizeEmailPasswordForProvider(saved.Provider, cfg.Password)
+				}
+				cfg = saved
+			} else {
+				cfg.Address = strings.ToLower(strings.TrimSpace(cfg.Address))
+				cfg.IMAPHost = strings.ToLower(strings.TrimSpace(cfg.IMAPHost))
+				cfg.SMTPHost = strings.ToLower(strings.TrimSpace(cfg.SMTPHost))
+				cfg.PollInterval = 15 * time.Second
+				cfg.SendResponses = true
+				c.Account = cfg.Address
+				c.Scope = cfg.IMAPHost
+				c.DisplayName = c.Account
+				c.CredentialRef = "channel_mailboxes"
+			}
+			if !channel.ValidAddress(cfg.Address) || !cfg.Configured() || strings.ContainsAny(cfg.IMAPHost+cfg.SMTPHost, " /\\@\r\n\t:") || cfg.IMAPPort < 1 || cfg.IMAPPort > 65535 || cfg.SMTPPort < 1 || cfg.SMTPPort > 65535 {
+				return channel.ErrUnavailable
+			}
+			if verify || op.Email.Password != "" {
+				client, err := n.mail.connectIMAP(ctx, cfg)
+				if err != nil {
+					return channel.ErrUnavailable
+				}
+				client.Logout()
+			}
+			raw, _ := json.Marshal(cfg)
+			sealed = n.vault.Seal(nil, nil, raw, mailLabel(c))
+		} else if verify {
+			if err := n.verifyGitHub(ctx, &c, op.Installation); err != nil {
+				return err
+			}
+		}
+		if op.Operation == "test" {
+			return nil
+		}
+	default:
+		return channel.ErrUnavailable
+	}
+	if err := n.db.SaveNative(ctx, project, c, op.Assignment, sealed, op.Operation == "disconnect"); err != nil {
+		return err
+	}
+	if c.Provider == "email" && n.mail.startAllowed() {
+		if err := n.mail.ReloadFromSettings(ctx); err != nil {
+			return err
+		}
+		return r.ReloadConnections(ctx)
+	}
+	return nil
+}
+
+type gitBinding struct {
+	API, Installation, AppID, Login string
+	Revision                        int64
+}
+
+func (n *NativeAccounts) verifyGitHub(ctx context.Context, c *channel.Connection, id string) error {
+	g := n.github
+	var b gitBinding
+	if c.Revision > 0 {
+		if json.Unmarshal([]byte(c.Config), &b) != nil {
+			return channel.ErrUnavailable
+		}
+		id = b.Installation
+	}
+	if c.OwnerKind == "user" {
+		grant, err := g.PersonalConnection(ctx)
+		if err != nil || grant == nil || grant.PAT == "" {
+			return channel.ErrUnavailable
+		}
+		api, err := personalGitHubAPIEndpoint(grant.APIEndpoint)
+		if err != nil {
+			return err
+		}
+		identity, err := g.LookupPersonalGitHubIdentity(ctx, grant.PAT, api)
+		if err != nil || identity == nil || identity.Login == "" || grant.Login != "" && !strings.EqualFold(identity.Login, grant.Login) {
+			return channel.ErrUnavailable
+		}
+		b = gitBinding{API: api, Login: identity.Login, Revision: grant.Revision}
+		c.Account = "pat:" + c.OwnerID + ":" + strings.ToLower(b.Login)
+		c.CredentialRef = "native:personal"
+	} else {
+		num, err := strconv.ParseUint(id, 10, 63)
+		if err != nil || num == 0 || strconv.FormatUint(num, 10) != id {
+			return channel.ErrUnavailable
+		}
+		cfg, err := g.getAppConfig(ctx)
+		if err != nil || !cfg.isConfigured() {
+			return channel.ErrUnavailable
+		}
+		endpoint, err := g.settingsRepo.Get(ctx, GitHubSettingAPIEndpoint)
+		if err != nil {
+			return err
+		}
+		api, err := personalGitHubAPIEndpoint(endpoint)
+		if err != nil {
+			return err
+		}
+		login, _, err := g.fetchInstallationAccountMetadataAt(ctx, api, id)
+		if err != nil || login == "" {
+			return channel.ErrUnavailable
+		}
+		b = gitBinding{API: api, Installation: id, AppID: cfg.AppID, Login: login}
+		c.Account = "app:" + id
+		c.CredentialRef = "native:app"
+	}
+	u, _ := url.Parse(b.API)
+	c.Scope = strings.ToLower(u.Host)
+	if c.Scope == "api.github.com" {
+		c.Scope = "github.com"
+	}
+	c.DisplayName = b.Login + " · " + c.Scope
+	if b.Installation != "" {
+		c.DisplayName += " · App #" + b.Installation
+	} else {
+		c.DisplayName += " · Personal"
+	}
+	raw, _ := json.Marshal(b)
+	c.Config = string(raw)
+	return nil
+}
+func (r *ChannelMessageRouter) NativeAvailable() bool { return r != nil && r.native != nil }
+
+func (r *ChannelMessageRouter) CheckWebhook(ctx context.Context, tx persistence.Tx, endpoint *models.WebhookEndpoint) error {
+	if r == nil || r.connections == nil {
+		return nil
+	}
+	db, ok := r.connections.(interface {
+		CheckWebhook(context.Context, persistence.Tx, *models.WebhookEndpoint) error
+	})
+	if !ok {
+		return channel.ErrUnavailable
+	}
+	return db.CheckWebhook(ctx, tx, endpoint)
+}
