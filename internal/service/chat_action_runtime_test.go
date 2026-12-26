@@ -12,6 +12,7 @@ import (
 
 	"github.com/openvibely/openvibely/pkg/toolschema"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
@@ -176,10 +177,10 @@ func TestChannelRuntimeHandlerMapsCoverAdvertisedTools(t *testing.T) {
 			name:    "Email",
 			surface: chatcontrol.SurfaceEmail,
 			handlers: func() map[string]chatcontrol.RuntimeActionHandler {
-				return (&EmailService{projectRepo: projectRepo}).emailActionHandlers(project.ID, "user@example.com")
+				return (&EmailService{projectRepo: projectRepo}).emailActionHandlers(channel.Origin{Project: project.ID, Sender: "user@example.com"})
 			},
 			runtimes: func() []*llmcontracts.RuntimeTools {
-				return []*llmcontracts.RuntimeTools{(&EmailService{projectRepo: projectRepo}).buildEmailActionToolRuntime(project.ID, "user@example.com")}
+				return []*llmcontracts.RuntimeTools{(&EmailService{projectRepo: projectRepo}).buildEmailActionToolRuntime(channel.Origin{Project: project.ID, Sender: "user@example.com"})}
 			},
 		},
 	}

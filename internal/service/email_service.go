@@ -1344,6 +1344,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		authorized = err == nil
 	} else {
 		projectID, authorized, err = s.resolveAuthorizedProjectForInbound(ctx, msg.FromAddress)
+		event.Origin = channel.Origin{Project: projectID, Sender: msg.FromAddress}
 	}
 	if err != nil {
 		applog.Infof("[email] project authorization lookup failed for sender=%s: %v", redactEmail(msg.FromAddress), err)
@@ -1466,7 +1467,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 				}
 				return alreadyHandedOff, err
 			},
-			RuntimeTools:               s.buildEmailActionToolRuntime(projectID, msg.FromAddress),
+			RuntimeTools:               s.buildEmailActionToolRuntime(event.Origin),
 			LinkAttachments:            s.linkAttachmentsToExecution,
 			AttachmentContextAndImages: emailAttachmentContextAndImages,
 			CreateTaskContext: func(ctx context.Context, taskID string) error {
@@ -1625,8 +1626,8 @@ func (s *EmailService) resolveAuthorizedProjectForInbound(ctx context.Context, s
 // (switch_project with persistence, get_current_project). The handler's
 // generic runtime supplies the remaining tools (task creation, scheduling, etc.)
 // via CompositeRuntimeTools in processStreamingResponse.
-func (s *EmailService) buildEmailActionToolRuntime(projectID, sender string) *llmcontracts.RuntimeTools {
-	handlers := s.emailActionHandlers(projectID, sender)
+func (s *EmailService) buildEmailActionToolRuntime(origin channel.Origin) *llmcontracts.RuntimeTools {
+	handlers := s.emailActionHandlers(origin)
 	defs := make([]llmcontracts.RuntimeToolDefinition, 0, len(handlers))
 	// Emit definitions only for the handlers this runtime covers.
 	allDefs := actionToolDefinitions(chatcontrol.SurfaceEmail, true)
@@ -1641,7 +1642,8 @@ func (s *EmailService) buildEmailActionToolRuntime(projectID, sender string) *ll
 	}
 }
 
-func (s *EmailService) emailActionHandlers(projectID, sender string) map[string]chatcontrol.RuntimeActionHandler {
+func (s *EmailService) emailActionHandlers(origin channel.Origin) map[string]chatcontrol.RuntimeActionHandler {
+	projectID, sender := origin.Project, origin.Sender
 	handlers := buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{
 		ProjectID:     projectID,
 		ProjectRepo:   s.projectRepo,
@@ -1656,6 +1658,13 @@ func (s *EmailService) emailActionHandlers(projectID, sender string) map[string]
 			AgentLibraryMaintenanceSvc: s.agentLibraryMaintenanceSvc,
 		},
 		SwitchProject: func(ctx context.Context, project *models.Project) error {
+			if origin.ConnectionID != "" {
+				r := s.channelMessageRouter
+				if r == nil || !r.authOff || r.native == nil {
+					return authz.ErrDenied
+				}
+				return r.native.db.SwitchEmailProject(ctx, origin, project.ID)
+			}
 			if s.emailAuthRepo != nil {
 				ok, err := s.emailAuthRepo.IsAuthorized(ctx, project.ID, sender)
 				if err != nil || !ok {

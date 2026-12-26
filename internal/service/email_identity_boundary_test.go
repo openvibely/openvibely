@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -40,7 +41,7 @@ func TestEmailAuthenticatedIngressRequiresVerifiedSender(t *testing.T) {
 	require.ErrorIs(t, svc.markUnreadSeenForRun(ctx, EmailRuntimeConfig{}, nil), authz.ErrDenied)
 	require.False(t, svc.acquirePollSideEffects(ctx, nil))
 	require.False(t, connected, "denied polling must not connect or mark mail seen")
-	handlers := svc.emailActionHandlers(project.ID, msg.FromAddress)
+	handlers := svc.emailActionHandlers(channel.Origin{Project: project.ID, Sender: msg.FromAddress})
 	require.NotEmpty(t, handlers)
 	for name, handler := range handlers {
 		t.Run(name, func(t *testing.T) {

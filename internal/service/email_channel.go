@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
@@ -143,4 +144,16 @@ func (s *EmailService) acceptMail(ctx context.Context, e channel.Event, kind str
 	e.WorkKind = kind
 	ok, err := s.channelMessageRouter.connections.Accept(ctx, e, func(tx persistence.Tx) (string, error) { err := fn(tx); return *id, err })
 	return !ok && err == nil, err
+}
+
+// EmailInputTools restores the verified mailbox and sender after queue promotion.
+func (r *ChannelMessageRouter) EmailInputTools(ctx context.Context, input models.ThreadInput) *llmcontracts.RuntimeTools {
+	if r == nil || !r.authOff || r.native == nil || r.native.mail == nil || input.Source != models.TaskOriginEmail || input.ConnectionID == "" {
+		return nil
+	}
+	o, err := r.connections.Origin(ctx, "input", input.ID)
+	if err != nil || o.Provider != "email" || o.ConnectionID != input.ConnectionID || o.Project != input.ProjectID || o.Sender != input.EmailFrom || o.EmailSession != input.EmailSessionKey {
+		return nil
+	}
+	return r.native.mail.buildEmailActionToolRuntime(o)
 }

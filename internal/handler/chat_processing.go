@@ -2100,6 +2100,10 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 	if input.AuthorUserID != "" {
 		queuedPrincipalID = "user:" + input.AuthorUserID
 	}
+	runtimeTools := h.xRuntimeToolsForThreadInput(task.ID, input)
+	if input.Source == models.TaskOriginEmail {
+		runtimeTools = h.channelMessageRouter.EmailInputTools(ctx, input)
+	}
 	h.startStreamingResponse(ctx, streamingResponseParams{
 		ScheduleTimezone: input.ScheduleTimezone,
 		ExecID:           exec.ID,
@@ -2115,7 +2119,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 		ChatMode:          chatMode,
 		Surface:           surfaceForThreadInput(input),
 		ChannelReply:      channelReplyFromThreadInput(input),
-		RuntimeTools:      h.xRuntimeToolsForThreadInput(task.ID, input),
+		RuntimeTools:      runtimeTools,
 		updateWorkDone:    updateWorkDone,
 	})
 	updateWorkDone = nil
