@@ -2488,6 +2488,15 @@ yamlViewport.scrollTop = 0;
                                 });
                             }
                             var initialAutomationEditSnapshot = automationEditSnapshot();
+                            builder.automationDraftForCopy = function() {
+                                // Include fields that have not yet been synchronized into the YAML.
+                                const initial = JSON.parse(initialAutomationEditSnapshot);
+                                const draft = JSON.parse(automationEditSnapshot());
+                                const original = new Map(initial.details);
+                                const edits = draft.details.filter(([key, value]) => key !== 'candidate_json' && original.get(key) !== value);
+                                if (draft.name !== initial.name) edits.unshift(['name', draft.name]);
+                                return {yaml: draft.yaml, edits: edits.map(([key, value]) => key + ': ' + value).join('\n')};
+                            };
                             builder.hasUnsavedAutomationChanges = function() {
                                 return builder.dataset.automationUnsavedChanges === 'true' || automationEditSnapshot() !== initialAutomationEditSnapshot;
                             };

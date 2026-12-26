@@ -324,6 +324,23 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  const checkInvite=tabs=>{checkFallback(tabs);assert(!tabs.some(t=>t.id==='revoked'),'revoked tab after invitation')};
  checkInvite(win().openVibelyTaskTabs.snapshot().tabs);
  checkInvite(await reloadSaved());
+ const editor=f.contentDocument.createElement('textarea');
+ editor.dataset.automationYamlBuilder='';editor.value='name: unsaved';
+ editor.hasUnsavedAutomationChanges=()=>true;
+ editor.automationDraftForCopy=()=>({yaml:editor.value,edits:'name: edited'});
+ f.contentDocument.body.append(editor);
+ const other=q('#account-org-list button:not([aria-current=true])').dataset.orgId;
+ const changed=await fetch('/organization/switch',{method:'POST',body:new URLSearchParams({org_id:other})});
+ assert(changed.ok,'other window switch');
+ localStorage.setItem('openvibely.workspace-change',String(Date.now()));
+ await wait(()=>q('#workspace-draft-dialog')?.open,'copy draft before reload');
+ const warning=q('#workspace-draft-dialog');
+ await win().refreshAccount();
+ assert(warning.open && editor.isConnected && editor.matches(':not(:focus)'),'duplicate refresh lost draft');
+ const [yaml,edits]=warning.querySelectorAll('textarea');
+ assert(yaml.readOnly && yaml.value===editor.value && !edits.hidden && edits.value==='name: edited','draft unavailable');
+ assert(!warning.dispatchEvent(new (win().Event)('cancel',{cancelable:true})),'dismissed into stale workspace');
+ warning.querySelector('button').click();await ready('Team Two');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e)+' '+e.stack})}
  })()</script>`)

@@ -1915,6 +1915,7 @@ window.addEventListener('DOMContentLoaded', function() {
     var guardedDetail = editGuard.querySelector('[data-automation-details-form] input[name$="_name"]:not([type="hidden"])'), originalGuardedDetail = guardedDetail.value;
     guardedDetail.value += ' changed';
     if (!editGuard.hasUnsavedAutomationChanges()) fail('details edit must protect navigation');
+    if (!editGuard.automationDraftForCopy().edits.includes(guardedDetail.value)) fail('copy must include pending details');
     guardedDetail.value = originalGuardedDetail;
     if (editGuard.hasUnsavedAutomationChanges()) fail('reverted details must restore clean state');
     ['Automation YAML', 'YAML controls node and connection configuration', 'Preview YAML'].forEach(function(legacy) {

@@ -1486,6 +1486,15 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				</div>
 			</div>
 		</div>
+        <dialog id="workspace-draft-dialog" class="modal" aria-labelledby="workspace-draft-title">
+            <div class="modal-box space-y-4">
+                <h2 id="workspace-draft-title" class="text-lg font-semibold">Organization changed in another window</h2>
+                <p>Copy your unsaved automation changes before continuing. Leaving this page will discard them.</p>
+                <textarea readonly class="textarea textarea-bordered w-full font-mono" rows="9" aria-label="Automation YAML" autofocus></textarea>
+                <textarea readonly hidden class="textarea textarea-bordered w-full" aria-label="Edited fields"></textarea>
+                <div class="modal-action"><button type="button" class="btn btn-primary">Discard changes and continue</button></div>
+            </div>
+        </dialog>
         <dialog id="account-org-dialog" class="modal" aria-labelledby="account-org-title">
             <form class="modal-box space-y-4">
                 <h2 class="text-lg font-semibold" id="account-org-title">Create organization</h2>
@@ -1624,6 +1633,21 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         try { localStorage.removeItem('htmx-history-cache'); } catch (_) {}
                         location.replace('/tasks?resume=organization');
                     }
+                    function followOrganizationChange() {
+                        const warning = document.getElementById('workspace-draft-dialog');
+                        if (warning.open || switching) return;
+                        const builder = document.querySelector('[data-automation-yaml-builder]');
+                        if (!builder?.hasUnsavedAutomationChanges?.()) return enterWorkspace();
+                        const draft = builder.automationDraftForCopy();
+                        const [yaml, edits] = warning.querySelectorAll('textarea');
+                        yaml.value = draft.yaml;
+                        edits.hidden = !draft.edits;
+                        edits.value = draft.edits;
+                        warning.oncancel = event => event.preventDefault();
+                        warning.querySelector('button').onclick = enterWorkspace;
+                        warning.showModal();
+                        yaml.select();
+                    }
                     window.addEventListener('pageshow', event => { if (event.persisted) window.refreshAccount(); });
                     window.addEventListener('live-transport-disconnected', () => {
                         if (!switching && window.currentAccount?.authenticated) window.refreshAccount();
@@ -1711,7 +1735,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							if (request !== revision || !data || !data.username || (!data.authenticated && !data.org_name)) return;
                             const id = document.documentElement.dataset.preferenceUserId;
                             if (id && data.user_id && data.user_id !== id) return enterWorkspace();
-							if (shell.preferenceOrgId && data.org_id && shell.preferenceOrgId !== data.org_id) return enterWorkspace();
+							if (shell.preferenceOrgId && data.org_id && shell.preferenceOrgId !== data.org_id) return followOrganizationChange();
                             window.currentAccount = data;
                             document.dispatchEvent(new Event('accountReady'));
                             var user = document.getElementById('sidebar-auth-user');
