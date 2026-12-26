@@ -69,6 +69,7 @@ func fileViewerPDFWithPageHeights(pageHeights []int) string {
 func TestBrowserFunctional_FileViewers(t *testing.T) {
 	const splitEmoji = `{"label":"A\ud83d","other":"A�"}`
 	chrome := chatNavigationChromePath(t)
+	jsonLines := strings.TrimSuffix(strings.Repeat(`{"value":"<sample> & data","status":"completed","ok":true}`+"\n", 360), "\n")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -95,6 +96,9 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 			text := map[string]string{"example.txt": "const sample = 42;", "labels.json": splitEmoji, "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
 			if r.URL.Query().Get("view") == "1" {
 				w.Header().Set("Content-Type", "text/html")
+				if name == "tasks.JSONL" {
+					text = jsonLines
+				}
 				if name == "document.docx" {
 					_ = components.FileDocumentPreview(name, filecontent.DocumentPreview{}, "/fixture/document.docx?download=1").Render(r.Context(), w)
 				} else {
@@ -184,6 +188,28 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		}
 		b.evaluate(`window.OVFileViewer.open('/fixture/example.txt'); 'open'`)
 		b.waitFor("text file highlighted on demand", `document.querySelector('#image-gallery [data-file-code][data-highlighted]')?.textContent||''`, "const sample = 42;")
+		b.click("[data-file-close]")
+		b.evaluate(`window.OVFileViewer.open('/fixture/tasks.JSONL'); 'open'`)
+		b.waitFor("JSON Lines starts highlighted", `String(!!document.querySelector('#image-gallery [data-file-code] > :first-child .hljs-attr'))`, "true")
+		if got := b.evaluate(`window.records=document.querySelector('#image-gallery [data-file-code]'); records.textContent`); got != jsonLines {
+			t.Fatal("JSON Lines preview changed source text")
+		}
+		if got := b.evaluate(`String(!records.lastElementChild.querySelector('.hljs-attr') && !records.querySelector('sample'))`); got != "true" {
+			t.Fatal("offscreen records were tokenized upfront or rendered as markup")
+		}
+		b.evaluate(`records.lastElementChild.scrollIntoView(); 'scroll'`)
+		b.waitFor("last JSON Lines batch highlighted on scroll", `String(!!records.lastElementChild.querySelector('.hljs-attr'))`, "true")
+		if got := b.evaluateAwait(`(async()=>{
+			const selection=getSelection();
+			selection.selectAllChildren(records);
+			records.children[5].scrollIntoView();
+			await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+			const text=selection.toString();
+			selection.removeAllRanges();
+			return text;
+		})()`); got != jsonLines {
+			t.Fatal("scrolling across deferred rows changed the selected text")
+		}
 		b.click("[data-file-close]")
 		b.evaluate(`window.robotSVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 260" width="240" height="260" role="img" aria-label="Friendly robot"><g stroke="#243449" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M120 45V25"/><circle cx="120" cy="18" r="9" fill="#ffcc66"/><rect x="45" y="48" width="150" height="105" rx="24" fill="#8bd3ff"/><circle cx="88" cy="90" r="12" fill="#243449"/><circle cx="152" cy="90" r="12" fill="#243449"/><path d="M92 120Q120 144 148 120" fill="none"/><rect x="65" y="165" width="110" height="60" rx="15" fill="#8bd3ff"/><circle cx="120" cy="194" r="10" fill="#ffcc66"/><path d="M65 182L35 200M175 182L210 155" fill="none"/><path d="M90 225V245H75M150 225V245H165" fill="none"/></g></svg>'; window.svgChat = document.createElement('div'); svgChat.className='chat-markdown'; document.body.append(svgChat); svgChat.innerHTML=window.renderChatMarkdown(robotSVG); 'ok'`)
 		b.waitFor("robot SVG decoded", `String(!!svgChat.querySelector('img')?.naturalWidth)`, "true")
