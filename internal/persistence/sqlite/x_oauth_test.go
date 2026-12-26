@@ -453,3 +453,39 @@ func TestXThreadProgressSurvivesRestart(t *testing.T) {
 	w.ID = "retry"
 	require.Error(t, s.XReserveWrite(ctx, c, w))
 }
+
+func TestXProjectDefaultSwitch(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	project := createThreadInputProject(t, ctx, db).ID
+	other := createThreadInputProject(t, ctx, db).ID
+	s := NewChannelStore(db)
+	for _, id := range []string{"11", "22"} {
+		c := channel.Connection{ID: id, Scope: "app", Account: id, OwnerID: models.DefaultOrgID, Config: `{}`}
+		g := persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}
+		require.NoError(t, s.XCommit(ctx, project, g, true, false))
+	}
+	require.NoError(t, s.Assign(ctx, other, "22", true, true, 0))
+	assignment := func(p, id string) channel.Assignment {
+		t.Helper()
+		a, err := s.Assignment(ctx, p, id)
+		require.NoError(t, err)
+		require.True(t, a.Active)
+		return a
+	}
+	first, second := assignment(project, "11"), assignment(project, "22")
+	require.False(t, first.Default)
+	require.True(t, second.Default)
+	g, err := s.XLoad(ctx, "11")
+	require.NoError(t, err)
+	g.Settings = &persistence.XSettings{Assignments: []persistence.XAssignmentEdit{{Project: project, Active: true, Default: true, Revision: first.Revision - 1}}}
+	require.ErrorIs(t, s.XSaveSettings(ctx, project, g), channel.ErrConflict)
+	require.Equal(t, second, assignment(project, "22"))
+	g.Settings.Assignments[0].Revision = first.Revision
+	require.NoError(t, s.XSaveSettings(ctx, project, g))
+	require.True(t, assignment(project, "11").Default)
+	previous := assignment(project, "22")
+	require.False(t, previous.Default)
+	require.Equal(t, second.Revision+1, previous.Revision)
+	require.True(t, assignment(other, "22").Default)
+}

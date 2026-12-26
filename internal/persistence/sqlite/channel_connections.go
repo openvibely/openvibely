@@ -110,12 +110,19 @@ func (s *ChannelStore) Assign(ctx context.Context, project, id string, active, d
 }
 
 func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, project, id string, active, def bool, expected int64) error {
-	var ownerKind, ownerID string
-	if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id FROM channel_connections WHERE id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID); err != nil {
+	var ownerKind, ownerID, provider string
+	if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id,provider FROM channel_connections WHERE id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID, &provider); err != nil {
 		return err
 	}
 	if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
 		return err
+	}
+	if active && def && provider == "x" {
+		// Move the default within this transaction without revoking the previous account's grant.
+		if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET is_default=0, revision=revision+1
+			WHERE project_id=? AND provider='x' AND active=1 AND is_default=1 AND connection_id<>?`, project, id); err != nil {
+			return err
+		}
 	}
 	if expected == 0 {
 		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE id=? AND legacy=0`, project, active, def, id))

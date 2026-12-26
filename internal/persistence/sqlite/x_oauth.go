@@ -178,7 +178,7 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 			if err = channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled) VALUES(?,'x',?,?,'organization',?,'x_grants',?,?,1)`, c.ID, c.Scope, c.Account, org, c.Config, c.DisplayName)); err != nil {
 				return err
 			}
-			if _, err = q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,is_default) VALUES(?,?,'x',?)`, project, c.ID, def); err != nil {
+			if err = assignChannel(ctx, q, files, project, c.ID, true, def, 0); err != nil {
 				return err
 			}
 			if migrate {
