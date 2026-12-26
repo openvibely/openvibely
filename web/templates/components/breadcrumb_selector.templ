@@ -70,7 +70,7 @@ templ BreadcrumbSelectorResults(kind string, currentID string, items []models.Br
 			<p class="mt-1 text-sm text-base-content/60">Try a different search.</p>
 		</div>
 		} else {
-			<div role="listbox" aria-label={ kind + "s" } class={ templateui.SearchableSelectorMenuClass } data-complete-task-list?={ kind == "Task" && !hasMore && !searchActive && !models.IsAggregateProject(projectID) }>
+			<div role="listbox" aria-label={ kind + "s" } class={ templateui.SearchableSelectorMenuClass } data-complete-task-list?={ kind == "Task" && !hasMore && !searchActive && !models.IsAggregateProject(projectID) } data-complete-automation-list?={ kind == "Automation" && !hasMore && !searchActive && !models.IsAggregateProject(projectID) }>
 				for index, item := range items {
 					if breadcrumbSelectorShowSectionLabel(kind, items, index) {
 						@selectorSection(breadcrumbSelectorSectionLabel(item, searchActive))
