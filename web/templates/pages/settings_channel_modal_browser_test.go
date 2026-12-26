@@ -47,12 +47,20 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    assert(form.AppCap.value === '1000' && form.AppCap.readOnly, 'Disconnected shared limit must be read-only');
    x.close();await wait();
    account.Problem = '';
+   const checkActions = disabled => {
+     for (const action of ['test','verify'])
+       assert(x.querySelector('[data-op="'+action+'"]').matches(':disabled') === disabled, action+' must follow saved Enabled state');
+   };
    account.Connection.Enabled = false;
    x.openAccount('one','connected');await wait();
    assert(x.querySelector('[data-x-message]').textContent==='Saved @company · Disabled', 'Save misreported disabled account');
+   checkActions(true);
+   form.Enabled.click();checkActions(true);
    x.close();await wait();
    account.Connection.Enabled = true;
    x.openAccount('one','connected');await wait();
+   checkActions(false);
+   form.Enabled.click();checkActions(false);form.Enabled.click();
    assert(!form.AppCap.readOnly && connect.textContent==='Reconnect X', 'Reconnect did not restore shared limit editing');
    const requests=[];
    window.fetch = async (url, options) => {

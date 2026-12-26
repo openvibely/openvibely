@@ -97,7 +97,7 @@
       if (token === generation) {
         project.disabled = project.options.length === 1 && !!project.value;
         fields.disabled = !project.value || (!current && !!account.value);
-        op('verify').disabled = !current;
+        op('test').disabled = op('verify').disabled = !current?.Connection.Enabled;
         authors.disabled = !current;
         updateSave();
       }
