@@ -135,7 +135,6 @@ func TestBrowserFunctional_UpcomingStopControlUsesConfirmationRefreshAndPreserve
 			t.Fatalf("unexpected browser Stop eligibility: %s", eligibility)
 		}
 
-		browser.evaluate(`window.__pulseConfirm = false; 'ready'`)
 		browser.click(`[data-upcoming-task-id="pulse-running"] [data-upcoming-stop]`)
 		browser.waitFor("cancel confirmation", `String(window.__pulseConfirmMessages.length)`, "1")
 		if cancelRequests.Load() != 0 {

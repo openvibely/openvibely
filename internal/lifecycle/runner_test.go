@@ -104,7 +104,6 @@ func (m *memStore) recordedFor(hookID string) (models.LifecycleExecution, bool) 
 type fakeInvoker struct {
 	mu      sync.Mutex
 	calls   []string
-	delay   map[string]time.Duration
 	outputs map[string]json.RawMessage
 	errors  map[string]error
 	execIDs []string
@@ -114,13 +113,9 @@ func (f *fakeInvoker) Invoke(ctx context.Context, hook models.AgentLifecycleHook
 	f.mu.Lock()
 	f.calls = append(f.calls, hook.ID)
 	f.execIDs = append(f.execIDs, llmcontracts.ArtifactExecutionIDFromContext(ctx))
-	d := f.delay[hook.ID]
 	out := f.outputs[hook.ID]
 	err := f.errors[hook.ID]
 	f.mu.Unlock()
-	if d > 0 {
-		time.Sleep(d)
-	}
 	return out, err
 }
 
@@ -496,14 +491,10 @@ func TestRunSlot_BlockingFirstOrderingPreserved(t *testing.T) {
 type fakeTaskMode struct {
 	called bool
 	res    TaskModeResult
-	err    error
 }
 
 func (f *fakeTaskMode) RunTaskMode(ctx context.Context, in TaskModeInput) (TaskModeResult, error) {
 	f.called = true
-	if f.err != nil {
-		return TaskModeResult{}, f.err
-	}
 	return f.res, nil
 }
 

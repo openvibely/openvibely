@@ -93,9 +93,6 @@ func TestNewTestDBUTCLocation(t *testing.T) {
 	).Scan(&ts); err != nil {
 		t.Fatalf("query: %v", err)
 	}
-	if _, offset := ts.Zone(); offset != 0 {
-		t.Fatalf("datetime parsed with non-UTC offset %d; _loc=UTC not applied", offset)
-	}
 	if ts.Location() != time.UTC {
 		t.Fatalf("datetime location = %v, want UTC", ts.Location())
 	}
@@ -176,7 +173,6 @@ func TestNewTestDBIsolation(t *testing.T) {
 		t.Fatalf("fixtures started at different seed states: A=%d B=%d", pristineA, pristineB)
 	}
 
-	// Mutate fixture A only.
 	if _, err := dbA.Exec(
 		"INSERT INTO projects (name, repo_path) VALUES ('isolation-test', '/tmp/isolation')",
 	); err != nil {

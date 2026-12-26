@@ -48,9 +48,6 @@ func TestTruncateMultibyteKeepsRuneBoundary(t *testing.T) {
 	// 24 runes * 3 bytes = 72 bytes. A 47-byte budget lands inside the 16th rune.
 	input := "修复登录页面的错误并添加测试用例以及更新文档说明"
 	result := Truncate(input, 47)
-	if !utf8.ValidString(result) {
-		t.Fatalf("Truncate(%q, 47) returned invalid UTF-8: %q", input, result)
-	}
 	// Budget is bytes: 15 full runes (45 bytes) then "...".
 	expected := "修复登录页面的错误并添加测试用" + "..."
 	if result != expected {

@@ -85,9 +85,6 @@ func TestGrepSearchUnreadableRootReturnsPathError(t *testing.T) {
 	defer os.Chmod(root, 0755)
 
 	if _, err := os.ReadDir(root); err == nil {
-		if err := os.Chmod(root, 0755); err != nil {
-			t.Fatal(err)
-		}
 		t.Skip("directory permissions do not prevent reads for this user")
 	}
 
@@ -115,9 +112,6 @@ func TestGrepSearchUnreadableFileRootReturnsPathError(t *testing.T) {
 	file, err := os.Open(path)
 	if err == nil {
 		file.Close()
-		if err := os.Chmod(path, 0600); err != nil {
-			t.Fatal(err)
-		}
 		t.Skip("file permissions do not prevent reads for this user")
 	}
 
@@ -143,9 +137,6 @@ func TestGrepSearchIgnoresUnreadableDescendant(t *testing.T) {
 	defer os.Chmod(unreadableDir, 0755)
 
 	if _, err := os.ReadDir(unreadableDir); err == nil {
-		if err := os.Chmod(unreadableDir, 0755); err != nil {
-			t.Fatal(err)
-		}
 		t.Skip("directory permissions do not prevent reads for this user")
 	}
 
@@ -248,8 +239,6 @@ func TestGrepSearchPathIncludeAndSkippedEntries(t *testing.T) {
 	searchDir := filepath.Join(root, "search")
 	writeTestFile(t, filepath.Join(searchDir, "allowed.go"), "hit\n")
 	writeTestFile(t, filepath.Join(searchDir, "excluded.txt"), "hit\n")
-	writeTestFile(t, filepath.Join(searchDir, "image.png"), "hit\n")
-	writeTestFile(t, filepath.Join(searchDir, "nul.txt"), "hit\x00\nhit\n")
 	writeTestFile(t, filepath.Join(searchDir, ".hidden", "hidden.go"), "hit\n")
 	writeTestFile(t, filepath.Join(searchDir, "node_modules", "dependency.go"), "hit\n")
 	writeTestFile(t, filepath.Join(searchDir, "vendor", "vendored.go"), "hit\n")

@@ -361,7 +361,6 @@ func TestExpiredAttemptRecoversAfterMetadataRenewal(t *testing.T) {
 		t.Fatal("automatic attempt guard lost")
 	}
 
-	t.Logf("unchanged target=%v state=%s staged=%v", release.Target == renewed.Target, c.Snapshot().State, c.Snapshot().Staged)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c.StartRecovery(ctx)

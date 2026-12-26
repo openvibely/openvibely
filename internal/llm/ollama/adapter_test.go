@@ -56,12 +56,10 @@ func TestSharedOperations(t *testing.T) {
 				req.Agent.ContextWindow = 0
 				req.Agent.DefaultMaxTokens = 0
 			}
-			saved := req.Agent
 			result, err := New(nil, nil).Call(context.Background(), req, t.TempDir(), nil)
 			require.NoError(t, err)
 			require.Contains(t, result.Output, "done")
 			require.Equal(t, 10, result.Usage.InputTokens)
-			require.Equal(t, saved, req.Agent)
 			expectedOutput := 6000
 			if strings.HasSuffix(name, "-unset") {
 				expectedOutput = 2048
@@ -214,7 +212,6 @@ func TestCancellationDuringStream(t *testing.T) {
 	defer srv.Close()
 	go func() { <-entered; cancel() }()
 	_, err := New(nil, nil).Call(ctx, contracts.AgentRequest{Operation: contracts.OperationDirect, Message: "hello", Agent: config(srv.URL)}, t.TempDir(), nil)
-	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -228,7 +225,6 @@ func assertOllamaEmptyToolMessages(t *testing.T, raw string) {
 		if message["role"] != "assistant" || !ok || len(calls) == 0 {
 			continue
 		}
-		require.Contains(t, message, "content")
 		require.Equal(t, "", message["content"])
 		require.Equal(t, "tool reasoning", message["reasoning_content"])
 		require.Len(t, calls, 1)

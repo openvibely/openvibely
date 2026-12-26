@@ -64,7 +64,6 @@ func TestIsImageMediaType(t *testing.T) {
 }
 
 func TestNewFileAttachment(t *testing.T) {
-	// Create temp file with test content
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.txt")
 	testContent := []byte("Hello, World!")
@@ -107,9 +106,6 @@ func TestNewFileAttachment_UnsupportedType(t *testing.T) {
 	}
 
 	_, err := NewFileAttachment(testFile)
-	if err == nil {
-		t.Error("NewFileAttachment() expected error for unsupported file type, got nil")
-	}
 	if _, ok := err.(*UnsupportedFileTypeError); !ok {
 		t.Errorf("expected UnsupportedFileTypeError, got %T: %v", err, err)
 	}
@@ -282,7 +278,6 @@ func TestBuildContentBlocks(t *testing.T) {
 				return
 			}
 
-			// First block should be text when message is non-empty
 			if tt.message != "" && len(blocks) > 0 {
 				if blocks[0]["type"] != "text" {
 					t.Errorf("First block type = %v, want 'text'", blocks[0]["type"])

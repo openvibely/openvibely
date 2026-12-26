@@ -34,10 +34,6 @@ func fileViewerPDF(pageCounts ...int) string {
 
 func fileViewerPDFWithPageHeights(pageHeights []int) string {
 	pageCount := len(pageHeights)
-	if pageCount == 0 {
-		pageHeights = []int{600}
-		pageCount = 1
-	}
 	stream := "BT /F1 18 Tf 72 120 Td (Offline PDF) Tj ET"
 	contentObject := pageCount + 3
 	fontObject := pageCount + 4

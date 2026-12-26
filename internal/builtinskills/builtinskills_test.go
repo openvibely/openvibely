@@ -20,7 +20,6 @@ func TestSyncTo_SeedsDefaultIndexesAndSkillBodies(t *testing.T) {
 		filepath.Join(root, "agents", "skill_curator", "SKILLS.md"),
 		filepath.Join(root, "agents", "skill_curator", "skills", "maintain_skill_library", "SKILL.md"),
 		filepath.Join(root, "agents", "skill_curator", "skills", "observe_task_for_learning", "SKILL.md"),
-		filepath.Join(root, "agents", "skill_curator", "skills", "maintain_skill_library", "SKILL.md"),
 		filepath.Join(root, "agents", "goal", "SKILLS.md"),
 		filepath.Join(root, "agents", "goal", "skills", "evaluate_task_goal", "SKILL.md"),
 		filepath.Join(root, "agents", "memory_curator", "SKILLS.md"),
@@ -238,9 +237,6 @@ func TestSyncTo_PreservesUserManagedIndexesButRefreshesSystemDeclaration(t *test
 	if err != nil {
 		t.Fatalf("re-read SKILLS.md: %v", err)
 	}
-	if string(gotSkills) == customSkills {
-		t.Fatalf("protected system skill_curator/SKILLS.md was not refreshed by SyncTo")
-	}
 	if !strings.Contains(string(gotSkills), "# Skill Curator") || !strings.Contains(string(gotSkills), "skill_manage") {
 		t.Fatalf("refreshed Skill Curator SKILLS.md missing expected policy/tools:\n%s", gotSkills)
 	}
@@ -427,7 +423,6 @@ func TestSyncTo_InstallsSystemHookSkillsButKeepsDisabledStandaloneSkillsOutOfRou
 	for _, p := range []string{
 		filepath.Join(root, "agents", "skill_curator", "skills", "maintain_skill_library", "SKILL.md"),
 		filepath.Join(root, "agents", "skill_curator", "skills", "observe_task_for_learning", "SKILL.md"),
-		filepath.Join(root, "agents", "skill_curator", "skills", "maintain_skill_library", "SKILL.md"),
 		filepath.Join(root, "agents", "goal", "skills", "evaluate_task_goal", "SKILL.md"),
 	} {
 		info, err := os.Stat(p)

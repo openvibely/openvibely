@@ -280,7 +280,6 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					checkActiveTabClose(browser)
 					return
 				}
-				browser.waitFor("tabs controller", `String(typeof window.openVibelyProjectTabsSync === 'function')`, "true")
 				if got := browser.evaluate(`String(document.querySelectorAll('#new-project-btn').length === 1 && document.getElementById('desktop-project-tabs').lastElementChild.hasAttribute('data-project-selector') && document.getElementById('project-selector-trigger').querySelector('svg[aria-hidden="true"]') !== null && document.getElementById('project-selector-dialog').contains(document.getElementById('new-project-btn')) && !document.getElementById('project-pin-toggle'))`); got != "true" {
 					t.Fatal("create must follow the last tab with no standalone pin control", got)
 				}
@@ -454,7 +453,6 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					t.Fatal("last tab must stop at its resting position", got)
 				}
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": 1200, "y": wall.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
-				// Reordering p23 leaves the current project selected.
 				browser.waitFor("wall drag navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p01' && !window.openVibelyProtectedProjectID)`, "true")
 				browser.evaluate(`document.querySelector('[data-project-tab="p00"]').scrollIntoView({block:'nearest',inline:'start'}); 'ready'`)
 				browser.waitFor("wall drag settled", `String(Array.from(document.querySelectorAll(".desktop-project-tab")).every(t=>t.getAnimations().length===0))`, "true")

@@ -172,7 +172,6 @@ func chatLinkOpeningBrowserRunner() string {
 	    } };
 	    var fixture = document.getElementById('fixture');
 	    fixture.innerHTML = window.renderChatMarkdown('[external](https://example.com/from-chat)');
-	    return fixture;
 	  }
 	  function anchor(name) { return document.querySelector('#fixture a[data-case="' + name + '"]'); }
 	  (async function() {

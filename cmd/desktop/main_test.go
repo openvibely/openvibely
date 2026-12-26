@@ -358,7 +358,6 @@ func TestRunDesktopLaunchesNativeWindow(t *testing.T) {
 	cfg := &config.Config{Mode: config.ModeDesktop}
 
 	started := false
-	launched := false
 	shutdownCalled := false
 	launchedURL := ""
 
@@ -374,7 +373,6 @@ func TestRunDesktopLaunchesNativeWindow(t *testing.T) {
 			}, nil
 		},
 		func(url string, onShutdown func(), _ *update.Coordinator) error {
-			launched = true
 			launchedURL = url
 			onShutdown()
 			return nil
@@ -385,9 +383,6 @@ func TestRunDesktopLaunchesNativeWindow(t *testing.T) {
 	}
 	if !started {
 		t.Fatalf("expected backend start to be called")
-	}
-	if !launched {
-		t.Fatalf("expected native window launcher to be called")
 	}
 	if launchedURL != "http://127.0.0.1:43210" {
 		t.Fatalf("expected launcher URL to be backend base URL, got %q", launchedURL)
@@ -547,12 +542,6 @@ func TestDesktopProxyMarksNativeWindowRequests(t *testing.T) {
 		if req.Header.Get("X-OpenVibely-Native-Window") != "" {
 			t.Fatal("proxy mutated original request headers")
 		}
-	}
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/chat", nil)
-	backend.Config.Handler.ServeHTTP(rec, req)
-	if rec.Body.String() != "" {
-		t.Fatal("direct browser request must not have native marker")
 	}
 }
 

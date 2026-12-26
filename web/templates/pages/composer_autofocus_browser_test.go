@@ -381,7 +381,6 @@ func runComposerFocusCDP(t *testing.T, chrome, targetURL, profileName string, ru
 
 	type debugTarget struct {
 		Type                 string `json:"type"`
-		URL                  string `json:"url"`
 		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 	}
 	var target debugTarget
@@ -507,9 +506,6 @@ func TestBrowserFunctional_ComposerAutoFocusProductionNavigationInChrome(t *test
 			_, _ = w.Write([]byte(injectPageControl(document, controls)))
 		case "/tasks/task-focus":
 			defaultTab := "chat"
-			if r.URL.Query().Get("tab") == "chat" {
-				defaultTab = "chat"
-			}
 			fragment := taskFragment(defaultTab)
 			if r.Header.Get("HX-Request") == "true" {
 				taskHTMXRequests.Add(1)

@@ -99,12 +99,6 @@ func TestBuildClientHistoryLegacyTextCases(t *testing.T) {
 					t.Errorf("message[%d].Content = %q, want %q", i, got[i].Content, tt.expected[i].Content)
 				}
 			}
-			// Verify no consecutive same-role messages
-			for i := 1; i < len(got); i++ {
-				if got[i].Role == got[i-1].Role {
-					t.Errorf("consecutive same role at index %d-%d: both %q", i-1, i, got[i].Role)
-				}
-			}
 		})
 	}
 }

@@ -80,7 +80,6 @@ window.addEventListener('load', async function() {
     await second;
     check(!pluginCatalogLoading,'catalog still busy after close');
     error(target);check(toasts===2*visit+1,'duplicate or missing Agents error handler visit='+visit+' count='+toasts+' errors='+errors.join(';'));
-    document.getElementById('agent_modal').close();
     // A card-list-only update must not remove the page's error handler.
     htmx.swap(document.getElementById('agents-card-list'),'<p>No agents</p>',{swapStyle:'innerHTML',settleDelay:0});
     error(target);check(toasts===2*(visit+1),'list refresh removed Agents handler');

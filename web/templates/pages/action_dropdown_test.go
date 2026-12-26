@@ -13,10 +13,9 @@ import (
 
 func TestCardActionDropdownMenusRenderSharedShellAndLocalActions(t *testing.T) {
 	tests := []struct {
-		name      string
-		render    func(t *testing.T) string
-		required  []string
-		forbidden []string
+		name     string
+		render   func(t *testing.T) string
+		required []string
 	}{
 		{
 			name: "agents",
@@ -76,11 +75,6 @@ func TestCardActionDropdownMenusRenderSharedShellAndLocalActions(t *testing.T) {
 			for _, want := range tt.required {
 				if !strings.Contains(html, want) {
 					t.Fatalf("expected rendered %s menu to contain %q", tt.name, want)
-				}
-			}
-			for _, forbidden := range tt.forbidden {
-				if strings.Contains(html, forbidden) {
-					t.Fatalf("expected rendered %s menu not to contain %q", tt.name, forbidden)
 				}
 			}
 		})

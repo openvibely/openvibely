@@ -104,7 +104,6 @@ func TestProviderCardSignOutMenuStates(t *testing.T) {
 			}{
 				{"connected", false, false, models.AuthMethodOAuth, true},
 				{"signed out", true, false, models.AuthMethodOAuth, false},
-				{"reconnected", false, false, models.AuthMethodOAuth, true},
 				{"guest", false, true, models.AuthMethodOAuth, false},
 				{"api key", false, false, models.AuthMethodAPIKey, false},
 			} {

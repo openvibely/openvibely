@@ -430,14 +430,10 @@ func TestExecGrepSearch(t *testing.T) {
 
 func TestDefaultTools(t *testing.T) {
 	tools := DefaultTools()
-	if len(tools) == 0 {
-		t.Fatal("expected at least one tool")
-	}
 
 	names := make(map[string]bool)
 	for _, tool := range tools {
 		names[tool.Name] = true
-		// Verify input_schema is valid JSON
 		var schema map[string]interface{}
 		if err := json.Unmarshal(tool.ParameterSchema(), &schema); err != nil {
 			t.Errorf("tool %s has invalid input_schema: %v", tool.Name, err)

@@ -396,7 +396,6 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		for attempt := range 3 {
 			b.waitFor("failed Changes return", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-page-load-error] button:enabled'))`, "true")
 			if attempt == 0 {
-				b.call("Network.enable", map[string]any{}, nil)
 				b.call("Network.setBlockedURLs", map[string]any{"urls": []string{"*/tasks/explorer-task*"}}, nil)
 			} else if attempt == 1 {
 				b.waitFor("dropped Changes request", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "Connection failed")

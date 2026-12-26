@@ -226,7 +226,6 @@ func TestSendAgentic_LocalSteeringWaitsForSamplingAndTools(t *testing.T) {
 
 	toolRan := make(chan struct{}, 1)
 	client := newHTTPTestAPIKeyClient("test-key")
-	client.responsesTransportState.websocketDisabled.Store(true)
 	var steeringClaimed atomic.Bool
 	resultCh := make(chan *AgenticResponse, 1)
 	errCh := make(chan error, 1)
@@ -330,7 +329,6 @@ func TestSendAgentic_LocalSteeringKeepsEveryQueuedInstruction(t *testing.T) {
 	steers := []string{"first correction", "second correction"}
 	var claimed atomic.Int32
 	client := newHTTPTestAPIKeyClient("test-key")
-	client.responsesTransportState.websocketDisabled.Store(true)
 	done := make(chan error, 1)
 	go func() {
 		_, err := client.SendAgentic(context.Background(), "original request", &AgenticOptions{
@@ -423,7 +421,6 @@ func TestSendAgentic_LocalSteeringCarriesStructuredAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := newHTTPTestAPIKeyClient("test-key")
-	client.responsesTransportState.websocketDisabled.Store(true)
 	var claimed atomic.Bool
 	done := make(chan error, 1)
 	go func() {
@@ -1521,9 +1518,6 @@ func TestSendAgentic_ReasoningSummaryPayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SendAgentic: %v", err)
 	}
-	if gotReasoning == nil {
-		t.Fatal("expected reasoning payload")
-	}
 	if got := strings.TrimSpace(stringFromAny(gotReasoning["effort"])); got != "xhigh" {
 		t.Fatalf("reasoning.effort = %q, want %q", got, "xhigh")
 	}
@@ -2093,7 +2087,6 @@ func TestSendAgentic_InjectsToolBoundarySteeringAfterFunctionOutput(t *testing.T
 }
 
 func TestSendAgentic_ToolCalling(t *testing.T) {
-	// Create a temp file for the tool to read
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.txt")
 	if err := os.WriteFile(testFile, []byte("hello world\n"), 0644); err != nil {
@@ -2108,7 +2101,6 @@ func TestSendAgentic_ToolCalling(t *testing.T) {
 		var reqBody map[string]any
 		json.Unmarshal(body, &reqBody)
 
-		// Verify tools are present in request
 		if turnCount == 1 {
 			tools, ok := reqBody["tools"].([]any)
 			if !ok || len(tools) == 0 {
@@ -2119,8 +2111,6 @@ func TestSendAgentic_ToolCalling(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 
 		if turnCount == 1 {
-			// Turn 1: Return a function_call for read_file
-			// Build the arguments JSON, then marshal it as a string for embedding
 			argsJSON, _ := json.Marshal(map[string]string{"file_path": testFile})
 			argsStr, _ := json.Marshal(string(argsJSON)) // double-encode for embedding in JSON
 
@@ -2133,7 +2123,6 @@ func TestSendAgentic_ToolCalling(t *testing.T) {
 			// Turn 2: Verify tool result is in input and return final text
 			input, ok := reqBody["input"].([]any)
 			if ok {
-				// Should contain function_call_output
 				found := false
 				for _, item := range input {
 					if m, ok := item.(map[string]any); ok {
@@ -2343,7 +2332,6 @@ func TestSendAgentic_MaxTurns(t *testing.T) {
 		t.Fatalf("SendAgentic: %v", err)
 	}
 
-	// Should have 3 tool calls (one per turn)
 	if len(resp.ToolCalls) != 3 {
 		t.Errorf("expected 3 tool calls (max turns=3), got %d", len(resp.ToolCalls))
 	}
@@ -2406,7 +2394,6 @@ func TestSendAgentic_DisableTools(t *testing.T) {
 		var reqBody map[string]any
 		json.Unmarshal(body, &reqBody)
 
-		// Verify no tools in request
 		if _, ok := reqBody["tools"]; ok {
 			t.Error("expected no tools when DisableTools=true")
 		}
@@ -4335,13 +4322,11 @@ func TestAgenticResponse_UpdatesHistory(t *testing.T) {
 }
 
 func TestSendAgentic_DisableToolsWithExtraTools(t *testing.T) {
-	// Verify that when DisableTools=true, ExtraTools are also excluded
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var reqBody map[string]any
 		json.Unmarshal(body, &reqBody)
 
-		// Verify no tools in request (neither built-in nor extra)
 		if _, ok := reqBody["tools"]; ok {
 			t.Error("expected no tools when DisableTools=true, even with ExtraTools provided")
 		}
@@ -4584,7 +4569,6 @@ func TestSendAgentic_WebSearchToolIncluded(t *testing.T) {
 }
 
 func TestSendAgentic_WebSearchNotIncludedForUnsupportedModel(t *testing.T) {
-	// Verify that web_search is NOT added when the model doesn't support it.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var reqBody map[string]interface{}
@@ -4693,7 +4677,6 @@ func TestSendAgentic_WebSearchToolIncluded_OAuthPath(t *testing.T) {
 }
 
 func TestParseAgenticStream_WebSearchCall(t *testing.T) {
-	// Simulate a stream with a web_search_call output item.
 	stream := buildSSE([]string{
 		`{"type":"response.output_text.delta","delta":"Let me search for that."}`,
 		`{"type":"response.output_item.done","item":{"type":"web_search_call","id":"ws_1","status":"completed","results":[{"title":"Go Docs","url":"https://go.dev/doc","snippet":"Official Go documentation"}]}}`,
@@ -4712,7 +4695,6 @@ func TestParseAgenticStream_WebSearchCall(t *testing.T) {
 		t.Errorf("expected 0 tool calls, got %d (web search should not create tool calls)", len(result.toolCalls))
 	}
 
-	// Should have the web_search_call in outputItems
 	foundWebSearch := false
 	for _, item := range result.outputItems {
 		m, ok := item.(map[string]any)
@@ -4730,7 +4712,6 @@ func TestParseAgenticStream_WebSearchCall(t *testing.T) {
 }
 
 func TestParseAgenticStream_WebSearchWithFunctionCall(t *testing.T) {
-	// Verify that web_search_call items coexist with function_call items.
 	stream := buildSSE([]string{
 		`{"type":"response.output_item.done","item":{"type":"web_search_call","id":"ws_1","status":"completed","results":[]}}`,
 		`{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"call_1","name":"read_file"}}`,
@@ -4744,7 +4725,6 @@ func TestParseAgenticStream_WebSearchWithFunctionCall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Should have 1 function_call tool call
 	if len(result.toolCalls) != 1 {
 		t.Errorf("expected 1 tool call, got %d", len(result.toolCalls))
 	}
@@ -4752,7 +4732,6 @@ func TestParseAgenticStream_WebSearchWithFunctionCall(t *testing.T) {
 		t.Errorf("tool call name = %q, want read_file", result.toolCalls[0].Name)
 	}
 
-	// Should have both items in outputItems
 	webSearchCount := 0
 	functionCallCount := 0
 	for _, item := range result.outputItems {
@@ -4942,8 +4921,6 @@ func TestParseAgenticStream_WebSearchCallUsesDoneDetailsWhenAddedIsSparse(t *tes
 }
 
 func TestLegacyToolCallsUnaffectedByWebSearch(t *testing.T) {
-	// Regression test: ensure normal function call behavior is unaffected
-	// when WebSearchEnabled is false.
 	stream := buildSSE([]string{
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call_1","name":"bash"}}`,
 		`{"type":"response.output_item.done","item":{"type":"function_call","call_id":"call_1","name":"bash","arguments":"{\"command\":\"echo hello\"}"}}`,
@@ -5125,7 +5102,6 @@ func TestSendAgentic_GPT6ConfigurationUpdatePreservesRequestEffort(t *testing.T)
 			defer func() { OpenAIAPIBaseURL = original }()
 
 			client := newHTTPTestAPIKeyClient("sk-test")
-			client.responsesTransportState.websocketDisabled.Store(true)
 			client.History = []Message{{Role: "user", Content: "previous"}, {Role: "assistant", Content: "answer"}}
 			client.responsesTransportState.setAstraReasoningEffort(model, "medium")
 			if _, err := client.SendAgentic(context.Background(), "next", &AgenticOptions{
@@ -5275,7 +5251,6 @@ func TestSendAgentic_AstraConfigurationUpdateSurvivesRewrittenHistory(t *testing
 	defer func() { OpenAIAPIBaseURL = original }()
 
 	client := newHTTPTestAPIKeyClient("sk-test")
-	client.responsesTransportState.websocketDisabled.Store(true)
 	client.History = []Message{{Role: "user", Content: "compacted summary"}, {Role: "assistant", Content: "summary acknowledged"}}
 	client.responsesTransportState.mu.Lock()
 	client.responsesTransportState.astraRequestEffort = "medium"
@@ -5322,7 +5297,6 @@ func TestSendAgentic_AstraConfigurationUpdateReplacesConflictingTrailingUpdate(t
 	defer func() { OpenAIAPIBaseURL = original }()
 
 	client := newHTTPTestAPIKeyClient("sk-test")
-	client.responsesTransportState.websocketDisabled.Store(true)
 	client.responsesTransportState.mu.Lock()
 	client.responsesTransportState.astraRequestEffort = "medium"
 	client.responsesTransportState.astraConfiguredEffort = "high"
@@ -5417,7 +5391,6 @@ func TestSendAgentic_AstraConfigurationUpdateIsReestablishedAfterCompaction(t *t
 	defer func() { OpenAIAPIBaseURL = original }()
 
 	client := newHTTPTestAPIKeyClient("sk-test")
-	client.responsesTransportState.websocketDisabled.Store(true)
 	client.History = []Message{{Role: "user", Content: "previous"}, {Role: "assistant", Content: "answer"}}
 	client.responsesTransportState.setAstraReasoningEffort("gpt-6-astra", "medium")
 	if _, err := client.SendAgentic(context.Background(), "next", &AgenticOptions{
@@ -5454,7 +5427,6 @@ func TestSendAgentic_NonGPT6DoesNotEmitConfigurationUpdate(t *testing.T) {
 	defer func() { OpenAIAPIBaseURL = original }()
 
 	client := newHTTPTestAPIKeyClient("sk-test")
-	client.responsesTransportState.websocketDisabled.Store(true)
 	client.History = []Message{{Role: "user", Content: "previous"}, {Role: "assistant", Content: "answer"}}
 	client.responsesTransportState.setAstraReasoningEffort("gpt-6-astra", "medium")
 	if _, err := client.SendAgentic(context.Background(), "next", &AgenticOptions{

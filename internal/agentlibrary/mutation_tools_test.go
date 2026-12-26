@@ -512,15 +512,12 @@ func TestMutationTools_FilterFalseForOtherTools(t *testing.T) {
 	}
 }
 
-// Sanity check: nil importer returns nil tools.
 func TestMutationTools_NilImporter(t *testing.T) {
 	if MutationTools(nil, nil) != nil {
 		t.Fatalf("nil importer should produce nil tools")
 	}
 }
 
-// Sanity: an applier error inside the underlying importer is surfaced as an
-// error result that the recorder still captures.
 type erroringRecorder struct{}
 
 func (e *erroringRecorder) Record(context.Context, string, string, string, []byte, *ImportResult, error) error {

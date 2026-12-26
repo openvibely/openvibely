@@ -32,7 +32,6 @@ func TestBrowserFunctional_VideoAttachmentPreviewStableLayout(t *testing.T) {
 	ready := make(chan struct{})
 	var once sync.Once
 	release := func() { once.Do(func() { close(ready) }) }
-	defer release()
 	// Use a codec supported by both Chrome and Chromium; this exercises layout,
 	// not the optional H.264/AAC support covered by the computer image tests.
 	fixture, err := filepath.Abs("testdata/video-preview.webm")

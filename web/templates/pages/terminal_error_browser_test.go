@@ -65,22 +65,6 @@ func installTerminalBrowserPrelude(document string) string {
 	return strings.Replace(document, "<head>", "<head>"+terminalErrorBrowserPrelude(), 1)
 }
 
-func installTerminalBrowserRenderer(browser *composerFocusCDP) {
-	browser.t.Helper()
-	got := browser.evaluate(`(function(){
-window.renderStreamingContent=function(el,text){
-  el.textContent=text;
-  if(window.setChatRawContent)window.setChatRawContent(el,text);else el.setAttribute('data-raw-content',text);
-  return Promise.resolve(true);
-};
-window.renderLiveChatContent=window.renderStreamingContent;
-return 'ready';
-})()`)
-	if got != "ready" {
-		browser.t.Fatalf("install terminal browser renderer: %s", got)
-	}
-}
-
 func installGatedTerminalBrowserRenderer(browser *composerFocusCDP) {
 	browser.t.Helper()
 	// Load the renderer before wrapping it: lazy initialization re-enters

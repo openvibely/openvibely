@@ -117,9 +117,6 @@ func (r *fakeExecutionOutputRepo) AppendOutput(ctx context.Context, id string, o
 	}
 	r.output += output
 	r.mu.Unlock()
-	if r.updated != nil {
-		r.updated <- output
-	}
 	return nil
 }
 

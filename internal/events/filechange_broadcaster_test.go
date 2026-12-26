@@ -17,7 +17,6 @@ func TestFileChangeBroadcaster_PublishAndReceive(t *testing.T) {
 	}
 	defer b.Unsubscribe(sub)
 
-	// Publish event
 	event := FileChangeEvent{
 		Type:     FileModified,
 		TaskID:   "task123",
@@ -28,7 +27,6 @@ func TestFileChangeBroadcaster_PublishAndReceive(t *testing.T) {
 
 	go b.Publish(event)
 
-	// Receive event
 	select {
 	case received := <-sub:
 		if received.TaskID != "task123" {
@@ -46,7 +44,6 @@ func TestFileChangeBroadcaster_MaxSubscribers(t *testing.T) {
 	const limit = 3
 	b := NewFileChangeBroadcasterWithLimit(limit)
 
-	// Subscribe up to the limit
 	subs := make([]FileChangeSubscriber, limit)
 	for i := 0; i < limit; i++ {
 		sub, err := b.Subscribe()
@@ -56,18 +53,15 @@ func TestFileChangeBroadcaster_MaxSubscribers(t *testing.T) {
 		subs[i] = sub
 	}
 
-	// Next subscribe should fail
 	_, err := b.Subscribe()
 	if err != ErrMaxSubscribers {
 		t.Errorf("expected ErrMaxSubscribers, got %v", err)
 	}
 
-	// Unsubscribe all
 	for _, sub := range subs {
 		b.Unsubscribe(sub)
 	}
 
-	// Should be able to subscribe again
 	sub, err := b.Subscribe()
 	if err != nil {
 		t.Fatalf("Subscribe after unsubscribe failed: %v", err)
@@ -213,7 +207,6 @@ func TestFileChangeEvent_ToSSE(t *testing.T) {
 
 	sse := event.ToSSE()
 
-	// Check SSE format
 	if sse[:6] != "data: " {
 		t.Error("SSE should start with 'data: '")
 	}
@@ -221,7 +214,6 @@ func TestFileChangeEvent_ToSSE(t *testing.T) {
 		t.Error("SSE should end with double newline")
 	}
 
-	// Check JSON content
 	if !contains(sse, `"task_id":"task123"`) {
 		t.Error("SSE should contain task_id")
 	}

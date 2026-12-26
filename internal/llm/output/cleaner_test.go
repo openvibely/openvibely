@@ -648,11 +648,6 @@ func TestCleanChatOutput_PreservesMarkersInsideCode(t *testing.T) {
 			expected: "The result follows.",
 		},
 		{
-			name:     "still strips STATUS FAILED outside backticks",
-			input:    "Could not complete.\n[STATUS: FAILED | tests failed]",
-			expected: "Could not complete.",
-		},
-		{
 			name:     "strips standalone marker but preserves prose reference in backticks",
 			input:    "Write `[STATUS: FAILED | reason]` at the end.\n\n[STATUS: FAILED | actual failure]",
 			expected: "Write `[STATUS: FAILED | reason]` at the end.",

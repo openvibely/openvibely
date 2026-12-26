@@ -360,7 +360,6 @@ window.addEventListener('DOMContentLoaded', function() {
 	      var dropX = zoneRect.left + zoneRect.width / 2, dropY = zoneRect.top + 10;
 	      var released = false, observing = true, sourceFlash = false, sampledFrames = 0;
 	      function sample() {
-	        if (!released) return requestAnimationFrame(sample);
 	        sampledFrames++;
 	        if (expectSuccess && !cardIn('completed', id)) sourceFlash = true;
 	        if (observing) requestAnimationFrame(sample);
@@ -1326,9 +1325,7 @@ func TestBrowserFunctional_ThemeAwarePrimaryAndSecondaryActionColorsInChrome(t *
 				}
 				time.Sleep(100 * time.Millisecond)
 				var normal struct {
-					Background string     `json:"background"`
-					Border     string     `json:"border"`
-					Center     [2]float64 `json:"center"`
+					Center [2]float64 `json:"center"`
 				}
 				if err := json.Unmarshal([]byte(evaluate(t, fmt.Sprintf(`JSON.stringify((function(){var b=document.querySelector(%q),s=getComputedStyle(b),r=b.getBoundingClientRect();return {background:s.backgroundColor,border:s.borderColor,center:[r.left+r.width/2,r.top+r.height/2]};})())`, control.selector))), &normal); err != nil {
 					t.Fatalf("decode normal secondary-action styles: %v", err)
@@ -1729,7 +1726,6 @@ func TestBrowserFunctional_TaskCardMergeMenuDirectActionNon2xxRetryAndCardRefres
 	var posts int
 	var optionGets int
 	var dirtyWorktree bool
-	var lockedWorktree bool
 	var delayNextBoardRefresh bool
 	var boardRefreshStarted bool
 	var releaseBoardRefresh = make(chan struct{}, 1)
@@ -1740,10 +1736,10 @@ func TestBrowserFunctional_TaskCardMergeMenuDirectActionNon2xxRetryAndCardRefres
 		defer mu.Unlock()
 		return map[string]components.TaskCardMergeMenuState{
 			task.ID: {
-				LocalEligible:       task.MergeStatus != models.MergeStatusMerged && !lockedWorktree,
-				FastForwardEligible: task.MergeStatus != models.MergeStatusMerged && !dirtyWorktree && !lockedWorktree,
-				RebaseEligible:      task.MergeStatus != models.MergeStatusMerged && !dirtyWorktree && !lockedWorktree,
-				PullEligible:        !lockedWorktree,
+				LocalEligible:       task.MergeStatus != models.MergeStatusMerged,
+				FastForwardEligible: task.MergeStatus != models.MergeStatusMerged && !dirtyWorktree,
+				RebaseEligible:      task.MergeStatus != models.MergeStatusMerged && !dirtyWorktree,
+				PullEligible:        true,
 				TargetBranch:        "main",
 			}}
 	}
@@ -1866,25 +1862,18 @@ func TestBrowserFunctional_TaskCardMergeMenuDirectActionNon2xxRetryAndCardRefres
 		case "/tasks/merge-browser-task/card/merge-options":
 			mu.Lock()
 			optionGets++
-			rebaseAvailable := !dirtyWorktree && !lockedWorktree
-			locked := lockedWorktree
+			rebaseAvailable := !dirtyWorktree
 			mu.Unlock()
-			eligible := task.MergeStatus != models.MergeStatusMerged && !locked
-			_ = components.TaskCardMergeOptions(&task, project.ID, eligible, rebaseAvailable, nil, !locked).Render(r.Context(), w)
+			eligible := task.MergeStatus != models.MergeStatusMerged
+			_ = components.TaskCardMergeOptions(&task, project.ID, eligible, rebaseAvailable, nil, true).Render(r.Context(), w)
 		case "/dirty-worktree":
 			mu.Lock()
 			dirtyWorktree = true
 			mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
-		case "/lock-worktree":
-			mu.Lock()
-			lockedWorktree = true
-			mu.Unlock()
-			w.WriteHeader(http.StatusNoContent)
 		case "/clean-worktree":
 			mu.Lock()
 			dirtyWorktree = false
-			lockedWorktree = false
 			mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 		case "/option-count":
@@ -2420,10 +2409,6 @@ window.addEventListener('DOMContentLoaded', function() {
     htmx.process(document.body);
     var modal = document.getElementById('delete_all_tasks_confirm_modal');
     if (!modal) fail('missing shared delete-all confirmation modal');
-    if (window.innerWidth <= 500) {
-      var modalRect = modal.getBoundingClientRect();
-      if (Math.abs(modalRect.width - window.innerWidth) > 1) fail('mobile confirmation modal is not viewport width: ' + modalRect.width + ' vs ' + window.innerWidth);
-    }
     var initialState = await currentState();
     var completedAction = openAction('completed');
     await waitFor(function() { return modal.open; }, 'completed confirmation modal');

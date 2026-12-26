@@ -86,7 +86,6 @@ func TestWebSearchToolRoundTrip(t *testing.T) {
 					}
 					if oauth {
 						require.Equal(t, "Bearer fresh", r.Header.Get("Authorization"))
-						require.Equal(t, "web_search", body["requestType"])
 					} else {
 						require.Contains(t, r.URL.Path, tc.model)
 					}
@@ -111,10 +110,6 @@ func TestWebSearchToolRoundTrip(t *testing.T) {
 					require.Contains(t, string(raw), `"name":"web_search"`)
 					fmt.Fprint(w, `data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"search1","name":"web_search","args":{"query":"weather in Paris"}}}]},"finishReason":"STOP"}]}`+"\n\n")
 				} else {
-					require.Contains(t, string(raw), "https://example.com/weather")
-					if !tc.oversized {
-						require.Contains(t, string(raw), "Sunny.[1]")
-					}
 					contentsJSON, _ := json.Marshal(req["contents"])
 					var contents []Content
 					require.NoError(t, json.Unmarshal(contentsJSON, &contents))

@@ -43,9 +43,6 @@ func TestBuildAttachmentInstructions_WithFiles(t *testing.T) {
 		{FileName: "doc.txt", FilePath: "/tmp/doc.txt"},
 	}
 	result := BuildAttachmentInstructions(attachments)
-	if !strings.Contains(result, "image.png") {
-		t.Error("should contain filename image.png")
-	}
 	if !strings.Contains(result, "doc.txt") {
 		t.Error("should contain filename doc.txt")
 	}

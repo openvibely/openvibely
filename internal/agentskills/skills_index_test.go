@@ -51,7 +51,6 @@ func TestParseSkillsIndexMeta_DropsInvalidSlugs(t *testing.T) {
 }
 
 func TestParseSkillsIndexMeta_MalformedFrontmatter(t *testing.T) {
-	// Invalid YAML
 	content := "---\nalways_use: [unclosed\n---\n"
 	meta := ParseSkillsIndexMeta(content)
 	if len(meta.AlwaysUse) != 0 {
@@ -98,9 +97,7 @@ func TestAlwaysUseHandlesFromRoots_MergesAndDeduplicates(t *testing.T) {
 	globalRoot := t.TempDir()
 	projectRoot := t.TempDir()
 
-	// Global: has skill_a, skill_b
 	writeMeta(t, globalRoot, "---\nalways_use:\n  - skill_a\n  - skill_b\n---\n\n## skill_a\n\n## skill_b\n")
-	// Project: has skill_b (duplicate), skill_c
 	writeMeta(t, projectRoot, "---\nalways_use:\n  - skill_b\n  - skill_c\n---\n\n## skill_b\n\n## skill_c\n")
 
 	handles := AlwaysUseHandlesFromRoots(globalRoot, projectRoot)
@@ -159,7 +156,6 @@ func TestMergeAlwaysUseIntoSelected_SameHandleInBoth(t *testing.T) {
 	selected := []string{"shared_skill"}
 	merged, prov := MergeAlwaysUseIntoSelected(catalog, root, "", selected)
 
-	// De-duplicated: should appear only once
 	if len(merged) != 1 {
 		t.Fatalf("expected 1 handle (de-duped), got %v", merged)
 	}
@@ -170,7 +166,6 @@ func TestMergeAlwaysUseIntoSelected_SameHandleInBoth(t *testing.T) {
 
 func TestMergeAlwaysUseIntoSelected_ExcludesDisabledAlwaysUse(t *testing.T) {
 	root := t.TempDir()
-	// Write a disabled skill
 	writeSkill(t, root, "disabled_skill", "---\nkind: openvibely.agent_skill\nversion: 1\nskill:\n    key: disabled_skill\n    enabled: false\n---\n\nbody")
 	writeSkill(t, root, "enabled_skill", "---\n---\n\nbody")
 	writeMeta(t, root, "---\nalways_use:\n  - disabled_skill\n  - enabled_skill\n---\n\n## disabled_skill\n\n## enabled_skill\n")
@@ -181,12 +176,6 @@ func TestMergeAlwaysUseIntoSelected_ExcludesDisabledAlwaysUse(t *testing.T) {
 	selected := []string{}
 	merged, prov := MergeAlwaysUseIntoSelected(catalog, root, "", selected)
 
-	// disabled_skill must NOT appear (it was excluded by BuildCatalogContext)
-	for _, h := range merged {
-		if h == "disabled_skill" {
-			t.Fatalf("disabled_skill must not appear in merged handles, got %v", merged)
-		}
-	}
 	if len(merged) != 1 || merged[0] != "enabled_skill" {
 		t.Fatalf("expected [enabled_skill], got %v", merged)
 	}

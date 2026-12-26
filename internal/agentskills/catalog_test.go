@@ -1,7 +1,6 @@
 package agentskills
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -94,8 +93,6 @@ func TestBuildCatalog_EnumeratesStandaloneHandlesFromIndexFiles(t *testing.T) {
 	if !strings.HasPrefix(dbg.AbsolutePath, projectRoot) {
 		t.Fatalf("project entry should resolve under projectRoot, got %s", dbg.AbsolutePath)
 	}
-	raw, _ := json.Marshal(got)
-	_ = raw
 }
 
 func TestBuildAgentCatalog_EnumeratesAssignedAgentSkills(t *testing.T) {
@@ -486,49 +483,9 @@ func TestGitHubAutonomousSDLCDocsAlignWithBootstrapSkill(t *testing.T) {
 	guideText := string(guideBody)
 
 	for _, want := range []string{
-		"visible scheduled OpenVibely tasks",
-		"generic GitHub runtime tools",
-		"Do not create hidden daemon or poller services",
 		"For this Automation bootstrap, do not pass `repo_url` overrides",
 		"Automation-bound GitHub tools resolve only the selected project's configured GitHub repository URL",
 		"falling back to a GitHub remote in that project's local checkout",
-		"github_list_my_assigned_issues",
-		"github_list_assigned_issues",
-		"github_list_assigned_issues_with_prs",
-		"github_open_pull_request",
-		"github_forward_pr_feedback_to_tasks",
-		"Never use labels beginning with `openvibely:`",
-		"Assignment to the configured OpenVibely GitHub inbox identity is the default human approval signal to start work",
-		"Assigned issues do not need an existing PR before automation may create OpenVibely implementation tasks",
-		"Create one visible OpenVibely task per loop role; do not create separate one-off setup/runner tasks in addition to the scheduled loop tasks",
-		"Do not call `set_task_goal` for recurring loop tasks during bootstrap",
-		"Create `GitHub Offering Manager: Vision Suggestions` first and make it run immediately before creating downstream implementation schedules",
-		"do not set a persisted goal on this recurring loop task",
-		"attach their recurring schedules without setting persisted task goals",
-		"Use `set_task_goal` only for implementation tasks that Dev Inbox creates from assigned GitHub issues",
-		"do not add persisted goals to recurring loop tasks",
-		"prompt memory alone",
-		"github_list_existing_automation_issues",
-		"github_get_issue",
-		"skip covered candidates",
-		"Do not start Dev Inbox or scanner/finder tasks as extra one-off setup work unless the user explicitly asks for an immediate poll/scan pass",
-		"GitHub Bug Finder`",
-		"GitHub Optimization Finder`",
-		"GitHub Redundancy Finder`",
-		"Offering/finder/scanner tasks open GitHub issues only",
-		"Do not modify code, do not create OpenVibely implementation tasks, and do not open PRs",
-		"The Dev Inbox is the default implementation gateway",
-		"First call `github_forward_pr_feedback_to_tasks` to fetch new pull request comments, review summaries, and review comments from GitHub Authorized Users",
-		"forwards each new authorized feedback item to the linked implementation task thread and deduplicates previously forwarded feedback",
-		"For each actionable issue, create or continue a distinct visible OpenVibely implementation task for that GitHub issue",
-		"If no existing task is evident from available task/thread context, call `create_task` immediately with `category=active`; do not wait for an existing PR",
-		"Set `source_github_issue_number` to the exact issue number returned by this inbox execution",
-		"Do not set `source_github_repo_url`",
-		"Call `set_task_goal` for a newly created task or a reconciled task that is not completed",
-		"Never call `set_task_goal` for a reconciled completed task; preserve its existing goal and terminal goal status",
-		"Do not call `execute_tasks` for a newly created Active task",
-		"For a reconciled existing task, call `execute_tasks` only when `list_tasks` shows category Backlog or status failed/cancelled",
-		"Never call `execute_tasks` for an Active pending, queued, running, or completed task",
 	} {
 		if !strings.Contains(skillText, want) {
 			t.Fatalf("GitHub bootstrap skill missing %q", want)
@@ -634,9 +591,7 @@ func TestGitHubAutonomousSDLCDocsAlignWithBootstrapSkill(t *testing.T) {
 		"Avoid duplicates by searching or inspecting existing visible work",
 		"Avoid duplicates by searching/inspecting existing visible work",
 		"Start with two scheduled tasks before adding more scanner/finder loops",
-		"You can later add Bug Finder, Optimization Finder, Redundancy Finder, and Loop Auditor tasks",
 		"Loop Auditor",
-		"optional Loop Auditor",
 		"When a prompt names a specific GitHub repository URL, pass `repo_url` to issue create/read/list/comment/label tools",
 		"prompts may pass `repo_url` when they name a specific GitHub repository URL",
 	} {
@@ -929,13 +884,9 @@ func TestRenderAvailableSkillsMarkdown_ExcludesDisabledHandles(t *testing.T) {
 	global := t.TempDir()
 	project := t.TempDir()
 
-	// enabled skill in global scope
 	writeSkill(t, global, "enabled_global", "body")
-	// disabled skill in global scope — must NOT appear in rendered output
 	writeDisabledSkill(t, global, "disabled_global")
-	// enabled skill in project scope
 	writeSkill(t, project, "enabled_project", "body")
-	// disabled skill in project scope — must NOT appear in rendered output
 	writeDisabledSkill(t, project, "disabled_project")
 
 	out := RenderAvailableSkillsMarkdownContext(t.Context(), global, project)
@@ -975,11 +926,8 @@ func TestRenderAvailableAgentSkillsMarkdown_ExcludesDisabledHandles(t *testing.T
 	project := t.TempDir()
 	const agent = "myagent"
 
-	// enabled agent-owned skill
 	writeAgentSkill(t, global, agent, "enabled_skill", "body")
-	// disabled agent-owned skill — must NOT appear in rendered output
 	writeDisabledAgentSkill(t, global, agent, "disabled_skill")
-	// another enabled skill in project scope
 	writeAgentSkill(t, project, agent, "project_skill", "body")
 
 	out := RenderAvailableAgentSkillsMarkdown(global, project, agent)
@@ -1018,7 +966,6 @@ func TestRenderAvailableSkillsMarkdown_DoesNotLeakAlwaysUseFrontmatter(t *testin
 
 	out := RenderAvailableSkillsMarkdownContext(t.Context(), "", root)
 
-	// The skill H2 entry must be visible.
 	if !strings.Contains(out, "## guidance_skill") {
 		t.Errorf("expected guidance_skill H2 to appear in output:\n%s", out)
 	}

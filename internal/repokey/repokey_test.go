@@ -65,7 +65,6 @@ func TestForPrefersSavedURLThenUpstreamThenOrigin(t *testing.T) {
 	if got := For("", filepath.Join(dir, "missing")); got != "" {
 		t.Fatalf("missing = %q", got)
 	}
-	_ = os.RemoveAll(wt)
 }
 
 func TestIdentityUsesGitConfigSyntax(t *testing.T) {

@@ -1197,13 +1197,6 @@ func TestBinaryInstallerTimeoutDoesNotAuthorizeLatePendingHelper(t *testing.T) {
 	}
 }
 
-func TestPackagedUpdateHelperLiveParentProcess(t *testing.T) {
-	if os.Getenv("OPENVIBELY_TEST_LIVE_PARENT") != "1" {
-		return
-	}
-	time.Sleep(time.Minute)
-}
-
 func TestPackagedUpdateHelperAuthorizedParentExitFailurePublishesCancellation(t *testing.T) {
 	originalWaitForProcessExit := waitForProcessExit
 	t.Cleanup(func() { waitForProcessExit = originalWaitForProcessExit })

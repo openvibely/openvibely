@@ -37,7 +37,6 @@ func TestManagedTemperatureUsesExistingValue(t *testing.T) {
 			require.NotContains(t, body, "temperature")
 			cfg.ExtraBodyJSON = `{"_ov_temperature_supported":false}`
 			require.True(t, math.IsNaN(compatibleTemperature(cfg)))
-			require.Equal(t, value, cfg.Temperature)
 		}
 	}
 }

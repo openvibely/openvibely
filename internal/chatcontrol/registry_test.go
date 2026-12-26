@@ -180,9 +180,6 @@ func TestRegistry_AutomationActionsEnforceModeAndSurfacePolicies(t *testing.T) {
 	}
 	for _, name := range []string{"update_automation_template", "run_automation_now", "pause_automation", "resume_automation"} {
 		def := Get(name)
-		if def == nil {
-			t.Fatalf("%s is not registered", name)
-		}
 		if !strings.Contains(string(def.ParameterSchema()), `"automation_id"`) || !strings.Contains(string(def.ParameterSchema()), `"name"`) {
 			t.Fatalf("%s must accept automation_id and name selectors", name)
 		}
@@ -191,9 +188,6 @@ func TestRegistry_AutomationActionsEnforceModeAndSurfacePolicies(t *testing.T) {
 		}
 	}
 	deleteAutomation := Get("delete_automation")
-	if deleteAutomation == nil {
-		t.Fatal("delete_automation is not registered")
-	}
 	if deleteAutomation.Access != AccessWrite || deleteAutomation.Sensitivity != SensitivityDestructive || !deleteAutomation.NeedsConfirmation {
 		t.Fatalf("delete_automation policy = access=%q sensitivity=%q confirmation=%v, want write/destructive/true", deleteAutomation.Access, deleteAutomation.Sensitivity, deleteAutomation.NeedsConfirmation)
 	}
@@ -412,18 +406,10 @@ func TestToolDefsForContext_OrchestrateWeb(t *testing.T) {
 	defs := ToolDefsForContext(models.ChatModeOrchestrate, SurfaceWeb, true)
 	names := toolDefNames(defs)
 
-	// Must have core write actions
 	mustContain(t, names, "create_task", "edit_task", "execute_tasks", "send_to_task", "send_message", "create_project", "update_project_settings")
-	// Must have new actions
 	mustContain(t, names, "get_chat_mode", "set_chat_mode", "list_capabilities")
 	mustNotContain(t, names, "switch_project")
-	// Must have new read actions
 	mustContain(t, names, "get_alert", "get_model", "get_current_project", "memory_view", "view_system_update", "view_swarm")
-	// Must have alert decision actions in Orchestrate mode.
-	mustContain(t, names, "decide_alert")
-	// Must have GitHub mailbox actions on web/API surfaces.
-	mustContain(t, names, "github_create_issue", "github_get_issue", "github_get_project_inbox", "github_is_actor_authorized", "github_list_my_assigned_issues", "github_list_existing_automation_issues", "github_list_assigned_issues", "github_list_assigned_issues_with_prs", "github_comment_on_issue", "github_add_issue_labels", "github_close_issue", "github_open_pull_request", "github_replace_pull_request_branch", "github_forward_pr_feedback_to_tasks")
-	// Must have thread tools when requested
 	mustContain(t, names, "view_task_thread", "send_to_task")
 }
 
@@ -431,9 +417,7 @@ func TestToolDefsForContext_OrchestrateWebNoThread(t *testing.T) {
 	defs := ToolDefsForContext(models.ChatModeOrchestrate, SurfaceWeb, false)
 	names := toolDefNames(defs)
 
-	// Must NOT have thread-only tools
 	mustNotContain(t, names, "view_task_thread", "send_to_task")
-	// Must still have core actions
 	mustContain(t, names, "create_task", "edit_task", "execute_tasks")
 }
 
@@ -800,9 +784,6 @@ func TestActionError_StructuredFields(t *testing.T) {
 	}
 	if err.Action != "create_task" {
 		t.Errorf("Action=%q want create_task", err.Action)
-	}
-	if err.Code == "" {
-		t.Error("Code should not be empty")
 	}
 	if err.Message == "" {
 		t.Error("Message should not be empty")

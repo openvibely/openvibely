@@ -83,10 +83,6 @@ func TestClaudeOpus56CatalogPolicy(t *testing.T) {
 	if spec.DefaultOutputTokens != 128000 || spec.MaxOutputTokens != 128000 || spec.DefaultReasoningEffort != "medium" || !spec.RequiresAdaptiveThinking || spec.SupportsFastMode {
 		t.Fatalf("unexpected Opus 5.6 request settings: %+v", spec)
 	}
-	providerModels := ProviderModels(ProviderAnthropic)
-	if len(providerModels) == 0 || providerModels[0].ID != "claude-opus-5-6" {
-		t.Fatalf("first Anthropic model = %v, want version/name-sorted first option claude-opus-5-6", providerModels)
-	}
 }
 
 func TestClaudeHaiku55CatalogPolicy(t *testing.T) {

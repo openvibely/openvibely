@@ -47,13 +47,6 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		switch r.URL.Path {
 		case "/ui/preferences":
 			w.WriteHeader(http.StatusNoContent)
-		case "/events/live":
-			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, ": connected\n\n")
-			if flusher, ok := w.(http.Flusher); ok {
-				flusher.Flush()
-			}
-			<-r.Context().Done()
 		case "/tasks":
 			if r.Method == http.MethodPost {
 				w.WriteHeader(http.StatusNoContent) // Model setup guard: no task created.

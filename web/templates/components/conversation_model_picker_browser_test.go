@@ -145,7 +145,6 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 const originalLeft=panel.getBoundingClientRect().left;
 	 const originalTriggerRect=trigger.getBoundingClientRect.bind(trigger);
 	 trigger.getBoundingClientRect=()=>{const r=originalTriggerRect();return {...r,left:r.left-2};};
-	 // Hovering a provider icon immediately switches the right-side model list without clicking.
 	 providers[0].dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
 	 assert(panel.querySelector('.ov-mp-provider[data-provider="Anthropic"]').getAttribute('aria-selected')==='true','hover activates Anthropic rail icon');
 	 assert(panel.querySelectorAll('.ov-mp-pick').length===12,'Anthropic provider lists its 12 models');
@@ -194,7 +193,6 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 const autoIndex=menuRows.findIndex(e=>e.querySelector('[data-model="auto"]'));
 	 const defaultIndex=menuRows.findIndex(e=>e.querySelector('[data-model="default"]'));
 	 assert(firstFavIndex===0&&firstFavIndex<autoIndex&&autoIndex<defaultIndex,'Favorites tab puts pinned models on top above Auto and Default');
-	 // Search across all providers.
 	 const search=panel.querySelector('input');search.value='GPT';search.dispatchEvent(new Event('input'));
 	 const matchingModels=[...panel.querySelectorAll('.ov-mp-pick')].map(button=>button.dataset.model);
 	 assert(matchingModels.slice(0,3).join(',')==='m2,m1,m0','search results use descending version order');
@@ -571,7 +569,6 @@ func TestBrowserFunctional_TaskModelPickerQueuedSnapshot(t *testing.T) {
 	var records []map[string]string
 	release := make(chan struct{})
 	var releaseOnce sync.Once
-	defer releaseOnce.Do(func() { close(release) })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/htmx.js":

@@ -267,7 +267,6 @@ func TestTaskChangesWorktreeContent_MergedStatusWithoutDiffHidesLocalSection(t *
 		t.Fatalf("render failed: %v", err)
 	}
 	out := buf.String()
-	// When merged and no diff remains, local merge options should not appear.
 	if strings.Contains(out, "/worktree/merge") {
 		t.Fatal("did not expect merge endpoint actions when already merged")
 	}
@@ -403,7 +402,6 @@ func TestTaskChangesWorktreeContent_BranchAlreadyMergedHidesLocalSection(t *test
 	if !strings.Contains(out, "file.txt") {
 		t.Fatal("expected preserved diff to remain visible when local merge actions are hidden")
 	}
-	// PR controls remain available even when local integration is complete.
 	if !strings.Contains(out, `data-changes-pr-transport hx-post=`) {
 		t.Fatal("expected PR creation transport when branch is already merged")
 	}

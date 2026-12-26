@@ -176,7 +176,6 @@ func BenchmarkMarshalResponsesWebsocketRequest(b *testing.B) {
 	payload := websocketPayloadFixture(3000)
 	wire, _, properties := incrementalResponsesWebsocketPayload(payload, &ResponsesTransportState{})
 	b.ReportAllocs()
-	b.ResetTimer()
 	for b.Loop() {
 		if _, err := marshalResponsesWebsocketRequest(wire, properties); err != nil {
 			b.Fatal(err)

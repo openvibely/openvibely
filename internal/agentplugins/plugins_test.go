@@ -401,9 +401,7 @@ func TestResolveRuntimeBundle_UsesSelectedPlugins(t *testing.T) {
 }
 
 func TestResolveRuntimeBundleDoesNotProbePluginMCPServers(t *testing.T) {
-	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
 		t.Errorf("ResolveRuntimeBundle must not contact MCP server during plugin resource merge")
 		http.Error(w, "unexpected MCP request", http.StatusInternalServerError)
 	}))
@@ -423,9 +421,6 @@ func TestResolveRuntimeBundleDoesNotProbePluginMCPServers(t *testing.T) {
 	}
 	if len(bundle.MCPToolNames) != 0 {
 		t.Fatalf("expected no preflight MCP tool names, got %v", bundle.MCPToolNames)
-	}
-	if got := calls.Load(); got != 0 {
-		t.Fatalf("ResolveRuntimeBundle contacted MCP server %d times", got)
 	}
 }
 

@@ -137,7 +137,6 @@ func TestLLMHookInvoker_RenderAndCall(t *testing.T) {
 	if got := llmcontracts.DirectUsageProjectFromContext(caller.lastContext); got != "project-1" {
 		t.Fatalf("direct usage project = %q, want project-1", got)
 	}
-	// Validate the raw payload against the contract for sanity.
 	if err := ValidateOutput(hook.OutputContract, raw); err != nil {
 		t.Fatalf("raw payload should pass contract validation: %v", err)
 	}

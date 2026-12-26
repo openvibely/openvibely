@@ -226,11 +226,10 @@ func TestTaskDetailMetrics_StatusBadgeVisibility(t *testing.T) {
 			shouldShowStatus: false,
 		},
 		{
-			name:               "active pending hides execution",
-			status:             models.StatusPending,
-			category:           models.CategoryActive,
-			shouldShowStatus:   false,
-			expectedStatusText: "",
+			name:             "active pending hides execution",
+			status:           models.StatusPending,
+			category:         models.CategoryActive,
+			shouldShowStatus: false,
 		},
 		{
 			name:               "backlog running shows status badge",
@@ -280,18 +279,15 @@ func TestTaskDetailMetrics_StatusBadgeVisibility(t *testing.T) {
 
 			output := buf.String()
 
-			// Check if category badge is always shown
 			if !strings.Contains(output, string(tt.category)) {
 				t.Errorf("expected category %q to be shown", tt.category)
 			}
 
-			// Check if status badge visibility matches expectation
 			hasStatusLabel := strings.Contains(output, "data-live-execution-status") && !strings.Contains(output, "data-timing-row hidden")
 			if hasStatusLabel != tt.shouldShowStatus {
 				t.Errorf("status badge visibility = %v, want %v", hasStatusLabel, tt.shouldShowStatus)
 			}
 
-			// If status should be shown, verify the correct label appears
 			if tt.shouldShowStatus && tt.expectedStatusText != "" {
 				if !strings.Contains(output, tt.expectedStatusText) {
 					t.Errorf("expected status text %q not found in output", tt.expectedStatusText)

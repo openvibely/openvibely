@@ -271,8 +271,6 @@ func TestPackagedRestartCommandPreservesHealthPortForRelaunch(t *testing.T) {
 	var lastErr error
 	for {
 		data, err := os.ReadFile(portFile)
-		lastData = data
-		lastErr = err
 		if err == nil && string(data) == "45678|true" {
 			return
 		}

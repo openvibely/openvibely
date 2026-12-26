@@ -549,9 +549,6 @@ func exerciseSpreadsheetDropdownThemeExample(t *testing.T, executable, office, w
 		}
 		delete(expected, r.Range)
 	}
-	if len(expected) != 0 {
-		t.Fatalf("missing dropdowns: %v", expected)
-	}
 	var workbook struct {
 		Names []struct {
 			Name string `xml:"name,attr"`

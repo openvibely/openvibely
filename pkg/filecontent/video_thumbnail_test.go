@@ -87,7 +87,6 @@ func TestVideoThumbnailsIndependentTasksAndNavigation(t *testing.T) {
 	require.NotNil(t, queuedJob)
 	require.NotNil(t, runningJob)
 
-	// Leave both tasks with no remaining callers, then revisit the running one.
 	stop()
 	require.ErrorIs(t, <-fifth, context.Canceled)
 	leave()

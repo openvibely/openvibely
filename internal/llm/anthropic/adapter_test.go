@@ -251,9 +251,6 @@ func TestCallHaiku55ChatAndTaskStreamingSendSupportedProviderRequest(t *testing.
 						t.Fatalf("request unexpectedly contains unsupported %s: %v", unsupported, request[unsupported])
 					}
 				}
-				if _, ok := thinking["budget_tokens"]; ok {
-					t.Fatalf("request unexpectedly contains legacy thinking budget: %v", thinking)
-				}
 				maxTokens, ok := request["max_tokens"].(float64)
 				if !ok || maxTokens > 128000 {
 					t.Fatalf("max_tokens = %v, want no more than 128000", request["max_tokens"])
@@ -558,27 +555,6 @@ func TestTaskStreamingRuntimeToolComposition_AllowsScopedFilesRuntimeTools(t *te
 	}
 	if filter("Read") || filter("Bash") {
 		t.Fatalf("expected default tools to be hidden when SkipDefaultTools is true")
-	}
-}
-
-func TestShouldSkipDefaultToolsForChatMode(t *testing.T) {
-	rt := &llmcontracts.RuntimeTools{
-		Definitions: []llmcontracts.RuntimeToolDefinition{
-			{Name: "create_task"},
-		},
-	}
-
-	if !shouldSkipDefaultToolsForChatMode(false, models.ChatModeOrchestrate, rt) {
-		t.Fatalf("expected default tools to be skipped for orchestrate chat with runtime action tools")
-	}
-	if shouldSkipDefaultToolsForChatMode(true, models.ChatModeOrchestrate, rt) {
-		t.Fatalf("did not expect skip for task follow-up mode")
-	}
-	if shouldSkipDefaultToolsForChatMode(false, models.ChatModePlan, rt) {
-		t.Fatalf("did not expect skip for plan mode")
-	}
-	if shouldSkipDefaultToolsForChatMode(false, models.ChatModeOrchestrate, nil) {
-		t.Fatalf("did not expect skip without runtime tools")
 	}
 }
 

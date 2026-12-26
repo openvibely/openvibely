@@ -86,7 +86,6 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{})
 				return
 			}
-			r.ParseForm()
 			json.NewEncoder(w).Encode(map[string]any{"session_id": "setup", "connection_id": "oauth-account", "authorization_url": "https://example.test/sign-in", "opened": r.FormValue("provider_connection_id") == "gemini", "manual_callback": r.FormValue("provider_connection_id") == "openai"})
 		case "/models/oauth/setup/status":
 			json.NewEncoder(w).Encode(map[string]any{"connected": true})
@@ -107,7 +106,6 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 						t.Error("settings request lost project scope")
 					}
 					if r.Method == "POST" {
-						r.ParseForm()
 						if r.FormValue("oauth_setup_session") != "setup" {
 							t.Error("save lost staged OAuth session")
 						}
@@ -238,7 +236,6 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 				t.Error("card action must use JSON POST")
 			}
 			if r.URL.Path == "/providers/openai/oauth" {
-				r.ParseForm()
 				if r.FormValue("oauth_setup_session") != "setup" || r.FormValue("oauth_connection_id") != "account" {
 					t.Error("reconnect lost staged account")
 				}

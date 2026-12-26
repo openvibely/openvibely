@@ -216,7 +216,6 @@ func TestSendCompletionsGPT6SolLunaReasoningCompatibility(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var body map[string]any
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				defer r.Body.Close()
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 					t.Fatalf("decode request: %v", err)
 				}
@@ -250,7 +249,6 @@ func TestSendCompletionsGPT6SolLunaReasoningCompatibility(t *testing.T) {
 func TestSendCompletionsGPT6CompatibilityDoesNotAffectCustomProviders(t *testing.T) {
 	var body map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer r.Body.Close()
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatalf("decode request: %v", err)
 		}

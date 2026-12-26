@@ -21,7 +21,6 @@ func TestTaskEvent_ToSSE_IncludesTaskName(t *testing.T) {
 	}
 	sse := event.ToSSE()
 
-	// Verify SSE format
 	if !strings.HasPrefix(sse, "data: ") {
 		t.Error("SSE should start with 'data: '")
 	}
@@ -29,7 +28,6 @@ func TestTaskEvent_ToSSE_IncludesTaskName(t *testing.T) {
 		t.Error("SSE should end with double newline")
 	}
 
-	// Parse the JSON data
 	jsonStr := strings.TrimPrefix(sse, "data: ")
 	jsonStr = strings.TrimSuffix(jsonStr, "\n\n")
 
@@ -68,7 +66,6 @@ func TestTaskEvent_ToSSE_OmitsEmptyTaskName(t *testing.T) {
 		t.Fatalf("failed to parse SSE JSON: %v", err)
 	}
 
-	// task_name should be omitted when empty (omitempty)
 	if _, exists := parsed["task_name"]; exists {
 		t.Error("task_name should be omitted when empty")
 	}
@@ -101,7 +98,6 @@ func TestBroadcaster_MaxSubscribers(t *testing.T) {
 	const limit = 3
 	b := NewBroadcasterWithLimit(limit)
 
-	// Create subscribers up to the limit
 	subs := make([]Subscriber, 0, limit)
 	for i := 0; i < limit; i++ {
 		sub, err := b.Subscribe()
@@ -111,7 +107,6 @@ func TestBroadcaster_MaxSubscribers(t *testing.T) {
 		subs = append(subs, sub)
 	}
 
-	// Next subscribe should fail
 	_, err := b.Subscribe()
 	if err != ErrMaxSubscribers {
 		t.Errorf("expected ErrMaxSubscribers, got: %v", err)
@@ -125,7 +120,6 @@ func TestBroadcaster_MaxSubscribers(t *testing.T) {
 	}
 	b.Unsubscribe(sub)
 
-	// Clean up remaining subscribers
 	for _, s := range subs[1:] {
 		b.Unsubscribe(s)
 	}

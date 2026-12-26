@@ -165,7 +165,6 @@ func TestParseAgenticStreamRejectsMissingTerminalEvent(t *testing.T) {
 }
 
 func TestParseAgenticStream_TextOnly(t *testing.T) {
-	// Simulate a streaming response with only text content
 	stream := buildSSE([]string{
 		`{"type":"message_start","message":{"id":"msg_1","model":"claude-sonnet-4-20250514","usage":{"input_tokens":10}}}`,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
@@ -300,7 +299,6 @@ func TestParseAgenticStream_WithToolUse(t *testing.T) {
 		t.Fatalf("expected 2 content blocks, got %d", len(result.contentBlocks))
 	}
 
-	// First block: text
 	if result.contentBlocks[0].Type != "text" {
 		t.Errorf("block 0 type = %q, want text", result.contentBlocks[0].Type)
 	}
@@ -308,7 +306,6 @@ func TestParseAgenticStream_WithToolUse(t *testing.T) {
 		t.Errorf("block 0 text = %q", result.contentBlocks[0].Text)
 	}
 
-	// Second block: tool_use
 	block := result.contentBlocks[1]
 	if block.Type != "tool_use" {
 		t.Errorf("block 1 type = %q, want tool_use", block.Type)
@@ -320,7 +317,6 @@ func TestParseAgenticStream_WithToolUse(t *testing.T) {
 		t.Errorf("block 1 name = %q, want read_file", block.Name)
 	}
 
-	// Parse the accumulated input JSON
 	var input struct {
 		FilePath string `json:"file_path"`
 	}
@@ -467,7 +463,6 @@ func TestAgenticBlockMarshal(t *testing.T) {
 	if m["content"] != "file contents here" {
 		t.Errorf("content = %v", m["content"])
 	}
-	// Omitted fields should not be present
 	if _, ok := m["text"]; ok {
 		t.Error("text field should be omitted")
 	}
@@ -741,7 +736,6 @@ func TestParseAgenticStream_ThinkingBlock(t *testing.T) {
 		t.Fatalf("expected 2 content blocks, got %d", len(result.contentBlocks))
 	}
 
-	// First block: thinking
 	if result.contentBlocks[0].Type != "thinking" {
 		t.Errorf("block 0 type = %q, want thinking", result.contentBlocks[0].Type)
 	}
@@ -752,7 +746,6 @@ func TestParseAgenticStream_ThinkingBlock(t *testing.T) {
 		t.Errorf("block 0 signature = %q, want sig_123", result.contentBlocks[0].Signature)
 	}
 
-	// Second block: text
 	if result.contentBlocks[1].Type != "text" {
 		t.Errorf("block 1 type = %q, want text", result.contentBlocks[1].Type)
 	}
@@ -767,7 +760,6 @@ func TestParseAgenticStream_ThinkingBlock(t *testing.T) {
 }
 
 func TestParseAgenticStream_MaxTokensTruncation(t *testing.T) {
-	// When the model hits max_tokens, stop_reason is "max_tokens"
 	stream := buildSSE([]string{
 		`{"type":"message_start","message":{"id":"msg_1","model":"claude-sonnet-4-20250514","usage":{"input_tokens":10}}}`,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
@@ -795,7 +787,6 @@ func TestParseAgenticStream_MaxTokensTruncation(t *testing.T) {
 }
 
 func TestParseAgenticStream_CompactionBlock(t *testing.T) {
-	// Simulate a streaming response that includes a compaction block
 	stream := buildSSE([]string{
 		`{"type":"message_start","message":{"id":"msg_1","model":"claude-sonnet-4-20250514","usage":{"input_tokens":160000}}}`,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"compaction"}}`,
@@ -876,7 +867,6 @@ func TestParseAgenticStream_CompactionBlockFailed(t *testing.T) {
 }
 
 func TestParseAgenticStream_NoCompaction(t *testing.T) {
-	// Normal response without compaction — verify compaction is nil
 	stream := buildSSE([]string{
 		`{"type":"message_start","message":{"id":"msg_1","model":"claude-sonnet-4-20250514","usage":{"input_tokens":5000}}}`,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
@@ -1052,13 +1042,11 @@ func TestSendAgentic_CompactionRoundTrip(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		turnCount++
 
-		// Verify beta header includes server-side compaction.
 		betaHeader := r.Header.Get("anthropic-beta")
 		if !strings.Contains(betaHeader, CompactionBetaHeader) {
 			t.Errorf("missing compaction beta header, got: %s", betaHeader)
 		}
 
-		// Verify context_management is in the request body
 		body, _ := io.ReadAll(r.Body)
 		var reqBody map[string]interface{}
 		json.Unmarshal(body, &reqBody)
@@ -1078,15 +1066,12 @@ func TestSendAgentic_CompactionRoundTrip(t *testing.T) {
 			// Turn 1: Return compaction + tool_use
 			events := []string{
 				`{"type":"message_start","message":{"id":"msg_1","model":"claude-sonnet-4-20250514","usage":{"input_tokens":160000}}}`,
-				// Compaction block
 				`{"type":"content_block_start","index":0,"content_block":{"type":"compaction"}}`,
 				`{"type":"content_block_delta","index":0,"delta":{"type":"compaction_delta","content":"Summary of prior context."}}`,
 				`{"type":"content_block_stop","index":0}`,
-				// Text block
 				`{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
 				`{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Let me check."}}`,
 				`{"type":"content_block_stop","index":1}`,
-				// Tool use
 				`{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"bash"}}`,
 				`{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"command\": \"echo hello\"}"}}`,
 				`{"type":"content_block_stop","index":2}`,
@@ -1118,7 +1103,6 @@ func TestSendAgentic_CompactionRoundTrip(t *testing.T) {
 				t.Errorf("compaction block = %#v", block)
 			}
 
-			// Return final response
 			events := []string{
 				`{"type":"message_start","message":{"id":"msg_2","model":"claude-sonnet-4-20250514","usage":{"input_tokens":5000,"cache_creation_input_tokens":2000,"cache_read_input_tokens":3000}}}`,
 				`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
@@ -1134,7 +1118,6 @@ func TestSendAgentic_CompactionRoundTrip(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Override the API host for testing
 	origHost := AnthropicAPIHost
 	AnthropicAPIHost = server.URL
 	defer func() { AnthropicAPIHost = origHost }()
@@ -1304,9 +1287,6 @@ func TestSendAgentic_CompactionStateReplaysAcrossExecutions(t *testing.T) {
 				t.Fatalf("missing restored environment after compaction: %#v", replayedMessages)
 			}
 			replayedMessages = append(replayedMessages[:2], replayedMessages[3:]...)
-			if len(replayedMessages) != 4 {
-				t.Fatalf("replayed messages = %#v, want compacted assistant, tool result, final assistant, and current user", replayedMessages)
-			}
 			if replayedMessages[0]["role"] != "assistant" || replayedMessages[1]["role"] != "user" || replayedMessages[2]["role"] != "assistant" || replayedMessages[3]["role"] != "user" {
 				t.Fatalf("replayed message roles = %#v", replayedMessages)
 			}
@@ -1338,13 +1318,11 @@ func TestSendAgentic_CompactionStateReplaysAcrossExecutions(t *testing.T) {
 
 func TestSendAgentic_NoCompactionWhenDisabled(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Verify compaction beta header is NOT present.
 		betaHeader := r.Header.Get("anthropic-beta")
 		if strings.Contains(betaHeader, CompactionBetaHeader) {
 			t.Error("compaction beta header should not be present when disabled")
 		}
 
-		// Verify context_management is NOT in request body
 		body, _ := io.ReadAll(r.Body)
 		var reqBody map[string]interface{}
 		json.Unmarshal(body, &reqBody)
@@ -2266,9 +2244,6 @@ func buildSSE(events []string) string {
 	return sb.String()
 }
 
-// devNull is an io.Reader that returns EOF immediately.
-var _ io.Reader = strings.NewReader("")
-
 func TestAgenticRequestMarshalJSON_WithRawTools(t *testing.T) {
 	// Verify that rawTools overrides Tools in JSON output.
 	clientTools := []ToolDefinition{
@@ -2308,7 +2283,6 @@ func TestAgenticRequestMarshalJSON_WithRawTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Check tools array
 	var tools []map[string]interface{}
 	if err := json.Unmarshal(m["tools"], &tools); err != nil {
 		t.Fatalf("unmarshal tools: %v", err)
@@ -2339,7 +2313,6 @@ func TestAgenticRequestMarshalJSON_WithRawTools(t *testing.T) {
 }
 
 func TestAgenticRequestMarshalJSON_WithoutRawTools(t *testing.T) {
-	// Verify that normal serialization works when rawTools is nil.
 	req := agenticRequest{
 		Model:     "claude-sonnet-4-20250514",
 		MaxTokens: 4096,
@@ -2716,7 +2689,6 @@ func TestSendAgentic_URLPromptCodeExecRateLimitDoesNotForceProviderWebRetry(t *t
 }
 
 func TestParseAgenticStream_ServerToolUse(t *testing.T) {
-	// Simulate a stream with server_tool_use (web search) content blocks.
 	stream := buildSSE([]string{
 		`{"type":"message_start","message":{"id":"msg_1","model":"claude-sonnet-4-20250514","usage":{"input_tokens":15}}}`,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"stu_1","name":"web_search_20250305"}}`,
@@ -2740,7 +2712,6 @@ func TestParseAgenticStream_ServerToolUse(t *testing.T) {
 		t.Fatalf("expected 2 content blocks, got %d", len(result.contentBlocks))
 	}
 
-	// First block should be server_tool_use
 	block := result.contentBlocks[0]
 	if block.Type != "server_tool_use" {
 		t.Errorf("block[0].type = %q, want server_tool_use", block.Type)
@@ -2751,7 +2722,6 @@ func TestParseAgenticStream_ServerToolUse(t *testing.T) {
 	if block.ID != "stu_1" {
 		t.Errorf("block[0].id = %q, want stu_1", block.ID)
 	}
-	// Verify input was accumulated
 	var input map[string]string
 	if err := json.Unmarshal(block.Input, &input); err != nil {
 		t.Fatalf("unmarshal input: %v", err)
@@ -2760,7 +2730,6 @@ func TestParseAgenticStream_ServerToolUse(t *testing.T) {
 		t.Errorf("input.query = %q, want %q", input["query"], "Go documentation")
 	}
 
-	// Second block should be text
 	if result.contentBlocks[1].Type != "text" {
 		t.Errorf("block[1].type = %q, want text", result.contentBlocks[1].Type)
 	}
@@ -2793,11 +2762,9 @@ func TestParseAgenticStream_ServerToolUseNotInToolCalls(t *testing.T) {
 		t.Fatalf("expected 2 content blocks, got %d", len(result.contentBlocks))
 	}
 
-	// First should be server_tool_use
 	if result.contentBlocks[0].Type != "server_tool_use" {
 		t.Errorf("block[0].type = %q, want server_tool_use", result.contentBlocks[0].Type)
 	}
-	// Second should be regular tool_use
 	if result.contentBlocks[1].Type != "tool_use" {
 		t.Errorf("block[1].type = %q, want tool_use", result.contentBlocks[1].Type)
 	}

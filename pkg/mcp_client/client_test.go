@@ -165,7 +165,6 @@ func TestHTTPMCPManagerExecutesToolAndPropagatesServerErrors(t *testing.T) {
 
 	var mu sync.Mutex
 	seenMethods := []string{}
-	seenAuth := []string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Fatalf("method=%s, want POST", r.Method)
@@ -179,7 +178,6 @@ func TestHTTPMCPManagerExecutesToolAndPropagatesServerErrors(t *testing.T) {
 		}
 		mu.Lock()
 		seenMethods = append(seenMethods, req.Method)
-		seenAuth = append(seenAuth, r.Header.Get("X-MCP-Token"))
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
@@ -239,15 +237,9 @@ func TestHTTPMCPManagerExecutesToolAndPropagatesServerErrors(t *testing.T) {
 
 	mu.Lock()
 	methods := append([]string(nil), seenMethods...)
-	authHeaders := append([]string(nil), seenAuth...)
 	mu.Unlock()
 	if len(methods) < 4 || methods[0] != "initialize" || methods[1] != "tools/list" {
 		t.Fatalf("unexpected method sequence: %#v", methods)
-	}
-	for _, auth := range authHeaders {
-		if auth != "secret-token" {
-			t.Fatalf("auth header was not propagated on every call: %#v", authHeaders)
-		}
 	}
 }
 

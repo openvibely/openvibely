@@ -53,8 +53,6 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 		case "/chat/input-requests":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"input_requests":[]}`))
-		case "/auth/me":
-			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}

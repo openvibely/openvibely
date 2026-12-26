@@ -89,7 +89,6 @@ func BenchmarkDirectCheckpointEncoding(b *testing.B) {
 				items[i] = map[string]any{"role": "user", "content": strings.Repeat("A", (11<<20)/count)}
 			}
 			b.ReportAllocs()
-			b.ResetTimer()
 			for b.Loop() {
 				field, err := PrepareItems("messages", items)
 				if err != nil {

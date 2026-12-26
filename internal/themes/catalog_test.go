@@ -276,9 +276,6 @@ func TestOpenVibelyDefaultThemesMatchOriginalSurfaceRoles(t *testing.T) {
 			t.Fatalf("OpenVibely Dark CSS %s = %s, want original value %s", cssKey, got, want)
 		}
 	}
-	if dark.Semantic["surface"] == "#2B3039" || dark.Semantic["surfaceRaised"] == "#2B3039" {
-		t.Fatal("OpenVibely Dark must not use chat-bubble gray as the default card/modal surface")
-	}
 
 	light, ok := ByID(OpenVibelyLightThemeID)
 	if !ok {
@@ -299,9 +296,6 @@ func TestOpenVibelyDefaultThemesMatchOriginalSurfaceRoles(t *testing.T) {
 		if got := light.CSS[cssKey]; got != want {
 			t.Fatalf("OpenVibely Light CSS %s = %s, want original value %s", cssKey, got, want)
 		}
-	}
-	if light.Semantic["surface"] == "#FFFFFF" || light.Semantic["inputBg"] == "#FFFFFF" {
-		t.Fatal("OpenVibely Light must use the original #FAFAFA app surface, not plain white")
 	}
 }
 

@@ -141,8 +141,6 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				}
 				if scenario.pending {
 					b.evaluate(`var f=document.getElementById('shared-chat-form');var realFetch=window.fetch;window.fetch=function(url,options){if(String(url).startsWith('/chat/attachments?'))return new Promise(function(){});return realFetch(url,options)};var dt=new DataTransfer();dt.items.add(new File(['new file'],'second.txt',{type:'text/plain'}));var fi=f.querySelector('input[type=file]');fi.files=dt.files;fi.dispatchEvent(new Event('change'));'attached'`)
-				}
-				if scenario.pending {
 					b.waitFor("upload pending before regrouping", `String(document.getElementById('shared-chat-form').dataset.destinationAttachmentsPending === 'true' && document.querySelector('#shared-chat-form [name="attachment_session_id"]').value === '')`, "true")
 				}
 				regrouped.Store(true)
