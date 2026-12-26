@@ -43,6 +43,22 @@ func TestBrowserFunctional_SplashAndDitherCompatibleThemeColors(t *testing.T) {
 	colorJS := js[colorStart : colorStart+colorEnd]
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/direct" {
+			// Simulate a ready peer on the same origin, without a referrer or opener.
+			fmt.Fprint(w, `<!doctype html><body><script>
+				const peer = new BroadcastChannel('openvibely.splash');
+				window.fades = 0;
+				document.addEventListener('ov-splash-fading', () => window.fades++);
+				peer.onmessage = e => {
+					if (e.data === 'open?') {
+						window.asked = !!document.getElementById('ov-splash');
+						peer.postMessage('open');
+					}
+					if (e.data === 'open') window.answered = true;
+				};
+			</script>`+splash+`</body>`)
+			return
+		}
 		fmt.Fprint(w, `<!doctype html><html data-theme="dark" style="--ov-primary-action-color:#7480ff;--shell-page:#15191e"><body><div id="desktop-login-transition"></div>`+splash+`<div id="stage"></div><canvas id="probe" width="1" height="1"></canvas><script>`+colorJS+`</script></body></html>`)
 	}))
 	defer server.Close()
@@ -68,5 +84,11 @@ func TestBrowserFunctional_SplashAndDitherCompatibleThemeColors(t *testing.T) {
 			document.body.appendChild(frame);
 			'linked'`)
 		b.waitFor("in-app link skips repeated splash", "String(window.linkSplash)", "skipped")
+	})
+	runComposerFocusCDP(t, chrome, server.URL+"/direct", "splash-open-peer", func(b *composerFocusCDP) {
+		b.waitFor("direct link consults an active tab", "String(window.asked)", "true")
+		b.waitFor("peer skips the repeat animation", "String(!document.getElementById('ov-splash') && window.fades === 1)", "true")
+		b.evaluate("peer.postMessage('open?'); 'ask'")
+		b.waitFor("loaded tab can answer the next one", "String(window.answered)", "true")
 	})
 }
