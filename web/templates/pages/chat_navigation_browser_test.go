@@ -140,6 +140,27 @@ window.addEventListener('DOMContentLoaded', function() {
     await reportResult('progress', 'attachment-uploaded');
 
     var draft = document.getElementById('message-input');
+    var draftKey = 'chat-draft-project-browser';
+    draft.value = 'still typing';
+    draft.dispatchEvent(new Event('input', {bubbles: true}));
+    if (localStorage.getItem(draftKey)) fail('ordinary typing should remain debounced');
+    draft.dispatchEvent(new Event('blur'));
+    if (localStorage.getItem(draftKey) !== draft.value) fail('blur lost pending text');
+    localStorage.setItem(draftKey, 'other tab');
+    draft.dispatchEvent(new Event('blur'));
+    if (localStorage.getItem(draftKey) !== 'other tab') fail('blur overwrote a newer draft without an edit');
+    // The document paste handler inserts text after the editor receives paste.
+    draft.dispatchEvent(new Event('paste', {bubbles: true}));
+    draft.value = 'pasted text';
+    draft.dispatchEvent(new Event('input', {bubbles: true}));
+    await new Promise(function(resolve) { setTimeout(resolve, 0); });
+    if (localStorage.getItem(draftKey) !== draft.value) fail('paste did not save the inserted text');
+    draft.dispatchEvent(new Event('paste', {bubbles: true}));
+    draft.value = 'accepted';
+    draft.dispatchEvent(new Event('input', {bubbles: true}));
+    window.clearChatDraftState();
+    await new Promise(function(resolve) { setTimeout(resolve, 0); });
+    if (localStorage.getItem(draftKey) !== null) fail('paste callback resurrected an accepted draft');
     draft.value = 'unsent browser draft';
     draft.dispatchEvent(new Event('input', {bubbles: true}));
 
