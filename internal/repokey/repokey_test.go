@@ -110,3 +110,27 @@ func TestIdentityUsesGitConfigSyntax(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteURLAppliesInsteadOfRewrite(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	run("config", "url.https://github.com/team/.insteadOf", "work/")
+	run("remote", "add", "origin", "work/app.git")
+	if got := RemoteURL("", dir); got != "https://github.com/team/app.git" {
+		t.Fatalf("expanded remote URL = %q, want https://github.com/team/app.git", got)
+	}
+	if got := For("", dir); got != "github.com/team/app" {
+		t.Fatalf("expanded origin key = %q, want github.com/team/app", got)
+	}
+}
