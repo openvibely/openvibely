@@ -474,6 +474,24 @@ window.fetch=async(url,options)=>{
 		assertHeaderActions()
 		b.waitFor("legacy Edit removed", `String(!document.querySelector('[data-task-detail-edit]'))`, "true")
 		b.evaluate(`window.retainedThread=document.getElementById('task-thread-form'); 'saved'`)
+		b.evaluate(`const reviewer=document.querySelector('[data-options="agent_definition_id"] button').cloneNode();
+reviewer.dataset.value='reviewer';reviewer.textContent='Reviewer';
+document.querySelector('[data-options="agent_definition_id"]').append(reviewer);'ready'`)
+		b.click(`[data-detail-property="agent_definition_id"]`)
+		b.evaluate(`const originalAgentFetch=window.fetch;
+window.fetch=(url,...args)=>{
+ if(!String(url).includes('/details/property')) return originalAgentFetch(url,...args);
+ window.fetch=originalAgentFetch;
+ return Promise.resolve(new Response('Could not assign agent',{status:500}));
+};
+reviewer.addEventListener('click',()=>{
+ window.assignmentSent=new Promise(resolve=>setTimeout(()=>resolve(String(window.fetch===originalAgentFetch)),0));
+},{once:true});'ready'`)
+		b.click(`[data-options="agent_definition_id"] [data-value="reviewer"]`)
+		if b.evaluateAwait(`window.assignmentSent`) != "true" {
+			t.Fatal("agent assignment still waiting on debounce")
+		}
+		b.waitFor("rejected assignment restored", `document.querySelector('[data-detail-property="agent_definition_id"]').dataset.value`, "")
 		b.click(`[data-detail-property="category"]`)
 		b.evaluate(`const originalCategoryFetch = window.fetch;
 window.fetch = (url, ...args) => {
