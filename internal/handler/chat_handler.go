@@ -22,6 +22,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
@@ -114,9 +115,16 @@ func (h *Handler) Chat(c echo.Context) error {
 		}
 	}
 
-	// For HTMX requests, return just the chat content
-	if isHTMX {
-		return render(c, http.StatusOK, pages.ChatContent(agents, chatHistory, currentProjectID, chatAttachmentsByExec, pendingInputs, inputRequests, latestPlanComplete, hasEarlier, limit, optionalString(defaultAgentID)))
+	// History restores need a title and the current chat, including fresh draft bindings.
+	restore := c.Request().Header.Get("HX-History-Restore-Request") == "true"
+	if isHTMX || restore {
+		content := pages.ChatContent(agents, chatHistory, currentProjectID, chatAttachmentsByExec, pendingInputs, inputRequests, latestPlanComplete, hasEarlier, limit, optionalString(defaultAgentID))
+		if restore {
+			return renderHistory(c, "Chat", templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+				return content.Render(templateui.WithChatScripts(ctx, c.Request().Header, true), w)
+			}))
+		}
+		return render(c, http.StatusOK, content)
 	}
 
 	projects, _ := h.projectSvc.ListSelectorOptions(c.Request().Context())
