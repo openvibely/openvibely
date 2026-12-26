@@ -87,7 +87,8 @@ func TestXDisabledCleanup(t *testing.T) {
 					return
 				}
 			}
-			run, cancel := context.WithCancel(ctx)
+			// The server starts cleanup without a signed-in user or organization.
+			run, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
 			go func() { defer close(done); x.RunDisabledCleanup(run) }()
 			defer func() { cancel(); <-done }()

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,7 +15,7 @@ import (
 )
 
 func TestComposerDestinationModelOptions(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	hub := &remote.Hub{}
 	t.Cleanup(hub.Shutdown)
 	local := teststores.New(t)

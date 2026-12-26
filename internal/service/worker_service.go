@@ -18,6 +18,7 @@ import (
 	"github.com/openvibely/openvibely/internal/memory"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/pkg/agenttools"
 )
@@ -71,7 +72,7 @@ type WorkerService struct {
 	// (success or failure) for low-level post-completion side effects.
 	// Agent/model-driven behavior should prefer lifecycle hooks. Errors thrown
 	// by the callback are logged but never affect task status.
-	onTaskComplete func(task models.Task, executionErr error)
+	onTaskComplete func(ctx context.Context, task models.Task, executionErr error)
 
 	// lifecycleRunner, when set, runs route_task/before_run/after_complete hook
 	// slots around task execution per runbook §Runner Changes.
@@ -160,7 +161,7 @@ func (w *WorkerService) CurrentLifecycleCatalog() *agentskills.Catalog {
 // SetOnTaskComplete registers a callback invoked after every task completion.
 // Prefer lifecycle hooks for agent/model-driven post-completion behavior; use
 // this only for low-level side effects that should not block the worker pool.
-func (w *WorkerService) SetOnTaskComplete(fn func(task models.Task, executionErr error)) {
+func (w *WorkerService) SetOnTaskComplete(fn func(ctx context.Context, task models.Task, executionErr error)) {
 	w.onTaskComplete = fn
 }
 
@@ -253,7 +254,7 @@ func (w *WorkerService) ReconcileReservedTasks(ctx context.Context) {
 	if w == nil || w.taskRepo == nil {
 		return
 	}
-	admissions, err := w.taskRepo.ListReservedActiveLaneAdmissions(ctx)
+	admissions, err := w.taskRepo.ListReservedActiveLaneAdmissions(persistence.WithServerMaintenance(ctx))
 	if err != nil {
 		applog.Infof("[worker] reserved task reconciliation failed: %v", err)
 		return
@@ -439,7 +440,8 @@ func (w *WorkerService) dispatchNext() {
 		// Prune stale tasks before checking capacity. A full global pool must not
 		// keep cancelled, demoted, or otherwise invalid queue entries alive forever.
 		if w.taskRepo != nil {
-			dbTask, err := w.taskRepo.GetByID(context.Background(), task.ID)
+			maintenance := persistence.WithServerMaintenance(context.Background())
+			dbTask, err := w.taskRepo.GetByID(maintenance, task.ID)
 			validStatus := dbTask != nil && dbTask.Status == models.StatusPending
 			if ordinaryReserved {
 				// Calendar reservations wait in pending; board reservations wait in running.
@@ -451,7 +453,7 @@ func (w *WorkerService) dispatchNext() {
 			if err != nil || dbTask == nil || !validStatus ||
 				(dbTask.Category != models.CategoryActive && dbTask.Category != models.CategoryScheduled) {
 				if ordinaryReserved && w.execRepo != nil {
-					if cancelErr := w.cancelQueuedOrdinaryAndPublish(context.Background(), task.ID, "Task was cancelled or is no longer runnable"); cancelErr != nil {
+					if cancelErr := w.cancelQueuedOrdinaryAndPublish(maintenance, task.ID, "Task was cancelled or is no longer runnable"); cancelErr != nil {
 						applog.Infof("[worker] cancelling stale reserved task=%s failed: %v", task.ID, cancelErr)
 					}
 				}
@@ -484,7 +486,7 @@ func (w *WorkerService) dispatchNext() {
 			// Dependency gating: chained tasks must wait for parent to reach terminal state.
 			// Swarm child tasks are grouped under an active parent and run independently.
 			if dbTask.ParentTaskID != nil && *dbTask.ParentTaskID != "" && !models.IsSwarmChildRole(dbTask.SwarmRole) {
-				parentTask, parentErr := w.taskRepo.GetByID(context.Background(), *dbTask.ParentTaskID)
+				parentTask, parentErr := w.taskRepo.GetByID(persistence.WithServerMaintenance(context.Background()), *dbTask.ParentTaskID)
 				if parentErr == nil && parentTask != nil && !models.IsTerminalStatus(parentTask.Status) {
 					applog.Infof("[worker] dependency gate: task=%s %q waiting on parent=%s (status=%s)",
 						task.ID, task.Title, *dbTask.ParentTaskID, parentTask.Status)
@@ -569,14 +571,14 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			completionAttempted = true
 			applog.Infof("[worker] task panic task=%s %q: %v", task.ID, task.Title, r)
 			if claimed {
-				w.failRunningExecutionsAfterPanic(context.Background(), task.ID, executionErr)
+				w.failRunningExecutionsAfterPanic(persistence.WithServerMaintenance(context.Background()), task.ID, executionErr)
 			}
 			if claimed && w.taskRepo != nil {
-				current, getErr := w.taskRepo.GetByID(context.Background(), task.ID)
+				current, getErr := w.taskRepo.GetByID(persistence.WithServerMaintenance(context.Background()), task.ID)
 				if getErr != nil {
 					applog.Infof("[worker] task=%s status lookup after panic failed: %v", task.ID, getErr)
 				} else if current != nil && current.Status == models.StatusRunning {
-					if updateErr := w.taskRepo.UpdateStatus(context.Background(), task.ID, models.StatusFailed); updateErr != nil {
+					if updateErr := w.taskRepo.UpdateStatus(context.WithoutCancel(taskCtx), task.ID, models.StatusFailed); updateErr != nil {
 						applog.Infof("[worker] task=%s failed status update after panic: %v", task.ID, updateErr)
 					}
 				}
@@ -621,7 +623,7 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 					execRepo = w.llmSvc.execRepo
 				}
 				if execRepo != nil {
-					if current, err := execRepo.GetByID(persistence.WithExecutionPayload(context.Background(), persistence.ExecutionError), prepared.ExecutionID); err == nil && current != nil {
+					if current, err := execRepo.GetByID(persistence.WithExecutionPayload(context.WithoutCancel(taskCtx), persistence.ExecutionError), prepared.ExecutionID); err == nil && current != nil {
 						switch current.Status {
 						case models.ExecCompleted, models.ExecFailed, models.ExecCancelled:
 							status = current.Status
@@ -652,13 +654,42 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 						applog.Infof("[worker] onTaskComplete panic for task=%s: %v", t.ID, r)
 					}
 				}()
-				w.onTaskComplete(t, runErr)
+				// The run has ended, but the callback still acts as its initiator.
+				ctx := context.WithoutCancel(taskCtx)
+				if w.runIdentities != nil && models.IsSwarmChildRole(t.SwarmRole) {
+					if err := w.checkRunPermission(ctx, t); err != nil {
+						applog.Infof("[worker] skipping swarm completion task=%s: %v", t.ID, err)
+						return
+					}
+				}
+				w.onTaskComplete(ctx, t, runErr)
 			}(task, executionErr)
 		}
 
 		// Task finished, slot freed — dispatch next queued task.
 		w.dispatchNext()
 	}()
+
+	closeOnAccessError := func(actor context.Context, expected models.ExecutionStatus, cause error) {
+		changed, err := CloseExecutionOnAccessError(actor, w.taskRepo, task.ID, reservedExecutionID, expected, cause)
+		if err != nil {
+			applog.Infof("[worker] closing task after access check for %s execution %s: %v", task.ID, reservedExecutionID, err)
+			retryReserved = ordinaryReserved && expected == models.ExecQueued
+		} else if changed {
+			status, message := persistence.AccessErrorOutcome(cause)
+			if reservedExecutionID != "" {
+				w.llmSvc.publishExecutionTerminal(reservedExecutionID, status, message)
+			}
+			if status == models.ExecFailed {
+				w.llmSvc.promoteQueuedTaskThreadAfterCompletion(task.ID)
+			}
+			// A failed child still needs parent reconciliation. The deferred
+			// callback rechecks the initiator's access before running.
+			if expected == models.ExecRunning && status == models.ExecFailed && models.IsSwarmChildRole(task.SwarmRole) {
+				completionAttempted = true
+			}
+		}
+	}
 
 	if w.runIdentities != nil {
 		authorizationExecutionID := reservedExecutionID
@@ -674,6 +705,11 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		}
 		if err != nil {
 			executionErr = fmt.Errorf("task execution authorization: %w", err)
+			if !isPrepared && w.taskRepo != nil && (errors.Is(err, persistence.ErrProjectDenied) || errors.Is(err, persistence.ErrOrgDenied)) {
+				closeOnAccessError(authorizedCtx, models.ExecQueued, err)
+			} else if ordinaryReserved {
+				retryReserved = taskCtx.Err() == nil
+			}
 			completionAttempted = false
 			return
 		}
@@ -790,7 +826,7 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			w.dispatchNext()
 			if err := w.acquireWorkerSlots(taskCtx, task.ProjectID, claimedAgentConfigID, false); err != nil {
 				executionErr = fmt.Errorf("acquiring preclaimed task capacity: %w", err)
-				if updateErr := w.taskRepo.UpdateStatus(context.Background(), task.ID, models.StatusFailed); updateErr != nil {
+				if updateErr := w.taskRepo.UpdateStatus(context.WithoutCancel(taskCtx), task.ID, models.StatusFailed); updateErr != nil {
 					applog.Infof("[worker] task=%s failed status update after preclaimed capacity error: %v", task.ID, updateErr)
 				}
 				return
@@ -840,7 +876,7 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			w.dispatchNext()
 			if err := w.acquireWorkerSlots(taskCtx, task.ProjectID, claimedAgentConfigID, false); err != nil {
 				executionErr = fmt.Errorf("acquiring claimed task capacity: %w", err)
-				if updateErr := w.taskRepo.UpdateStatus(context.Background(), task.ID, models.StatusFailed); updateErr != nil {
+				if updateErr := w.taskRepo.UpdateStatus(context.WithoutCancel(taskCtx), task.ID, models.StatusFailed); updateErr != nil {
 					applog.Infof("[worker] task=%s failed status update after capacity error: %v", task.ID, updateErr)
 				}
 				return
@@ -855,6 +891,17 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		task.Status = models.StatusRunning
 	}
 
+	if w.runIdentities != nil {
+		taskCtx = context.WithValue(taskCtx, runGuardKey{}, w)
+		if err := w.checkRunPermission(taskCtx, task); err != nil {
+			executionErr = err
+			completionAttempted = false
+			if !isPrepared && w.taskRepo != nil {
+				closeOnAccessError(taskCtx, models.ExecRunning, err)
+			}
+			return
+		}
+	}
 	if isPrepared {
 		if handled, err := w.runNativeSchedule(taskCtx, task); handled {
 			executionErr = err
@@ -877,6 +924,10 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 	afterCompleteErr := executionErr
 	if taskCtx.Err() != nil {
 		afterCompleteErr = taskCtx.Err()
+	}
+	if errors.Is(executionErr, authz.ErrDenied) || w.runIdentities != nil && w.checkRunPermission(context.WithoutCancel(taskCtx), task) != nil {
+		completionAttempted = false
+		return
 	}
 	turn.AfterComplete(afterCompleteErr, chatContext)
 }
@@ -989,19 +1040,19 @@ func (w *WorkerService) runLifecycleSlotWithExtras(ctx context.Context, when mod
 		}
 		if w.agentRepo != nil {
 			agent, err := w.agentRepo.GetByID(ctx, h.AgentID)
-			if err != nil {
+			if err != nil || agent == nil || !agent.Enabled || agent.ArchivedAt != nil || agent.GeneratedStatus == models.AgentStatusArchived {
 				return false
 			}
-			if agent != nil && obsoleteCuratorHook(agent.SystemKind, h) {
+			if obsoleteCuratorHook(agent.SystemKind, h) {
 				return false
 			}
-			if agent != nil && agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
+			if agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
 				return false
 			}
-			if policy.WorkingDirectory == "worktree" && (agent == nil || agent.SystemKind != "") {
+			if policy.WorkingDirectory == "worktree" && agent.SystemKind != "" {
 				return false
 			}
-			if agent != nil && agent.SystemKind == models.AgentSystemKindSkillCurator && h.When == models.LifecycleAfterComplete {
+			if agent.SystemKind == models.AgentSystemKindSkillCurator && h.When == models.LifecycleAfterComplete {
 				permissions := projectManagedPermissions(ctx, w.projectRepo, task.ProjectID)
 				if !permissions.ReadSkills || !permissions.WriteSkills {
 					return false
@@ -1119,11 +1170,11 @@ func (w *WorkerService) readMemoryIndex(ctx context.Context, task models.Task) (
 	if w == nil || w.projectRepo == nil || task.ProjectID == "" {
 		return "", nil
 	}
-	repoPath := projectRepoPath(ctx, w.projectRepo, task.ProjectID)
-	if repoPath == "" {
+	dir := projectMemoryDir(ctx, projectRepoPath(ctx, w.projectRepo, task.ProjectID))
+	if dir == "" {
 		return "", nil
 	}
-	path := filepath.Join(repoPath, ".openvibely", memory.MemoryDirName, memory.IndexFileName)
+	path := filepath.Join(dir, memory.IndexFileName)
 	data, err := agenttools.RunFileRead(ctx, func(ctx context.Context) ([]byte, error) { return agenttools.ReadRegularFile(ctx, path) })
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -1304,13 +1355,23 @@ func (w *WorkerService) CancelRunningTask(taskID string) bool {
 // cancellation as well: the durable operation only touches unfinished dispatches
 // and the running worker's cancellation path remains authoritative.
 func (w *WorkerService) CancelQueuedTask(ctx context.Context, taskID, message string) error {
+	return w.cancelQueuedTask(ctx, taskID, message, false)
+}
+
+func (w *WorkerService) cancelQueuedTask(ctx context.Context, taskID, message string, projectDeleted bool) error {
 	if w == nil || taskID == "" {
 		return nil
 	}
-	removed := false
-	reservedExecutionID := ""
 	w.mu.Lock()
-	reservedExecutionID = w.reserved[taskID]
+	// Keep the reservation dispatchable if the durable cancellation is denied.
+	// Project deletion already removed the task and its executions.
+	if !projectDeleted && w.reserved[taskID] != "" && w.execRepo != nil {
+		if err := w.cancelQueuedOrdinaryAndPublish(context.WithoutCancel(ctx), taskID, message); err != nil {
+			w.mu.Unlock()
+			return err
+		}
+	}
+	removed := false
 	for i := 0; i < len(w.queue); {
 		if w.queue[i].ID != taskID {
 			i++
@@ -1327,11 +1388,6 @@ func (w *WorkerService) CancelQueuedTask(ctx context.Context, taskID, message st
 	}
 	w.mu.Unlock()
 
-	if reservedExecutionID != "" && w.execRepo != nil {
-		if err := w.cancelQueuedOrdinaryAndPublish(context.WithoutCancel(ctx), taskID, message); err != nil {
-			return err
-		}
-	}
 	if w.automationRepo != nil {
 		if err := w.cancelDispatchesAndPublish(context.WithoutCancel(ctx), w.automationRepo, taskID, message); err != nil {
 			return err
@@ -1397,19 +1453,29 @@ func (w *WorkerService) getProjectMaxWorkers(projectID string) int {
 	if w.projectRepo == nil {
 		return 0
 	}
-	project, err := w.projectRepo.GetByID(context.Background(), projectID)
-	if err != nil || project == nil {
+	reader, ok := w.projectRepo.(persistence.ProjectWorkerLimitReader)
+	if !ok {
 		return 0
 	}
-	if project.MaxWorkers == nil {
+	limit, err := reader.ProjectWorkerLimit(persistence.WithServerMaintenance(context.Background()), projectID)
+	if err != nil {
 		return 0
 	}
-	return *project.MaxWorkers
+	return limit
 }
 
 // resolveAgentConfigID determines which agent config ID will be used for a task.
 // It mirrors the resolution logic in LLMService.ExecuteTask.
 func (w *WorkerService) resolveAgentConfigID(ctx context.Context, task models.Task) string {
+	if _, identified := models.PrincipalFromContext(ctx); !identified {
+		if resolver, ok := w.runIdentities.(runScopeStore); ok {
+			project, org, err := resolver.RunScope(ctx, "task", task.ID)
+			if err != nil || project != task.ProjectID || org == "" {
+				return ""
+			}
+			ctx = persistence.WithMaintenanceOrg(ctx, org)
+		}
+	}
 	if task.AgentID == nil && task.ModelSelection == models.TaskModelAuto && task.SwarmRole == "" && w.llmConfigRepo != nil {
 		id, _ := AutoModelID(ctx, w.llmConfigRepo, task.Prompt, false)
 		return id
@@ -1417,24 +1483,24 @@ func (w *WorkerService) resolveAgentConfigID(ctx context.Context, task models.Ta
 	// Priority 1: Task's assigned agent
 	if task.AgentID != nil && *task.AgentID != "" {
 		if w.llmConfigRepo != nil {
-			agent, err := w.llmConfigRepo.GetByID(ctx, *task.AgentID)
-			if err == nil && agent != nil {
-				return agent.ID
+			exists, err := w.llmConfigRepo.ExistsByID(ctx, *task.AgentID)
+			if err == nil && exists {
+				return *task.AgentID
 			}
 		}
 	}
 	// Priority 2: Project default agent
 	if task.ProjectID != "" && w.projectRepo != nil {
-		project, err := w.projectRepo.GetByID(ctx, task.ProjectID)
-		if err == nil && project != nil && project.DefaultAgentConfigID != nil && *project.DefaultAgentConfigID != "" {
-			return *project.DefaultAgentConfigID
+		id, err := w.projectRepo.GetDefaultAgentConfigID(ctx, task.ProjectID)
+		if err == nil && id != nil && *id != "" {
+			return *id
 		}
 	}
 	// Priority 3: Global default agent
 	if w.llmConfigRepo != nil {
-		agent, err := w.llmConfigRepo.GetDefault(ctx)
-		if err == nil && agent != nil {
-			return agent.ID
+		id, err := w.llmConfigRepo.GetDefaultID(ctx)
+		if err == nil && id != nil {
+			return *id
 		}
 	}
 	return ""
@@ -1486,14 +1552,19 @@ func (w *WorkerService) releaseModelSlot(agentConfigID string) {
 // getModelMaxWorkers returns the max_workers setting for a model config.
 // Returns 0 if no limit is set.
 func (w *WorkerService) getModelMaxWorkers(agentConfigID string) int {
-	if w.llmConfigRepo == nil || agentConfigID == "" {
-		return 0
+	limit, _ := w.modelWorkerLimits(agentConfigID)
+	return limit
+}
+func (w *WorkerService) modelWorkerLimits(id string) (int, int) {
+	reader, ok := w.llmConfigRepo.(persistence.ModelWorkerLimitsReader)
+	if !ok || id == "" {
+		return 0, 0
 	}
-	agent, err := w.llmConfigRepo.GetByID(context.Background(), agentConfigID)
-	if err != nil || agent == nil {
-		return 0
+	limit, timeout, err := reader.ModelWorkerLimits(persistence.WithServerMaintenance(context.Background()), id)
+	if err != nil {
+		return 0, 0
 	}
-	return agent.MaxWorkers
+	return limit, timeout
 }
 
 // AcquireModelSlot blocks until a per-model concurrency slot is available or
@@ -1657,17 +1728,11 @@ func (w *WorkerService) HasModelCapacity(agentConfigID string) bool {
 // GetModelWorkerTimeout returns the worker_timeout setting for a model config.
 // Returns 0 if no timeout is configured or the config can't be found.
 func (w *WorkerService) GetModelWorkerTimeout(agentConfigID string) time.Duration {
-	if w.llmConfigRepo == nil || agentConfigID == "" {
+	_, timeout := w.modelWorkerLimits(agentConfigID)
+	if timeout <= 0 {
 		return 0
 	}
-	agent, err := w.llmConfigRepo.GetByID(context.Background(), agentConfigID)
-	if err != nil || agent == nil {
-		return 0
-	}
-	if agent.WorkerTimeout <= 0 {
-		return 0
-	}
-	return time.Duration(agent.WorkerTimeout) * time.Second
+	return time.Duration(timeout) * time.Second
 }
 
 // Submitted returns a channel that receives tasks as they are submitted.

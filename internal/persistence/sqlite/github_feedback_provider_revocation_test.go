@@ -24,7 +24,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			auth := NewGitHubAuthRepo(db)
 			require.NoError(t, auth.UpsertAuthorizedActor(ctx, reviewer))
 			pr := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42, PRURL: "https://github.com/example/repo/pull/42", PRState: "open"}
-			require.NoError(t, NewTaskPullRequestRepo(db).Upsert(ctx, pr))
+			require.NoError(t, NewTaskPullRequestRepo(db).Upsert(owner, pr))
 			input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, RunExecutionID: execution.ID, Content: "revise"}
 			feedback := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "review", AuthorLogin: "reviewer", Body: "revise", CreatedAt: time.Now()}
 			recorded, err := NewGitHubPRFeedbackRepo(db).RecordForwardedAndQueue(owner, feedback, input)
@@ -33,7 +33,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			inputs := NewThreadInputRepo(db)
 			_, err = inputs.ConvertQueuedToSteering(owner, input.ID, execution.ID, execution.ID)
 			require.NoError(t, err)
-			prepared, err := inputs.PreparePendingTextSteering(ctx, execution.ID, execution.ID)
+			prepared, err := inputs.PreparePendingTextSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID, execution.ID)
 			require.NoError(t, err)
 			require.Len(t, prepared, 1)
 			// Revocation after the provider call must not prevent recording its outcome.
@@ -45,15 +45,15 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			require.NoError(t, err)
 			record := func() error {
 				if state == "legacy_callback" {
-					return inputs.MarkApplied(ctx, input.ID, execution.ID, execution.ID)
+					return inputs.MarkApplied(owner, input.ID, execution.ID, execution.ID)
 				}
-				return inputs.RecordProviderSteering(ctx, []string{input.ID}, "steer", "previous", "response", state)
+				return inputs.RecordProviderSteering(owner, execution.ID, []string{input.ID}, "steer", "previous", "response", state)
 			}
 			require.ErrorContains(t, record(), "snapshot unavailable")
 			var count int
 			require.NoError(t, db.QueryRow(`SELECT count(*) FROM thread_input_provider_steering WHERE thread_input_id=?`, input.ID).Scan(&count))
 			require.Zero(t, count)
-			saved, err := inputs.GetByID(ctx, input.ID)
+			saved, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.ThreadInputPending, saved.InputStatus)
 			_, err = db.Exec(`DROP TRIGGER reject_provider_reviewer`)
@@ -64,10 +64,10 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			require.NoError(t, executions.Create(owner, other))
 			require.ErrorIs(t, inputs.CheckSteeringDelivery(ctx, other.ID, []string{input.ID}), persistence.ErrProjectDenied)
 			require.ErrorIs(t, inputs.CheckSteeringDelivery(ctx, execution.ID, nil), persistence.ErrProjectDenied)
-			require.ErrorIs(t, inputs.MarkApplied(ctx, input.ID, other.ID, other.ID), persistence.ErrProjectDenied)
+			require.ErrorIs(t, inputs.MarkApplied(owner, input.ID, other.ID, other.ID), persistence.ErrProjectDenied)
 			require.NoError(t, NewRunIdentityRepo(db).CheckExecutionGoal(ctx, other.ID, foreign.ID))
 
-			saved, err = inputs.GetByID(ctx, input.ID)
+			saved, err = inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 			require.NoError(t, err)
 			if state == ProviderSteeringAcceptedConfirmed || state == "legacy_callback" {
 				require.Equal(t, models.ThreadInputApplied, saved.InputStatus)
@@ -76,7 +76,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			}
 			require.ErrorIs(t, NewRunIdentityRepo(db).CheckExecutionGoal(ctx, execution.ID, task.ID), persistence.ErrProjectDenied)
 			// Neither queue cleanup nor ambiguous-delivery cleanup can erase the evidence.
-			require.NoError(t, inputs.ClearProviderSteering(ctx, []string{"steer"}))
+			require.NoError(t, inputs.ClearProviderSteering(owner, execution.ID, []string{"steer"}))
 			_, err = db.Exec(`DELETE FROM task_pull_requests WHERE id=?`, pr.ID)
 			require.NoError(t, err)
 			_, err = db.Exec(`DELETE FROM thread_inputs WHERE id=?`, input.ID)

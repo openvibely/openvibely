@@ -25,7 +25,7 @@ import (
 // Scripted HTTP responses exercise actual serialization, tool execution and durable
 // replay; they are not evidence of a live model's skill-selection quality.
 func TestKnowledgeReplayAfterCancellationAndCompaction(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "Document", Category: models.CategoryChat, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))

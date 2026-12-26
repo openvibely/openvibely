@@ -9,6 +9,7 @@ import (
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func TestProjectRuntimePermissionMatrix(t *testing.T) {
 	bob, err := org.Accept(ctx, invite, "runtime-bob", "bob-password-long", "")
 	require.NoError(t, err)
 	project := createProject(t, h, "Runtime project")
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -83,7 +84,7 @@ func TestProjectRuntimePermissionMatrix(t *testing.T) {
 
 func TestProjectRuntimeRejectsForeignObjectsAndRevokedAccess(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h := tc.handler
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	project := createProject(t, h, "Runtime source")

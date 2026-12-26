@@ -69,7 +69,7 @@ func TestInsightsMutationsRecheckAccessAndRollbackAuditFailure(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
 			repo := NewInsightsRepo(db)
-			ctx := t.Context()
+			ctx := persistence.WithServerMaintenance(t.Context())
 			insight := &models.Insight{ProjectID: "default", Type: models.InsightBugPattern, Severity: models.InsightSeverityHigh, Status: models.InsightStatusNew, Title: "original"}
 			require.NoError(t, repo.CreateInsight(ctx, insight))
 			_, err := db.Exec(`INSERT INTO users(id,username) VALUES('editor','editor'); INSERT INTO org_memberships VALUES('default','editor','member'); INSERT INTO project_members VALUES('default','editor','editor')`)
@@ -108,4 +108,80 @@ func TestInsightsMutationsRecheckAccessAndRollbackAuditFailure(t *testing.T) {
 			require.Equal(t, 1, count)
 		})
 	}
+}
+
+func TestInsightsCombinedReportIsolation(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewInsightsRepo(db)
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('second','Second');
+		INSERT INTO org_memberships VALUES ('second','local-owner','owner');
+		INSERT INTO users(id,username) VALUES ('report-viewer','report-viewer');
+		INSERT INTO org_memberships VALUES ('default','report-viewer','member');
+		INSERT INTO project_members VALUES ('default','report-viewer','viewer');
+		INSERT INTO insight_reports (project_id, report_date, summary) VALUES ('__all_projects__', '2026-10-29', 'Legacy summary');`)
+	require.NoError(t, err)
+	other := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	viewer := models.WithPrincipal(t.Context(), models.Principal{UserID: "report-viewer"})
+	original := models.InsightReport{ProjectID: models.AllProjectsID, ReportDate: "2026-10-30", Summary: "First organization"}
+	require.NoError(t, repo.CreateReport(models.WithScopeProjects(owner, []string{"default"}), &original))
+	otherReport := models.InsightReport{ProjectID: models.AllProjectsID, ReportDate: "2026-10-30", Summary: "Second organization"}
+	require.NoError(t, repo.CreateReport(other, &otherReport))
+	reports, err := repo.ListReports(owner, models.AllProjectsID, 10)
+	require.NoError(t, err)
+	require.Len(t, reports, 2)
+	reports, err = repo.ListReports(other, models.AllProjectsID, 10)
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	require.Equal(t, otherReport.ID, reports[0].ID)
+	reports, err = repo.ListReports(viewer, models.AllProjectsID, 10)
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	require.Equal(t, original.ID, reports[0].ID)
+	insight := models.Insight{
+		ProjectID: models.AllProjectsID, Type: models.InsightBugPattern,
+		Severity: models.InsightSeverityHigh, Status: models.InsightStatusNew, Title: "First organization's insight",
+	}
+	require.NoError(t, repo.CreateInsight(models.WithScopeProjects(owner, []string{"default"}), &insight))
+	otherInsight := models.Insight{
+		ProjectID: models.AllProjectsID, Type: insight.Type,
+		Severity: insight.Severity, Status: insight.Status, Title: "Second organization's insight",
+	}
+	require.NoError(t, repo.CreateInsight(other, &otherInsight))
+	for _, ctx := range []context.Context{other, persistence.WithMaintenanceOrg(t.Context(), "second"), t.Context()} {
+		got, err := repo.GetInsight(ctx, models.AllProjectsID, insight.ID)
+		require.NoError(t, err)
+		require.Nil(t, got)
+		exists, err := repo.ExistingInsight(ctx, models.AllProjectsID, insight.Title, insight.Type)
+		require.NoError(t, err)
+		require.False(t, exists)
+		require.ErrorIs(t, repo.UpdateStatus(ctx, models.AllProjectsID, insight.ID, models.InsightStatusResolved), persistence.ErrInsightNotFound)
+		require.ErrorIs(t, repo.DeleteInsight(ctx, models.AllProjectsID, insight.ID), persistence.ErrInsightNotFound)
+	}
+	visible, err := repo.ListByType(other, models.AllProjectsID, insight.Type, 10)
+	require.NoError(t, err)
+	require.Len(t, visible, 1)
+	require.Equal(t, otherInsight.ID, visible[0].ID)
+	got, err := repo.GetInsight(viewer, models.AllProjectsID, insight.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Error(t, repo.UpdateStatus(viewer, models.AllProjectsID, insight.ID, models.InsightStatusResolved))
+	require.Error(t, repo.DeleteInsight(viewer, models.AllProjectsID, insight.ID))
+	got, err = repo.GetInsight(owner, models.AllProjectsID, insight.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, models.InsightStatusNew, got.Status)
+	require.NoError(t, repo.UpdateStatus(owner, models.AllProjectsID, insight.ID, models.InsightStatusResolved))
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='report-viewer'`)
+	require.NoError(t, err)
+	got, err = repo.GetInsight(viewer, models.AllProjectsID, insight.ID)
+	require.NoError(t, err)
+	require.Nil(t, got)
+	reports, err = repo.ListReports(viewer, models.AllProjectsID, 10)
+	require.NoError(t, err)
+	require.Empty(t, reports)
+	reports, err = repo.ListReports(t.Context(), models.AllProjectsID, 10)
+	require.NoError(t, err)
+	require.Empty(t, reports)
+	require.ErrorIs(t, repo.CreateReport(t.Context(), &original), persistence.ErrProjectDenied)
 }

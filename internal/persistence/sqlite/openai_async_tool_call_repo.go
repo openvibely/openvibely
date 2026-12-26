@@ -36,6 +36,14 @@ func scanOpenAIAsyncToolCall(scanner interface{ Scan(...interface{}) error }) (*
 
 const openAIAsyncToolCallColumns = `id, project_id, task_id, execution_id, response_id, call_id, tool_name, arguments_json, status, result, is_error, error_message, deliver_attempts, deadline_at, delivered_at, created_at, updated_at`
 
+func asyncToolCallPredicate(ctx context.Context, edit bool) string {
+	return `EXISTS (SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+		WHERE e.id=openai_async_tool_calls.execution_id
+		AND (openai_async_tool_calls.task_id='' OR openai_async_tool_calls.task_id=t.id)
+		AND (openai_async_tool_calls.project_id='' OR openai_async_tool_calls.project_id=t.project_id)
+		AND ` + scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", edit) + `)`
+}
+
 func (r *OpenAIAsyncToolCallRepo) CreatePending(ctx context.Context, call *models.OpenAIAsyncToolCall) (*models.OpenAIAsyncToolCall, error) {
 	if r == nil || r.db == nil {
 		return nil, fmt.Errorf("OpenAI async tool call repo is unavailable")
@@ -56,26 +64,35 @@ func (r *OpenAIAsyncToolCallRepo) CreatePending(ctx context.Context, call *model
 		call.Status = models.OpenAIAsyncToolCallPending
 	}
 	_, err := execBoundSQLite(ctx, r.db, `INSERT INTO openai_async_tool_calls (id, project_id, task_id, execution_id, response_id, call_id, tool_name, arguments_json, status, deadline_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(execution_id, call_id) DO NOTHING`, call.ID, call.ProjectID, call.TaskID, call.ExecutionID, call.ResponseID, call.CallID, call.ToolName, call.ArgumentsJSON, call.Status, call.DeadlineAt)
+		SELECT ?, t.project_id, t.id, e.id, ?, ?, ?, ?, ?, ?
+		FROM executions e JOIN tasks t ON t.id=e.task_id
+		WHERE e.id=? AND (?='' OR t.id=?) AND (?='' OR t.project_id=?)
+		AND `+scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)+`
+		ON CONFLICT(execution_id, call_id) DO NOTHING`, call.ID, call.ResponseID, call.CallID, call.ToolName, call.ArgumentsJSON, call.Status, call.DeadlineAt, call.ExecutionID, call.TaskID, call.TaskID, call.ProjectID, call.ProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("creating OpenAI async tool call: %w", err)
 	}
-	persisted, err := r.GetByExecutionCallID(ctx, call.ExecutionID, call.CallID)
+	persisted, err := r.getByExecutionCallID(ctx, call.ExecutionID, call.CallID, call.TaskID, call.ProjectID, true)
 	if err != nil {
 		return nil, err
 	}
 	if persisted == nil {
-		return nil, fmt.Errorf("OpenAI async tool call was not persisted")
+		return nil, persistence.ErrProjectDenied
 	}
 	return persisted, nil
 }
 
 func (r *OpenAIAsyncToolCallRepo) GetByExecutionCallID(ctx context.Context, executionID, callID string) (*models.OpenAIAsyncToolCall, error) {
+	return r.getByExecutionCallID(ctx, executionID, callID, "", "", false)
+}
+
+func (r *OpenAIAsyncToolCallRepo) getByExecutionCallID(ctx context.Context, executionID, callID, taskID, projectID string, edit bool) (*models.OpenAIAsyncToolCall, error) {
 	if r == nil || r.db == nil {
 		return nil, nil
 	}
-	call, err := scanOpenAIAsyncToolCall(r.db.QueryRowContext(ctx, `SELECT `+openAIAsyncToolCallColumns+` FROM openai_async_tool_calls WHERE execution_id = ? AND call_id = ?`, executionID, callID))
+	call, err := scanOpenAIAsyncToolCall(r.db.QueryRowContext(ctx, `SELECT `+openAIAsyncToolCallColumns+` FROM openai_async_tool_calls WHERE execution_id = ? AND call_id = ?
+		AND (?='' OR task_id=?) AND (?='' OR project_id=?)
+		AND `+asyncToolCallPredicate(ctx, edit), executionID, callID, taskID, taskID, projectID, projectID))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -100,7 +117,7 @@ func (r *OpenAIAsyncToolCallRepo) listRecoverable(ctx context.Context, execution
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
-	query := `SELECT ` + openAIAsyncToolCallColumns + ` FROM openai_async_tool_calls WHERE status IN ('pending', 'running', 'completed') AND deadline_at > ?`
+	query := `SELECT ` + openAIAsyncToolCallColumns + ` FROM openai_async_tool_calls WHERE status IN ('pending', 'running', 'completed') AND deadline_at > ? AND ` + asyncToolCallPredicate(ctx, false)
 	args := []any{now}
 	if executionID != "" {
 		query += ` AND execution_id = ?`
@@ -125,7 +142,7 @@ func (r *OpenAIAsyncToolCallRepo) listRecoverable(ctx context.Context, execution
 }
 
 func (r *OpenAIAsyncToolCallRepo) ClaimForRun(ctx context.Context, id string, now time.Time) (bool, error) {
-	res, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'running', updated_at = ? WHERE id = ? AND status = 'pending' AND deadline_at > ?`, now, id, now)
+	res, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'running', updated_at = ? WHERE id = ? AND status = 'pending' AND deadline_at > ? AND `+asyncToolCallPredicate(ctx, true), now, id, now)
 	if err != nil {
 		return false, fmt.Errorf("claiming OpenAI async tool call: %w", err)
 	}
@@ -134,7 +151,7 @@ func (r *OpenAIAsyncToolCallRepo) ClaimForRun(ctx context.Context, id string, no
 }
 
 func (r *OpenAIAsyncToolCallRepo) ClaimRecoverableForRun(ctx context.Context, id string, now time.Time) (bool, error) {
-	res, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'running', updated_at = ? WHERE id = ? AND status IN ('pending', 'running') AND deadline_at > ?`, now, id, now)
+	res, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'running', updated_at = ? WHERE id = ? AND status IN ('pending', 'running') AND deadline_at > ? AND `+asyncToolCallPredicate(ctx, true), now, id, now)
 	if err != nil {
 		return false, fmt.Errorf("claiming recoverable OpenAI async tool call: %w", err)
 	}
@@ -147,7 +164,7 @@ func (r *OpenAIAsyncToolCallRepo) MarkCompleted(ctx context.Context, id, result 
 	if isError {
 		isErr = 1
 	}
-	_, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'completed', result = ?, is_error = ?, error_message = '', updated_at = ? WHERE id = ? AND status IN ('pending', 'running', 'completed')`, result, isErr, now, id)
+	_, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'completed', result = ?, is_error = ?, error_message = '', updated_at = ? WHERE id = ? AND status IN ('pending', 'running', 'completed') AND `+asyncToolCallPredicate(ctx, true), result, isErr, now, id)
 	if err != nil {
 		return fmt.Errorf("completing OpenAI async tool call: %w", err)
 	}
@@ -155,7 +172,7 @@ func (r *OpenAIAsyncToolCallRepo) MarkCompleted(ctx context.Context, id, result 
 }
 
 func (r *OpenAIAsyncToolCallRepo) MarkDelivered(ctx context.Context, id string, now time.Time) (bool, error) {
-	res, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'delivered', delivered_at = ?, deliver_attempts = deliver_attempts + 1, updated_at = ? WHERE id = ? AND status = 'completed'`, now, now, id)
+	res, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'delivered', delivered_at = ?, deliver_attempts = deliver_attempts + 1, updated_at = ? WHERE id = ? AND status = 'completed' AND `+asyncToolCallPredicate(ctx, true), now, now, id)
 	if err != nil {
 		return false, fmt.Errorf("delivering OpenAI async tool call: %w", err)
 	}
@@ -164,7 +181,7 @@ func (r *OpenAIAsyncToolCallRepo) MarkDelivered(ctx context.Context, id string, 
 }
 
 func (r *OpenAIAsyncToolCallRepo) MarkProviderRejected(ctx context.Context, id, message string, now time.Time) error {
-	_, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'provider_rejected', error_message = ?, deliver_attempts = deliver_attempts + 1, updated_at = ? WHERE id = ? AND status = 'completed'`, message, now, id)
+	_, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'provider_rejected', error_message = ?, deliver_attempts = deliver_attempts + 1, updated_at = ? WHERE id = ? AND status = 'completed' AND `+asyncToolCallPredicate(ctx, true), message, now, id)
 	if err != nil {
 		return fmt.Errorf("marking OpenAI async tool call provider rejected: %w", err)
 	}
@@ -172,7 +189,7 @@ func (r *OpenAIAsyncToolCallRepo) MarkProviderRejected(ctx context.Context, id, 
 }
 
 func (r *OpenAIAsyncToolCallRepo) MarkStale(ctx context.Context, id, message string, now time.Time) error {
-	_, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'stale', error_message = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'running', 'completed')`, message, now, id)
+	_, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'stale', error_message = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'running', 'completed') AND `+asyncToolCallPredicate(ctx, true), message, now, id)
 	if err != nil {
 		return fmt.Errorf("marking OpenAI async tool call stale: %w", err)
 	}
@@ -180,7 +197,7 @@ func (r *OpenAIAsyncToolCallRepo) MarkStale(ctx context.Context, id, message str
 }
 
 func (r *OpenAIAsyncToolCallRepo) CancelByExecution(ctx context.Context, executionID, message string, now time.Time) (int64, error) {
-	res, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'cancelled', error_message = ?, updated_at = ? WHERE execution_id = ? AND status IN ('pending', 'running', 'completed')`, message, now, executionID)
+	res, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'cancelled', error_message = ?, updated_at = ? WHERE execution_id = ? AND status IN ('pending', 'running', 'completed') AND `+asyncToolCallPredicate(ctx, true), message, now, executionID)
 	if err != nil {
 		return 0, fmt.Errorf("cancelling OpenAI async tool calls: %w", err)
 	}
@@ -200,7 +217,7 @@ func cancelOpenAIAsyncToolCallsForExecution(ctx context.Context, exec sqlExecuto
 }
 
 func (r *OpenAIAsyncToolCallRepo) ExpireDue(ctx context.Context, now time.Time) (int64, error) {
-	res, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'expired', error_message = 'async tool call expired before delivery', updated_at = ? WHERE status IN ('pending', 'running', 'completed') AND deadline_at <= ?`, now, now)
+	res, err := execBoundSQLite(ctx, r.db, `UPDATE openai_async_tool_calls SET status = 'expired', error_message = 'async tool call expired before delivery', updated_at = ? WHERE status IN ('pending', 'running', 'completed') AND deadline_at <= ? AND `+asyncToolCallPredicate(ctx, true), now, now)
 	if err != nil {
 		return 0, fmt.Errorf("expiring OpenAI async tool calls: %w", err)
 	}

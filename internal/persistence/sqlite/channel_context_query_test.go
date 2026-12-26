@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -13,7 +14,7 @@ import (
 
 func TestChannelContextNormalizationQueryShape(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := sqlite.NewStores(db, nil).Tasks
 	taskSvc := service.NewTaskService(taskRepo, nil, nil)
 
@@ -218,7 +219,7 @@ func assertChannelVisionCompactStatement(t *testing.T, statements []string) {
 func TestChannelModelSelectionQueryShape(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := sqlite.NewStores(db, nil).LLMConfigs
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	counter.SetEnabled(true)
 	if _, err := repo.ListChatSelectionOptions(ctx); err != nil {
 		t.Fatal(err)
@@ -238,7 +239,7 @@ func TestChannelTaskContextProjectionOmitsFullDetailColumns(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := sqlite.NewStores(db, nil).Tasks
 	counter.SetEnabled(true)
-	if _, err := repo.ListChatContextByProject(t.Context(), "default"); err != nil {
+	if _, err := repo.ListChatContextByProject(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default"); err != nil {
 		t.Fatal(err)
 	}
 	counter.SetEnabled(false)
