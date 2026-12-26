@@ -8033,7 +8033,7 @@ func TestHandler_TaskThreadSend_DeferredHistoryLoad_BoundsInitialRead(t *testing
 // slots or calls ListByTaskChronological. This is the regression guard for the
 // hang-on-large-thread-history bug.
 func TestHandler_TaskThreadSend_DeferredHistoryLoad_HandlerReturnsBeforeModelCall(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
+	h, e, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil // skip slot acquisition
 	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
@@ -8045,7 +8045,8 @@ func TestHandler_TaskThreadSend_DeferredHistoryLoad_HandlerReturnsBeforeModelCal
 	})
 
 	// Create executions to give the history scan meaningful work.
-	for i := 0; i < 20; i++ {
+	const priorCount = 20
+	for i := 0; i < priorCount; i++ {
 		createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 			ex.Status = models.ExecCompleted
 			ex.PromptSent = fmt.Sprintf("turn %d", i)
@@ -8055,17 +8056,14 @@ func TestHandler_TaskThreadSend_DeferredHistoryLoad_HandlerReturnsBeforeModelCal
 	}
 
 	// Use a blocking model call to ensure the HTTP handler does NOT wait for it.
-	modelCallStarted := make(chan struct{}, 1)
 	modelCallRelease := make(chan struct{})
 	mock := testutil.NewMockLLMCaller()
 	mock.OnCall = func(_ context.Context, _ testutil.MockLLMCall) {
-		modelCallStarted <- struct{}{}
 		<-modelCallRelease
 	}
 	h.llmSvc.SetLLMCaller(mock)
 
-	// Time the HTTP handler round-trip. It must return before the model is called
-	// because all expensive work is deferred into the goroutine.
+	// The HTTP response must not wait for the blocked model call to finish.
 	handlerDone := make(chan time.Duration, 1)
 	go func() {
 		start := time.Now()
@@ -8080,17 +8078,8 @@ func TestHandler_TaskThreadSend_DeferredHistoryLoad_HandlerReturnsBeforeModelCal
 	select {
 	case elapsed = <-handlerDone:
 	case <-time.After(5 * time.Second):
+		close(modelCallRelease)
 		t.Fatal("HTTP handler did not return within 5 s — possible synchronous block on execution history")
-	}
-
-	// The model call should NOT have started before the handler returned.
-	// (The goroutine is scheduled after the handler returns the response.)
-	select {
-	case <-modelCallStarted:
-		// Model started concurrently with or before handler — that's fine as long
-		// as the handler still returned promptly. The important assertion is below.
-	default:
-		// Handler returned before the goroutine even reached the model call — ideal.
 	}
 
 	// Handler elapsed must be well under a generous threshold (no synchronous scan).
@@ -8102,12 +8091,13 @@ func TestHandler_TaskThreadSend_DeferredHistoryLoad_HandlerReturnsBeforeModelCal
 	require.Eventually(t, func() bool {
 		execs, _ := h.execRepo.ListByTaskChronological(ctx, task.ID)
 		for _, ex := range execs {
-			if ex.PromptSent == "fast send message" && ex.Status != models.ExecRunning {
+			if ex.PromptSent == "fast send message" && ex.Status == models.ExecCompleted {
 				return true
 			}
 		}
 		return false
 	}, 3*time.Second, 25*time.Millisecond)
+	require.Len(t, mock.LastAgentRequest().ChatHistory, priorCount)
 }
 
 func TestHandler_GetTaskThread(t *testing.T) {
