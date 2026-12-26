@@ -280,7 +280,7 @@ func TestCatalogSkillResolver_DoesNotFallbackToTaskCatalogForOwnedHook(t *testin
 	}
 	root := t.TempDir()
 	writeServiceAgentSkill(t, root, "task_agent", "route_task", "wrong task-agent body")
-	cat, err := agentskills.BuildAgentCatalog("turn", root, "", "task_agent")
+	cat, err := agentskills.BuildAgentCatalogContext(ctx, "turn", root, "", "task_agent")
 	if err != nil {
 		t.Fatal(err)
 	}
