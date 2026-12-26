@@ -10,12 +10,29 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
 func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks <-chan time.Time) error {
 	_, err := r.deliverJobResult(ctx, id, ticks)
 	return err
+}
+
+func TestChannelReloadPreservesOtherOrganizations(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	_, x, _, grant, _ := setupXGrant(t, env, base, project.ID, 2*time.Hour)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	second := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second", Role: "owner"})
+
+	require.NoError(t, x.router.ReloadConnections(persistence.WithServerMaintenance(t.Context())))
+	require.NoError(t, x.router.manager.Reconnect(grant.C.ID))
+	visible, err := x.router.connections.Desired(second)
+	require.NoError(t, err)
+	require.Empty(t, visible)
+	require.NoError(t, x.router.ReloadConnections(second))
+	require.NoError(t, x.router.manager.Reconnect(grant.C.ID))
 }
 
 type channelFixture struct {
