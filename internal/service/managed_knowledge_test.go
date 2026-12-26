@@ -624,17 +624,18 @@ func TestCancelledSkillCatalogDoesNotReplaceNextTurn(t *testing.T) {
 }
 
 func TestFailedMemoryIndexRefreshCanRetry(t *testing.T) {
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
-	project := createChatMemoryProject(t, t.Context(), stores.Projects)
+	project := createChatMemoryProject(t, ctx, stores.Projects)
 	worker := NewWorkerService(nil, 0, stores.Projects)
 	task := models.Task{ID: "test", ProjectID: project.ID}
 	path := filepath.Join(project.RepoPath, ".openvibely", "memories", "MEMORIES.md")
 	require.NoError(t, os.Remove(path))
 	require.NoError(t, os.Mkdir(path, 0700))
-	require.Empty(t, worker.cachedKnowledgeMemories(t.Context(), task))
+	require.Empty(t, worker.cachedKnowledgeMemories(ctx, task))
 	require.NoError(t, os.Remove(path))
 	require.NoError(t, os.WriteFile(path, []byte("restored"), 0600))
-	require.Equal(t, "restored", worker.cachedKnowledgeMemories(t.Context(), task))
+	require.Equal(t, "restored", worker.cachedKnowledgeMemories(ctx, task))
 }
 
 func TestSkillViewCatalogTimeoutCanRetry(t *testing.T) {
