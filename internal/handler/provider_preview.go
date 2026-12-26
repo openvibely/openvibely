@@ -2,15 +2,14 @@ package handler
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"slices"
 	"time"
 
 	"github.com/labstack/echo/v4"
-	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/service/providerdiscovery"
 )
 
 const previewConnectionID = "preview"
@@ -48,13 +47,9 @@ func (h *Handler) PreviewProviderModels(c echo.Context) error {
 	catalog := session.preview
 	modelOAuthSetups.Unlock()
 	if catalog == nil {
-		fetch := h.providerCatalogFetch
-		if fetch == nil {
-			fetch = (providerdiscovery.Client{HTTP: llmcustomauth.NewHTTPClient(25*time.Second, false)}).Fetch
-		}
-		catalog, err = fetch(ctx, *cfg)
-		if err != nil || !slices.ContainsFunc(catalog, selectablePreviewModel) {
-			return echo.NewHTTPError(http.StatusBadGateway, "Couldn’t load models. Try again or save to discover them later.")
+		catalog, err = h.fetchPreviewCatalog(ctx, *cfg)
+		if err != nil {
+			return err
 		}
 		modelOAuthSetups.Lock()
 		if modelOAuthSetups.sessions[key] != session || session.config.OAuthAccessToken != cfg.OAuthAccessToken {
@@ -67,7 +62,75 @@ func (h *Handler) PreviewProviderModels(c echo.Context) error {
 		catalog = session.preview
 		modelOAuthSetups.Unlock()
 	}
-	workers, err := h.workerRepo.GetMaxWorkers(ctx)
+	return h.renderProviderPreview(c, cfg, catalog, "")
+}
+
+func (h *Handler) fetchPreviewCatalog(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
+	catalog, err := h.fetchProviderCatalog(ctx, cfg)
+	if err != nil || !slices.ContainsFunc(catalog, selectablePreviewModel) {
+		return nil, echo.NewHTTPError(http.StatusBadGateway, "Couldn’t load models. Check the connection and try again.")
+	}
+	return catalog, nil
+}
+
+// Keep only the catalog and its binding, never the API key. Each open form
+// gets its own snapshot so a later preview cannot replace an earlier draft.
+type providerKeyPreview struct {
+	actorID, fingerprint string
+	catalog              []models.DiscoveredModel
+	expires              time.Time
+}
+
+func (h *Handler) forgetKeyPreview(id string) {
+	h.providerRefreshMu.Lock()
+	defer h.providerRefreshMu.Unlock()
+	delete(h.providerKeyPreviews, id)
+}
+
+func (h *Handler) PreviewAPIKeyModels(c echo.Context) error {
+	c.Response().Header().Set("Cache-Control", "no-store")
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 16384)
+	if err := c.Request().ParseForm(); err != nil {
+		return echo.NewHTTPError(400, "Invalid connection")
+	}
+	cfg, err := newProviderConfig(c)
+	if err != nil {
+		return err
+	}
+	if cfg.AuthMethod != models.AuthMethodAPIKey || cfg.PresetSlug == "openvibely" {
+		return echo.NewHTTPError(400, "Choose API key authentication.")
+	}
+	ctx, cancel := context.WithTimeout(c.Request().Context(), 45*time.Second)
+	defer cancel()
+	catalog, err := h.fetchPreviewCatalog(ctx, *cfg)
+	if err != nil {
+		return err
+	}
+	actor, _ := models.PrincipalFromContext(h.projectRuntimePrincipalContext(ctx))
+	id := rand.Text()
+	const lifetime = 15 * time.Minute
+	preview := providerKeyPreview{actorID: actor.UserID, fingerprint: cfg.DiscoveryFingerprint(), catalog: catalog, expires: time.Now().Add(lifetime)}
+	h.providerRefreshMu.Lock()
+	if h.providerKeyPreviews == nil {
+		h.providerKeyPreviews = make(map[string]providerKeyPreview)
+	}
+	if len(h.providerKeyPreviews) >= 16 {
+		var oldest string
+		for k, p := range h.providerKeyPreviews {
+			if oldest == "" || p.expires.Before(h.providerKeyPreviews[oldest].expires) {
+				oldest = k
+			}
+		}
+		delete(h.providerKeyPreviews, oldest)
+	}
+	h.providerKeyPreviews[id] = preview
+	h.providerRefreshMu.Unlock()
+	time.AfterFunc(lifetime, func() { h.forgetKeyPreview(id) })
+	return h.renderProviderPreview(c, cfg, catalog, id)
+}
+
+func (h *Handler) renderProviderPreview(c echo.Context, cfg *models.LLMConfig, catalog []models.DiscoveredModel, id string) error {
+	workers, err := h.workerRepo.GetMaxWorkers(c.Request().Context())
 	if err != nil {
 		return err
 	}
@@ -78,7 +141,11 @@ func (h *Handler) PreviewProviderModels(c echo.Context) error {
 		}
 	}
 	items := providerSettingsModels(configs, previewConnectionID, workers)
-	return c.JSON(http.StatusOK, map[string]any{"models": items})
+	response := map[string]any{"models": items}
+	if id != "" {
+		response["preview_id"] = id
+	}
+	return c.JSON(http.StatusOK, response)
 }
 
 // Use the same capability and default resolution as the saved model editor.
@@ -94,16 +161,28 @@ func previewConfig(provider *models.LLMConfig, m models.DiscoveredModel) models.
 	}
 }
 
-// Called only after attachModelOAuthSetup has verified the actor and connection.
+// Only stage settings for models discovered with these exact credentials.
 func (h *Handler) stageProviderModels(c echo.Context, cfg *models.LLMConfig, key string) error {
-	modelOAuthSetups.Lock()
 	var catalog []models.DiscoveredModel
-	if session := modelOAuthSetups.sessions[key]; session != nil && session.config.OAuthAccessToken == cfg.OAuthAccessToken {
-		catalog = session.preview
-	}
-	modelOAuthSetups.Unlock()
-	if catalog == nil {
-		return echo.NewHTTPError(409, "Load models again before saving.")
+	if cfg.AuthMethod == models.AuthMethodAPIKey {
+		actor, _ := models.PrincipalFromContext(h.projectRuntimePrincipalContext(c.Request().Context()))
+		id := c.FormValue("preview_id")
+		h.providerRefreshMu.Lock()
+		preview, ok := h.providerKeyPreviews[id]
+		h.providerRefreshMu.Unlock()
+		if !ok || time.Now().After(preview.expires) || preview.actorID != actor.UserID || preview.fingerprint != cfg.DiscoveryFingerprint() {
+			return echo.NewHTTPError(409, map[string]string{"code": "preview_expired", "message": "The connection changed or the preview expired. Reload models before saving."})
+		}
+		catalog = preview.catalog
+	} else {
+		modelOAuthSetups.Lock()
+		if session := modelOAuthSetups.sessions[key]; session != nil && session.config.OAuthAccessToken == cfg.OAuthAccessToken {
+			catalog = session.preview
+		}
+		modelOAuthSetups.Unlock()
+		if catalog == nil {
+			return echo.NewHTTPError(409, "Load models again before saving.")
+		}
 	}
 	edits, err := h.providerModelEdits(c)
 	if err != nil {

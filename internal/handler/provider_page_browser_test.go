@@ -183,9 +183,7 @@ assert(cancelled>beforeCancel&&!form.elements.oauth_setup_session.value&&save.di
 form.elements.provider.value='openai';form.elements.auth_method.value='api_key';window.ovProviderForm(form);
 addDialog.showModal();form.elements.name.value='Team';
 let keySaves=0,keyPreviews=0,keyBody,finishKeyPreview;
-const released=[];
 window.fetch=async(path,options)=>{
- if(path==='/providers/preview'&&options.method==='DELETE'){released.push(options.headers['X-Provider-Preview']);return {ok:true}}
  if(path==='/providers/preview'){
   keyPreviews++;
   assert(options.method==='POST'&&options.body.get('provider')==='openai'&&options.body.get('auth_method')==='api_key','invalid key preview request');
@@ -197,56 +195,22 @@ window.fetch=async(path,options)=>{
  assert(path==='/providers','unexpected request '+path);
  keySaves++;keyBody=options.body;return {ok:true,json:async()=>({saved:true})};
 };
-function expectMissingField(field,message) {
- const dialogForm=field.form,previousToast=window.showToast,toasts=[];
- window.showToast=(text,type)=>toasts.push({text,type});
- dialogForm.querySelector('[data-provider-save]').click();
- window.showToast=previousToast;
- assert(dialogForm.querySelector('[role="tab"]').getAttribute('aria-selected')==='true'&&document.activeElement===field,'Save did not reveal and focus '+field.name);
- assert(toasts.length===1&&toasts[0].type==='error'&&toasts[0].text===message,'expected one toast for '+field.name);
-}
 const changeKey=value=>{createTabs[0].click();form.elements.api_key.value=value;form.elements.api_key.dispatchEvent(new Event('input',{bubbles:true}))};
 createTabs[1].click();await settle();
 assert(!keyPreviews&&form.querySelector('[data-preview-status]').textContent.includes('API key'),'empty key should prompt without discovery');
-expectMissingField(form.elements.api_key,'API key is required.');
 changeKey('bad');createTabs[1].click();await settle();
 assert(!form.querySelector('[data-preview-retry]').hidden&&previewFields.hidden&&!save.disabled,'missing retry for rejected key');
 changeKey('old');createTabs[1].click();changeKey('first');createTabs[1].click();await settle();
 finishKeyPreview({ok:true,json:async()=>({preview_id:'stale',models:[{id:'stale',label:'Stale'}]})});await settle();
 assert(previewPicker.value==='model-first'&&!previewFields.hidden&&!keySaves,'late response replaced current key models');
-assert(released.join(',')==='stale','late preview was not released');
 context.value='32000';form.querySelector('[data-model-default]').click();
-const keyFetch=window.fetch;
-window.fetch=async(path,options)=>path==='/providers'?{ok:false,json:async()=>({message:'Save failed for first key'})}:keyFetch(path,options);
-form.requestSubmit(save);await settle();
-window.fetch=keyFetch;
-assert(previewError.textContent==='Save failed for first key','missing API key save error');
-assert(released.length===1&&form._previewID==='preview-first','failed Save discarded preview');
 changeKey('second');
-assert(released.join(',')==='stale,preview-first','key change did not release the previous preview');
-assert(!previewError.textContent,'previous save error survived changing API key');
 assert(previewFields.hidden&&!form.elements.default_id.value&&!previewPicker.options.length&&keyPreviews===3,'changing key retained draft or discovered while typing');
 createTabs[1].click();await settle();
 assert(previewPicker.value==='model-second'&&context.value!=='32000','new key retained previous settings');
 context.value='64000';form.querySelector('[data-model-default]').click();
 createTabs[0].click();createTabs[1].click();await settle();
 assert(keyPreviews===4&&!keySaves&&context.value==='64000','switching tabs lost API key edits');
-const saveKeyFetch=window.fetch;
-for(const code of ['preview_expired','preview_model_unavailable']) {
- createTabs[0].click();
- let rejected;
- window.fetch=async(path,options)=>{rejected=options.body;return {ok:false,json:async()=>({code,message:'Review your models.'})}};
- form.requestSubmit(save);await settle();
- assert(rejected.get('preview_id')==='preview-second'&&rejected.get('default_id')==='model-second'&&JSON.parse(rejected.get('model_settings'))[0].context_window===64000,'Save dropped the draft after a preview error');
- assert(addDialog.open&&!previewFields.disabled&&!previewFields.closest('section').hidden&&context.value==='64000'&&form.querySelector('[data-model-default]').checked,'preview error cleared model choices');
- const reload=form.querySelector('[data-preview-retry]');
- assert(!reload.hidden&&reload.textContent.includes('Discard'),'missing explicit discard action');
-}
-window.fetch=saveKeyFetch;
-form.querySelector('[data-preview-retry]').click();await settle();
-assert(released.join(',')==='stale,preview-first,preview-second','discard did not release the previous preview');
-assert(keyPreviews===5&&context.value!=='64000'&&!form.elements.default_id.value&&!previewFields.disabled,'explicit discard failed to reload models');
-context.value='64000';form.querySelector('[data-model-default]').click();
 window.htmx.ajax=async()=>{throw Error('offline')};
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});

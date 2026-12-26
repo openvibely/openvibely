@@ -126,6 +126,19 @@
     form.querySelector('[data-provider-cancel]')?.classList.add('hidden');
   }
   const connectToPreview = 'Connect your account on the Provider tab to see its models.';
+  function resetPreview(form) {
+    form._previewID = '';
+    form._previewRequest?.abort();
+    form._previewRequest = null;
+    form._models = form._selectedModel = null;
+    form.elements.default_id.value = form.elements.model_settings.value = '';
+    form.querySelector('[data-provider-model]').replaceChildren();
+    const fields = form.querySelector('[data-preview-fields]');
+    fields.hidden = fields.disabled = true;
+    form.querySelector('[data-preview-retry]').hidden = true;
+    form.querySelector('[data-preview-status]').textContent = form.elements.auth_method.value === 'api_key'
+      ? 'Enter your API key on the Provider tab to see available models.' : connectToPreview;
+  }
   api.Cancel = function(form) {
     form._oauthGeneration = (form._oauthGeneration || 0) + 1;
     const key = form.elements.oauth_setup_session?.value;
@@ -133,17 +146,7 @@
     if (form.elements.oauth_setup_session) form.elements.oauth_setup_session.value = '';
     if (form.elements.oauth_connection_id) form.elements.oauth_connection_id.value = form._savedOAuthID ?? 'new';
     unlock(form);
-    if (form.matches('[data-provider-create]')) {
-      form._previewRequest?.abort();
-      form._previewRequest = null;
-      form._models = form._selectedModel = null;
-      form.elements.default_id.value = form.elements.model_settings.value = '';
-      form.querySelector('[data-provider-model]').replaceChildren();
-      const fields = form.querySelector('[data-preview-fields]');
-      fields.hidden = fields.disabled = true;
-      form.querySelector('[data-preview-retry]').hidden = true;
-      form.querySelector('[data-preview-status]').textContent = connectToPreview;
-    }
+    if (form.matches('[data-provider-create]')) resetPreview(form);
     form.querySelector('[data-provider-callback]')?.classList.add('hidden');
     const callback = form.querySelector('[data-provider-callback-url]');
     if (callback) callback.value = '';
@@ -185,9 +188,8 @@
     form.querySelector('[data-provider-oauth]').classList.toggle('hidden', !needsOAuth);
     form.querySelector('[data-provider-google]')?.classList.toggle('hidden', kind !== 'gemini');
     form.querySelector('[data-provider-save]').disabled = needsOAuth && !form.elements.oauth_setup_session.value;
-    if (!form._models) form.querySelector('[data-preview-status]').textContent = needsOAuth
-      ? connectToPreview
-      : 'Save this connection to discover its models.';
+    if (!form._models && auth.value === 'oauth') form.querySelector('[data-preview-status]').textContent = needsOAuth
+      ? connectToPreview : 'Save this connection to discover its models.';
     syncFormSelects(form);
   };
   api.Connect = async function(form, reservedPopup) {
@@ -257,7 +259,13 @@
 
   async function previewModels(form) {
     const session = form.elements.oauth_setup_session.value;
-    if (!session || form._oauthLocked || form._models || form._previewRequest) return;
+    const byKey = form.elements.auth_method.value === 'api_key';
+    if (form._oauthLocked || form._models || form._previewRequest) return;
+    if (!byKey && !session) return;
+    if (byKey && form.elements.api_key.required && !form.elements.api_key.value.trim()) {
+      resetPreview(form);
+      return;
+    }
     const message = form.querySelector('[data-preview-status]');
     const retry = form.querySelector('[data-preview-retry]');
     const controller = form._previewRequest = new AbortController();
@@ -265,12 +273,17 @@
     message.textContent = 'Loading models…';
     retry.hidden = true;
     try {
-      const {models} = await request('/models/oauth/setup/models', {
-        headers:{'X-Model-OAuth-Setup':session}, signal:controller.signal,
-      });
+      const signal = controller.signal;
+      const result = byKey
+        ? await request('/providers/preview', {method:'POST', signal, body:new URLSearchParams({
+            provider:form.elements.provider.value, auth_method:'api_key', api_key:form.elements.api_key.value,
+            base_url:form.elements.base_url.value,
+          })})
+        : await request('/models/oauth/setup/models', {headers:{'X-Model-OAuth-Setup':session}, signal});
       if (!current()) return;
-      if (!models?.length) throw Error('No models available for this account.');
-      populateModels(form, models);
+      if (!result.models?.length) throw Error('No models available for this account.');
+      form._previewID = result.preview_id || '';
+      populateModels(form, result.models);
       const fields = form.querySelector('[data-preview-fields]');
       fields.hidden = fields.disabled = false;
       message.textContent = '';
@@ -548,12 +561,10 @@
         if (!response.ok || result.saved !== true) {
           let message = 'Could not save. Please retry.';
           message = result.message || result.error || message;
-          if (result.code === 'preview_expired' || result.code === 'preview_model_unavailable') {
-            // Keep the draft in the form. A second Save must submit the same settings.
-            api.Tab(form.querySelectorAll('[role="tab"]')[1], 'models');
-            const retry = form.querySelector('[data-preview-retry]');
-            retry.textContent = 'Discard model edits and reload';
-            retry.hidden = false;
+          if (result.code === 'preview_expired') {
+            resetPreview(form);
+            form.querySelector('[data-preview-status]').textContent = 'Reload models to continue.';
+            form.querySelector('[data-preview-retry]').hidden = false;
           }
           if (result.code === 'model_worker_limit') window.showToast?.(message, 'error');
           throw Error(message);
@@ -670,7 +681,13 @@
   });
   const createForm = root.querySelector('[data-provider-create]');
   if (createForm) {
-    createForm.querySelector('[data-preview-retry]').addEventListener('click', () => previewModels(createForm));
+    for (const field of [createForm.elements.api_key, createForm.elements.base_url]) {
+      field.addEventListener('input', () => resetPreview(createForm));
+    }
+    createForm.querySelector('[data-preview-retry]').addEventListener('click', () => {
+      createForm.querySelector('[data-provider-error]').textContent = '';
+      previewModels(createForm);
+    });
     // A second account can require a name even when saving from Models.
     createForm.addEventListener('invalid', event => {
       const panel = event.target.closest('[data-provider-section]');

@@ -164,7 +164,7 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 				}
 			}
 		}
-		catalog, err := h.fetchProviderCatalog(work, providerDiscoveryConfig(*cfg))
+		catalog, err := h.fetchProviderCatalog(work, *cfg)
 		if err != nil {
 			if errors.Is(recordFailure(err.Error(), fingerprint), persistence.ErrProviderDiscoveryStale) {
 				h.refreshProviderLater(ctx, p, true)
@@ -185,20 +185,14 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 	return done
 }
 
-// Resolve workspace credentials on a copy for discovery and preview validation.
-// The config passed to persistence must never contain the workspace token.
-func providerDiscoveryConfig(cfg models.LLMConfig) models.LLMConfig {
-	if cfg.Provider == models.ProviderOpenAICompatible && cfg.PresetSlug == "openvibely" && cfg.AuthMethod == models.AuthMethodAPIKey {
-		_, cfg.APIKey = managedinference.WorkspaceCredential()
-	}
-	return cfg
-}
-
 func (h *Handler) fetchProviderCatalog(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
 	private := cfg.Provider == models.ProviderOllama || openAICompatiblePresetUsesPrivateEndpoints(cfg.PresetSlug)
 	auth, parseErr := llmcustomauth.ParseConfig(cfg.CustomAuthConfigJSON)
 	if parseErr == nil {
 		private = private || auth.AllowPrivateEndpoints
+	}
+	if cfg.Provider == models.ProviderOpenAICompatible && cfg.PresetSlug == "openvibely" && cfg.AuthMethod == models.AuthMethodAPIKey {
+		_, cfg.APIKey = managedinference.WorkspaceCredential()
 	}
 	fetch := h.providerCatalogFetch
 	if fetch == nil {
@@ -260,15 +254,8 @@ func (h *Handler) RenameProvider(c echo.Context) error {
 	return providerActionSaved(c)
 }
 
-func (h *Handler) CreateProvider(c echo.Context) error {
-	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20)
-	if err := c.Request().ParseForm(); err != nil {
-		return echo.NewHTTPError(400, "Invalid connection")
-	}
-	name := strings.TrimSpace(c.FormValue("name"))
-	if len(name) > 160 {
-		return echo.NewHTTPError(400, "Enter an account name of 1–160 characters")
-	}
+// Preview and Save must resolve the same provider, endpoint and credentials.
+func newProviderConfig(c echo.Context) (*models.LLMConfig, error) {
 	auth := models.AuthMethod(c.FormValue("auth_method"))
 	if auth != models.AuthMethodAPIKey && auth != models.AuthMethodOAuth {
 		return nil, echo.NewHTTPError(400, "Choose API key or OAuth")
@@ -394,6 +381,9 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 		removeModelOAuthSetup(setupKey)
 	}
 	if cfg.PendingProviderCatalog != nil {
+		if cfg.AuthMethod == models.AuthMethodAPIKey {
+			h.forgetKeyPreview(c.FormValue("preview_id"))
+		}
 		h.broadcastProviderCatalog()
 	} else {
 		h.refreshProviderForAction(c.Request().Context(), *p)
