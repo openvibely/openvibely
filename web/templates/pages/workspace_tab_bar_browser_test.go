@@ -826,7 +826,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		b.waitFor("sidebar and typed strip ready", fmt.Sprintf(`String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===%d)`, len(tasks)), "true")
 		if deletedSide == "split-mention" {
 			b.click(`[data-workspace-tab="task:left"]`)
-			b.waitFor("shared project split with a task mention", `String(document.getElementById('project-selector').value==='`+currentProject+`' && document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-thread-view] [data-task-mention=right]'))`, "true")
+			b.waitFor("shared project split with a task mention", `String(document.getElementById('project-selector').value==='`+currentProject+`' && document.querySelectorAll('[data-task-pane]').length===2 && document.querySelector('[data-task-thread-view] [data-task-mention=right]')?.checkVisibility({visibilityProperty:true}))`, "true")
 			require.Equal(t, "false", b.evaluate(`String(openVibelyTaskTabs.openTaskLink('/tasks/right?project_id=p2'))`))
 			b.evaluate(`window.originalPanes=[...document.querySelectorAll('[data-task-pane]')];'ready'`)
 			b.click(`[data-task-thread-view] [data-task-mention=right]`)
