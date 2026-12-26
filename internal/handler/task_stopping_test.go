@@ -22,10 +22,13 @@ func TestTaskRestartWhileStopping(t *testing.T) {
 		for _, action := range []string{"run", "category", "active lane", "batch active lane", "status"} {
 			t.Run(stop+"/"+action, func(t *testing.T) {
 				h, e, configs, stores := setupTestHandlerWithStores(t)
+				h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "test"))
+				h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+				h.SetRunIdentityStore(stores.RunIdentities)
 				goals := service.NewTaskGoalService(stores.TaskGoals, stores.Tasks, nil)
 				h.SetTaskGoalService(goals)
 				h.taskSvc.SetTaskGoalService(goals)
-				ctx := context.Background()
+				ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 				agent := createAgent(t, configs)
 				task := createTask(t, h, "default", "Stopping follow-up", func(task *models.Task) {
 					task.Category = models.CategoryActive
@@ -46,7 +49,7 @@ func TestTaskRestartWhileStopping(t *testing.T) {
 				defer h.workerSvc.DeregisterCancelOwned(task.ID, registration)
 				if stop == "stop" {
 					stopResponse := httptest.NewRecorder()
-					e.ServeHTTP(stopResponse, httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/cancel?project_id=default", nil))
+					e.ServeHTTP(stopResponse, httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/cancel?project_id=default", nil).WithContext(ctx))
 					require.Less(t, stopResponse.Code, 400, stopResponse.Body.String())
 				} else {
 					require.NoError(t, h.taskSvc.UpdateCategory(ctx, task.ID, models.CategoryBacklog))
@@ -76,7 +79,7 @@ func TestTaskRestartWhileStopping(t *testing.T) {
 					req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 					req.Header.Set("HX-Request", "true")
 					rec := httptest.NewRecorder()
-					e.ServeHTTP(rec, req)
+					e.ServeHTTP(rec, req.WithContext(ctx))
 					return rec
 				}
 				for i := 0; i < 2; i++ {
@@ -105,7 +108,7 @@ func TestTaskRestartWhileStopping(t *testing.T) {
 				}
 
 				// Finish the delayed execution cleanup, then repeat the same user action.
-				h.completeWithCancellation(execution.ID, task.ID, "partial progress", 0, 1, 0)
+				h.completeWithCancellation(ctx, execution.ID, task.ID, "partial progress", 0, 1, 0)
 				h.workerSvc.DeregisterCancelOwned(task.ID, registration)
 				require.False(t, h.workerSvc.IsTaskStopping(task.ID))
 				mock := testutil.NewMockLLMCaller()
@@ -135,7 +138,7 @@ func TestTaskActivationDoesNotClearNewerStop(t *testing.T) {
 					h, _, configs, stores := setupTestHandlerWithStores(t)
 					goals := service.NewTaskGoalService(stores.TaskGoals, stores.Tasks, nil)
 					h.taskSvc.SetTaskGoalService(goals)
-					ctx := context.Background()
+					ctx := targetOwnerContext(t)
 					agent := createAgent(t, configs)
 					task := createTask(t, h, "default", "Stop after follow-up check", func(task *models.Task) {
 						task.Category = models.CategoryBacklog

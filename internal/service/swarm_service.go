@@ -1596,7 +1596,7 @@ func (s *SwarmService) cancelSwarmUnderOrchestrationLock(ctx context.Context, pa
 func (s *SwarmService) applyCompletedPlannerExecution(ctx context.Context, planner *models.Task) (retErr error) {
 	defer func() {
 		if retErr != nil && planner != nil && planner.SwarmStatus != "planned" && planner.SwarmStatus != "invalid_plan" {
-			s.recordPlannerApplicationError(planner, retErr)
+			s.recordPlannerApplicationError(ctx, planner, retErr)
 		}
 	}()
 	parent, err := s.taskRepo.GetByID(ctx, *planner.ParentTaskID)
@@ -1639,13 +1639,13 @@ func (s *SwarmService) applyCompletedPlannerExecution(ctx context.Context, plann
 	return s.ApplyPlannerOutput(ctx, planner.ID, output)
 }
 
-func (s *SwarmService) recordPlannerApplicationError(planner *models.Task, cause error) {
+func (s *SwarmService) recordPlannerApplicationError(runCtx context.Context, planner *models.Task, cause error) {
 	if planner == nil || planner.ParentTaskID == nil || cause == nil {
 		return
 	}
 	s.orchestration.Lock()
 	defer s.orchestration.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 5*time.Second)
 	defer cancel()
 	storedPlanner, err := s.taskRepo.GetByID(ctx, planner.ID)
 	if err != nil || storedPlanner == nil || storedPlanner.SwarmStatus == "invalid_plan" || storedPlanner.SwarmStatus == "planned" {
@@ -1663,8 +1663,6 @@ func (s *SwarmService) recordPlannerApplicationError(planner *models.Task, cause
 	if isFollowupPlannerApplication(storedPlanner, parent) {
 		plannerStatus, parentStatus = "coordinating", "needs_coordination"
 	}
-	// Failure state is recorded as a system write so a revoked run identity
-	// cannot hide its own failure; it never admits work.
 	if err := s.commitPlannerFailure(ctx, parent, storedPlanner, plannerStatus, "", parentStatus, message); err != nil {
 		applog.Infof("[swarm] recording planner application error planner=%s: %v", storedPlanner.ID, err)
 	}

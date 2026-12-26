@@ -52,7 +52,7 @@ func TestRunningOutputWindowInChrome(t *testing.T) {
 				fmt.Fprintf(&source, "[Using tool: shell | echo %d]\n[Tool shell done]\nresult %d\n[/Tool]\n", i, i)
 			}
 			source.WriteString("Current live tail\n")
-			require.NoError(t, h.execRepo.AppendOutput(t.Context(), execution.ID, source.String()))
+			require.NoError(t, h.execRepo.AppendOutput(testOrgContext(t), execution.ID, source.String()))
 			delta := "[Tool read_file done]\nLATE_RESULT\n[/Tool]\nUPDATED_TAIL\n"
 			results := make(chan string, 1)
 			fullSeed := os.Getenv("OV_RUNNING_WINDOW_FULL_SEED") == "1"
@@ -131,7 +131,7 @@ func TestRunningOutputWindowInChrome(t *testing.T) {
 							end += len(pageDelta)
 						}
 					}
-					if err := h.execRepo.AppendOutput(r.Context(), execution.ID, text); err != nil {
+					if err := h.execRepo.AppendOutput(bootstrapRequest(r).Context(), execution.ID, text); err != nil {
 						http.Error(w, err.Error(), 500)
 						return
 					}
@@ -144,7 +144,7 @@ func TestRunningOutputWindowInChrome(t *testing.T) {
 						output += pageDelta
 					}
 					output += resumedDelta
-					if err := h.execRepo.Complete(r.Context(), execution.ID, models.ExecCompleted, output, "", 0, 0); err != nil {
+					if err := h.execRepo.Complete(bootstrapRequest(r).Context(), execution.ID, models.ExecCompleted, output, "", 0, 0); err != nil {
 						http.Error(w, err.Error(), 500)
 						return
 					}
@@ -153,7 +153,7 @@ func TestRunningOutputWindowInChrome(t *testing.T) {
 					return
 				}
 				if r.URL.Path == "/chat/output/"+execution.ID && r.URL.Query().Get("before") != "0" && paged.CompareAndSwap(false, true) {
-					if err := h.execRepo.AppendOutput(r.Context(), execution.ID, pageDelta); err != nil {
+					if err := h.execRepo.AppendOutput(bootstrapRequest(r).Context(), execution.ID, pageDelta); err != nil {
 						http.Error(w, err.Error(), 500)
 						return
 					}

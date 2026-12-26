@@ -8,6 +8,7 @@ import (
 
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -22,7 +23,7 @@ func TestCustomOAuthPermanentRefreshFailureRequiresReconnect(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env := teststores.New(t)
 			repo := env.LLMConfigs
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			h := &Handler{llmConfigRepo: repo}
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

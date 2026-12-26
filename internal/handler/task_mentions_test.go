@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"testing"
@@ -24,13 +23,13 @@ func TestTaskMentionScopeAndDelivery(t *testing.T) {
 	member, err := org.Accept(t.Context(), token, "alice", "long-password-value", "")
 	require.NoError(t, err)
 	setAccess := func(role string) {
-		require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, member.UserID, role))
+		require.NoError(t, stores.ProjectAccess.SetMember(targetOwnerContext(t), models.BootstrapUserID, project.ID, member.UserID, role))
 	}
 	setAccess("viewer")
 	person := "[alice](ov://user/" + member.UserID + ")"
 	target := createTask(t, h, project.ID, "Tab expansion")
 	foreign := createTask(t, h, createProject(t, h, "Separate").ID, "Private task")
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	for _, chat := range []bool{true, false} {
 		name := "Running task"
 		if chat {
@@ -113,18 +112,18 @@ func TestNewTaskMention(t *testing.T) {
 	rejected := htmxPost(e, route, form)
 	require.Equal(t, 400, rejected.Code, rejected.Body.String())
 	require.Contains(t, rejected.Body.String(), "@alice is no longer available in this project")
-	tasks, err := h.taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, err := h.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 	form.Set("message", "Review "+taskmention.Link("old", target.ID)+" ")
 	rec := htmxPost(e, route, form)
 	require.Equal(t, http.StatusOK, rec.Code)
 	id := rec.Header().Get("X-Created-Task-ID")
-	task, err := h.taskRepo.GetByIDForProject(context.Background(), project.ID, id)
+	task, err := h.taskRepo.GetByIDForProject(targetOwnerContext(t), project.ID, id)
 	require.NoError(t, err)
 	require.Equal(t, "Review @Tab expansion", task.Title)
 	require.Equal(t, "Review "+taskmention.Link(target.Title, target.ID), task.Prompt)
-	execs, err := h.execRepo.ListByTask(context.Background(), id)
+	execs, err := h.execRepo.ListByTask(targetOwnerContext(t), id)
 	require.NoError(t, err)
 	require.Len(t, execs, 1)
 	require.Equal(t, task.Prompt, execs[0].PromptSent)
@@ -148,7 +147,7 @@ func TestPageSideChatTaskMentions(t *testing.T) {
 	want := taskmention.Link(target.Title, target.ID)
 	require.Equal(t, want, env.starts[0].Message)
 	require.Equal(t, http.StatusOK, htmxPost(env.e, endpoint, form).Code)
-	pending, err := env.h.threadInputRepo.ListPendingForTask(t.Context(), env.starts[0].TaskID)
+	pending, err := env.h.threadInputRepo.ListPendingForTask(targetOwnerContext(t), env.starts[0].TaskID)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	require.Equal(t, want, pending[0].Content)
@@ -183,7 +182,7 @@ func TestTaskMentionPromptEdits(t *testing.T) {
 				}).Code
 			}
 			stored := func() string {
-				row, err := h.taskRepo.GetByIDForProject(context.Background(), project.ID, task.ID)
+				row, err := h.taskRepo.GetByIDForProject(targetOwnerContext(t), project.ID, task.ID)
 				require.NoError(t, err)
 				return row.Prompt
 			}
@@ -193,7 +192,7 @@ func TestTaskMentionPromptEdits(t *testing.T) {
 			}
 			require.Equal(t, http.StatusOK, edit("Review "+taskmention.Link("stale", target.ID)))
 			require.Equal(t, "Review "+taskmention.Link(target.Title, target.ID), stored())
-			require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, member.UserID, "viewer"))
+			require.NoError(t, stores.ProjectAccess.SetMember(targetOwnerContext(t), models.BootstrapUserID, project.ID, member.UserID, "viewer"))
 			require.Equal(t, http.StatusOK, edit(person+" review "+person))
 			require.Equal(t, person+" review "+person, stored())
 			require.Equal(t, http.StatusOK, edit("Updated "+person))
@@ -206,7 +205,7 @@ func TestTaskMentionPromptEdits(t *testing.T) {
 				}
 			}
 			require.Equal(t, 1, mentions)
-			require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, member.UserID, ""))
+			require.NoError(t, stores.ProjectAccess.SetMember(targetOwnerContext(t), models.BootstrapUserID, project.ID, member.UserID, ""))
 			require.Equal(t, http.StatusBadRequest, edit("Rejected "+person))
 			require.Equal(t, "Updated "+person, stored())
 		})
@@ -235,7 +234,7 @@ func TestTaskMentionPromptCreation(t *testing.T) {
 				form.Set("prompt", bad)
 				require.Equal(t, http.StatusBadRequest, htmxPost(e, route, form).Code)
 			}
-			tasks, err := h.taskRepo.ListByProject(t.Context(), project.ID, "")
+			tasks, err := h.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 			require.NoError(t, err)
 			require.Empty(t, tasks)
 
@@ -243,7 +242,7 @@ func TestTaskMentionPromptCreation(t *testing.T) {
 			form.Set("prompt", "Review "+taskmention.Link("stale", target.ID))
 			rec := htmxPost(e, route, form)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			tasks, err = h.taskRepo.ListByProject(t.Context(), project.ID, tc.category)
+			tasks, err = h.taskRepo.ListByProject(targetOwnerContext(t), project.ID, tc.category)
 			require.NoError(t, err)
 			var saved string
 			for _, task := range tasks {

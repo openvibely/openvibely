@@ -8,6 +8,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -26,7 +27,7 @@ func TestCapacityHTTPAccessAndRevocation(t *testing.T) {
 	user, err := org.Accept(ctx, token, "capacity-user", "long-password-value", "")
 	require.NoError(t, err)
 	project := createProject(t, h, "Capacity")
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

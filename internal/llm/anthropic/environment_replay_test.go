@@ -1,26 +1,26 @@
 package anthropic
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
-	"github.com/openvibely/openvibely/internal/llm/tokenestimate"
-	"github.com/openvibely/openvibely/internal/models"
-
-	"github.com/openvibely/openvibely/internal/testutil/teststores"
-	anthropicclient "github.com/openvibely/openvibely/pkg/anthropic_client"
-	"github.com/openvibely/openvibely/pkg/executionenv"
-	"github.com/stretchr/testify/require"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
+	"github.com/openvibely/openvibely/internal/llm/tokenestimate"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	anthropicclient "github.com/openvibely/openvibely/pkg/anthropic_client"
+	"github.com/openvibely/openvibely/pkg/executionenv"
+	"github.com/stretchr/testify/require"
 )
 
 func TestExecutionEnvironmentSurvivesFreshAdaptersAndDirectoryChanges(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := teststores.New(t)
 	repo := db.Executions
 	task := &models.Task{ProjectID: "default", Title: "environment replay", Category: models.CategoryBacklog, Status: models.StatusCompleted}

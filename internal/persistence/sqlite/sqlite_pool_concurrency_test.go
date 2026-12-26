@@ -77,7 +77,7 @@ func TestDedicatedWriterDoesNotConsumeReaderCapacity(t *testing.T) {
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
 	defer unregister()
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if _, err := connections.Writer.ExecContext(ctx, `
 		INSERT INTO projects(id, name) VALUES ('dedicated-project', 'Dedicated project');
 		INSERT INTO tasks(id, project_id, title, category, status) VALUES ('dedicated-task', 'dedicated-project', 'Dedicated task', 'active', 'pending');
@@ -157,7 +157,7 @@ func TestLLMConfigRepoConcurrentFirstCreatesChooseOneDefault(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			errs <- repo.Create(context.Background(), &models.LLMConfig{
+			errs <- repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), &models.LLMConfig{
 				Name: name, Provider: models.ProviderTest, Model: "test-model",
 			})
 		}()
@@ -515,7 +515,7 @@ func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *te
 		`); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(persistence.WithServerMaintenance(context.Background()), 2*time.Second)
 		defer cancel()
 		goal := &models.TaskGoal{TaskID: "returning-task", GoalID: "returning-goal", Objective: "finish"}
 		goalRepo := NewTaskGoalRepo(db)
@@ -548,13 +548,13 @@ func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *te
 			t.Fatal(err)
 		}
 		defer db.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(persistence.WithServerMaintenance(context.Background()), 2*time.Second)
 		defer cancel()
 		if err := NewAlertRepo(db).MarkAllRead(ctx, "missing-project"); err != nil {
 			t.Fatal(err)
 		}
 		project := &models.Project{Name: "Bounded returning write"}
-		if err := NewProjectRepo(db).Create(ctx, project); err != nil {
+		if err := NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), project); err != nil {
 			t.Fatal(err)
 		}
 		assertEveryPooledConnectionBusyTimeout(t, db, 5000)
@@ -570,7 +570,7 @@ func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *te
 		if _, err := db.Exec(`UPDATE automations SET lifecycle_state='paused' WHERE id=?`, fixture.AutomationID); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(persistence.WithServerMaintenance(context.Background()), 2*time.Second)
 		defer cancel()
 		if _, err := NewAutomationRepo(db).ResumeAutomation(ctx, fixture.ProjectID, fixture.AutomationID); err != nil {
 			t.Fatal(err)
@@ -584,7 +584,7 @@ func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *te
 			t.Fatal(err)
 		}
 		defer db.Close()
-		ctx := context.Background()
+		ctx := persistence.WithServerMaintenance(context.Background())
 		fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 		repo := NewAutomationRepo(db)
 		taskRepo := NewTaskRepo(db, nil)
@@ -598,7 +598,7 @@ func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *te
 		if err != nil || leased == nil {
 			t.Fatalf("lease = %#v, %v", leased, err)
 		}
-		claimCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		claimCtx, cancel := context.WithTimeout(persistence.WithServerMaintenance(context.Background()), 2*time.Second)
 		defer cancel()
 		if _, err := taskRepo.ClaimAutomationDispatch(claimCtx, leased.ID, "restore-worker"); err != nil {
 			t.Fatal(err)
@@ -620,7 +620,7 @@ func TestExecutionRepoPeriodicOutputCannotOverwriteTerminalOutput(t *testing.T) 
 	`); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewExecutionRepo(db)
 	if err := repo.AppendOutput(ctx, "stream-execution", "partial"); err != nil {
 		t.Fatal(err)
@@ -699,7 +699,7 @@ func TestThreadInputSteeringPreparationAndPromotionAreAtomicWithFilePool(t *test
 		t.Fatal(err)
 	}
 	defer db.Close()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if _, err := db.Exec(`
 		INSERT INTO agent_configs(id, name, provider, model, is_default) VALUES ('thread-model', 'Thread model', 'test', 'test-model', 1);
 		INSERT INTO projects(id, name) VALUES ('thread-project', 'Thread project');

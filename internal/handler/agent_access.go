@@ -9,7 +9,7 @@ import (
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
-// Agent definitions, skills, hooks, and plugins are instance-wide.
+// Agent definitions, skills and hooks are managed by organization admins.
 // A project maintainer grant must not authorize changing shared executable code.
 func (h *Handler) authorizeSharedDefinitionResource(c echo.Context) error {
 	path := c.Path()

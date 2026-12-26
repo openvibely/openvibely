@@ -161,7 +161,7 @@ func TestActiveLaneGroupedDragUsesRealHandlerPersistenceAndRollbackInChrome(t *t
 	b := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(b))
 	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := tc.CreateProject().WithName("Native Active lane persistence").Build()
 	model := tc.CreateLLMConfig().WithName("Native Active lane model").WithProvider(models.ProviderTest).WithModel("test-model").AsDefault().Build()
 	tail := tc.CreateTask(project.ID).WithTitle("Existing running tail").WithCategory(models.CategoryActive).WithStatus(models.StatusRunning).Build()

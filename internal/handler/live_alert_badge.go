@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
@@ -20,7 +21,7 @@ func (cmd liveCommand) signalBadge() {
 func (h *Handler) streamAlertBadge(ctx context.Context, cmd liveCommand, send func(liveFrame) bool) {
 	server, isRemote := remoteid.ServerOf(cmd.ProjectID)
 	if hub := h.remoteHub(); hub != nil && (isRemote || models.IsAggregateProject(cmd.ProjectID)) {
-		defer hub.WatchReconcile(principalUserID(ctx), server, cmd.badgeChanged)()
+		defer hub.WatchReconcile(remote.SessionOwner(ctx), server, cmd.badgeChanged)()
 	}
 	cmd.signalBadge()
 	last := -1

@@ -8,12 +8,14 @@ import (
 
 // ChannelsSettingsView contains all channel state rendered by the Channels settings page and fragment.
 type ChannelsSettingsView struct {
+	Projects               []models.Project
 	TelegramToken          string
 	IsBotRunning           bool
 	AuthorizedUsers        []models.TelegramAuthorizedUser
 	SlackAuthorizedUsers   []models.SlackAuthorizedUser
 	DiscordAuthorizedUsers []models.DiscordAuthorizedUser
 	XAuthorizedUsers       []models.XAuthorizedUser
+	XAuthorOptions         []models.Principal
 	XAccounts              []XAccountCard
 	CurrentProjectID       string
 	CurrentProjectName     string

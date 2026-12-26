@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -21,15 +22,15 @@ func TestComputerStreamAccessRevocation(t *testing.T) {
 			tc, _ := organizationTestApp(t, true)
 			access := service.NewProjectAccessService(tc.stores.ProjectAccess)
 			tc.handler.SetProjectAccessService(access)
-			ctx := t.Context()
-			owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+			ctx := targetOwnerContext(t)
+			owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 			invite, err := tc.handler.organizationSvc.Invite(ctx, models.BootstrapUserID, "member")
 			require.NoError(t, err)
 			bob, err := tc.handler.organizationSvc.Accept(ctx, invite, "bob", "bob-password-long", "")
 			require.NoError(t, err)
 			project := &models.Project{Name: "Computer access"}
 			require.NoError(t, tc.stores.Projects.Create(ctx, project))
-			policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+			policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 			require.NoError(t, err)
 			policy.Visibility = "private"
 			require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

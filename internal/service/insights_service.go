@@ -51,6 +51,20 @@ func (s *InsightsService) RunAnalysis(ctx context.Context, projectID string) (*m
 	if authErr != nil {
 		return nil, authErr
 	}
+	if _, scoped := models.ScopeProjects(ctx); projectID == models.AllProjectsID || (scoped && models.IsSharedProjectID(projectID)) {
+		projects, err := s.projectRepo.List(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list projects for insights analysis: %w", err)
+		}
+		ids := make([]string, 0, len(projects))
+		for _, project := range projects {
+			if !models.IsAggregateProject(project.ID) && models.InScope(ctx, project.ID) {
+				ids = append(ids, project.ID)
+			}
+		}
+		// Keep the report tied to this set even if project grants change during analysis.
+		ctx = models.WithScopeProjects(ctx, ids)
+	}
 	applog.Infof("[insights-svc] starting analysis for project %s", projectID)
 
 	project, err := s.projectRepo.GetByID(ctx, projectID)

@@ -15,7 +15,7 @@ func TestHandlerHasConfiguredModelsUsesCompactCompatibilityQuery(t *testing.T) {
 	counter := env.IO
 	repo := env.LLMConfigs
 	h := &Handler{llmConfigRepo: repo}
-	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder())
+	c := echo.New().NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/", nil)), httptest.NewRecorder())
 
 	counter.Reset()
 	counter.SetEnabled(true)

@@ -23,9 +23,9 @@ func TestAllProjectsViewsAndOwnership(t *testing.T) {
 	second := createProject(t, h, "Second workspace")
 	for _, p := range []*models.Project{first, second} {
 		task := models.Task{ProjectID: p.ID, Title: p.Name + " task", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-		require.NoError(t, stores.Tasks.Create(t.Context(), &task))
+		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &task))
 		schedule := models.Schedule{TaskID: task.ID, RunAt: time.Now().UTC(), RepeatType: models.RepeatOnce, RepeatInterval: 1}
-		require.NoError(t, stores.Schedules.Create(t.Context(), &schedule))
+		require.NoError(t, stores.Schedules.Create(targetOwnerContext(t), &schedule))
 		_, _, err := stores.Automations.PublishRegistered(t.Context(), models.AutomationRegisteredPublication{
 			ProjectID: p.ID, StableKey: "all-projects-test", Name: p.Name + " automation", AutomationType: "scheduled", AdapterKey: "custom", CreatedVia: "test",
 			Resources: []models.AutomationResourceBinding{{NodeKey: "trigger", ResourceType: "schedule", ResourceID: schedule.ID, Relation: "owned"}},
@@ -34,7 +34,7 @@ func TestAllProjectsViewsAndOwnership(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, stores.Usage.RecordUsageEvent(t.Context(), &models.LLMUsageEvent{ProjectID: p.ID, Provider: "test", Model: "test", Operation: "task", InputTokens: 100, TotalTokens: 100, OccurredAt: time.Now().UTC().Add(-time.Minute)}))
 	}
-	require.NoError(t, stores.Tasks.Create(t.Context(), &models.Task{ProjectID: first.ID, Title: "Private chat title", Category: models.CategoryChat, Status: models.StatusPending, Priority: 2}))
+	require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &models.Task{ProjectID: first.ID, Title: "Private chat title", Category: models.CategoryChat, Status: models.StatusPending, Priority: 2}))
 	get := func(path string) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -100,7 +100,7 @@ func TestAllProjectsViewsAndOwnership(t *testing.T) {
 	rec = httptest.NewRecorder()
 	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tasks?project_id="+models.AllProjectsID+"&filter_project=missing", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
-	project, err := h.projectSvc.GetByID(t.Context(), models.AllProjectsID)
+	project, err := h.projectSvc.GetByID(targetOwnerContext(t), models.AllProjectsID)
 	require.NoError(t, err)
 	require.NotNil(t, project)
 	require.Empty(t, project.RepoPath)
@@ -113,7 +113,7 @@ func TestAllProjectsPreferenceSurvivesLaunch(t *testing.T) {
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, req)
 	require.Equal(t, 204, rec.Code, rec.Body.String())
-	selected, err := h.settingsRepo.Get(t.Context(), uiPreferenceSelectedProjectIDKey)
+	selected, err := h.settingsRepo.Get(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey)
 	require.NoError(t, err)
 	require.Equal(t, models.AllProjectsID, selected)
 	rec = httptest.NewRecorder()
@@ -128,7 +128,7 @@ func TestAllProjectsSavedSelectionOnWorkspaceEntry(t *testing.T) {
 	h.SetAutomationServices(service.NewAutomationGraphService(stores.Automations), nil)
 	h.usageAnalyticsSvc = service.NewUsageAnalyticsService(stores.Usage, stores.LLMConfigs)
 	project := createProject(t, h, "Explicit project")
-	require.NoError(t, h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
 	for _, page := range []string{"tasks", "analytics", "automations"} {
 		t.Run(page, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/"+page+"?search=needle&range=7d", nil)
@@ -153,8 +153,8 @@ func TestAllProjectsSavedSelectionOnWorkspaceEntry(t *testing.T) {
 func TestAllProjectsDesktopLaunchKeepsRestorationBootstrap(t *testing.T) {
 	h, app, _ := setupTestHandler(t)
 	h.SetDesktopMode(true)
-	require.NoError(t, h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
-	require.NoError(t, h.settingsRepo.Set(t.Context(), "ui.project_locations", `{"__all_projects__":"/analytics?project_id=__all_projects__&range=7d#usage"}`))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), "ui.project_locations", `{"__all_projects__":"/analytics?project_id=__all_projects__&range=7d#usage"}`))
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/chat", nil))
 	require.Equal(t, 200, rec.Code)
@@ -168,7 +168,7 @@ func TestAllProjectsTaskWorkspaceKeepsOwnerForEdits(t *testing.T) {
 	h, app, _, stores := setupTestHandlerWithStores(t)
 	project := createProject(t, h, "Task owner")
 	task := models.Task{ProjectID: project.ID, Title: "Original", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, stores.Tasks.Create(t.Context(), &task))
+	require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &task))
 	path := "/tasks/" + task.ID + "?project_id=" + models.AllProjectsID
 	full := httptest.NewRecorder()
 	app.ServeHTTP(full, httptest.NewRequest(http.MethodGet, path, nil))
@@ -182,7 +182,7 @@ func TestAllProjectsTaskWorkspaceKeepsOwnerForEdits(t *testing.T) {
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	saved, err := stores.Tasks.GetByID(t.Context(), task.ID)
+	saved, err := stores.Tasks.GetByID(targetOwnerContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Updated", saved.Title)
 	require.Equal(t, project.ID, saved.ProjectID)
@@ -204,10 +204,10 @@ func TestAllProjectsResourceNavigationAndCreation(t *testing.T) {
 	var automationID string
 	for _, project := range []*models.Project{first, second} {
 		task := models.Task{ProjectID: project.ID, Title: project.Name + " task", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-		require.NoError(t, stores.Tasks.Create(t.Context(), &task))
+		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &task))
 		tasks = append(tasks, task)
 		schedule := models.Schedule{TaskID: task.ID, RunAt: time.Now().UTC(), RepeatType: models.RepeatOnce, RepeatInterval: 1}
-		require.NoError(t, stores.Schedules.Create(t.Context(), &schedule))
+		require.NoError(t, stores.Schedules.Create(targetOwnerContext(t), &schedule))
 		definition, _, err := stores.Automations.PublishRegistered(t.Context(), models.AutomationRegisteredPublication{ProjectID: project.ID, StableKey: "navigation", Name: project.Name + " automation", AutomationType: "scheduled", AdapterKey: "custom", CreatedVia: "test", Resources: []models.AutomationResourceBinding{{NodeKey: "trigger", ResourceType: "schedule", ResourceID: schedule.ID, Relation: "owned"}}, Nodes: []models.AutomationNodeSpec{{Key: "trigger", Name: "Trigger", Type: models.AutomationNodeTrigger, Role: "trigger"}}})
 		require.NoError(t, err)
 		automationID = definition.Automation.ID
@@ -254,7 +254,7 @@ func TestAllProjectsResourceNavigationAndCreation(t *testing.T) {
 	id := rec.Header().Get("X-Created-Task-ID")
 	require.NotEmpty(t, id)
 	require.Equal(t, "/tasks/"+id+"?project_id="+models.AllProjectsID, rec.Header().Get("HX-Push-Url"))
-	task, err := stores.Tasks.GetByID(t.Context(), id)
+	task, err := stores.Tasks.GetByID(targetOwnerContext(t), id)
 	require.NoError(t, err)
 	require.Equal(t, second.ID, task.ProjectID)
 
@@ -271,7 +271,7 @@ func TestAllProjectsResourceNavigationAndCreation(t *testing.T) {
 	target := location["path"]
 	require.Contains(t, target, "?project_id="+models.AllProjectsID)
 	createdID := strings.TrimSuffix(strings.TrimPrefix(target, "/tasks/"), "?project_id="+models.AllProjectsID)
-	described, err := stores.Tasks.GetByID(t.Context(), createdID)
+	described, err := stores.Tasks.GetByID(targetOwnerContext(t), createdID)
 	require.NoError(t, err)
 	require.Equal(t, second.ID, described.ProjectID)
 }
@@ -289,7 +289,7 @@ func TestAllProjectsNewAndDuplicateAutomationKeepWorkspace(t *testing.T) {
 	require.NoError(t, err)
 	seed.Name = "Source automation"
 	seed.Nodes = []models.AutomationDraftNode{{Key: "task", Name: "Task", Type: models.AutomationNodeAgentTask, Role: "task", Config: map[string]any{"prompt": "Review changes", "category": "backlog", "priority": 2}}}
-	saved, err := compiler.Save(t.Context(), service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: seed})
+	saved, err := compiler.Save(targetOwnerContext(t), service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: seed})
 	require.NoError(t, err)
 	chooser := tc.HTTP().Get("/automations/new?project_id=" + models.AllProjectsID).Execute()
 	require.Equal(t, http.StatusOK, chooser.Code)
@@ -316,7 +316,7 @@ func TestAllProjectsNewAndDuplicateAutomationKeepWorkspace(t *testing.T) {
 			}
 		}
 	}
-	definitions, err := tc.stores.Automations.ListPortfolioCards(t.Context(), project.ID)
+	definitions, err := tc.stores.Automations.ListPortfolioCards(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.Len(t, definitions, 1, "opening drafts must not save them")
 	encoded, err := service.EncodeAutomationDraftYAML(seed)
@@ -332,12 +332,12 @@ func TestAllProjectsNewAndDuplicateAutomationKeepWorkspace(t *testing.T) {
 		"destination_project": {other.ID}, "save_changes": {"true"}, "builder_source": {"blank"}, "automation_yaml": {encoded},
 	}).Execute()
 	require.Less(t, created.Code, 400, created.Body.String())
-	owned, err := tc.stores.Automations.ListPortfolioCards(t.Context(), other.ID)
+	owned, err := tc.stores.Automations.ListPortfolioCards(targetOwnerContext(t), other.ID)
 	require.NoError(t, err)
 	require.Len(t, owned, 1, "form destination must override stale URL destination")
 
 	seed.Name = "Source A survivor"
-	_, err = compiler.Save(t.Context(), service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: seed})
+	_, err = compiler.Save(targetOwnerContext(t), service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: seed})
 	require.NoError(t, err)
 	returnList := "/automations?project_id=__all_projects__&search=Source"
 	deleted := tc.HTMX().Post("/automations/" + saved.Definition.Automation.ID + "/delete?project_id=__all_projects__&return_list=" + url.QueryEscape(returnList)).Execute()
@@ -354,7 +354,7 @@ func TestAllProjectsDeleteTaskReturnList(t *testing.T) {
 	project := createProject(t, h, "Delete destination")
 	for _, returnList := range []string{"/tasks?project_id=__all_projects__&search=Review&filter_project=" + project.ID, "https://example.com/tasks?project_id=__all_projects__", "//example.com/tasks?project_id=__all_projects__", "/automations?project_id=__all_projects__", "/tasks?project_id=default"} {
 		task := models.Task{ProjectID: project.ID, Title: "Review", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-		require.NoError(t, stores.Tasks.Create(t.Context(), &task))
+		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &task))
 		req := httptest.NewRequest(http.MethodDelete, "/tasks/"+task.ID+"?project_id=__all_projects__&redirect=list&return_list="+url.QueryEscape(returnList), nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
@@ -371,14 +371,14 @@ func TestAllProjectsDeleteTaskReturnList(t *testing.T) {
 func TestAllProjectsDefaultDestinationIgnoresSavedSelection(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	other := tc.CreateProject().WithName("Saved other project").Build()
-	require.NoError(t, tc.handler.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, other.ID))
+	require.NoError(t, tc.handler.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, other.ID))
 	form := tc.HTMX().Get("/tasks/new?project_id=__all_projects__&destination_project=default").Execute()
 	require.Equal(t, http.StatusOK, form.Code)
 	require.Contains(t, form.Body.String(), "destination_project=default")
 	require.NotContains(t, form.Body.String(), "destination_project="+other.ID)
 	created := tc.HTMX().Post("/tasks?project_id=__all_projects__&destination_project=default&from=new&thread=1").WithForm(url.Values{"title": {"Default destination task"}, "message": {"Save in Default"}, "category": {"backlog"}, "priority": {"2"}}).Execute()
 	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
-	task, err := tc.stores.Tasks.GetByID(t.Context(), created.Header().Get("X-Created-Task-ID"))
+	task, err := tc.stores.Tasks.GetByID(targetOwnerContext(t), created.Header().Get("X-Created-Task-ID"))
 	require.NoError(t, err)
 	require.NotNil(t, task)
 	require.Equal(t, "default", task.ProjectID)
@@ -396,12 +396,12 @@ func TestAllProjectsDefaultDestinationIgnoresSavedSelection(t *testing.T) {
 	require.NoError(t, err)
 	seed.Name = "Default automation"
 	seed.Nodes = []models.AutomationDraftNode{{Key: "task", Name: "Task", Type: models.AutomationNodeAgentTask, Role: "task", Config: map[string]any{"prompt": "Review changes", "category": "backlog", "priority": 2}}}
-	saved, err := compiler.Save(t.Context(), service.AutomationSaveRequest{ProjectID: "default", Source: "manual", CreatedVia: "web", Candidate: seed})
+	saved, err := compiler.Save(targetOwnerContext(t), service.AutomationSaveRequest{ProjectID: "default", Source: "manual", CreatedVia: "web", Candidate: seed})
 	require.NoError(t, err)
 	live := tc.HTMX().Get("/automations/" + saved.Definition.Automation.ID + "?project_id=__all_projects__").Execute()
 	require.Equal(t, http.StatusOK, live.Code, live.Body.String())
 	require.Contains(t, live.Body.String(), `data-project-id="default"`)
-	selected, err := tc.handler.settingsRepo.Get(t.Context(), uiPreferenceSelectedProjectIDKey)
+	selected, err := tc.handler.settingsRepo.Get(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey)
 	require.NoError(t, err)
 	require.Equal(t, other.ID, selected)
 }
@@ -424,11 +424,11 @@ func TestAllProjectsChatDoesNotRequireProjectChooser(t *testing.T) {
 
 func TestAllProjectsDragMovePreservesOwnerAndValidatesSchedule(t *testing.T) {
 	h, app, _, stores := setupTestHandlerWithStores(t)
-	require.NoError(t, h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
 	project := createProject(t, h, "Move owner")
 	for _, owner := range []string{"default", project.ID} {
 		task := models.Task{ProjectID: owner, Title: "Move task", Category: models.CategoryBacklog, Status: models.StatusCompleted, MergeStatus: models.MergeStatusMerged, Priority: 2}
-		require.NoError(t, stores.Tasks.Create(t.Context(), &task))
+		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &task))
 		move := func(category string) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodPatch, "/tasks/"+task.ID+"/category?project_id="+models.AllProjectsID, strings.NewReader("category="+category))
 			req.Header.Set("HX-Request", "true")
@@ -438,13 +438,13 @@ func TestAllProjectsDragMovePreservesOwnerAndValidatesSchedule(t *testing.T) {
 			return rec
 		}
 		require.Equal(t, http.StatusBadRequest, move("scheduled").Code)
-		unchanged, err := h.taskSvc.GetByID(t.Context(), task.ID)
+		unchanged, err := h.taskSvc.GetByID(targetOwnerContext(t), task.ID)
 		require.NoError(t, err)
 		require.Equal(t, models.CategoryBacklog, unchanged.Category)
 		for _, category := range []models.TaskCategory{models.CategoryCompleted, models.CategoryBacklog} {
 			rec := move(string(category))
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			updated, err := h.taskSvc.GetByID(t.Context(), task.ID)
+			updated, err := h.taskSvc.GetByID(targetOwnerContext(t), task.ID)
 			require.NoError(t, err)
 			require.Equal(t, owner, updated.ProjectID)
 			require.Equal(t, category, updated.Category)
@@ -456,17 +456,17 @@ func TestAllProjectsTaskRunChartsContainBothProjects(t *testing.T) {
 	h, app, _, stores := setupTestHandlerWithStores(t)
 	first, second := createProject(t, h, "First"), createProject(t, h, "Second")
 	config := &models.LLMConfig{Name: "Run chart model", Provider: models.ProviderTest, Model: "test"}
-	require.NoError(t, stores.LLMConfigs.Create(t.Context(), config))
+	require.NoError(t, stores.LLMConfigs.Create(targetOwnerContext(t), config))
 	for i, project := range []*models.Project{first, second} {
 		task := &models.Task{ProjectID: project.ID, Title: project.Name, Category: models.CategoryCompleted, Status: models.StatusCompleted, Priority: 2}
-		require.NoError(t, stores.Tasks.Create(t.Context(), task))
+		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), task))
 		execution := &models.Execution{TaskID: task.ID, AgentConfigID: config.ID, Status: models.ExecRunning}
-		require.NoError(t, stores.Executions.Create(t.Context(), execution))
+		require.NoError(t, stores.Executions.Create(targetOwnerContext(t), execution))
 		status := models.ExecCompleted
 		if i == 1 {
 			status = models.ExecFailed
 		}
-		require.NoError(t, stores.Executions.Complete(t.Context(), execution.ID, status, "done", "", 10, 1000))
+		require.NoError(t, stores.Executions.Complete(targetOwnerContext(t), execution.ID, status, "done", "", 10, 1000))
 	}
 	for _, scope := range []string{first.ID, second.ID, models.AllProjectsID} {
 		rec := httptest.NewRecorder()
@@ -492,7 +492,7 @@ func TestTaskChangesRefreshKeepsWorkspaceScope(t *testing.T) {
 	h, app, _, _ := setupTestHandlerWithStores(t)
 	owner := createProject(t, h, "Diff owner")
 	task := createTask(t, h, owner.ID, "Live diff")
-	require.NoError(t, h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
 	for _, scope := range []string{models.AllProjectsID, owner.ID} {
 		t.Run(scope, func(t *testing.T) {
 			rec := httptest.NewRecorder()

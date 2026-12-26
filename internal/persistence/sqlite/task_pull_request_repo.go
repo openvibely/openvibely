@@ -7,6 +7,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type TaskPullRequestRepo struct {
@@ -23,7 +24,7 @@ func (r *TaskPullRequestRepo) SetBroadcaster(b *events.Broadcaster) { r.broadcas
 func (r *TaskPullRequestRepo) GetByTaskID(ctx context.Context, taskID string) (*models.TaskPullRequest, error) {
 	return r.getOne(ctx,
 		`SELECT id, task_id, pr_number, pr_url, pr_state, published_head_sha, needs_republish, issue_number, issue_url, head_repo_url, base_branch, created_at, updated_at
-			 FROM task_pull_requests WHERE task_id = ?`, taskID)
+			 FROM task_pull_requests WHERE task_id = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", false), taskID)
 }
 
 func (r *TaskPullRequestRepo) GetByIssueNumber(ctx context.Context, issueNumber int) (*models.TaskPullRequest, error) {
@@ -32,7 +33,7 @@ func (r *TaskPullRequestRepo) GetByIssueNumber(ctx context.Context, issueNumber 
 	}
 	return r.getOne(ctx,
 		`SELECT id, task_id, pr_number, pr_url, pr_state, published_head_sha, needs_republish, issue_number, issue_url, head_repo_url, base_branch, created_at, updated_at
-			 FROM task_pull_requests WHERE issue_number = ? ORDER BY updated_at DESC, created_at DESC LIMIT 1`, issueNumber)
+			 FROM task_pull_requests WHERE issue_number = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", false)+` ORDER BY updated_at DESC, created_at DESC LIMIT 1`, issueNumber)
 }
 
 func (r *TaskPullRequestRepo) ListOpenByProjectID(ctx context.Context, projectID string) ([]models.TaskPullRequest, error) {
@@ -40,7 +41,7 @@ func (r *TaskPullRequestRepo) ListOpenByProjectID(ctx context.Context, projectID
 		`SELECT pr.id, pr.task_id, pr.pr_number, pr.pr_url, pr.pr_state, pr.published_head_sha, pr.needs_republish, pr.issue_number, pr.issue_url, pr.head_repo_url, pr.base_branch, pr.created_at, pr.updated_at
 			 FROM task_pull_requests pr
 			 JOIN tasks t ON t.id = pr.task_id
-			 WHERE t.project_id = ? AND lower(pr.pr_state) = 'open'
+			 WHERE t.project_id = ? AND lower(pr.pr_state) = 'open' AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`
 			 ORDER BY pr.updated_at DESC, pr.created_at DESC`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing task pull requests by project: %w", err)
@@ -77,7 +78,8 @@ func (r *TaskPullRequestRepo) Upsert(ctx context.Context, pr *models.TaskPullReq
 	}
 	err := queryRowBoundSQLite(ctx, r.db,
 		`INSERT INTO task_pull_requests (id, task_id, pr_number, pr_url, pr_state, published_head_sha, needs_republish, issue_number, issue_url, head_repo_url, base_branch)
-				 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 SELECT lower(hex(randomblob(16))), t.id, ?, ?, ?, ?, ?, ?, ?, ?, ?
+				 FROM tasks t WHERE t.id=? AND `+scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)+`
 				 ON CONFLICT(task_id) DO UPDATE SET
 					pr_number = excluded.pr_number,
 					pr_url = excluded.pr_url,
@@ -89,7 +91,10 @@ func (r *TaskPullRequestRepo) Upsert(ctx context.Context, pr *models.TaskPullReq
  base_branch = CASE WHEN excluded.base_branch != '' THEN excluded.base_branch ELSE task_pull_requests.base_branch END,
 					updated_at = datetime('now')
 				 RETURNING id, created_at, updated_at, needs_republish`,
-		pr.TaskID, pr.PRNumber, pr.PRURL, pr.PRState, pr.PublishedHeadSHA, pr.NeedsRepublish, pr.IssueNumber, pr.IssueURL, pr.HeadRepoURL, pr.BaseBranch).Scan(&pr.ID, &pr.CreatedAt, &pr.UpdatedAt, &pr.NeedsRepublish)
+		pr.PRNumber, pr.PRURL, pr.PRState, pr.PublishedHeadSHA, pr.NeedsRepublish, pr.IssueNumber, pr.IssueURL, pr.HeadRepoURL, pr.BaseBranch, pr.TaskID).Scan(&pr.ID, &pr.CreatedAt, &pr.UpdatedAt, &pr.NeedsRepublish)
+	if err == sql.ErrNoRows {
+		return persistence.ErrProjectDenied
+	}
 	if err != nil {
 		return err
 	}
@@ -104,7 +109,7 @@ func (r *TaskPullRequestRepo) Upsert(ctx context.Context, pr *models.TaskPullReq
 
 func (r *TaskPullRequestRepo) SetNeedsRepublish(ctx context.Context, taskID string, needsRepublish bool) error {
 	result, err := execBoundSQLite(ctx, r.db,
-		`UPDATE task_pull_requests SET needs_republish = ? WHERE task_id = ?`,
+		`UPDATE task_pull_requests SET needs_republish = ? WHERE task_id = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", true),
 		needsRepublish, taskID)
 	if err != nil {
 		return fmt.Errorf("updating task pull request publication requirement: %w", err)
@@ -121,7 +126,7 @@ func (r *TaskPullRequestRepo) SetNeedsRepublish(ctx context.Context, taskID stri
 
 func (r *TaskPullRequestRepo) GetPendingHead(ctx context.Context, taskID, repoURL, branch string) (string, error) {
 	var sha string
-	err := r.db.QueryRowContext(ctx, `SELECT head_sha FROM pending_pr_heads WHERE task_id=? AND repo_url=? AND branch=?`, taskID, repoURL, branch).Scan(&sha)
+	err := r.db.QueryRowContext(ctx, `SELECT head_sha FROM pending_pr_heads WHERE task_id=? AND repo_url=? AND branch=? AND `+taskResourcePredicate(ctx, "pending_pr_heads.task_id", false), taskID, repoURL, branch).Scan(&sha)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -129,7 +134,15 @@ func (r *TaskPullRequestRepo) GetPendingHead(ctx context.Context, taskID, repoUR
 }
 
 func (r *TaskPullRequestRepo) SavePendingHead(ctx context.Context, taskID, repoURL, branch, sha string) error {
-	_, err := execBoundSQLite(ctx, r.db, `INSERT INTO pending_pr_heads(task_id,repo_url,branch,head_sha) VALUES (?,?,?,?)
- ON CONFLICT(task_id,repo_url,branch) DO UPDATE SET head_sha=excluded.head_sha`, taskID, repoURL, branch, sha)
+	result, err := execBoundSQLite(ctx, r.db, `INSERT INTO pending_pr_heads(task_id,repo_url,branch,head_sha)
+ SELECT t.id,?,?,? FROM tasks t WHERE t.id=? AND `+scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)+`
+ ON CONFLICT(task_id,repo_url,branch) DO UPDATE SET head_sha=excluded.head_sha`, repoURL, branch, sha, taskID)
+	if err != nil {
+		return err
+	}
+	updated, err := result.RowsAffected()
+	if err == nil && updated == 0 {
+		return persistence.ErrProjectDenied
+	}
 	return err
 }
