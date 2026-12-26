@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
@@ -17,7 +18,7 @@ func TestTaskModelEffort_UsesDedicatedWriter(t *testing.T) {
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
 	defer unregister()
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createThreadInputProject(t, ctx, connections.Writer)
 	task := createThreadInputTask(t, ctx, connections.Writer, project.ID)
 	agent := &models.LLMConfig{Name: "Effort test model", Provider: models.ProviderOpenAI, Model: "gpt-5.5", APIKey: "test", ReasoningEffort: "medium"}
@@ -32,7 +33,7 @@ func TestTaskModelEffort_UsesDedicatedWriter(t *testing.T) {
 
 func TestQueuedTaskClaimUsesEffortCurrentAtClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	config := &models.LLMConfig{Name: "Queued effort model", Provider: models.ProviderOpenAI, Model: "gpt-5.5", APIKey: "test", ReasoningEffort: "medium"}
@@ -57,7 +58,7 @@ func TestQueuedTaskClaimUsesEffortCurrentAtClaim(t *testing.T) {
 
 func TestTaskModelEffort_IsolatedAndModelBound(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewTaskRepo(db, nil)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -88,7 +89,7 @@ func TestTaskModelEffort_IsolatedAndModelBound(t *testing.T) {
 
 func TestTaskModelEffort_SwarmPlannerUsesParentConversation(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewTaskRepo(db, nil)
 	project := createThreadInputProject(t, ctx, db)
 	parent := &models.Task{ProjectID: project.ID, Title: "Swarm", Category: models.CategoryActive, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent}
@@ -116,7 +117,7 @@ func TestTaskModelEffort_SwarmPlannerUsesParentConversation(t *testing.T) {
 
 func TestTaskModelPreferenceRollback(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := &models.LLMConfig{Name: "Selection", Provider: models.ProviderOpenAI, Model: "gpt-5.5", APIKey: "test"}
@@ -124,7 +125,10 @@ func TestTaskModelPreferenceRollback(t *testing.T) {
 	repo := NewTaskRepo(db, nil)
 	_, err := db.Exec(`CREATE TRIGGER refuse_preference BEFORE INSERT ON user_preferences BEGIN SELECT RAISE(ABORT, 'preference failed'); END`)
 	require.NoError(t, err)
-	err = repo.SaveTaskModel(ctx, task.ID, agent, "high", "priority", agent.ID, map[string]string{"ui.task_model.local": "{}"}, nil)
+	prefs := map[string]string{"ui.task_model.local": "{}"}
+	require.ErrorIs(t, repo.SaveTaskModel(ctx, task.ID, agent, "high", "priority", agent.ID, prefs, nil), persistence.ErrOrgDenied)
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	err = repo.SaveTaskModel(owner, task.ID, agent, "high", "priority", agent.ID, prefs, nil)
 	require.ErrorContains(t, err, "preference failed")
 	stored, err := repo.GetByID(ctx, task.ID)
 	require.NoError(t, err)

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 	"strings"
@@ -15,7 +16,7 @@ func TestPromptNavigationIndexAndDistantWindow(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewExecutionRepo(db)
 	tasks := NewTaskRepo(db, nil)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	for _, category := range []models.TaskCategory{models.CategoryCompleted, models.CategoryChat} {
 		t.Run(string(category), func(t *testing.T) {
 			task := &models.Task{ProjectID: "default", Title: "navigation " + string(category), Prompt: "Original task prompt", Category: category, Status: models.StatusCompleted}

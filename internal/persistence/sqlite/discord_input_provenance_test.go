@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -46,8 +47,8 @@ func TestDiscordQueuedInputProvenanceSurvivesRecovery(t *testing.T) {
 	require.NoError(t, inputs.CreateQueued(admitted, &input))
 	require.NoError(t, auth.DeleteForProject(owner, "default", entry.ID))
 	execution := models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
-	require.Error(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, &execution))
-	pending, err := inputs.GetByID(ctx, input.ID)
+	require.Error(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, &execution))
+	pending, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, pending.InputStatus)
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM executions WHERE task_id=?`, task.ID).Scan(&count))
@@ -56,12 +57,12 @@ func TestDiscordQueuedInputProvenanceSurvivesRecovery(t *testing.T) {
 	require.NoError(t, auth.BindApplicationUser(owner, "default", entry.ID, models.BootstrapUserID))
 	_, err = db.Exec(`CREATE TRIGGER fail_promote_audit BEFORE INSERT ON project_audit_events WHEN NEW.action='execution.run_as' BEGIN SELECT RAISE(ABORT,'audit unavailable'); END`)
 	require.NoError(t, err)
-	require.Error(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, &execution))
+	require.Error(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, &execution))
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM discord_execution_provenance`).Scan(&count))
 	require.Zero(t, count)
 	_, err = db.Exec(`DROP TRIGGER fail_promote_audit`)
 	require.NoError(t, err)
-	require.NoError(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, &execution))
+	require.NoError(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, &execution))
 	identities := NewRunIdentityRepo(db)
 	require.NoError(t, identities.CheckExecutionGoal(ctx, execution.ID, task.ID))
 	require.NoError(t, auth.DeleteForProject(owner, "default", entry.ID))

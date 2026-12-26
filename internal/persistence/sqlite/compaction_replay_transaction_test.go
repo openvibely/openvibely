@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSaveInTurnCompactionCheckpointAtomicReplayRetirement(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	tasks, executions := NewTaskRepo(db, nil), NewExecutionRepo(db)
 	task := &models.Task{ProjectID: "default", Title: "atomic compaction", Category: models.CategoryBacklog, Status: models.StatusCompleted}

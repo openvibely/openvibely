@@ -191,7 +191,7 @@ func (r *LifecycleRepo) HooksByAgent(ctx context.Context, agentID string) ([]mod
         ORDER BY when_slot ASC, created_at ASC`, "listing hooks", agentID)
 }
 
-// HooksForWhen returns enabled hooks across all agents for one `when` value.
+// HooksForWhen returns enabled hooks for a project and its organization's global agents.
 // Hooks are returned ordered by agent_id, created_at for deterministic execution.
 //
 // Hooks owned by archived or disabled agents are excluded so a single
@@ -202,17 +202,20 @@ func (r *LifecycleRepo) HooksByAgent(ctx context.Context, agentID string) ([]mod
 // linger after MarkArchived flips the owning agent to enabled=0, so every
 // task run records duplicate before_run/after_complete executions per
 // archived copy.
-func (r *LifecycleRepo) HooksForWhen(ctx context.Context, when models.LifecycleWhen) ([]models.AgentLifecycleHook, error) {
+func (r *LifecycleRepo) HooksForWhen(ctx context.Context, when models.LifecycleWhen, projectID string) ([]models.AgentLifecycleHook, error) {
 	return r.listHooks(ctx, `
         SELECT `+prefixedHookCols("h")+`
         FROM agent_lifecycle_hooks h
         JOIN agents a ON a.id = h.agent_id
+        JOIN project_organizations p ON p.project_id = ? AND p.org_id = a.org_id
         WHERE h.when_slot = ?
+              AND (`+accessibleProjectPredicate(ctx, "p.project_id", false)+`)
+              AND (a.project_id = p.project_id OR (a.scope = 'global' AND COALESCE(a.project_id, '') = ''))
 	          AND h.enabled = 1
 	          AND COALESCE(a.enabled, 1) = 1
 	          AND a.archived_at IS NULL
 	          AND COALESCE(a.generated_status, 'user_edited') <> 'archived'
-        ORDER BY h.agent_id ASC, h.created_at ASC`, fmt.Sprintf("listing hooks for %s", when), string(when))
+        ORDER BY h.agent_id ASC, h.created_at ASC`, fmt.Sprintf("listing hooks for %s", when), projectID, string(when))
 }
 
 const execCols = `id, task_id, task_run_id, agent_id, when_slot, lifecycle_hook_id,
@@ -227,7 +230,7 @@ const lifecycleExecutionListCols = `id, agent_id, when_slot, skill_key, output_c
 const listExecutionsForTaskSQL = `
 		        SELECT ` + lifecycleExecutionListCols + `
 		        FROM lifecycle_executions
-		        WHERE task_id = ?
+		        WHERE task_id = ? AND %s
 		        ORDER BY started_at DESC, id DESC`
 
 const (
@@ -244,7 +247,7 @@ type lifecycleExecutionCursor struct {
 const listExecutionsForTaskPageSQL = `
 		SELECT ` + lifecycleExecutionListCols + `
 		FROM lifecycle_executions
-		WHERE task_id = ?
+		WHERE task_id = ? AND %s
 		ORDER BY started_at DESC, id DESC
 		LIMIT ?`
 
@@ -255,7 +258,7 @@ const listExecutionsForTaskPageSQL = `
 const listExecutionsForTaskOlderPageSQL = `
 		SELECT ` + lifecycleExecutionListCols + `
 		FROM lifecycle_executions
-		WHERE task_id = ?
+		WHERE task_id = ? AND %s
 		  AND (started_at, id) < (
 				SELECT started_at, id
 				FROM lifecycle_executions
@@ -267,7 +270,7 @@ const listExecutionsForTaskOlderPageSQL = `
 const listExecutionsForTaskNewerPageSQL = `
 		SELECT ` + lifecycleExecutionListCols + `
 		FROM lifecycle_executions
-		WHERE task_id = ?
+		WHERE task_id = ? AND %s
 		  AND (started_at, id) > (
 				SELECT started_at, id
 				FROM lifecycle_executions
@@ -427,7 +430,7 @@ func (r *LifecycleRepo) FindExecutionByIdempotencyKey(ctx context.Context, key s
 	row := r.db.QueryRowContext(ctx, `
 	        SELECT `+execCols+`
 	        FROM lifecycle_executions
-	        WHERE idempotency_key = ?`, key)
+	        WHERE idempotency_key = ? AND `+taskResourcePredicate(ctx, "lifecycle_executions.task_id", false), key)
 	e, err := scanExecution(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, persistence.ErrNotFound
@@ -445,7 +448,7 @@ func (r *LifecycleRepo) TaskRunFreshness(ctx context.Context, taskID, taskRunID 
 		WITH run_heads AS (
 			SELECT task_run_id, MIN(rowid) AS head_rowid
 			FROM lifecycle_executions
-			WHERE task_id = ? AND task_run_id != ''
+			WHERE task_id = ? AND task_run_id != '' AND `+taskResourcePredicate(ctx, "lifecycle_executions.task_id", false)+`
 			GROUP BY task_run_id
 		), ordered AS (
 			SELECT h.task_run_id, e.started_at, h.head_rowid
@@ -511,7 +514,7 @@ func (r *LifecycleRepo) UpdateExecution(ctx context.Context, e *models.Lifecycle
 // most recent activity without scrolling. It intentionally omits raw input and
 // retry/hook metadata that are not part of the prompt-safe list response.
 func (r *LifecycleRepo) ListExecutionsForTask(ctx context.Context, taskID string) ([]models.LifecycleExecution, error) {
-	rows, err := r.db.QueryContext(ctx, listExecutionsForTaskSQL, taskID)
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(listExecutionsForTaskSQL, taskResourcePredicate(ctx, "lifecycle_executions.task_id", false)), taskID)
 	if err != nil {
 		return nil, fmt.Errorf("listing executions for task %s: %w", taskID, err)
 	}
@@ -531,7 +534,7 @@ func (r *LifecycleRepo) ListExecutionsForTask(ctx context.Context, taskID string
 // the execution belongs to taskID and that task belongs to projectID. The
 // boolean distinguishes an unknown or foreign row from a database failure.
 func (r *LifecycleRepo) GetExecutionForTaskProject(ctx context.Context, taskID, executionID, projectID string) (*models.LifecycleExecution, bool, error) {
-	e, err := scanExecutionList(r.db.QueryRowContext(ctx, getLifecycleExecutionForTaskProjectSQL, executionID, taskID, projectID))
+	e, err := scanExecutionList(r.db.QueryRowContext(ctx, getLifecycleExecutionForTaskProjectSQL+" AND "+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), executionID, taskID, projectID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -577,7 +580,7 @@ func (r *LifecycleRepo) listExecutionsForTaskPage(ctx context.Context, taskID st
 	}
 	args = append(args, limit+1)
 
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(query, taskResourcePredicate(ctx, "lifecycle_executions.task_id", false)), args...)
 	if err != nil {
 		return models.LifecycleExecutionPage{}, fmt.Errorf("listing %s lifecycle executions for task %s: %w", direction, taskID, err)
 	}
@@ -642,7 +645,9 @@ func (r *LifecycleRepo) ListExecutionEvents(ctx context.Context, lifecycleExecut
 	rows, err := r.db.QueryContext(ctx, `
 			SELECT id, lifecycle_execution_id, seq, event_type, payload_json, created_at
 			FROM lifecycle_execution_events
-			WHERE lifecycle_execution_id = ?
+			WHERE lifecycle_execution_id = ? AND EXISTS (
+				SELECT 1 FROM lifecycle_executions WHERE id=lifecycle_execution_events.lifecycle_execution_id AND `+taskResourcePredicate(ctx, "lifecycle_executions.task_id", false)+`
+			)
 			ORDER BY seq ASC`, lifecycleExecutionID)
 	if err != nil {
 		return nil, fmt.Errorf("listing lifecycle execution events: %w", err)
@@ -662,7 +667,7 @@ func (r *LifecycleRepo) ListExecutionEventsForProject(ctx context.Context, lifec
 				SELECT 1
 				FROM lifecycle_executions le
 				JOIN tasks t ON t.id = le.task_id
-				WHERE le.id = ? AND t.project_id = ?
+				WHERE le.id = ? AND t.project_id = ? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`
 			)`, lifecycleExecutionID, projectID).Scan(&exists); err != nil {
 		return nil, false, fmt.Errorf("checking lifecycle execution project ownership: %w", err)
 	}
@@ -674,7 +679,7 @@ func (r *LifecycleRepo) ListExecutionEventsForProject(ctx context.Context, lifec
 			FROM lifecycle_execution_events ev
 			JOIN lifecycle_executions le ON le.id = ev.lifecycle_execution_id
 			JOIN tasks t ON t.id = le.task_id
-			WHERE ev.lifecycle_execution_id = ? AND t.project_id = ?
+			WHERE ev.lifecycle_execution_id = ? AND t.project_id = ? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`
 			ORDER BY ev.seq ASC`, lifecycleExecutionID, projectID)
 	if err != nil {
 		return nil, false, fmt.Errorf("listing lifecycle execution events for project: %w", err)

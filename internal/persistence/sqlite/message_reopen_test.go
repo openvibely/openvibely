@@ -4,13 +4,14 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 	"github.com/openvibely/openvibely/internal/transcript"
 	"github.com/stretchr/testify/require"
 )
 
 func TestStreamAndProviderRecoveryAfterReopen(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	path := poolTestPath(t, "recovery.db")
 	db, err := database.New(path)
 	require.NoError(t, err)

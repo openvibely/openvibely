@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -15,7 +16,7 @@ func BenchmarkThreadInputRepo_ListRecoverableQueuedChatProjectIDsAfter(b *testin
 		db := newThreadInputBenchmarkDB(b)
 		seedThreadInputRecoveryBenchmarkFixture(b, db, 200000, 100)
 		repo := NewThreadInputRepo(db)
-		ctx := context.Background()
+		ctx := persistence.WithServerMaintenance(b.Context())
 
 		ids, err := repo.ListRecoverableQueuedChatProjectIDsAfter(ctx, "", 100)
 		if err != nil {
@@ -24,7 +25,7 @@ func BenchmarkThreadInputRepo_ListRecoverableQueuedChatProjectIDsAfter(b *testin
 		if len(ids) != 100 {
 			b.Fatalf("warm recoverable chat project count = %d, want 100", len(ids))
 		}
-		b.Logf("query plan: %s", explainThreadInputQueryPlan(b, db, listRecoverableQueuedChatProjectIDsAfterSQL, "", 100))
+		b.Logf("query plan: %s", explainThreadInputQueryPlan(b, db, listRecoverableQueuedChatProjectIDsAfterSQL(ctx), "", 100))
 
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -46,7 +47,7 @@ func BenchmarkThreadInputRepo_QueuedChatInputWriteIndexOverhead(b *testing.B) {
 		agentID := threadInputBenchmarkAgentID(b, db)
 		seedThreadInputWriteProject(b, db)
 		repo := NewThreadInputRepo(db)
-		ctx := context.Background()
+		ctx := persistence.WithServerMaintenance(b.Context())
 
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -71,7 +72,7 @@ func BenchmarkThreadInputRepo_QueuedChatInputWriteIndexOverhead(b *testing.B) {
 		seedThreadInputWriteProject(b, db)
 		seedThreadInputPendingWrites(b, db, "apply-bench", b.N)
 		repo := NewThreadInputRepo(db)
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(b.Context(), models.DefaultOrgID)
 
 		b.ReportAllocs()
 		b.ResetTimer()

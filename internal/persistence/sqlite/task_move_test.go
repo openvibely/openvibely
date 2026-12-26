@@ -13,7 +13,7 @@ import (
 
 func TestTaskMoveAdmissionAndImportRecovery(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: "default", Title: "Move admission", Category: models.CategoryActive, Status: models.StatusCompleted}
 	require.NoError(t, repo.Create(ctx, task))
@@ -78,7 +78,7 @@ func TestTaskMoveInvalidHistoryRollsBackImport(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
 	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: models.Task{ID: persistence.NewID(), ProjectID: "default", Title: "Invalid import"}, Executions: []models.TaskMoveExecution{{Execution: models.Execution{Status: models.ExecRunning}}}}
-	_, err := repo.ImportTaskMove(context.Background(), snapshot)
+	_, err := repo.ImportTaskMove(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), snapshot)
 	require.ErrorContains(t, err, "active execution")
 	var count int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE title='Invalid import'`).Scan(&count))
@@ -90,7 +90,7 @@ func TestTaskMoveInvalidHistoryRollsBackImport(t *testing.T) {
 func TestTaskMoveReturnRequiresLatestLineage(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Round trip identity", Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreePath: "/original/worktree", WorktreeBranch: "task/original"}
 	require.NoError(t, repo.Create(ctx, task))
 	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: *task}
@@ -120,7 +120,7 @@ func TestTaskMoveReturnRequiresLatestLineage(t *testing.T) {
 
 func TestTaskMoveRetirementRequiresConfirmedTransfer(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: "default", Title: "Retirement", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	require.NoError(t, repo.Create(ctx, task))
@@ -163,7 +163,7 @@ func TestTaskMoveRetirementRequiresConfirmedTransfer(t *testing.T) {
 
 func TestTaskMovePullRequestImportIsAtomic(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewTaskRepo(db, nil)
 	snapshot := models.TaskMoveSnapshot{
 		TransferID:  persistence.NewID(),
@@ -204,7 +204,7 @@ func TestTaskMoveDedicatedWriter(t *testing.T) {
 	defer connections.Close()
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
 	defer unregister()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	var queryOnly int
 	require.NoError(t, connections.Reader.QueryRowContext(ctx, "PRAGMA query_only").Scan(&queryOnly))
 	require.Equal(t, 1, queryOnly)
@@ -250,7 +250,7 @@ func TestTaskMoveDedicatedWriter(t *testing.T) {
 
 func TestTaskMoveDeleteRollbackAndConflict(t *testing.T) {
 	repo := NewTaskRepo(testutil.NewTestDB(t), nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Frozen source", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	require.NoError(t, repo.Create(ctx, task))
 	move, err := repo.BeginTaskMove(ctx, task.ID, "cloud")
@@ -273,7 +273,7 @@ func TestTaskMoveDeleteRollbackAndConflict(t *testing.T) {
 
 func TestTaskMoveDeleteImportRollbackAndCompletion(t *testing.T) {
 	repo := NewTaskRepo(testutil.NewTestDB(t), nil)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: models.Task{ID: persistence.NewID(), ProjectID: "default", Title: "Receiving"}}
 	imported, err := repo.ImportTaskMove(ctx, snapshot)
 	require.NoError(t, err)

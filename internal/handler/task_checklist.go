@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/attachmentsession"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
@@ -195,7 +196,7 @@ func (h *Handler) streamChecklist(ctx context.Context, cmd liveCommand, reload <
 				if !ok {
 					return
 				}
-				if ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx) {
+				if ev.RemoteUserID == "" || ev.RemoteUserID == remote.SessionOwner(ctx) {
 					break wait
 				}
 			}

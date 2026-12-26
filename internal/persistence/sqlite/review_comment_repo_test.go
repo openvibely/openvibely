@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/events"
@@ -13,7 +14,7 @@ func TestReviewCommentRepo_CRUD(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewReviewCommentRepo(db)
 	taskRepo := NewTaskRepo(db, events.NewBroadcaster())
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a task to attach comments to
 	task := &models.Task{
@@ -169,7 +170,7 @@ func TestReviewCommentRepo_MultipleLineSameFile(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewReviewCommentRepo(db)
 	taskRepo := NewTaskRepo(db, events.NewBroadcaster())
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -213,7 +214,7 @@ func TestReviewCommentRepo_DeleteSubmittedKeepsCommentsSavedAfterSnapshot(t *tes
 	db := testutil.NewTestDB(t)
 	repo := NewReviewCommentRepo(db)
 	taskRepo := NewTaskRepo(db, events.NewBroadcaster())
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",

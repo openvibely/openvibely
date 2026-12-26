@@ -149,6 +149,22 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 			var nonASCIIOrder = !!(upperAccent && lowerAccent &&
 				(lowerAccent.compareDocumentPosition(upperAccent) & Node.DOCUMENT_POSITION_FOLLOWING));
 			var complete = names.length === 29 && names.indexOf('mix webhook') !== -1 && names.indexOf('X @company') !== -1 && names.indexOf('X @support') !== -1 && names.indexOf('Outbound Message Targets') !== -1;
+			var xBox = root.querySelector('[data-channel-type="x"] [data-card-selection-gutter] input');
+			var slackBox = root.querySelector('[data-channel-type="slack"] [data-card-selection-gutter] input');
+			function bulkPrompt() {
+				root.querySelector('[data-card-delete-selected]').click();
+				var dialog = root.querySelector('[data-card-bulk-confirm]');
+				var text = dialog.open && dialog.querySelector('#channels-bulk-description').textContent;
+				dialog.querySelector('[data-card-bulk-confirm-cancel]').click();
+				return text;
+			}
+			var warning = 'Selected X accounts will be disconnected from all assigned projects. This action cannot be undone.';
+			xBox.click();
+			if (bulkPrompt() !== warning) return finish('fail', 'missing X disconnect warning');
+			slackBox.click();
+			if (bulkPrompt() !== warning) return finish('fail', 'missing mixed selection warning');
+			xBox.click();
+			if (bulkPrompt() !== 'This action cannot be undone.') return finish('fail', 'stale X warning');
 			finish(sorted && equalNameOrder && nonASCIIOrder && complete ? 'pass' : 'fail', names.join('|') + '; equalNameOrder=' + equalNameOrder + '; nonASCIIOrder=' + nonASCIIOrder);
 		}
 		setTimeout(run, 50);

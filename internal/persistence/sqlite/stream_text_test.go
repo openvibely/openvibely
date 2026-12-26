@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -14,7 +15,7 @@ import (
 
 func TestRawStreamFinalizationIsAtomicAndIdempotent(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	for _, part := range []string{"hello ", "世界"} {
 		require.NoError(t, repo.AppendOutput(ctx, owner.ExecutionID, part))
 	}
@@ -46,7 +47,7 @@ func TestInitialReplayBatchRollbackAndRetry(t *testing.T) {
 	for _, size := range []int{1, 140} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			db, repo, owner := conversationTestRepo(t)
-			ctx := context.Background()
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 			items := make([]any, size)
 			for i := range items {
 				items[i] = map[string]any{"role": "assistant", "content": fmt.Sprintf("message %d", i)}
@@ -72,7 +73,7 @@ func TestInitialReplayBatchRollbackAndRetry(t *testing.T) {
 
 func TestInterruptedStreamCompletesWithoutReturnedOutput(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	require.NoError(t, repo.AppendOutput(ctx, owner.ExecutionID, "durable partial response"))
 	require.NoError(t, repo.Complete(ctx, owner.ExecutionID, models.ExecCancelled, "", "cancelled", 0, 0))
 	got, err := repo.ReadOutputAfter(ctx, owner.ExecutionID, 0)
@@ -90,7 +91,7 @@ func TestRawStreamUsesDedicatedWriter(t *testing.T) {
 	defer connections.Close()
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
 	defer unregister()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createThreadInputProject(t, ctx, connections.Writer)
 	task := createThreadInputTask(t, ctx, connections.Writer, project.ID)
 	agent := &models.LLMConfig{Name: "Stream test", Provider: models.ProviderOpenAI, Model: "test", APIKey: "test"}
@@ -114,7 +115,7 @@ func TestRawStreamUsesDedicatedWriter(t *testing.T) {
 // optimistic revision checks and uncertain-commit retry semantics.
 func TestEncodedReplayBatchConflictRollbackAndRetry(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	initial := models.ConversationChange{Lane: models.ConversationProvider, ItemID: "item", Operation: models.ConversationPut, Payload: json.RawMessage(`"old"`), MutationID: "first"}
 	saved, err := repo.AppendEncodedReplayChanges(ctx, owner, []models.ConversationChange{initial})
 	require.NoError(t, err)

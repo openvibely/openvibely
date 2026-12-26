@@ -27,8 +27,7 @@ const IndexFileName = "MEMORIES.md"
 const LegacyIndexFileName = "MEMORY.md"
 
 // PathResolver resolves the absolute on-disk path for project memory storage.
-// Each project must be registered to its repo-local memory directory:
-// <repo>/.openvibely/memories.
+// Each project must register its organization-specific directory in the checkout.
 type PathResolver struct {
 	mu          sync.RWMutex
 	projectDirs map[string]string
@@ -41,8 +40,7 @@ func NewPathResolver(_, _ string) (*PathResolver, error) {
 	return &PathResolver{projectDirs: map[string]string{}}, nil
 }
 
-// SharedRepoMemoryDir returns the stable repo-local memory directory for a
-// project repo.
+// SharedRepoMemoryDir returns the legacy default organization directory.
 func SharedRepoMemoryDir(repoPath string) (string, error) {
 	repoPath = strings.TrimSpace(repoPath)
 	if repoPath == "" {
@@ -168,14 +166,33 @@ func (r *PathResolver) ResolveSafe(projectID, rel string) (string, error) {
 // evaluating symlinks for the deepest existing ancestor. If neither parent
 // nor target exist, it falls back to a plain prefix check.
 func AssertPathWithin(parent, target string) error {
-	parent = filepath.Clean(parent)
-	target = filepath.Clean(target)
-
-	parentAbs, err := evalSymlinksLenient(parent)
+	targetAbs, err := evalSymlinksLenient(target)
 	if err != nil {
 		return err
 	}
+	return assertResolvedWithin(parent, targetAbs)
+}
+
+// AssertScopedPathWithin also confines managed memory accessed via a broader
+// file scope (including directory aliases) to the owning organization.
+func AssertScopedPathWithin(parent, target, memoryDir string) error {
 	targetAbs, err := evalSymlinksLenient(target)
+	if err != nil {
+		return err
+	}
+	if MemoryAncestor(targetAbs) != "" {
+		if memoryDir == "" {
+			return errors.New("memory: missing organization scope")
+		}
+		if err := assertResolvedWithin(memoryDir, targetAbs); err != nil {
+			return err
+		}
+	}
+	return assertResolvedWithin(parent, targetAbs)
+}
+
+func assertResolvedWithin(parent, targetAbs string) error {
+	parentAbs, err := evalSymlinksLenient(parent)
 	if err != nil {
 		return err
 	}
@@ -187,7 +204,7 @@ func AssertPathWithin(parent, target string) error {
 		return nil
 	}
 	if strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-		return fmt.Errorf("memory: path %s escapes %s", target, parent)
+		return fmt.Errorf("memory: path %s escapes %s", targetAbs, parent)
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/sqlitefixtures"
@@ -16,7 +17,7 @@ func TestAutomationRuntimeCardSQLRemainsBoundedAndDirect(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	stores := sqlite.NewStores(db, nil)
 	fixtures := sqlitefixtures.New(db)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	require.NoError(t, fixtures.SeedAutomation(ctx, models.Automation{ID: "runtime-card", ProjectID: "default", StableKey: "runtime-card", Name: "Runtime card", AutomationType: "custom", LifecycleState: "active"}))
 	require.NoError(t, fixtures.SeedAutomationVersion(ctx, models.AutomationVersion{ID: "runtime-version", ProjectID: "default", AutomationID: "runtime-card", Version: 1, State: "published", Source: "manual", AdapterKey: "custom"}))
 	require.NoError(t, fixtures.SetAutomationPublishedVersion(ctx, "runtime-card", "runtime-version"))

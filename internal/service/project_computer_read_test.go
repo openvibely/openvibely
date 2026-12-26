@@ -138,13 +138,15 @@ func TestProjectComputerReadRoutes(t *testing.T) {
 		}
 		io.WriteString(w, "{}")
 	})
-	require.NoError(t, svc.SetToolTarget(t.Context(), p.ID, "computer"))
-	tools := svc.runtimeTools(t.Context(), p.ID, task.ID)
+	ctx := testOrgContext(t)
+	require.NoError(t, svc.SetToolTarget(ctx, p.ID, "computer"))
+	tools := svc.runtimeTools(ctx, p.ID, task.ID)
+	require.NotNil(t, tools)
 	for _, tc := range []struct{ name, input string }{
 		{"read_file", `{"file_path":"note"}`},
 		{"computer_files", `{"operation":"read_file","input":{"file_path":"note"}}`},
 	} {
-		out, handled, bad, err := tools.Executor(t.Context(), tc.name, json.RawMessage(tc.input))
+		out, handled, bad, err := tools.Executor(ctx, tc.name, json.RawMessage(tc.input))
 		require.NoError(t, err)
 		require.True(t, handled)
 		require.False(t, bad)

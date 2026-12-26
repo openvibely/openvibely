@@ -15,7 +15,7 @@ func TestAutomationGitHubLabelsRecheckAuthorization(t *testing.T) {
 	for _, boundary := range []string{"before-admission", "during-provisioning", "during-reuse-read"} {
 		t.Run(boundary, func(t *testing.T) {
 			f := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			f.project.RepoURL = "https://github.com/example/runtime.git"
 			require.NoError(t, f.stores.Projects.Update(ctx, &f.project))
 			org := NewOrganizationService(f.stores.Organizations, "secret")
@@ -31,7 +31,7 @@ func TestAutomationGitHubLabelsRecheckAuthorization(t *testing.T) {
 			require.NoError(t, err)
 			node := automationNodeByKey(t, f.definition, "bug_finder")
 			execution := models.Execution{TaskID: f.task.ID, Status: models.ExecRunning, PromptSent: "labels"}
-			require.NoError(t, f.stores.Executions.Create(ctx, &execution))
+			require.NoError(t, f.stores.Executions.Create(testOrgContext(t), &execution))
 			caller := models.WithPrincipal(ctx, models.Principal{UserID: user.UserID, Role: "owner"})
 			caller = WithAutomationContext(caller, models.AutomationContext{ProjectID: f.project.ID, Bindings: []models.AutomationBinding{{AutomationID: f.definition.Automation.ID, VersionID: f.definition.Version.ID, InvocationID: invocation.ID, NodeID: node.ID}}})
 			caller = withAutomationExecution(caller, f.task.ID, execution.ID)

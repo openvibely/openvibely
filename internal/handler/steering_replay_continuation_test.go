@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSteeringReplayPreservesLateContinuation(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Late steering replay")
 	task := createTask(t, h, project.ID, "steering")
@@ -43,7 +44,7 @@ func TestSteeringReplayPreservesLateContinuation(t *testing.T) {
 
 func TestConsecutiveLateSteeringRecordsEachContinuationBeforeNextRequest(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agent := createAgent(t, configs)
 	agent.Provider = models.ProviderOpenAI
 	project := createProject(t, h, "Consecutive late steering")
