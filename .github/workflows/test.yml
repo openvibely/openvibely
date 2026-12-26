@@ -262,8 +262,11 @@ jobs:
           TOTAL: ${{ strategy.job-total }}
         shell: bash
         run: |
-          package=./web/templates/pages
-          tests=$(go test "$package" -list '^TestBrowserFunctional_')
+          # Discovery and execution use the same compiled package and working directory.
+          cd web/templates/pages
+          binary="$RUNNER_TEMP/pages.test"
+          go test -c -o "$binary" .
+          tests=$("$binary" -test.list '^TestBrowserFunctional_')
           # Round-robin top-level tests, keeping each test's subtests together.
           pattern=$(awk -v shard="$SHARD" -v count="$((TOTAL - 1))" '
             /^TestBrowserFunctional_/ && n++ % count == shard - 1 { print }
@@ -272,7 +275,7 @@ jobs:
             echo "::error::No page tests found for shard $SHARD"
             exit 1
           fi
-          go test "$package" -run "^($pattern)$" -count=1 -timeout 60m -v
+          "$binary" -test.run "^($pattern)$" -test.count=1 -test.timeout 60m -test.v
 
   packaged-update:
     name: Packaged update (${{ matrix.os }}, ${{ matrix.arch }})
