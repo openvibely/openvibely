@@ -18,6 +18,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -268,7 +269,7 @@ func TestDesktopStartupServesDocumentWithoutRedirect(t *testing.T) {
 	// Startup reserves the built-in provider independently of guest access.
 	store := teststores.OpenBackend(t, filepath.Join(root, "test.db"), nil)
 	defer store.Close()
-	providers, err := store.Stores().LLMConfigs.ListProviderConnections(context.Background())
+	providers, err := store.Stores().LLMConfigs.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatal(err)
 	}

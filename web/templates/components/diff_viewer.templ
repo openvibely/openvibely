@@ -671,7 +671,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 				// while the page stays scrolled, and the sticky header's
 				// containing-block constraint drags the header off-screen.
 				// Pre-scroll the page so the card's top aligns with the
-				// scroller top before the body animates; the header then
+				// scroller top before hiding the body so the header
 				// stays put while the body collapses in place.
 				if (!newState) {
 					var card = null;
@@ -695,27 +695,10 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 					}
 				}
 
-				if (inlineBody) {
-					if (newState) {
-						inlineBody.style.maxHeight = inlineBody.scrollHeight + 'px';
-						setTimeout(function() { inlineBody.style.maxHeight = ''; }, 300);
-					} else {
-						inlineBody.style.maxHeight = inlineBody.scrollHeight + 'px';
-						inlineBody.offsetHeight;
-						inlineBody.style.maxHeight = '0';
-					}
-				}
-
-				if (splitBody) {
-					if (newState) {
-						splitBody.style.maxHeight = splitBody.scrollHeight + 'px';
-						setTimeout(function() { splitBody.style.maxHeight = ''; }, 300);
-					} else {
-						splitBody.style.maxHeight = splitBody.scrollHeight + 'px';
-						splitBody.offsetHeight;
-						splitBody.style.maxHeight = '0';
-					}
-				}
+				// Keep the chevron feedback, but settle both layouts immediately.
+				// This leaves the next file header in a stable position for a click.
+				if (inlineBody) inlineBody.style.maxHeight = newState ? '' : '0';
+				if (splitBody) splitBody.style.maxHeight = newState ? '' : '0';
 
 				if (chevron) chevron.classList.toggle('rotate-90', newState);
 				if (chevronSplit) chevronSplit.classList.toggle('rotate-90', newState);
@@ -763,10 +746,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 						];
 						bodies.forEach(function(body) {
 							if (!body) return;
-							body.style.transition = 'none';
 							body.style.maxHeight = savedExpanded ? '' : '0';
-							body.offsetHeight;
-							body.style.transition = '';
 						});
 						chevrons.forEach(function(c) {
 							if (!c) return;
@@ -1745,7 +1725,7 @@ templ inlineDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID
 		@diffFileHeader(f, idx, defaultExpanded, false)
 		<div
 			id={ fmt.Sprintf("diff-body-%d", idx) }
-			class="diff-file-body overflow-hidden transition-all duration-300 ease-in-out"
+			class="diff-file-body overflow-hidden"
 			if !defaultExpanded {
 				style="max-height: 0;"
 			}
@@ -1804,7 +1784,7 @@ templ splitDiffFileWithReview(f DiffFile, idx int, defaultExpanded bool, taskID 
 		@diffFileHeader(f, idx, defaultExpanded, true)
 		<div
 			id={ fmt.Sprintf("diff-body-split-%d", idx) }
-			class="diff-file-body overflow-hidden transition-all duration-300 ease-in-out"
+			class="diff-file-body overflow-hidden"
 			if !defaultExpanded {
 				style="max-height: 0;"
 			}

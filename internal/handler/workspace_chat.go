@@ -5,6 +5,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 // Resolve the audience once when publishing a lifecycle event, never for output chunks.
@@ -28,10 +29,16 @@ func (h *Handler) publishChatEvent(event events.ChatEvent) bool {
 		if id == "" {
 			kind, id = "input", event.PendingInputID
 		}
-		owner, err := h.projectAccessSvc.ChatResourceOwner(context.Background(), kind, id)
+		owner, err := h.projectAccessSvc.ChatResourceOwner(persistence.WithServerMaintenance(context.Background()), kind, id)
 		if err != nil {
 			return false
 		}
+		ctx, err := h.projectAccessSvc.ResourceActor(context.Background(), kind, id, event.ProjectID, owner)
+		if err != nil {
+			return false
+		}
+		actor, _ := models.PrincipalFromContext(ctx)
+		event.AudienceOrgID = actor.OrgID
 		event.AudienceUserID = owner
 	}
 	h.chatBroadcaster.Publish(event)

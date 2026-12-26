@@ -54,12 +54,13 @@ func (h *Handler) executeSkillOperation(ctx context.Context, a skillOperationArg
 	if a.ProjectID != "" && !models.IsAggregateProject(a.ProjectID) {
 		projectRoot = service.ProjectSkillRootForResolver(ctx, h.projectRepo, a.ProjectID)
 	}
+	roots := service.AgentFileRoots(ctx, h.agentSkillRoot, projectRoot)
 	if a.Operation == "list" {
-		cards, err := h.listSkillCards(projectRoot, a.ProjectID)
+		cards, err := h.listSkillCards(roots, a.ProjectID)
 		out.Cards = cards
 		return out, err
 	}
-	root, err := h.rootForDialogScopeWithProjectRoot(a.Scope, projectRoot)
+	root, err := dialogScopeRoot(a.Scope, roots.Global, roots.Project)
 	if err != nil {
 		return out, err
 	}
@@ -77,7 +78,7 @@ func (h *Handler) executeSkillOperation(ctx context.Context, a skillOperationArg
 		}
 		decl.Agent.Key = ""
 		decl.Skill.Scope = a.Scope
-		importer := agentlibrary.NewImporter(agentlibrary.SkillRoots{Global: h.agentSkillRoot, Project: projectRoot}, nil)
+		importer := agentlibrary.NewImporter(roots, nil)
 		out.Write, err = importer.WriteSkill(ctx, decl, body)
 		if err != nil {
 			return out, err
@@ -107,9 +108,9 @@ func (h *Handler) executeSkillOperation(ctx context.Context, a skillOperationArg
 	}
 	switch a.Operation {
 	case "detail":
-		out.Detail, err = h.readSkillDetail(root, a.Scope, a.Handle, projectRoot)
+		out.Detail, err = h.readSkillDetail(root, a.Scope, a.Handle)
 	case "create", "edit":
-		out.Write, err = h.writeStandaloneSkill(ctx, a.Save, a.Operation == "edit", a.Scope, projectRoot)
+		out.Write, err = h.writeStandaloneSkill(ctx, a.Save, a.Operation == "edit", a.Scope, roots)
 	case "delete":
 		err = os.RemoveAll(path)
 		if err == nil {
@@ -138,7 +139,7 @@ func (h *Handler) executeSkillOperation(ctx context.Context, a skillOperationArg
 		decl.Agent.Key = ""
 		decl.Skill.Key = a.Handle
 		decl.Skill.Scope = a.Scope
-		_, err = agentlibrary.NewImporter(agentlibrary.SkillRoots{Global: h.agentSkillRoot, Project: projectRoot}, nil).WriteSkill(ctx, decl, body)
+		_, err = agentlibrary.NewImporter(roots, nil).WriteSkill(ctx, decl, body)
 	default:
 		err = statusErr(http.StatusBadRequest, "unknown skill operation")
 	}

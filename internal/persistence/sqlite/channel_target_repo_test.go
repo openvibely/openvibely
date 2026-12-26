@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -17,10 +18,10 @@ import (
 
 func TestChannelTargetRepo_ReplaceProjectTargetsDeletesRemovedRowsBeforeInsert(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Replace Targets Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewChannelTargetRepo(db)
 
 	first := models.ChannelTarget{ID: "target-keep", ProjectID: project.ID, Platform: "email", Name: "keep", TargetID: "keep@example.com"}
@@ -42,10 +43,10 @@ func TestChannelTargetRepo_ReplaceProjectTargetsDeletesRemovedRowsBeforeInsert(t
 
 func TestChannelTargetRepo_UpsertAndReplaceShareNormalizationAndHomeClearing(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Shared Persistence Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewChannelTargetRepo(db)
 
 	require.NoError(t, repo.Upsert(ctx, models.ChannelTarget{ID: "upsert-home", ProjectID: project.ID, Platform: " Email ", Name: " Team ", TargetID: "Team@Example.com", Home: true, DefaultSubject: " Subject "}))
@@ -95,10 +96,10 @@ func TestChannelTargetRepo_UpsertAndReplaceShareNormalizationAndHomeClearing(t *
 
 func TestChannelTargetRepo_CRUDAndAudit(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Targets Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewChannelTargetRepo(db)
 
 	require.NoError(t, repo.Upsert(ctx, models.ChannelTarget{ID: "target-1", ProjectID: project.ID, Platform: "Slack", Name: "Ops", TargetID: "C123", ThreadID: "169.1", Home: true}))
@@ -127,12 +128,12 @@ func TestChannelTargetRepo_CRUDAndAudit(t *testing.T) {
 
 func TestChannelTargetRepo_SummarizeByProjectMatchesMaterializedSummary(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Summary Targets Project"}
 	otherProject := &models.Project{Name: "Other Summary Targets Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 	repo := NewChannelTargetRepo(db)
 
 	fixtures := []models.ChannelTarget{
@@ -199,10 +200,10 @@ func channelTargetMaterializedSummary(targets []models.ChannelTarget) persistenc
 
 func TestChannelTargetRepoLookupQueriesUseDedicatedIndexes(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Target Lookup Index Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewChannelTargetRepo(db)
 
 	seedChannelTargetLookupFixture(t, db, project.ID)
@@ -258,10 +259,10 @@ func TestChannelTargetRepoLookupQueriesUseDedicatedIndexes(t *testing.T) {
 
 func TestChannelTargetRepo_ListByProjectPageOrderingAndPlan(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Target List Page Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewChannelTargetRepo(db)
 
 	fixtures := []models.ChannelTarget{
@@ -551,12 +552,12 @@ func channelTargetExplainQueryPlan(tb testing.TB, db *sql.DB, query string, args
 
 func TestChannelTargetRepo_DeleteForProjectAndDeleteProjectExcept(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	projectA := &models.Project{Name: "Channel Delete Project A"}
 	projectB := &models.Project{Name: "Channel Delete Project B"}
-	require.NoError(t, projectRepo.Create(ctx, projectA))
-	require.NoError(t, projectRepo.Create(ctx, projectB))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), projectA))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), projectB))
 	repo := NewChannelTargetRepo(db)
 	targets := []models.ChannelTarget{
 		{ID: "delete-a", ProjectID: projectA.ID, Platform: "email", TargetID: "delete@example.com"},
@@ -580,11 +581,61 @@ func TestChannelTargetRepo_DeleteForProjectAndDeleteProjectExcept(t *testing.T) 
 	require.Equal(t, "foreign-b", foreign[0].ID)
 }
 
+func TestChannelTargetRepo_WriteScope(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO org_memberships VALUES('second','local-owner','owner');
+ INSERT INTO projects(id,name) VALUES('p2','Second');
+ UPDATE project_organizations SET org_id='second' WHERE project_id='p2';
+ INSERT INTO channel_connections(id,org_id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled) VALUES
+ ('a','default','slack','organization','default','team','a','A','ref-a',1),
+ ('b','second','slack','organization','second','team','b','B','ref-b',1);
+ INSERT INTO channel_assignments(project_id,connection_id,provider) VALUES('default','a','slack'),('p2','b','slack')`)
+	require.NoError(t, err)
+	repo := NewChannelTargetRepo(db)
+	ctx := t.Context()
+	second := persistence.WithMaintenanceOrg(ctx, "second")
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	home := models.ChannelTarget{ID: "home", ProjectID: "p2", ConnectionID: "b", Platform: "slack", TargetID: "original", Home: true}
+	require.NoError(t, repo.Upsert(second, home))
+	edit := home
+	edit.TargetID = "changed"
+	extra := edit
+	extra.ID = "extra"
+	for _, denied := range []context.Context{ctx, persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})} {
+		require.ErrorIs(t, repo.Upsert(denied, edit), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.Upsert(denied, extra), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.ReplaceProjectTargets(denied, "p2", nil), persistence.ErrProjectDenied)
+	}
+	for _, id := range []string{"a", "legacy:slack"} {
+		extra.ConnectionID = id
+		require.ErrorIs(t, repo.ReplaceProjectTargets(second, "p2", []models.ChannelTarget{extra}), channel.ErrUnavailable)
+	}
+	require.NoError(t, repo.Upsert(owner, home))
+	_, err = db.Exec(`UPDATE channel_assignments SET active=0 WHERE connection_id='b'`)
+	require.NoError(t, err)
+	edit.ConnectionID = ""
+	require.ErrorIs(t, repo.Upsert(second, edit), channel.ErrUnavailable)
+	require.ErrorIs(t, repo.Upsert(second, models.ChannelTarget{ID: "other", ProjectID: "p2", Platform: "email", TargetID: "other@example.com"}), channel.ErrUnavailable)
+	rows, err := repo.ListByProject(second, "p2")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "original", rows[0].TargetID)
+	require.True(t, rows[0].Home)
+}
+
 func TestChannelTargetRepo_XAccountSwapRollback(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	project := &models.Project{Name: "X targets"}
 	require.NoError(t, NewProjectRepo(db).Create(ctx, project))
+	for _, id := range []string{"a", "b"} {
+		_, err := db.Exec(`INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled)
+			VALUES(?,'x','organization','default','app',?,?,'x_grants',1)`, id, id, id)
+		require.NoError(t, err)
+		_, err = db.Exec(`INSERT INTO channel_assignments(project_id,connection_id,provider) VALUES(?,?,'x')`, project.ID, id)
+		require.NoError(t, err)
+	}
 	repo := NewChannelTargetRepo(db)
 	targets := []models.ChannelTarget{
 		{ID: "one", ConnectionID: "a", Platform: "x", Name: "news", TargetID: "me", Home: true},

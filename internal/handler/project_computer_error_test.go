@@ -25,14 +25,14 @@ func TestProjectComputerErrorAlert(t *testing.T) {
 			req.Header.Set("Origin", origin)
 		}
 		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
+		e.ServeHTTP(rec, bootstrapRequest(req))
 		return rec.Code
 	}
 	require.Equal(t, 204, request("", `{"message":"Desktop authentication failed."}`, ""))
 	require.Equal(t, 403, request("", `{"message":"Blocked"}`, "https://other.example"))
 	require.Equal(t, 404, request("?task_id=foreign", `{"message":"Blocked"}`, ""))
 	require.Equal(t, 400, request("", `{"message":" "}`, ""))
-	alerts, err := h.alertSvc.ListByProject(t.Context(), p.ID, 10)
+	alerts, err := h.alertSvc.ListByProject(targetOwnerContext(t), p.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, alerts, 1)
 	require.Equal(t, models.SeverityError, alerts[0].Severity)

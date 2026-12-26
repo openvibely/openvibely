@@ -61,7 +61,11 @@ func (h *Handler) queuedGoalContinuationContext(ctx context.Context, input model
 	if userID == "" {
 		return ctx, authz.ErrDenied
 	}
-	ctx = models.WithPrincipal(ctx, models.Principal{UserID: userID})
+	scoped, err := h.projectAccessSvc.ResourceActor(ctx, "task", input.TaskID, input.ProjectID, userID)
+	if err != nil {
+		return ctx, err
+	}
+	ctx = scoped
 	resolved, err := h.resolveGoalContinuation(ctx, input.TaskID, userID)
 	if err != nil {
 		return ctx, err

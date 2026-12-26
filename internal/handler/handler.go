@@ -37,6 +37,7 @@ type Handler struct {
 	recentMerges               mergeConfirmations
 	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
 	providerRefreshMu          sync.Mutex
+	providerKeyPreviews        map[string]providerKeyPreview
 	providerCatalogChanged     chan struct{}
 	providerCatalogRevision    string
 	providerRefresh            map[string]time.Time
@@ -47,6 +48,7 @@ type Handler struct {
 	diffChunks                 diffChunkCache
 	channelOAuthMu             sync.Mutex
 	channelOAuthFlows          map[string]channelOAuthFlow
+	xDesktopFlows              map[string]xDesktopFlow // protected by channelOAuthMu
 	runIdentities              persistence.RunIdentityStore
 	organizationSvc            *service.OrganizationService
 	projectAccessSvc           *service.ProjectAccessService
@@ -316,9 +318,9 @@ func New(
 			schedulerSvc.SetSwarmPlannerStarter(swarmSvc)
 		}
 		if workerSvc != nil {
-			workerSvc.SetOnTaskComplete(func(task models.Task, executionErr error) {
+			workerSvc.SetOnTaskComplete(func(ctx context.Context, task models.Task, executionErr error) {
 				if models.IsSwarmChildRole(task.SwarmRole) && swarmSvc != nil {
-					if err := swarmSvc.OnChildCompleted(context.Background(), task.ID); err != nil {
+					if err := swarmSvc.OnChildCompleted(ctx, task.ID); err != nil {
 						applog.Infof("[swarm] completion callback failed task=%s role=%s: %v", task.ID, task.SwarmRole, err)
 					}
 				}
@@ -1060,6 +1062,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/models", h.ListProviders) // Old bookmarks now open provider management.
 	e.GET("/providers", h.ListProviders)
 	e.POST("/providers", h.CreateProvider)
+	e.POST("/providers/preview", h.PreviewAPIKeyModels)
+	e.DELETE("/providers/preview", h.CancelProviderPreview)
 	e.GET("/providers/:id/settings", h.GetProviderSettings)
 	e.GET("/providers/:id/reconnect", h.ProviderReconnectModal)
 	e.POST("/providers/:id/settings", h.SaveProviderSettings)
@@ -1085,6 +1089,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/models/oauth/setup", h.BeginModelOAuthSetup)
 	e.DELETE("/models/oauth/setup", h.CancelModelOAuthSetup)
 	e.GET("/models/oauth/setup/status", h.ModelOAuthSetupStatus)
+	e.GET("/models/oauth/setup/models", h.PreviewProviderModels)
 	e.GET("/models/:id/oauth/initiate", h.OAuthInitiate)
 	e.POST("/models/:id/oauth/disconnect", h.DisconnectModelOAuthConnection)
 	e.POST("/models/oauth/manual-complete", h.OAuthManualComplete)
@@ -1142,6 +1147,9 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/channels/discord/remove", h.handleDiscordRemove)
 	e.POST("/channels/discord/test", h.handleDiscordTest)
 	e.POST("/channels/x/oauth/start", h.xAccountsAPI)
+	e.POST("/channels/x/oauth/desktop", h.xAccountsAPI)
+	e.POST("/channels/x/oauth/status", h.xAccountsAPI)
+	e.GET("/channels/x/oauth/continue", h.xAccountsAPI)
 	e.GET("/channels/x/oauth/callback", h.xAccountsAPI)
 	e.GET("/channels/x/accounts", h.xAccountsAPI)
 	e.POST("/channels/x/accounts", h.xAccountsAPI)

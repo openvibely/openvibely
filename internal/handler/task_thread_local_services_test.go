@@ -29,8 +29,8 @@ func TestTaskThreadDisabledServicesRejectsWithoutMutation(t *testing.T) {
 			}
 			for _, category := range []models.TaskCategory{models.CategoryCompleted, models.CategoryBacklog, models.CategoryActive} {
 				task := &models.Task{ProjectID: project.ID, Title: "Preserve task " + string(category), Status: models.StatusCompleted, Category: category, Priority: 2}
-				require.NoError(t, stores.Tasks.Create(t.Context(), task))
-				before, err := stores.Tasks.GetByID(t.Context(), task.ID)
+				require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), task))
+				before, err := stores.Tasks.GetByID(targetOwnerContext(t), task.ID)
 				require.NoError(t, err)
 				rec := httptest.NewRecorder()
 				app.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread?project_id="+project.ID, url.Values{"message": {"Follow up"}, "agent_id": {"default"}}))
@@ -52,13 +52,13 @@ func TestTaskThreadDisabledServicesRejectsWithoutMutation(t *testing.T) {
 				} else {
 					require.Empty(t, triggers["openvibelyToast"].ClickURL)
 				}
-				after, err := stores.Tasks.GetByID(t.Context(), task.ID)
+				after, err := stores.Tasks.GetByID(targetOwnerContext(t), task.ID)
 				require.NoError(t, err)
 				require.Equal(t, before, after)
-				executions, err := stores.Executions.ListByTask(t.Context(), task.ID)
+				executions, err := stores.Executions.ListByTask(targetOwnerContext(t), task.ID)
 				require.NoError(t, err)
 				require.Empty(t, executions)
-				queued, err := h.threadInputRepo.ListPendingForTask(t.Context(), task.ID)
+				queued, err := h.threadInputRepo.ListPendingForTask(targetOwnerContext(t), task.ID)
 				require.NoError(t, err)
 				require.Empty(t, queued)
 				require.Zero(t, tracker.Active().Total())
@@ -94,7 +94,7 @@ func TestNewTaskAdmissionClosesAfterCreationRollsBack(t *testing.T) {
 				}
 				return nil
 			}
-			before, err := stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
+			before, err := stores.Tasks.CountByProjectAndCategory(targetOwnerContext(t), project.ID)
 			require.NoError(t, err)
 			submit := func() *httptest.ResponseRecorder {
 				rec := httptest.NewRecorder()
@@ -110,7 +110,7 @@ func TestNewTaskAdmissionClosesAfterCreationRollsBack(t *testing.T) {
 			require.Empty(t, rejected.Header().Get("X-Created-Task-ID"))
 			require.Zero(t, starts)
 			require.Zero(t, tracker.Active().Total())
-			after, err := stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
+			after, err := stores.Tasks.CountByProjectAndCategory(targetOwnerContext(t), project.ID)
 			require.NoError(t, err)
 			require.Equal(t, before, after, "rejected first send must not leave a backlog task")
 
@@ -120,10 +120,10 @@ func TestNewTaskAdmissionClosesAfterCreationRollsBack(t *testing.T) {
 			require.Equal(t, http.StatusOK, accepted.Code, accepted.Body.String())
 			require.NotEmpty(t, accepted.Header().Get("X-Created-Task-ID"))
 			require.Equal(t, 1, starts)
-			task, err := stores.Tasks.GetByID(t.Context(), accepted.Header().Get("X-Created-Task-ID"))
+			task, err := stores.Tasks.GetByID(targetOwnerContext(t), accepted.Header().Get("X-Created-Task-ID"))
 			require.NoError(t, err)
 			require.Equal(t, models.CategoryActive, task.Category)
-			after, err = stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
+			after, err = stores.Tasks.CountByProjectAndCategory(targetOwnerContext(t), project.ID)
 			require.NoError(t, err)
 			require.Equal(t, 1, after[string(models.CategoryActive)])
 			require.Zero(t, after[string(models.CategoryBacklog)])

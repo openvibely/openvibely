@@ -22,6 +22,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestXCallbackDefaultPort(t *testing.T) {
+	ctx, x, api, existing, _ := setupXRefresh(t, time.Hour)
+	o, err := x.db.Inbound(ctx, existing.C.ID, "", existing.C.Account)
+	require.NoError(t, err)
+	x.redirect = "https://public.example:443/channels/x/oauth/callback"
+	link, err := x.Begin(ctx, o.Project, "browser", XConnect{Client: "new-app", AppCap: 500, Cap: 200, Estimate: 1})
+	require.NoError(t, err)
+	u, err := url.Parse(link)
+	require.NoError(t, err)
+	api.Bind("21", u.Query().Get("code_challenge"))
+	state := u.Query().Get("state")
+	_, err = x.Callback(ctx, "browser", "public.example:8443", state, "21")
+	require.Error(t, err)
+	_, err = x.Callback(ctx, "browser", "public.example", state, "21")
+	require.NoError(t, err)
+}
+
 func TestXAccountsDurableRouting(t *testing.T) {
 	env := teststores.New(t)
 	ctx, base, _, auth, p, other := setupXServiceTestWithStores(t, env)
@@ -36,8 +53,8 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	router.ConfigureConnections(db, manager, db.Authorize)
 	base.SetRuntime(nil, nil, nil, func(context.Context, ChannelChatRunRequest) {}, nil, nil, nil, router)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 3)}
-	x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
-	require.NotNil(t, x)
+	x := OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
+	require.Empty(t, x.SetupProblem())
 	connect := func(code string) string {
 		t.Helper()
 		link, err := x.Begin(ctx, p.ID, "browser", XConnect{Client: "app", AppBearer: "app-bearer", AppCap: 500, Cap: 200, Estimate: 1, XOptions: XOptions{Intake: true, Responses: true, WrittenApproval: true, AutomationConsent: true, Scopes: strings.Fields("tweet.write dm.read dm.write bookmark.read bookmark.write follows.write media"), DMOptIn: []string{"77"}, ReplyOptIn: []string{"77"}}})
@@ -256,7 +273,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	manager = channel.NewManager(4, db)
 	defer manager.Shutdown(ctx)
 	router.ConfigureConnections(db, manager, db.Authorize)
-	x = NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+	x = OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
 	x.SetAlertService(NewAlertService(env.Alerts, nil))
 	require.NoError(t, router.ReloadConnections(ctx))
 	waitStream := func() *io.PipeWriter {
@@ -745,7 +762,7 @@ func TestXStreamDeniedOrThrottled(t *testing.T) {
 				}
 				return code, "{}"
 			}}
-			x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+			x := OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
 			c := channel.Connection{ID: "test", Provider: "x", Account: "11", Scope: "app", OwnerID: models.DefaultOrgID, Config: `{"Intake":true}`}
 			g := persistence.XGrant{C: c, App: []byte("app"), Token: []byte("fixture"), AppCap: 100, Cap: 10, Estimate: 1}
 			require.NoError(t, db.XCommit(ctx, project.ID, g, false, false))
@@ -789,7 +806,7 @@ func TestXStreamHundredReceivers(t *testing.T) {
 	router.ConfigureConnections(db, manager, db.Authorize)
 	base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
-	x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+	x := OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
 	app := x.seal(appLabel(channel.Connection{OwnerID: models.DefaultOrgID, Scope: "app"}), xApp{Bearer: "app-bearer"})
 	var wg sync.WaitGroup
 	for n := range 100 {
@@ -851,7 +868,7 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 		router.ConfigureConnections(db, manager, db.Authorize)
 		router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
 		base.SetRuntime(nil, nil, nil, func(_ context.Context, req ChannelChatRunRequest) { delivered <- req.Message }, nil, nil, nil, router)
-		return NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api), manager
+		return OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api), manager
 	}
 	x, manager := start()
 	c := channel.Connection{ID: "receiver", Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: "11", DisplayName: "user11", Config: `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`}
@@ -1513,6 +1530,84 @@ func TestXVideoFinalStatus(t *testing.T) {
 			require.Empty(t, id)
 		}
 	}
+}
+
+func TestXCombinedLimitAndAccountSave(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, api, g, _ := setupXGrant(t, env, base, project.ID, time.Hour)
+	o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
+	require.NoError(t, err)
+	in := XConnect{Client: g.C.Scope, Connection: g.C.ID, Revision: g.C.Revision, AppRevision: xAppRevision(g), AppCap: 900, Cap: 850, Estimate: 800}
+	enabled := false
+	in.Settings = &persistence.XSettings{Enabled: &enabled,
+		AddAuthors:  []persistence.XAuthor{{XUserID: "77", ApplicationUserID: models.BootstrapUserID}},
+		Assignments: []persistence.XAssignmentEdit{{Project: o.Project, Active: true, Default: true, Revision: 1}}}
+	begin := func() string {
+		t.Helper()
+		link, err := x.Begin(ctx, o.Project, "browser", in)
+		require.NoError(t, err)
+		u, err := url.Parse(link)
+		require.NoError(t, err)
+		api.Bind(g.C.Account, u.Query().Get("code_challenge"))
+		return u.Query().Get("state")
+	}
+	check := func(limit, account, revision int64) {
+		t.Helper()
+		saved, err := x.db.XLoad(ctx, g.C.ID)
+		require.NoError(t, err)
+		require.Equal(t, limit, saved.AppCap)
+		require.Equal(t, account, saved.Cap)
+		require.Equal(t, revision, saved.C.Revision)
+		a, err := x.db.Assignment(ctx, o.Project, g.C.ID)
+		require.NoError(t, err)
+		require.Equal(t, revision == g.C.Revision, saved.C.Enabled)
+		require.Equal(t, revision != g.C.Revision, a.Default)
+		authors, err := env.XAuth.ListByProject(ctx, o.Project)
+		require.NoError(t, err)
+		if revision == g.C.Revision {
+			require.Empty(t, authors)
+		} else {
+			require.Len(t, authors, 1)
+			require.Equal(t, "77", authors[0].XUserID)
+		}
+	}
+	// The new estimate exceeds the old shared limit, but fits both proposed limits.
+	invalid := in
+	invalid.AppCap = in.Estimate - 1
+	_, err = x.Begin(ctx, o.Project, "browser", invalid)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	state := begin()
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, "")
+	require.Error(t, err)
+	check(g.AppCap, g.Cap, g.C.Revision)
+	state = begin()
+	require.NoError(t, x.db.XSetAppCap(ctx, o.Project, g, 700))
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, g.C.Account)
+	require.ErrorIs(t, err, channel.ErrConflict)
+	check(700, g.Cap, g.C.Revision)
+	g.AppCap = 700
+	in.AppRevision = xAppRevision(g)
+	state = begin()
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, g.C.Account)
+	require.NoError(t, err)
+	check(in.AppCap, in.Cap, g.C.Revision+1)
+	saved, err := x.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, in.Estimate, saved.Estimate)
+	require.Equal(t, g.Used+g.Estimate, saved.Used, "verification uses the active estimate")
+
+	// A proposed increase cannot fund verification when the active budget is exhausted.
+	probe := saved
+	probe.C.Revision = 0 // OAuth verification also runs on disabled accounts.
+	require.NoError(t, x.db.XReserve(ctx, probe, saved.Cap-saved.Used))
+	in.Settings = nil
+	in.Revision, in.AppRevision = saved.C.Revision, xAppRevision(saved)
+	in.Cap, in.AppCap, in.Estimate = 1000, 1200, 1
+	state = begin()
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, g.C.Account)
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	check(saved.AppCap, saved.Cap, saved.C.Revision)
 }
 
 func TestXOverlappingAppSetup(t *testing.T) {

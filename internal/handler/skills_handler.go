@@ -24,6 +24,7 @@ import (
 	"github.com/openvibely/openvibely/internal/cardcursor"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/pages"
 	"gopkg.in/yaml.v3"
 )
@@ -228,7 +229,7 @@ func (h *Handler) GetSkillDetail(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := h.readSkillDetail(root, scope, handle, h.currentProjectSkillRoot(c))
+	resp, err := h.readSkillDetail(root, scope, handle)
 	if err != nil {
 		return err
 	}
@@ -304,7 +305,7 @@ func (h *Handler) ImportSkillPackage(c echo.Context) error {
 	}
 	decl.Agent.Key = ""
 	decl.Skill.Scope = scope
-	importer := agentlibrary.NewImporter(agentlibrary.SkillRoots{Global: h.agentSkillRoot, Project: h.currentProjectSkillRoot(c)}, nil)
+	importer := agentlibrary.NewImporter(h.standaloneRoots(c), nil)
 	res, err := importer.WriteSkill(c.Request().Context(), decl, body)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -444,7 +445,7 @@ func (h *Handler) SetSkillEnabled(c echo.Context) error {
 	decl.Agent.Key = ""
 	decl.Skill.Key = handle
 	decl.Skill.Scope = scope
-	importer := agentlibrary.NewImporter(agentlibrary.SkillRoots{Global: h.agentSkillRoot, Project: h.currentProjectSkillRoot(c)}, nil)
+	importer := agentlibrary.NewImporter(h.standaloneRoots(c), nil)
 	if _, writeErr := importer.WriteSkill(c.Request().Context(), decl, body); writeErr != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, writeErr.Error())
 	}
@@ -642,14 +643,14 @@ func listStandaloneSkillPackageFiles(skillPath string) []string {
 
 func (h *Handler) listStandaloneSkills(c echo.Context) ([]pages.SkillCard, error) {
 	if c.QueryParam("scope") == "global" {
-		return h.listSkillCards("", "")
+		return h.listSkillCards(service.AgentFileRoots(c.Request().Context(), h.agentSkillRoot, ""), "")
 	}
 	if models.IsAggregateProject(c.QueryParam("project_id")) {
 		projects, err := h.cardActionProjects(c.Request().Context(), c.QueryParam("project_id"))
 		if err != nil {
 			return nil, err
 		}
-		result, err := h.listSkillCards("", "")
+		result, err := h.listSkillCards(service.AgentFileRoots(c.Request().Context(), h.agentSkillRoot, ""), "")
 		if err != nil {
 			return nil, err
 		}
@@ -684,7 +685,7 @@ func (h *Handler) listStandaloneSkillsInProject(c echo.Context) ([]pages.SkillCa
 		if err != nil {
 			return nil, err
 		}
-		cards, err := h.listSkillCards("", "")
+		cards, err := h.listSkillCards(service.AgentFileRoots(c.Request().Context(), h.agentSkillRoot, ""), "")
 		if err != nil {
 			return nil, err
 		}
@@ -701,7 +702,7 @@ func (h *Handler) listStandaloneSkillsInProject(c echo.Context) ([]pages.SkillCa
 	if models.IsAggregateProject(c.QueryParam("project_id")) {
 		projectRoot = ""
 	}
-	return h.listSkillCards(projectRoot, c.QueryParam("project_id"))
+	return h.listSkillCards(service.AgentFileRoots(c.Request().Context(), h.agentSkillRoot, projectRoot), c.QueryParam("project_id"))
 }
 
 const standaloneSkillFrontmatterReadLimit = 64 * 1024
@@ -762,7 +763,7 @@ func (h *Handler) writeStandaloneSkillFromDialog(c echo.Context, req skillSaveRe
 	if out, handled, err := h.remoteSkillOperation(c, skillOperationArgs{Operation: operation, Scope: scope, Handle: req.Handle, Save: req}); handled {
 		return out.Write, err
 	}
-	return h.writeStandaloneSkill(c.Request().Context(), req, requireExisting, scope, h.currentProjectSkillRoot(c))
+	return h.writeStandaloneSkill(c.Request().Context(), req, requireExisting, scope, h.standaloneRoots(c))
 }
 
 func (h *Handler) dialogStandaloneSkillScope(c echo.Context, requested string) string {
@@ -779,12 +780,12 @@ func (h *Handler) dialogStandaloneSkillScope(c echo.Context, requested string) s
 	return "global"
 }
 
-func (h *Handler) writeStandaloneSkill(ctx context.Context, req skillSaveRequest, requireExisting bool, scope, projectRoot string) (*agentlibrary.ImportResult, error) {
+func (h *Handler) writeStandaloneSkill(ctx context.Context, req skillSaveRequest, requireExisting bool, scope string, roots agentlibrary.SkillRoots) (*agentlibrary.ImportResult, error) {
 	handle := strings.TrimSpace(req.Handle)
 	if !validDialogSkillKey(handle) {
 		return nil, echo.NewHTTPError(http.StatusBadRequest, "skill handle must be a slug")
 	}
-	root, err := h.rootForDialogScopeWithProjectRoot(scope, projectRoot)
+	root, err := dialogScopeRoot(scope, roots.Global, roots.Project)
 	if err != nil {
 		return nil, err
 	}
@@ -808,7 +809,7 @@ func (h *Handler) writeStandaloneSkill(ctx context.Context, req skillSaveRequest
 	if err != nil {
 		return nil, err
 	}
-	importer := agentlibrary.NewImporter(agentlibrary.SkillRoots{Global: h.agentSkillRoot, Project: projectRoot}, nil)
+	importer := agentlibrary.NewImporter(roots, nil)
 	res, err := importer.WriteSkill(ctx, decl, body)
 	if err != nil {
 		return res, echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -816,7 +817,7 @@ func (h *Handler) writeStandaloneSkill(ctx context.Context, req skillSaveRequest
 	return res, nil
 }
 
-func (h *Handler) readSkillDetail(root, scope, handle, projectRoot string) (skillDetailResponse, error) {
+func (h *Handler) readSkillDetail(root, scope, handle string) (skillDetailResponse, error) {
 	skillPath := filepath.Join(root, "skills", handle, "SKILL.md")
 	data, err := os.ReadFile(skillPath)
 	if err != nil {
@@ -849,28 +850,24 @@ func (h *Handler) readSkillDetail(root, scope, handle, projectRoot string) (skil
 	if enabled := agentskills.SkillEnabledPreference(skillPath); enabled != nil {
 		resp.Enabled = *enabled
 	}
-	switch scope {
-	case "global":
-		resp.AlwaysUse = alwaysUseSet(h.agentSkillRoot)[handle]
-	default:
-		resp.AlwaysUse = alwaysUseSet(projectRoot)[handle]
-	}
+	resp.AlwaysUse = alwaysUseSet(root)[handle]
 	return resp, nil
 }
 
-func (h *Handler) listSkillCards(projectRoot, projectID string) ([]pages.SkillCard, error) {
-	catalog, err := agentskills.BuildCatalogAll("skills-page", h.agentSkillRoot, projectRoot)
+func (h *Handler) listSkillCards(roots agentlibrary.SkillRoots, projectID string) ([]pages.SkillCard, error) {
+	globalRoot, projectRoot := roots.Global, roots.Project
+	catalog, err := agentskills.BuildCatalogAll("skills-page", globalRoot, projectRoot)
 	if err != nil {
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 
 	// Read always_use lists from both roots to populate AlwaysUse on each card.
-	globalAlwaysUse := alwaysUseSet(h.agentSkillRoot)
+	globalAlwaysUse := alwaysUseSet(globalRoot)
 	projectAlwaysUse := alwaysUseSet(projectRoot)
 
 	out := make([]pages.SkillCard, 0, len(catalog.Entries()))
 	for _, entry := range catalog.Entries() {
-		scope := standaloneSkillPathScope(h.agentSkillRoot, projectRoot, entry.AbsolutePath)
+		scope := standaloneSkillPathScope(globalRoot, projectRoot, entry.AbsolutePath)
 		card := pages.SkillCard{
 			Handle: entry.Handle,
 			Name:   entry.Skill,

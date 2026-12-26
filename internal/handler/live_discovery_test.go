@@ -56,7 +56,7 @@ func TestExecutionDiscovery(t *testing.T) {
 	delta := nextDiscovery(t, c)
 	require.Len(t, delta.Items, 1)
 	require.Equal(t, message.ID, delta.Items[0].ID)
-	require.NoError(t, h.execRepo.Complete(t.Context(), run.ID, models.ExecCompleted, "private", "", 0, 0))
+	require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), run.ID, models.ExecCompleted, "private", "", 0, 0))
 	h.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: project.ID, TaskID: task.ID})
 	delta = nextDiscovery(t, c)
 	require.Empty(t, delta.Items)
@@ -112,7 +112,7 @@ func TestExecutionDiscoveryRemoteGrouped(t *testing.T) {
 
 	// Keep the browser connected, but replace the peer socket. The next list
 	// must include the execution started during the gap without a start event.
-	user := principalUserID(t.Context())
+	user := principalUserID(targetOwnerContext(t))
 	session := viewer.remoteSessions.get(user, sid)
 	require.NotNil(t, session)
 	viewer.remoteHub().Close(user, sid)

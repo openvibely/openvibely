@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +15,7 @@ import (
 
 func TestUsageResetCreditsAndSelectedRedemption(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := usageFixtureContext()
 	cfg := models.LLMConfig{Name: "reset fixture", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "account-one", OAuthExpiresAt: time.Now().Add(4 * time.Hour).UnixMilli()}
 	if err := env.LLMConfigs.Create(ctx, &cfg); err != nil {
 		t.Fatal(err)
@@ -91,7 +90,7 @@ func TestUsageResetCreditsAndSelectedRedemption(t *testing.T) {
 
 func TestUsageResetAccountCredentialFallback(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := usageFixtureContext()
 	first := models.LLMConfig{Name: "A failed", Provider: models.ProviderOpenAI, Model: "one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "bad", OAuthAccountID: "same-account", OAuthExpiresAt: time.Now().Add(4 * time.Hour).UnixMilli()}
 	second := models.LLMConfig{Name: "B alias", Provider: models.ProviderOpenAI, Model: "two", AuthMethod: models.AuthMethodOAuth}
 	healthy := first
@@ -187,7 +186,7 @@ func TestUsageResetAccountCredentialFallback(t *testing.T) {
 
 func TestAnthropicUsageResetRequests(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := usageFixtureContext()
 	cfg := models.LLMConfig{Name: "Claude resets", Provider: models.ProviderAnthropic, Model: "claude-opus-5", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "organization:org-one", OAuthExpiresAt: time.Now().Add(4 * time.Hour).UnixMilli()}
 	if err := env.LLMConfigs.Create(ctx, &cfg); err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -33,7 +34,7 @@ func seedSelectorProject(t *testing.T, db *sql.DB, id, name string, isDefault bo
 func TestProjectRepo_ListSelectorOptions_Compact(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	bigDesc := strings.Repeat("D", 16*1024)
 	bigPath := strings.Repeat("p", 2*1024)
@@ -96,7 +97,7 @@ func TestProjectRepo_ListSelectorOptions_Compact(t *testing.T) {
 func TestProjectRepo_ListSelectorOptions_Ordering(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Seeded default project id='default' name='Default' already exists.
 	seedSelectorProject(t, db, "id-b", "Beta", false, "", "", "")

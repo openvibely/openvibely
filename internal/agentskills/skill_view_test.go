@@ -131,7 +131,7 @@ func TestSkillView_QualifiedHandlesDisambiguateMergedCatalogs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build standalone: %v", err)
 	}
-	agent, err := BuildAgentCatalog("turn-agent", root, "", "reviewer")
+	agent, err := BuildAgentCatalogContext(t.Context(), "turn-agent", root, "", "reviewer")
 	if err != nil {
 		t.Fatalf("build agent: %v", err)
 	}

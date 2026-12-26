@@ -60,3 +60,31 @@ func TestPagedBrowserResultBudgets(t *testing.T) {
 		})
 	})
 }
+
+func TestNativePagingHydrationBudgets(t *testing.T) {
+	t.Run("slow transcript leaves full wheel budget", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			document, transcript := make(chan struct{}), make(chan struct{})
+			results := make(chan string, 1)
+			go func() {
+				time.Sleep(30 * time.Second)
+				close(document)
+				time.Sleep(25 * time.Second)
+				close(transcript)
+				time.Sleep(30 * time.Second)
+				results <- "pass"
+			}()
+			require.Equal(t, "pass", waitPagedBrowserResultWithHydration(t.Context(), document, transcript, results, 40*time.Second))
+		})
+	})
+	t.Run("missing transcript times out", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			document := make(chan struct{})
+			close(document)
+			start := time.Now()
+			got := waitPagedBrowserResultWithHydration(t.Context(), document, make(chan struct{}), make(chan string), 40*time.Second)
+			require.Equal(t, "timeout: native transcript hydration", got)
+			require.Equal(t, 40*time.Second, time.Since(start))
+		})
+	})
+}

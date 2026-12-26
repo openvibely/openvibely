@@ -28,10 +28,10 @@ func TestProjectComputerHandlersScopeAndRemovedTakeover(t *testing.T) {
 	db := teststores.New(t)
 	repo := db.Projects
 	project := &models.Project{Name: "Viewer"}
-	if err := repo.Create(t.Context(), project); err != nil {
+	if err := repo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Computers().Configure(t.Context(), project.ID, "local"); err != nil {
+	if err := repo.Computers().Configure(targetOwnerContext(t), project.ID, "local"); err != nil {
 		t.Fatal(err)
 	}
 	h := &Handler{projectRepo: repo, projectSvc: service.NewProjectService(repo), computerSvc: service.NewProjectComputerService(repo, handlerComputerProvisioner{})}
@@ -55,7 +55,7 @@ func TestProjectComputerHandlersScopeAndRemovedTakeover(t *testing.T) {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
 		req.Header.Set("Origin", tc.origin)
 		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
+		e.ServeHTTP(rec, bootstrapRequest(req))
 		if rec.Code != tc.want {
 			t.Fatalf("%s: %d want %d: %s", tc.path, rec.Code, tc.want, rec.Body.String()[:min(200, rec.Body.Len())])
 		}
@@ -74,15 +74,15 @@ func TestProjectComputerTaskRoutesRejectCrossProjectAndUnapprovedImports(t *test
 	project := &models.Project{Name: "One"}
 	other := &models.Project{Name: "Other"}
 	for _, p := range []*models.Project{project, other} {
-		if err := repo.Create(t.Context(), p); err != nil {
+		if err := repo.Create(targetOwnerContext(t), p); err != nil {
 			t.Fatal(err)
 		}
-		if err := repo.Computers().Configure(t.Context(), p.ID, "local"); err != nil {
+		if err := repo.Computers().Configure(targetOwnerContext(t), p.ID, "local"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Task", Category: models.CategoryActive, Status: models.StatusPending, Priority: 1}
-	if err := db.Tasks.Create(t.Context(), task); err != nil {
+	if err := db.Tasks.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatal(err)
 	}
 	h := &Handler{projectRepo: repo, computerSvc: service.NewProjectComputerService(repo, handlerComputerProvisioner{})}
@@ -103,7 +103,7 @@ func TestProjectComputerTaskRoutesRejectCrossProjectAndUnapprovedImports(t *test
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Origin", tc.origin)
 		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
+		e.ServeHTTP(rec, bootstrapRequest(req))
 		if rec.Code != tc.want {
 			t.Fatalf("%s: %d %s", tc.path, rec.Code, rec.Body.String())
 		}

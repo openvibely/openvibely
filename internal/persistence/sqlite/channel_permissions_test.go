@@ -305,6 +305,31 @@ func TestChannelPermissionRunAsChangedAfterPreview(t *testing.T) {
 	saved, err := s.Permissions(ctx, project, draft, true)
 	require.NoError(t, err)
 	require.Equal(t, bob, saved[0].Accounts[0].Values[key].Members[0])
+
+	// A rebind must not silently replace the user on an inherited list.
+	_, err = s.Permissions(ctx, project, []channel.Changes{{Provider: c.Provider, Version: saved[0].Version, Edits: []channel.Edit{
+		{IDs: []string{c.ID}, Field: key, Op: "reset_list"},
+		{IDs: []string{""}, Field: key, Op: "add", Members: []channel.Member{bob}},
+	}}}, true)
+	require.NoError(t, err)
+	require.NoError(t, s.RecordMember(ctx, o, key, bob, true))
+	require.NoError(t, s.RecordMember(ctx, o, key, alice, false))
+	fresh, err = s.Permissions(ctx, project, read, false)
+	require.NoError(t, err)
+	for _, v := range []channel.Effective{fresh[0].Defaults[key], fresh[0].Accounts[0].Values[key]} {
+		require.Equal(t, []string{bob.ID}, v.UnverifiedIDs)
+		require.Equal(t, []channel.Member{bob}, v.Members)
+	}
+
+	// Replace must preview and save the current binding, not the inherited one.
+	draft[0].Version = fresh[0].Version
+	draft[0].Edits[0].Op = "replace"
+	preview, err = s.Permissions(ctx, project, draft, false)
+	require.NoError(t, err)
+	require.Equal(t, []channel.Member{alice}, preview[0].Accounts[0].Values[key].Members)
+	saved, err = s.Permissions(ctx, project, draft, true)
+	require.NoError(t, err)
+	require.Equal(t, preview[0].Accounts[0].Values[key], saved[0].Accounts[0].Values[key])
 }
 
 func TestChannelPermissionMixedOwnership(t *testing.T) {

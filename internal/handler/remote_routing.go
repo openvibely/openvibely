@@ -163,7 +163,7 @@ type reconnectError struct{ server string }
 func (e reconnectError) Error() string { return "remote server session expired" }
 
 func (h *Handler) remoteSignedIn(ctx context.Context, server string) bool {
-	userID := principalUserID(ctx)
+	userID := remote.SessionOwner(ctx)
 	s := h.remoteSessions.get(userID, server)
 	return s != nil && !s.expired && h.remoteHub().Get(userID, server) != nil
 }
@@ -171,7 +171,7 @@ func (h *Handler) remoteSignedIn(ctx context.Context, server string) bool {
 // remoteDown reports a signed-in server whose socket is not open.
 // Individual request timeouts do not determine connection availability.
 func (h *Handler) remoteDown(ctx context.Context, server string) bool {
-	conn := h.remoteHub().Get(principalUserID(ctx), server)
+	conn := h.remoteHub().Get(remote.SessionOwner(ctx), server)
 	return conn != nil && !conn.Connected()
 }
 
@@ -252,7 +252,7 @@ func modelManagementPath(path string) bool {
 // come from the current catalog, never from the disconnected server's cache.
 func (h *Handler) offlineWorkspace(ctx context.Context, server, project string) string {
 	h.remoteSessions.Lock()
-	cached := h.remoteSessions.projects[remoteSessionKey{principalUserID(ctx), server}]
+	cached := h.remoteSessions.projects[remoteSessionKey{remote.SessionOwner(ctx), server}]
 	key := ""
 	for _, p := range cached.projects {
 		if p.ID == project {

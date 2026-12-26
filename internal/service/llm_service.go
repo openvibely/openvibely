@@ -1235,7 +1235,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	applyPlannerFollowupEffort(task, &agent, modelDefaultEffort)
 	applyPlannerFollowupServiceTier(task, &agent, modelDefaultTier)
 	applog.Infof("[agent-svc] ExecuteTaskWithAgent task=%s agent=%s model=%s", task.ID, agent.Name, agent.Model)
-	finalizeCtx := context.Background()
+	finalizeCtx := context.WithoutCancel(ctx)
 
 	var agentDef *models.Agent
 	if task.AgentDefinitionID != nil && s.agentRepo != nil {
@@ -1683,12 +1683,43 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	if unsubscribeSteeringWakeup != nil {
 		unsubscribeSteeringWakeup()
 	}
+	// An admitted provider call can return after revocation. Close that call
+	// before any steering, worktree, credential or notification side effects.
+	if worker, ok := ctx.Value(runGuardKey{}).(*WorkerService); ok && ctx.Err() == nil {
+		if accessErr := worker.checkRunPermission(ctx, task); accessErr != nil {
+			if stopDiffBroadcast != nil {
+				close(stopDiffBroadcast)
+			}
+			if closer, ok := worker.runIdentities.(interface {
+				FinishRevoked(context.Context, string, string, bool, string) error
+			}); ok {
+				cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
+				defer stop()
+				// Only confirmed revocation preserves the provider's outcome.
+				// A failed lookup cannot establish successful completion.
+				denied := persistence.IsAccessDenied(accessErr)
+				success := err == nil && denied
+				var message string
+				if !denied {
+					_, message = persistence.AccessErrorOutcome(accessErr)
+				}
+				if closeErr := closer.FinishRevoked(cleanup, task.ID, exec.ID, success, message); closeErr != nil {
+					return exec, result.ChatContext, errors.Join(accessErr, closeErr)
+				}
+				if !denied {
+					s.publishExecutionTerminal(exec.ID, models.ExecFailed, message)
+					s.promoteQueuedTaskThreadAfterCompletion(task.ID)
+				}
+			}
+			return exec, result.ChatContext, accessErr
+		}
+	}
 	output := result.Output
 	textOnlyOutput := result.TextOnlyOutput
 	tokensUsed := result.Usage.TotalTokens
 	durationMs := time.Since(start).Milliseconds()
 	taskCancelled := func() bool {
-		current, getErr := s.taskRepo.GetByID(context.Background(), task.ID)
+		current, getErr := s.taskRepo.GetByID(finalizeCtx, task.ID)
 		if getErr != nil {
 			applog.Infof("[agent-svc] ExecuteTaskWithAgent error checking cancelled task state: %v", getErr)
 			return false
@@ -1696,13 +1727,13 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		return current != nil && current.Status == models.StatusCancelled
 	}
 	completeCancelled := func() (*models.Execution, llmcontracts.ChatContext, error) {
-		bgCtx := context.Background()
+		bgCtx := finalizeCtx
 		reason := "task cancelled by user"
 		if s.threadInputRepo != nil {
-			if markErr := s.threadInputRepo.MarkProviderSteeringAmbiguous(bgCtx, taskAmbiguousSteeringIDs(err)); markErr != nil {
+			if markErr := s.threadInputRepo.MarkProviderSteeringAmbiguous(bgCtx, exec.ID, taskAmbiguousSteeringIDs(err)); markErr != nil {
 				applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error preserving ambiguous OpenAI steering: %v", exec.ID, markErr)
 			}
-			if clearErr := s.threadInputRepo.ClearProviderSteering(bgCtx, taskFailedSteeringIDs(err)); clearErr != nil {
+			if clearErr := s.threadInputRepo.ClearProviderSteering(bgCtx, exec.ID, taskFailedSteeringIDs(err)); clearErr != nil {
 				applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error clearing failed OpenAI steering: %v", exec.ID, clearErr)
 			}
 		}
@@ -1740,15 +1771,15 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		// Distinguish between user cancellation and actual failures.
 		// When a task is cancelled, the context is cancelled which stops the provider call.
 		// Use background context for DB updates since the task context may be cancelled.
-		bgCtx := context.Background()
+		bgCtx := finalizeCtx
 		if ctx.Err() == context.Canceled {
 			return completeCancelled()
 		}
 		if s.threadInputRepo != nil {
-			if markErr := s.threadInputRepo.MarkProviderSteeringAmbiguous(bgCtx, taskAmbiguousSteeringIDs(err)); markErr != nil {
+			if markErr := s.threadInputRepo.MarkProviderSteeringAmbiguous(bgCtx, exec.ID, taskAmbiguousSteeringIDs(err)); markErr != nil {
 				applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error preserving ambiguous OpenAI steering: %v", exec.ID, markErr)
 			}
-			if clearErr := s.threadInputRepo.ClearProviderSteering(bgCtx, taskFailedSteeringIDs(err)); clearErr != nil {
+			if clearErr := s.threadInputRepo.ClearProviderSteering(bgCtx, exec.ID, taskFailedSteeringIDs(err)); clearErr != nil {
 				applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error clearing failed OpenAI steering: %v", exec.ID, clearErr)
 			}
 		}
@@ -2493,7 +2524,7 @@ func (s *LLMService) callAgentDirectWithDefinitionMode(ctx context.Context, mess
 	}
 	projectID := directUsageProjectFromContext(ctx)
 	if projectID == "" {
-		projectID = s.projectIDForWorkDir(context.Background(), workDir)
+		projectID = s.projectIDForWorkDir(ctx, workDir)
 	}
 	RecordUsageFromResult(context.Background(), s.usageRepo, UsageCapture{ProjectID: projectID, Operation: string(llmcontracts.OperationDirect), Status: status, ErrorMessage: errMsg, LatencyMs: durationMs, OccurredAt: time.Now().UTC()}, agent, res)
 	if err != nil {

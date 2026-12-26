@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +15,7 @@ import (
 func TestTaskCardRefreshPreservesWorkspaceScope(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "Card project", RepoPath: t.TempDir()}
 	require.NoError(t, db.Projects.Create(ctx, project))
 	task := &models.Task{ProjectID: project.ID, Title: "Card task", Category: models.CategoryBacklog, Status: models.StatusPending}

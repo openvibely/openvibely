@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -35,7 +34,7 @@ func setupTelegramAuthHandler(t *testing.T) (*Handler, *echo.Echo, persistence.T
 	h.RegisterRoutes(e)
 
 	// Create a project
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "Test Project"}
 	if err := projectSvc.Create(ctx, project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
@@ -136,7 +135,7 @@ func TestAddTelegramAuthorizedUser_StripsAtPrefix(t *testing.T) {
 	}
 
 	// Verify the username is stored without @ and lowercased
-	users, err := telegramAuthRepo.ListByProject(context.Background(), projectID)
+	users, err := telegramAuthRepo.ListByProject(targetOwnerContext(t), projectID)
 	if err != nil {
 		t.Fatalf("ListByProject failed: %v", err)
 	}
@@ -183,7 +182,7 @@ func TestAddTelegramAuthorizedUser_MissingUser(t *testing.T) {
 func TestRemoveTelegramAuthorizedUser(t *testing.T) {
 	h, e, telegramAuthRepo, projectID := setupTelegramAuthHandler(t)
 	otherProject := createProject(t, h, "Other Telegram Auth Project")
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Add a user first
 	user := &models.TelegramAuthorizedUser{

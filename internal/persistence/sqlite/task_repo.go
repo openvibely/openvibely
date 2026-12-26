@@ -60,12 +60,15 @@ const taskDetailActionMetadataColumns = `id, status`
 // unchanged when a later duplicate value is null. Invalid JSON or
 // invalid known field types become the same disabled configuration that
 // ParseChainConfig returns for malformed input.
-const chatTaskContextQuery = `WITH RECURSIVE
+func chatTaskContextQuery(ctx context.Context) string {
+	// Restrict both the recursive chain input and the final task projection.
+	project := "t.project_id = ? AND (" + accessibleProjectPredicate(ctx, "t.project_id", false) + ")"
+	return `WITH RECURSIVE
 	chain_json AS (
 		SELECT t.id AS task_id, tree.id AS node_id, tree.parent, tree.key, tree.type, tree.value
 		FROM tasks t
 		JOIN json_tree(CASE WHEN json_valid(t.chain_config) THEN t.chain_config ELSE 'null' END) AS tree ON TRUE
-		WHERE t.project_id = ? AND t.category != 'chat' AND t.category != 'page_chat'
+		WHERE ` + project + ` AND t.category != 'chat' AND t.category != 'page_chat'
 	),
 	chain_nodes(task_id, node_id) AS (
 		SELECT task_id, node_id
@@ -134,8 +137,9 @@ const chatTaskContextQuery = `WITH RECURSIVE
 		COALESCE(chain_projection.chain_config, '{}')
 	FROM tasks t
 	LEFT JOIN chain_projection ON chain_projection.task_id = t.id
-	WHERE t.project_id = ? AND t.category != 'chat' AND t.category != 'page_chat'
+	WHERE ` + project + ` AND t.category != 'chat' AND t.category != 'page_chat'
 	ORDER BY t.display_order ASC, t.created_at ASC`
+}
 
 const worktreeCleanupTaskSelectColumns = `id, project_id, status, worktree_path, worktree_branch, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, merge_target_branch, merge_status`
 
@@ -145,7 +149,8 @@ const swarmChildTaskSelectColumns = `id, project_id, title, category, priority, 
 
 const scheduleCalendarTaskSelectColumns = `t.id, t.project_id, t.title, t.category, t.status`
 
-const scheduleCalendarQuery = `SELECT ` + scheduleCalendarTaskSelectColumns + `,
+func scheduleCalendarQuery(ctx context.Context, projectID string) string {
+	return `SELECT ` + scheduleCalendarTaskSelectColumns + `,
 		 s.id, s.task_id, s.run_at, COALESCE(s.timezone,''), COALESCE(s.local_time,''), COALESCE(s.monthly_day,0), s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at,
 		 COALESCE(automation_node.name, '')
 		 FROM tasks t
@@ -155,7 +160,8 @@ const scheduleCalendarQuery = `SELECT ` + scheduleCalendarTaskSelectColumns + `,
 			AND automation_node.version_id = automation_owner.version_id
 			AND automation_node.automation_id = automation_owner.automation_id
 			AND automation_node.project_id = automation_owner.project_id
-		 WHERE t.project_id = ? AND (t.category = 'scheduled' OR s.id IS NOT NULL)`
+		 WHERE ` + analyticsProjectPredicate(ctx, "t.project_id", projectID) + ` AND (t.category = 'scheduled' OR s.id IS NOT NULL)`
+}
 
 const taskSelectColumnsWithGoal = `t.id, t.project_id, t.title, t.category, t.priority, t.status, t.prompt, t.agent_id, t.model_selection, t.agent_definition_id, t.tag, t.display_order, t.parent_task_id, t.chain_config, t.swarm_role, t.swarm_status, t.swarm_config, t.swarm_sequence, t.worktree_path, t.worktree_branch, t.auto_merge, t.auto_merge_on_goal_achieved, t.git_auto_action, t.git_auto_trigger, t.git_auto_run, t.git_auto_error, t.merge_target_branch, t.merge_status, t.base_branch, t.base_commit_sha, t.lineage_depth, t.created_via, t.telegram_chat_id,
 				EXISTS(SELECT 1 FROM task_goals g WHERE g.task_id = t.id AND g.status != 'cleared') AS has_goal,
@@ -224,7 +230,7 @@ func (r *TaskRepo) ListByProject(ctx context.Context, projectID string, category
 // by external-channel Chat context. Chat-category tasks are excluded here just
 // as BuildChatContextWithAgentDefinitions excludes them before formatting.
 func (r *TaskRepo) ListChatContextByProject(ctx context.Context, projectID string) ([]persistence.ChatTaskContextRow, error) {
-	rows, err := r.db.QueryContext(ctx, chatTaskContextQuery, projectID, projectID)
+	rows, err := r.db.QueryContext(ctx, chatTaskContextQuery(ctx), projectID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing chat task context: %w", err)
 	}
@@ -558,7 +564,7 @@ func (r *TaskRepo) ListAutomationReusableTasks(ctx context.Context, projectID st
 		limit = 50
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT id, project_id, title, category, status
-		FROM tasks WHERE project_id = ? AND category IN ('backlog','scheduled','active')
+		FROM tasks WHERE project_id = ? AND category IN ('backlog','scheduled','active') AND `+accessibleProjectPredicate(ctx, "project_id", true)+`
 		ORDER BY title ASC, id ASC LIMIT ?`, projectID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("listing reusable automation tasks: %w", err)
@@ -761,7 +767,7 @@ func (r *TaskRepo) GetDetailActionMetadata(ctx context.Context, id string) (*mod
 	var metadata models.TaskDetailActionMetadata
 	err := r.db.QueryRowContext(ctx,
 		`SELECT `+taskDetailActionMetadataColumns+`
-			 FROM tasks WHERE id = ?`, id).
+			 FROM tasks WHERE id = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), id).
 		Scan(&metadata.ID, &metadata.Status)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -798,7 +804,7 @@ func (r *TaskRepo) FilterNonChatTaskIDs(ctx context.Context, ids []string) (map[
 	}
 	args = append(args, models.CategoryChat)
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id FROM tasks WHERE id IN (`+strings.Join(placeholders, ",")+`) AND category != ?`, args...)
+		`SELECT id FROM tasks WHERE id IN (`+strings.Join(placeholders, ",")+`) AND category != ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), args...)
 	if err != nil {
 		return nil, fmt.Errorf("filtering non-chat task ids: %w", err)
 	}
@@ -818,7 +824,7 @@ func (r *TaskRepo) FilterNonChatTaskIDs(ctx context.Context, ids []string) (map[
 func (r *TaskRepo) GetByProjectAndTitle(ctx context.Context, projectID, title string) (*models.Task, error) {
 	return r.getOne(ctx,
 		`SELECT `+taskSelectColumns+`
-		 FROM tasks WHERE project_id = ? AND title = ? LIMIT 1`, projectID, title)
+		 FROM tasks WHERE project_id = ? AND title = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+` LIMIT 1`, projectID, title)
 }
 
 func (r *TaskRepo) getOne(ctx context.Context, query string, args ...any) (*models.Task, error) {
@@ -966,6 +972,10 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	if err := t.NormalizeGitSettings(); err != nil {
 		return err
 	}
+	if err := authorizeTaskWrite(ctx, exec, t, false); err != nil {
+		return err
+	}
+	guard, guardArgs := taskAgentGuard(ctx, t.AgentDefinitionID, t.ProjectID)
 	if err := prepareFirstPlannerParent(ctx, exec, *t); err != nil {
 		return err
 	}
@@ -1027,7 +1037,7 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	}
 	// Resolve once, including for scheduled tasks and non-composer callers.
 	if t.AgentID == nil && t.ModelSelection != models.TaskModelAuto && t.SwarmRole == "" && t.Category != models.CategoryChat && t.Category != models.CategoryPageChat {
-		t.AgentID, err = modeldefaults.ForTask(ctx, exec, t.ProjectID)
+		t.AgentID, err = modeldefaults.ForProjectTask(ctx, exec, t.ProjectID)
 		if err != nil {
 			return fmt.Errorf("resolve initial task model: %w", err)
 		}
@@ -1037,20 +1047,26 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	} else if t.ModelSelection != models.TaskModelAuto {
 		t.ModelSelection = models.TaskModelDefault
 	}
-	err = exec.QueryRowContext(ctx,
-		`INSERT INTO tasks (id, project_id, title, category, priority, status, prompt, agent_id, model_selection, agent_definition_id, tag, display_order, parent_task_id, chain_config, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id)
-			 VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 RETURNING id, created_at, updated_at, completed_at`,
-		id, t.ProjectID, t.Title, t.Category, t.Priority, t.Status, t.Prompt, t.AgentID, t.ModelSelection, t.AgentDefinitionID, t.Tag, displayOrder, t.ParentTaskID, t.ChainConfig, t.SwarmRole, t.SwarmStatus, defaultJSON(t.SwarmConfig), t.SwarmSequence, t.WorktreePath, t.WorktreeBranch, autoMerge, autoMergeOnGoalAchieved, t.GitAutoAction, t.GitAutoTrigger, t.MergeTargetBranch, t.MergeStatus, t.BaseBranch, t.BaseCommitSHA, t.LineageDepth, t.CreatedVia, t.TelegramChatID).
+	query := `INSERT INTO tasks (id, project_id, title, category, priority, status, prompt, agent_id, model_selection, agent_definition_id, tag, display_order, parent_task_id, chain_config, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id)
+		SELECT COALESCE(NULLIF(?, ''), lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
+	args := []any{id, t.ProjectID, t.Title, t.Category, t.Priority, t.Status, t.Prompt, t.AgentID, t.ModelSelection, t.AgentDefinitionID, t.Tag, displayOrder, t.ParentTaskID, t.ChainConfig, t.SwarmRole, t.SwarmStatus, defaultJSON(t.SwarmConfig), t.SwarmSequence, t.WorktreePath, t.WorktreeBranch, autoMerge, autoMergeOnGoalAchieved, t.GitAutoAction, t.GitAutoTrigger, t.MergeTargetBranch, t.MergeStatus, t.BaseBranch, t.BaseCommitSHA, t.LineageDepth, t.CreatedVia, t.TelegramChatID}
+	if guard != "" {
+		query += ` WHERE ` + guard
+		args = append(args, guardArgs...)
+	}
+	err = exec.QueryRowContext(ctx, query+` RETURNING id, created_at, updated_at, completed_at`, args...).
 		Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt)
+	if err == sql.ErrNoRows && guard != "" {
+		return persistence.ErrProjectDenied
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: tasks.project_id, tasks.title") {
 			return persistence.ErrDuplicateTask
 		}
 		return fmt.Errorf("creating task: %w", err)
 	}
-	// Inherit at creation, even if the task is not opened until much later.
-	if _, err := exec.ExecContext(ctx, `INSERT INTO app_settings(key,value) SELECT ?,value FROM app_settings WHERE key=?`, persistence.TaskGitActionKey(t.ID), persistence.RememberedGitActionKey(ctx, t.ProjectID)); err != nil {
+	// Snapshot the creator's choice in the same transaction as the task.
+	if err := inheritGitAction(ctx, exec, t); err != nil {
 		return fmt.Errorf("inheriting Git action: %w", err)
 	}
 	t.DisplayOrder = displayOrder
@@ -1091,14 +1107,39 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	return nil
 }
 
+func inheritGitAction(ctx context.Context, exec sqlExecutor, t *models.Task) error {
+	if t.ProjectID == models.AllProjectsID {
+		return nil
+	}
+	// authorizeTaskWrite already checked the project for scoped callers.
+	org := activeOrg(ctx)
+	if persistence.ServerMaintenance(ctx) {
+		if err := exec.QueryRowContext(ctx, `SELECT org_id FROM project_organizations WHERE project_id=?`, t.ProjectID).Scan(&org); err != nil {
+			return err
+		}
+	}
+	taskKey, key := persistence.TaskGitActionKey(t.ID), persistence.RememberedGitActionKey(ctx, t.ProjectID)
+	if org == models.DefaultOrgID {
+		_, err := exec.ExecContext(ctx, `INSERT INTO app_settings(key,value) SELECT ?,value FROM app_settings WHERE key=?`, taskKey, key)
+		return err
+	}
+	_, err := exec.ExecContext(ctx, `INSERT INTO organization_settings(org_id,key,value)
+		SELECT org_id,?,value FROM organization_settings WHERE org_id=? AND key=?`, taskKey, org, key)
+	return err
+}
+
 // Resolve the project after commit rather than trusting caller-supplied project IDs.
 func (r *TaskRepo) invalidateBoard(ctx context.Context, id string) {
+	r.invalidateBoardProperty(ctx, id, "")
+}
+
+func (r *TaskRepo) invalidateBoardProperty(ctx context.Context, id, field string) {
 	if r.broadcaster == nil {
 		return
 	}
 	var project string
 	if err := r.db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=? AND category NOT IN ('chat','page_chat')`, id).Scan(&project); err == nil {
-		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id, PriorityChanged: field == "priority"})
 	}
 }
 
@@ -1148,6 +1189,23 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 	default:
 		return fmt.Errorf("unsupported task property %q", field)
 	}
+	write := func(tx sqlExecutor) error {
+		manage := strings.HasPrefix(field, "git_") || strings.HasPrefix(field, "auto_merge") || field == "merge_target_branch"
+		if err := requireTaskEdit(ctx, tx, id, manage); err != nil {
+			return err
+		}
+		if field == "agent_definition_id" && value != "" {
+			var valid bool
+			if err := tx.QueryRowContext(ctx, agentScope(ctx)+`SELECT EXISTS(SELECT 1 FROM agents a JOIN tasks t ON t.id=? WHERE a.id=? AND (a.project_id IS NULL OR a.project_id='' OR a.project_id=t.project_id))`, id, value).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return persistence.ErrProjectDenied
+			}
+		}
+		_, err := tx.ExecContext(ctx, query, value, id)
+		return err
+	}
 	var err error
 	base, guarded := persistence.TaskEditBase(ctx, id)
 	if field == "prompt" && (guarded || strings.Contains(value, "](ov://user/")) {
@@ -1155,14 +1213,13 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 			if guarded && strings.ReplaceAll(previous, "\r\n", "\n") != strings.ReplaceAll(base, "\r\n", "\n") {
 				return persistence.ErrTaskEditConflict
 			}
-			_, err := tx.ExecContext(ctx, query, value, id)
-			return err
+			return write(tx)
 		})
 	} else {
-		_, err = execBoundSQLite(ctx, r.db, query, value, id)
+		err = withImmediateTx(ctx, r.db, write)
 	}
 	if err == nil {
-		r.invalidateBoard(ctx, id)
+		r.invalidateBoardProperty(ctx, id, field)
 	}
 	return err
 }
@@ -1193,6 +1250,9 @@ func (r *TaskRepo) notifyPromptEdit(ctx context.Context, tx sqlExecutor, id, pre
 // changes to execution state and board order survive a concurrent settings edit.
 func (r *TaskRepo) saveTaskSettings(ctx context.Context, t *models.Task, base string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := authorizeTaskWrite(ctx, tx, t, true); err != nil {
+			return err
+		}
 		current, err := getTaskWithExecutor(ctx, tx, `SELECT `+taskSelectColumns+` FROM tasks WHERE id=?`, t.ID)
 		if err != nil {
 			return err
@@ -1288,12 +1348,16 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 		if base, guarded := persistence.TaskEditBase(ctx, t.ID); guarded {
 			return r.saveTaskSettings(ctx, t, base)
 		}
-		if strings.Contains(t.Prompt, "](ov://user/") {
-			return r.writeMentionedPrompt(ctx, t.ID, t.Prompt, func(tx sqlExecutor, _ string) error { return apply(tx.ExecContext) })
+		write := func(tx sqlExecutor) error {
+			if err := authorizeTaskWrite(ctx, tx, t, true); err != nil {
+				return err
+			}
+			return apply(tx.ExecContext)
 		}
-		return apply(func(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
-			return execBoundSQLite(ctx, r.db, query, args...)
-		})
+		if strings.Contains(t.Prompt, "](ov://user/") {
+			return r.writeMentionedPrompt(ctx, t.ID, t.Prompt, func(tx sqlExecutor, _ string) error { return write(tx) })
+		}
+		return withImmediateTx(ctx, r.db, write)
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		if err := authorizeSlackTaskMutation(ctx, tx, t.ID); err != nil {
@@ -1431,6 +1495,9 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 func (r *TaskRepo) UpdateCategory(ctx context.Context, id string, category models.TaskCategory) error {
 	var task *models.Task
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		if err := requireTaskEdit(ctx, exec, id, false); err != nil {
+			return err
+		}
 		if err := authorizeSwarmWrite(ctx, exec, id); err != nil {
 			return err
 		}
@@ -1655,6 +1722,9 @@ func queueDeferredGoalGit(ctx context.Context, tx sqlExecutor, task *models.Task
 func (r *TaskRepo) updateStatus(ctx context.Context, id string, status models.TaskStatus, executionID string) error {
 	var task *models.Task
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		if err := requireTaskEdit(ctx, exec, id, false); err != nil {
+			return err
+		}
 		if err := authorizeSwarmWrite(ctx, exec, id); err != nil {
 			return err
 		}
@@ -1718,9 +1788,58 @@ func (r *TaskRepo) updateStatus(ctx context.Context, id string, status models.Ta
 // case the follow-up must retain the task state it established, even if it has
 // already reached a terminal status.
 func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, executionID string) (bool, error) {
+	return r.finalizeStoppedRun(ctx, taskID, executionID, "", nil)
+}
+
+// CloseExecutionOnAccessError closes only the run at the observed admission
+// stage. A delayed queue rejection must never stop an already claimed run.
+func (r *TaskRepo) CloseExecutionOnAccessError(ctx context.Context, taskID, executionID string, expected models.ExecutionStatus, cause error) (bool, error) {
+	if expected != models.ExecQueued && expected != models.ExecRunning {
+		return false, errors.New("invalid execution admission status")
+	}
+	return r.finalizeStoppedRun(ctx, taskID, executionID, expected, cause)
+}
+
+func (r *TaskRepo) finalizeStoppedRun(ctx context.Context, taskID, executionID string, expectedStatus models.ExecutionStatus, cause error) (bool, error) {
+	execStatus, message := persistence.AccessErrorOutcome(cause)
+	taskStatus := models.StatusCancelled
+	if expectedStatus != "" && execStatus == models.ExecFailed {
+		taskStatus = models.StatusFailed
+	}
+	closed := false
 	var task *models.Task
 	finalized := false
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		// Legacy worker claims do not have an execution until dispatch. Only
+		// touch the matching board state if no execution owns it instead.
+		withoutExecution := expectedStatus != "" && executionID == ""
+		if expectedStatus != "" && !withoutExecution {
+			result, err := exec.ExecContext(ctx, `UPDATE executions SET status=?, completed_at=datetime('now'),
+				error_message=?
+				WHERE task_id=? AND id=? AND status=? AND dispatch_id IS NULL`, execStatus, message, taskID, executionID, expectedStatus)
+			if err != nil {
+				return err
+			}
+			if n, err := result.RowsAffected(); err != nil || n == 0 {
+				return err
+			}
+			closed = true
+		}
+		if !withoutExecution {
+			var successor bool
+			err := exec.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM executions newer WHERE newer.task_id=current.task_id AND newer.history_order>current.history_order
+			) FROM executions current WHERE current.id=? AND current.task_id=?`, executionID, taskID).Scan(&successor)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("cancelled execution not found for task: %s", executionID)
+			}
+			if err != nil {
+				return fmt.Errorf("checking cancellation execution ownership: %w", err)
+			}
+			if successor {
+				return nil
+			}
+		}
 		var err error
 		task, err = getTaskWithExecutor(ctx, exec, `SELECT `+taskSelectColumns+` FROM tasks WHERE id = ?`, taskID)
 		if err != nil {
@@ -1729,30 +1848,36 @@ func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, ex
 		if task == nil {
 			return fmt.Errorf("task not found: %s", taskID)
 		}
-
-		var cancelledHistoryOrder int64
-		if err := exec.QueryRowContext(ctx, `SELECT history_order FROM executions
-			WHERE id = ? AND task_id = ?`, executionID, taskID).Scan(&cancelledHistoryOrder); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("cancelled execution not found for task: %s", executionID)
+		if expectedStatus != "" {
+			if withoutExecution {
+				actor, ok := models.PrincipalFromContext(ctx)
+				if !ok || actor.UserID == "" {
+					return nil
+				}
+				var ownsClaim bool
+				if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_run_identities WHERE task_id=? AND user_id=?)`, taskID, actor.UserID).Scan(&ownsClaim); err != nil || !ownsClaim {
+					return err
+				}
+				expected := models.StatusRunning
+				if expectedStatus == models.ExecQueued {
+					expected = models.StatusPending
+				}
+				if task.Category != models.CategoryActive || task.Status != expected {
+					return nil
+				}
+			} else if task.Status != models.StatusRunning && task.Status != models.StatusQueued {
+				return nil
 			}
-			return fmt.Errorf("loading cancelled execution order: %w", err)
-		}
-		var successorExists bool
-		if err := exec.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM executions
-			WHERE task_id = ? AND history_order > ?
-		)`, taskID, cancelledHistoryOrder).Scan(&successorExists); err != nil {
-			return fmt.Errorf("checking cancellation execution ownership: %w", err)
-		}
-		if successorExists {
-			return nil
+			var busy bool
+			if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions WHERE task_id=? AND status IN ('queued','running'))`, taskID).Scan(&busy); err != nil || busy {
+				return err
+			}
 		}
 
 		category := task.Category
 		displayOrder := task.DisplayOrder
 		movedToBacklog := false
-		if category == models.CategoryActive {
+		if taskStatus == models.StatusCancelled && category == models.CategoryActive {
 			category = models.CategoryBacklog
 			movedToBacklog = true
 			if err := exec.QueryRowContext(ctx,
@@ -1762,10 +1887,10 @@ func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, ex
 			}
 		}
 		if _, err := exec.ExecContext(ctx, `UPDATE tasks
-			SET status = 'cancelled', category = ?, display_order = ?,
+			SET status = ?, category = ?, display_order = ?,
 				completed_at = CASE WHEN ? THEN NULL ELSE completed_at END,
 				updated_at = datetime('now')
-			WHERE id = ?`, category, displayOrder, movedToBacklog, taskID); err != nil {
+			WHERE id = ?`, taskStatus, category, displayOrder, movedToBacklog, taskID); err != nil {
 			return fmt.Errorf("finalizing task cancellation: %w", err)
 		}
 		finalized = true
@@ -1775,19 +1900,19 @@ func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, ex
 		return false, err
 	}
 	if finalized && r.broadcaster != nil {
-		if task.Status != models.StatusCancelled {
+		if task.Status != taskStatus {
 			r.broadcaster.Publish(events.TaskEvent{
 				ActorUserID: models.ActorUserID(ctx),
 				Type:        events.TaskStatusChanged,
 				TaskID:      task.ID,
 				TaskName:    task.Title,
 				ProjectID:   task.ProjectID,
-				Status:      string(models.StatusCancelled),
+				Status:      string(taskStatus),
 				OldStatus:   string(task.Status),
 				Category:    string(task.Category),
 			})
 		}
-		if task.Category == models.CategoryActive {
+		if taskStatus == models.StatusCancelled && task.Category == models.CategoryActive {
 			r.broadcaster.Publish(events.TaskEvent{
 				ActorUserID: models.ActorUserID(ctx),
 				Type:        events.TaskCategoryChanged,
@@ -1799,7 +1924,8 @@ func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, ex
 			})
 		}
 	}
-	return finalized, nil
+	// An older execution can be closed without changing its successor's card.
+	return finalized || closed, nil
 }
 
 func isActiveBoardStatus(status models.TaskStatus) bool {
@@ -2317,7 +2443,8 @@ func (r *TaskRepo) SearchByTitle(ctx context.Context, projectID string, titleQue
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+taskSelectColumns+`
 		 FROM tasks WHERE project_id = ? AND category != 'chat' AND category != 'page_chat'
-		 AND instr(task_title_casefold(title), task_title_casefold(?)) > 0
+		 AND `+accessibleProjectPredicate(ctx, "project_id", false)+`
+         AND instr(task_title_casefold(title), task_title_casefold(?)) > 0
 		 ORDER BY
 		   CASE WHEN task_title_casefold(title) = task_title_casefold(?) THEN 0
 		        WHEN instr(task_title_casefold(title), task_title_casefold(?)) = 1 THEN 1
@@ -2376,7 +2503,7 @@ func escapeSQLLikePatternLiteral(value string) string {
 // relevance (exact, then prefix, then contains) and then by updated_at DESC with a
 // task id tiebreaker; without a query, results are ordered by updated_at DESC, id ASC.
 func (r *TaskRepo) ListTasksForDiscovery(ctx context.Context, projectID string, filter persistence.TaskDiscoveryFilter) ([]models.Task, int, error) {
-	where := `project_id = ? AND category != 'chat' AND category != 'page_chat'`
+	where := `project_id = ? AND category != 'chat' AND category != 'page_chat' AND ` + accessibleProjectPredicate(ctx, "project_id", false)
 	args := []any{projectID}
 
 	query := strings.TrimSpace(filter.Query)
@@ -2475,7 +2602,7 @@ func (r *TaskRepo) GetTaskForSwarmInspection(ctx context.Context, projectID, tas
 	if projectID == "" {
 		return nil, fmt.Errorf("getting swarm inspection task: project id is required")
 	}
-	where := `project_id = ? AND category != 'chat' AND category != 'page_chat'`
+	where := `project_id = ? AND category != 'chat' AND category != 'page_chat' AND ` + workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")
 	args := []any{projectID}
 	if taskID != "" {
 		where += ` AND id = ?`
@@ -2497,6 +2624,7 @@ func (r *TaskRepo) ListSwarmChildrenForInspection(ctx context.Context, projectID
 		 FROM tasks t
 		 WHERE project_id = ? AND parent_task_id = ? AND category != 'chat' AND category != 'page_chat'
 		   AND swarm_role IN ('planner','worker','reviewer','merger','integrator')
+		   AND `+taskChildReadPredicate(ctx, "t")+`
 		 ORDER BY swarm_sequence ASC,
 		 CASE swarm_role WHEN 'planner' THEN 0 WHEN 'worker' THEN 1 WHEN 'reviewer' THEN 2 WHEN 'merger' THEN 3 WHEN 'integrator' THEN 3 ELSE 9 END,
 		 created_at ASC, id ASC`, strings.TrimSpace(projectID), strings.TrimSpace(parentTaskID))
@@ -2557,6 +2685,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	}
 	defer cleanup()
 
+	if err = requireTaskEdit(ctx, tx, id, false); err != nil {
+		return manifest, false, err
+	}
 	// Release the matching transfer lock inside the deletion transaction so any
 	// failure (including cleanup validation) restores the retryable transfer.
 	transferID, state, explicit := persistence.TaskDeletionTransfer(ctx, id)
@@ -2821,7 +2952,7 @@ func scanChildUpdates(ctx context.Context, rows *sql.Rows) ([]events.TaskEvent, 
 
 func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 	_, slack := models.SlackIngressIdentityFromContext(ctx)
-	if !slack && r.broadcaster == nil {
+	if persistence.ServerMaintenance(ctx) && !slack && r.broadcaster == nil {
 		_, err := execTaskDeletion(ctx, r.db, `DELETE FROM tasks WHERE id = ?`, id)
 		if err != nil {
 			return fmt.Errorf("deleting task: %w", err)
@@ -2832,6 +2963,9 @@ func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 	var project string
 	var deleted bool
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, id, false); err != nil {
+			return err
+		}
 		if slack {
 			if err := authorizeSlackTaskMutation(ctx, tx, id); err != nil {
 				return err
@@ -2868,13 +3002,18 @@ func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+func taskChildReadPredicate(ctx context.Context, table string) string {
+	return workspaceChatPredicate(ctx, table+".project_id", table+".chat_owner_user_id") +
+		" AND " + taskResourcePredicate(ctx, table+".parent_task_id", false)
+}
+
 // FindChainChildByParent finds an ordinary chained child task for the given parent task ID.
 // Returns nil, nil if no child exists. Swarm children are excluded because they
 // are orchestrated by separate swarm lifecycle code.
 func (r *TaskRepo) FindChainChildByParent(ctx context.Context, parentTaskID string) (*models.Task, error) {
 	row := r.db.QueryRowContext(ctx,
 		`SELECT `+taskSelectColumns+`
-		 FROM tasks WHERE parent_task_id = ? AND swarm_role = ''
+		 FROM tasks WHERE parent_task_id = ? AND swarm_role = '' AND `+taskChildReadPredicate(ctx, "tasks")+`
 		 ORDER BY created_at ASC, id ASC
 		 LIMIT 1`,
 		parentTaskID)
@@ -2895,7 +3034,7 @@ func (r *TaskRepo) FindChainChildByParent(ctx context.Context, parentTaskID stri
 func (r *TaskRepo) FindBlockedChildByParent(ctx context.Context, parentTaskID string) (*models.Task, error) {
 	row := r.db.QueryRowContext(ctx,
 		`SELECT `+taskSelectColumns+`
-		 FROM tasks WHERE parent_task_id = ? AND status = ?
+		 FROM tasks WHERE parent_task_id = ? AND status = ? AND `+taskChildReadPredicate(ctx, "tasks")+`
 		 LIMIT 1`,
 		parentTaskID, models.StatusBlocked)
 
@@ -2980,6 +3119,7 @@ func listSwarmChildren(ctx context.Context, db sqlExecutor, parentTaskID string)
 	rows, err := db.QueryContext(ctx,
 		`SELECT `+swarmChildTaskSelectColumns+`
 				 FROM tasks WHERE parent_task_id = ? AND swarm_role IN ('planner','worker','reviewer','merger','integrator')
+				 AND `+taskChildReadPredicate(ctx, "tasks")+`
 				 ORDER BY swarm_sequence ASC,
 				 CASE swarm_role WHEN 'planner' THEN 0 WHEN 'worker' THEN 1 WHEN 'reviewer' THEN 2 WHEN 'merger' THEN 3 WHEN 'integrator' THEN 3 ELSE 9 END,
 				 created_at ASC`, parentTaskID)
@@ -3006,11 +3146,12 @@ func (r *TaskRepo) FindSwarmChildByRole(ctx context.Context, parentTaskID string
 		return r.getOneSwarmChild(ctx,
 			`SELECT `+swarmChildTaskSelectColumns+`
 				 FROM tasks WHERE parent_task_id = ? AND swarm_role IN ('merger','integrator')
+				 AND `+taskChildReadPredicate(ctx, "tasks")+`
 				 ORDER BY swarm_sequence ASC, CASE swarm_role WHEN 'merger' THEN 0 WHEN 'integrator' THEN 1 ELSE 9 END, created_at ASC LIMIT 1`, parentTaskID)
 	}
 	return r.getOneSwarmChild(ctx,
 		`SELECT `+swarmChildTaskSelectColumns+`
-				 FROM tasks WHERE parent_task_id = ? AND swarm_role = ?
+				 FROM tasks WHERE parent_task_id = ? AND swarm_role = ? AND `+taskChildReadPredicate(ctx, "tasks")+`
 				 ORDER BY swarm_sequence ASC, created_at ASC LIMIT 1`, parentTaskID, role)
 }
 
@@ -3134,14 +3275,7 @@ func (r *TaskRepo) ReclaimStaleQueuedTask(ctx context.Context, id string, staleD
 }
 
 func (r *TaskRepo) ListWithSchedulesByProject(ctx context.Context, projectID string) ([]persistence.TaskWithSchedule, error) {
-	return r.listWithSchedulesByProjectQuery(ctx, scheduleCalendarQuery, projectID)
-}
-
-func (r *TaskRepo) listWithSchedulesByProjectQuery(ctx context.Context, query, projectID string) ([]persistence.TaskWithSchedule, error) {
-	if models.IsAggregateProject(projectID) {
-		query = strings.ReplaceAll(query, "t.project_id = ?", analyticsProjectPredicate(ctx, "t.project_id", projectID))
-	}
-	rows, err := r.db.QueryContext(ctx, query, projectID)
+	rows, err := r.db.QueryContext(ctx, scheduleCalendarQuery(ctx, projectID), projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing tasks with schedules: %w", err)
 	}
@@ -3206,7 +3340,7 @@ func (r *TaskRepo) listWithSchedulesByProjectQuery(ctx context.Context, query, p
 // ordinary scheduled, and swarm-child rows must not change the status shown by
 // clients that previously counted rendered task cards.
 func (r *TaskRepo) CountProjectStatus(ctx context.Context, projectID string) (persistence.ProjectTaskStatusCounts, error) {
-	const query = `
+	query := `
 		SELECT
 			COALESCE(SUM(CASE WHEN t.category = 'active'
 				AND t.status NOT IN ('failed', 'cancelled')
@@ -3232,7 +3366,7 @@ func (r *TaskRepo) CountProjectStatus(ctx context.Context, projectID string) (pe
 				AND COALESCE(t.swarm_role, '') NOT IN ('planner', 'worker', 'reviewer', 'merger', 'integrator')
 			THEN 1 ELSE 0 END), 0)
 		FROM tasks t
-		WHERE t.project_id = ?`
+		WHERE t.project_id = ? AND ` + workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")
 
 	var counts persistence.ProjectTaskStatusCounts
 	if err := r.db.QueryRowContext(ctx, query, projectID).Scan(&counts.ActiveTasks, &counts.QueuedTasks, &counts.FailedTasks); err != nil {
@@ -3243,7 +3377,7 @@ func (r *TaskRepo) CountProjectStatus(ctx context.Context, projectID string) (pe
 
 func (r *TaskRepo) CountByProjectAndCategory(ctx context.Context, projectID string) (map[string]int, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT category, COUNT(*) FROM tasks WHERE project_id = ? GROUP BY category`, projectID)
+		`SELECT category, COUNT(*) FROM tasks WHERE project_id = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+` GROUP BY category`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("counting tasks: %w", err)
 	}
@@ -3265,8 +3399,11 @@ func (r *TaskRepo) CountByProjectAndCategory(ctx context.Context, projectID stri
 // execution for each project. This includes ordinary active pending tasks and
 // active queued tasks that are blocked behind task-thread FIFO/capacity.
 func (r *TaskRepo) CountPendingByProject(ctx context.Context) (map[string]int, error) {
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT project_id, COUNT(*) FROM tasks WHERE category = 'active' AND status IN ('pending', 'queued') GROUP BY project_id`)
+	query := `SELECT project_id, COUNT(*) FROM tasks WHERE category = 'active' AND status IN ('pending', 'queued')`
+	if scope := workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"); scope != "1=1" {
+		query += " AND " + scope
+	}
+	rows, err := r.db.QueryContext(ctx, query+` GROUP BY project_id`)
 	if err != nil {
 		return nil, fmt.Errorf("counting pending tasks by project: %w", err)
 	}
@@ -3288,7 +3425,7 @@ func (r *TaskRepo) CountPendingByProject(ctx context.Context) (map[string]int, e
 func (r *TaskRepo) CountPendingForProject(ctx context.Context, projectID string) (int, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND category = 'active' AND status IN ('pending', 'queued')`, projectID).Scan(&count)
+		`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND category = 'active' AND status IN ('pending', 'queued') AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), projectID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("counting pending tasks for project: %w", err)
 	}
@@ -3375,7 +3512,7 @@ func (r *TaskRepo) MoveCompletedActiveToCompleted(ctx context.Context, projectID
 // ListByCategory returns all tasks in a specific category across all projects.
 func (r *TaskRepo) ListByCategory(ctx context.Context, category models.TaskCategory) ([]models.Task, error) {
 	query := `SELECT ` + taskSelectColumns + `
-		 FROM tasks WHERE category = ?
+		 FROM tasks WHERE category = ? AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id") + `
 		 ORDER BY display_order ASC, created_at ASC`
 
 	rows, err := r.db.QueryContext(ctx, query, category)
@@ -3400,7 +3537,7 @@ func (r *TaskRepo) ListByCategory(ctx context.Context, category models.TaskCateg
 // Returns the number of tasks deleted.
 func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (int, error) {
 	result, err := execTaskDeletion(ctx, r.db,
-		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'completed' AND project_id = ?`, projectID)
+		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'completed' AND `+editableProjectPredicate(ctx, "project_id", projectID), projectID)
 	if err != nil {
 		return 0, fmt.Errorf("deleting completed tasks: %w", err)
 	}
@@ -3418,7 +3555,7 @@ func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (in
 // Returns the number of tasks deleted.
 func (r *TaskRepo) DeleteAllBacklog(ctx context.Context, projectID string) (int, error) {
 	result, err := execTaskDeletion(ctx, r.db,
-		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'backlog' AND project_id = ?`, projectID)
+		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'backlog' AND `+editableProjectPredicate(ctx, "project_id", projectID), projectID)
 	if err != nil {
 		return 0, fmt.Errorf("deleting backlog tasks: %w", err)
 	}
@@ -3755,9 +3892,17 @@ func (r *TaskRepo) UpdateAgentID(ctx context.Context, id, agentID string) error 
 	default:
 		value = &agentID
 	}
-	_, err := execBoundSQLite(ctx, r.db,
-		`UPDATE tasks SET agent_id = ?, model_selection = ?, updated_at = datetime('now') WHERE id = ?`,
-		value, mode, id)
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, id, false); err != nil {
+			return err
+		}
+		if err := requireOwnedModel(ctx, tx, value); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = ?, model_selection = ?, updated_at = datetime('now') WHERE id = ?`,
+			value, mode, id)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("updating task agent id: %w", err)
 	}
@@ -3765,11 +3910,29 @@ func (r *TaskRepo) UpdateAgentID(ctx context.Context, id, agentID string) error 
 	return nil
 }
 
+// Keep the stored task's edit grant and its Git metadata change in one transaction.
+func (r *TaskRepo) writeGitMetadata(ctx context.Context, id, query string, args ...any) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, id, false); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, query, append(args, id)...)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err == nil && count == 0 {
+			return persistence.ErrProjectDenied
+		}
+		return err
+	})
+}
+
 // UpdateWorktreeInfo sets the worktree path and branch for a task.
 func (r *TaskRepo) UpdateWorktreeInfo(ctx context.Context, id, worktreePath, branch string) error {
-	_, err := execBoundSQLite(ctx, r.db,
+	err := r.writeGitMetadata(ctx, id,
 		`UPDATE tasks SET worktree_path = ?, worktree_branch = ?, updated_at = datetime('now') WHERE id = ?`,
-		worktreePath, branch, id)
+		worktreePath, branch)
 	if err != nil {
 		return fmt.Errorf("updating worktree info: %w", err)
 	}
@@ -3779,9 +3942,9 @@ func (r *TaskRepo) UpdateWorktreeInfo(ctx context.Context, id, worktreePath, bra
 
 // UpdateMergeStatus sets the merge status for a task.
 func (r *TaskRepo) UpdateMergeStatus(ctx context.Context, id string, status models.MergeStatus) error {
-	_, err := execBoundSQLite(ctx, r.db,
+	err := r.writeGitMetadata(ctx, id,
 		`UPDATE tasks SET merge_status = ?, updated_at = datetime('now') WHERE id = ?`,
-		status, id)
+		status)
 	if err != nil {
 		return fmt.Errorf("updating merge status: %w", err)
 	}
@@ -3792,11 +3955,11 @@ func (r *TaskRepo) UpdateMergeStatus(ctx context.Context, id string, status mode
 // SetActiveMergeConflictOwner records the only task allowed to recover a
 // no-MERGE_HEAD conflict in a project's repository.
 func (r *TaskRepo) SetActiveMergeConflictOwner(ctx context.Context, projectID, taskID string) error {
-	_, err := execBoundSQLite(ctx, r.db, `
+	err := r.writeGitMetadata(ctx, taskID, `
 		INSERT INTO project_merge_conflict_owners (project_id, task_id, created_at)
-		VALUES (?, ?, CURRENT_TIMESTAMP)
+		SELECT project_id, id, CURRENT_TIMESTAMP FROM tasks WHERE project_id = ? AND id = ?
 		ON CONFLICT(project_id) DO UPDATE SET task_id = excluded.task_id, created_at = CURRENT_TIMESTAMP`,
-		projectID, taskID)
+		projectID)
 	if err != nil {
 		return fmt.Errorf("setting active merge conflict owner: %w", err)
 	}
@@ -3821,8 +3984,13 @@ func (r *TaskRepo) ActiveMergeConflictOwner(ctx context.Context, projectID strin
 // ClearActiveMergeConflictOwner removes ownership only when it still belongs
 // to taskID, so one task cannot clear a newer task's conflict record.
 func (r *TaskRepo) ClearActiveMergeConflictOwner(ctx context.Context, taskID string) error {
-	_, err := execBoundSQLite(ctx, r.db,
-		`DELETE FROM project_merge_conflict_owners WHERE task_id = ?`, taskID)
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM project_merge_conflict_owners WHERE task_id = ?`, taskID)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("clearing active merge conflict owner: %w", err)
 	}
@@ -3832,7 +4000,7 @@ func (r *TaskRepo) ClearActiveMergeConflictOwner(ctx context.Context, taskID str
 // UpdateMergeTargetBranch changes only the manual merge destination. It must
 // preserve independently configured automatic merge flags, including concurrent edits.
 func (r *TaskRepo) UpdateMergeTargetBranch(ctx context.Context, id, targetBranch string) error {
-	_, err := execBoundSQLite(ctx, r.db, `UPDATE tasks SET merge_target_branch = ?, updated_at = datetime('now') WHERE id = ?`, targetBranch, id)
+	err := r.writeGitMetadata(ctx, id, `UPDATE tasks SET merge_target_branch = ?, updated_at = datetime('now') WHERE id = ?`, targetBranch)
 	if err == nil {
 		r.invalidateBoard(ctx, id)
 	}
@@ -3886,8 +4054,11 @@ func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoM
 	}
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
 	if !slack {
-		return apply(func(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
-			return execBoundSQLite(ctx, r.db, query, args...)
+		return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+			if err := requireTaskEdit(ctx, tx, id, true); err != nil {
+				return err
+			}
+			return apply(tx.ExecContext)
 		})
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
@@ -3910,9 +4081,8 @@ func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoM
 
 // ClearWorktreeInfo removes worktree path/branch from a task (after cleanup).
 func (r *TaskRepo) ClearWorktreeInfo(ctx context.Context, id string) error {
-	_, err := execBoundSQLite(ctx, r.db,
-		`UPDATE tasks SET worktree_path = '', worktree_branch = '', updated_at = datetime('now') WHERE id = ?`,
-		id)
+	err := r.writeGitMetadata(ctx, id,
+		`UPDATE tasks SET worktree_path = '', worktree_branch = '', updated_at = datetime('now') WHERE id = ?`)
 	if err != nil {
 		return fmt.Errorf("clearing worktree info: %w", err)
 	}
@@ -3920,11 +4090,12 @@ func (r *TaskRepo) ClearWorktreeInfo(ctx context.Context, id string) error {
 	return nil
 }
 
-// ListWithWorktrees returns all tasks that have active worktrees with only
+// ListWithWorktrees returns accessible tasks that have active worktrees with only
 // the columns needed by periodic cleanup decisions.
 func (r *TaskRepo) ListWithWorktrees(ctx context.Context) ([]models.Task, error) {
 	query := `SELECT ` + worktreeCleanupTaskSelectColumns + `
 		 FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND worktree_path != '' AND worktree_branch != ''
+		 AND ` + accessibleProjectPredicate(ctx, "tasks.project_id", false) + `
 		 ORDER BY created_at ASC`
 
 	rows, err := r.db.QueryContext(ctx, query)
@@ -3966,9 +4137,10 @@ func (r *TaskRepo) HasNonTerminalDescendants(ctx context.Context, parentID strin
 	var count int
 	err := r.db.QueryRowContext(ctx,
 		`WITH RECURSIVE descendants(id) AS (
-			SELECT id FROM tasks WHERE parent_task_id = ?
+			SELECT id FROM tasks WHERE parent_task_id = ? AND `+taskChildReadPredicate(ctx, "tasks")+`
 			UNION ALL
 			SELECT t.id FROM tasks t JOIN descendants d ON t.parent_task_id = d.id
+			WHERE `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`
 		)
 		SELECT COUNT(*) FROM tasks WHERE id IN (SELECT id FROM descendants) AND status NOT IN ('completed', 'failed', 'cancelled')`,
 		parentID).Scan(&count)
@@ -4051,7 +4223,7 @@ func updateXOriginWithExecutor(ctx context.Context, exec sqlExecutor, id string)
 func (r *TaskRepo) CountRunningByProject(ctx context.Context, projectID string) (int, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status = 'running'`, projectID).Scan(&count)
+		`SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status = 'running' AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), projectID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("counting running tasks by project: %w", err)
 	}
@@ -4129,7 +4301,7 @@ func (r *TaskRepo) CompleteExecutionSuccess(ctx context.Context, executionID, ou
 // UpdateGeneratedTitle changes only the title, and only while the original
 // provisional title and prompt still match. Never overwrite execution state.
 func (r *TaskRepo) UpdateGeneratedTitle(ctx context.Context, id, expectedTitle, expectedPrompt, title string) (bool, error) {
-	result, err := execBoundSQLite(ctx, r.db, `UPDATE tasks SET title = ?, updated_at = datetime('now') WHERE id = ? AND title = ? AND prompt = ? AND title_explicitly_set = 0`, title, id, expectedTitle, expectedPrompt)
+	result, err := execBoundSQLite(ctx, r.db, `UPDATE tasks SET title = ?, updated_at = datetime('now') WHERE id = ? AND title = ? AND prompt = ? AND title_explicitly_set = 0 AND `+inputWritePredicate(ctx), title, id, expectedTitle, expectedPrompt)
 	if err != nil {
 		return false, err
 	}

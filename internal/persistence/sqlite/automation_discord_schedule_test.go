@@ -54,7 +54,7 @@ func TestAutomationOccurrenceRechecksDiscordScheduleBinding(t *testing.T) {
 
 func TestDiscordInvocationBindingSurvivesDispatch(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	tasks := NewTaskRepo(db, nil)

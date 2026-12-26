@@ -82,22 +82,23 @@ func (h *Handler) GetAgentSkills(c echo.Context) error {
 	if err := h.migrateLegacyAgentSkills(c, agent, projectRoot); err != nil {
 		return err
 	}
-	out, err := h.agentSkillCatalog(agent, projectRoot)
+	out, err := h.agentSkillCatalog(c.Request().Context(), agent, projectRoot)
 	if err != nil {
 		return err
 	}
 	return c.JSON(http.StatusOK, out)
 }
 
-func (h *Handler) agentSkillCatalog(agent *models.Agent, projectRoot string) (agentSkillsResponse, error) {
-	catalog, err := agentskills.BuildAgentCatalog("agent-dialog", h.agentSkillRoot, projectRoot, agentStableKey(agent))
+func (h *Handler) agentSkillCatalog(ctx context.Context, agent *models.Agent, projectRoot string) (agentSkillsResponse, error) {
+	roots := service.AgentReadRoots(ctx, h.agentSkillRoot, projectRoot, agentStableKey(agent))
+	catalog, err := agentskills.BuildAgentCatalogContext(ctx, "agent-dialog", roots.Global, roots.Project, agentStableKey(agent))
 	if err != nil {
 		return agentSkillsResponse{}, echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 	out := agentSkillsResponse{
 		AgentKey:       agentStableKey(agent),
 		AgentScope:     string(agent.Scope),
-		RouterIndex:    agentskills.RenderAvailableAgentSkillsMarkdown(h.agentSkillRoot, projectRoot, agentStableKey(agent)),
+		RouterIndex:    agentskills.RenderAvailableAgentSkillsMarkdownContext(ctx, roots.Global, roots.Project, agentStableKey(agent)),
 		RoutedSkills:   make([]agentSkillView, 0, len(catalog.Entries())),
 		CanManage:      agent.GeneratedStatus != models.AgentStatusProtected && h.agentSkillRoot != "",
 		Protected:      agent.GeneratedStatus == models.AgentStatusProtected,
@@ -205,7 +206,7 @@ func (h *Handler) ArchiveAgentOwnedSkill(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := h.archiveAgentOwnedSkill(agent, handle, req.Reason, scope, projectRoot); err != nil {
+	if err := h.archiveAgentOwnedSkill(c.Request().Context(), agent, handle, req.Reason, scope, projectRoot); err != nil {
 		return err
 	}
 
@@ -213,8 +214,9 @@ func (h *Handler) ArchiveAgentOwnedSkill(c echo.Context) error {
 	return h.GetAgentSkills(c)
 }
 
-func (h *Handler) archiveAgentOwnedSkill(agent *models.Agent, handle, reason, scope, projectRoot string) error {
-	root, err := h.rootForDialogScopeWithProjectRoot(scope, projectRoot)
+func (h *Handler) archiveAgentOwnedSkill(ctx context.Context, agent *models.Agent, handle, reason, scope, projectRoot string) error {
+	roots := service.AgentFileRoots(ctx, h.agentSkillRoot, projectRoot)
+	root, err := dialogScopeRoot(scope, roots.Global, roots.Project)
 	if err != nil {
 		return err
 	}
@@ -262,7 +264,8 @@ func (h *Handler) writeAgentOwnedSkill(ctx context.Context, agent *models.Agent,
 		return nil, echo.NewHTTPError(http.StatusBadRequest, "skill handle must be a slug and must not include an agent prefix")
 	}
 
-	root, err := h.rootForDialogScopeWithProjectRoot(scope, projectRoot)
+	roots := service.AgentFileRoots(ctx, h.agentSkillRoot, projectRoot)
+	root, err := dialogScopeRoot(scope, roots.Global, roots.Project)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +287,7 @@ func (h *Handler) writeAgentOwnedSkill(ctx context.Context, agent *models.Agent,
 	if err != nil {
 		return nil, err
 	}
-	importer := agentlibrary.NewImporter(agentlibrary.SkillRoots{Global: h.agentSkillRoot, Project: projectRoot}, agentlibrary.NewRepoApplier(h.agentRepo, h.lifecycleRepo))
+	importer := agentlibrary.NewImporter(roots, agentlibrary.NewRepoApplier(h.agentRepo, h.lifecycleRepo))
 	res, err := importer.WriteAgentOwnedSkill(ctx, scope, agentStableKey(agent), decl, body)
 	if err != nil {
 		return res, echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -434,17 +437,22 @@ func (h *Handler) agentOwnedSkillProjectRoot(c echo.Context, agent *models.Agent
 	return h.currentProjectSkillRoot(c), nil
 }
 
-func (h *Handler) rootForDialogScope(c echo.Context, scope string) (string, error) {
-	return h.rootForDialogScopeWithProjectRoot(scope, h.currentProjectSkillRoot(c))
+func (h *Handler) standaloneRoots(c echo.Context) agentlibrary.SkillRoots {
+	return service.AgentFileRoots(c.Request().Context(), h.agentSkillRoot, h.currentProjectSkillRoot(c))
 }
 
-func (h *Handler) rootForDialogScopeWithProjectRoot(scope, projectRoot string) (string, error) {
+func (h *Handler) rootForDialogScope(c echo.Context, scope string) (string, error) {
+	roots := h.standaloneRoots(c)
+	return dialogScopeRoot(scope, roots.Global, roots.Project)
+}
+
+func dialogScopeRoot(scope, globalRoot, projectRoot string) (string, error) {
 	switch scope {
 	case "global":
-		if h.agentSkillRoot == "" {
+		if globalRoot == "" {
 			return "", echo.NewHTTPError(http.StatusServiceUnavailable, "global skill root not configured")
 		}
-		return h.agentSkillRoot, nil
+		return globalRoot, nil
 	case "project":
 		if projectRoot == "" {
 			return "", echo.NewHTTPError(http.StatusServiceUnavailable, "project skill root not configured")
@@ -454,8 +462,8 @@ func (h *Handler) rootForDialogScopeWithProjectRoot(scope, projectRoot string) (
 		if projectRoot != "" {
 			return projectRoot, nil
 		}
-		if h.agentSkillRoot != "" {
-			return h.agentSkillRoot, nil
+		if globalRoot != "" {
+			return globalRoot, nil
 		}
 		return "", echo.NewHTTPError(http.StatusServiceUnavailable, "no writable skill root configured")
 	default:
@@ -482,7 +490,7 @@ func (h *Handler) projectRootForAgentMaterialization(c echo.Context, agent *mode
 }
 
 func (h *Handler) materializeAgentToDisk(c echo.Context, agent *models.Agent, projectRoot string) error {
-	return h.materializeAgentToDiskWithUsedKeys(c, agent, projectRoot, h.usedAgentKeys(nil, projectRoot), true)
+	return h.materializeAgentToDiskWithUsedKeys(c, agent, projectRoot, h.usedAgentKeys(contextFromEcho(c), projectRoot), true)
 }
 
 func (h *Handler) materializeAgentToDiskWithUsedKeys(c echo.Context, agent *models.Agent, projectRoot string, usedKeys map[string]bool, overwriteExisting bool) error {
@@ -516,7 +524,8 @@ func (h *Handler) materializeAgentOnOwner(ctx context.Context, agent *models.Age
 		}
 		scope = "global"
 	}
-	root, err := h.rootForDialogScopeWithProjectRoot(scope, projectRoot)
+	roots := service.AgentFileRoots(ctx, h.agentSkillRoot, projectRoot)
+	root, err := dialogScopeRoot(scope, roots.Global, roots.Project)
 	if err != nil {
 		return err
 	}
@@ -536,7 +545,7 @@ func (h *Handler) materializeAgentOnOwner(ctx context.Context, agent *models.Age
 	}
 	decl := h.agentRootDeclarationOnOwner(ctx, agent, scope)
 	body := h.agentRootBodyFromModel(agent)
-	importer := agentlibrary.NewImporter(agentlibrary.SkillRoots{Global: h.agentSkillRoot, Project: projectRoot}, nil)
+	importer := agentlibrary.NewImporter(roots, nil)
 	if _, err := importer.WriteAgentRootDeclaration(ctx, decl, body); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "write agent declaration "+key+": "+err.Error())
 	}
@@ -546,14 +555,10 @@ func (h *Handler) materializeAgentOnOwner(ctx context.Context, agent *models.Age
 	return nil
 }
 
-func (h *Handler) usedAgentKeys(agents []models.Agent, projectRoot string) map[string]bool {
+func (h *Handler) usedAgentKeys(ctx context.Context, projectRoot string) map[string]bool {
 	used := map[string]bool{}
-	for _, agent := range agents {
-		if key := strings.TrimSpace(agent.Key); key != "" {
-			used[key] = true
-		}
-	}
-	for _, root := range []string{h.agentSkillRoot, projectRoot} {
+	roots := service.AgentFileRoots(ctx, h.agentSkillRoot, projectRoot)
+	for _, root := range []string{roots.Global, roots.Project} {
 		if root == "" {
 			continue
 		}
@@ -685,7 +690,7 @@ func (h *Handler) migrateAgentSkillsOnOwner(ctx context.Context, agent *models.A
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "agent repo not configured")
 	}
 	if strings.TrimSpace(agent.Key) == "" || !validDialogSkillKey(agent.Key) {
-		if err := h.materializeAgentOnOwner(ctx, agent, projectRoot, h.usedAgentKeys(nil, projectRoot), true); err != nil {
+		if err := h.materializeAgentOnOwner(ctx, agent, projectRoot, h.usedAgentKeys(ctx, projectRoot), true); err != nil {
 			return err
 		}
 	}
@@ -703,11 +708,12 @@ func (h *Handler) migrateAgentSkillsOnOwner(ctx context.Context, agent *models.A
 		}
 		scope = "global"
 	}
-	root, err := h.rootForDialogScopeWithProjectRoot(scope, projectRoot)
+	roots := service.AgentFileRoots(ctx, h.agentSkillRoot, projectRoot)
+	root, err := dialogScopeRoot(scope, roots.Global, roots.Project)
 	if err != nil {
 		return err
 	}
-	importer := agentlibrary.NewImporter(agentlibrary.SkillRoots{Global: h.agentSkillRoot, Project: projectRoot}, agentlibrary.NewRepoApplier(h.agentRepo, h.lifecycleRepo))
+	importer := agentlibrary.NewImporter(roots, agentlibrary.NewRepoApplier(h.agentRepo, h.lifecycleRepo))
 	used := h.existingAgentSkillKeys(root, agentKey)
 	remaining := make([]models.SkillConfig, 0)
 	converted := false

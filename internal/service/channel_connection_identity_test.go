@@ -31,7 +31,7 @@ func TestChannelConnectionIdentityBeforeCredentialUse(t *testing.T) {
 	discord := &DiscordService{settingsRepo: settings, workerSvc: worker, running: true, cancel: func() { cancelled = true }}
 	slack := &SlackService{settingsRepo: settings, workerSvc: worker}
 	email := &EmailService{settingsRepo: settings, workerSvc: worker}
-	require.NoError(t, env.Settings.Set(ctx, DiscordSettingBotToken, "preserved"))
+	require.NoError(t, env.Settings.Set(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), DiscordSettingBotToken, "preserved"))
 	org := NewOrganizationService(env.Organizations, "secret")
 	invite, err := org.Invite(ctx, models.BootstrapUserID, "admin")
 	require.NoError(t, err)
@@ -45,7 +45,7 @@ func TestChannelConnectionIdentityBeforeCredentialUse(t *testing.T) {
 		require.ErrorIs(t, email.TestConnection(caller), authz.ErrDenied)
 		require.Zero(t, settings.reads)
 		require.False(t, cancelled)
-		token, err := env.Settings.Get(ctx, DiscordSettingBotToken)
+		token, err := env.Settings.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), DiscordSettingBotToken)
 		require.NoError(t, err)
 		require.Equal(t, "preserved", token)
 	}

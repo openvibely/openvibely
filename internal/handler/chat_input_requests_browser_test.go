@@ -28,7 +28,9 @@ func TestChatInputRequestBrowserRendersSubmitsRetriesAndDisablesControls(t *test
 
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Browser input request").Build()
-	pending, err := tc.handler.chatInputRequests.create(project.ID, "exec-browser", []chatInputRequestQuestion{
+	task := createTask(t, tc.handler, project.ID, "Browser questions")
+	run := createExec(t, tc.handler, task.ID, createAgent(t, tc.llmConfigRepo).ID)
+	pending, err := tc.handler.chatInputRequests.create(project.ID, run.ID, []chatInputRequestQuestion{
 		{
 			ID:       "create",
 			Question: "<img src=x onerror=alert(1)> Should I create a task?",
@@ -47,11 +49,12 @@ func TestChatInputRequestBrowserRendersSubmitsRetriesAndDisablesControls(t *test
 		},
 	})
 	require.NoError(t, err)
+	require.NoError(t, tc.handler.persistChatInputRequest(targetOwnerContext(t), pending))
 
 	requestEvent := map[string]any{
 		"type":       "chat_user_input_requested",
 		"project_id": project.ID,
-		"exec_id":    "exec-browser",
+		"exec_id":    run.ID,
 		"input_request": map[string]any{
 			"id":         pending.ID,
 			"expires_at": pending.ExpiresAt.UTC().Format(time.RFC3339),
@@ -103,7 +106,7 @@ func TestChatInputRequestBrowserRendersSubmitsRetriesAndDisablesControls(t *test
 			var eventData = %s;
 			await waitFor(function() { return document.querySelector('[data-chat-input-request-id="%s"]'); }, 'startup reconciliation did not render the input request card');
 			var executionPair = document.createElement('div');
-			executionPair.id = 'chat-execution-exec-browser';
+			executionPair.id = 'chat-execution-' + eventData.exec_id;
 			executionPair.setAttribute('data-execution-pair', 'true');
 			document.getElementById('chat-messages').appendChild(executionPair);
 			window.dispatchEvent(new CustomEvent('sse-chat-live-event', {detail: eventData}));

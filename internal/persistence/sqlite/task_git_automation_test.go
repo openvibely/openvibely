@@ -9,6 +9,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 
 	"github.com/stretchr/testify/require"
@@ -42,7 +43,7 @@ func TestTaskGitSettingsMigration(t *testing.T) {
 }
 
 func TestDeferredGitActionClaimsOnceAndPublishesRunning(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	bus := events.NewBroadcaster()
 	tasks := NewTaskRepo(db, bus)
@@ -69,7 +70,7 @@ func TestDeferredGitActionClaimsOnceAndPublishesRunning(t *testing.T) {
 
 func TestGitFinalizationMigration(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewTaskRepo(db, nil)
 	const old = `Include test results. After the implementation and validation are complete, call github_open_pull_request exactly once for this task and its source issue. Use base "develop" and draft=false. Opening a PR requests human review; it must not approve, merge, release, or deploy anything. Keep approval gates.`
 	inbox := &models.Task{ProjectID: "default", Title: "Saved inbox", CreatedVia: "automation:id:inbox", Prompt: old, Category: models.CategoryScheduled, Status: models.StatusCompleted}
@@ -86,7 +87,7 @@ func TestGitFinalizationMigration(t *testing.T) {
 }
 
 func TestSwarmGitAutomationRequiresMerger(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	tasks := NewTaskRepo(testutil.NewTestDB(t), events.NewBroadcaster())
 	parent := models.Task{ProjectID: "default", Title: "Swarm", Prompt: "test", Category: models.CategoryBacklog, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1}`}
 	for _, action := range []string{models.GitMerge, models.GitCreatePR} {

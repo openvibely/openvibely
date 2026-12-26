@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -17,8 +16,8 @@ func newTaskReferenceTestData(t *testing.T) (persistence.TaskStore, *models.Proj
 	taskRepo := storeEnv.Stores.Tasks
 	project := &models.Project{Name: "Task reference project"}
 	foreignProject := &models.Project{Name: "Foreign task reference project"}
-	require.NoError(t, projectRepo.Create(context.Background(), project))
-	require.NoError(t, projectRepo.Create(context.Background(), foreignProject))
+	require.NoError(t, projectRepo.Create(testOrgContext(t), project))
+	require.NoError(t, projectRepo.Create(testOrgContext(t), foreignProject))
 
 	exactTask := &models.Task{
 		ProjectID: project.ID,
@@ -44,15 +43,15 @@ func newTaskReferenceTestData(t *testing.T) (persistence.TaskStore, *models.Proj
 		Status:    models.StatusPending,
 		Priority:  2,
 	}
-	require.NoError(t, taskRepo.Create(context.Background(), exactTask))
-	require.NoError(t, taskRepo.Create(context.Background(), prefixTask))
-	require.NoError(t, taskRepo.Create(context.Background(), foreignTask))
+	require.NoError(t, taskRepo.Create(testOrgContext(t), exactTask))
+	require.NoError(t, taskRepo.Create(testOrgContext(t), prefixTask))
+	require.NoError(t, taskRepo.Create(testOrgContext(t), foreignTask))
 	return taskRepo, project, exactTask, foreignTask
 }
 
 func TestResolveTaskReferencePreservesLookupOrderScopeAndErrors(t *testing.T) {
 	taskRepo, project, task, foreignTask := newTaskReferenceTestData(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	got, err := ResolveTaskReference(ctx, taskRepo, project.ID, " \n"+task.ID+"\t", "ignored", TaskReferenceResolutionOptions{})
 	require.NoError(t, err)
@@ -88,7 +87,7 @@ func TestResolveTaskReferencePreservesLookupOrderScopeAndErrors(t *testing.T) {
 
 func TestTaskReferenceAdaptersPreserveChannelScopeAndScheduleUnscopedID(t *testing.T) {
 	taskRepo, project, task, foreignTask := newTaskReferenceTestData(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	got, err := resolveChannelTaskReference(ctx, taskRepo, project.ID, " "+task.ID+" ", "")
 	require.NoError(t, err)
@@ -121,7 +120,7 @@ func TestResolveTaskReferenceLiteralTitle(t *testing.T) {
 	} {
 		t.Run(tt.query, func(t *testing.T) {
 			storeEnv := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			taskRepo := storeEnv.Stores.Tasks
 			tasks := []models.Task{
 				{ProjectID: "default", Title: tt.literal, Prompt: "test", Category: models.CategoryBacklog, Status: models.StatusPending},
@@ -140,7 +139,7 @@ func TestResolveTaskReferenceLiteralTitle(t *testing.T) {
 
 func TestTaskToolsCannotSeePageChatTasks(t *testing.T) {
 	taskRepo, project, _, _ := newTaskReferenceTestData(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	pageTask := &models.Task{ProjectID: project.ID, Title: "Deploy service page chat", Category: models.CategoryPageChat, Status: models.StatusPending}
 	require.NoError(t, taskRepo.Create(ctx, pageTask))
 

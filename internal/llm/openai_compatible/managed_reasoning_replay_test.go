@@ -9,13 +9,14 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
 	"github.com/stretchr/testify/require"
 )
 
 func TestManagedReasoningDetailsPersistBeforeToolAndRestore(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	execRepo := env.Stores.Executions
 	task := &models.Task{ProjectID: "default", Title: "Managed reasoning replay", Category: models.CategoryChat, Status: models.StatusPending, Prompt: "read file"}

@@ -51,9 +51,39 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	items := providerSettingsModels(configs, p.ID, globalWorkers)
+	endpoint := anchor.BaseURL
+	if anchor.Provider == models.ProviderOllama {
+		endpoint = anchor.OllamaBaseURL
+	}
+	key := ""
+	if anchor.AuthMethod == models.AuthMethodAPIKey && anchor.PresetSlug != "openvibely" {
+		key = anchor.APIKey
+	}
+	accountLabel := p.Name
+	if anchor.AuthMethod == models.AuthMethodOAuth && anchor.OAuthConnectionID != "" {
+		connection, err := h.llmConfigRepo.GetOAuthConnectionByID(ctx, anchor.OAuthConnectionID)
+		if err != nil {
+			return err
+		}
+		if connection != nil && connection.ProviderDisplayName != "" {
+			accountLabel = connection.ProviderDisplayName
+		}
+	}
+	accountType := "personal"
+	if anchor.Provider == models.ProviderGemini {
+		accountType, err = h.savedGeminiAccountType(ctx, anchor)
+		if err != nil {
+			return err
+		}
+	}
+	return c.JSON(200, map[string]any{"guest": anchor.IsManagedGuest(), "account_label": accountLabel, "auth_method": anchor.AuthMethod, "gemini_account_type": accountType, "name": p.Name, "api_key": key, "base_url": endpoint, "oauth_connection_id": anchor.OAuthConnectionID, "connected": anchor.HasValidOAuthToken(), "models": items})
+}
+
+func providerSettingsModels(configs []models.LLMConfig, connectionID string, globalWorkers int) []providerSettingsModel {
 	items := []providerSettingsModel{}
 	for _, cfg := range configs {
-		if cfg.ProviderConnectionID != p.ID || cfg.Model == "pending-discovery" || !cfg.DiscoveryVisible {
+		if cfg.ProviderConnectionID != connectionID || cfg.Model == "pending-discovery" || !cfg.DiscoveryVisible {
 			continue
 		}
 		spec, known := cfg.ModelSpec()
@@ -99,6 +129,10 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 				defaultThinking = "enabled"
 			}
 		}
+		// Older saves could exceed time.Duration. Show the default used by the worker.
+		if int64(cfg.WorkerTimeout) > models.MaxWorkerTimeoutSeconds {
+			cfg.WorkerTimeout = 0
+		}
 		workers, timeout := cfg.MaxWorkers, cfg.WorkerTimeout
 		if workers <= 0 {
 			workers = globalWorkers
@@ -116,32 +150,7 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 		}
 		items = append(items, providerSettingsModel{Defaults: map[string]any{"context_window": defaults.EffectiveInputWindow, "default_max_tokens": defaults.EffectiveOutputCap, "compaction_threshold": defaults.TriggerLimit, "max_workers": globalWorkers, "worker_timeout": int(chatProcessingTimeout.Seconds()), "reasoning_effort": baseline.EffectiveEffort(), "service_tier": "default", "thinking": defaultThinking}, Effective: map[string]any{"context_window": limits.EffectiveInputWindow, "default_max_tokens": limits.EffectiveOutputCap, "compaction_threshold": limits.TriggerLimit, "max_workers": workers, "worker_timeout": timeout, "reasoning_effort": cfg.EffectiveEffort(), "service_tier": tier, "thinking": effectiveThinking}, CanDisableThinking: canDisable, TemperatureNeedsThinkingOff: needsOff, ThinkingEnabled: thinkingEnabled, ProviderModelSettings: models.ProviderModelSettings{Thinking: thinking, ID: cfg.ID, Temperature: cfg.Temperature, ContextWindow: cfg.ContextWindow, DefaultMaxTokens: cfg.DefaultMaxTokens, CompactionThreshold: cfg.CompactionThreshold, ReasoningEffort: cfg.ReasoningEffort, ServiceTier: cfg.ServiceTier, AutoStartTasks: cfg.AutoStartTasks, MaxWorkers: cfg.MaxWorkers, WorkerTimeout: cfg.WorkerTimeout}, Label: cfg.ModelLabel(), IsDefault: cfg.IsDefault, SupportsTemperature: temperatureSupported, SupportsOutputLimit: cfg.Provider == models.ProviderOpenAICompatible || cfg.Provider == models.ProviderOllama, SupportsFast: cfg.SupportsFastMode(), Efforts: spec.ReasoningEfforts})
 	}
-	endpoint := anchor.BaseURL
-	if anchor.Provider == models.ProviderOllama {
-		endpoint = anchor.OllamaBaseURL
-	}
-	key := ""
-	if anchor.AuthMethod == models.AuthMethodAPIKey && anchor.PresetSlug != "openvibely" {
-		key = anchor.APIKey
-	}
-	accountLabel := p.Name
-	if anchor.AuthMethod == models.AuthMethodOAuth && anchor.OAuthConnectionID != "" {
-		connection, err := h.llmConfigRepo.GetOAuthConnectionByID(ctx, anchor.OAuthConnectionID)
-		if err != nil {
-			return err
-		}
-		if connection != nil && connection.ProviderDisplayName != "" {
-			accountLabel = connection.ProviderDisplayName
-		}
-	}
-	accountType := "personal"
-	if anchor.Provider == models.ProviderGemini {
-		accountType, err = h.savedGeminiAccountType(ctx, anchor)
-		if err != nil {
-			return err
-		}
-	}
-	return c.JSON(200, map[string]any{"guest": anchor.IsManagedGuest(), "account_label": accountLabel, "auth_method": anchor.AuthMethod, "gemini_account_type": accountType, "name": p.Name, "api_key": key, "base_url": endpoint, "oauth_connection_id": anchor.OAuthConnectionID, "connected": anchor.HasValidOAuthToken(), "models": items})
+	return items
 }
 
 func (h *Handler) SaveProviderSettings(c echo.Context) error {
@@ -161,18 +170,9 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 	if cfg == nil {
 		return echo.NewHTTPError(404)
 	}
-	var edits []models.ProviderModelSettings
-	if raw := c.FormValue("model_settings"); raw != "" {
-		if err = json.Unmarshal([]byte(raw), &edits); err != nil {
-			return echo.NewHTTPError(400, "Invalid model settings")
-		}
-	}
-	var highestLimit int
-	for _, edit := range edits {
-		highestLimit = max(highestLimit, edit.MaxWorkers)
-	}
-	if err := h.validateModelWorkerLimit(ctx, highestLimit); err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{"code": "model_worker_limit", "message": err.Error()})
+	edits, err := h.providerModelEdits(c)
+	if err != nil {
+		return err
 	}
 	for _, edit := range edits {
 		model, err := h.llmConfigRepo.GetByID(ctx, edit.ID)
@@ -182,20 +182,8 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 		if model == nil || model.ProviderConnectionID != p.ID {
 			return echo.NewHTTPError(400, "Model does not belong to this account")
 		}
-		if edit.ReasoningEffort != model.ReasoningEffort && edit.ReasoningEffort != "" {
-			spec, _ := model.ModelSpec()
-			valid := false
-			for _, effort := range spec.ReasoningEfforts {
-				if effort == edit.ReasoningEffort {
-					valid = true
-				}
-			}
-			if !valid {
-				return echo.NewHTTPError(400, "Unsupported reasoning level")
-			}
-		}
-		if edit.ServiceTier != model.ServiceTier && edit.ServiceTier != "" && edit.ServiceTier != "default" && !(edit.ServiceTier == "priority" && model.SupportsFastMode()) {
-			return echo.NewHTTPError(400, "Unsupported speed setting")
+		if err := validateProviderModelEdit(*model, edit); err != nil {
+			return err
 		}
 	}
 	fingerprint := cfg.DiscoveryFingerprint()
@@ -279,4 +267,40 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 	}
 	h.syncAccountUsage()
 	return providerActionSaved(c)
+}
+
+func (h *Handler) providerModelEdits(c echo.Context) ([]models.ProviderModelSettings, error) {
+	var edits []models.ProviderModelSettings
+	if raw := c.FormValue("model_settings"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &edits); err != nil {
+			return nil, echo.NewHTTPError(400, "Invalid model settings")
+		}
+	}
+	var highestLimit int
+	for _, edit := range edits {
+		highestLimit = max(highestLimit, edit.MaxWorkers)
+	}
+	if err := h.validateModelWorkerLimit(c.Request().Context(), highestLimit); err != nil {
+		return nil, echo.NewHTTPError(http.StatusBadRequest, map[string]string{"code": "model_worker_limit", "message": err.Error()})
+	}
+	return edits, nil
+}
+
+func validateProviderModelEdit(model models.LLMConfig, edit models.ProviderModelSettings) error {
+	if edit.ReasoningEffort != model.ReasoningEffort && edit.ReasoningEffort != "" {
+		spec, _ := model.ModelSpec()
+		valid := false
+		for _, effort := range spec.ReasoningEfforts {
+			if effort == edit.ReasoningEffort {
+				valid = true
+			}
+		}
+		if !valid {
+			return echo.NewHTTPError(400, "Unsupported reasoning level")
+		}
+	}
+	if edit.ServiceTier != model.ServiceTier && edit.ServiceTier != "" && edit.ServiceTier != "default" && !(edit.ServiceTier == "priority" && model.SupportsFastMode()) {
+		return echo.NewHTTPError(400, "Unsupported speed setting")
+	}
+	return nil
 }

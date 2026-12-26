@@ -2162,7 +2162,11 @@
                     requestAnimationFrame(function() {
                         if (!form.isConnected || form.closest('#settings-retained-workspace')) return;
                         var chatMessages = document.querySelector(form.getAttribute('hx-target'));
-                        if (chatMessages && window.chatAutoScroll) window.chatAutoScroll.scrollToBottom(chatMessages, true);
+                        if (chatMessages && window.chatAutoScroll) {
+                            // Match prompt jumps: only animate within a single viewport.
+                            var remaining = chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight;
+                            window.chatAutoScroll.scrollToBottom(chatMessages, remaining <= chatMessages.clientHeight);
+                        }
                     });
                 } catch (_) {
                     if (job.controller.signal.aborted || (!job.render && uploadJobs.get(uploadKey) !== job)) return;

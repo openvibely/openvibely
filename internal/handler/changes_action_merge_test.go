@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +17,7 @@ import (
 
 func TestChangesActionMergeUsesSelectedLocalBranch(t *testing.T) {
 	h, e, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repo := createHandlerTestGitRepo(t)
 	main := service.GetCurrentBranch(repo)
 	runGit(t, repo, "branch", "alternate")
@@ -80,7 +79,7 @@ func TestChangesActionTargetSurvivesConcurrentPreferenceChange(t *testing.T) {
 	for _, operation := range []string{"merge", "rebase"} {
 		t.Run(operation, func(t *testing.T) {
 			h, _, _, _ := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			repo := createHandlerTestGitRepo(t)
 			main := service.GetCurrentBranch(repo)
 			runGit(t, repo, "checkout", "-b", "alternate")

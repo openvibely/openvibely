@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -64,11 +63,11 @@ func TestRemoveSlackAuthorizedUser(t *testing.T) {
 		DisplayName: "To Remove",
 		AddedBy:     "web",
 	}
-	if err := repo.Create(context.Background(), user); err != nil {
+	if err := repo.Create(testOrgContext(t), user); err != nil {
 		t.Fatalf("failed to create slack auth user: %v", err)
 	}
 	otherUser := &models.SlackAuthorizedUser{ProjectID: otherProject.ID, SlackUserID: "U888", DisplayName: "Other Slack User", AddedBy: "web"}
-	if err := repo.Create(context.Background(), otherUser); err != nil {
+	if err := repo.Create(testOrgContext(t), otherUser); err != nil {
 		t.Fatalf("failed to create other slack auth user: %v", err)
 	}
 
@@ -85,14 +84,14 @@ func TestRemoveSlackAuthorizedUser(t *testing.T) {
 	assertNotContains(t, rec, "To Remove")
 	assertContains(t, rec, "Other Slack User")
 
-	deleted, err := repo.GetByID(context.Background(), user.ID)
+	deleted, err := repo.GetByID(testOrgContext(t), user.ID)
 	if err != nil {
 		t.Fatalf("get deleted slack auth user failed: %v", err)
 	}
 	if deleted != nil {
 		t.Fatalf("expected deleted user to be removed, got %#v", deleted)
 	}
-	remaining, err := repo.GetByID(context.Background(), otherUser.ID)
+	remaining, err := repo.GetByID(testOrgContext(t), otherUser.ID)
 	if err != nil {
 		t.Fatalf("get other slack auth user failed: %v", err)
 	}
@@ -104,7 +103,7 @@ func TestRemoveSlackAuthorizedUser(t *testing.T) {
 	foreignRec := httptest.NewRecorder()
 	e.ServeHTTP(foreignRec, foreignReq)
 	assertCode(t, foreignRec, http.StatusOK)
-	remaining, err = repo.GetByID(context.Background(), otherUser.ID)
+	remaining, err = repo.GetByID(testOrgContext(t), otherUser.ID)
 	if err != nil {
 		t.Fatalf("get foreign slack auth user after rejected delete failed: %v", err)
 	}

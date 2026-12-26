@@ -37,7 +37,7 @@ func (s failingDiscoveryStore) ListTasksForDiscovery(ctx context.Context, projec
 
 func TestListTasksAcrossCopiesPartialResults(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	laptop := &models.Project{Name: "Laptop copy"}
 	require.NoError(t, env.Projects.Create(ctx, laptop))
 	for _, id := range []string{"default", laptop.ID} {
@@ -74,7 +74,7 @@ func TestExecuteListTasksTool(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	other := &models.Project{Name: "List Tasks Other Project"}
 	if err := projectRepo.Create(ctx, other); err != nil {
@@ -192,7 +192,7 @@ func TestExecuteListTasksToolTreatsLikeWildcardsAsLiteralTitleText(t *testing.T)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	other := &models.Project{Name: "List Tasks Wildcard Other Project"}
 	require.NoError(t, projectRepo.Create(ctx, other))
@@ -230,7 +230,7 @@ func TestExecuteListTasksToolTreatsLikeWildcardsAsLiteralTitleText(t *testing.T)
 func TestExecuteListTasksToolPreservesOrdinaryQueryRelevanceAndPagination(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	createTask := func(title string) *models.Task {
 		t.Helper()
@@ -271,7 +271,7 @@ func TestExecuteListSchedulesToolTreatsLikeWildcardsAsLiteralTaskTitleText(t *te
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	other := &models.Project{Name: "List Schedules Wildcard Other Project"}
 	require.NoError(t, projectRepo.Create(ctx, other))
@@ -317,7 +317,7 @@ func TestExecuteListSchedulesToolTreatsLikeWildcardsAsLiteralTaskTitleText(t *te
 func TestExecuteListTasksToolReportsAndFiltersMergeStatus(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	mk := func(title, branch string, merge models.MergeStatus) *models.Task {
 		task := &models.Task{ProjectID: "default", Title: title, Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "p"}
@@ -367,7 +367,7 @@ func TestExecuteListTasksToolReportsAndFiltersMergeStatus(t *testing.T) {
 func TestExecuteListTasksToolSupportsEveryCategoryAndStatusFilter(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	create := func(title string, category models.TaskCategory, status models.TaskStatus) {
 		t.Helper()
@@ -427,7 +427,7 @@ func TestExecuteListTasksToolUsesCountAndBoundedPageOperations(t *testing.T) {
 	env := teststores.New(t, teststores.WithIOCounting())
 	counter := env.IO
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	for i := 0; i < 3; i++ {
 		task := &models.Task{
 			ProjectID: "default",
@@ -462,7 +462,7 @@ func TestExecuteListTasksToolUsesCountAndBoundedPageOperations(t *testing.T) {
 func TestExecuteListTasksTool_PreservesCompactJSONContract(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	parent := &models.Task{
 		ProjectID: "default",
@@ -570,7 +570,7 @@ func TestDiscoveryToolsUseSharedInputDecoder(t *testing.T) {
 }
 
 func TestExecuteViewSwarmToolParentTitleReturnsOrderedCompactHierarchy(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo, project := setupViewSwarmServiceFixture(t)
 	parent := createViewSwarmTask(t, taskRepo, project.ID, "Release swarm", func(task *models.Task) {
 		task.SwarmRole = models.SwarmRoleParent
@@ -637,7 +637,7 @@ func TestExecuteViewSwarmToolParentTitleReturnsOrderedCompactHierarchy(t *testin
 }
 
 func TestExecuteViewSwarmToolChildLookupResolvesParentHierarchy(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo, project := setupViewSwarmServiceFixture(t)
 	parent := createViewSwarmTask(t, taskRepo, project.ID, "Parent", func(task *models.Task) {
 		task.SwarmRole = models.SwarmRoleParent
@@ -662,7 +662,7 @@ func TestExecuteViewSwarmToolChildLookupResolvesParentHierarchy(t *testing.T) {
 }
 
 func TestExecuteViewSwarmToolNonSwarmReturnsControlledResponse(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo, project := setupViewSwarmServiceFixture(t)
 	task := createViewSwarmTask(t, taskRepo, project.ID, "Ordinary", nil)
 
@@ -679,7 +679,7 @@ func TestExecuteViewSwarmToolNonSwarmReturnsControlledResponse(t *testing.T) {
 }
 
 func TestExecuteViewSwarmToolDoesNotCrossProjects(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -702,7 +702,7 @@ func TestExecuteViewSwarmToolDoesNotCrossProjects(t *testing.T) {
 
 func setupViewSwarmServiceFixture(t *testing.T) (persistence.TaskStore, *models.Project) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Swarm Project"}
@@ -723,7 +723,7 @@ func createViewSwarmTask(t *testing.T, taskRepo persistence.TaskStore, projectID
 	if mutate != nil {
 		mutate(task)
 	}
-	require.NoError(t, taskRepo.Create(context.Background(), task))
+	require.NoError(t, taskRepo.Create(testOrgContext(t), task))
 	return task
 }
 

@@ -8,6 +8,7 @@ import (
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -15,7 +16,7 @@ import (
 func TestProviderSwitchRecoversSteeringAndPreservesReadableTail(t *testing.T) {
 	for _, p := range []models.LLMProvider{models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderOllama, models.ProviderGemini} {
 		t.Run(string(p), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			stores := teststores.New(t).Stores
 			task := &models.Task{ProjectID: "default", Title: "recovery", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 			require.NoError(t, stores.Tasks.Create(ctx, task))

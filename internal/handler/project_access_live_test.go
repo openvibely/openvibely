@@ -26,7 +26,7 @@ func TestProjectAccessWebSocketRevokesOnlyDeniedSubscription(t *testing.T) {
 	tc.handler.broadcaster = events.NewBroadcaster()
 	access := service.NewProjectAccessService(tc.stores.ProjectAccess)
 	tc.handler.SetProjectAccessService(access)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(targetOwnerContext(t), 10*time.Second)
 	defer cancel()
 	org := tc.handler.organizationSvc
 	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
@@ -37,11 +37,11 @@ func TestProjectAccessWebSocketRevokesOnlyDeniedSubscription(t *testing.T) {
 	require.NoError(t, err)
 	project := &models.Project{Name: "Restricted live fixture"}
 	require.NoError(t, tc.stores.Projects.Create(ctx, project))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
-	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	require.NoError(t, access.SetMember(ownerCtx, project.ID, bob.UserID, "viewer"))
 	require.NoError(t, access.SetMember(ownerCtx, "default", bob.UserID, "viewer"))
 	server := httptest.NewServer(e)
@@ -102,13 +102,13 @@ func TestProjectAccessChangeEndsOnlyThatUsersSubscriptions(t *testing.T) {
 	tc.handler.chatBroadcaster = events.NewChatBroadcaster()
 	access := service.NewProjectAccessService(tc.stores.ProjectAccess)
 	tc.handler.SetProjectAccessService(access)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(targetOwnerContext(t), 10*time.Second)
 	defer cancel()
 	org := tc.handler.organizationSvc
-	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	project := &models.Project{Name: "Shared live fixture"}
 	require.NoError(t, tc.stores.Projects.Create(ctx, project))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -281,11 +281,11 @@ func TestPromptRequestCannotExpandLiveVisibility(t *testing.T) {
 	h := tc.handler
 	h.broadcaster = events.NewBroadcaster()
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(targetOwnerContext(t), 10*time.Second)
 	defer cancel()
 	project := &models.Project{Name: "Private prompt scope"}
 	require.NoError(t, tc.stores.Projects.Create(ctx, project))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -295,7 +295,7 @@ func TestPromptRequestCannotExpandLiveVisibility(t *testing.T) {
 	require.NoError(t, err)
 	public := &models.Project{Name: "Visible prompt scope"}
 	require.NoError(t, tc.stores.Projects.Create(ctx, public))
-	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	require.NoError(t, h.projectAccessSvc.SetMember(ownerCtx, public.ID, user.UserID, "viewer"))
 	token, err := h.organizationSvc.NewSession(ctx, user.UserID, time.Hour)
 	require.NoError(t, err)

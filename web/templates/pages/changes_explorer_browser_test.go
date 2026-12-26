@@ -323,13 +323,23 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("fractional toolbar offset stored", `String(parseFloat(document.getElementById('diff-viewer').style.getPropertyValue('--diff-toolbar-height'))===Math.ceil(document.querySelector('[data-diff-toolbar]').getBoundingClientRect().height))`, "true")
 		b.evaluate(`document.querySelector('[data-explorer-path="src/first.go"]').click();'select loaded file'`)
 		b.waitFor("loaded file starts at header", `String(!document.getElementById('diff-file-0').hidden && Math.abs(document.getElementById('diff-file-0').getBoundingClientRect().top-document.getElementById('tab-changes').getBoundingClientRect().top-parseFloat(document.getElementById('diff-viewer').style.getPropertyValue('--diff-toolbar-height')))<0.51)`, "true")
-		// Explorer navigation expands the retained body with a transition. The
-		// card can reach its destination before the body is tall enough to keep
-		// its sticky header pinned when we scroll inside it.
+		// Wait for the lazy chunks before scrolling inside the retained card.
 		b.waitFor("first file expansion finished", `String((()=>{const body=document.getElementById('diff-body-0');return body.style.maxHeight==='' && body.getBoundingClientRect().height>2000})())`, "true")
 		b.evaluate(`document.getElementById('tab-changes').scrollTop+=500;'scroll inside first file'`)
 		b.waitFor("first header pinned", `String((()=>{const card=document.getElementById('diff-file-0'),header=card.querySelector('.diff-file-header'),scroller=document.getElementById('tab-changes'),offset=parseFloat(document.getElementById('diff-viewer').style.getPropertyValue('--diff-toolbar-height'));return card.getBoundingClientRect().top<scroller.getBoundingClientRect().top && Math.abs(header.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset)<0.51})())`, "true")
-		b.evaluate(`window.collapseHeaderTop=document.querySelector('#diff-file-0 .diff-file-header').getBoundingClientRect().top;document.querySelector('#diff-file-0 .diff-file-header').click();'collapse pinned first file'`)
+		if result := b.evaluate(`(() => {
+			const header = document.querySelector('#diff-file-0 .diff-file-header');
+			const body = document.getElementById('diff-body-0');
+			window.collapseHeaderTop = header.getBoundingClientRect().top;
+			header.click();
+			if (body.offsetHeight !== 0) return 'body still moving after collapse';
+			header.click();
+			if (body.style.maxHeight || body.offsetHeight < 2000) return 'reopened body clipped';
+			header.click();
+			return body.offsetHeight === 0 ? 'settled' : 'second collapse still moving';
+		})()`); result != "settled" {
+			t.Fatal(result)
+		}
 		b.waitFor("collapsed header stays in place", `String(document.querySelector('#diff-file-0 .diff-file-header').hasAttribute('data-collapsed') && document.getElementById('diff-body-0').getBoundingClientRect().height<1 && Math.abs(document.querySelector('#diff-file-0 .diff-file-header').getBoundingClientRect().top-window.collapseHeaderTop)<1 || JSON.stringify({before:window.collapseHeaderTop,after:document.querySelector('#diff-file-0 .diff-file-header').getBoundingClientRect().top,height:document.getElementById('diff-body-0').getBoundingClientRect().height,scroll:document.getElementById('tab-changes').scrollTop}))`, "true")
 		b.evaluate(`document.querySelector('[data-explorer-path="src/nested/second.go"]').click();'second'`)
 		b.evaluate(`switchDiffView('split',false);'split'`)

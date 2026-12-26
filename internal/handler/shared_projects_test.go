@@ -65,15 +65,17 @@ func TestTabIDMapsCopiesToTheirRepositoryTab(t *testing.T) {
 }
 
 func signedIn(req *http.Request) *http.Request {
-	return req.WithContext(models.WithPrincipal(req.Context(), models.Principal{UserID: models.BootstrapUserID}))
+	return req.WithContext(models.WithPrincipal(req.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}))
 }
 
 func setRepoURL(t *testing.T, h *Handler, id, repoURL string) {
 	t.Helper()
-	p, err := h.projectSvc.GetByID(context.Background(), id)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	p, err := h.projectSvc.GetByID(ctx, id)
 	require.NoError(t, err)
+	require.NotNil(t, p)
 	p.RepoURL = repoURL
-	require.NoError(t, h.projectSvc.Update(context.Background(), p))
+	require.NoError(t, h.projectSvc.Update(ctx, p))
 }
 
 func TestSharedProjectAcrossMachines(t *testing.T) {
@@ -96,7 +98,7 @@ func TestSharedProjectAcrossMachines(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	serverID := savedServerID(t, h)
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	require.Eventually(t, func() bool {
 		return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1
 	}, 5*time.Second, 50*time.Millisecond)

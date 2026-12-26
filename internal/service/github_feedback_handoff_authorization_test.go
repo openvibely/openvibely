@@ -11,8 +11,8 @@ import (
 
 func TestGitHubFeedbackHandoffScopeAndCurrentRole(t *testing.T) {
 	f := newGitHubPRFeedbackForwarderFixture(t, []string{"alice"}, nil)
-	ctx := t.Context()
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx := testOrgContext(t)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	pr, err := f.env.TaskPullRequests.GetByTaskID(ctx, f.task.ID)
 	require.NoError(t, err)
 	record := models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: f.task.ID, RepoFullName: "openvibely/openvibely", PRNumber: 42, FeedbackKind: "issue_comment", GitHubID: "scope-test", AuthorLogin: "alice", Body: "feedback", CreatedAt: time.Now()}

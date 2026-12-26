@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
@@ -112,6 +115,15 @@ func TestExecutorAuthorize(t *testing.T) {
 	}
 	if err := e.authorize(context.Background(), owners(models.AllProjectsID), map[string]error{}); err == nil {
 		t.Fatal("all projects without a principal allowed")
+	}
+}
+
+func TestExecutorRequiresIdentityForReads(t *testing.T) {
+	e := &Executor{}
+	for _, ctx := range []context.Context{t.Context(), persistence.WithServerMaintenance(t.Context()), models.WithPrincipal(t.Context(), models.Principal{OrgID: models.DefaultOrgID})} {
+		if _, err := e.run(ctx, Read{Store: "Projects", Method: "ListAPIProjects"}); !errors.Is(err, authz.ErrDenied) {
+			t.Fatalf("read without identity returned %v", err)
+		}
 	}
 }
 
@@ -486,5 +498,42 @@ func TestPublicationStoreStaysLocal(t *testing.T) {
 	}
 	if _, err := pub.BeginPublication(ctx, "project", remoteid.ID(server, "alert"), models.AutomationBinding{}); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("remote alert claim = %v", err)
+	}
+}
+
+func TestRemotePrivateChatInputRequests(t *testing.T) {
+	s := teststores.New(t)
+	require.NoError(t, s.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	other := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	task := &models.Task{ProjectID: models.AllProjectsID, Title: "private", Category: models.CategoryChat, Status: models.StatusRunning}
+	require.NoError(t, s.Tasks.Create(owner, task))
+	ex := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+	require.NoError(t, s.Executions.Create(owner, ex))
+	now := time.Now().UTC()
+	require.NoError(t, s.ChatInputRequests.Create(owner, persistence.ChatInputRequestRecord{ID: "question", ProjectID: models.AllProjectsID, ExecutionID: ex.ID, QuestionsJSON: `{"kind":"skill_installation","questions":[]}`, ExpiresAt: now.Add(time.Hour)}))
+	_, err := s.ChatInputRequests.Resolve(owner, "question", models.AllProjectsID, "[]")
+	require.NoError(t, err)
+	e := &Executor{Stores: s.Stores, Authorizer: &authz.Authorizer{Store: s.ProjectAccess}}
+	for method, params := range map[string][]reflect.Value{
+		"Get":                          {reflect.ValueOf("question")},
+		"ListReadyInstallationAnswers": {reflect.ValueOf(models.AllProjectsID), reflect.ValueOf("")},
+		"ListInstallationAnswersAwaitingChatRecovery": {reflect.ValueOf(now.Add(2 * time.Hour))},
+	} {
+		t.Run(method, func(t *testing.T) {
+			args, err := encodeValues(params)
+			require.NoError(t, err)
+			read := Read{Store: "ChatInputRequests", Method: method, Args: args}
+			out, err := e.run(owner, read)
+			require.NoError(t, err)
+			require.NotEmpty(t, out[0].Interface())
+			out, err = e.run(other, read)
+			if errors.Is(err, persistence.ErrProjectDenied) {
+				require.Empty(t, out)
+				return
+			}
+			require.NoError(t, err)
+			require.Empty(t, out[0].Interface())
+		})
 	}
 }

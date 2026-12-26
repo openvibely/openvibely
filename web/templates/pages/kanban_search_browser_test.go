@@ -120,8 +120,19 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		}
 		check("Add Task stays on screen", search+`.nextElementSibling.getBoundingClientRect().right <= window.innerWidth`)
 
+		// Check the input handler in one browser task, without a timing threshold.
+		check("small boards filter immediately after composition", `(() => {
+			const field = `+input+`;
+			field.value = 'login';
+			field.dispatchEvent(new InputEvent('input', {bubbles:true, isComposing:true}));
+			if (`+visible+` !== 'alpha,beta,delta,epsilon,gamma') return false;
+			window.kanbanSelection.add('alpha');
+			field.dispatchEvent(new InputEvent('input', {bubbles:true}));
+			return `+visible+` === 'alpha' && window.kanbanSelection.size === 0;
+		})()`)
+		b.click(`[data-kanban-search-clear]`)
 		b.typeText("oauth")
-		b.waitFor("debounced filter", visible, "alpha,gamma")
+		b.waitFor("title and prompt filter", visible, "alpha,gamma")
 		check("status announces matches", `document.querySelector('[data-kanban-search-status]').textContent === '2 tasks match'`)
 		check("backlog count", count("backlog")+` === '1'`)
 		check("Active count follows search", count("active")+` === '0'`)

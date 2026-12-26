@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -20,11 +21,15 @@ func NewInsightsRepo(db *sql.DB) *InsightsRepo {
 
 func (r *InsightsRepo) CreateInsight(ctx context.Context, i *models.Insight) error {
 	return r.authorizedInsightWrite(ctx, i.ProjectID, "insight.created", func(tx sqlExecutor) (string, error) {
-		err := tx.QueryRowContext(ctx, `
-		INSERT INTO insights (project_id, type, severity, status, title, description, evidence, suggestion, impact, task_id, confidence)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		org, scope, err := insightOwnerScope(ctx, tx, i.ProjectID)
+		if err != nil {
+			return "", err
+		}
+		err = tx.QueryRowContext(ctx, `
+		INSERT INTO insights (project_id, type, severity, status, title, description, evidence, suggestion, impact, task_id, confidence, org_id, scope_project_ids)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING id, created_at, updated_at`,
-			i.ProjectID, i.Type, i.Severity, i.Status, i.Title, i.Description, i.Evidence, i.Suggestion, i.Impact, i.TaskID, i.Confidence,
+			i.ProjectID, i.Type, i.Severity, i.Status, i.Title, i.Description, i.Evidence, i.Suggestion, i.Impact, i.TaskID, i.Confidence, org, scope,
 		).Scan(&i.ID, &i.CreatedAt, &i.UpdatedAt)
 		return i.ID, err
 	})
@@ -34,7 +39,7 @@ func (r *InsightsRepo) GetInsight(ctx context.Context, projectID, id string) (*m
 	var i models.Insight
 	err := r.db.QueryRowContext(ctx, `
 		SELECT id, project_id, type, severity, status, title, description, evidence, suggestion, impact, task_id, confidence, created_at, updated_at, resolved_at
-		FROM insights WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND id = ?`, projectID, id,
+		FROM insights WHERE `+insightReadScope(ctx, projectID)+` AND id = ?`, projectID, id,
 	).Scan(&i.ID, &i.ProjectID, &i.Type, &i.Severity, &i.Status, &i.Title, &i.Description, &i.Evidence, &i.Suggestion, &i.Impact, &i.TaskID, &i.Confidence, &i.CreatedAt, &i.UpdatedAt, &i.ResolvedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -48,7 +53,7 @@ func (r *InsightsRepo) GetInsight(ctx context.Context, projectID, id string) (*m
 func (r *InsightsRepo) ListByType(ctx context.Context, projectID string, insightType models.InsightType, limit int) ([]models.Insight, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, project_id, type, severity, status, title, description, evidence, suggestion, impact, task_id, confidence, created_at, updated_at, resolved_at
-		FROM insights WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND type = ?
+		FROM insights WHERE `+insightReadScope(ctx, projectID)+` AND type = ?
 		ORDER BY created_at DESC LIMIT ?`, projectID, insightType, limit,
 	)
 	if err != nil {
@@ -59,7 +64,7 @@ func (r *InsightsRepo) ListByType(ctx context.Context, projectID string, insight
 }
 
 func (r *InsightsRepo) UpdateStatus(ctx context.Context, projectID, id string, status models.InsightStatus) error {
-	projectID, err := r.insightRowProject(ctx, "insights", projectID, id)
+	projectID, err := r.insightRowProject(ctx, projectID, id)
 	if err != nil {
 		return err
 	}
@@ -68,7 +73,7 @@ func (r *InsightsRepo) UpdateStatus(ctx context.Context, projectID, id string, s
 		if status == models.InsightStatusResolved {
 			query = `UPDATE insights SET status = ?, updated_at = datetime('now'), resolved_at = datetime('now') WHERE project_id = ? AND id = ?`
 		}
-		result, err := tx.ExecContext(ctx, query, status, projectID, id)
+		result, err := tx.ExecContext(ctx, query+" AND "+insightExactScope(ctx, projectID, true), status, projectID, id)
 		if err != nil {
 			return "", err
 		}
@@ -84,12 +89,12 @@ func (r *InsightsRepo) UpdateStatus(ctx context.Context, projectID, id string, s
 }
 
 func (r *InsightsRepo) DeleteInsight(ctx context.Context, projectID, id string) error {
-	projectID, err := r.insightRowProject(ctx, "insights", projectID, id)
+	projectID, err := r.insightRowProject(ctx, projectID, id)
 	if err != nil {
 		return err
 	}
 	return r.authorizedInsightWrite(ctx, projectID, "insight.deleted", func(tx sqlExecutor) (string, error) {
-		result, err := tx.ExecContext(ctx, `DELETE FROM insights WHERE project_id = ? AND id = ?`, projectID, id)
+		result, err := tx.ExecContext(ctx, `DELETE FROM insights WHERE project_id = ? AND id = ? AND `+insightExactScope(ctx, projectID, true), projectID, id)
 		if err != nil {
 			return "", err
 		}
@@ -109,7 +114,7 @@ func (r *InsightsRepo) ExistingInsight(ctx context.Context, projectID string, ti
 	var count int
 	err := r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM insights
-		WHERE project_id = ? AND title = ? AND type = ? AND status NOT IN ('rejected', 'resolved')`,
+		WHERE project_id = ? AND title = ? AND type = ? AND status NOT IN ('rejected', 'resolved') AND `+insightExactScope(ctx, projectID, false),
 		projectID, title, insightType,
 	).Scan(&count)
 	if err != nil {
@@ -122,20 +127,80 @@ func (r *InsightsRepo) ExistingInsight(ctx context.Context, projectID string, ti
 
 func (r *InsightsRepo) CreateReport(ctx context.Context, rpt *models.InsightReport) error {
 	return r.authorizedInsightWrite(ctx, rpt.ProjectID, "insight.report_created", func(tx sqlExecutor) (string, error) {
-		err := tx.QueryRowContext(ctx, `
-		INSERT INTO insight_reports (project_id, report_date, summary, insight_ids, stats, analysis_log)
-		VALUES (?, ?, ?, ?, ?, ?)
+		org, scope, err := insightOwnerScope(ctx, tx, rpt.ProjectID)
+		if err != nil {
+			return "", err
+		}
+		err = tx.QueryRowContext(ctx, `
+		INSERT INTO insight_reports (project_id, report_date, summary, insight_ids, stats, analysis_log, org_id, scope_project_ids)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING id, created_at`,
-			rpt.ProjectID, rpt.ReportDate, rpt.Summary, rpt.InsightIDs, rpt.Stats, rpt.AnalysisLog,
+			rpt.ProjectID, rpt.ReportDate, rpt.Summary, rpt.InsightIDs, rpt.Stats, rpt.AnalysisLog, org, scope,
 		).Scan(&rpt.ID, &rpt.CreatedAt)
 		return rpt.ID, err
 	})
 }
 
+func insightOwnerScope(ctx context.Context, tx sqlExecutor, projectID string) (string, any, error) {
+	var org string
+	if !models.IsAggregateProject(projectID) {
+		err := tx.QueryRowContext(ctx, `SELECT org_id FROM project_organizations WHERE project_id=? AND `+accessibleProjectPredicate(ctx, "project_id", true), projectID).Scan(&org)
+		if err == sql.ErrNoRows {
+			return "", nil, persistence.ErrProjectDenied
+		}
+		return org, nil, err
+	}
+
+	var active sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT `+readOrgSQL(ctx)).Scan(&active); err != nil {
+		return "", nil, err
+	}
+	if !active.Valid {
+		return "", nil, persistence.ErrProjectDenied
+	}
+	if ids, ok := models.ScopeProjects(ctx); ok {
+		scope, err := json.Marshal(ids)
+		return active.String, string(scope), err
+	}
+	if models.IsSharedProjectID(projectID) {
+		return "", nil, persistence.ErrProjectDenied
+	}
+	var scope string
+	err := tx.QueryRowContext(ctx, `SELECT json_group_array(id) FROM projects WHERE id!='__all_projects__' AND `+accessibleProjectPredicate(ctx, "id", false)).Scan(&scope)
+	return active.String, scope, err
+}
+
+func insightExactScope(ctx context.Context, projectID string, edit bool) string {
+	if _, scoped := models.ScopeProjects(ctx); !scoped && models.IsSharedProjectID(projectID) {
+		return "0=1"
+	}
+	if !models.IsAggregateProject(projectID) || persistence.ServerMaintenance(ctx) {
+		return accessibleProjectPredicate(ctx, "project_id", edit)
+	}
+	org := readOrgSQL(ctx)
+	legacyAccess := "1=1"
+	if principal, ok := models.PrincipalFromContext(ctx); ok {
+		legacyAccess = `EXISTS (SELECT 1 FROM org_memberships WHERE org_id=` + org + ` AND user_id=` + textLiteral(principal.UserID) + ` AND role IN ('owner','admin'))`
+	}
+	// Legacy combined results predate project snapshots and require an organization admin.
+	return `org_id=` + org + ` AND (
+		(scope_project_ids IS NULL AND ` + legacyAccess + `) OR
+		(scope_project_ids IS NOT NULL AND NOT EXISTS (SELECT 1 FROM json_each(scope_project_ids) AS scope_item WHERE (` + accessibleProjectPredicate(ctx, "scope_item.value", edit) + `) IS NOT TRUE)))`
+}
+
+func insightReadScope(ctx context.Context, projectID string) string {
+	scope := analyticsProjectPredicate(ctx, "project_id", projectID)
+	if !models.IsAggregateProject(projectID) {
+		return scope
+	}
+	// Include real projects in the aggregate view as well as its saved analysis.
+	return `((` + scope + ` AND project_id!='__all_projects__') OR (project_id=` + textLiteral(projectID) + ` AND ` + insightExactScope(ctx, projectID, false) + `))`
+}
+
 func (r *InsightsRepo) ListReports(ctx context.Context, projectID string, limit int) ([]models.InsightReport, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, project_id, report_date, summary, insight_ids, stats, analysis_log, created_at
-		FROM insight_reports WHERE project_id = ?
+		FROM insight_reports WHERE project_id = ? AND `+insightExactScope(ctx, projectID, false)+`
 		ORDER BY created_at DESC LIMIT ?`, projectID, limit,
 	)
 	if err != nil {
@@ -291,16 +356,13 @@ func (r *InsightsRepo) authorizedInsightWrite(ctx context.Context, projectID, ac
 }
 
 // All-project scope names no owner; writes are authorized against the row's real project.
-func (r *InsightsRepo) insightRowProject(ctx context.Context, table, projectID, id string) (string, error) {
+func (r *InsightsRepo) insightRowProject(ctx context.Context, projectID, id string) (string, error) {
 	if !models.IsAggregateProject(projectID) {
 		return projectID, nil
 	}
 	var owner string
-	err := r.db.QueryRowContext(ctx, `SELECT project_id FROM `+table+` WHERE id = ?`, id).Scan(&owner)
+	err := r.db.QueryRowContext(ctx, `SELECT project_id FROM insights WHERE `+insightReadScope(ctx, projectID)+` AND id = ?`, projectID, id).Scan(&owner)
 	if err == sql.ErrNoRows {
-		return "", persistence.ErrInsightNotFound
-	}
-	if err == nil && !models.InScope(ctx, owner) {
 		return "", persistence.ErrInsightNotFound
 	}
 	return owner, err

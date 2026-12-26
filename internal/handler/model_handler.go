@@ -933,11 +933,10 @@ func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, ag
 		}
 		agent.MaxWorkers = mw
 	}
-	if wt, err := strconv.Atoi(c.FormValue("worker_timeout")); err == nil {
-		if wt < 0 {
-			wt = 0
-		}
-		agent.WorkerTimeout = wt
+	if wt, err := strconv.Atoi(c.FormValue("worker_timeout")); errors.Is(err, strconv.ErrRange) || int64(wt) > models.MaxWorkerTimeoutSeconds {
+		return fmt.Errorf("worker timeout cannot exceed %d seconds", models.MaxWorkerTimeoutSeconds)
+	} else if err == nil {
+		agent.WorkerTimeout = max(0, wt)
 	}
 
 	if opts.beforeProviderSpecificFields != nil {

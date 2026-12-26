@@ -76,7 +76,7 @@ type SkillResolver interface {
 // implementations may return persistence.ErrNotFound (or any error) to indicate
 // no row is present, in which case the runner proceeds normally.
 type HookStore interface {
-	HooksForWhen(ctx context.Context, when models.LifecycleWhen) ([]models.AgentLifecycleHook, error)
+	HooksForWhen(ctx context.Context, when models.LifecycleWhen, projectID string) ([]models.AgentLifecycleHook, error)
 	CreateExecution(ctx context.Context, e *models.LifecycleExecution) error
 	UpdateExecution(ctx context.Context, e *models.LifecycleExecution) error
 	FindExecutionByIdempotencyKey(ctx context.Context, key string) (*models.LifecycleExecution, error)
@@ -207,7 +207,7 @@ func (r *Runner) RunSlotFiltered(ctx context.Context, when models.LifecycleWhen,
 	if IsInsideHook(ctx) {
 		return SlotResult{When: when}, fmt.Errorf("lifecycle: cannot start %s slot from inside another hook", when)
 	}
-	hooks, err := r.store.HooksForWhen(ctx, when)
+	hooks, err := r.store.HooksForWhen(ctx, when, input.ProjectID)
 	if err != nil {
 		return SlotResult{When: when}, err
 	}

@@ -877,7 +877,7 @@ func (s *GitHubService) ReplaceBranchHead(ctx context.Context, repo *GitHubRepoR
 	}
 	lease := fmt.Sprintf("--force-with-lease=refs/heads/%s:%s", branch, expectedHead)
 	refspec := fmt.Sprintf("HEAD:refs/heads/%s", branch)
-	if _, err := s.runGit(ctx, dir, gitHubTokenEnvForURL(token, remoteURL), "push", lease, remoteURL, refspec); err != nil {
+	if _, err := s.runGitWithToken(ctx, dir, token, remoteURL, "push", lease, remoteURL, refspec); err != nil {
 		return "", fmt.Errorf("lease-guarded branch replacement failed; remote head may have changed: %w", err)
 	}
 	return headSHA, nil
@@ -3232,6 +3232,9 @@ func (s *GitHubService) createOperationAccessToken(ctx context.Context, apiBaseU
 // createOperationAccessTokenWithMode also returns the resolved auth mode so callers
 // can branch on App vs PAT without repeating the mode lookup.
 func (s *GitHubService) createOperationAccessTokenWithMode(ctx context.Context, apiBaseURL string) (string, string, error) {
+	if err := checkTaskGitGrant(ctx); err != nil {
+		return "", "", err
+	}
 	appCfg, err := s.getAppConfig(ctx)
 	if err != nil {
 		return "", "", err
@@ -3323,9 +3326,15 @@ func (s *GitHubService) cloneProjectRepo(ctx context.Context, tokenCloneURL, loc
 	return nil
 }
 
+func (s *GitHubService) runGitWithToken(ctx context.Context, dir, token, remote string, args ...string) ([]byte, error) {
+	if err := checkTaskGitGrant(ctx); err != nil {
+		return nil, err
+	}
+	return s.runGit(ctx, dir, gitHubTokenEnvForURL(token, remote), args...)
+}
+
 func (s *GitHubService) cloneWithToken(ctx context.Context, cloneURL, destPath, token string) error {
-	extraEnv := gitHubTokenEnvForURL(token, cloneURL)
-	if _, err := s.runGit(ctx, "", extraEnv, "clone", cloneURL, destPath); err != nil {
+	if _, err := s.runGitWithToken(ctx, "", token, cloneURL, "clone", cloneURL, destPath); err != nil {
 		return fmt.Errorf("cloning repository: %w", err)
 	}
 	return nil
@@ -3622,6 +3631,9 @@ func (s *GitHubService) doGitHubJSONResponse(req *http.Request, target any) (htt
 		defer req.Body.Close()
 	}
 	result, err := httpretry.DoStream(req.Context(), policy, func(attemptCtx context.Context) (githubJSONResponse, bool, error) {
+		if err := checkTaskGitGrant(attemptCtx); err != nil {
+			return githubJSONResponse{}, false, err
+		}
 		attempt := req.Clone(attemptCtx)
 		if req.Body != nil {
 			if req.GetBody == nil {

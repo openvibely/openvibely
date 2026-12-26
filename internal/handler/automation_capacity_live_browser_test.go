@@ -26,6 +26,13 @@ import (
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
+func bootstrapBrowserRequest(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		c.SetRequest(bootstrapRequest(c.Request()))
+		return next(c)
+	}
+}
+
 func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
@@ -44,7 +51,7 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			broadcaster := events.NewBroadcaster()
 			stores := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 			tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: broadcaster}), stores)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			automationRepo := tc.stores.Automations
 
 			project := models.Project{Name: "Automation " + trigger + " live board"}
@@ -97,6 +104,7 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			browserResult := make(chan string, 4)
 			runner := automationLiveBoardBrowserRunner(automationTask.ID, decoy.ID, ordinary.ID, failed.ID, cancelled.ID)
 			e := echo.New()
+			e.Use(bootstrapBrowserRequest)
 			e.GET("/events/ws", tc.handler.LiveWebSocket)
 			mux := http.NewServeMux()
 			mux.Handle(static.Prefix, static.Handler())
@@ -184,7 +192,7 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				w.WriteHeader(http.StatusNoContent)
 			})
 			mux.HandleFunc("/tasks", func(w http.ResponseWriter, r *http.Request) {
-				tasks, err := tc.taskRepo.ListBoardByProjectWithCategorySorts(r.Context(), project.ID, "", "created_desc", "completed_desc")
+				tasks, err := tc.taskRepo.ListBoardByProjectWithCategorySorts(bootstrapRequest(r).Context(), project.ID, "", "created_desc", "completed_desc")
 				if err != nil {
 					t.Fatalf("list authoritative board: %v", err)
 				}
@@ -265,7 +273,7 @@ func TestAutomationRunNowSupersedesFailedLiveStateAcrossRefreshAndReloadInChrome
 	broadcaster := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: broadcaster}), stores)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := tc.CreateProject().WithName("Automation failed Run now freshness").Build()
 	automationRepo := tc.stores.Automations
 	registration := service.NewAutomationRegistrationService(automationRepo, service.NewAutomationAdapterRegistry())
@@ -350,6 +358,7 @@ func TestAutomationRunNowSupersedesFailedLiveStateAcrossRefreshAndReloadInChrome
 	var firstSSEMu sync.Mutex
 	var firstSSECancel context.CancelFunc
 	liveEcho := echo.New()
+	liveEcho.Use(bootstrapBrowserRequest)
 	liveEcho.GET("/events/ws", func(c echo.Context) error {
 		connection := sseConnections.Add(1)
 		if connection == 1 {

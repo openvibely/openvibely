@@ -29,7 +29,7 @@ func newActionEnv(t *testing.T) actionEnv {
 	return actionEnv{
 		tc:      tc,
 		h:       tc.handler,
-		ctx:     models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}),
+		ctx:     models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}),
 		project: createProject(t, tc.handler, "Remote actions"),
 	}
 }

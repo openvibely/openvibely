@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -39,7 +38,7 @@ func TestOllamaContextModalRouteAndSavedBudget(t *testing.T) {
 		require.Equal(t, 131072, body["model_context_length"])
 	}
 	config := &models.LLMConfig{Name: "Saved Ollama", Provider: models.ProviderOllama, Model: "local", OllamaBaseURL: provider.URL, ContextWindow: 65536, DefaultMaxTokens: 10000}
-	require.NoError(t, repo.Create(context.Background(), config))
+	require.NoError(t, repo.Create(targetOwnerContext(t), config))
 	form := url.Values{"name": {config.Name}, "provider": {"ollama"}, "model": {"local"}, "ollama_base_url": {provider.URL}, "context_window": {"65536"}, "default_max_tokens": {"10000"}}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPut, "/models/"+config.ID, strings.NewReader(form.Encode()))
@@ -47,7 +46,7 @@ func TestOllamaContextModalRouteAndSavedBudget(t *testing.T) {
 	req.Header.Set("HX-Request", "true")
 	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
-	saved, err := repo.GetByID(context.Background(), config.ID)
+	saved, err := repo.GetByID(targetOwnerContext(t), config.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ProviderOllama, saved.Provider)
 	require.Equal(t, 65536, saved.ContextWindow)

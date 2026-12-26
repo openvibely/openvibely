@@ -12,7 +12,7 @@ import (
 
 func TestGitHubRuntimeMutationRechecksAfterRepositoryResolution(t *testing.T) {
 	f := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	worker := NewWorkerService(nil, 1, f.stores.Projects)
 	worker.SetRunAuthorization(f.stores.RunIdentities, f.stores.Organizations, f.stores.ProjectAccess, false)
 	org := NewOrganizationService(f.stores.Organizations, "secret")

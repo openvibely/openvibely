@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -9,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 
 	"github.com/openvibely/openvibely/internal/events"
@@ -36,7 +36,7 @@ func TestCancelThreadInput_NonExistentID(t *testing.T) {
 
 func TestCancelThreadInput_SuccessReportsCancelled(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
 	queued := &models.ThreadInput{
@@ -67,7 +67,7 @@ func TestCancelThreadInput_SuccessReportsCancelled(t *testing.T) {
 
 func TestCancelThreadInput_AlreadyAppliedReturnsRemovedRow(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
 
@@ -122,7 +122,7 @@ func TestCancelThreadInput_AlreadyAppliedReturnsRemovedRow(t *testing.T) {
 
 func TestCancelThreadInput_PreparedSteeringReturnsRemovedRow(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
 
@@ -187,7 +187,7 @@ func TestCancelThreadInput_PreparedSteeringReturnsRemovedRow(t *testing.T) {
 
 func TestChatQueuedInputSteer_WithAttachmentsShowsSteeringAttachmentIndicator(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).WithCategory(models.CategoryChat).Build()
 	agent, _ := tc.llmConfigRepo.GetDefault(ctx)
@@ -236,7 +236,7 @@ func TestEditThreadInput(t *testing.T) {
 	for _, scope := range []models.ThreadInputScope{models.ThreadInputScopeTask, models.ThreadInputScopeChat} {
 		t.Run(string(scope), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			p := tc.CreateProject().Build()
 			task := tc.CreateTask(p.ID).Build()
 			input := &models.ThreadInput{Scope: scope, ProjectID: p.ID, TaskID: task.ID, Content: "original"}
@@ -254,7 +254,7 @@ func TestEditThreadInput(t *testing.T) {
 			if scope == models.ThreadInputScopeTask {
 				select {
 				case event := <-sub:
-					require.Equal(t, events.TaskEvent{Type: events.TaskThreadInputEdited, Message: stored.Content, ProjectID: p.ID, TaskID: task.ID, PendingInputID: input.ID}, event)
+					require.Equal(t, events.TaskEvent{Type: events.TaskThreadInputEdited, ActorUserID: models.BootstrapUserID, Message: stored.Content, ProjectID: p.ID, TaskID: task.ID, PendingInputID: input.ID}, event)
 				case <-time.After(time.Second):
 					t.Fatal("missing edit notification")
 				}
@@ -277,7 +277,7 @@ func TestEditThreadInput(t *testing.T) {
 
 func TestEditThreadInputSteeringConsumptionGuard(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
 	agent, err := tc.llmConfigRepo.GetDefault(ctx)
@@ -310,7 +310,7 @@ func TestEditingHoldsQueuedMessageAfterTurnFinishes(t *testing.T) {
 	for _, scope := range []models.ThreadInputScope{models.ThreadInputScopeTask, models.ThreadInputScopeChat} {
 		t.Run(string(scope), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			p := tc.CreateProject().Build()
 			task := tc.CreateTask(p.ID).Build()
 			input := &models.ThreadInput{Scope: scope, ProjectID: p.ID, TaskID: task.ID, Content: "original"}
@@ -351,7 +351,8 @@ func TestFinishingQueuedEditResumesAfterCompletedTurn(t *testing.T) {
 	for _, save := range []bool{false, true} {
 		t.Run(fmt.Sprint("save=", save), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
-			ctx := context.Background()
+			wireStreamingIdentity(tc.handler, tc.stores.Stores)
+			ctx := targetOwnerContext(t)
 			p := tc.CreateProject().Build()
 			task := tc.CreateTask(p.ID).Build()
 			agent, err := tc.llmConfigRepo.GetDefault(ctx)
@@ -381,7 +382,16 @@ func TestFinishingQueuedEditResumesAfterCompletedTurn(t *testing.T) {
 
 func TestExpiredEditorResumesQueuedMessage(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	tc.handler.SetRunIdentityStore(tc.stores.RunIdentities)
+	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	tc.handler.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "queue-test"))
+	ctx := targetOwnerContext(t)
+	tc.echo.Pre(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.SetRequest(c.Request().WithContext(ctx))
+			return next(c)
+		}
+	})
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
 	agent, err := tc.llmConfigRepo.GetDefault(ctx)
@@ -391,7 +401,7 @@ func TestExpiredEditorResumesQueuedMessage(t *testing.T) {
 	endpoint := "/thread-inputs/" + input.ID + "/edit-hold"
 	tc.Assert(tc.HTTP().Post(endpoint).Execute()).StatusCode(http.StatusOK)
 	tc.Assert(tc.HTTP().Post(endpoint).WithForm(url.Values{"renew": {"true"}}).Execute()).StatusCode(http.StatusNoContent)
-	tc.handler.RecoverExpiredInputEdits(ctx)
+	tc.handler.RecoverExpiredInputEdits(t.Context())
 	next, err := tc.handler.threadInputRepo.FindOldestQueuedForChat(ctx, p.ID)
 	require.NoError(t, err)
 	require.Nil(t, next)
@@ -399,7 +409,7 @@ func TestExpiredEditorResumesQueuedMessage(t *testing.T) {
 	err = tc.stores.Fixtures.SetInputEditHoldUntil(ctx, input.ID, time.Now().UTC().Add(-time.Second))
 	require.NoError(t, err)
 	tc.Assert(tc.HTTP().Post(endpoint).WithForm(url.Values{"renew": {"true"}}).Execute()).StatusCode(http.StatusConflict)
-	tc.handler.RecoverExpiredInputEdits(ctx)
+	tc.handler.RecoverExpiredInputEdits(t.Context())
 	require.Eventually(t, func() bool {
 		stored, err := tc.handler.threadInputRepo.GetByID(ctx, input.ID)
 		if err != nil || stored.InputStatus != models.ThreadInputApplied {
@@ -412,7 +422,7 @@ func TestExpiredEditorResumesQueuedMessage(t *testing.T) {
 
 func TestEditHoldOwnerRoutes(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, Content: "original"}
 	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(ctx, input))
@@ -429,7 +439,7 @@ func queuedSwarmWorker(t *testing.T) (*TestContext, *models.Task, *models.Task, 
 	t.Helper()
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	svc := service.NewSwarmService(h.taskSvc, h.taskRepo, h.execRepo, nil)
 	h.swarmSvc = svc
@@ -447,7 +457,7 @@ func queuedSwarmWorker(t *testing.T) (*TestContext, *models.Task, *models.Task, 
 
 func TestCancelLastQueuedSwarmInputReleasesReviewer(t *testing.T) {
 	tc, parent, worker, input := queuedSwarmWorker(t)
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, targetOwnerContext(t)
 	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
 	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
 	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
@@ -462,7 +472,7 @@ func TestCancelLastQueuedSwarmInputReleasesReviewer(t *testing.T) {
 
 func TestCancelLastQueuedSwarmInputOnFailedWorker(t *testing.T) {
 	tc, parent, worker, input := queuedSwarmWorker(t)
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, targetOwnerContext(t)
 	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusFailed))
 	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
 	before, err := h.taskRepo.GetByID(ctx, parent.ID)
@@ -480,7 +490,7 @@ func TestCancelLastQueuedSwarmInputOnFailedWorker(t *testing.T) {
 
 func TestCancelLastQueuedSwarmInputOnCancelledWorker(t *testing.T) {
 	tc, parent, worker, input := queuedSwarmWorker(t)
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, targetOwnerContext(t)
 	sibling := &models.Task{
 		ProjectID: parent.ProjectID, ParentTaskID: &parent.ID, Title: "UI", Prompt: "Build UI",
 		Category: models.CategoryActive, Status: models.StatusRunning,

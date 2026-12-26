@@ -119,7 +119,7 @@ func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) err
 
 func (r *WebhookRepo) GetByID(ctx context.Context, id string) (*models.WebhookEndpoint, error) {
 	w, err := scanWebhookEndpoint(r.db.QueryRowContext(ctx,
-		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE id = ?`, id))
+		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE `+managedProjectPredicate(ctx, "project_id")+` AND id = ?`, id))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -131,7 +131,7 @@ func (r *WebhookRepo) GetByID(ctx context.Context, id string) (*models.WebhookEn
 
 func (r *WebhookRepo) GetByIDForProject(ctx context.Context, id, projectID string) (*models.WebhookEndpoint, error) {
 	w, err := scanWebhookEndpoint(r.db.QueryRowContext(ctx,
-		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE id = ? AND project_id = ?`, id, projectID))
+		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE `+managedProjectPredicate(ctx, "project_id")+` AND id = ? AND project_id = ?`, id, projectID))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -143,7 +143,7 @@ func (r *WebhookRepo) GetByIDForProject(ctx context.Context, id, projectID strin
 
 func (r *WebhookRepo) GetByPathToken(ctx context.Context, pathToken string) (*models.WebhookEndpoint, error) {
 	w, err := scanWebhookEndpoint(r.db.QueryRowContext(ctx,
-		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE path_token = ?`, pathToken))
+		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE `+managedProjectPredicate(ctx, "project_id")+` AND path_token = ?`, pathToken))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -155,7 +155,7 @@ func (r *WebhookRepo) GetByPathToken(ctx context.Context, pathToken string) (*mo
 
 func (r *WebhookRepo) ListByProject(ctx context.Context, projectID string) ([]models.WebhookEndpoint, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE project_id = ? ORDER BY name ASC`, projectID)
+		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE `+managedProjectPredicate(ctx, "project_id")+` AND project_id = ? ORDER BY name ASC`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing webhook endpoints: %w", err)
 	}
@@ -174,7 +174,7 @@ func (r *WebhookRepo) ListByProject(ctx context.Context, projectID string) ([]mo
 
 func (r *WebhookRepo) ListCardsByProject(ctx context.Context, projectID string) ([]models.WebhookEndpoint, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+webhookCardColumns+` FROM webhook_endpoints WHERE project_id = ? ORDER BY name COLLATE NOCASE ASC, name ASC, id ASC`, projectID)
+		`SELECT `+webhookCardColumns+` FROM webhook_endpoints WHERE `+accessibleProjectPredicate(ctx, "project_id", false)+` AND project_id = ? ORDER BY name COLLATE NOCASE ASC, name ASC, id ASC`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing webhook endpoint cards: %w", err)
 	}
@@ -255,7 +255,7 @@ func (r *WebhookRepo) Update(ctx context.Context, w *models.WebhookEndpoint) err
 		`UPDATE webhook_endpoints SET name = ?, enabled = ?, system_instructions = ?,
 		 title_template = ?, prompt_template = ?, default_priority = ?, git_auto_action = ?, merge_target_branch = ?, task_defaults = ?, agent_definition_id = ?,
 		 secret = CASE WHEN ? THEN ? ELSE secret END, updated_at = datetime('now')
-		 WHERE id = ?`,
+		 WHERE `+managedProjectPredicate(ctx, "project_id")+` AND id = ?`,
 		w.Name, enabled, w.SystemInstructions,
 		w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID, w.ReplaceSecret, w.Secret, w.ID)
 	if err != nil {
@@ -279,13 +279,13 @@ func (r *WebhookRepo) DeleteBulk(ctx context.Context, projectID string, ids []st
 		args = append(args, id)
 	}
 	var count int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM webhook_endpoints WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id IN (`+placeholders+`)`, args...).Scan(&count); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM webhook_endpoints WHERE `+managedProjectPredicate(ctx, "project_id")+` AND project_id=?`+` AND id IN (`+placeholders+`)`, args...).Scan(&count); err != nil {
 		return err
 	}
 	if count != len(ids) {
 		return persistence.ErrWebhookNotFound
 	}
-	if _, err := conn.ExecContext(ctx, `DELETE FROM webhook_endpoints WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id IN (`+placeholders+`)`, args...); err != nil {
+	if _, err := conn.ExecContext(ctx, `DELETE FROM webhook_endpoints WHERE `+managedProjectPredicate(ctx, "project_id")+` AND project_id=?`+` AND id IN (`+placeholders+`)`, args...); err != nil {
 		return err
 	}
 	_, err = conn.ExecContext(ctx, `COMMIT`)
@@ -293,7 +293,7 @@ func (r *WebhookRepo) DeleteBulk(ctx context.Context, projectID string, ids []st
 }
 
 func (r *WebhookRepo) DeleteForProject(ctx context.Context, projectID, id string) error {
-	result, err := execBoundSQLite(ctx, r.db, `DELETE FROM webhook_endpoints WHERE project_id = ? AND id = ?`, projectID, id)
+	result, err := execBoundSQLite(ctx, r.db, `DELETE FROM webhook_endpoints WHERE `+managedProjectPredicate(ctx, "project_id")+` AND project_id=?`+` AND id = ?`, projectID, id)
 	if err != nil {
 		return fmt.Errorf("deleting webhook endpoint: %w", err)
 	}
@@ -308,7 +308,7 @@ func (r *WebhookRepo) DeleteForProject(ctx context.Context, projectID, id string
 }
 
 func (r *WebhookRepo) Delete(ctx context.Context, id string) error {
-	result, err := execBoundSQLite(ctx, r.db, `DELETE FROM webhook_endpoints WHERE id = ?`, id)
+	result, err := execBoundSQLite(ctx, r.db, `DELETE FROM webhook_endpoints WHERE `+managedProjectPredicate(ctx, "project_id")+` AND id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("deleting webhook endpoint: %w", err)
 	}
@@ -329,7 +329,7 @@ func (r *WebhookRepo) RotateSecret(ctx context.Context, id string) (string, erro
 		return "", fmt.Errorf("generating new secret: %w", err)
 	}
 	result, err := execBoundSQLite(ctx, r.db,
-		`UPDATE webhook_endpoints SET secret = ?, updated_at = datetime('now') WHERE id = ?`,
+		`UPDATE webhook_endpoints SET secret = ?, updated_at = datetime('now') WHERE `+managedProjectPredicate(ctx, "project_id")+` AND id = ?`,
 		newSecret, id)
 	if err != nil {
 		return "", fmt.Errorf("rotating webhook secret: %w", err)
@@ -351,10 +351,20 @@ func (r *WebhookRepo) SetTaskAgentAssignmentsInTx(ctx context.Context, tx persis
 	if err != nil {
 		return err
 	}
+	if err := requireTaskEdit(ctx, exec, taskID, false); err != nil {
+		return err
+	}
 	if _, err := exec.ExecContext(ctx, `DELETE FROM task_agent_assignments WHERE task_id = ?`, taskID); err != nil {
 		return fmt.Errorf("clearing task agent assignments: %w", err)
 	}
 	for i, agentID := range agentIDs {
+		var valid bool
+		if err := exec.QueryRowContext(ctx, agentScope(ctx)+`SELECT EXISTS(SELECT 1 FROM agents a JOIN tasks t ON t.id=? WHERE a.id=? AND (a.project_id IS NULL OR a.project_id='' OR a.project_id=t.project_id))`, taskID, agentID).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("inserting task agent assignment: %w", persistence.ErrProjectDenied)
+		}
 		if _, err := exec.ExecContext(ctx, `INSERT INTO task_agent_assignments (task_id, agent_definition_id, position) VALUES (?, ?, ?)`, taskID, agentID, i); err != nil {
 			return fmt.Errorf("inserting task agent assignment: %w", err)
 		}
@@ -365,7 +375,7 @@ func (r *WebhookRepo) SetTaskAgentAssignmentsInTx(ctx context.Context, tx persis
 func (r *WebhookRepo) GetTaskAgentAssignments(ctx context.Context, taskID string) ([]models.TaskAgentAssignment, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT task_id, agent_definition_id, position FROM task_agent_assignments
-		 WHERE task_id = ? ORDER BY position ASC`, taskID)
+		 WHERE task_id = ? AND task_id IN (SELECT id FROM tasks WHERE `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+`) ORDER BY position ASC`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("listing task agent assignments: %w", err)
 	}

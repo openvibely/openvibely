@@ -28,7 +28,7 @@ func replacementBundle(t *testing.T, version string) string {
 
 func TestPageReplacementPreservesIdentityAndOtherProject(t *testing.T) {
 	m, env, a, b := newTestManager(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	v1 := replacementBundle(t, "1.0.0")
 	first, err := m.PublishToInstance(ctx, v1, a, "", "task", "")
 	if err != nil {
@@ -94,7 +94,7 @@ func TestPageReplacementPreservesIdentityAndOtherProject(t *testing.T) {
 
 func TestNativeReplacementRetainsFailedEditsAndCanRetry(t *testing.T) {
 	m, _, a, _ := newTestManager(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	source := writeProcessPackage(t)
 	pkg, err := m.InstallFromDir(ctx, source, "admin")
 	if err != nil {
@@ -182,7 +182,7 @@ func TestNativeReplacementRetainsFailedEditsAndCanRetry(t *testing.T) {
 
 func TestStaleIntegrationCannotRunOperationsAfterUpdate(t *testing.T) {
 	m, _, a, _ := newTestManager(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	in := enabledSales(t, m, a)
 	r, err := m.Resolve(ctx, in.ID, a)
 	if err != nil {
@@ -216,7 +216,7 @@ func TestStaleIntegrationCannotRunOperationsAfterUpdate(t *testing.T) {
 
 func TestRepublishKeepsAdminDisabledPageOff(t *testing.T) {
 	m, _, a, _ := newTestManager(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	first, err := m.PublishToInstance(ctx, replacementBundle(t, "1.0.0"), a, "", "task", "")
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +262,7 @@ func (failingCreateInstanceStore) CreateInstance(context.Context, *models.PagePl
 
 func TestPublishDiscardsNewPackageWhenPageCreationFails(t *testing.T) {
 	m, env, a, _ := newTestManager(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	m.store = failingCreateInstanceStore{PagePluginStore: env.PagePlugins}
 	if _, err := m.PublishToInstance(ctx, replacementBundle(t, "1.0.0"), a, "", "task", ""); err == nil {
 		t.Fatal("publish should fail")
@@ -281,7 +281,7 @@ func TestPublishDiscardsNewPackageWhenPageCreationFails(t *testing.T) {
 
 func TestPublishKeepsPreexistingPackageWhenPageCreationFails(t *testing.T) {
 	m, env, a, b := newTestManager(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	bundle := replacementBundle(t, "1.0.0")
 	if _, err := m.PublishToInstance(ctx, bundle, a, "", "task", ""); err != nil {
 		t.Fatal(err)

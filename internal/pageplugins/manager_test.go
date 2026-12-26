@@ -15,13 +15,18 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageintegration"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
+
+func testOrgContext(t testing.TB) context.Context {
+	return persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+}
 
 func newTestManager(t *testing.T) (*Manager, *teststores.Env, string, string) {
 	t.Helper()
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	a := &models.Project{Name: "Alpha"}
 	b := &models.Project{Name: "Beta"}
 	if err := env.Projects.Create(ctx, a); err != nil {
@@ -37,7 +42,7 @@ func newTestManager(t *testing.T) (*Manager, *teststores.Env, string, string) {
 
 func enabledSales(t *testing.T, m *Manager, projectID string) *models.PagePluginInstance {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	pkg, err := m.InstallFromDir(ctx, "testdata/sales", "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +70,7 @@ func revisionOf(t *testing.T, raw json.RawMessage) int {
 
 func TestSalesExampleTwoProjectsIsolated(t *testing.T) {
 	m, _, projA, projB := newTestManager(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	inA := enabledSales(t, m, projA)
 	inB := enabledSales(t, m, projB)
 
@@ -128,7 +133,7 @@ func TestSalesExampleTwoProjectsIsolated(t *testing.T) {
 
 func TestDisableRetiresRuntimeResources(t *testing.T) {
 	m, _, projA, _ := newTestManager(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	in := enabledSales(t, m, projA)
 	r, _ := m.Resolve(ctx, in.ID, projA)
 	h, err := m.IssueHandle(r, "u")
@@ -161,7 +166,7 @@ func TestDisableRetiresRuntimeResources(t *testing.T) {
 
 func TestPackagePathsAndInstallSafety(t *testing.T) {
 	m, _, projA, _ := newTestManager(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	pkg, err := m.InstallFromDir(ctx, "testdata/sales", "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +230,7 @@ func TestProcessBackendStartsWithoutSeparateApproval(t *testing.T) {
 	}
 	m, env, projA, projB := newTestManager(t)
 	defer m.StopAll()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	pkg, err := m.InstallFromDir(ctx, writeProcessPackage(t), "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -278,7 +283,7 @@ func TestProcessBackendStartsWithoutSeparateApproval(t *testing.T) {
 func TestDisableCancelsNativeOperationAndRejectsStaleIntegration(t *testing.T) {
 	m, _, project, _ := newTestManager(t)
 	defer m.StopAll()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	dir := writeProcessPackage(t)
 	raw, err := os.ReadFile(filepath.Join(dir, ManifestFile))
 	if err != nil {
@@ -352,7 +357,7 @@ func TestDisableCancelsNativeOperationAndRejectsStaleIntegration(t *testing.T) {
 func TestDisableInterruptsNativeStartup(t *testing.T) {
 	m, _, project, _ := newTestManager(t)
 	defer m.StopAll()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	dir := writeProcessPackage(t)
 	marker := filepath.Join(t.TempDir(), "starting")
 	raw, _ := os.ReadFile(filepath.Join(dir, ManifestFile))
@@ -414,7 +419,7 @@ func TestCrashRecoveryVerifiesInstalledPackageBeforeEveryLaunch(t *testing.T) {
 		t.Run(changed, func(t *testing.T) {
 			m, _, project, _ := newTestManager(t)
 			defer m.StopAll()
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			pkg, err := m.InstallFromDir(ctx, writeProcessPackage(t), "admin")
 			if err != nil {
 				t.Fatal(err)
@@ -495,18 +500,18 @@ func TestCrashRecoveryVerifiesInstalledPackageBeforeEveryLaunch(t *testing.T) {
 func TestHandleLifetimeRetireExpireAndDisable(t *testing.T) {
 	m, _, project, _ := newTestManager(t)
 	defer m.StopAll()
-	pkg, err := m.InstallFromDir(t.Context(), "testdata/sales", "admin")
+	pkg, err := m.InstallFromDir(testOrgContext(t), "testdata/sales", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	in, err := m.CreateInstance(t.Context(), project, pkg.ID, "")
+	in, err := m.CreateInstance(testOrgContext(t), project, pkg.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Enable(t.Context(), in.ID); err != nil {
+	if err := m.Enable(testOrgContext(t), in.ID); err != nil {
 		t.Fatal(err)
 	}
-	r, err := m.Resolve(t.Context(), in.ID, project)
+	r, err := m.Resolve(testOrgContext(t), in.ID, project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -545,7 +550,7 @@ func TestHandleLifetimeRetireExpireAndDisable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Disable(t.Context(), in.ID); err != nil {
+	if err := m.Disable(testOrgContext(t), in.ID); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -557,20 +562,20 @@ func TestHandleLifetimeRetireExpireAndDisable(t *testing.T) {
 
 func TestCrashRecoveryLoadsLatestSavedStatePerInstance(t *testing.T) {
 	m, _, projectA, projectB := newTestManager(t)
-	pkg, err := m.InstallFromDir(t.Context(), writeProcessPackage(t), "admin")
+	pkg, err := m.InstallFromDir(testOrgContext(t), writeProcessPackage(t), "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	start := func(project, state string) (*models.PagePluginInstance, *Process) {
 		t.Helper()
-		in, err := m.CreateInstance(t.Context(), project, pkg.ID, "")
+		in, err := m.CreateInstance(testOrgContext(t), project, pkg.ID, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Store().UpdateInstanceState(t.Context(), in.ID, state); err != nil {
+		if err := m.Store().UpdateInstanceState(testOrgContext(t), in.ID, state); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Enable(t.Context(), in.ID); err != nil {
+		if err := m.Enable(testOrgContext(t), in.ID); err != nil {
 			t.Fatal(err)
 		}
 		m.mu.Lock()
@@ -582,7 +587,7 @@ func TestCrashRecoveryLoadsLatestSavedStatePerInstance(t *testing.T) {
 	b, pb := start(projectB, `{"n":20}`)
 	assertState := func(p *Process, in *models.PagePluginInstance, want string) {
 		t.Helper()
-		raw, err := p.Call(t.Context(), "operation/invoke", map[string]any{"operation": "echo"})
+		raw, err := p.Call(testOrgContext(t), "operation/invoke", map[string]any{"operation": "echo"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -605,7 +610,7 @@ func TestCrashRecoveryLoadsLatestSavedStatePerInstance(t *testing.T) {
 		p.mu.Lock()
 		exited := p.exited
 		p.mu.Unlock()
-		if _, err := p.Call(t.Context(), "operation/invoke", map[string]any{"operation": "crash"}); err == nil {
+		if _, err := p.Call(testOrgContext(t), "operation/invoke", map[string]any{"operation": "crash"}); err == nil {
 			t.Fatal("backend did not crash")
 		}
 		select {
@@ -616,10 +621,10 @@ func TestCrashRecoveryLoadsLatestSavedStatePerInstance(t *testing.T) {
 	}
 	assertState(pa, a, `{"n":1}`)
 	// Exercise the real backend notification and persisted store, not an in-memory update.
-	if _, err := pa.Call(t.Context(), "operation/invoke", map[string]any{"operation": "notify"}); err != nil {
+	if _, err := pa.Call(testOrgContext(t), "operation/invoke", map[string]any{"operation": "notify"}); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := m.Store().GetInstance(t.Context(), a.ID)
+	saved, err := m.Store().GetInstance(testOrgContext(t), a.ID)
 	if err != nil || saved.StateJSON != `{"n":7}` {
 		t.Fatalf("state not saved: %+v %v", saved, err)
 	}
@@ -629,7 +634,7 @@ func TestCrashRecoveryLoadsLatestSavedStatePerInstance(t *testing.T) {
 	crash(pb)
 	assertState(pb, b, `{"n":20}`)
 	// Clearing state is a valid update; do not fall back to an older nonempty value.
-	if err := m.Store().UpdateInstanceState(t.Context(), a.ID, `{}`); err != nil {
+	if err := m.Store().UpdateInstanceState(testOrgContext(t), a.ID, `{}`); err != nil {
 		t.Fatal(err)
 	}
 	crash(pa)
@@ -639,7 +644,7 @@ func TestCrashRecoveryLoadsLatestSavedStatePerInstance(t *testing.T) {
 func TestStartupObservations(t *testing.T) {
 	m, _, project, _ := newTestManager(t)
 	in := enabledSales(t, m, project)
-	r, err := m.Resolve(t.Context(), in.ID, project)
+	r, err := m.Resolve(testOrgContext(t), in.ID, project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,18 +693,18 @@ func TestStartupObservations(t *testing.T) {
 
 func TestManagerPreservesExhaustedRestartBudget(t *testing.T) {
 	m, _, project, _ := newTestManager(t)
-	pkg, err := m.InstallFromDir(t.Context(), writeProcessPackage(t), "admin")
+	pkg, err := m.InstallFromDir(testOrgContext(t), writeProcessPackage(t), "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	in, err := m.CreateInstance(t.Context(), project, pkg.ID, "")
+	in, err := m.CreateInstance(testOrgContext(t), project, pkg.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.Enable(t.Context(), in.ID); err != nil {
+	if err = m.Enable(testOrgContext(t), in.ID); err != nil {
 		t.Fatal(err)
 	}
-	r, err := m.Resolve(t.Context(), in.ID, project)
+	r, err := m.Resolve(testOrgContext(t), in.ID, project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,13 +714,13 @@ func TestManagerPreservesExhaustedRestartBudget(t *testing.T) {
 		original.mu.Lock()
 		exited := original.exited
 		original.mu.Unlock()
-		_, _ = original.Call(t.Context(), "operation/invoke", map[string]any{"operation": "crash"})
+		_, _ = original.Call(testOrgContext(t), "operation/invoke", map[string]any{"operation": "crash"})
 		select {
 		case <-exited:
 		case <-time.After(3 * time.Second):
 			t.Fatal("did not crash")
 		}
-		_, err = integration.Invoke(t.Context(), pageintegration.Caller{}, "echo", json.RawMessage(`{}`))
+		_, err = integration.Invoke(testOrgContext(t), pageintegration.Caller{}, "echo", json.RawMessage(`{}`))
 		if i < MaxRestarts && err != nil {
 			t.Fatal(err)
 		}
@@ -724,7 +729,7 @@ func TestManagerPreservesExhaustedRestartBudget(t *testing.T) {
 		}
 	}
 	for i := 0; i < 3; i++ {
-		_, err = integration.Invoke(t.Context(), pageintegration.Caller{}, "echo", json.RawMessage(`{}`))
+		_, err = integration.Invoke(testOrgContext(t), pageintegration.Caller{}, "echo", json.RawMessage(`{}`))
 		if !errors.Is(err, ErrBackendFailed) {
 			t.Fatalf("budget reset: %v", err)
 		}
@@ -732,10 +737,10 @@ func TestManagerPreservesExhaustedRestartBudget(t *testing.T) {
 			t.Fatal("replaced failed supervisor")
 		}
 	}
-	if err = m.Enable(t.Context(), in.ID); err != nil {
+	if err = m.Enable(testOrgContext(t), in.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = integration.Invoke(t.Context(), pageintegration.Caller{}, "echo", json.RawMessage(`{}`)); err != nil {
+	if _, err = integration.Invoke(testOrgContext(t), pageintegration.Caller{}, "echo", json.RawMessage(`{}`)); err != nil {
 		t.Fatal("explicit retry failed", err)
 	}
 }
@@ -745,7 +750,7 @@ func TestRemovePackageKeepsRecordWhenFileDeletionFails(t *testing.T) {
 		t.Skip("needs POSIX directory permissions as non-root")
 	}
 	m, _, _, _ := newTestManager(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	pkg, err := m.InstallFromDir(ctx, "testdata/sales", "admin")
 	if err != nil {
 		t.Fatal(err)

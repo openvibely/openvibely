@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
 )
 
 func TestReplayContinuationSelectsSnapshotAndSuffix(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	first, err := repo.GetByID(ctx, owner.ExecutionID)
 	require.NoError(t, err)
 	ids := []string{first.ID}

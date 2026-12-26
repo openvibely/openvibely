@@ -33,6 +33,10 @@ func TestManagerRefreshErrorsDoNotExposeConfigID(t *testing.T) {
 	}
 }
 
+func refreshFixtureContext() context.Context {
+	return persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+}
+
 func createOAuthConfig(t *testing.T, repo persistence.LLMConfigStore, cfg models.LLMConfig) models.LLMConfig {
 	t.Helper()
 	if cfg.ID == "" {
@@ -57,7 +61,7 @@ func createOAuthConfig(t *testing.T, repo persistence.LLMConfigStore, cfg models
 	if cfg.OAuthExpiresAt == 0 {
 		cfg.OAuthExpiresAt = time.Now().Add(-time.Minute).UnixMilli()
 	}
-	if err := repo.Create(context.Background(), &cfg); err != nil {
+	if err := repo.Create(refreshFixtureContext(), &cfg); err != nil {
 		t.Fatalf("Create config: %v", err)
 	}
 	return cfg
@@ -106,7 +110,7 @@ func TestManagerEnsureFreshSingleflightsConcurrentRefresh(t *testing.T) {
 			defer wg.Done()
 			ready <- struct{}{}
 			<-release
-			results[i], errs[i] = mgr.EnsureFresh(context.Background(), cfg, time.Hour, refresh)
+			results[i], errs[i] = mgr.EnsureFresh(refreshFixtureContext(), cfg, time.Hour, refresh)
 		}(i)
 	}
 	for range workers {
@@ -138,7 +142,7 @@ func TestManagerEnsureFreshSingleflightPreservesEachLinkedModel(t *testing.T) {
 	repo := storeEnv.Stores.LLMConfigs
 	first := createOAuthConfig(t, repo, models.LLMConfig{ID: "shared-first", Name: "Shared First", Model: "model-first", Provider: models.ProviderOpenAI})
 	second := createOAuthConfig(t, repo, models.LLMConfig{ID: "shared-second", Name: "Shared Second", Model: "model-second", Provider: models.ProviderOpenAI})
-	if err := storeEnv.Fixtures.LinkModelOAuthConnection(context.Background(), second.ID, first.OAuthConnectionID); err != nil {
+	if err := storeEnv.Fixtures.LinkModelOAuthConnection(refreshFixtureContext(), second.ID, first.OAuthConnectionID); err != nil {
 		t.Fatalf("LinkOAuthConnection: %v", err)
 	}
 	second.OAuthConnectionID = first.OAuthConnectionID
@@ -164,12 +168,12 @@ func TestManagerEnsureFreshSingleflightPreservesEachLinkedModel(t *testing.T) {
 	firstDone := make(chan result, 1)
 	secondDone := make(chan result, 1)
 	go func() {
-		cfg, err := mgr.EnsureFresh(context.Background(), first, time.Hour, refresh)
+		cfg, err := mgr.EnsureFresh(refreshFixtureContext(), first, time.Hour, refresh)
 		firstDone <- result{cfg: cfg, err: err}
 	}()
 	<-started
 	go func() {
-		cfg, err := mgr.EnsureFresh(context.Background(), second, time.Hour, refresh)
+		cfg, err := mgr.EnsureFresh(refreshFixtureContext(), second, time.Hour, refresh)
 		secondDone <- result{cfg: cfg, err: err}
 	}()
 	time.Sleep(20 * time.Millisecond)
@@ -201,7 +205,7 @@ func TestManagerEnsureFreshRetriesSharedRefreshAfterInitiatorCancellation(t *tes
 	repo := storeEnv.Stores.LLMConfigs
 	first := createOAuthConfig(t, repo, models.LLMConfig{ID: "cancel-first", Name: "Cancel First", Provider: models.ProviderOpenAI})
 	second := createOAuthConfig(t, repo, models.LLMConfig{ID: "cancel-second", Name: "Cancel Second", Provider: models.ProviderOpenAI})
-	if err := storeEnv.Fixtures.LinkModelOAuthConnection(context.Background(), second.ID, first.OAuthConnectionID); err != nil {
+	if err := storeEnv.Fixtures.LinkModelOAuthConnection(refreshFixtureContext(), second.ID, first.OAuthConnectionID); err != nil {
 		t.Fatalf("LinkOAuthConnection: %v", err)
 	}
 	second.OAuthConnectionID = first.OAuthConnectionID
@@ -240,7 +244,7 @@ func TestManagerEnsureFreshRetriesSharedRefreshAfterInitiatorCancellation(t *tes
 		cfg models.LLMConfig
 		err error
 	}
-	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	firstCtx, cancelFirst := context.WithCancel(refreshFixtureContext())
 	defer cancelFirst()
 	firstDone := make(chan result, 1)
 	go func() {
@@ -249,7 +253,7 @@ func TestManagerEnsureFreshRetriesSharedRefreshAfterInitiatorCancellation(t *tes
 	}()
 	<-firstRefreshStarted
 
-	secondCtx := &waitingSignalContext{Context: context.Background(), waiting: make(chan struct{})}
+	secondCtx := &waitingSignalContext{Context: refreshFixtureContext(), waiting: make(chan struct{})}
 	secondDone := make(chan result, 1)
 	go func() {
 		cfg, err := mgr.EnsureFresh(secondCtx, second, time.Hour, refresh)
@@ -318,12 +322,12 @@ func TestManagerEnsureFreshCanceledWaiterReturnsWhileRefreshContinues(t *testing
 	}
 	leaderDone := make(chan result, 1)
 	go func() {
-		fresh, err := mgr.EnsureFresh(context.Background(), cfg, time.Hour, refresh)
+		fresh, err := mgr.EnsureFresh(refreshFixtureContext(), cfg, time.Hour, refresh)
 		leaderDone <- result{cfg: fresh, err: err}
 	}()
 	<-refreshStarted
 
-	waiterBaseCtx, cancelWaiter := context.WithCancel(context.Background())
+	waiterBaseCtx, cancelWaiter := context.WithCancel(refreshFixtureContext())
 	waiterCtx := &waitingSignalContext{Context: waiterBaseCtx, waiting: make(chan struct{})}
 	waiterDone := make(chan result, 1)
 	go func() {
@@ -381,13 +385,13 @@ func TestManagerEnsureFreshUsesDurableLeaseAcrossManagers(t *testing.T) {
 
 	firstDone := make(chan error, 1)
 	go func() {
-		_, err := firstManager.EnsureFresh(context.Background(), cfg, time.Hour, refresh)
+		_, err := firstManager.EnsureFresh(refreshFixtureContext(), cfg, time.Hour, refresh)
 		firstDone <- err
 	}()
 	<-started
 	secondDone := make(chan error, 1)
 	go func() {
-		_, err := secondManager.EnsureFresh(context.Background(), cfg, time.Hour, refresh)
+		_, err := secondManager.EnsureFresh(refreshFixtureContext(), cfg, time.Hour, refresh)
 		secondDone <- err
 	}()
 	time.Sleep(20 * time.Millisecond)
@@ -398,6 +402,15 @@ func TestManagerEnsureFreshUsesDurableLeaseAcrossManagers(t *testing.T) {
 	if err := <-secondDone; err != nil {
 		t.Fatalf("second refresh: %v", err)
 	}
+	ctx := refreshFixtureContext()
+	acquired, err := repo.TryAcquireOAuthRefreshLease(ctx, cfg.ID, "next-owner", time.Now(), time.Minute)
+	if err != nil || !acquired {
+		t.Fatalf("completed refresh left the connection leased: acquired=%v err=%v", acquired, err)
+	}
+	if err := repo.ReleaseOAuthRefreshLease(ctx, cfg.ID, "next-owner"); err != nil {
+		t.Fatal(err)
+	}
+
 	mu.Lock()
 	defer mu.Unlock()
 	if calls != 1 {
@@ -409,13 +422,13 @@ func TestManagerRecoverUnauthorizedSkipsRefreshWhenConfigAlreadyChanged(t *testi
 	storeEnv := teststores.New(t)
 	repo := storeEnv.Stores.LLMConfigs
 	cfg := createOAuthConfig(t, repo, models.LLMConfig{ID: "cfg-race", Provider: models.ProviderAnthropic})
-	if err := storeEnv.Fixtures.SetModelOAuthTokens(context.Background(), cfg.ID, "already-new", "already-refresh", time.Now().Add(time.Hour).UnixMilli()); err != nil {
+	if err := storeEnv.Fixtures.SetModelOAuthTokens(refreshFixtureContext(), cfg.ID, "already-new", "already-refresh", time.Now().Add(time.Hour).UnixMilli()); err != nil {
 		t.Fatalf("UpdateOAuthTokens: %v", err)
 	}
 	mgr := NewManager(repo)
 
 	calls := 0
-	fresh, recovered, err := mgr.RecoverUnauthorized(context.Background(), cfg, "old-access", func(ctx context.Context, cfg models.LLMConfig) (TokenSet, error) {
+	fresh, recovered, err := mgr.RecoverUnauthorized(refreshFixtureContext(), cfg, "old-access", func(ctx context.Context, cfg models.LLMConfig) (TokenSet, error) {
 		calls++
 		return TokenSet{}, nil
 	})
@@ -437,13 +450,13 @@ func TestManagerEnsureFreshDoesNotSkipChangedButStillExpiringToken(t *testing.T)
 	storeEnv := teststores.New(t)
 	repo := storeEnv.Stores.LLMConfigs
 	cfg := createOAuthConfig(t, repo, models.LLMConfig{ID: "cfg-still-expiring", Provider: models.ProviderOpenAI})
-	if err := storeEnv.Fixtures.SetModelOAuthTokens(context.Background(), cfg.ID, "changed-but-expiring", "changed-refresh", time.Now().Add(time.Minute).UnixMilli()); err != nil {
+	if err := storeEnv.Fixtures.SetModelOAuthTokens(refreshFixtureContext(), cfg.ID, "changed-but-expiring", "changed-refresh", time.Now().Add(time.Minute).UnixMilli()); err != nil {
 		t.Fatalf("UpdateOAuthTokens: %v", err)
 	}
 	mgr := NewManager(repo)
 
 	calls := 0
-	fresh, err := mgr.EnsureFresh(context.Background(), cfg, time.Hour, func(ctx context.Context, cfg models.LLMConfig) (TokenSet, error) {
+	fresh, err := mgr.EnsureFresh(refreshFixtureContext(), cfg, time.Hour, func(ctx context.Context, cfg models.LLMConfig) (TokenSet, error) {
 		calls++
 		if cfg.OAuthAccessToken != "changed-but-expiring" {
 			t.Fatalf("refresh saw access token %q", cfg.OAuthAccessToken)
@@ -468,7 +481,7 @@ func TestManagerRefreshRejectsConnectionReassignment(t *testing.T) {
 	other := createOAuthConfig(t, repo, models.LLMConfig{ID: "cfg-other", Name: "Other account", Provider: models.ProviderOpenAI, OAuthAccessToken: "other-access", OAuthRefreshToken: "other-refresh"})
 	mgr := NewManager(repo)
 
-	_, err := mgr.EnsureFresh(context.Background(), cfg, time.Hour, func(ctx context.Context, refreshing models.LLMConfig) (TokenSet, error) {
+	_, err := mgr.EnsureFresh(refreshFixtureContext(), cfg, time.Hour, func(ctx context.Context, refreshing models.LLMConfig) (TokenSet, error) {
 		if updateErr := storeEnv.Fixtures.LinkModelOAuthConnection(ctx, refreshing.ID, other.OAuthConnectionID); updateErr != nil {
 			return TokenSet{}, updateErr
 		}
@@ -477,14 +490,14 @@ func TestManagerRefreshRejectsConnectionReassignment(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "changed while OAuth refresh was in progress") {
 		t.Fatalf("EnsureFresh error = %v, want stale connection rejection", err)
 	}
-	loaded, loadErr := repo.GetByID(context.Background(), cfg.ID)
+	loaded, loadErr := repo.GetByID(refreshFixtureContext(), cfg.ID)
 	if loadErr != nil {
 		t.Fatalf("GetByID: %v", loadErr)
 	}
 	if loaded.OAuthConnectionID != other.OAuthConnectionID || loaded.OAuthAccessToken != "other-access" || loaded.OAuthRefreshToken != "other-refresh" {
 		t.Fatalf("stale refresh changed reassigned model: %#v", loaded)
 	}
-	oldConnection, loadErr := repo.GetOAuthConnectionByID(context.Background(), cfg.OAuthConnectionID)
+	oldConnection, loadErr := repo.GetOAuthConnectionByID(refreshFixtureContext(), cfg.OAuthConnectionID)
 	if loadErr != nil {
 		t.Fatalf("GetOAuthConnectionByID: %v", loadErr)
 	}
@@ -500,7 +513,7 @@ func TestManagerRefreshPersistsSelectedConfigOnly(t *testing.T) {
 	other := createOAuthConfig(t, repo, models.LLMConfig{ID: "other", Name: "Other", Provider: models.ProviderAnthropic, OAuthAccessToken: "other-access", OAuthRefreshToken: "other-refresh"})
 	mgr := NewManager(repo)
 
-	fresh, err := mgr.EnsureFresh(context.Background(), selected, time.Hour, func(ctx context.Context, cfg models.LLMConfig) (TokenSet, error) {
+	fresh, err := mgr.EnsureFresh(refreshFixtureContext(), selected, time.Hour, func(ctx context.Context, cfg models.LLMConfig) (TokenSet, error) {
 		if cfg.ID != selected.ID {
 			t.Fatalf("refresh cfg id = %q", cfg.ID)
 		}
@@ -513,7 +526,7 @@ func TestManagerRefreshPersistsSelectedConfigOnly(t *testing.T) {
 		t.Fatalf("fresh config = %#v", fresh)
 	}
 
-	loadedOther, err := repo.GetByID(context.Background(), other.ID)
+	loadedOther, err := repo.GetByID(refreshFixtureContext(), other.ID)
 	if err != nil {
 		t.Fatalf("GetByID other: %v", err)
 	}

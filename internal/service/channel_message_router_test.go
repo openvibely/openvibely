@@ -57,7 +57,7 @@ func (f *fakeDiscordOutbound) SendOutboundDirectMessage(_ context.Context, userI
 func setupChannelMessageRouterTest(t *testing.T) (context.Context, *teststores.Env, persistence.SettingsStore, persistence.SlackAuthStore, persistence.TelegramAuthStore, persistence.EmailAuthStore, persistence.DiscordAuthStore, *models.Project, *ChannelMessageRouter, *fakeSlackOutbound, *fakeTelegramOutbound, *fakeEmailOutbound, *fakeDiscordOutbound) {
 	t.Helper()
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Router Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))

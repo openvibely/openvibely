@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/displayindex"
 	"github.com/openvibely/openvibely/internal/transcript"
 	"github.com/stretchr/testify/require"
@@ -37,7 +38,7 @@ func TestRunningIndexCheckpointSuffix(t *testing.T) {
 
 func TestRunningIndexIncrementalToolBatches(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx, id := t.Context(), owner.ExecutionID
+	ctx, id := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID
 	source := runningBenchOutput(1000)
 	for start := 0; start < len(source); start += 4096 {
 		end := min(start+4096, len(source))
@@ -57,7 +58,7 @@ func TestIndexedRunningWindowsMatchFullParse(t *testing.T) {
 	for _, kind := range []string{"raw", "structured", "hybrid"} {
 		t.Run(kind, func(t *testing.T) {
 			db, repo, owner := conversationTestRepo(t)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			id := owner.ExecutionID
 			source := "`inline`\r\n```go\n[Using tool: ignored]\n```\n" + runningBenchOutput(300)
 			var records []models.ConversationChange
@@ -129,7 +130,7 @@ func TestIndexedRunningWindowsMatchFullParse(t *testing.T) {
 
 func TestRunningIndexInvalidatesRewrittenPrefix(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	id := owner.ExecutionID
 	source := runningBenchOutput(180)
 	changes, err := transcript.DisplayRecords(transcript.ParseDisplay(source))
@@ -166,7 +167,7 @@ func TestRunningIndexRechecksTrailingTextAfterAppend(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, repo, owner := conversationTestRepo(t)
-			ctx, id := t.Context(), owner.ExecutionID
+			ctx, id := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID
 			text := strings.Repeat("x", checkpointBatch) + "\n[ref]"
 			require.NoError(t, repo.AppendOutput(ctx, id, text))
 			delta := tc.continuation + runningBenchOutput(150)
@@ -186,7 +187,7 @@ func TestRunningIndexRechecksTrailingTextAfterAppend(t *testing.T) {
 
 func TestRunningIndexAmbiguousPrefixFallback(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	id := owner.ExecutionID
 	for _, prefix := range []string{"[ref]: https://example.com\n", "[Compaction started]\n", "[Using tool: Grep | open]\n", "[Tool shell done: old]\n", "[Tool shell done]\n`open\n[/Tool]\n", "~~~go\n"} {
 		source := prefix + runningBenchOutput(150)
@@ -203,7 +204,7 @@ func TestRunningIndexAmbiguousPrefixFallback(t *testing.T) {
 
 func TestIndexedRunningSharedBudget(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	first, err := repo.GetByID(ctx, owner.ExecutionID)
 	require.NoError(t, err)
 	second := &models.Execution{TaskID: first.TaskID, Status: models.ExecRunning, PromptSent: "second prompt"}

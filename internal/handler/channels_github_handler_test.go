@@ -144,28 +144,28 @@ func TestChannelsGitHubConfigure(t *testing.T) {
 	}
 	assertChannelsRefreshTrigger(t, rec)
 
-	appID, err := h.settingsRepo.Get(context.Background(), service.GitHubSettingAppID)
+	appID, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAppID)
 	if err != nil {
 		t.Fatalf("reading app id: %v", err)
 	}
 	if appID != "123456" {
 		t.Fatalf("expected app id saved, got %q", appID)
 	}
-	appSlug, err := h.settingsRepo.Get(context.Background(), service.GitHubSettingAppSlug)
+	appSlug, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAppSlug)
 	if err != nil {
 		t.Fatalf("reading app slug: %v", err)
 	}
 	if appSlug != "openvibely-app" {
 		t.Fatalf("expected app slug saved, got %q", appSlug)
 	}
-	privateKey, err := h.settingsRepo.Get(context.Background(), service.GitHubSettingAppPrivateKey)
+	privateKey, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAppPrivateKey)
 	if err != nil {
 		t.Fatalf("reading private key: %v", err)
 	}
 	if privateKey == "" {
 		t.Fatal("expected private key saved")
 	}
-	authMode, err := h.settingsRepo.Get(context.Background(), service.GitHubSettingAuthMode)
+	authMode, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAuthMode)
 	if err != nil {
 		t.Fatalf("reading auth mode: %v", err)
 	}
@@ -192,14 +192,14 @@ func TestChannelsGitHubConfigurePAT(t *testing.T) {
 	}
 	assertChannelsRefreshTrigger(t, rec)
 
-	authMode, err := h.settingsRepo.Get(context.Background(), service.GitHubSettingAuthMode)
+	authMode, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAuthMode)
 	if err != nil {
 		t.Fatalf("reading auth mode: %v", err)
 	}
 	if authMode != service.GitHubAuthModePAT {
 		t.Fatalf("expected PAT auth mode, got %q", authMode)
 	}
-	pat, err := h.settingsRepo.Get(context.Background(), service.GitHubSettingPAT)
+	pat, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingPAT)
 	if err != nil {
 		t.Fatalf("reading PAT: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestChannelsGitHubConfigure_FailedSaveLeavesAPIEndpointUnchanged(t *testing
 
 	t.Run("PAT mode missing token", func(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
-		if err := h.settingsRepo.Set(context.Background(), service.GitHubSettingAPIEndpoint, existingEndpoint); err != nil {
+		if err := h.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingAPIEndpoint, existingEndpoint); err != nil {
 			t.Fatal(err)
 		}
 
@@ -229,7 +229,7 @@ func TestChannelsGitHubConfigure_FailedSaveLeavesAPIEndpointUnchanged(t *testing
 		if !strings.Contains(rec.Body.String(), "GitHub personal access token is required") {
 			t.Fatalf("expected PAT required error, got %s", rec.Body.String())
 		}
-		stored, err := h.settingsRepo.Get(context.Background(), service.GitHubSettingAPIEndpoint)
+		stored, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAPIEndpoint)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -240,7 +240,7 @@ func TestChannelsGitHubConfigure_FailedSaveLeavesAPIEndpointUnchanged(t *testing
 
 	t.Run("App mode missing ID and slug", func(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
-		if err := h.settingsRepo.Set(context.Background(), service.GitHubSettingAPIEndpoint, existingEndpoint); err != nil {
+		if err := h.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingAPIEndpoint, existingEndpoint); err != nil {
 			t.Fatal(err)
 		}
 
@@ -255,7 +255,7 @@ func TestChannelsGitHubConfigure_FailedSaveLeavesAPIEndpointUnchanged(t *testing
 		if !strings.Contains(rec.Body.String(), "GitHub App ID and slug are required") {
 			t.Fatalf("expected App ID/slug required error, got %s", rec.Body.String())
 		}
-		stored, err := h.settingsRepo.Get(context.Background(), service.GitHubSettingAPIEndpoint)
+		stored, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAPIEndpoint)
 		if err != nil {
 			t.Fatal(err)
 		}

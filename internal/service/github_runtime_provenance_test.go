@@ -58,7 +58,7 @@ func TestGitHubRuntimeSavedExecutionBindingRevocation(t *testing.T) {
 	require.ErrorIs(t, err, authz.ErrDenied, "another administrator cannot substitute for saved executor")
 	require.Equal(t, before, calls)
 	legacy := models.Execution{TaskID: f.task.ID, Status: models.ExecRunning, PromptSent: "Legacy execution"}
-	require.NoError(t, f.stores.Executions.Create(ctx, &legacy))
+	require.NoError(t, f.stores.Executions.Create(testOrgContext(t), &legacy))
 	legacyOptions := opts
 	legacyOptions.ExecutionID = legacy.ID
 	legacyHandler := buildGitHubIssueRuntimeHandlers(legacyOptions)["github_get_issue"]

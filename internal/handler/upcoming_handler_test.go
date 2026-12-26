@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"testing"
 
@@ -20,10 +19,10 @@ func TestViewHistoryRendersExecutionWithNullAgentConfigID(t *testing.T) {
 	exec := tc.CreateExecution(task.ID, agent.ID).
 		WithPromptSent("Run history task").
 		Build()
-	if err := tc.execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "History output", "", 0, 1000); err != nil {
+	if err := tc.execRepo.Complete(targetOwnerContext(t), exec.ID, models.ExecCompleted, "History output", "", 0, 1000); err != nil {
 		t.Fatalf("complete execution: %v", err)
 	}
-	if err := tc.llmConfigRepo.Delete(context.Background(), agent.ID); err != nil {
+	if err := tc.llmConfigRepo.Delete(targetOwnerContext(t), agent.ID); err != nil {
 		t.Fatalf("delete model config: %v", err)
 	}
 

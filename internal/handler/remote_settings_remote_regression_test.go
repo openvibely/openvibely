@@ -26,16 +26,16 @@ func TestRemoteSettingsBulkDeletesOnOwner(t *testing.T) {
 	h.SetRemote(hub, nil)
 	h.agentRepo = remote.Wrap(local.Stores, &remote.Router{Hub: hub}).Agents
 	p := &models.Project{Name: "Project 1"}
-	require.NoError(t, local.Stores.Projects.Create(context.Background(), p))
-	require.NoError(t, local.Stores.Alerts.Create(context.Background(), &models.Alert{ProjectID: p.ID, Title: "Local alert", Type: models.AlertCustom, Severity: models.SeverityInfo}))
+	require.NoError(t, local.Stores.Projects.Create(targetOwnerContext(t), p))
+	require.NoError(t, local.Stores.Alerts.Create(targetOwnerContext(t), &models.Alert{ProjectID: p.ID, Title: "Local alert", Type: models.AlertCustom, Severity: models.SeverityInfo}))
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	owner.SetAgentRepo(owner.remoteExecutor.Stores.Agents)
 	rp := &models.Project{Name: "Project 2"}
-	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(context.Background(), rp))
+	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(targetOwnerContext(t), rp))
 	agent := &models.Agent{Name: "Remote agent", Key: "remote_agent", Scope: models.AgentScopeProject, ProjectID: rp.ID}
-	require.NoError(t, owner.remoteExecutor.Stores.Agents.Create(context.Background(), agent))
+	require.NoError(t, owner.remoteExecutor.Stores.Agents.Create(targetOwnerContext(t), agent))
 	model := &models.LLMConfig{Name: "Remote model", Provider: models.ProviderTest, Model: "test"}
-	require.NoError(t, owner.remoteExecutor.Stores.LLMConfigs.Create(context.Background(), model))
+	require.NoError(t, owner.remoteExecutor.Stores.LLMConfigs.Create(targetOwnerContext(t), model))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote 1"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code)

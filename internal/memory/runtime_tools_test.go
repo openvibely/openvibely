@@ -15,7 +15,7 @@ import (
 
 func TestConcurrentMemorySavesRetainIndexEntries(t *testing.T) {
 	root := t.TempDir()
-	rt := RuntimeTools(root, true, true)
+	rt := RuntimeToolsForDir(filepath.Join(root, ".openvibely", MemoryDirName), true, true)
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {
 		wg.Add(1)
@@ -38,7 +38,7 @@ func TestConcurrentMemorySavesRetainIndexEntries(t *testing.T) {
 
 func TestMemoryRuntimeRejectsTraversalAndSymlinkEscapes(t *testing.T) {
 	root := t.TempDir()
-	rt := RuntimeTools(root, true, true)
+	rt := RuntimeToolsForDir(filepath.Join(root, ".openvibely", MemoryDirName), true, true)
 	dir, err := SharedRepoMemoryDir(root)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(dir, 0700))
@@ -61,7 +61,7 @@ func TestMemoryRuntimeRejectsTraversalAndSymlinkEscapes(t *testing.T) {
 }
 
 func TestMemoryRuntimeUpdatesAndDeletesExistingNestedTopics(t *testing.T) {
-	rt := RuntimeTools(t.TempDir(), true, true)
+	rt := RuntimeToolsForDir(t.TempDir(), true, true)
 	for _, content := range []string{"Original preference", "Corrected preference"} {
 		input, _ := json.Marshal(map[string]string{"handle": "preferences/output.md", "content": content, "summary": "Output preference"})
 		_, handled, isErr, err := rt.Executor(context.Background(), "memory_save", input)
@@ -91,7 +91,7 @@ func TestMemorySaveRejectsUnindexableEntriesWithoutMutation(t *testing.T) {
 	} {
 		t.Run(tc.handle+tc.summary, func(t *testing.T) {
 			root := t.TempDir()
-			rt := RuntimeTools(root, true, true)
+			rt := RuntimeToolsForDir(filepath.Join(root, ".openvibely", MemoryDirName), true, true)
 			dir, err := SharedRepoMemoryDir(root)
 			require.NoError(t, err)
 			require.NoError(t, os.MkdirAll(dir, 0700))
@@ -116,7 +116,7 @@ func TestMemorySaveIndexRoundTrip(t *testing.T) {
 	for _, handle := range []string{"user_preferences.md", "preferences/user-preferences.md"} {
 		t.Run(handle, func(t *testing.T) {
 			root := t.TempDir()
-			rt := RuntimeTools(root, true, true)
+			rt := RuntimeToolsForDir(filepath.Join(root, ".openvibely", MemoryDirName), true, true)
 			call := func(tool, content string) string {
 				input, err := json.Marshal(map[string]string{"handle": handle, "summary": "User preferences", "content": content})
 				require.NoError(t, err)

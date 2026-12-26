@@ -22,7 +22,7 @@ func (r *ExecutionRepo) ReadOutputAfter(ctx context.Context, id string, offset i
 	result := &persistence.ExecutionReplay{}
 	var finalizedBytes, pendingBytes int
 	err = tx.QueryRowContext(ctx, `SELECT status, COALESCE(error_message,''),
- `+displaySizesSQL+` FROM executions WHERE id=?1`, id).Scan(&result.Status, &result.ErrorMessage, &finalizedBytes, &pendingBytes)
+ `+displaySizesSQL+` FROM executions WHERE id=?1 AND `+executionAccessPredicate(ctx, false), id).Scan(&result.Status, &result.ErrorMessage, &finalizedBytes, &pendingBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

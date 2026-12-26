@@ -17,7 +17,7 @@ import (
 
 func TestModelAndAgentBulkDeleteEligibilityIsAtomic(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	modelsRepo := NewLLMConfigRepo(db)
 	first := &models.LLMConfig{Name: "Default bulk model", Provider: models.ProviderTest, Model: "default-bulk", IsDefault: true}
 	second := &models.LLMConfig{Name: "Other bulk model", Provider: models.ProviderTest, Model: "other-bulk"}
@@ -41,7 +41,7 @@ func TestModelAndAgentBulkDeleteEligibilityIsAtomic(t *testing.T) {
 
 func TestScopedBulkDeletesPreflightWithoutPartialDeletion(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := NewProjectRepo(db)
 	first := &models.Project{Name: "Bulk first"}
 	second := &models.Project{Name: "Bulk second"}
@@ -70,7 +70,7 @@ func TestScopedBulkDeletesPreflightWithoutPartialDeletion(t *testing.T) {
 
 func TestCollectionFiltersAndSortsApplyBeforePagination(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	modelsRepo := NewLLMConfigRepo(db)
 	for _, item := range []struct {
 		name     string
@@ -191,7 +191,7 @@ func TestCollectionFiltersAndSortsApplyBeforePagination(t *testing.T) {
 func TestModelAuthStatusFilterMatchesOAuthValidityRule(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	configs := []*models.LLMConfig{
 		{Name: "OpenAI zero expiry", Provider: models.ProviderOpenAI, Model: "gpt-test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "token", OAuthExpiresAt: 0},
 		{Name: "Anthropic zero expiry", Provider: models.ProviderAnthropic, Model: "claude-test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "token", OAuthExpiresAt: 0},
@@ -342,7 +342,7 @@ func dropAgentPageIndexes(b *testing.B, db *sql.DB) {
 func TestLLMConfigRepoListCardsPageBoundsSearchAndCompactProjection(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	for i := 0; i < 5; i++ {
 		config := &models.LLMConfig{
@@ -378,7 +378,7 @@ func TestLLMConfigRepoListCardsPageBoundsSearchAndCompactProjection(t *testing.T
 func TestAgentRepoListPageFiltersArchivedAndSearchesBeforeOffset(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	for i := 0; i < 5; i++ {
 		agent := &models.Agent{
@@ -413,7 +413,7 @@ func TestAgentRepoListPageFiltersArchivedAndSearchesBeforeOffset(t *testing.T) {
 
 func TestAgentRepoListPageFilteredSortsAvoidTempBTreeOnLargeCatalog(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectID := seedLargeAgentCatalogForPagination(t, db, 1200)
 
 	for _, tc := range []struct {
@@ -469,8 +469,8 @@ func seedLargeAgentCatalogForPagination(t testing.TB, db *sql.DB, total int) str
 	projectRepo := NewProjectRepo(db)
 	currentProject := &models.Project{Name: "Agent pagination current"}
 	otherProject := &models.Project{Name: "Agent pagination other"}
-	require.NoError(t, projectRepo.Create(ctx, currentProject))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), currentProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
@@ -527,7 +527,7 @@ func TestWebhookRepoListCardsByProjectPageIsolatedAndSearchable(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	repo := NewWebhookRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Webhook page project"}
 	other := &models.Project{Name: "Other webhook page project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -562,7 +562,7 @@ func TestAlertRepoListFilteredSummariesPageSearchesWithinProject(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	repo := NewAlertRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Alert page project"}
 	other := &models.Project{Name: "Other alert page project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -611,7 +611,7 @@ func TestAlertRepoListFilteredSummariesSupportsWorkflowFiltersAndPagination(t *t
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	repo := NewAlertRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Alert workflow filter project"}
 	other := &models.Project{Name: "Other alert workflow project"}
 	require.NoError(t, projectRepo.Create(ctx, project))

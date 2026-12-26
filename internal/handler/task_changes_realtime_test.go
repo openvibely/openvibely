@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -25,7 +24,7 @@ import (
 // This is the end-to-end test for the realtime diff update feature.
 func TestGetTaskChanges_ShowsRealtimeDiffDuringExecution(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -108,7 +107,7 @@ index 0000000..d3103f9
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -152,7 +151,7 @@ index 0000000..d3103f9
 // 5. Changes tab shows current diff (not waiting for completion)
 func TestGetTaskChanges_RealtimeUpdateFlow(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -233,7 +232,7 @@ index 0000000..ce01362
 	e := echo.New()
 	req1 := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec1 := httptest.NewRecorder()
-	c1 := e.NewContext(req1, rec1)
+	c1 := e.NewContext(bootstrapRequest(req1), rec1)
 	c1.SetParamNames("taskId")
 	c1.SetParamValues(task.ID)
 
@@ -271,7 +270,7 @@ index 0000000..b6fc4c6
 	// Step 7: User refreshes Changes tab (or SSE triggers refresh)
 	req2 := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec2 := httptest.NewRecorder()
-	c2 := e.NewContext(req2, rec2)
+	c2 := e.NewContext(bootstrapRequest(req2), rec2)
 	c2.SetParamNames("taskId")
 	c2.SetParamValues(task.ID)
 
@@ -304,7 +303,7 @@ index 0000000..b6fc4c6
 // replacement when the diff hasn't changed, so stable server responses are critical.
 func TestGetTaskChanges_StableDOMOnUnchangedDiff(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -390,7 +389,7 @@ new file mode 100644
 	for i := 0; i < 3; i++ {
 		req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("taskId")
 		c.SetParamValues(task.ID)
 
@@ -428,7 +427,7 @@ new file mode 100644
 // and ensures the frontend fingerprint correctly detects actual content changes.
 func TestGetTaskChanges_DiffUpdateProducesDifferentDOM(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -500,7 +499,7 @@ new file mode 100644
 
 	req1 := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec1 := httptest.NewRecorder()
-	c1 := e.NewContext(req1, rec1)
+	c1 := e.NewContext(bootstrapRequest(req1), rec1)
 	c1.SetParamNames("taskId")
 	c1.SetParamValues(task.ID)
 	if err := h.GetTaskChanges(c1); err != nil {
@@ -522,7 +521,7 @@ new file mode 100644
 
 	req2 := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec2 := httptest.NewRecorder()
-	c2 := e.NewContext(req2, rec2)
+	c2 := e.NewContext(bootstrapRequest(req2), rec2)
 	c2.SetParamNames("taskId")
 	c2.SetParamValues(task.ID)
 	if err := h.GetTaskChanges(c2); err != nil {
@@ -544,9 +543,9 @@ new file mode 100644
 }
 
 func TestGetTaskChanges_WorktreeFollowupReeditingCommittedFileRendersSingleDiffEntry(t *testing.T) {
-	h, e, llmConfigRepo, db := setupTestHandlerWithStores(t)
+	h, e, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
 	defer db.Close()
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	runGit := func(dir string, args ...string) {
 		t.Helper()
@@ -623,7 +622,7 @@ func TestGetTaskChanges_WorktreeFollowupReeditingCommittedFileRendersSingleDiffE
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 	if err := h.GetTaskChanges(c); err != nil {
@@ -647,7 +646,7 @@ func TestGetTaskChanges_WorktreeFollowupReeditingCommittedFileRendersSingleDiffE
 
 func TestTaskChangesSummaryAuthoritativePreservedDiffAndScope(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	foreign := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).Build()

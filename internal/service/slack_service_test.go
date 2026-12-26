@@ -88,16 +88,17 @@ func cloneURL(u *url.URL) *url.URL {
 }
 
 func TestSlackService_GetConnectionStatus(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingClientID, "cid"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingClientSecret, "secret"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingAppToken, "xapp-1"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotToken, "xoxb-1"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingTeamName, "OpenVibely"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientID, "cid"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientSecret, "secret"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingAppToken, "xapp-1"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotToken, "xoxb-1"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingTeamName, "OpenVibely"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	status, err := svc.GetConnectionStatus(context.Background())
+	status, err := svc.GetConnectionStatus(ctx)
 	require.NoError(t, err)
 	require.True(t, status.Configured)
 	require.True(t, status.Connected)
@@ -105,16 +106,17 @@ func TestSlackService_GetConnectionStatus(t *testing.T) {
 }
 
 func TestSlackService_GetConnectionStatus_ManualOverrideSource(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingClientID, "cid"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingClientSecret, "secret"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingAppToken, "xapp-1"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotTokenSource, SlackBotTokenSourceManual))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotTokenOverride, "xoxb-manual-1"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientID, "cid"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientSecret, "secret"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingAppToken, "xapp-1"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotTokenSource, SlackBotTokenSourceManual))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotTokenOverride, "xoxb-manual-1"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	status, err := svc.GetConnectionStatus(context.Background())
+	status, err := svc.GetConnectionStatus(ctx)
 	require.NoError(t, err)
 	require.True(t, status.Configured)
 	require.True(t, status.Connected)
@@ -123,36 +125,38 @@ func TestSlackService_GetConnectionStatus_ManualOverrideSource(t *testing.T) {
 }
 
 func TestSlackService_ConnectURLStoresState(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingClientID, "cid"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingClientSecret, "secret"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientID, "cid"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientSecret, "secret"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	u, err := svc.ConnectURL(context.Background(), "http://localhost:8080/channels/slack/callback")
+	u, err := svc.ConnectURL(ctx, "http://localhost:8080/channels/slack/callback")
 	require.NoError(t, err)
 	require.Contains(t, u, "oauth/v2/authorize")
 
-	state, err := settingsRepo.Get(context.Background(), SlackSettingOAuthState)
+	state, err := settingsRepo.Get(ctx, SlackSettingOAuthState)
 	require.NoError(t, err)
 	require.NotEmpty(t, state)
 	require.Contains(t, u, "state=")
 }
 
 func TestSlackService_HandleOAuthCallback(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(retrytest.Context(), models.DefaultOrgID)
 	attempts := 0
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingClientID, "cid"))
-	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingClientSecret, "secret"))
-	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingBotToken, "xoxb-old-oauth"))
-	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingBotTokenOverride, "xoxb-manual"))
-	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingBotTokenSource, SlackBotTokenSourceManual))
-	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingBotUserID, "U-old"))
-	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingTeamID, "T-old"))
-	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingTeamName, "Old Workspace"))
-	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingConnectedAt, "2024-01-02T03:04:05Z"))
-	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingOAuthState, "state-123"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientID, "cid"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientSecret, "secret"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotToken, "xoxb-old-oauth"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotTokenOverride, "xoxb-manual"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotTokenSource, SlackBotTokenSourceManual))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotUserID, "U-old"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingTeamID, "T-old"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingTeamName, "Old Workspace"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingConnectedAt, "2024-01-02T03:04:05Z"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingOAuthState, "state-123"))
 
 	require.NoError(t, env.Fixtures.SeedMigratedChannelConnection(t.Context(), "slack", "T-old", "U-old"))
 	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -172,21 +176,21 @@ func TestSlackService_HandleOAuthCallback(t *testing.T) {
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	svc.oauthBaseURL = oauthSrv.URL
 
-	err := svc.HandleOAuthCallback(retrytest.Context(), "code-1", "state-123", "http://localhost:8080/channels/slack/callback")
+	err := svc.HandleOAuthCallback(ctx, "code-1", "state-123", "http://localhost:8080/channels/slack/callback")
 	require.NoError(t, err)
 
-	origin, err := env.ChannelConnections.Resolve(t.Context(), "default", "slack", "legacy:slack")
+	origin, err := env.ChannelConnections.Resolve(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "default", "slack", "legacy:slack")
 	require.NoError(t, err)
 	require.Equal(t, "U123", origin.Account)
 	require.Equal(t, "T123", origin.Scope)
-	botToken, _ := settingsRepo.Get(retrytest.Context(), SlackSettingBotToken)
-	tokenSource, _ := settingsRepo.Get(retrytest.Context(), SlackSettingBotTokenSource)
-	botUserID, _ := settingsRepo.Get(retrytest.Context(), SlackSettingBotUserID)
-	teamID, _ := settingsRepo.Get(retrytest.Context(), SlackSettingTeamID)
-	teamName, _ := settingsRepo.Get(retrytest.Context(), SlackSettingTeamName)
-	connectedAt, _ := settingsRepo.Get(retrytest.Context(), SlackSettingConnectedAt)
-	oauthState, _ := settingsRepo.Get(retrytest.Context(), SlackSettingOAuthState)
-	sendResponses, _ := settingsRepo.Get(retrytest.Context(), SlackSettingSendResponses)
+	botToken, _ := settingsRepo.Get(ctx, SlackSettingBotToken)
+	tokenSource, _ := settingsRepo.Get(ctx, SlackSettingBotTokenSource)
+	botUserID, _ := settingsRepo.Get(ctx, SlackSettingBotUserID)
+	teamID, _ := settingsRepo.Get(ctx, SlackSettingTeamID)
+	teamName, _ := settingsRepo.Get(ctx, SlackSettingTeamName)
+	connectedAt, _ := settingsRepo.Get(ctx, SlackSettingConnectedAt)
+	oauthState, _ := settingsRepo.Get(ctx, SlackSettingOAuthState)
+	sendResponses, _ := settingsRepo.Get(ctx, SlackSettingSendResponses)
 	require.Equal(t, "xoxb-123", botToken)
 	require.Equal(t, SlackBotTokenSourceOAuth, tokenSource)
 	require.Equal(t, "U123", botUserID)
@@ -196,11 +200,33 @@ func TestSlackService_HandleOAuthCallback(t *testing.T) {
 	require.NotEmpty(t, connectedAt)
 	require.Empty(t, oauthState)
 	require.Equal(t, "true", sendResponses)
-	require.Equal(t, "xoxb-123", svc.resolveBotToken(retrytest.Context()))
-	status, err := svc.GetConnectionStatus(retrytest.Context())
+	require.Equal(t, "xoxb-123", svc.resolveBotToken(ctx))
+	status, err := svc.GetConnectionStatus(ctx)
 	require.NoError(t, err)
 	require.True(t, status.Connected)
 	require.Equal(t, SlackBotTokenSourceOAuth, status.BotTokenSource)
+}
+
+func TestSlackService_HandleOAuthCallbackSecondaryOrganization(t *testing.T) {
+	env := teststores.New(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	require.NoError(t, env.Settings.SetMany(ctx, map[string]string{SlackSettingClientID: "second-client", SlackSettingClientSecret: "secret", SlackSettingOAuthState: "second-state"}))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"ok":true,"access_token":"second-token","bot_user_id":"U123","team":{"id":"T123","name":"Second"}}`)
+	}))
+	defer srv.Close()
+	svc := NewSlackService(env.Settings, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	svc.oauthBaseURL = srv.URL
+	svc.running = true
+	require.NoError(t, svc.HandleOAuthCallback(ctx, "code", "second-state", "http://localhost/channels/slack/callback"))
+	require.True(t, svc.running, "callback must leave the default organization's socket alone")
+	token, err := env.Settings.Get(ctx, SlackSettingBotToken)
+	require.NoError(t, err)
+	require.Equal(t, "second-token", token)
+	token, err = env.Settings.Get(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), SlackSettingBotToken)
+	require.NoError(t, err)
+	require.Empty(t, token)
 }
 
 func TestSlackService_HandleOAuthCallbackFailurePreservesPreviousConfiguration(t *testing.T) {
@@ -216,7 +242,7 @@ func TestSlackService_HandleOAuthCallbackFailurePreservesPreviousConfiguration(t
 
 	for _, failedKey := range failedKeys {
 		t.Run(failedKey, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			db := teststores.New(t)
 			settingsRepo := db.Settings
 			previous := map[string]string{
@@ -271,7 +297,7 @@ func TestSlackService_HandleOAuthCallbackFailurePreservesPreviousConfiguration(t
 }
 
 func TestSlackService_HandleOAuthCallbackMissingIdentityPreservesPreviousConfiguration(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
 	require.NoError(t, settingsRepo.SetMany(ctx, map[string]string{
@@ -303,14 +329,15 @@ func TestSlackService_HandleOAuthCallbackMissingIdentityPreservesPreviousConfigu
 }
 
 func TestSlackService_HandleOAuthCallbackInvalidState(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingClientID, "cid"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingClientSecret, "secret"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingOAuthState, "expected-state"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientID, "cid"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientSecret, "secret"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingOAuthState, "expected-state"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	err := svc.HandleOAuthCallback(context.Background(), "code-1", "wrong-state", "http://localhost:8080/channels/slack/callback")
+	err := svc.HandleOAuthCallback(ctx, "code-1", "wrong-state", "http://localhost:8080/channels/slack/callback")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "invalid oauth state")
 }
@@ -337,7 +364,7 @@ func slackSocketMessageEvent(envelopeID, timestamp string) socketmode.Event {
 func newSlackSocketIngressTestService(t *testing.T) (*SlackService, *teststores.Env, persistence.TaskStore, persistence.ExecutionStore, persistence.ThreadInputStore, persistence.SlackInboundReceiptStore, string) {
 	t.Helper()
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
 	llmConfigRepo := db.LLMConfigs
@@ -352,6 +379,7 @@ func newSlackSocketIngressTestService(t *testing.T) (*SlackService, *teststores.
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, db.SlackUserProjects, db.SlackTaskContexts, nil)
 	svc.SetThreadInputRepo(threadInputRepo)
@@ -395,7 +423,7 @@ func TestSlackInboundReceiptHandoffIsAtomicAndIdempotent(t *testing.T) {
 
 func TestSlackService_SocketEventAuthorizationFailureRedelivery(t *testing.T) {
 	svc, db, taskRepo, _, _, _, projectID := newSlackSocketIngressTestService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	svc.slackAuthRepo = db.SlackAuth
 	require.NoError(t, svc.slackAuthRepo.Create(ctx, &models.SlackAuthorizedUser{
 		ProjectID: projectID, SlackUserID: "U1", DisplayName: "Authorized user", AddedBy: "test",
@@ -453,7 +481,7 @@ func TestSlackService_SocketEventFirstTurnAttachmentPersistenceFailureRedelivery
 		}
 		return strings.Join(refs, "\n"), nil
 	}, attachmentcontext.ChatProjectKey(projectID))
-	require.NoError(t, source.Load(context.Background()))
+	require.NoError(t, source.Load(testOrgContext(t)))
 	require.Empty(t, source.References(context.Background()))
 	acks := 0
 	svc.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
@@ -477,9 +505,9 @@ func TestSlackService_SocketEventFirstTurnAttachmentPersistenceFailureRedelivery
 	eventsAPI.InnerEvent.Data = message
 	event.Data = eventsAPI
 
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(testOrgContext(t), nil, event)
 	require.Equal(t, 0, acks, "attachment persistence failure must remain retryable")
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(testOrgContext(t), projectID, "")
 	require.NoError(t, err)
 	require.Empty(t, tasks)
 	received, err := receiptRepo.Exists(context.Background(), slackIncomingEventKey("T1", "D1", "1710000000.400000", "U1"))
@@ -493,24 +521,24 @@ func TestSlackService_SocketEventFirstTurnAttachmentPersistenceFailureRedelivery
 
 	chatAttachmentRepo := db.ChatAttachments
 	svc.SetChatAttachmentRepo(chatAttachmentRepo)
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(testOrgContext(t), nil, event)
 	require.Equal(t, 1, acks)
 	require.Equal(t, 2, downloads)
-	tasks, err = taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err = taskRepo.ListByProject(testOrgContext(t), projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
-	executions, err := svc.execRepo.ListByTask(context.Background(), tasks[0].ID)
+	executions, err := svc.execRepo.ListByTask(testOrgContext(t), tasks[0].ID)
 	require.NoError(t, err)
 	require.Len(t, executions, 1)
-	attachments, err := chatAttachmentRepo.ListByExecution(context.Background(), executions[0].ID)
+	attachments, err := chatAttachmentRepo.ListByExecution(testOrgContext(t), executions[0].ID)
 	require.NoError(t, err)
 	require.Len(t, attachments, 1)
 	require.FileExists(t, attachments[0].FilePath)
-	require.Contains(t, source.References(context.Background()), "evidence.txt")
+	require.Contains(t, source.References(testOrgContext(t)), "evidence.txt")
 	require.Equal(t, 2, loads, "successful handoff must refresh the existing source")
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(testOrgContext(t), nil, event)
 	require.Equal(t, 2, downloads, "duplicate events must not download again")
-	require.Contains(t, source.References(context.Background()), "evidence.txt")
+	require.Contains(t, source.References(testOrgContext(t)), "evidence.txt")
 	require.Equal(t, 2, loads, "duplicate events must not invalidate the source")
 }
 
@@ -543,9 +571,9 @@ func TestSlackService_SocketEventRepeatedAttachmentDownloadFailureRedelivery(t *
 	eventKey := slackIncomingEventKey("T1", "D1", "1710000000.410000", "U1")
 
 	for attempt := 0; attempt < 2; attempt++ {
-		svc.handleSocketEvent(context.Background(), nil, event)
+		svc.handleSocketEvent(testOrgContext(t), nil, event)
 		require.Equal(t, 0, acks)
-		tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+		tasks, err := taskRepo.ListByProject(testOrgContext(t), projectID, "")
 		require.NoError(t, err)
 		require.Empty(t, tasks, "download failures must not persist retry-visible failure turns")
 		received, err := receiptRepo.Exists(context.Background(), eventKey)
@@ -556,16 +584,16 @@ func TestSlackService_SocketEventRepeatedAttachmentDownloadFailureRedelivery(t *
 	recovered = true
 	chatAttachmentRepo := db.ChatAttachments
 	svc.SetChatAttachmentRepo(chatAttachmentRepo)
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(testOrgContext(t), nil, event)
 	require.Equal(t, 1, acks)
 	require.Equal(t, 3, downloads)
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(testOrgContext(t), projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
-	executions, err := svc.execRepo.ListByTask(context.Background(), tasks[0].ID)
+	executions, err := svc.execRepo.ListByTask(testOrgContext(t), tasks[0].ID)
 	require.NoError(t, err)
 	require.Len(t, executions, 1)
-	attachments, err := chatAttachmentRepo.ListByExecution(context.Background(), executions[0].ID)
+	attachments, err := chatAttachmentRepo.ListByExecution(testOrgContext(t), executions[0].ID)
 	require.NoError(t, err)
 	require.Len(t, attachments, 1)
 	require.FileExists(t, attachments[0].FilePath)
@@ -573,7 +601,7 @@ func TestSlackService_SocketEventRepeatedAttachmentDownloadFailureRedelivery(t *
 	require.NoError(t, err)
 	require.True(t, received)
 
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(testOrgContext(t), nil, event)
 	require.Equal(t, 2, acks)
 	require.Equal(t, 3, downloads, "durable duplicate must not download or create another turn")
 }
@@ -588,13 +616,14 @@ func waitForSlackFirstTurnCleanup(t *testing.T, svc *SlackService, taskRepo pers
 		_, processing := svc.processingMessageEvents[eventKey]
 		return !cleaning && !processing
 	}, 5*time.Second, 10*time.Millisecond, "cleanup must release the event for redelivery")
-	tasks, err := taskRepo.ListByProject(t.Context(), projectID, "")
+	tasks, err := taskRepo.ListByProject(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), projectID, "")
 	require.NoError(t, err)
 	require.Empty(t, tasks, "cleanup must remove the provisional task before releasing the event")
 }
 
 func TestSlackService_SocketEventFirstTurnPersistenceFailureRedelivery(t *testing.T) {
 	svc, _, taskRepo, execRepo, _, _, projectID := newSlackSocketIngressTestService(t)
+	sender := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	acks := 0
 	attempts := 0
 	svc.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
@@ -607,28 +636,28 @@ func TestSlackService_SocketEventFirstTurnPersistenceFailureRedelivery(t *testin
 	}
 
 	event := slackSocketMessageEvent("E1", "1710000000.100000")
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	require.Equal(t, 0, acks)
 	waitForSlackFirstTurnCleanup(t, svc, taskRepo, projectID, slackIncomingEventKey("T1", "D1", "1710000000.100000", "U1"))
 
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	require.Equal(t, 1, acks)
 	require.Equal(t, 2, attempts)
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(sender, projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	require.Equal(t, 2, acks)
 	require.Equal(t, 2, attempts)
-	tasks, err = taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err = taskRepo.ListByProject(sender, projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 }
 
 func TestSlackService_SocketEventAppMentionFailureAllowsMatchingMessageEventHandoff(t *testing.T) {
 	svc, _, taskRepo, execRepo, _, _, projectID := newSlackSocketIngressTestService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	require.NoError(t, svc.settingsRepo.Set(ctx, SlackSettingBotUserID, "UBOT"))
 
 	acks := 0
@@ -698,7 +727,7 @@ func TestSlackService_SocketEventAppMentionFailureAllowsMatchingMessageEventHand
 
 func TestSlackService_SocketEventQueuedTurnPersistenceFailureRedelivery(t *testing.T) {
 	svc, _, taskRepo, execRepo, threadInputRepo, _, projectID := newSlackSocketIngressTestService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	agent, err := svc.llmConfigRepo.GetDefault(ctx)
 	require.NoError(t, err)
 	activeTask := &models.Task{ProjectID: projectID, Title: "active", Prompt: "active", Category: models.CategoryChat, Status: models.StatusRunning, AgentID: &agent.ID}
@@ -750,8 +779,8 @@ func TestSlackService_SocketEventSuccessfulRedeliveryIsAcknowledgedWithoutDuplic
 	}
 
 	event := slackSocketMessageEvent("E1", "1710000000.100000")
-	svc.handleSocketEvent(context.Background(), nil, event)
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), nil, event)
+	svc.handleSocketEvent(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), nil, event)
 
 	require.Equal(t, 2, acks, "a previously accepted redelivery is terminally acknowledged")
 	require.Equal(t, 1, accepted)
@@ -762,7 +791,7 @@ func TestSlackService_SocketEventSuccessfulRedeliveryAfterRestartIsAcknowledgedW
 	acks := 0
 	svc.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
 	event := slackSocketMessageEvent("E1", "1710000000.100000")
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(testOrgContext(t), nil, event)
 	require.Equal(t, 1, acks)
 
 	restarted := NewSlackService(svc.settingsRepo, svc.projectRepo, svc.llmConfigRepo, svc.taskRepo, svc.execRepo, svc.scheduleRepo, svc.taskSvc, svc.llmSvc, svc.workerSvc, svc.slackUserProjectRepo, svc.slackTaskContextRepo, svc.slackAuthRepo)
@@ -770,10 +799,10 @@ func TestSlackService_SocketEventSuccessfulRedeliveryAfterRestartIsAcknowledgedW
 	restarted.SetSlackInboundReceiptRepo(receiptRepo)
 	restarted.postMessageFn = func(string, string, string) (string, error) { return "", nil }
 	restarted.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
-	restarted.handleSocketEvent(context.Background(), nil, event)
+	restarted.handleSocketEvent(testOrgContext(t), nil, event)
 
 	require.Equal(t, 2, acks)
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(testOrgContext(t), projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 }
@@ -792,16 +821,16 @@ func TestSlackService_SocketEventProjectLookupFailureIsNotAcknowledgedAndCanRetr
 	svc.handleSocketEvent(failedCtx, nil, event)
 	require.Equal(t, 0, acks)
 
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(testOrgContext(t), nil, event)
 	require.Equal(t, 1, acks)
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(testOrgContext(t), projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 }
 
 func TestSlackService_SocketEventBotUserIDLookupFailureDoesNotAcknowledgeChannelMention(t *testing.T) {
 	svc, db, taskRepo, _, _, _, projectID := newSlackSocketIngressTestService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	require.NoError(t, svc.settingsRepo.Set(ctx, SlackSettingBotUserID, "UBOT"))
 	svc.preACKTimeout = 30 * time.Millisecond
 	acks := 0
@@ -890,7 +919,7 @@ func TestSlackService_SocketEventPreACKDeadlineBoundsSettingsAndReceiptReads(t *
 
 func TestSlackService_FileInfoTokenLookupRespectsRequestCancellation(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := db.Settings
 	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotTokenSource, SlackBotTokenSourceManual))
 	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotTokenOverride, "xoxb-test"))
@@ -941,7 +970,7 @@ func TestSlackService_SocketEventPreACKFailureCallbackDoesNotBlock(t *testing.T)
 
 	done := make(chan struct{})
 	go func() {
-		svc.handleSocketEvent(context.Background(), nil, slackSocketMessageEvent("E1", "1710000000.100000"))
+		svc.handleSocketEvent(testOrgContext(t), nil, slackSocketMessageEvent("E1", "1710000000.100000"))
 		close(done)
 	}()
 
@@ -961,7 +990,7 @@ func TestSlackService_SocketEventPreACKFailureCallbackDoesNotBlock(t *testing.T)
 	close(releaseCallback)
 	require.Equal(t, 0, acks)
 	require.Eventually(t, func() bool {
-		tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+		tasks, err := taskRepo.ListByProject(testOrgContext(t), projectID, "")
 		return err == nil && len(tasks) == 0
 	}, time.Second, 10*time.Millisecond, "asynchronous failure cleanup must remove the provisional task")
 }
@@ -1000,7 +1029,7 @@ func TestSlackService_SocketEventAttachmentPublicationFailureCallbackDoesNotBloc
 
 	done := make(chan struct{})
 	go func() {
-		svc.handleSocketEvent(context.Background(), nil, event)
+		svc.handleSocketEvent(testOrgContext(t), nil, event)
 		close(done)
 	}()
 
@@ -1019,14 +1048,49 @@ func TestSlackService_SocketEventAttachmentPublicationFailureCallbackDoesNotBloc
 	}
 	close(releaseCallback)
 	require.Equal(t, 0, acks)
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(testOrgContext(t), projectID, "")
 	require.NoError(t, err)
 	require.Empty(t, tasks)
 }
 
+func TestSlackService_CleanupStopsOnPermissionDenial(t *testing.T) {
+	for _, denial := range []error{persistence.ErrProjectDenied, persistence.ErrOrgDenied} {
+		t.Run(denial.Error(), func(t *testing.T) {
+			svc := &SlackService{cleanupRetryDelay: time.Millisecond}
+			msg := slackIncomingMessage{EventKey: "event"}
+			claimed, _ := svc.claimIncomingMessage(msg)
+			require.True(t, claimed)
+			svc.beginIncomingMessageCleanup(msg)
+			actor := models.Principal{UserID: "sender", OrgID: "other"}
+			binding := models.SlackIngressIdentity{UserID: actor.UserID, EventKey: msg.EventKey, ProjectID: "project"}
+			ctx, cancel := context.WithCancel(models.WithSlackIngressIdentity(models.WithPrincipal(t.Context(), actor), binding))
+			cancel()
+			attempts := 0
+			svc.deleteProvisionalTaskFn = func(ctx context.Context, id string) error {
+				attempts++
+				require.Equal(t, 1, attempts)
+				require.Equal(t, "provisional", id)
+				require.NoError(t, ctx.Err())
+				principal, _ := models.PrincipalFromContext(ctx)
+				require.Equal(t, actor, principal)
+				identity, _ := models.SlackIngressIdentityFromContext(ctx)
+				require.Equal(t, binding, identity)
+				return fmt.Errorf("delete: %w", denial)
+			}
+			svc.cleanupProvisionalTask(ctx, msg, "provisional", "test")
+			require.Equal(t, 1, attempts)
+			require.Empty(t, svc.cleanupMessageEvents)
+			claimed, _ = svc.claimIncomingMessage(msg)
+			require.True(t, claimed)
+		})
+	}
+}
+
 func TestSlackService_SocketEventDeadlineCleanupDoesNotBlockAndRemovesProvisionalTask(t *testing.T) {
 	svc, db, taskRepo, execRepo, _, _, projectID := newSlackSocketIngressTestService(t)
-	svc.preACKTimeout = 30 * time.Millisecond
+	sender := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	// Use the production deadline so instrumented SQLite reaches the blocked write.
+	svc.preACKTimeout = slackPreACKTimeout
 	acks := 0
 	svc.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
 
@@ -1050,7 +1114,7 @@ func TestSlackService_SocketEventDeadlineCleanupDoesNotBlockAndRemovesProvisiona
 	// cleanup did not block it; the generous waits below only bound a hung test.
 	done := make(chan struct{})
 	go func() {
-		svc.handleSocketEvent(context.Background(), nil, slackSocketMessageEvent("E1", "1710000000.100000"))
+		svc.handleSocketEvent(sender, nil, slackSocketMessageEvent("E1", "1710000000.100000"))
 		close(done)
 	}()
 
@@ -1070,7 +1134,7 @@ func TestSlackService_SocketEventDeadlineCleanupDoesNotBlockAndRemovesProvisiona
 
 	redeliveryDone := make(chan struct{})
 	go func() {
-		svc.handleSocketEvent(context.Background(), nil, slackSocketMessageEvent("E1-redelivery", "1710000000.100000"))
+		svc.handleSocketEvent(sender, nil, slackSocketMessageEvent("E1-redelivery", "1710000000.100000"))
 		close(redeliveryDone)
 	}()
 	select {
@@ -1083,18 +1147,17 @@ func TestSlackService_SocketEventDeadlineCleanupDoesNotBlockAndRemovesProvisiona
 
 	require.NoError(t, blockingTx())
 	waitForSlackFirstTurnCleanup(t, svc, taskRepo, projectID, slackIncomingEventKey("T1", "D1", "1710000000.100000", "U1"))
-	// The short deadline above exercises cancellation, not normal persistence.
-	svc.preACKTimeout = slackPreACKTimeout
-	svc.handleSocketEvent(context.Background(), nil, slackSocketMessageEvent("E1-retry", "1710000000.100000"))
+	svc.handleSocketEvent(sender, nil, slackSocketMessageEvent("E1-retry", "1710000000.100000"))
 	require.Equal(t, 1, acks)
 	require.Equal(t, 2, attempts)
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(sender, projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 }
 
 func TestSlackService_SocketEventCleanupFailureRetainsRetryAdmissionUntilCompensationSucceeds(t *testing.T) {
 	svc, _, taskRepo, execRepo, _, _, projectID := newSlackSocketIngressTestService(t)
+	sender := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	svc.cleanupRetryDelay = 5 * time.Millisecond
 	acks := 0
 	persistAttempts := 0
@@ -1123,7 +1186,7 @@ func TestSlackService_SocketEventCleanupFailureRetainsRetryAdmissionUntilCompens
 	}
 
 	event := slackSocketMessageEvent("E1", "1710000000.100000")
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	select {
 	case <-firstDeleteFailed:
 	case <-time.After(250 * time.Millisecond):
@@ -1135,17 +1198,17 @@ func TestSlackService_SocketEventCleanupFailureRetainsRetryAdmissionUntilCompens
 		t.Fatal("cleanup was not retried autonomously")
 	}
 
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	require.Equal(t, 0, acks)
 	require.Equal(t, 1, persistAttempts, "redelivery must remain excluded after cleanup failure")
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(sender, projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1, "failed cleanup must not release admission while the provisional task remains")
 
 	close(releaseDelete)
 	waitForSlackFirstTurnCleanup(t, svc, taskRepo, projectID, slackIncomingEventKey("T1", "D1", "1710000000.100000", "U1"))
 
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(sender, nil, event)
 	require.Equal(t, 1, acks)
 	require.Equal(t, 2, persistAttempts)
 }
@@ -1161,7 +1224,7 @@ func TestSlackService_SocketEventAttachmentStagingAndCleanupRespectPreACKDeadlin
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _, taskRepo, execRepo, _, _, projectID := newSlackSocketIngressTestService(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			if tc.blockStage {
 				agent, err := svc.llmConfigRepo.GetDefault(ctx)
 				require.NoError(t, err)
@@ -1225,9 +1288,9 @@ func TestSlackService_SocketEventRestartAfterFirstTurnPartialPersistenceLeavesNo
 		return fmt.Errorf("simulated process interruption before execution persistence")
 	}
 	event := slackSocketMessageEvent("E-restart", "1710000000.300000")
-	svc.handleSocketEvent(context.Background(), nil, event)
+	svc.handleSocketEvent(testOrgContext(t), nil, event)
 	require.Equal(t, 0, acks)
-	tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err := taskRepo.ListByProject(testOrgContext(t), projectID, "")
 	require.NoError(t, err)
 	require.Empty(t, tasks, "atomic first-turn failure must not leave a provisional task")
 
@@ -1237,17 +1300,17 @@ func TestSlackService_SocketEventRestartAfterFirstTurnPartialPersistenceLeavesNo
 	restarted.SetChatAttachmentRepo(db.ChatAttachments)
 	restarted.postMessageFn = func(string, string, string) (string, error) { return "", nil }
 	restarted.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
-	restarted.handleSocketEvent(context.Background(), nil, event)
+	restarted.handleSocketEvent(testOrgContext(t), nil, event)
 
 	require.Equal(t, 1, acks)
-	tasks, err = taskRepo.ListByProject(context.Background(), projectID, "")
+	tasks, err = taskRepo.ListByProject(testOrgContext(t), projectID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 }
 
 func TestRunChannelChatFirstTurnDeadlineCleanupUsesNonCancelledContext(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	project := &models.Project{Name: "deadline cleanup"}
@@ -1343,7 +1406,7 @@ func TestSlackService_SocketEventTerminallyAcknowledgesSupportedEventsWithoutSta
 			},
 		},
 	} {
-		svc.handleSocketEvent(context.Background(), nil, event)
+		svc.handleSocketEvent(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), nil, event)
 	}
 
 	require.Equal(t, 2, acks)
@@ -1351,9 +1414,10 @@ func TestSlackService_SocketEventTerminallyAcknowledgesSupportedEventsWithoutSta
 }
 
 func TestSlackService_EventFilteringAcceptsDMAppMentionsAndChannelMessageMentions(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotUserID, "UBOT"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotUserID, "UBOT"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	var received []slackIncomingMessage
@@ -1361,20 +1425,20 @@ func TestSlackService_EventFilteringAcceptsDMAppMentionsAndChannelMessageMention
 		received = append(received, msg)
 	}
 
-	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+	svc.handleAppMention(ctx, "T1", slackevents.AppMentionEvent{
 		User:      "U1",
 		Channel:   "C1",
 		Text:      "<@UBOT> hello from mention",
 		TimeStamp: "1710000000.100000",
 	})
-	svc.handleMessageEvent(context.Background(), "T1", slackevents.MessageEvent{
+	svc.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{
 		ChannelType: "im",
 		User:        "U2",
 		Channel:     "D1",
 		Text:        "hello from dm",
 		TimeStamp:   "1710000001.100000",
 	})
-	svc.handleMessageEvent(context.Background(), "T1", slackevents.MessageEvent{
+	svc.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{
 		ChannelType: "channel",
 		User:        "U3",
 		Channel:     "C2",
@@ -1393,9 +1457,10 @@ func TestSlackService_EventFilteringAcceptsDMAppMentionsAndChannelMessageMention
 }
 
 func TestSlackService_EventFilteringDedupesAppMentionAndMessageEventForSameSlackMessage(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotUserID, "UBOT"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotUserID, "UBOT"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	var received []slackIncomingMessage
@@ -1403,13 +1468,13 @@ func TestSlackService_EventFilteringDedupesAppMentionAndMessageEventForSameSlack
 		received = append(received, msg)
 	}
 
-	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+	svc.handleAppMention(ctx, "T1", slackevents.AppMentionEvent{
 		User:      "U1",
 		Channel:   "C1",
 		Text:      "<@UBOT> look at this",
 		TimeStamp: "1710000000.100000",
 	})
-	svc.handleMessageEvent(context.Background(), "T1", slackevents.MessageEvent{
+	svc.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{
 		ChannelType: "channel",
 		User:        "U1",
 		Channel:     "C1",
@@ -1422,9 +1487,10 @@ func TestSlackService_EventFilteringDedupesAppMentionAndMessageEventForSameSlack
 }
 
 func TestSlackService_EventFilteringIgnoresBotSelfAndNonDMMessages(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotUserID, "UBOT"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotUserID, "UBOT"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	called := false
@@ -1432,33 +1498,33 @@ func TestSlackService_EventFilteringIgnoresBotSelfAndNonDMMessages(t *testing.T)
 		called = true
 	}
 
-	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+	svc.handleAppMention(ctx, "T1", slackevents.AppMentionEvent{
 		User:      "UBOT",
 		Channel:   "C1",
 		Text:      "<@UBOT> should ignore",
 		TimeStamp: "1710000000.100000",
 	})
-	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+	svc.handleAppMention(ctx, "T1", slackevents.AppMentionEvent{
 		User:      "U1",
 		Channel:   "C1",
 		BotID:     "B1",
 		Text:      "<@UBOT> should ignore",
 		TimeStamp: "1710000000.100000",
 	})
-	svc.handleMessageEvent(context.Background(), "T1", slackevents.MessageEvent{
+	svc.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{
 		ChannelType: "channel",
 		User:        "U1",
 		Channel:     "C2",
 		Text:        "public channel message",
 	})
-	svc.handleMessageEvent(context.Background(), "T1", slackevents.MessageEvent{
+	svc.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{
 		ChannelType: "im",
 		User:        "U1",
 		Channel:     "D1",
 		SubType:     "message_changed",
 		Text:        "edited",
 	})
-	svc.handleMessageEvent(context.Background(), "T1", slackevents.MessageEvent{
+	svc.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{
 		ChannelType: "im",
 		User:        "UBOT",
 		Channel:     "D2",
@@ -1470,7 +1536,7 @@ func TestSlackService_EventFilteringIgnoresBotSelfAndNonDMMessages(t *testing.T)
 
 func TestSlackService_RuntimeCreateTaskTool_CreatedTasksGetSlackOriginAndContext(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -1488,6 +1554,7 @@ func TestSlackService_RuntimeCreateTaskTool_CreatedTasksGetSlackOriginAndContext
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, execRepo, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
@@ -1565,7 +1632,7 @@ func TestSlackService_RuntimeCreateTaskTool_CreatedTasksGetSlackOriginAndContext
 
 func TestSlackService_RuntimeListAlertsTool_Handled(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -1584,6 +1651,7 @@ func TestSlackService_RuntimeListAlertsTool_Handled(t *testing.T) {
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
@@ -1601,7 +1669,7 @@ func TestSlackService_RuntimeListAlertsTool_Handled(t *testing.T) {
 
 func TestSlackService_NotificationLifecycleRuntimeUsesPersistedChannelTask(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	project := &models.Project{Name: "Slack Notification Lifecycle"}
@@ -1627,7 +1695,7 @@ func TestSlackService_NotificationLifecycleRuntimeUsesPersistedChannelTask(t *te
 
 func TestSlackService_RuntimeExecutorHandlesAllDefinedTools(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -1646,6 +1714,7 @@ func TestSlackService_RuntimeExecutorHandlesAllDefinedTools(t *testing.T) {
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
@@ -1669,7 +1738,7 @@ func TestSlackService_RuntimeExecutorHandlesAllDefinedTools(t *testing.T) {
 
 func TestSlackService_ProcessIncomingMessage_AuthorizationEnforced(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -1688,6 +1757,7 @@ func TestSlackService_ProcessIncomingMessage_AuthorizationEnforced(t *testing.T)
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, slackAuthRepo)
@@ -1724,7 +1794,7 @@ func TestSlackService_ProcessIncomingMessage_AuthorizationEnforced(t *testing.T)
 
 func TestSlackService_CheckAuthorization_FallsBackToAnyProject(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	settingsRepo := env.Settings
@@ -1751,7 +1821,7 @@ func TestSlackService_CheckAuthorization_FallsBackToAnyProject(t *testing.T) {
 func TestSlackService_CheckAuthorizationRejectedActiveProjectUsesSingleLookup(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := db.Projects
 	settingsRepo := db.Settings
 	slackAuthRepo := db.SlackAuth
@@ -1804,7 +1874,7 @@ func seedSlackAuthorizedUsers(tb testing.TB, env *teststores.Env, projectID, use
 
 func TestSlackService_CheckAuthorization_NoUsersConfiguredDenyAll(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	settingsRepo := env.Settings
@@ -1821,7 +1891,7 @@ func TestSlackService_CheckAuthorization_NoUsersConfiguredDenyAll(t *testing.T) 
 
 func TestSlackService_SendTaskCompletionNotification(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -1881,7 +1951,7 @@ func TestSlackService_SendTaskCompletionNotification(t *testing.T) {
 
 func TestSlackService_ProcessIncomingMessage_QueuesWhenChatActive(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -1907,6 +1977,7 @@ func TestSlackService_ProcessIncomingMessage_QueuesWhenChatActive(t *testing.T) 
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	svc.SetThreadInputRepo(threadInputRepo)
@@ -1937,7 +2008,7 @@ func TestSlackService_ProcessIncomingMessage_QueuesWhenChatActive(t *testing.T) 
 
 func TestSlackService_ProcessIncomingMessage_UsesSharedChannelChatRunner(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -1957,6 +2028,7 @@ func TestSlackService_ProcessIncomingMessage_UsesSharedChannelChatRunner(t *test
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	svc.setActiveProject(ctx, "T1", "U1", project.ID)
@@ -1995,7 +2067,7 @@ func TestSlackService_ProcessIncomingMessage_UsesSharedChannelChatRunner(t *test
 
 func TestSlackService_SendToTaskUsesSharedRunnerAndQueuesActiveTask(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
@@ -2013,6 +2085,7 @@ func TestSlackService_SendToTaskUsesSharedRunnerAndQueuesActiveTask(t *testing.T
 	require.NotNil(t, agent)
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	svc.SetThreadInputRepo(threadInputRepo)
@@ -2066,7 +2139,7 @@ func TestSlackService_SendToTaskUsesSharedRunnerAndQueuesActiveTask(t *testing.T
 
 func TestSlackService_SendToTask_QueuesDuringStartingFirstTurnBeforeExecutionExists(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
@@ -2084,6 +2157,7 @@ func TestSlackService_SendToTask_QueuesDuringStartingFirstTurnBeforeExecutionExi
 	require.NotNil(t, agent)
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	svc.SetThreadInputRepo(threadInputRepo)
@@ -2115,7 +2189,7 @@ func TestSlackService_SendToTask_QueuesDuringStartingFirstTurnBeforeExecutionExi
 
 func TestSlackService_SendChatResponse_SendsChatTaskOutput(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	settingsRepo := env.Settings
@@ -2144,7 +2218,7 @@ func TestSlackService_SendChatResponse_SendsChatTaskOutput(t *testing.T) {
 // that always returned "task goal tools are unavailable on Slack".
 func TestSlackService_GoalTools_SetGetClearPauseResume(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -2152,6 +2226,7 @@ func TestSlackService_GoalTools_SetGetClearPauseResume(t *testing.T) {
 	taskGoalRepo := env.TaskGoals
 	settingsRepo := env.Settings
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	goalSvc := NewTaskGoalService(taskGoalRepo, taskRepo, nil)
 
@@ -2209,7 +2284,7 @@ func TestSlackService_GoalTools_SetGetClearPauseResume(t *testing.T) {
 // rather than panicking.
 func TestSlackService_GoalTools_UnavailableWithoutService(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -2237,7 +2312,7 @@ func TestSlackService_GoalTools_UnavailableWithoutService(t *testing.T) {
 // (previously blocked by the unavailable stub).
 func TestSlackService_GoalTools_MarkAchievedReportBlocked(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -2245,6 +2320,7 @@ func TestSlackService_GoalTools_MarkAchievedReportBlocked(t *testing.T) {
 	taskGoalRepo := env.TaskGoals
 	settingsRepo := env.Settings
 	workerSvc := NewWorkerService(nil, 0, projectRepo)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	goalSvc := NewTaskGoalService(taskGoalRepo, taskRepo, nil)
 
@@ -2325,13 +2401,14 @@ func TestSlackService_SendOutboundMessage_MissingTokenReturnsCleanError(t *testi
 }
 
 func TestSlackService_ConnectURLIncludesFilesReadScope(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingClientID, "cid"))
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingClientSecret, "secret"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientID, "cid"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingClientSecret, "secret"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	authURL, err := svc.ConnectURL(context.Background(), "http://localhost/callback")
+	authURL, err := svc.ConnectURL(ctx, "http://localhost/callback")
 	require.NoError(t, err)
 
 	parsed, err := url.Parse(authURL)
@@ -2342,15 +2419,16 @@ func TestSlackService_ConnectURLIncludesFilesReadScope(t *testing.T) {
 }
 
 func TestSlackService_EventFilteringPreservesFileMetadata(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotUserID, "UBOT"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotUserID, "UBOT"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	var received []slackIncomingMessage
 	svc.processIncomingMessageFn = func(msg slackIncomingMessage) { received = append(received, msg) }
 
-	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+	svc.handleAppMention(ctx, "T1", slackevents.AppMentionEvent{
 		User:      "U1",
 		Channel:   "C1",
 		Text:      "<@UBOT> what is this?",
@@ -2364,7 +2442,7 @@ func TestSlackService_EventFilteringPreservesFileMetadata(t *testing.T) {
 		}},
 	})
 
-	svc.handleMessageEvent(context.Background(), "T1", slackevents.MessageEvent{
+	svc.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{
 		ChannelType: "im",
 		SubType:     "file_share",
 		User:        "U2",
@@ -2379,7 +2457,7 @@ func TestSlackService_EventFilteringPreservesFileMetadata(t *testing.T) {
 			URLPrivateDownload: "https://files.slack.test/dm-shot.png",
 		}}},
 	})
-	svc.handleMessageEvent(context.Background(), "T1", slackevents.MessageEvent{
+	svc.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{
 		ChannelType: "channel",
 		SubType:     "file_share",
 		User:        "U3",
@@ -2394,7 +2472,7 @@ func TestSlackService_EventFilteringPreservesFileMetadata(t *testing.T) {
 			URLPrivateDownload: "https://files.slack.test/channel-shot.png",
 		}}},
 	})
-	svc.handleMessageEvent(context.Background(), "T1", slackevents.MessageEvent{
+	svc.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{
 		ChannelType: "channel",
 		SubType:     "file_share",
 		User:        "U4",
@@ -2423,15 +2501,16 @@ func TestSlackService_EventFilteringPreservesFileMetadata(t *testing.T) {
 }
 
 func TestSlackService_EventFilteringAcceptsAttachmentOnlyMessages(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotUserID, "UBOT"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotUserID, "UBOT"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	var received []slackIncomingMessage
 	svc.processIncomingMessageFn = func(msg slackIncomingMessage) { received = append(received, msg) }
 
-	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+	svc.handleAppMention(ctx, "T1", slackevents.AppMentionEvent{
 		User:      "U1",
 		Channel:   "C1",
 		Text:      "<@UBOT>",
@@ -2444,7 +2523,7 @@ func TestSlackService_EventFilteringAcceptsAttachmentOnlyMessages(t *testing.T) 
 			URLPrivateDownload: "https://files.slack.test/mention-only.png",
 		}},
 	})
-	svc.handleMessageEvent(context.Background(), "T1", slackevents.MessageEvent{
+	svc.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{
 		ChannelType: "im",
 		SubType:     "file_share",
 		User:        "U2",
@@ -2468,15 +2547,16 @@ func TestSlackService_EventFilteringAcceptsAttachmentOnlyMessages(t *testing.T) 
 }
 
 func TestSlackService_EventFilteringPreservesAttachmentAndBlockFileReferences(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotUserID, "UBOT"))
+	require.NoError(t, settingsRepo.Set(ctx, SlackSettingBotUserID, "UBOT"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	var received []slackIncomingMessage
 	svc.processIncomingMessageFn = func(msg slackIncomingMessage) { received = append(received, msg) }
 
-	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+	svc.handleAppMention(ctx, "T1", slackevents.AppMentionEvent{
 		User:      "U1",
 		Channel:   "C1",
 		Text:      "<@UBOT> what is this?",
@@ -2501,13 +2581,13 @@ func TestSlackService_EventFilteringPreservesAttachmentAndBlockFileReferences(t 
 func TestSlackService_AppMentionBlockURLDoesNotDuplicateUploadedFile(t *testing.T) {
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotUserID, "UBOT"))
+	require.NoError(t, settingsRepo.Set(testOrgContext(t), SlackSettingBotUserID, "UBOT"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	var received []slackIncomingMessage
 	svc.processIncomingMessageFn = func(msg slackIncomingMessage) { received = append(received, msg) }
 
-	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+	svc.handleAppMention(testOrgContext(t), "T1", slackevents.AppMentionEvent{
 		User:      "U1",
 		Channel:   "C1",
 		Text:      "<@UBOT> compare these screenshots",
@@ -2644,7 +2724,7 @@ func TestSlackService_EventFilteringIgnoresExternalAttachmentImageURLs(t *testin
 
 func TestSlackService_ProcessIncomingMessage_DownloadsPersistsAndPassesImageAttachment(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, chatAttachmentRepo, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Attachment Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -2663,6 +2743,7 @@ func TestSlackService_ProcessIncomingMessage_DownloadsPersistsAndPassesImageAtta
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -2717,7 +2798,7 @@ func TestSlackService_ProcessIncomingMessage_DownloadsPersistsAndPassesImageAtta
 
 func TestSlackService_ProcessIncomingMessage_SelectsVisionAgentForImageAttachment(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, chatAttachmentRepo, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Vision Routing Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -2750,6 +2831,7 @@ func TestSlackService_ProcessIncomingMessage_SelectsVisionAgentForImageAttachmen
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -2783,7 +2865,7 @@ func TestSlackService_ProcessIncomingMessage_SelectsVisionAgentForImageAttachmen
 
 func TestSlackService_ProcessIncomingMessage_SelectsVisionAgentForIDOnlyFileInfoImage(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, chatAttachmentRepo, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack ID Only Vision Routing Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -2827,6 +2909,7 @@ func TestSlackService_ProcessIncomingMessage_SelectsVisionAgentForIDOnlyFileInfo
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -2860,7 +2943,7 @@ func TestSlackService_ProcessIncomingMessage_SelectsVisionAgentForIDOnlyFileInfo
 
 func TestSlackService_ProcessIncomingMessage_SniffsUnknownTypeImageWhenFileInfoFails(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, chatAttachmentRepo, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Unknown Type Vision Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -2903,6 +2986,7 @@ func TestSlackService_ProcessIncomingMessage_SniffsUnknownTypeImageWhenFileInfoF
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -2943,7 +3027,7 @@ func TestSlackService_ProcessIncomingMessage_SniffsUnknownTypeImageWhenFileInfoF
 
 func TestSlackService_ProcessIncomingMessage_DuplicateImageNamesGetDistinctLinkedPaths(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, chatAttachmentRepo, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Duplicate Attachment Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -2962,6 +3046,7 @@ func TestSlackService_ProcessIncomingMessage_DuplicateImageNamesGetDistinctLinke
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -2998,7 +3083,7 @@ func TestSlackService_ProcessIncomingMessage_DuplicateImageNamesGetDistinctLinke
 
 func TestSlackService_LinkAttachmentsToExecutionRollsBackPartialLinksOnFailure(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, _, _, chatAttachmentRepo, settingsRepo, _, _ := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Attachment Rollback Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3051,7 +3136,7 @@ func TestSlackService_LinkAttachmentsToExecutionRollsBackPartialLinksOnFailure(t
 
 func TestSlackService_ProcessIncomingMessage_AttachmentStoreFailurePersistsFailedTurn(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, chatAttachmentRepo, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Attachment Store Failure Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3070,6 +3155,7 @@ func TestSlackService_ProcessIncomingMessage_AttachmentStoreFailurePersistsFaile
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -3128,7 +3214,7 @@ func TestSlackService_ProcessIncomingMessage_AttachmentStoreFailurePersistsFaile
 
 func TestSlackService_ProcessIncomingMessage_ResolvesSlackFileInfoPlaceholder(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, chatAttachmentRepo, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack FileInfo Attachment Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3157,6 +3243,7 @@ func TestSlackService_ProcessIncomingMessage_ResolvesSlackFileInfoPlaceholder(t 
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -3192,7 +3279,7 @@ func TestSlackService_ProcessIncomingMessage_ResolvesSlackFileInfoPlaceholder(t 
 
 func TestSlackService_ProcessIncomingMessage_UsesURLPrivateWhenOptionalFileInfoFails(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, chatAttachmentRepo, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Optional FileInfo Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3220,6 +3307,7 @@ func TestSlackService_ProcessIncomingMessage_UsesURLPrivateWhenOptionalFileInfoF
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -3256,7 +3344,7 @@ func TestSlackService_ProcessIncomingMessage_UsesURLPrivateWhenOptionalFileInfoF
 
 func TestSlackService_ProcessIncomingMessage_FallsBackToSlackImageThumbnailWhenDownloadURLReturnsHTML(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, chatAttachmentRepo, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Thumbnail Attachment Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3283,6 +3371,7 @@ func TestSlackService_ProcessIncomingMessage_FallsBackToSlackImageThumbnailWhenD
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -3318,7 +3407,7 @@ func TestSlackService_ProcessIncomingMessage_FallsBackToSlackImageThumbnailWhenD
 
 func TestSlackService_ProcessIncomingMessage_AttachmentFailureStillPersistsChatTurn(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, _, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Attachment Failure Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3337,6 +3426,7 @@ func TestSlackService_ProcessIncomingMessage_AttachmentFailureStillPersistsChatT
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -3392,7 +3482,7 @@ func TestSlackService_ProcessIncomingMessage_AttachmentFailureStillPersistsChatT
 
 func TestSlackService_ProcessIncomingMessage_PreservesBotTokenAcrossSlackFileRedirect(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, chatAttachmentRepo, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Redirect Attachment Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3422,6 +3512,7 @@ func TestSlackService_ProcessIncomingMessage_PreservesBotTokenAcrossSlackFileRed
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServers(t, svc, map[string]*httptest.Server{
@@ -3521,7 +3612,7 @@ func TestSlackService_DownloadSlackPrivateFileEnforcesBodySizeLimit(t *testing.T
 
 func TestSlackService_ProcessIncomingMessage_RejectsInvalidSlackImageBytes(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, _, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	project := &models.Project{Name: "Slack Invalid Attachment Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3540,6 +3631,7 @@ func TestSlackService_ProcessIncomingMessage_RejectsInvalidSlackImageBytes(t *te
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -3585,7 +3677,7 @@ func TestSlackService_SetUploadsDir_NormalizesConfiguredRoot(t *testing.T) {
 
 func TestSlackService_ProcessIncomingMessage_QueuesSlackFilesInAttachmentSession(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, _, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	threadInputRepo := db.ThreadInputs
 	project := &models.Project{Name: "Slack Queued Attachment Project"}
@@ -3609,6 +3701,7 @@ func TestSlackService_ProcessIncomingMessage_QueuesSlackFilesInAttachmentSession
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -3686,7 +3779,7 @@ func TestSlackService_SaveChatAttachmentsToPendingSessionCleansSourceWhenFirstSt
 
 func TestSlackService_ProcessIncomingMessage_QueuedAttachmentDownloadFailurePersistsChatTurn(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, _, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	threadInputRepo := db.ThreadInputs
 	project := &models.Project{Name: "Slack Queued Attachment Failure Project"}
@@ -3710,6 +3803,7 @@ func TestSlackService_ProcessIncomingMessage_QueuedAttachmentDownloadFailurePers
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -3765,7 +3859,7 @@ func TestSlackService_ProcessIncomingMessage_QueuedAttachmentDownloadFailurePers
 
 func TestSlackService_ProcessIncomingMessage_QueuedAttachmentStagingFailurePersistsChatTurn(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo, taskRepo, llmConfigRepo, execRepo, scheduleRepo, attachmentRepo, _, settingsRepo, slackUserProjectRepo, slackTaskContextRepo := newSlackAttachmentTestRepos(t, db)
 	threadInputRepo := db.ThreadInputs
 	project := &models.Project{Name: "Slack Queued Attachment Staging Failure Project"}
@@ -3789,6 +3883,7 @@ func TestSlackService_ProcessIncomingMessage_QueuedAttachmentStagingFailurePersi
 
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	useSlackFileServer(t, svc, fileServer)
@@ -3866,7 +3961,7 @@ func useTempSlackUploadsDir(t *testing.T, svc *SlackService) string {
 
 func TestSlackService_RuntimeSwitchProject_PersistsToRepo(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -3886,6 +3981,7 @@ func TestSlackService_RuntimeSwitchProject_PersistsToRepo(t *testing.T) {
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
 	// nil slackAuthRepo means checkAuthorization always returns true.
@@ -3924,7 +4020,7 @@ func TestSlackService_RuntimeSwitchProject_PersistsToRepo(t *testing.T) {
 func newSlackProjectSwitchTestService(t *testing.T) (*SlackService, *teststores.Env, *models.Project, *models.Project) {
 	t.Helper()
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := db.Projects
 	taskRepo := db.Tasks
 	llmConfigRepo := db.LLMConfigs
@@ -3943,6 +4039,7 @@ func newSlackProjectSwitchTestService(t *testing.T) (*SlackService, *teststores.
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewSlackService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, slackUserProjectRepo, slackTaskContextRepo, nil)
 	svc.postMessageFn = func(string, string, string) (string, error) { return "", nil }
@@ -3951,7 +4048,7 @@ func newSlackProjectSwitchTestService(t *testing.T) (*SlackService, *teststores.
 
 func TestSlackService_RuntimeSwitchProjectPersistenceFailurePreservesCacheAndInboundRouting(t *testing.T) {
 	svc, db, project1, project2 := newSlackProjectSwitchTestService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	const teamID = "T1"
 	const userID = "U1"
 
@@ -3994,7 +4091,7 @@ func TestSlackService_RuntimeSwitchProjectPersistenceFailurePreservesCacheAndInb
 
 func TestSlackService_RuntimeSwitchProjectPersistenceFailureWithoutCacheUsesDurableInboundProject(t *testing.T) {
 	svc, db, project1, _ := newSlackProjectSwitchTestService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	const teamID = "T1"
 	const userID = "uncached-user"
 
@@ -4060,7 +4157,7 @@ func TestSlackTextAndAttachmentHelpers(t *testing.T) {
 }
 
 func TestSlackServiceSendCompletionThreadAndLifecycleHelpers(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
@@ -4186,7 +4283,7 @@ func TestSlackOAuthRevocationDuringExchangePreservesCredentials(t *testing.T) {
 	user, err := org.Accept(ctx, invite, "slack-connector", "long-password-value", "")
 	require.NoError(t, err)
 	old := map[string]string{SlackSettingClientID: "cid", SlackSettingClientSecret: "secret", SlackSettingBotToken: "old-token", SlackSettingTeamID: "old-team", SlackSettingOAuthState: "state"}
-	require.NoError(t, env.Settings.SetMany(ctx, old))
+	require.NoError(t, env.Settings.SetMany(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), old))
 	revoked := make(chan error, 1)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		err := env.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "member", false)
@@ -4200,7 +4297,7 @@ func TestSlackOAuthRevocationDuringExchangePreservesCredentials(t *testing.T) {
 	require.ErrorIs(t, err, persistence.ErrOrgDenied)
 	require.NoError(t, <-revoked)
 	for key, want := range old {
-		got, err := env.Settings.Get(ctx, key)
+		got, err := env.Settings.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), key)
 		require.NoError(t, err)
 		require.Equal(t, want, got, key)
 	}
@@ -4208,7 +4305,7 @@ func TestSlackOAuthRevocationDuringExchangePreservesCredentials(t *testing.T) {
 
 func TestSlackService_ChatAdmissionDuringAttachmentDownload(t *testing.T) {
 	svc, env, tasks, execs, inputs, _, projectID := newSlackSocketIngressTestService(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	dir := t.TempDir()
 	svc.SetUploadsDir(dir)
 	acks := 0

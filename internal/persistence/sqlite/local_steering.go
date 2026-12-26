@@ -22,6 +22,10 @@ func (r *ThreadInputRepo) CommitLocalSteering(ctx context.Context, commit persis
 		return err
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		// History-only commits also replace the execution's replay.
+		if err := requireExecutionEdit(ctx, tx, execID); err != nil {
+			return err
+		}
 		for _, id := range ids {
 			if err := requireInputProvenance(ctx, tx, id); err != nil {
 				return err

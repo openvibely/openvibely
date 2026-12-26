@@ -24,7 +24,7 @@ func TestDeletionRequestsVacuumOnlyAfterCommit(t *testing.T) {
 			}
 			unregister := RegisterDedicatedWriter(reader, writer)
 			defer unregister()
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(persistence.WithServerMaintenance(context.Background()))
 			checks := make(chan struct{}, 100)
 			counter.SetObserver(func(_ context.Context, q string) {
 				if strings.EqualFold(strings.TrimSpace(q), "PRAGMA freelist_count") {
