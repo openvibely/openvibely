@@ -174,7 +174,7 @@
         const msg = el('div', e.message, 'text-error');
         msg.role = 'alert';
         popup.append(msg);
-        window.openVibelyScrollIntoPanel(msg, { container: popup });
+        window.openVibelyScrollIntoPanel?.(msg, { container: popup });
       } else error.textContent = e.message;
     } finally {
       busy = false;
