@@ -243,11 +243,40 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.JSONEq(t, `{"AppCap":0}`, call(path, `{"Operation":"lookup_app","Client":"new"}`, nil, 200).Body.String())
 		call("accounts?project_id=missing", lookup, nil, 403)
 		call("oauth/start?project_id="+other.ID, `{"Client":"app","AppCap":1000,"Cap":100,"Estimate":1}`, nil, 200)
+		h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "test"))
+		h.SetProjectAccessService(service.NewProjectAccessService(env.ProjectAccess))
+		now := time.Now().Unix()
+		for _, id := range []string{"editor", "maintainer", "viewer", "outside", "admin"} {
+			role := "member"
+			if id == "admin" {
+				role = "admin"
+			}
+			require.NoError(t, env.Organizations.CreateInvitation(ctx, models.BootstrapUserID, id, id, role, now+600))
+			_, err := env.Organizations.AcceptInvitation(ctx, id, now, models.Account{UserID: id, Username: id, PasswordHash: "fixture"}, "", "")
+			require.NoError(t, err)
+		}
+		require.NoError(t, env.ProjectAccess.SetMembers(ctx, models.BootstrapUserID, p.ID, map[string]string{"editor": "editor", "maintainer": "maintainer", "viewer": "viewer"}))
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, other.ID, "outside", "editor"))
 		req := httptest.NewRequest("GET", "/channels"+query, nil).WithContext(ctx)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
 		require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
 		body := rec.Body.String()
+		_, authorHTML, found := strings.Cut(body, `data-x-authors`)
+		require.True(t, found)
+		options, _, _ := strings.Cut(authorHTML, "</select>")
+		for _, id := range []string{models.BootstrapUserID, "admin", "maintainer", "editor"} {
+			require.Contains(t, options, `value="`+id+`"`)
+		}
+		require.NotContains(t, options, `value="viewer"`)
+		require.NotContains(t, options, `value="outside"`)
+		require.Contains(t, body, `value="viewer"`, "other channels retain organization options")
+		disabled := models.ChannelSenderOptions{Actor: models.Principal{Role: "owner"}, Users: []models.OrgUser{
+			{Principal: models.Principal{UserID: "editor"}, Disabled: true},
+		}}
+		eligible, err := h.xAuthorOptions(models.WithChannelSenderOptions(ctx, disabled), p.ID)
+		require.NoError(t, err)
+		require.Empty(t, eligible)
 		require.Equal(t, 1, strings.Count(body, `id="x_config_modal"`))
 		require.Equal(t, 1, strings.Count(body, `data-x-form class=`))
 		require.Contains(t, body, `onclick="openXConfigModal()"`)

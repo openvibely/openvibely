@@ -363,6 +363,13 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	discordBotToken := ""
 	discordSendResponses := true
 	xCards := h.xAccountCards(ctx, resolvedProjectID)
+	var xAuthorOptions []models.Principal
+	if len(xCards) > 0 {
+		xAuthorOptions, err = h.xAuthorOptions(ctx, resolvedProjectID)
+		if err != nil {
+			return projectAccessHTTPError(err)
+		}
+	}
 	emailStatus := service.EmailConnectionStatus{Provider: service.EmailProviderCustom, IMAPPort: 993, SMTPPort: 587}
 	emailPasswordValue := ""
 	emailHasPassword := false
@@ -524,6 +531,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		SlackAuthorizedUsers:   slackAuthorizedUsers,
 		DiscordAuthorizedUsers: discordAuthorizedUsers,
 		XAuthorizedUsers:       xAuthorizedUsers,
+		XAuthorOptions:         xAuthorOptions,
 		XAccounts:              xCards,
 
 		CurrentProjectID:             resolvedProjectID,

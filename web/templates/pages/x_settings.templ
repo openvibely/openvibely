@@ -92,10 +92,8 @@ templ xAuthorizedAuthors(view ChannelsSettingsView) {
 			<input class="input input-bordered flex-1" name="x_username" aria-label="Username" placeholder="Username (optional)"/>
 			<select name="application_user_id" aria-label="Run as" class="select select-bordered flex-1" required?={ models.SenderOptions(ctx).Authenticated }>
 				<option value="">Run as</option>
-				for _,u:=range models.SenderOptions(ctx).Users {
-					if !u.Disabled {
-						<option value={ u.UserID }>{ u.DisplayName+" ("+u.Username+")" }</option>
-					}
+				for _,u:=range view.XAuthorOptions {
+					<option value={ u.UserID }>{ u.DisplayName+" ("+u.Username+")" }</option>
 				}
 			</select>
 			<button class="btn btn-secondary" type="submit">Add</button>
