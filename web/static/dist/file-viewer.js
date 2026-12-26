@@ -123,6 +123,8 @@
     // Logs are literal text. Large minified bundles can generate tens of
     // thousands of spans on one line before the preview becomes usable.
     if(/\.log$/i.test(name))return false;
+    // Go coverage profiles are data. Auto-detection treats their counters as Swift.
+    if(/\.txt$/i.test(name)&&/^mode: (?:set|count|atomic)\r?\n[^\r\n]+\.go:\d+\.\d+,\d+\.\d+ \d+ \d+(?:\r?\n|$)/.test(code.textContent))return false;
     return !/\.min\.(?:[cm]?js|css)$/i.test(name)||code.textContent.length<65536;
    });
    if(codeBlocks.length)await window.ensureFileHighlighting();
