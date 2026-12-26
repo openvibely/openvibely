@@ -137,3 +137,42 @@ func TestExecutionStreamDropDuringBatchAndResume(t *testing.T) {
 		{Event: "done", Data: string(models.ExecCompleted), Offset: 201},
 	}, frames)
 }
+
+type emptyExecutionInputStore struct {
+	persistence.ChatInputRequestStore
+}
+
+func (emptyExecutionInputStore) ListByExecutions(context.Context, string, []string) ([]persistence.ChatInputRequestRecord, error) {
+	return nil, nil
+}
+
+func TestExecutionStreamReadyInputsBetweenBatches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := events.NewExecutionStreamHub()
+		store := &replayCountingStore{status: models.ExecRunning, output: "a"}
+		h := &Handler{execRepo: store, executionStreamHub: hub}
+		cmd := liveCommand{ExecID: "exec", LocalOnly: true, inputReads: &executionInputReads{ctx: t.Context(), store: emptyExecutionInputStore{}}}
+		chunk := strings.Repeat("x", 20*1024)
+		var order []string
+		h.streamExecution(t.Context(), cmd, func(f liveFrame) bool {
+			order = append(order, f.Event)
+			if f.Event != "message" {
+				return true
+			}
+			switch f.Offset {
+			case 1:
+				// Each pair exceeds the batch limit, keeping the next delta pending.
+				for i := 1; i <= 3; i++ {
+					hub.Publish(events.ExecutionStreamEvent{ExecID: "exec", Type: events.ExecutionStreamDelta, Delta: chunk, Offset: 1 + i*len(chunk)})
+				}
+				hub.CloseTerminal("exec", models.ExecCompleted, "")
+			case 1 + len(chunk):
+				// Let the input read complete while the first live send is blocked.
+				time.Sleep(time.Second)
+				synctest.Wait()
+			}
+			return true
+		})
+		require.Equal(t, []string{"message", "message", "input_snapshot", "message", "message", "done"}, order)
+	})
+}
