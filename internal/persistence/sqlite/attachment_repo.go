@@ -248,17 +248,17 @@ func (r *AttachmentRepo) CleanupOrphanedFiles(ctx context.Context, uploadsDir st
 	return cleanupOrphanedAttachmentFiles(uploadsDir, dbPaths, orphanedAttachmentCleanupOptions{
 		walkError: "walking uploads directory",
 		scope: func(uploadsDir string) orphanedAttachmentCleanupScope {
-			chatUploadsDir := filepath.Join(uploadsDir, "chat")
+			// ChatAttachmentRepo and SweepAlertUploads own these subtrees.
+			separateCleanup := func(name string) bool {
+				return name == "chat" || name == "alerts"
+			}
 			return orphanedAttachmentCleanupScope{
 				walkDir:  uploadsDir,
 				pruneDir: uploadsDir,
 				skipWalkDir: func(path string) bool {
-					// Chat attachments are cleaned separately by ChatAttachmentRepo.
-					return filepath.Clean(path) == chatUploadsDir
+					return filepath.Dir(path) == uploadsDir && separateCleanup(filepath.Base(path))
 				},
-				skipPruneDir: func(name string) bool {
-					return name == "chat"
-				},
+				skipPruneDir: separateCleanup,
 			}
 		},
 	})
