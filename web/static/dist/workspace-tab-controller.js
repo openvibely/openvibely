@@ -42,11 +42,8 @@
             let saved = window.openVibelyRecoveredProjectPreferences?.workspace_tabs;
             if (!saved) { try { saved = JSON.parse(document.documentElement.dataset.workspaceTabs || 'null'); } catch (_) {} }
             if (window.openVibelyWorkspaceTabs.validate(saved)) {
-                if (!resumingOrganization) return saved;
-                // Reconcile cached titles and references against the new catalog.
-                // Remote projects can be temporarily absent while reconnecting.
-                const projects = new Set(Array.from(select.options, option => option.value));
-                const available = id => projects.has(id) || /^r-[0-9a-f]{16}-/.test(id);
+                const available = options.available;
+                if (!resumingOrganization || !available) return saved;
                 const clean = window.openVibelyWorkspaceTabs.create(saved);
                 for (const tab of saved.tabs) for (const ref of tab.tasks || []) {
                     if (!available(ref.project_id)) clean.close(tab.id, ref.task_id);

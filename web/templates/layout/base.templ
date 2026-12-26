@@ -27,7 +27,13 @@ type nativeWindowContextKey struct{}
 type buildVersionContextKey struct{}
 type uiPreferencesContextKey struct{}
 
+type WorkspaceAvailability struct {
+ WaitingServers []string `json:"waitingServers"`
+ RepositoriesPending bool `json:"repositoriesPending"`
+}
+
 type UIPreferences struct {
+ WorkspaceAvailability *WorkspaceAvailability
  WorkspaceTabs string
  ProjectLocations string
 	PinnedProjectIDs []string

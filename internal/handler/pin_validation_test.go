@@ -83,6 +83,15 @@ func TestPinValidationWhileRemoteCatalogLoads(t *testing.T) {
 				te.h.remoteSessions.projects[key] = *tc.snapshot
 			}
 			te.h.remoteSessions.Unlock()
+			availability := te.h.workspaceAvailability(te.ctx, te.h.remoteServerGroups(te.ctx))
+			require.NotNil(t, availability)
+			pending := tc.snapshot == nil || time.Since(tc.snapshot.at) >= 30*time.Second
+			require.Equal(t, pending, availability.RepositoriesPending)
+			if pending {
+				require.Equal(t, []string{server}, availability.WaitingServers)
+			} else {
+				require.Empty(t, availability.WaitingServers)
+			}
 			seedPins()
 			start := time.Now()
 			te.pin(t, remoteID, local.ID, sharedID)

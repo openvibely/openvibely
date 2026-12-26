@@ -407,6 +407,10 @@ func TestSavedSharedProjectWaitsForItsOnlyServer(t *testing.T) {
 	}
 	box.setOffline(true)
 	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 0 }, 10*time.Second, 50*time.Millisecond)
+	serverID := savedServerID(t, h)
+	availability := h.workspaceAvailability(ctx, h.remoteServerGroups(ctx))
+	require.Contains(t, availability.WaitingServers, serverID)
+	require.True(t, availability.RepositoriesPending)
 	page := get()
 	require.Equal(t, http.StatusOK, page.Code, "the saved repository waits instead of 404")
 	require.Contains(t, page.Body.String(), "data-server-waiting")
@@ -424,8 +428,17 @@ func TestSavedSharedProjectWaitsForItsOnlyServer(t *testing.T) {
 		return rec.Code == http.StatusFound && rec.Header().Get("Location") == "/tasks?project_id="+remoteid.ID(savedServerID(t, h), remoteProject.ID)
 	}, 20*time.Second, 100*time.Millisecond, "the repository opens Box's copy once Box is back")
 
+	// Routing may resume from a cached list before the fresh snapshot arrives.
+	require.Eventually(t, func() bool {
+		availability := h.workspaceAvailability(ctx, h.remoteServerGroups(ctx))
+		return availability != nil && len(availability.WaitingServers) == 0 && !availability.RepositoriesPending
+	}, 5*time.Second, 50*time.Millisecond, "fresh server catalog should finish workspace recovery")
+
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodDelete, "/servers/"+savedServerID(t, h), nil))
+	e.ServeHTTP(rec, serversRequest(http.MethodDelete, "/servers/"+serverID, nil))
+	availability = h.workspaceAvailability(ctx, h.remoteServerGroups(ctx))
+	require.Empty(t, availability.WaitingServers)
+	require.False(t, availability.RepositoriesPending)
 	missing := httptest.NewRequest(http.MethodGet, "/tasks?project_id="+models.SharedProjectID("github.com/nobody/none"), nil)
 	missing.Header.Set("Accept", "text/html")
 	rec = httptest.NewRecorder()

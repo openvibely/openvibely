@@ -16,6 +16,8 @@ import (
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/stretchr/testify/require"
 )
 
@@ -179,13 +181,27 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
 	require.NoError(t, err)
 	login, err := s.NewSession(ctx, user.UserID, time.Hour)
 	require.NoError(t, err)
+	offline := pages.SavedServer{ID: "1234567890abcdef", Name: "Offline", URL: "http://127.0.0.1:1", Enabled: true}
+	require.NoError(t, tc.handler.storeSavedServers(ctx, []pages.SavedServer{offline}))
+	remoteProject := remoteid.ID(offline.ID, "project")
+	removedProject := remoteid.ID("aaaaaaaaaaaaaaaa", "project")
+	shared := models.SharedProjectID("github.com/acme/offline")
 	state, err := json.Marshal(models.WorkspaceTabs{Version: 1, Selected: "restored", Tabs: []models.WorkspaceTab{
 		{ID: "restored", Kind: "project", ProjectID: project.ID},
 		{ID: "another", Kind: "project", ProjectID: "default"},
+		{ID: "offline", Kind: "project", ProjectID: remoteProject},
+		{ID: "shared", Kind: "project", ProjectID: shared},
+		{ID: "removed-server", Kind: "project", ProjectID: removedProject},
+		{ID: "pair", Kind: "split", Tasks: []models.WorkspaceTaskRef{
+			{TaskID: remoteid.ID(offline.ID, "keep"), ProjectID: remoteProject},
+			{TaskID: remoteid.ID("aaaaaaaaaaaaaaaa", "drop"), ProjectID: removedProject},
+		}},
 		{ID: "stale", Kind: "task", Tasks: []models.WorkspaceTaskRef{{TaskID: "old", ProjectID: "removed", Title: "Revoked task"}}},
 	}})
 	require.NoError(t, err)
-	require.NoError(t, tc.settingsRepo.SetMany(ctx, map[string]string{"ui.selected_project_id": project.ID, "ui.workspace_tabs": string(state), "ui.pinned_project_ids": `["` + project.ID + `","default"]`}))
+	pins, err := json.Marshal([]string{project.ID, "default", remoteProject, shared, removedProject})
+	require.NoError(t, err)
+	require.NoError(t, tc.settingsRepo.SetMany(ctx, map[string]string{"ui.selected_project_id": project.ID, "ui.workspace_tabs": string(state), "ui.pinned_project_ids": string(pins)}))
 	runLiveBrowser(t, handlerTestChromePath(t), "/fixture", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/fixture" {
 			e.ServeHTTP(w, r)
@@ -214,7 +230,14 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
    await ready('My Organization');
    return win().openVibelyTaskTabs.snapshot().tabs;
  };
- assert(!(await reloadSaved()).some(t=>t.id==='stale'),'revoked task returned after reload');
+ const restored=await reloadSaved();
+ assert(!restored.some(t=>t.id==='stale'),'revoked task returned after reload');
+ assert(!JSON.stringify(restored).includes('`+removedProject+`'),'removed server restored');
+ assert(restored.some(t=>t.id==='offline') && restored.some(t=>t.id==='shared'),'offline tabs lost');
+ const pair=restored.find(t=>t.id==='pair');
+ assert(pair?.kind==='task' && pair.tasks[0].project_id==='`+remoteProject+`','offline task lost');
+ const pins=JSON.parse(q('#desktop-project-titlebar').dataset.pinnedProjects);
+ assert(pins.includes('`+shared+`') && pins.includes('`+remoteProject+`') && !pins.includes('`+removedProject+`'),'saved pins');
  open();q('#account-org-create').click();const input=q('#account-org-dialog input');input.value='Team Two';input.form.requestSubmit();
  await ready('Team Two');await wait(()=>win().openVibelyTaskTabs,'empty tabs');open();assert(q('#sidebar-org-badge').textContent==='TT','badge');
  assert(q('[aria-current=true] .account-menu-role')?.textContent==='owner','owner');
