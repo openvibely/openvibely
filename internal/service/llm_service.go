@@ -2179,7 +2179,7 @@ func (s *LLMService) hydrateTaskSteeringAttachments(inputs []models.ThreadInput,
 			if err != nil {
 				return nil, fmt.Errorf("reading steering attachment %s: %w", entry.Name(), err)
 			}
-			attachments = append(attachments, models.Attachment{FileName: entry.Name(), FilePath: path, ReferencePath: filepath.Join(uploadsRoot, "chat", execID, entry.Name()), MediaType: taskSteeringImageMediaType(entry.Name()), FileSize: info.Size()})
+			attachments = append(attachments, models.Attachment{FileName: entry.Name(), FilePath: path, ReferencePath: filepath.Join(SteeringAttachmentDirectory(uploadsRoot, execID, sessionID), entry.Name()), MediaType: taskSteeringImageMediaType(entry.Name()), FileSize: info.Size()})
 
 		}
 	}

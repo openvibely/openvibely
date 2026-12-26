@@ -789,12 +789,6 @@ func (h *Handler) stageSteeringAttachments(ctx context.Context, sessionID, execI
 	return h.stageMessageAttachmentsForDelivery(ctx, sessionID, execID, true)
 }
 
-// Each steering upload session has its own destination directory. Preview and
-// publication can therefore agree on a path before any files are copied.
-func steeringAttachmentDirectory(sessionID, execID string) string {
-	return filepath.Join(uploadsDir, "chat", execID, "steering", sessionID)
-}
-
 func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessionID, execID string, steering bool) (string, []models.Attachment, []models.ChatAttachment, func(bool), error) {
 	// Validate before resolving ownership or constructing any filesystem paths.
 	if !isValidPendingAttachmentSessionID(sessionID) {
@@ -850,7 +844,7 @@ func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessio
 	// Create execution-specific directory
 	execDir := filepath.Join(uploadsDir, "chat", execID)
 	if steering {
-		execDir = steeringAttachmentDirectory(sessionID, execID)
+		execDir = service.SteeringAttachmentDirectory(uploadsDir, execID, sessionID)
 	}
 	if err := os.MkdirAll(execDir, 0755); err != nil {
 		return "", nil, nil, nil, fmt.Errorf("creating execution directory: %w", err)
@@ -1216,7 +1210,7 @@ func (h *Handler) previewSteeringAttachments(sessionID, executionID string, prov
 	}
 	var references []models.Attachment
 	for i := range attachments {
-		attachments[i].ReferencePath = filepath.Join(steeringAttachmentDirectory(sessionID, executionID), attachments[i].FileName)
+		attachments[i].ReferencePath = filepath.Join(service.SteeringAttachmentDirectory(uploadsDir, executionID, sessionID), attachments[i].FileName)
 		if !isImageFile(attachments[i].FileName) {
 			references = append(references, attachments[i])
 		}
