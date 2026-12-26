@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/lifecycle"
@@ -2171,4 +2172,42 @@ func waitForWorkerCondition(t *testing.T, condition func() bool, message string)
 		return
 	}
 	t.Fatal(message)
+}
+
+func TestWorkerService_QueuedFollowupsWakeOnRelease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &WorkerService{numWorkers: 1}
+		ctx := context.Background()
+		if !w.tryAcquireWorkerSlots("first", "model", true) {
+			t.Fatal("first reservation failed")
+		}
+		ready := make(chan string, 2)
+		for _, project := range []string{"second", "third"} {
+			go func() {
+				if err := w.AcquireWorkerSlots(ctx, project, "model"); err != nil {
+					t.Error(err)
+					return
+				}
+				ready <- project
+			}()
+		}
+		synctest.Wait()
+		project := "first"
+		for range 2 {
+			if len(ready) != 0 || w.TotalRunning() != 1 {
+				t.Fatal("capacity limit bypassed")
+			}
+			w.ReleaseWorkerSlots(project, "model")
+			synctest.Wait()
+			select {
+			case project = <-ready:
+			default:
+				t.Fatal("blocked follow-up waited for polling tick after release")
+			}
+		}
+		w.ReleaseWorkerSlots(project, "model")
+		if w.TotalRunning() != 0 || w.ModelRunning("model") != 0 {
+			t.Fatal("leaked capacity")
+		}
+	})
 }

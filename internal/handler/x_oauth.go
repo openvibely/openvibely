@@ -19,14 +19,35 @@ import (
 )
 
 func (h *Handler) SetXAccounts(x *service.XAccounts) { h.xAccounts = x }
+
+func (h *Handler) xSetupProblem() string {
+	if h.localServicesAllowed != nil && !h.localServicesAllowed() {
+		return "Local services are paused. Enable local services on this server before connecting X."
+	}
+	return h.xAccounts.SetupProblem()
+}
+
+func (h *Handler) xCallbackOrigin(req *http.Request) bool {
+	scheme := "http"
+	if req.TLS != nil || (h.organizationSvc != nil && h.organizationSvc.TrustedProxyPeer(req.RemoteAddr) && req.Header.Get("X-Forwarded-Proto") == "https") {
+		scheme = "https"
+	}
+	return h.xAccounts.CallbackOrigin(scheme, req.Host)
+}
+
+func setXCookie(c echo.Context, state, browser, callback string) {
+	c.SetCookie(&http.Cookie{Name: "ov_x_" + state, Value: browser, HttpOnly: true, Secure: strings.HasPrefix(callback, "https:"), SameSite: http.SameSiteLaxMode, MaxAge: 600, Path: "/channels/x/oauth/callback"})
+}
+
 func (h *Handler) xAccountsAPI(c echo.Context) error {
 	req := c.Request()
 	ctx := h.projectRuntimePrincipalContext(req.Context())
 	c.Response().Header().Set("Cache-Control", "no-store")
 	c.Response().Header().Set("Referrer-Policy", "no-referrer")
 	x := h.xAccounts
-	if x == nil || h.localServicesAllowed != nil && !h.localServicesAllowed() {
-		return echo.NewHTTPError(503, "X OAuth unavailable")
+	problem := h.xSetupProblem()
+	if x == nil || problem != "" && c.Path() != "/channels/x/accounts" {
+		return echo.NewHTTPError(503, problem)
 	}
 	project := c.QueryParam("project_id")
 	decode := func(v any) bool {
@@ -53,12 +74,30 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		}
 		return true
 	}
+	actor, _ := models.PrincipalFromContext(ctx)
 	var result any
 	var err error
 	switch c.Path() {
-	case "/channels/x/oauth/start":
-		if !x.CallbackOrigin(c.Scheme(), req.Host) {
-			return echo.NewHTTPError(403, "X callback origin mismatch")
+	case "/channels/x/oauth/continue":
+		return h.continueXDesktop(c, actor)
+	case "/channels/x/oauth/status":
+		var in struct{ State string }
+		if !h.xNativeRequest(c) || !decode(&in) {
+			return echo.NewHTTPError(403)
+		}
+		return h.xDesktopStatus(c, actor, project, in.State)
+	case "/channels/x/oauth/start", "/channels/x/oauth/desktop":
+		desktop := c.Path() == "/channels/x/oauth/desktop"
+		if desktop {
+			if !h.xNativeRequest(c) {
+				return echo.NewHTTPError(403)
+			}
+		} else {
+			origin := req.Header.Get("Origin")
+			scheme, host, _ := strings.Cut(origin, "://")
+			if !h.xCallbackOrigin(req) || origin != "" && !x.CallbackOrigin(scheme, host) {
+				return echo.NewHTTPError(403, "X callback origin mismatch. Open Channels at the registered callback origin. For HTTPS proxies, check AUTH_TRUSTED_PROXIES and X-Forwarded-Proto.")
+			}
 		}
 		var in service.XConnect
 		if !decode(&in) || !prepareAuthors(in.Settings) {
@@ -70,11 +109,14 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		if err == nil {
 			u, _ := url.Parse(redirect)
 			q := u.Query()
-			c.SetCookie(&http.Cookie{Name: "ov_x_" + q.Get("state"), Value: browser, HttpOnly: true, Secure: strings.HasPrefix(q.Get("redirect_uri"), "https:"), SameSite: http.SameSiteLaxMode, MaxAge: 600, Path: "/channels/x/oauth/callback"})
+			if desktop {
+				return h.launchXDesktop(c, actor, project, q.Get("state"), browser, redirect)
+			}
+			setXCookie(c, q.Get("state"), browser, q.Get("redirect_uri"))
 			result = map[string]string{"url": redirect}
 		}
 	case "/channels/x/oauth/callback":
-		if !x.CallbackOrigin(c.Scheme(), req.Host) {
+		if !h.xCallbackOrigin(req) {
 			return echo.NewHTTPError(403, "X callback origin mismatch")
 		}
 		q := c.QueryParams()
@@ -86,19 +128,31 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		if q.Has("error") {
 			code = ""
 		}
+		state := q.Get("state")
+		desktop, e := h.claimXDesktop(actor, state, cookie.Value)
+		if e != nil {
+			return e
+		}
 		var id string
-		id, err = x.Callback(ctx, cookie.Value, req.Host, q.Get("state"), code)
-		if strings.Contains(req.Header.Get("Accept"), "text/html") {
-			// Return the browser to its initiating tab. The callback code and state
-			// must never reach the settings URL or its subresources.
-			status := "connected"
-			if err != nil {
-				status = "authorization_failed"
-				if id != "" {
-					// The grant was committed before ReloadConnections failed.
-					status = "reload_failed"
-				}
+		id, err = x.Callback(ctx, cookie.Value, req.Host, state, code)
+		status := "connected"
+		if err != nil {
+			status = "authorization_failed"
+			if id != "" {
+				// The grant was committed before ReloadConnections failed.
+				status = "reload_failed"
 			}
+		}
+		if desktop {
+			h.finishXDesktop(state, status, id)
+			message := "X authorization failed. Return to OpenVibely to try again."
+			if id != "" {
+				message = "X authorized. You can close this tab and return to OpenVibely."
+			}
+			return c.HTML(200, `<!doctype html><title>X authorization</title><p>`+message+`</p>`)
+		}
+		if strings.Contains(req.Header.Get("Accept"), "text/html") {
+			// Only the result belongs in browser storage, never the callback code or state.
 			data, _ := json.Marshal(map[string]string{"id": id, "status": status})
 			return c.HTML(200, `<!doctype html><title>X authorization</title><script>
    const key='ov-x:'+new URLSearchParams(location.search).get('state');
@@ -112,10 +166,20 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 	case "/channels/x/accounts":
 		if req.Method == http.MethodGet {
 			result, err = x.List(ctx, project)
+			if err == nil {
+				// Keep the account array compatible with existing API clients.
+				c.Response().Header().Set("X-OV-X-Callback", x.CallbackURL())
+				if problem != "" {
+					c.Response().Header().Set("X-OV-X-Setup-Error", problem)
+				}
+			}
 		} else {
 			var in service.XManage
 			if !decode(&in) || !prepareAuthors(in.Settings) {
 				return echo.NewHTTPError(400, "Invalid X operation")
+			}
+			if problem != "" && in.Operation != "lookup_app" {
+				return echo.NewHTTPError(503, problem)
 			}
 			result, err = x.Manage(ctx, project, in)
 		}
