@@ -3,6 +3,33 @@
 (function () {
     'use strict';
     if (window.openVibelyTaskPaneHost) return;
+    // The first switch can reuse the static scripts and styles already mounted
+    // by a direct task visit. Retain only exact immutable strings per request.
+    async function initialBlocks() {
+        const blocks = new Map();
+        if (!window.crypto?.subtle || !window.TextEncoder) return blocks;
+        const encoder = new TextEncoder();
+        const sources = new Set();
+        let remaining = 1500000;
+        for (const node of document.querySelectorAll('script:not([src],[id],[type]),script[type="text/javascript"]:not([src]),style')) {
+            if (node.textContent.length < 480) continue;
+            // DOM serialization expands the empty attribute emitted by MenuStyles.
+            const source = node.outerHTML.replace(/^<style data-ov-menu-styles="">/, '<style data-ov-menu-styles>');
+            if (source.length > remaining || sources.has(source)) continue;
+            remaining -= source.length;
+            sources.add(source);
+            if (sources.size === 96) break;
+        }
+        try {
+            await Promise.all(Array.from(sources, async source => {
+                const digest = await crypto.subtle.digest('SHA-256', encoder.encode(source));
+                blocks.set(btoa(String.fromCharCode(...new Uint8Array(digest))), source);
+            }));
+            return blocks;
+        } catch {
+            return new Map();
+        }
+    }
     const notifications = new Map();
     const taskEvents = ['task_files_changed', 'task_deleted', 'task_board_updated', 'task_status_changed', 'task_category_changed', 'task_thread_execution_started', 'task_thread_execution_running', 'task_lifecycle_execution_changed', 'task_thread_input_applied', 'task_thread_input_queued', 'task_thread_input_steered', 'task_thread_input_edited', 'task_thread_input_cancelled', 'task_reviews_changed', 'task_chain_changed', 'task_schedule_changed', 'task_goal_updated', 'task_goal_paused', 'task_goal_resumed', 'task_goal_cleared', 'task_goal_evaluated', 'task_goal_followup_queued', 'skill_dependency_progress', 'skill_dependency_approval'];
     const chatEvents = ['chat_new_message', 'chat_response_done', 'chat_turn_steered', 'chat_thread_input_applied', 'chat_thread_input_cancelled', 'chat_user_input_requested', 'chat_user_input_resolved', 'mixture_progress'];
@@ -25,7 +52,8 @@
             const pane = notifications.get(data.task_id);
             return !!pane && matches(pane, data, type) && eventTypes.has(type);
         },
-        create(host) {
+        initialBlocks,
+        create(host, opening) {
             const panes = new Map();
             // At most one set per host. Snapshot by request so concurrent
             // opens can finish out of order without mixing markup.
@@ -288,8 +316,17 @@
                     }
                     let response;
                     const previous = bundle;
+                    const headers = {'HX-Request': 'true', 'X-Task-Pane': '1', 'X-OV-Pane-Blocks': previous?.key || 'init'};
+                    const version = document.querySelector('script[data-chat-version]')?.dataset.chatVersion;
+                    if (version && window.ovInitChatComposer && window.cleanAssistantMessages && window.ovModelPicker) {
+                        headers['X-OV-Chat-Scripts'] = version;
+                    }
+                    const initial = !previous && opening ? await opening : null;
+                    opening = null;
+                    if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                    if (initial?.size) headers['X-OV-Pane-Blocks'] = 'init:' + Array.from(initial.keys()).join(',');
                     try {
-                        response = await fetch(url, {signal: request.signal, headers: {'HX-Request': 'true', 'X-Task-Pane': '1', 'X-OV-Pane-Blocks': previous?.key || 'init'}, credentials: 'same-origin'});
+                        response = await fetch(url, {signal: request.signal, headers, credentials: 'same-origin'});
                     } catch (error) {
                         // A transport failure need not displace an already usable draft.
                         if (pane.loaded) return;
@@ -318,6 +355,14 @@
                         if (!key) html = await response.text();
                         else {
                             const {parts, blocks} = await response.json();
+                            if (blocks && initial) {
+                                for (let i = 0; i < blocks.length; i++) {
+                                    if (blocks[i].startsWith('<')) continue;
+                                    const source = initial.get(blocks[i]);
+                                    if (!source) throw new Error('Missing pane script');
+                                    blocks[i] = source;
+                                }
+                            }
                             const shared = blocks || (previous?.key === key && previous.blocks);
                             if (!Array.isArray(shared) || parts.length !== shared.length + 1) throw new Error('Invalid task pane');
                             html = parts.map((part, i) => part + (shared[i] || '')).join('');
