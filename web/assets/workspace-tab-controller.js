@@ -192,6 +192,9 @@
             }
             const main = document.getElementById('main-content');
             if (!hostElement?.isConnected) {
+                // Snapshot the outgoing task before it moves to a closed shadow root.
+                const opening = !parkedTabs && main.querySelector('#task-detail-content')
+                    ? window.openVibelyTaskPaneHost.initialBlocks?.() : null;
                 window.leaveProjectThreadForWorkspace?.(main);
                 // A cached DOM copy cannot restore the host's controllers or subscriptions.
                 mounting = true;
@@ -205,7 +208,7 @@
                     } else {
                         window.htmx.swap(main, '<div data-workspace-tab-host hx-history="false"></div>', {swapStyle:'innerHTML', settleDelay:0});
                         hostElement = main.querySelector('[data-workspace-tab-host]');
-                        host = window.openVibelyTaskPaneHost.create(hostElement);
+                        host = window.openVibelyTaskPaneHost.create(hostElement, opening);
                     }
                 } finally { mounting = false; }
             }

@@ -3,9 +3,12 @@ package handler
 import (
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,6 +70,52 @@ func TestTaskPaneBlockTransfer(t *testing.T) {
 			}
 			if got != tc.html {
 				t.Fatal("reconstructed pane differs")
+			}
+		})
+	}
+}
+
+func TestInitialTaskPaneBlockTransfer(t *testing.T) {
+	script := "<script>" + strings.Repeat("foo();", 100) + "</script>"
+	style := "<style>" + strings.Repeat(".yes { color:blue }", 50) + "</style>"
+	digest := sha256.Sum256([]byte(script))
+	id := base64.StdEncoding.EncodeToString(digest[:])
+	var key string
+	for _, tt := range []struct {
+		name, offer, pane string
+		reuse             bool
+	}{
+		{"partial", "init:" + id, "1", true},
+		{"stale", "init:stale", "1", false},
+		{"too many", "init:" + strings.Repeat(id+",", 97), "1", false},
+		{"other client", "init:" + id, "", false},
+		{"missing", "init", "1", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/tasks/t", nil)
+			r.Header.Set(paneBlocksHeader, tt.offer)
+			r.Header.Set("X-Task-Pane", tt.pane)
+			rec := httptest.NewRecorder()
+			c := echo.New().NewContext(r, rec)
+			if err := renderPaneBlocks(c, r.Context(), templ.Raw(script+"hello"+style+script)); err != nil {
+				t.Fatal(err)
+			}
+			var body struct{ Parts, Blocks []string }
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			expected := script
+			if tt.reuse {
+				expected = id
+			}
+			if !slices.Equal(body.Blocks, []string{expected, style, expected}) || !slices.Equal(body.Parts, []string{"", "hello", "", ""}) {
+				t.Fatal("unexpected pane transfer")
+			}
+			if key == "" {
+				key = rec.Header().Get(paneBlocksHeader)
+			}
+			if key == "" || key != rec.Header().Get(paneBlocksHeader) {
+				t.Fatal("bundle key depends on initial offer")
 			}
 		})
 	}

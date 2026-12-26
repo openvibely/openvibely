@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -68,8 +69,25 @@ func renderPaneBlocks(c echo.Context, ctx context.Context, component templ.Compo
 		io.WriteString(h, block)
 	}
 	key := hex.EncodeToString(h.Sum(nil))
-	if c.Request().Header.Get(paneBlocksHeader) == key {
+	requested := c.Request().Header.Get(paneBlocksHeader)
+	level := gzip.BestSpeed
+	if requested == key {
 		blocks = nil
+	} else if list, ok := strings.CutPrefix(requested, "init:"); ok && len(list) <= 96*45 && c.Request().Header.Get("X-Task-Pane") == "1" {
+		// Match the server-rendered bytes. Never echo supplied markup or use a
+		// client-provided digest as an identifier for different content.
+		known := make(map[string]bool)
+		for _, id := range strings.Split(list, ",") {
+			known[id] = true
+		}
+		for i, block := range blocks {
+			digest := sha256.Sum256([]byte(block))
+			id := base64.StdEncoding.EncodeToString(digest[:])
+			if known[id] {
+				blocks[i] = id
+			}
+		}
+		level = gzip.DefaultCompression
 	}
 	header := c.Response().Header()
 	header.Set("Cache-Control", "private, no-store")
@@ -85,7 +103,7 @@ func renderPaneBlocks(c echo.Context, ctx context.Context, component templ.Compo
 		if strings.EqualFold(strings.TrimSpace(token), "gzip") {
 			header.Set("Content-Encoding", "gzip")
 			header.Set("Content-Type", "application/json")
-			out, err := gzip.NewWriterLevel(c.Response(), gzip.BestSpeed)
+			out, err := gzip.NewWriterLevel(c.Response(), level)
 			if err != nil {
 				return err
 			}
