@@ -239,7 +239,7 @@
                 tracker.onIntentChange?.();
             }
         }
-        function jump(entry, scrub = false) {
+        function jump(entry, {scrub = false, keyboard = false} = {}) {
             if (!entry.target?.isConnected || !messages.contains(entry.target)) {
                 if (!scrub && history && entry.execID) {
                     park();
@@ -253,7 +253,7 @@
             entry.target = entry.bubble;
             const offset = entry.bubble.getBoundingClientRect().top - messages.getBoundingClientRect().top - messages.clientTop;
             messages.scrollTo({top: messages.scrollTop + offset,
-                behavior: scrub || reduced() || Math.abs(offset) > messages.clientHeight ? 'instant' : 'smooth'});
+                behavior: scrub || keyboard || reduced() || Math.abs(offset) > messages.clientHeight ? 'instant' : 'smooth'});
             if (!scrub && !reduced()) {
                 highlighted?.cancel();
                 highlighted = entry.bubble.animate([{backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)'},
@@ -464,7 +464,9 @@
         listen(rail, 'click', event => {
             if (suppressClick) { suppressClick = false; return; }
             const entry = entryAt(event.target);
-            if (entry) jump(entry);
+            // Keyboard and assistive activations have no click count. Finish
+            // scrolling before the next keystroke, but still highlight the prompt.
+            if (entry) jump(entry, {keyboard: event.detail === 0});
         });
         listen(rail, 'pointerdown', event => {
             const entry = entryAt(event.target);
@@ -496,7 +498,7 @@
                     drag.entry = entry;
                     suppressClick = true;
                     point(entry, true, {liquid: !reduced(), glide: true});
-                    jump(entry, true);
+                    jump(entry, {scrub: true});
                 }
                 return;
             }

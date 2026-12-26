@@ -125,6 +125,13 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         rail.children[18].focus();
         rail.children[18].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}));
         assert(document.activeElement===rail.children[17],id+' keyboard navigation');
+        // Enter and Space produce a click with detail 0. A nearby prompt
+        // must be in position before another key can move the selection.
+        rail.children[17].click();
+        assert(Math.abs(messages.scrollTop-17*292)<5,id+' keyboard jump still moving');
+        assert(document.activeElement===rail.children[17] && tracker.userScrolledUp,id+' keyboard jump lost focus or resumed following');
+        rail.children[18].click();
+        assert(Math.abs(messages.scrollTop-18*292)<5,id+' repeated keyboard jump lagged');
         // Native focus scrolling must keep the selected prompt preview visible.
         const keyboardPreview=nav.querySelector('.ov-prompt-preview');
         for(const [key,index] of [['End',49],['Home',0]]){
