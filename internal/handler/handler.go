@@ -14,6 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/pageplugins"
 
 	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
 	desktopicons "github.com/openvibely/openvibely/assets/desktop/icons"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/auth"
@@ -1229,7 +1230,10 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/tasks/:taskId/reviews/submit", h.SubmitReview)
 
 	// Chat
-	e.GET("/chat", h.Chat)
+	e.GET("/chat", h.Chat, middleware.GzipWithConfig(middleware.GzipConfig{
+		MinLength: 4096,
+		Skipper:   skipChatCompression,
+	}))
 	e.GET("/chat/output/:id", h.ChatOutputBefore)
 	e.POST("/chat/send", h.ChatSend)
 	e.POST("/chat/stop", h.ChatStop)
@@ -1305,3 +1309,11 @@ func (h *Handler) SetLiveLimits(limits livelimits.Limits) {
 }
 
 func (h *Handler) SetRunIdentityStore(store persistence.RunIdentityStore) { h.runIdentities = store }
+
+// Only compress same-origin, non-streaming browser navigation fragments.
+// Keep requests with explicit encoding weights on the uncompressed path.
+func skipChatCompression(c echo.Context) bool {
+	h := c.Request().Header
+	return !isHTMX(c) || h.Get("Sec-Fetch-Site") != "same-origin" ||
+		h.Get("X-OV-Chat-Scripts") == "" || strings.Contains(h.Get("Accept-Encoding"), ";")
+}
