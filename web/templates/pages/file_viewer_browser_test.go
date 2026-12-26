@@ -96,6 +96,9 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 			text := map[string]string{"example.txt": "const sample = 42;", "labels.json": splitEmoji, "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
 			if r.URL.Query().Get("view") == "1" {
 				w.Header().Set("Content-Type", "text/html")
+				if name == "generated.go" {
+					text = strings.Repeat("var sample = 42\n\n", 9000) + "// end"
+				}
 				if name == "tasks.JSONL" {
 					text = jsonLines
 				}
@@ -188,6 +191,14 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		}
 		b.evaluate(`window.OVFileViewer.open('/fixture/example.txt'); 'open'`)
 		b.waitFor("text file highlighted on demand", `document.querySelector('#image-gallery [data-file-code][data-highlighted]')?.textContent||''`, "const sample = 42;")
+		b.click("[data-file-close]")
+		b.evaluate(`window.OVFileViewer.open('/fixture/generated.go'); 'open'`)
+		b.waitFor("Go highlights its first group", `String(!!document.querySelector('#image-gallery [data-file-code].language-go > :first-child .hljs-keyword'))`, "true")
+		b.evaluate(`window.gofile=document.querySelector('#image-gallery [data-file-code]'); gofile.children[100].scrollIntoView(); 'ok'`)
+		b.waitFor("Go highlights on scroll", `String(!!gofile.children[100].querySelector('.hljs-keyword'))`, "true")
+		if b.evaluate(`getSelection().selectAllChildren(gofile);String(getSelection().toString()==="var sample = 42\n\n".repeat(9000)+"// end")`) != "true" {
+			t.Fatal("changed Go selection")
+		}
 		b.click("[data-file-close]")
 		b.evaluate(`window.OVFileViewer.open('/fixture/tasks.JSONL'); 'open'`)
 		b.waitFor("JSON Lines starts highlighted", `String(!!document.querySelector('#image-gallery [data-file-code] > :first-child .hljs-attr'))`, "true")
