@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,29 +14,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type webhookOrgAccess struct{ persistence.ProjectAccessStore }
-
-func (webhookOrgAccess) Get(_ context.Context, project string) (*models.ProjectAccess, error) {
-	if project != "default" {
-		return nil, nil
-	}
-	return &models.ProjectAccess{ProjectID: project, OrgID: "second"}, nil
-}
-
-func (webhookOrgAccess) Role(ctx context.Context, user, project string) (string, error) {
-	actor, _ := models.PrincipalFromContext(ctx)
-	if project == "default" && user == models.BootstrapUserID && actor == (models.Principal{UserID: user, OrgID: "second"}) {
-		return "maintainer", nil
-	}
-	return "", nil
-}
-
 func TestWebhookRunAsUsesProjectOrganization(t *testing.T) {
 	tc := newWebhookTestContext(t)
 	h := tc.handler
-	h.SetProjectAccessService(service.NewProjectAccessService(webhookOrgAccess{}))
+	require.NoError(t, tc.stores.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	project := &models.Project{Name: "Second project"}
+	require.NoError(t, tc.stores.Projects.Create(owner, project))
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetAuthMode(auth.AuthModeLocal)
-	endpoint := &models.WebhookEndpoint{ProjectID: "default", Name: "Org hook", Enabled: true, RunAsUserID: models.BootstrapUserID}
+	endpoint := &models.WebhookEndpoint{ProjectID: project.ID, Name: "Org hook", Enabled: true, RunAsUserID: models.BootstrapUserID}
+	require.NoError(t, tc.webhookRepo.Create(owner, endpoint))
 	task, err := h.createWebhookTaskFromEndpoint(t.Context(), endpoint, "test", "signed", "{}")
 	require.NoError(t, err)
 	require.NotNil(t, task)
@@ -51,7 +38,7 @@ func TestWebhookRunAsUsesProjectOrganization(t *testing.T) {
 func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 	tc := newWebhookTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetAuthMode(auth.AuthModeLocal)
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
@@ -105,7 +92,7 @@ func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 
 func TestWebhookManagementBoundary(t *testing.T) {
 	tc := newWebhookTestContext(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h := tc.handler
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")

@@ -32,13 +32,13 @@ func TestRemoteAutomationBulkSpansLocalAndTwoServers(t *testing.T) {
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
 	seed := func(stores persistence.Stores, prefix string, count int) {
 		p := &models.Project{Name: "Project 1"}
-		require.NoError(t, stores.Projects.Create(context.Background(), p))
+		require.NoError(t, stores.Projects.Create(targetOwnerContext(t), p))
 		for i := 0; i < count; i++ {
 			task := &models.Task{ProjectID: p.ID, Title: fmt.Sprintf("Task %d", i), Prompt: "test", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 1}
-			require.NoError(t, stores.Tasks.Create(context.Background(), task))
+			require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), task))
 			runAt := time.Now().UTC().Add(time.Hour)
 			schedule := &models.Schedule{TaskID: task.ID, RunAt: runAt, NextRun: &runAt, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
-			require.NoError(t, stores.Schedules.Create(context.Background(), schedule))
+			require.NoError(t, stores.Schedules.Create(targetOwnerContext(t), schedule))
 			registration := service.NewAutomationRegistrationService(stores.Automations, service.NewAutomationAdapterRegistry())
 			_, _, err := registration.Register(context.Background(), service.AutomationRegistrationRequest{ProjectID: p.ID, StableKey: fmt.Sprint(i), Name: fmt.Sprintf("%s%03d", prefix, i), AdapterKey: service.AutomationAdapterNativeSDLC, Resources: []models.AutomationResourceBinding{
 				{NodeKey: "vision_suggestions", ResourceType: "task", ResourceID: task.ID},

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +15,7 @@ import (
 
 func TestCreateSchedule_TimezoneHandling(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a test project
 	project := &models.Project{
@@ -52,7 +51,7 @@ func TestCreateSchedule_TimezoneHandling(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/tasks/%s/schedules", task.ID), strings.NewReader(form.Encode()))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -103,7 +102,7 @@ func TestCreateSchedule_TimezoneHandling(t *testing.T) {
 // should always land on Saturdays, not shift to a different day.
 func TestWeeklySchedule_PreservesDayOfWeek(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{Name: "Test Project"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -133,7 +132,7 @@ func TestWeeklySchedule_PreservesDayOfWeek(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/tasks/%s/schedules", task.ID), strings.NewReader(form.Encode()))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -208,7 +207,7 @@ func TestWeeklySchedule_PreservesDayOfWeek(t *testing.T) {
 // 2. NextRun computed from "now" + 7 days instead of advancing from RunAt
 func TestUpdateSchedule_WeeklyTimezoneRoundTrip(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{Name: "Test Project"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -258,7 +257,7 @@ func TestUpdateSchedule_WeeklyTimezoneRoundTrip(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "/schedules/"+schedule.ID, strings.NewReader(form.Encode()))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("id")
 	c.SetParamValues(schedule.ID)
 
@@ -316,7 +315,7 @@ func TestUpdateSchedule_WeeklyTimezoneRoundTrip(t *testing.T) {
 // occurrence immediately and advances it after execution.
 func TestCreateSchedule_PastDateRecurring(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{Name: "Test Project"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -346,7 +345,7 @@ func TestCreateSchedule_PastDateRecurring(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/tasks/%s/schedules", task.ID), strings.NewReader(form.Encode()))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -388,7 +387,7 @@ func TestCreateSchedule_PastDateRecurring(t *testing.T) {
 // with a past RunAt computes the next future occurrence regardless of LastRun state.
 func TestUpdateSchedule_PastDateRecurring(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{Name: "Test Project"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -433,7 +432,7 @@ func TestUpdateSchedule_PastDateRecurring(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "/schedules/"+schedule.ID, strings.NewReader(form.Encode()))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("id")
 	c.SetParamValues(schedule.ID)
 
@@ -466,7 +465,7 @@ func TestUpdateSchedule_PastDateRecurring(t *testing.T) {
 
 func TestUpdateSchedulePanelRecurrenceKeepsFutureNextRun(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Recurrence edit")
 	task := createTask(t, h, project.ID, "Scheduled")
 	anchor := time.Now().AddDate(0, 0, -8).Truncate(time.Minute)

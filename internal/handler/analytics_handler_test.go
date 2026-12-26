@@ -69,7 +69,7 @@ func TestAnalyticsSupportingEvidenceRequiresProject(t *testing.T) {
 
 func TestGetAnalyticsUsage_AccountLimitsProjectionOmitsFullUsageSections(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{
 		Name:             "OpenAI OAuth",
 		Provider:         models.ProviderOpenAI,
@@ -82,6 +82,7 @@ func TestGetAnalyticsUsage_AccountLimitsProjectionOmitsFullUsageSections(t *test
 		t.Fatalf("create oauth config: %v", err)
 	}
 	if err := tc.usageRepo.RecordUsageEvent(ctx, &models.LLMUsageEvent{
+		ProjectID:     "default",
 		Provider:      "openai",
 		AgentConfigID: cfg.ID,
 		Model:         "gpt-5.3-codex",
@@ -147,7 +148,7 @@ func TestGetAnalyticsUsage_AccountLimitsProjectionOmitsFullUsageSections(t *test
 
 func TestGetAnalyticsUsage_AccountLimitsAreOrderedAndPrivate(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{
 		Name:              "OpenAI OAuth",
 		Provider:          models.ProviderOpenAI,
@@ -264,6 +265,12 @@ func TestGetAnalyticsDashboardYieldsSoleReaderForConcurrentRequest(t *testing.T)
 
 	h := &Handler{execRepo: env.Executions}
 	e := echo.New()
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.SetRequest(bootstrapRequest(c.Request()))
+			return next(c)
+		}
+	})
 	e.GET("/api/analytics/dashboard", h.GetAnalyticsDashboard)
 	e.GET("/probe", func(c echo.Context) error {
 		projects, err := env.Projects.List(c.Request().Context())
@@ -377,6 +384,12 @@ func BenchmarkGetAnalyticsDashboardLargePayloadAgents(b *testing.B) {
 
 	h := &Handler{execRepo: env.Executions}
 	e := echo.New()
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.SetRequest(bootstrapRequest(c.Request()))
+			return next(c)
+		}
+	})
 	e.GET("/api/analytics/dashboard", h.GetAnalyticsDashboard)
 	server := httptest.NewServer(e)
 	defer server.Close()
@@ -414,6 +427,12 @@ func BenchmarkGetAnalyticsDashboardLargePayloadOverview(b *testing.B) {
 
 	h := &Handler{execRepo: env.Executions}
 	e := echo.New()
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.SetRequest(bootstrapRequest(c.Request()))
+			return next(c)
+		}
+	})
 	e.GET("/api/analytics/dashboard", h.GetAnalyticsDashboard)
 	server := httptest.NewServer(e)
 	defer server.Close()
@@ -518,7 +537,7 @@ func TestGetAnalyticsDashboardExposesWorkflowInvocationStatusAccounting(t *testi
 
 func TestGetAnalyticsDashboardFiltersScopedSkillOutcomeEvidence(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	config := tc.CreateLLMConfig().WithProvider(models.ProviderTest).WithModel("test-model").Build()
 	target := tc.CreateTask(project.ID).WithTitle("Project skill outcome").Build()
@@ -625,7 +644,7 @@ func TestGetMostFrequentTasks_WithLimit(t *testing.T) {
 
 func TestGetMostFrequentTasks_StableTieBreakAndFullHistory(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Analytics project").Build()
 	agent := &models.LLMConfig{
 		Name:     "Analytics agent",
@@ -699,7 +718,7 @@ func TestGetMostFrequentTasks_StableTieBreakAndFullHistory(t *testing.T) {
 
 func TestGetMostFrequentTasks_RealFiveThousandRecordResponseBoundary(t *testing.T) {
 	const fixtureSize = 5000
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Large analytics project").Build()
 	agent := &models.LLMConfig{
@@ -894,7 +913,7 @@ func TestParseSkillAnalyticsFilter_WhitespaceRangeFallsBackToDefault(t *testing.
 func TestGetSkillAnalyticsUsesCompactAgentCatalogProjectionAndPreservesEnabledSkills(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	teststores.ClearAgents(t, db.Agents)
 
 	projectRepo := db.Projects
@@ -950,7 +969,7 @@ func TestGetSkillAnalyticsUsesCompactAgentCatalogProjectionAndPreservesEnabledSk
 
 	counter.Reset()
 	counter.SetEnabled(true)
-	req := httptest.NewRequest(http.MethodGet, "/api/analytics/skills?project_id="+projectA.ID+"&range=all", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/analytics/skills?project_id="+projectA.ID+"&range=all", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	counter.SetEnabled(false)
@@ -1068,7 +1087,7 @@ func createAnalyticsAgent(t *testing.T, repo persistence.AgentStore, name, key, 
 	if projectID != "" {
 		agent.Scope = models.AgentScopeProject
 	}
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create analytics agent %q: %v", name, err)
 	}
 	return agent
@@ -1085,10 +1104,10 @@ func sortedSkillAnalyticsHandles(metrics map[string][]models.UnderusedSkillMetri
 
 func TestGetAnalyticsUsage_DefaultUsesLiveLimitsWithoutFallback(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "Live usage", Provider: models.ProviderOpenAI, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "account"}
 	require.NoError(t, tc.llmConfigRepo.Create(ctx, cfg))
-	require.NoError(t, tc.usageRepo.RecordUsageEvent(ctx, &models.LLMUsageEvent{Provider: "openai", Model: "test", Operation: "task", Status: "completed", InputTokens: 100, OutputTokens: 50, OccurredAt: time.Now()}))
+	require.NoError(t, tc.usageRepo.RecordUsageEvent(ctx, &models.LLMUsageEvent{ProjectID: "default", Provider: "openai", Model: "test", Operation: "task", Status: "completed", InputTokens: 100, OutputTokens: 50, OccurredAt: time.Now()}))
 	calls := 0
 	tc.handler.usageAnalyticsSvc.SetAccountUsageFetcher(func(context.Context, models.LLMConfig) (*models.AccountUsageResult, error) {
 		calls++

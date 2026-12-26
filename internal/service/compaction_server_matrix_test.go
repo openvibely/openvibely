@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	anthropicclient "github.com/openvibely/openvibely/pkg/anthropic_client"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
@@ -117,7 +118,7 @@ func runCompactionServerSummaryMatrix(t *testing.T, streamError bool) {
 					t.Run(string(provider)+"/"+phase+"/"+media+"/"+outcome, func(t *testing.T) {
 						stores := teststores.New(t).Stores
 						task := &models.Task{ProjectID: "default", Title: "compaction fixture", Category: models.CategoryBacklog, Status: models.StatusCompleted}
-						require.NoError(t, stores.Tasks.Create(context.Background(), task))
+						require.NoError(t, stores.Tasks.Create(testOrgContext(t), task))
 						exec := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "CURRENT_REQUEST_739"}
 
 						dir := t.TempDir()
@@ -401,7 +402,7 @@ func runCompactionServerSummaryMatrix(t *testing.T, streamError bool) {
 						if provider == models.ProviderGemini {
 							model = "gemini-3.8-flash"
 						}
-						ctx, cancel := context.WithTimeout(compactionTestContext(), 2*time.Minute)
+						ctx, cancel := context.WithTimeout(persistence.WithMaintenanceOrg(compactionTestContext(), models.DefaultOrgID), 2*time.Minute)
 						defer cancel()
 						req := llmcontracts.AgentRequest{ProjectID: "default", ExecID: exec.ID, Ctx: ctx, Operation: llmcontracts.OperationStreaming, Followup: true, Message: "CURRENT_REQUEST_739", WorkDir: dir, DisableNativeCompaction: true, ChatHistory: []models.Execution{{PromptSent: "OLDER_REQUEST", Output: "OLDER_ANSWER", Status: models.ExecCompleted}}, Agent: models.LLMConfig{ID: "saved-model-" + string(provider), Provider: provider, Model: model, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", BaseURL: server.URL + "/v1", PresetSlug: "vllm", ContextWindow: 200000, MaxTokens: 1000, DisableNativeCompaction: true}}
 						if strings.Contains(phase, "native") {

@@ -38,15 +38,15 @@ func TestLiveAlertBadge(t *testing.T) {
 	want(1)
 	b := createAlert(t, h, p.ID, "Second")
 	want(2)
-	require.NoError(t, h.alertSvc.MarkRead(t.Context(), p.ID, a.ID))
+	require.NoError(t, h.alertSvc.MarkRead(targetOwnerContext(t), p.ID, a.ID))
 	want(1)
-	require.NoError(t, h.alertSvc.Delete(t.Context(), p.ID, b.ID))
+	require.NoError(t, h.alertSvc.Delete(targetOwnerContext(t), p.ID, b.ID))
 	want(0)
 	c.conn.CloseNow()
 	createAlert(t, h, p.ID, "Offline")
 	c = connect()
 	want(1)
-	require.NoError(t, h.alertSvc.MarkAllRead(t.Context(), p.ID))
+	require.NoError(t, h.alertSvc.MarkAllRead(targetOwnerContext(t), p.ID))
 	want(0)
 }
 

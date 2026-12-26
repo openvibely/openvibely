@@ -54,7 +54,7 @@ func TestHandler_DeleteAgent_RemovesAgentFromList(t *testing.T) {
 		Enabled: true,
 		Tools:   []string{"Read"},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -71,7 +71,7 @@ func TestHandler_DeleteAgent_RemovesAgentFromList(t *testing.T) {
 	}
 
 	// Verify DB row is gone.
-	gone, err := agentRepo.GetByID(t.Context(), agent.ID)
+	gone, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("GetByID after delete: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestHandler_DeleteAgent_ProtectedAgentRejected(t *testing.T) {
 		GeneratedStatus: models.AgentStatusProtected,
 		CreatedBy:       models.AgentCreatedBySystem,
 	}
-	if err := agentRepo.Create(t.Context(), protected); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), protected); err != nil {
 		t.Fatalf("create protected agent: %v", err)
 	}
 
@@ -110,7 +110,7 @@ func TestHandler_DeleteAgent_ProtectedAgentRejected(t *testing.T) {
 	}
 
 	// Agent must still exist in DB.
-	still, err := agentRepo.GetByID(t.Context(), protected.ID)
+	still, err := agentRepo.GetByID(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), protected.ID)
 	if err != nil {
 		t.Fatalf("GetByID after rejected delete: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestHandler_DeleteAgent_DoesNotReappearAfterListAgents(t *testing.T) {
 		Model:       "inherit",
 		Tools:       []string{},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -189,7 +189,7 @@ func TestHandler_DeleteAgent_DoesNotReappearAfterListAgents(t *testing.T) {
 	}
 
 	// DB must not have Claudia.
-	claudia, err := agentRepo.GetByKey(t.Context(), "claudia")
+	claudia, err := agentRepo.GetByKey(targetOwnerContext(t), "claudia")
 	if err != nil {
 		t.Fatalf("GetByKey after delete: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestHandler_ListAgents_ProtectedAgentShowsDisabledDelete(t *testing.T) {
 		GeneratedStatus: models.AgentStatusProtected,
 		CreatedBy:       models.AgentCreatedBySystem,
 	}
-	if err := agentRepo.Create(t.Context(), protected); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), protected); err != nil {
 		t.Fatalf("create protected agent: %v", err)
 	}
 
@@ -268,7 +268,7 @@ func TestHandler_DeleteAgent_NoDiskDirDoesNotFail(t *testing.T) {
 		Model: "inherit",
 		Tools: []string{},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	// Note: no SKILLS.md written to disk.
@@ -318,7 +318,7 @@ func TestHandler_DeleteAgent_CleansUpAgentsIndex(t *testing.T) {
 		Model:   "inherit",
 		Enabled: true,
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -381,12 +381,12 @@ func TestHandler_DisabledAgentSurvivesListAgents(t *testing.T) {
 		CreatedBy:           models.AgentCreatedByUser,
 		Tools:               []string{},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create disabled agent: %v", err)
 	}
 
 	// Materialize to disk — the on-disk SKILLS.md will contain "enabled: false".
-	synthCtx := e.NewContext(httptest.NewRequest(http.MethodGet, "/agents", nil), httptest.NewRecorder())
+	synthCtx := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/agents", nil)), httptest.NewRecorder())
 	if err := h.materializeAgentToDisk(synthCtx, agent, ""); err != nil {
 		t.Fatalf("materialize agent to disk: %v", err)
 	}
@@ -420,7 +420,7 @@ func TestHandler_DisabledAgentSurvivesListAgents(t *testing.T) {
 	}
 
 	// Verify the DB row remained disabled.
-	stored, err := agentRepo.GetByKey(t.Context(), "disabled-agent")
+	stored, err := agentRepo.GetByKey(targetOwnerContext(t), "disabled-agent")
 	if err != nil {
 		t.Fatalf("GetByKey after ListAgents: %v", err)
 	}
@@ -447,11 +447,11 @@ func TestHandler_DeleteAgent_RejectsExplicitForeignProject(t *testing.T) {
 	h.SetAgentSkillRoot(t.TempDir())
 
 	projectA := &models.Project{Name: "Project A", RepoPath: t.TempDir()}
-	if err := h.projectSvc.Create(t.Context(), projectA); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), projectA); err != nil {
 		t.Fatalf("create project A: %v", err)
 	}
 	projectB := &models.Project{Name: "Project B", RepoPath: t.TempDir()}
-	if err := h.projectSvc.Create(t.Context(), projectB); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), projectB); err != nil {
 		t.Fatalf("create project B: %v", err)
 	}
 
@@ -472,7 +472,7 @@ func TestHandler_DeleteAgent_RejectsExplicitForeignProject(t *testing.T) {
 		Model:     "inherit",
 		Tools:     []string{},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create foreign agent: %v", err)
 	}
 
@@ -484,7 +484,7 @@ func TestHandler_DeleteAgent_RejectsExplicitForeignProject(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected foreign delete to return 404, got %d: %s", rec.Code, rec.Body.String())
 	}
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("reload foreign agent: %v", err)
 	}
@@ -533,13 +533,13 @@ func TestHandler_DeleteAgent_ProjectScopedRemovesCorrectProjectDirectory(t *test
 	// Two projects with distinct temp directories.
 	proj1RepoDir := t.TempDir()
 	proj1 := &models.Project{Name: "Project One", RepoPath: proj1RepoDir}
-	if err := h.projectSvc.Create(t.Context(), proj1); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), proj1); err != nil {
 		t.Fatalf("create proj1: %v", err)
 	}
 
 	proj2RepoDir := t.TempDir()
 	proj2 := &models.Project{Name: "Project Two", RepoPath: proj2RepoDir}
-	if err := h.projectSvc.Create(t.Context(), proj2); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), proj2); err != nil {
 		t.Fatalf("create proj2: %v", err)
 	}
 
@@ -570,7 +570,7 @@ func TestHandler_DeleteAgent_ProjectScopedRemovesCorrectProjectDirectory(t *test
 		Model:     "inherit",
 		Tools:     []string{},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -585,7 +585,7 @@ func TestHandler_DeleteAgent_ProjectScopedRemovesCorrectProjectDirectory(t *test
 	}
 
 	// DB row must be gone.
-	gone, err := agentRepo.GetByID(t.Context(), agent.ID)
+	gone, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("GetByID after delete: %v", err)
 	}
@@ -638,7 +638,7 @@ func TestHandler_ListAgents_RemovedProjectOverrideDoesNotRematerializeStaleState
 
 	projectRepoDir := t.TempDir()
 	project := &models.Project{Name: "Project", RepoPath: projectRepoDir}
-	if err := h.projectSvc.Create(t.Context(), project); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	projectRoot := filepath.Join(projectRepoDir, ".openvibely")
@@ -679,7 +679,7 @@ func TestHandler_ListAgents_RemovedProjectOverrideDoesNotRematerializeStaleState
 	if body := list().Body.String(); !strings.Contains(body, `data-agent-name="Global Shared"`) || strings.Contains(body, `data-agent-name="Project Shared"`) {
 		t.Fatalf("removed project override did not restore rendered global state: %s", truncateBody(body, 1000))
 	}
-	agent, err := agentRepo.GetByKey(t.Context(), "shared")
+	agent, err := agentRepo.GetByKey(targetOwnerContext(t), "shared")
 	if err != nil || agent == nil || agent.Scope != models.AgentScopeGlobal || agent.ProjectID != "" {
 		t.Fatalf("removed project override left stale database state: err=%v agent=%#v", err, agent)
 	}
@@ -706,10 +706,10 @@ func TestHandler_DeleteAgent_ProjectScopedUsesAgentProjectID(t *testing.T) {
 	// ProjectSkillRootForResolver can resolve the .openvibely path.
 	projectRepoDir := t.TempDir()
 	proj := &models.Project{Name: "Project Alpha", RepoPath: projectRepoDir}
-	if err := h.projectSvc.Create(t.Context(), proj); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), proj); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	if err := h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, proj.ID); err != nil {
+	if err := h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, proj.ID); err != nil {
 		t.Fatalf("select owning project: %v", err)
 	}
 
@@ -731,7 +731,7 @@ func TestHandler_DeleteAgent_ProjectScopedUsesAgentProjectID(t *testing.T) {
 		Model:     "inherit",
 		Tools:     []string{},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -751,7 +751,7 @@ func TestHandler_DeleteAgent_ProjectScopedUsesAgentProjectID(t *testing.T) {
 	}
 
 	// DB row must be gone.
-	gone, err := agentRepo.GetByID(t.Context(), agent.ID)
+	gone, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("GetByID after delete: %v", err)
 	}

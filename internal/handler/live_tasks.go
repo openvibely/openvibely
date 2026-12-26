@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/taskmention"
 
@@ -283,9 +284,9 @@ func (cmd liveCommand) paneInspector() bool {
 }
 
 func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(liveFrame) bool) {
-	if server, remote := remoteid.ServerOf(cmd.ProjectID); remote || models.IsAggregateProject(cmd.ProjectID) {
+	if server, isRemote := remoteid.ServerOf(cmd.ProjectID); isRemote || models.IsAggregateProject(cmd.ProjectID) {
 		if hub := h.remoteHub(); hub != nil && !cmd.LocalOnly {
-			defer hub.WatchReconcile(principalUserID(ctx), server, cmd.changed)()
+			defer hub.WatchReconcile(remote.SessionOwner(ctx), server, cmd.changed)()
 		}
 	}
 	var last map[string]liveTask

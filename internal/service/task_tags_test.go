@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -14,7 +13,7 @@ import (
 
 func TestCustomTagsCreationEditingAndScopedExecution(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc := NewTaskService(env.Tasks, env.Attachments, NewWorkerService(nil, 0, nil))
 	other := &models.Project{Name: "Other project"}
 	require.NoError(t, env.Projects.Create(ctx, other))
@@ -64,7 +63,7 @@ func TestCustomTagsCreationEditingAndScopedExecution(t *testing.T) {
 
 func TestUnicodeTaskTagFilters(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	for i, tag := range []models.TaskTag{"ΟΣ", "ος", "οσ"} {
 		task := &models.Task{ProjectID: "default", Title: fmt.Sprintf("Greek tag %d", i), Category: models.CategoryBacklog, Status: models.StatusPending, Tag: tag}
 		require.NoError(t, env.Tasks.Create(ctx, task))
@@ -81,7 +80,7 @@ func TestUnicodeTaskTagFilters(t *testing.T) {
 
 func TestLegacyTagSurvivesUnrelatedEdits(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc := NewTaskService(env.Tasks, env.Attachments, nil)
 	task := &models.Task{ProjectID: "default", Title: "Legacy", Prompt: "Work", Category: models.CategoryBacklog, Priority: 2}
 	require.NoError(t, svc.Create(ctx, task))

@@ -47,7 +47,7 @@ func TestComputerTransferStreamingBoundaries(t *testing.T) {
 					require.NoError(t, err)
 					require.NoError(t, f.Close())
 				}
-				_, err = svc.transfer(t.Context(), p.ID, direction, "payload", "payload")
+				_, err = svc.transfer(testOrgContext(t), p.ID, direction, "payload", "payload")
 				if size > computerTransferLimit {
 					require.Error(t, err)
 					if direction == "from_computer" {
@@ -96,7 +96,7 @@ func TestComputerDownloadFailureLeavesNoDestination(t *testing.T) {
 			if kind == "existing" {
 				require.NoError(t, os.WriteFile(path, []byte("original"), 0600))
 			}
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			if kind == "cancel" {
 				c, cancel := context.WithCancel(ctx)
 				cancel()
