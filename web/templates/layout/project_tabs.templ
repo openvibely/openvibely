@@ -355,19 +355,20 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    // A tab whose server is still connecting stays in ids, hidden until its project loads.
    var ids = Array.from(new Set((Array.isArray(recoveredTabs) ? recoveredTabs : JSON.parse(bar.dataset.pinnedProjects)).map(tabFor)));
    const availability = document.getElementById('workspace-availability');
-   let available;
-   if (availability) {
+   function reconcilePins(availability, catalog = select.options) {
     const {waitingServers, repositoriesPending} = JSON.parse(availability.textContent);
     const waiting = new Set(waitingServers);
-    const projects = new Set(Array.from(select.options, option => option.value));
-    available = id => projects.has(id) || waiting.has(/^r-([0-9a-f]{16})-/.exec(id)?.[1]) ||
+    const projects = new Set(Array.from(catalog, option => option.value));
+    const available = id => projects.has(id) || waiting.has(/^r-([0-9a-f]{16})-/.exec(id)?.[1]) ||
      (repositoriesPending && /^__repo_[0-9a-f]{16}$/.test(id));
     const kept = ids.filter(available);
     if (kept.length !== ids.length) {
      ids = kept;
      window.openVibelySaveProjectPreferences({pinned_project_ids:ids.slice()});
     }
+    return available;
    }
+   const available = availability && reconcilePins(availability);
    function shown() { return ids.filter(has); }
  var workspaceTabs = window.openVibelyInstallWorkspaceTabs({available:available, list:list, tabTooltip:tabTooltip, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
  var closedActive = "";
@@ -728,10 +729,20 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    // A late catalog must not replace a page or tab opened while loading.
    const generation = window.openVibelyNavigationGeneration?.();
    const launchTab = workspaceTabs.snapshot().selected;
-   window.addEventListener('openvibely-project-catalog-updated', function() {
+   function recover(event) {
+    if (!event.detail?.availability) return;
+    window.removeEventListener('openvibely-project-catalog-updated', recover);
+    pendingPins.remove();
     catalogPending = false;
-    if (generation === window.openVibelyNavigationGeneration?.() && launchTab === workspaceTabs.snapshot().selected) restoreLaunch();
-   }, {once:true});
+    if (generation !== window.openVibelyNavigationGeneration?.() || launchTab !== workspaceTabs.snapshot().selected) return;
+    // The live selector can retain a stale current option. Check the returned catalog instead.
+    const check = reconcilePins(event.detail.availability, event.detail.options);
+    if (!check(select.value)) select.value = '__all_projects__';
+    workspaceTabs.reconcileAvailability(check);
+    render();
+    restoreLaunch();
+   }
+   window.addEventListener('openvibely-project-catalog-updated', recover);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', installProjectTabs, {once: true});
   else installProjectTabs();

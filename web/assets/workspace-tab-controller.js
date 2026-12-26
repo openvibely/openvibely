@@ -38,27 +38,30 @@
             for (const tab of clean.snapshot().tabs) for (const ref of tab.tasks || []) if (deletedTasks.has(ref.task_id)) clean.close(tab.id, ref.task_id);
             return clean.snapshot();
         }
+        function availableTabs(saved, available) {
+            if (!available) return saved;
+            const clean = window.openVibelyWorkspaceTabs.create(saved);
+            for (const tab of saved.tabs) for (const ref of tab.tasks || []) {
+                if (!available(ref.project_id)) clean.close(tab.id, ref.task_id);
+            }
+            const remaining = clean.snapshot();
+            const removed = remaining.tabs.filter(tab => tab.kind === 'project' && !available(tab.project_id));
+            // Open a fallback before closing the last project so valid tasks survive.
+            const lostSelection = removed.some(tab => tab.id === remaining.selected);
+            if (lostSelection || !remaining.tabs.some(tab => tab.kind === 'project' && available(tab.project_id))) {
+                clean.openProject(options.project());
+                if (!lostSelection) clean.select(remaining.selected);
+            }
+            for (const tab of removed) clean.close(tab.id);
+            const state = clean.snapshot();
+            return JSON.stringify(state) === JSON.stringify(saved) ? saved : state;
+        }
         function initial() {
             let saved = window.openVibelyRecoveredProjectPreferences?.workspace_tabs;
             if (!saved) { try { saved = JSON.parse(document.documentElement.dataset.workspaceTabs || 'null'); } catch (_) {} }
             if (window.openVibelyWorkspaceTabs.validate(saved)) {
-                const available = options.available;
-                if (!available) return saved;
-                const clean = window.openVibelyWorkspaceTabs.create(saved);
-                for (const tab of saved.tabs) for (const ref of tab.tasks || []) {
-                    if (!available(ref.project_id)) clean.close(tab.id, ref.task_id);
-                }
-                const remaining = clean.snapshot();
-                const removed = remaining.tabs.filter(tab => tab.kind === 'project' && !available(tab.project_id));
-                // Open a fallback before closing the last project so valid tasks survive.
-                const lostSelection = removed.some(tab => tab.id === remaining.selected);
-                if (lostSelection || !remaining.tabs.some(tab => tab.kind === 'project' && available(tab.project_id))) {
-                    clean.openProject(options.project());
-                    if (!lostSelection) clean.select(remaining.selected);
-                }
-                for (const tab of removed) clean.close(tab.id);
-                const state = clean.snapshot();
-                if (JSON.stringify(state) !== JSON.stringify(saved)) persist(state);
+                const state = availableTabs(saved, options.available);
+                if (state !== saved) persist(state);
                 return state;
             }
             const ids = options.projects();
@@ -1017,6 +1020,13 @@
             decorate, sync, activate, projectSelected, projectReturnPath, currentConversation, drop, previewDrop, clearDropPreview, openMenu, deleteTask, revalidateProject,
             snapshot: () => model.snapshot(),
             task: id => model.snapshot().tabs.find(tab => tab.id === id && tab.kind === 'task')?.tasks[0],
+            reconcileAvailability(available) {
+                const saved = model.snapshot();
+                const state = availableTabs(saved, available);
+                if (state === saved) return;
+                model = window.openVibelyWorkspaceTabs.create(state, changed);
+                changed(state);
+            },
             reconcileProjects(ids) {
                 const state = model.snapshot();
                 const old = new Map(state.tabs.filter(tab => tab.kind === 'project').map(tab => [tab.project_id, tab]));

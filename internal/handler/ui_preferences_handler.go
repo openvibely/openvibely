@@ -255,6 +255,9 @@ func (h *Handler) ProjectCatalog(c echo.Context) error {
 	ctx = layout.WithDesktopMode(ctx, h.desktopMode)
 	ctx = layout.WithRemoteServers(ctx, servers)
 	ctx = layout.WithSharedProjects(ctx, h.repoGroups(ctx, servers))
+	if c.QueryParam("workspace") == "1" {
+		ctx = layout.WithUIPreferences(ctx, layout.UIPreferences{WorkspaceAvailability: h.workspaceAvailability(ctx, servers)})
+	}
 	c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
 	c.Response().Header().Set("Cache-Control", "no-store")
 	return layout.ProjectCatalog(projects, c.QueryParam("current")).Render(h.withTaskMachineContext(ctx), c.Response().Writer)

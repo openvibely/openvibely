@@ -46,7 +46,7 @@ func (s emptyCatalogStore) ListAPIProjects(context.Context) ([]models.ProjectAPI
 }
 
 func TestWorkspaceCleanupRequiresCompleteCatalog(t *testing.T) {
-	h, _, _ := setupTestHandler(t)
+	h, e, _ := setupTestHandler(t)
 	project := createProject(t, h, "Keep this tab")
 	ctx := withProjectLookups(targetOwnerContext(t))
 	projects, err := h.projectSvc.ListSelectorOptions(ctx)
@@ -57,7 +57,15 @@ func TestWorkspaceCleanupRequiresCompleteCatalog(t *testing.T) {
 		require.NoError(t, layout.DesktopProjectTabs(options, project.ID).Render(layout.WithUIPreferences(ctx, prefs), &page))
 		return page.String()
 	}
+	refresh := func(query string) string {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/ui/project-catalog"+query, nil).WithContext(ctx)
+		require.NoError(t, h.ProjectCatalog(e.NewContext(req, rec)))
+		return rec.Body.String()
+	}
 	const cleanup = `id="workspace-availability"`
+	require.NotContains(t, refresh(""), cleanup)
+	require.Contains(t, refresh("?workspace=1"), cleanup)
 	require.NotContains(t, renderTabs(nil), cleanup)
 	require.NotContains(t, renderTabs([]models.Project{models.AllProjectsOption()}), cleanup)
 	require.Contains(t, renderTabs(projects), cleanup)
@@ -65,6 +73,7 @@ func TestWorkspaceCleanupRequiresCompleteCatalog(t *testing.T) {
 	ctx = withProjectLookups(targetOwnerContext(t))
 	h.repoGroups(ctx, nil) // The failed lookup can already be cached when the shell renders.
 	require.NotContains(t, renderTabs(projects), cleanup)
+	require.NotContains(t, refresh("?workspace=1"), cleanup)
 	require.True(t, h.repositoryLookupsPending(ctx))
 	h.projectSvc = service.NewProjectService(emptyCatalogStore{h.projectRepo, nil})
 	ctx = withProjectLookups(targetOwnerContext(t))
@@ -119,7 +128,7 @@ func TestWorkspaceIncompleteSelectorBrowser(t *testing.T) {
      select.add(new Option('A','a')); select.add(new Option('B','b'));
      select.value='a';
      window.openVibelyProjectTabsRender();
-     window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
+     window.dispatchEvent(new CustomEvent('openvibely-project-catalog-updated',{detail:{availability:{textContent:'{}'}}}));
      if (!document.querySelector('[data-project-tab="b"]')) return report('lost background pin on recovery');
      select.value='b';window.openVibelyProjectTabsSync();
      if (window.openVibelyTaskTabs.snapshot().selected !== 'b') return report('sync did not resume');
@@ -137,11 +146,20 @@ func TestWorkspaceTaskCatalogRecoveryBrowser(t *testing.T) {
 		t.Skip("browser test")
 	}
 	ctx := layout.WithUIPreferences(t.Context(), layout.UIPreferences{
-		WorkspaceAvailability: &layout.WorkspaceAvailability{LocalProjects: []models.ProjectAPIItem{{ID: "a"}}},
-		PinnedProjectIDs:      []string{"a"},
-		WorkspaceTabs:         `{"version":1,"selected":"saved","tabs":[{"id":"a","kind":"project","project_id":"a"},{"id":"saved","kind":"task","tasks":[{"task_id":"one","project_id":"a"}]}]}`,
+		WorkspaceAvailability: &layout.WorkspaceAvailability{LocalProjects: []models.ProjectAPIItem{{ID: "a"}}, WaitingServers: []string{"bbbbbbbbbbbbbbbb"}, RepositoriesPending: true},
+		PinnedProjectIDs:      []string{"a", "removed", "r-bbbbbbbbbbbbbbbb-p"},
+		WorkspaceTabs:         `{"version":1,"selected":"saved","tabs":[{"id":"a","kind":"project","project_id":"a"},{"id":"removed","kind":"project","project_id":"removed"},{"id":"saved","kind":"split","focused_task_id":"gone","tasks":[{"task_id":"gone","project_id":"removed"},{"task_id":"one","project_id":"a"}]},{"id":"offline","kind":"task","tasks":[{"task_id":"remote","project_id":"r-bbbbbbbbbbbbbbbb-p"}]}]}`,
 	})
 	runLiveBrowser(t, handlerTestChromePath(t), "/tasks?resume=organization", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ui/project-catalog" {
+			if r.URL.Query().Get("workspace") != "1" {
+				t.Error("missing availability request")
+			}
+			if err := layout.ProjectCatalog([]models.Project{{ID: "a", Name: "A"}}, "a").Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		if r.URL.Path == "/chat" {
 			w.Write([]byte(`<div id="new-page">Chat</div>`))
 			return
@@ -166,12 +184,16 @@ func TestWorkspaceTaskCatalogRecoveryBrowser(t *testing.T) {
    let calls=0;
    tabs.restore=()=>{calls++;restore()};
    if (sessionStorage.navigate) await htmx.ajax('GET','/chat',{target:'#main-content',swap:'innerHTML'});
-   const select=document.getElementById('project-selector');
-   select.add(new Option('A','a'));select.value='a';
-   window.openVibelyProjectTabsRender();
-   for(let i=0;i<2;i++)window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
-   await Promise.resolve();
+   window.dispatchEvent(new CustomEvent('openvibely-project-catalog-updated',{detail:{availability:null}}));
+   if (calls||!tabs.hasTask('one')||!tabs.hasTask('gone')) return report('incomplete refresh changed the workspace');
+   const refreshed=new Promise(resolve=>window.addEventListener('openvibely-project-catalog-updated',resolve,{once:true}));
+   window.dispatchEvent(new Event('openvibely-servers-changed'));
+   await refreshed;
+   window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
    if (sessionStorage.navigate) return report(!calls&&document.getElementById('new-page')?'pass':'interrupted newer navigation');
+   const saved=JSON.parse(document.documentElement.dataset.workspaceTabs);
+   if (tabs.hasTask('gone')||saved.tabs.some(tab=>tab.project_id==='removed'||tab.tasks?.some(ref=>ref.task_id==='gone'))) return report('revoked tab survived recovery');
+   if (!tabs.hasTask('remote')||!tabs.hasTask('one')) return report('available or offline task lost');
    if (calls!==1||new URL(location.href).searchParams.get('workspace_task')!=='one'||!document.querySelector('[data-workspace-tab-host]')) return report('task restoration count '+calls+' at '+location.href);
    sessionStorage.navigate='yes';location.assign('/tasks');
   } catch(e) { report(String(e)+' '+e.stack); }

@@ -539,7 +539,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const generation = ++catalogGeneration;
                         let html;
                         try {
-                            const response = await fetch('/ui/project-catalog?current=' + encodeURIComponent(sel.value), {cache: 'no-store'});
+                            const recovery = document.getElementById('workspace-pending-pins') ? '&workspace=1' : '';
+                            const response = await fetch('/ui/project-catalog?current=' + encodeURIComponent(sel.value) + recovery, {cache: 'no-store'});
                             if (!response.ok) return;
                             html = await response.text();
                         } catch (_) { return; }
@@ -552,7 +553,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         if (!options || !results || !shared || !list) return;
                         const icons = doc.getElementById('live-machine-icons');
                         if (icons) document.getElementById('live-machine-icons')?.replaceWith(document.importNode(icons, true));
-                        const current = sel.value;
+                        let current = sel.value;
                         const kept = Array.from(sel.options).find(function(option) { return option.value === current; });
                         sel.replaceChildren.apply(sel, Array.from(options.children).map(function(node) { return document.importNode(node, true); }));
                         if (current && !Array.from(sel.options).some(function(option) { return option.value === current; }) && kept) sel.append(kept);
@@ -562,7 +563,9 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         try { window.openVibelySharedProjectMachines = JSON.parse(doc.getElementById('project-catalog-shared-machines').textContent || '{}') || {}; } catch (_) {}
                         if (window.openVibelyProjectTabsRender) window.openVibelyProjectTabsRender();
                         syncProjectSelector();
-                        window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
+                        const availability = doc.getElementById('workspace-availability');
+                        window.dispatchEvent(new CustomEvent('openvibely-project-catalog-updated', {detail:{availability, options:options.options}}));
+                        current = sel.value;
                         const target = window.openVibelyProjectPage(window.openVibelyProjectTab(current));
                         if (!Array.from(sel.options).some(function(option) { return option.value === target; })) return;
                         const url = new URL(location.href);
@@ -2049,6 +2052,9 @@ templ projectSelectorResults(projects []models.Project, currentProjectID string)
 
 // ProjectCatalog is the project picker's data, refetched when saved servers come or go.
 templ ProjectCatalog(projects []models.Project, currentProjectID string) {
+	if availability := uiPreferences(ctx).WorkspaceAvailability; availability.coversSelector(projects) {
+		@templ.JSONScript("workspace-availability", availability)
+	}
 	@liveMachineIcons()
 	<select data-project-catalog-servers>
 		for _, server := range RemoteServers(ctx) {
