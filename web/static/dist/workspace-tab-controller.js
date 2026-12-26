@@ -4,8 +4,8 @@
     'use strict';
     // Capture bare launch routes before the sidebar adds project_id. Explicit
     // Tasks links must retain their requested project, search and filters.
-    const resumingOrganization = location.pathname === '/tasks' && location.search === '?resume=organization';
-    if (resumingOrganization) history.replaceState(history.state, '', '/tasks');
+    const resumingOrganization = ['/tasks', '/organization'].includes(location.pathname) && location.search === '?resume=organization';
+    if (resumingOrganization) history.replaceState(history.state, '', location.pathname);
     const bareTasksLaunch = !location.search && (location.pathname === '/tasks' || location.pathname === '/');
     const desktopLaunch = location.pathname === '/tasks/new' && !location.search &&
         !document.referrer && document.documentElement.dataset.openvibelyRuntime === 'desktop';

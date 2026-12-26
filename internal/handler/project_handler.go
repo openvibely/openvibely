@@ -698,7 +698,7 @@ func render(c echo.Context, status int, component templ.Component) error {
 		ctx = layout.WithNativeWindow(ctx, h.desktopMode && c.Request().Header.Get("X-OpenVibely-Native-Window") == "1")
 		if !isHTMX(c) {
 			prefs := h.uiPreferences(ctx)
-			if c.Path() == "/tasks" && c.QueryParam("resume") == "organization" {
+			if (c.Path() == "/tasks" || c.Path() == "/organization") && c.QueryParam("resume") == "organization" {
 				prefs.WorkspaceAvailability = h.workspaceAvailability(ctx, servers)
 			}
 			ctx = layout.WithUIPreferences(ctx, prefs)

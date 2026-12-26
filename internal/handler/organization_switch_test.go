@@ -142,6 +142,7 @@ func TestOrganizationSwitchAndInvite(t *testing.T) {
 		require.Contains(t, page.Body.String(), "Join Studio")
 		join := orgRequest(e, "POST", "/invite", form, cookie)
 		require.Equal(t, 303, join.Code, join.Body.String())
+		require.Equal(t, "/organization?resume=organization", join.Header().Get("Location"))
 		if !existing {
 			cookie = orgCookie(t, join)
 			require.Equal(t, second.OrgID, session(login("casey", "casey-long-password")).OrgID)
@@ -298,9 +299,18 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  const checkFallback=tabs=>assert(tabs.some(t=>t.id==='keep') && tabs.some(t=>t.project_id===project) && !tabs.some(t=>t.id==='gone'),'fallback layout '+JSON.stringify(tabs));
  checkFallback(win().openVibelyTaskTabs.snapshot().tabs);
  checkFallback(await reloadSaved());
+ const saved=win().openVibelyTaskTabs.snapshot();
+ saved.tabs.push({id:'revoked',kind:'task',tasks:[{task_id:'old',project_id:'removed',title:'Revoked task'}]});
+ win().openVibelySaveProjectPreferences({workspace_tabs:saved});
+ await wait(()=>!Object.keys(localStorage).some(k=>k.endsWith('.project-preference-outbox.workspace_tabs')),'invite setup');
  open();q('#account-org-list button:not([aria-current=true])').click();await ready('Team Two');
  f.src='/invite?token=`+invite+`';await wait(()=>q('#org-join-submit'),'invite');assert(q('h3').textContent.includes('My Organization'),'destination');q('#org-join-submit').click();
  await ready('My Organization');assert(win().currentAccount.role==='member' && win().currentAccount.org_menu.memberships.length===2,'rejoin changed role');
+ await wait(()=>win().openVibelyTaskTabs,'invitation tabs');
+ assert(win().location.pathname==='/organization' && !new URL(win().location.href).searchParams.has('resume'),'invitation landing page '+win().location.href);
+ const checkInvite=tabs=>{checkFallback(tabs);assert(!tabs.some(t=>t.id==='revoked'),'revoked tab after invitation')};
+ checkInvite(win().openVibelyTaskTabs.snapshot().tabs);
+ checkInvite(await reloadSaved());
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e)+' '+e.stack})}
  })()</script>`)

@@ -626,9 +626,10 @@ func (h *Handler) AcceptOrgInvitation(c echo.Context) error {
 		}
 		return err
 	}
+	const landing = "/organization?resume=organization"
 	if sessionToken != "" {
 		// A signed-in member already has a session. Do not replace a revoked one.
-		return c.Redirect(http.StatusSeeOther, "/organization")
+		return c.Redirect(http.StatusSeeOther, landing)
 	}
 	token, err := h.organizationSvc.NewPasswordSession(models.WithPrincipal(c.Request().Context(), user.Principal), user.UserID, user.PasswordHash, h.authCfg.SessionTTL)
 	if errors.Is(err, service.ErrOrgLogin) {
@@ -643,5 +644,5 @@ func (h *Handler) AcceptOrgInvitation(c echo.Context) error {
 		}
 	}
 	c.SetCookie(h.authCfg.SessionCookie(token, c.Scheme() == "https"))
-	return c.Redirect(http.StatusSeeOther, "/organization")
+	return c.Redirect(http.StatusSeeOther, landing)
 }
