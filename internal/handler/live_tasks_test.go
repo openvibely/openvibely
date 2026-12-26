@@ -686,11 +686,11 @@ func TestLiveTasksPriorityBatching(t *testing.T) {
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
-	task := createAutomationLiveBoardTask(t, t.Context(), stores.Stores.Tasks, "default", "Priority", models.CategoryBacklog)
+	task := createAutomationLiveBoardTask(t, targetOwnerContext(t), stores.Stores.Tasks, "default", "Priority", models.CategoryBacklog)
 	agent := &models.Agent{Name: "Reviewer", SystemPrompt: "test", Enabled: true, SelectableAsPrimary: true}
-	require.NoError(t, stores.Stores.Agents.Create(t.Context(), agent))
+	require.NoError(t, stores.Stores.Agents.Create(targetOwnerContext(t), agent))
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
+		ctx, cancel := context.WithCancel(targetOwnerContext(t))
 		defer cancel()
 		updates, err := bus.SubscribeTaskView("default")
 		require.NoError(t, err)

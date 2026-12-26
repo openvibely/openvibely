@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/displayindex"
 )
 
@@ -31,7 +32,7 @@ func TestDisplayOrdinaryMarkupDoesNotReadFullPlanHistory(t *testing.T) {
 		c.Position = int64(i)
 		cs = append(cs, c)
 	}
-	if _, err := repo.AppendConversationChanges(t.Context(), owner, cs); err != nil {
+	if _, err := repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, cs); err != nil {
 		t.Fatal(err)
 	}
 	for i, text := range []string{"a < b; no plan here", "<div>HTML tool output</div>", "<proposed_other>not a plan</proposed_other>"} {
@@ -42,7 +43,7 @@ func TestDisplayOrdinaryMarkupDoesNotReadFullPlanHistory(t *testing.T) {
 		item := fmt.Sprintf("markup-%d", i)
 		c := conversationChange(item, item, string(payload))
 		c.Position = int64(500 + i)
-		if _, err := repo.AppendConversationChanges(t.Context(), owner, []models.ConversationChange{c}); err != nil {
+		if _, err := repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, []models.ConversationChange{c}); err != nil {
 			t.Fatal(err)
 		}
 		a := &planReadCounter{DB: db}
@@ -69,11 +70,11 @@ func TestDisplayPlanEveryOpeningTagSplit(t *testing.T) {
 				}
 				c := conversationChange(fmt.Sprint(i), fmt.Sprint(i), string(payload))
 				c.Position = int64(i)
-				if _, err := repo.AppendConversationChanges(t.Context(), owner, []models.ConversationChange{c}); err != nil {
+				if _, err := repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, []models.ConversationChange{c}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			page, err := repo.ReadProjectDisplayTail(t.Context(), "default", owner.ExecutionID, 0, 1)
+			page, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +88,7 @@ func TestDisplayPlanEveryOpeningTagSplit(t *testing.T) {
 func TestDisplayClosedLivePlanSkipsOrdinaryRefresh(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
 	requirePlan := "<proposed_plan>approval</proposed_plan>"
-	if err := repo.AppendOutput(t.Context(), owner.ExecutionID, requirePlan); err != nil {
+	if err := repo.AppendOutput(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID, requirePlan); err != nil {
 		t.Fatal(err)
 	}
 	counter := &planReadCounter{DB: db}
@@ -104,7 +105,7 @@ func TestDisplayClosedLivePlanSkipsOrdinaryRefresh(t *testing.T) {
 func TestDisplayPlanAppendsBeforeSuffix(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
 	c := conversationChange("base", "body", `{"type":"text","text":"<proposed_","suffix":"\n"}`)
-	changes, err := repo.AppendConversationChanges(t.Context(), owner, []models.ConversationChange{c})
+	changes, err := repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, []models.ConversationChange{c})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,12 +114,12 @@ func TestDisplayPlanAppendsBeforeSuffix(t *testing.T) {
 		c.PreviousRevision = changes[0].Sequence
 		c.MutationID = fmt.Sprint("append", i)
 		c.Payload, _ = json.Marshal(map[string]string{"text": part})
-		changes, err = repo.AppendConversationChanges(t.Context(), owner, []models.ConversationChange{c})
+		changes, err = repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, []models.ConversationChange{c})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	page, err := repo.ReadProjectDisplayTail(t.Context(), "default", owner.ExecutionID, 0, 1)
+	page, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +142,7 @@ func (a *noReconstructionExecutor) QueryContext(ctx context.Context, q string, a
 func TestDisplayOrdinaryAppendDoesNotReconstructBody(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
 	c := conversationChange("base", "body", `{"type":"text","text":"`+strings.Repeat("a", 512*1024)+`"}`)
-	changes, err := repo.AppendConversationChanges(t.Context(), owner, []models.ConversationChange{c})
+	changes, err := repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, []models.ConversationChange{c})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +150,7 @@ func TestDisplayOrdinaryAppendDoesNotReconstructBody(t *testing.T) {
 	c.PreviousRevision = changes[0].Sequence
 	c.MutationID = "append"
 	c.Payload = []byte(`{"text":"ordinary new text"}`)
-	if _, err = repo.AppendConversationChanges(t.Context(), owner, []models.ConversationChange{c}); err != nil {
+	if _, err = repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, []models.ConversationChange{c}); err != nil {
 		t.Fatal(err)
 	}
 	if err = displayindex.Refresh(t.Context(), &noReconstructionExecutor{db, t}, owner.ExecutionID, 0, "body", []models.ConversationChange{c}); err != nil {

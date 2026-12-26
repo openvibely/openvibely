@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 	"testing"
@@ -10,14 +11,14 @@ import (
 
 func TestTaskModelSettingsJoinedSelectionAndInheritance(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewTaskRepo(db, nil)
 	project := createThreadInputProject(t, ctx, db)
 	agent := &models.LLMConfig{Name: "First", IsDefault: true, Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", ReasoningEffort: "low", ServiceTier: "priority", APIKey: "secret"}
 	configs := NewLLMConfigRepo(db)
-	require.NoError(t, configs.Create(ctx, agent))
+	require.NoError(t, configs.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), agent))
 	other := &models.LLMConfig{Name: "Other", Provider: models.ProviderOpenAI, Model: "gpt-6.1-terra", ReasoningEffort: "medium"}
-	require.NoError(t, configs.Create(ctx, other))
+	require.NoError(t, configs.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), other))
 	parent := &models.Task{ProjectID: project.ID, Title: "Parent", Category: models.CategoryActive, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent, AgentID: &agent.ID}
 	require.NoError(t, repo.Create(ctx, parent))
 	child := &models.Task{ProjectID: project.ID, Title: "Planner", Category: models.CategoryActive, Status: models.StatusPending, SwarmRole: models.SwarmRolePlanner, ParentTaskID: &parent.ID, AgentID: &agent.ID}
@@ -70,7 +71,7 @@ func TestTaskModelSettingsJoinedSelectionAndInheritance(t *testing.T) {
 	require.Empty(t, settings.Config.ID)
 	// A changed underlying model cannot inherit another model's overrides.
 	agent.Model = "gpt-6.1-terra"
-	require.NoError(t, configs.Update(ctx, agent))
+	require.NoError(t, configs.Update(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), agent))
 	settings, err = repo.TaskModelSettings(ctx, parent.ID, agent.ID)
 	require.NoError(t, err)
 	require.Empty(t, settings.Effort)

@@ -12,7 +12,7 @@ import (
 
 func TestSlackTaskDeletionRechecksBeforeCleanup(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	auth := NewSlackAuthRepo(db)
 	entry := &models.SlackAuthorizedUser{ProjectID: "default", SlackUserID: "U123"}

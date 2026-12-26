@@ -18,7 +18,7 @@ import (
 
 func TestThreadInputRepo_QueuedFIFOAndApply(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -65,7 +65,7 @@ func TestThreadInputRepo_QueuedFIFOAndApply(t *testing.T) {
 
 func TestThreadInputRepo_BindPreExecutionQueuedTaskInputsOnlyBindsUnguardedPendingRows(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -110,7 +110,7 @@ func TestThreadInputRepo_BindPreExecutionQueuedTaskInputsOnlyBindsUnguardedPendi
 
 func TestThreadInputRepo_ClaimQueuedValidatesPendingSurface(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -148,7 +148,7 @@ func TestThreadInputRepo_ClaimQueuedValidatesPendingSurface(t *testing.T) {
 
 func TestThreadInputRepo_ListRecoverableQueuedTaskIDsFindsPendingInputsBehindTerminalExecutions(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -186,7 +186,7 @@ func TestThreadInputRepo_ListRecoverableQueuedTaskIDsFindsPendingInputsBehindTer
 
 func TestThreadInputRepo_ListRecoverableQueuedChatProjectIDs_KeysetPagesAndGuards(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
 
@@ -250,7 +250,7 @@ func TestThreadInputRepo_ListRecoverableQueuedChatProjectIDs_KeysetPagesAndGuard
 
 func TestThreadInputRepo_ListRecoverableQueuedChatProjectIDsAfterQueryPlan(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	plan := explainThreadInputQueryPlan(t, db, listRecoverableQueuedChatProjectIDsAfterSQL, "", 100)
+	plan := explainThreadInputQueryPlan(t, db, listRecoverableQueuedChatProjectIDsAfterSQL(persistence.WithServerMaintenance(t.Context())), "", 100)
 	if !strings.Contains(plan, "SEARCH ti USING COVERING INDEX idx_thread_inputs_recover_chat_project") {
 		t.Fatalf("recoverable chat project plan = %q, want recovery covering index", plan)
 	}
@@ -264,7 +264,7 @@ func TestThreadInputRepo_ListRecoverableQueuedChatProjectIDsAfterQueryPlan(t *te
 
 func TestThreadInputRepo_ClaimQueuedForTaskExecutionRequiresNoActiveExecution(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -297,13 +297,13 @@ func TestThreadInputRepo_ClaimQueuedForTaskExecutionRequiresNoActiveExecution(t 
 
 func TestThreadInputRepo_ClaimQueuedForTaskExecutionRejectsStaleModel(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	first := createThreadInputLLMConfig(t, ctx, db)
 	second := &models.LLMConfig{Name: "Second queued model", Provider: models.ProviderTest, Model: "second-queued-model"}
-	require.NoError(t, NewLLMConfigRepo(db).Create(ctx, second))
+	require.NoError(t, NewLLMConfigRepo(db).Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), second))
 	taskRepo := NewTaskRepo(db, nil)
 	require.NoError(t, taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
 	require.NoError(t, taskRepo.UpdateAgentID(ctx, task.ID, first.ID))
@@ -328,7 +328,7 @@ func TestThreadInputRepo_ClaimQueuedForTaskExecutionRejectsStaleModel(t *testing
 
 func TestThreadInputRepo_ClaimQueuedForTaskExecutionRetargetsRemainingQueuedGuards(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -385,7 +385,7 @@ func TestThreadInputRepo_ClaimQueuedForTaskExecutionRetargetsRemainingQueuedGuar
 
 func TestThreadInputRepo_ClaimQueuedForChatExecutionRetargetsRemainingQueuedGuards(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -427,7 +427,7 @@ func TestThreadInputRepo_ClaimQueuedForChatExecutionRetargetsRemainingQueuedGuar
 
 func TestThreadInputRepo_ClaimQueuedChatPersistsSlackContextWithClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -478,7 +478,7 @@ func TestThreadInputRepo_ClaimQueuedChatPersistsSlackContextWithClaim(t *testing
 
 func TestThreadInputRepo_ClaimQueuedChatPersistsEmailContextWithClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -531,7 +531,7 @@ func TestThreadInputRepo_ClaimQueuedChatPersistsEmailContextWithClaim(t *testing
 
 func TestThreadInputRepo_ClaimQueuedChatPersistsDiscordContextWithClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -582,7 +582,7 @@ func TestThreadInputRepo_ClaimQueuedChatPersistsDiscordContextWithClaim(t *testi
 
 func TestThreadInputRepo_CancelPendingReportsStaleInputs(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -609,7 +609,7 @@ func TestThreadInputRepo_CancelPendingReportsStaleInputs(t *testing.T) {
 
 func TestThreadInputRepo_CancelPendingAllowsUnpreparedSteeringAndPreservesPreparedSteering(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -708,7 +708,7 @@ func TestThreadInputRepo_CancelPendingAllowsUnpreparedSteeringAndPreservesPrepar
 
 func TestThreadInputRepo_CreateSteeringNotifiesActiveExecutionSubscriber(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -743,7 +743,7 @@ func TestThreadInputRepo_CreateSteeringNotifiesActiveExecutionSubscriber(t *test
 
 func TestThreadInputRepo_SubscribeSteeringWakeupsSeedsExistingPendingInput(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -768,7 +768,7 @@ func TestThreadInputRepo_SubscribeSteeringWakeupsSeedsExistingPendingInput(t *te
 
 func TestThreadInputRepo_ProviderOwnedSteeringIsNeverLocallyClaimed(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -801,7 +801,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNeverLocallyClaimed(t *testing.T
 
 func TestThreadInputRepo_ConvertQueuedToSteeringRequiresActiveExecution(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -880,7 +880,7 @@ func TestThreadInputRepo_ConvertQueuedToSteeringRequiresActiveExecution(t *testi
 
 func TestThreadInputRepo_ConvertQueuedToSteeringRejectsExecutionThatIsNoLongerActive(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -914,7 +914,7 @@ func TestThreadInputRepo_ConvertQueuedToSteeringRejectsExecutionThatIsNoLongerAc
 
 func TestThreadInputRepo_RequeuePendingSteeringSkipsAlreadyAppliedRows(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -960,7 +960,7 @@ func TestThreadInputRepo_RequeuePendingSteeringSkipsAlreadyAppliedRows(t *testin
 
 func TestThreadInputRepo_RestorePreparedSteeringMakesInputClaimableAgain(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1002,7 +1002,7 @@ func TestThreadInputRepo_RestorePreparedSteeringMakesInputClaimableAgain(t *test
 
 func TestThreadInputRepo_CloseWorkerSteeringRecoversUnpreparedRows(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1034,7 +1034,7 @@ func TestThreadInputRepo_CloseWorkerSteeringRecoversUnpreparedRows(t *testing.T)
 
 func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1047,8 +1047,8 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 	prepared, err := repo.PreparePendingTextSteering(ctx, active.ID, active.ID)
 	require.NoError(t, err)
 	require.Len(t, prepared, 1)
-	require.NoError(t, repo.RecordProviderSteering(ctx, []string{steering.ID}, "steer_ambiguous", "resp_original", "", ProviderSteeringAcceptedPending))
-	require.NoError(t, repo.MarkProviderSteeringAmbiguous(ctx, []string{"steer_ambiguous"}))
+	require.NoError(t, repo.RecordProviderSteering(ctx, active.ID, []string{steering.ID}, "steer_ambiguous", "resp_original", "", ProviderSteeringAcceptedPending))
+	require.NoError(t, repo.MarkProviderSteeringAmbiguous(ctx, active.ID, []string{"steer_ambiguous"}))
 
 	requeued, err := repo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
@@ -1072,7 +1072,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 	require.Equal(t, steering.ID, pending[0].ID)
 	require.Equal(t, ProviderSteeringAcceptedAmbiguous, pending[0].ProviderSteeringState)
 
-	require.NoError(t, repo.ClearProviderSteering(ctx, []string{"steer_ambiguous"}))
+	require.NoError(t, repo.ClearProviderSteering(ctx, active.ID, []string{"steer_ambiguous"}))
 	requeued, err = repo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
 	require.Len(t, requeued, 1)
@@ -1081,7 +1081,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 
 func TestThreadInputRepo_ConfirmedProviderSteeringIsAppliedAtomically(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1095,7 +1095,7 @@ func TestThreadInputRepo_ConfirmedProviderSteeringIsAppliedAtomically(t *testing
 	require.NoError(t, err)
 	require.Len(t, prepared, 1)
 
-	require.NoError(t, repo.RecordProviderSteering(ctx, []string{steering.ID}, "steer_confirmed", "resp_original", "resp_successor", ProviderSteeringAcceptedConfirmed))
+	require.NoError(t, repo.RecordProviderSteering(ctx, active.ID, []string{steering.ID}, "steer_confirmed", "resp_original", "resp_successor", ProviderSteeringAcceptedConfirmed))
 	stored, err := repo.GetByID(ctx, steering.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
@@ -1110,7 +1110,7 @@ func TestThreadInputRepo_ConfirmedProviderSteeringIsAppliedAtomically(t *testing
 
 func TestThreadInputRepo_ConvertQueuedToSteeringFailsAfterTurnCompletes(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1141,7 +1141,7 @@ func TestThreadInputRepo_ConvertQueuedToSteeringFailsAfterTurnCompletes(t *testi
 
 func TestThreadInputRepo_CreateSteeringForActiveExecutionFailsAfterTurnCompletes(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1170,7 +1170,7 @@ func TestThreadInputRepo_CreateSteeringForActiveExecutionFailsAfterTurnCompletes
 
 func TestExecutionRepo_FindActiveTaskExecutionTreatsQueuedTaskAsActive(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1202,7 +1202,7 @@ func TestExecutionRepo_FindActiveTaskExecutionTreatsQueuedTaskAsActive(t *testin
 
 func TestExecutionRepo_FindActiveTaskThreadExecutionIncludesScheduledTask(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1244,7 +1244,7 @@ func TestExecutionRepo_FindActiveTaskThreadExecutionIncludesScheduledTask(t *tes
 
 func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesDirectFollowupWithoutSuccessor(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1282,7 +1282,7 @@ func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesDirectF
 
 func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesQueuedFollowupAndPreservesFIFO(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1317,7 +1317,7 @@ func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesQueuedF
 
 func TestExecutionRepo_RecoverStaleRunningTaskExecutionsRepairsPendingTaskCrashLeftover(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1388,7 +1388,7 @@ func TestExecutionRepo_RecoverStaleRunningTaskExecutionsRepairsPendingTaskCrashL
 // an inconsistent "failed execution but task still running" state.
 func TestExecutionRepo_RecoverStaleRunningTaskExecutionsPreservesRunningScheduledTask(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: project.ID, Title: "System: Memory Consolidation", Category: models.CategoryScheduled, Status: models.StatusRunning, Prompt: "test"}
@@ -1420,7 +1420,7 @@ func TestExecutionRepo_RecoverStaleRunningTaskExecutionsPreservesRunningSchedule
 
 func TestExecutionRepo_CreateDirectTaskFollowupReactivatesSwarmChildBeforeRecovery(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	parent := &models.Task{ProjectID: project.ID, Title: "Swarm parent", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "parent", SwarmRole: models.SwarmRoleParent, SwarmStatus: "current"}
@@ -1467,7 +1467,7 @@ func TestExecutionRepo_CreateDirectTaskFollowupReactivatesSwarmChildBeforeRecove
 
 func TestExecutionRepo_RecoverStaleRunningTaskExecutionsReproducesDirectFollowupRace(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	parent := &models.Task{ProjectID: project.ID, Title: "Swarm parent", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "parent", SwarmRole: models.SwarmRoleParent, SwarmStatus: "current"}
@@ -1503,7 +1503,7 @@ func TestExecutionRepo_RecoverStaleRunningTaskExecutionsReproducesDirectFollowup
 
 func TestExecutionRepo_RecoverStaleRunningTaskExecutionsStillRecoversInactiveSwarmChild(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	parent := &models.Task{ProjectID: project.ID, Title: "Swarm parent", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "parent", SwarmRole: models.SwarmRoleParent, SwarmStatus: "running"}
@@ -1539,7 +1539,7 @@ func TestExecutionRepo_RecoverStaleRunningTaskExecutionsStillRecoversInactiveSwa
 
 func TestThreadInputRepo_ListPendingForTask_ExcludesPreparedSteering(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1612,7 +1612,7 @@ func TestThreadInputRepo_ListPendingForTask_ExcludesPreparedSteering(t *testing.
 // equivalent of the task test above.
 func TestThreadInputRepo_ListPendingForChat_ExcludesPreparedSteering(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1686,7 +1686,7 @@ func TestThreadInputRepo_ListPendingForChat_ExcludesPreparedSteering(t *testing.
 // that a requeued (recovered) steering row is visible again after provider failure.
 func TestThreadInputRepo_ListPendingForTask_PreparedSteeringReappearsAfterRequeue(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1748,7 +1748,7 @@ func TestThreadInputRepo_ListPendingForTask_PreparedSteeringReappearsAfterRequeu
 
 func TestExecutionRepo_TaskFollowupAdmissionConcurrentDirectStartsExactlyOnce(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	if err := NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusPending); err != nil {
@@ -1820,7 +1820,7 @@ func TestExecutionRepo_TaskFollowupAdmissionConcurrentDirectStartsExactlyOnce(t 
 
 func TestExecutionRepo_TaskFollowupAdmissionConcurrentSubmissionsAreDurable(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1874,7 +1874,7 @@ func TestExecutionRepo_TaskFollowupAdmissionConcurrentSubmissionsAreDurable(t *t
 
 func TestExecutionRepo_TaskFollowupAdmissionSerializesClaimAndFIFORecovery(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1923,7 +1923,7 @@ func TestExecutionRepo_TaskFollowupAdmissionSerializesClaimAndFIFORecovery(t *te
 
 func TestExecutionRepo_TaskFollowupAdmissionWinsBeforeSchedulerClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1944,7 +1944,7 @@ func TestExecutionRepo_TaskFollowupAdmissionWinsBeforeSchedulerClaim(t *testing.
 
 func TestThreadInputRepo_QueuedPromotionBlockedByOrdinaryTaskClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1988,7 +1988,7 @@ func createThreadInputProject(t *testing.T, ctx context.Context, db *sql.DB) *mo
 	t.Helper()
 	repo := NewProjectRepo(db)
 	project := &models.Project{Name: "Thread Input Project", RepoPath: t.TempDir()}
-	if err := repo.Create(ctx, project); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	return project
@@ -1998,7 +1998,7 @@ func createThreadInputTask(t *testing.T, ctx context.Context, db *sql.DB, projec
 	t.Helper()
 	repo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: projectID, Title: "Thread Input Task", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "test"}
-	if err := repo.Create(ctx, task); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	return task
@@ -2021,7 +2021,7 @@ func TestThreadInputEditHoldGuardsAtomicClaims(t *testing.T) {
 	for _, scope := range []models.ThreadInputScope{models.ThreadInputScopeTask, models.ThreadInputScopeChat} {
 		t.Run(string(scope), func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithServerMaintenance(context.Background())
 			repo := NewThreadInputRepo(db)
 			project := createThreadInputProject(t, ctx, db)
 			task := createThreadInputTask(t, ctx, db, project.ID)
@@ -2058,7 +2058,7 @@ func TestThreadInputEditHoldGuardsAtomicClaims(t *testing.T) {
 
 func TestEditHoldRenewalAndExpiry(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -2089,7 +2089,7 @@ func TestEditHoldRenewalAndExpiry(t *testing.T) {
 }
 
 func TestEditHoldOwnership(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
@@ -2122,7 +2122,7 @@ func TestInstallationAnswerAtomicDelivery(t *testing.T) {
 	for _, label := range []string{"Install dependencies", "Not now"} {
 		t.Run(label, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithServerMaintenance(context.Background())
 			project := createThreadInputProject(t, ctx, db)
 			task := createThreadInputTask(t, ctx, db, project.ID)
 			model := createThreadInputLLMConfig(t, ctx, db)
@@ -2160,7 +2160,7 @@ func TestInstallationAnswerAtomicDelivery(t *testing.T) {
 
 func TestInstallationDirectExecutionClaimIsAtomic(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	model := createThreadInputLLMConfig(t, ctx, db)
@@ -2202,7 +2202,7 @@ func TestInstallationDirectExecutionClaimIsAtomic(t *testing.T) {
 func TestInstallationResultSavedAtomicallyWithCompletion(t *testing.T) {
 	for _, label := range []string{"Install dependencies", "Not now"} {
 		t.Run(label, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithServerMaintenance(context.Background())
 			db := testutil.NewTestDB(t)
 			project := createThreadInputProject(t, ctx, db)
 			task := createThreadInputTask(t, ctx, db, project.ID)
@@ -2223,6 +2223,10 @@ func TestInstallationResultSavedAtomicallyWithCompletion(t *testing.T) {
 			followup, err := executions.GetByID(ctx, meta.ContinuationExecutionID)
 			require.NoError(t, err)
 			require.NoError(t, executions.MarkRunning(ctx, followup.ID))
+
+			hidden, err := repo.LoadInstallationContinuation(t.Context(), project.ID, followup.ID, "")
+			require.NoError(t, err)
+			require.Nil(t, hidden)
 
 			record, err := repo.LoadInstallationContinuation(ctx, project.ID, followup.ID, "")
 			require.NoError(t, err)
@@ -2279,7 +2283,7 @@ func TestInstallationResultSavedAtomicallyWithCompletion(t *testing.T) {
 }
 
 func TestInstallationActiveQuestionsExcludeAnsweredHistory(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	db := testutil.NewTestDB(t)
 	project := createThreadInputProject(t, ctx, db)
 	other := createThreadInputProject(t, ctx, db)
@@ -2287,6 +2291,9 @@ func TestInstallationActiveQuestionsExcludeAnsweredHistory(t *testing.T) {
 	model := createThreadInputLLMConfig(t, ctx, db)
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecFailed}
 	require.NoError(t, NewExecutionRepo(db).Create(ctx, execution))
+	otherTask := createThreadInputTask(t, ctx, db, other.ID)
+	otherExecution := &models.Execution{TaskID: otherTask.ID, AgentConfigID: model.ID, Status: models.ExecFailed}
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, otherExecution))
 	repo := NewChatInputRequestRepo(db)
 	now := time.Now().UTC()
 	for _, tc := range []struct {
@@ -2310,7 +2317,11 @@ func TestInstallationActiveQuestionsExcludeAnsweredHistory(t *testing.T) {
 		if tc.expired {
 			expires = now.Add(-time.Hour)
 		}
-		require.NoError(t, repo.Create(ctx, persistence.ChatInputRequestRecord{ID: tc.id, ProjectID: tc.project, ExecutionID: execution.ID, QuestionsJSON: payload, ExpiresAt: expires}))
+		origin := execution.ID
+		if tc.project == other.ID {
+			origin = otherExecution.ID
+		}
+		require.NoError(t, repo.Create(ctx, persistence.ChatInputRequestRecord{ID: tc.id, ProjectID: tc.project, ExecutionID: origin, QuestionsJSON: payload, ExpiresAt: expires}))
 		_, err := db.Exec(`UPDATE chat_input_requests SET status=? WHERE id=?`, tc.status, tc.id)
 		require.NoError(t, err)
 	}
@@ -2332,7 +2343,7 @@ func TestQueuedSteerFallbackClaim(t *testing.T) {
 	for _, newer := range []bool{false, true} {
 		t.Run(fmt.Sprintf("newer=%t", newer), func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := t.Context()
+			ctx := persistence.WithServerMaintenance(t.Context())
 			repo := NewThreadInputRepo(db)
 			project := createThreadInputProject(t, ctx, db)
 			task := createThreadInputTask(t, ctx, db, project.ID)
@@ -2371,7 +2382,7 @@ func TestQueuedSteerFallbackClaim(t *testing.T) {
 
 func TestQueuedSteerChatFallbackBlocksConcurrentAutomaticPromotion(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -2401,7 +2412,7 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 	const session = "email:alice@example.com:<first@example.com>"
 	for _, promotedSession := range []string{"", session} {
 		t.Run(fmt.Sprintf("email=%t", promotedSession != ""), func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithServerMaintenance(t.Context())
 			db := testutil.NewTestDB(t)
 			repo := NewThreadInputRepo(db)
 			project := createThreadInputProject(t, ctx, db)
@@ -2478,7 +2489,7 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 
 func TestThreadInputRepo_FollowupApproval(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -2536,4 +2547,514 @@ func TestThreadInputRepo_FollowupApproval(t *testing.T) {
 	require.Error(t, queue(merged.ID, merged.Body))
 	require.NoError(t, NewTaskRepo(db, nil).Delete(ctx, task.ID))
 	require.Error(t, queue(merged.ID, merged.Body))
+}
+
+func TestThreadInputReadScope(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second'); INSERT INTO org_memberships VALUES('second','local-owner','owner')`)
+	require.NoError(t, err)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	project := createThreadInputProject(t, ctx, db)
+	task := createThreadInputTask(t, ctx, db, project.ID)
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	queued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, Content: "queued"}
+	require.NoError(t, repo.CreateQueued(ctx, queued))
+	chat := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID, Content: "chat"}
+	require.NoError(t, repo.CreateQueued(ctx, chat))
+	running := &models.Task{ProjectID: project.ID, Title: "Steering", Category: models.CategoryActive, Status: models.StatusRunning}
+	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, running))
+	run := &models.Execution{TaskID: running.ID, AgentConfigID: agent.ID, Status: models.ExecRunning}
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+	for _, msg := range []string{"applied", "pending"} {
+		input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: running.ID, AgentConfigID: agent.ID, ExpectedTurnID: run.ID, Content: msg}
+		require.NoError(t, repo.CreateSteeringForActiveExecution(ctx, input, run.ID))
+		if msg == "applied" {
+			require.NoError(t, repo.MarkApplied(ctx, input.ID, run.ID, run.ID))
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want int
+	}{
+		{"missing", t.Context(), 0}, {"foreign", persistence.WithMaintenanceOrg(t.Context(), "second"), 0},
+		{"other membership", models.WithPrincipal(t.Context(), models.Principal{OrgID: "second", UserID: models.BootstrapUserID}), 0},
+		{"owner", models.WithPrincipal(t.Context(), models.Principal{OrgID: models.DefaultOrgID, UserID: models.BootstrapUserID}), 1},
+		{"maintenance", ctx, 1}, {"recovery", persistence.WithServerMaintenance(t.Context()), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inputs, err := repo.ListPendingForTask(tc.ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, inputs, tc.want)
+			inputs, err = repo.ListPendingForChat(tc.ctx, project.ID)
+			require.NoError(t, err)
+			require.Len(t, inputs, tc.want)
+			pending, err := repo.HasPendingSteering(tc.ctx, run.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.want > 0, pending)
+			inputs, err = repo.ListPendingSteering(tc.ctx, run.ID, run.ID)
+			require.NoError(t, err)
+			require.Len(t, inputs, tc.want)
+			inputs, err = repo.ListAppliedSteeringByExecution(tc.ctx, run.ID)
+			require.NoError(t, err)
+			require.Len(t, inputs, tc.want)
+			ids, err := repo.ListRecoverableQueuedTaskIDs(tc.ctx, 10)
+			require.NoError(t, err)
+			require.Len(t, ids, tc.want)
+			ids, err = repo.ListRecoverableQueuedChatProjectIDsAfter(tc.ctx, "", 10)
+			require.NoError(t, err)
+			require.Len(t, ids, tc.want)
+		})
+	}
+	foreign := persistence.WithMaintenanceOrg(t.Context(), "second")
+	_, err = repo.EditPending(foreign, queued.ID, "overwritten")
+	require.ErrorIs(t, err, persistence.ErrInputNotPending)
+	_, err = repo.SetEditHold(foreign, queued.ID, true)
+	require.ErrorIs(t, err, persistence.ErrInputNotPending)
+	_, err = repo.ConvertQueuedToSteering(foreign, queued.ID, run.ID, run.ID)
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	_, err = db.Exec(`UPDATE thread_inputs SET edit_hold=1,edit_hold_until=NULL WHERE id=?`, queued.ID)
+	require.NoError(t, err)
+
+	released, err := repo.ReleaseExpiredEditHolds(foreign)
+	require.NoError(t, err)
+	require.Empty(t, released)
+	released, err = repo.ReleaseExpiredEditHolds(ctx)
+	require.NoError(t, err)
+	require.Len(t, released, 1)
+	require.Equal(t, queued.ID, released[0].ID)
+	_, err = repo.CloseWorkerSteering(foreign, run.ID)
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	requeued, err := repo.CloseWorkerSteering(ctx, run.ID)
+	require.NoError(t, err)
+	require.Len(t, requeued, 1)
+}
+
+func TestMarkAppliedRequiresInputAccessAndMatchingExecution(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	task := createThreadInputTask(t, ctx, db, "default")
+	other := createRuntimeScheduledTask(t, ctx, NewTaskRepo(db, nil), "default", "Other")
+	run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+	unrelated := &models.Execution{TaskID: other.ID, Status: models.ExecRunning}
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, unrelated))
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "follow-up"}
+	require.NoError(t, repo.CreateQueued(ctx, input))
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO org_memberships VALUES('second','local-owner','owner');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','viewer')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	for _, denied := range []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "second"), models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"}), member} {
+		require.ErrorIs(t, repo.MarkApplied(denied, input.ID, run.ID, run.ID), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.MarkApplied(denied, input.ID, "", ""), persistence.ErrProjectDenied)
+	}
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='member'`)
+	require.NoError(t, err)
+	require.ErrorIs(t, repo.MarkApplied(member, input.ID, run.ID, run.ID), persistence.ErrProjectDenied)
+	require.ErrorIs(t, repo.MarkApplied(ctx, input.ID, unrelated.ID, unrelated.ID), persistence.ErrProjectDenied)
+	pending, err := repo.FindOldestQueuedForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, pending)
+	require.Equal(t, input.ID, pending.ID)
+	_, err = db.Exec(`INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	require.NoError(t, repo.MarkApplied(member, input.ID, run.ID, run.ID))
+	saved, err := repo.GetByID(ctx, input.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ThreadInputApplied, saved.InputStatus)
+	require.Equal(t, run.ID, saved.RunExecutionID)
+}
+
+func TestMarkAppliedPersonalChatMatchesOwnerAndOrganization(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO org_memberships VALUES('second','local-owner','owner');
+ INSERT INTO users(id,username) VALUES('other','other');
+ INSERT INTO org_memberships VALUES('default','other','member')`)
+	require.NoError(t, err)
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	repo := NewThreadInputRepo(db)
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: models.AllProjectsID, Content: "private"}
+	require.NoError(t, repo.CreateQueued(owner, input))
+	createRun := func(ctx context.Context, title string) string {
+		t.Helper()
+		task := &models.Task{ProjectID: models.AllProjectsID, Title: title, Category: models.CategoryChat, Status: models.StatusRunning}
+		require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
+		run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+		require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+		return run.ID
+	}
+	for _, p := range []models.Principal{{UserID: "other", OrgID: models.DefaultOrgID}, {UserID: models.BootstrapUserID, OrgID: "second"}} {
+		foreign := models.WithPrincipal(t.Context(), p)
+		run := createRun(foreign, p.UserID)
+		require.ErrorIs(t, repo.MarkApplied(foreign, input.ID, run, run), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.MarkApplied(owner, input.ID, run, run), persistence.ErrProjectDenied)
+	}
+	run := createRun(owner, "mine")
+	require.NoError(t, repo.MarkApplied(owner, input.ID, run, run))
+}
+
+func TestQueuedTaskPromotionRequiresMatchingTaskAndEditAccess(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	task := createThreadInputTask(t, ctx, db, "default")
+	other := createRuntimeScheduledTask(t, ctx, NewTaskRepo(db, nil), "default", "Other")
+	model := createThreadInputLLMConfig(t, ctx, db)
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: model.ID, Content: "private follow-up"}
+	require.NoError(t, repo.CreateQueued(ctx, input))
+	_, err := db.Exec(`UPDATE tasks SET status='completed' WHERE id=?;
+ INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO org_memberships VALUES('second','local-owner','owner');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','viewer')`, task.ID)
+	require.NoError(t, err)
+	denied := func(c context.Context, taskID string) {
+		t.Helper()
+		run := models.Execution{TaskID: taskID, AgentConfigID: model.ID, PromptSent: "unchanged", IsFollowup: true}
+		before := run
+		require.Error(t, repo.ClaimQueuedForTaskExecution(c, input.ID, &run))
+		require.Equal(t, before, run)
+		pending, err := repo.FindOldestQueuedForTask(ctx, task.ID)
+		require.NoError(t, err)
+		require.NotNil(t, pending)
+		require.Equal(t, input.ID, pending.ID)
+	}
+	denied(ctx, other.ID)
+	denied(t.Context(), task.ID)
+	denied(persistence.WithMaintenanceOrg(t.Context(), "second"), task.ID)
+	denied(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"}), task.ID)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	denied(member, task.ID)
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='member'`)
+	require.NoError(t, err)
+	denied(member, task.ID)
+	_, err = db.Exec(`INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	run := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, IsFollowup: true}
+	require.NoError(t, repo.ClaimQueuedForTaskExecution(member, input.ID, run))
+	require.NotEmpty(t, run.ID)
+	require.Equal(t, input.Content, run.PromptSent)
+}
+
+func TestProviderSteeringRequiresEditAndMatchingExecution(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	create := func(task *models.Task) *models.ThreadInput {
+		t.Helper()
+		run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+		require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+		input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, ExpectedTurnID: run.ID, Content: "instruction"}
+		require.NoError(t, repo.CreateSteeringForActiveExecution(ctx, input, run.ID))
+		return input
+	}
+	task := createThreadInputTask(t, ctx, db, "default")
+	first := create(task)
+	other := create(task)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','viewer')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	confirm := func(c context.Context, ids ...string) error {
+		return repo.RecordProviderSteering(c, first.RunExecutionID, ids, "steer", "prev", "response", ProviderSteeringAcceptedConfirmed)
+	}
+	for _, denied := range []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "second"), member} {
+		require.Error(t, confirm(denied, first.ID))
+	}
+	_, err = db.Exec(`UPDATE project_members SET role='editor' WHERE user_id='member'`)
+	require.NoError(t, err)
+	require.ErrorIs(t, confirm(member, first.ID, other.ID), persistence.ErrInputNotPending)
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='member'`)
+	require.NoError(t, err)
+	require.ErrorIs(t, confirm(member, first.ID), persistence.ErrInputNotPending)
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM thread_input_provider_steering`).Scan(&count))
+	require.Zero(t, count)
+	for _, id := range []string{first.ID, other.ID} {
+		saved, err := repo.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, models.ThreadInputPending, saved.InputStatus)
+	}
+	_, err = db.Exec(`INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	require.NoError(t, confirm(member, first.ID))
+}
+
+func TestPrivateChatInputRequestVisibility(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('second','Second');
+ INSERT INTO org_memberships VALUES ('second','local-owner','owner');
+ INSERT INTO users(id,username) VALUES('bob','bob');
+ INSERT INTO org_memberships VALUES('default','bob','member');
+ INSERT INTO tasks(id,title,project_id,category,chat_org_id,chat_owner_user_id) VALUES
+ ('a','a','__all_projects__','chat','default','local-owner'),('b','b','__all_projects__','chat','second','local-owner');
+ INSERT INTO executions(id,task_id,status) VALUES ('ea','a','completed'),('eb','b','completed')`)
+	require.NoError(t, err)
+	repo := NewChatInputRequestRepo(db)
+	now := time.Now().UTC()
+	for org, id := range map[string]string{models.DefaultOrgID: "ea", "second": "eb"} {
+		actor := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org})
+		require.NoError(t, repo.Create(actor, persistence.ChatInputRequestRecord{ID: id, ExecutionID: id, ProjectID: models.AllProjectsID, QuestionsJSON: `{"kind":"skill_installation","questions":[]}`, ExpiresAt: now.Add(time.Hour)}))
+	}
+	check := func(ctx context.Context, want string) {
+		t.Helper()
+		for _, id := range []string{"ea", "eb"} {
+			rec, err := repo.Get(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, id == want, rec != nil)
+		}
+		batch, err := repo.ListByExecutions(ctx, models.AllProjectsID, []string{"ea", "eb"})
+		require.NoError(t, err)
+		active, err := repo.ListActiveByProject(ctx, models.AllProjectsID, now)
+		require.NoError(t, err)
+		require.Equal(t, batch, active)
+		if want == "" {
+			require.Empty(t, batch)
+			return
+		}
+		require.Len(t, batch, 1)
+		require.Equal(t, want, batch[0].ExecutionID)
+	}
+	check(t.Context(), "")
+	check(models.WithPrincipal(t.Context(), models.Principal{UserID: "bob", OrgID: models.DefaultOrgID}), "")
+	check(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "ea")
+	second := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	check(second, "eb")
+	_, err = db.Exec(`DELETE FROM org_memberships WHERE org_id='second'`)
+	require.NoError(t, err)
+	check(second, "")
+}
+
+func TestQueuedChatPromotionRequiresMatchingProjectAndEditAccess(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	model := createThreadInputLLMConfig(t, ctx, db)
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", AgentConfigID: model.ID, Content: "private message"}
+	require.NoError(t, repo.CreateQueued(ctx, input))
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','viewer')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	task := models.Task{ProjectID: input.ProjectID, Category: models.CategoryChat, Status: models.StatusRunning, Title: "Chat"}
+	run := models.Execution{AgentConfigID: model.ID, Status: models.ExecRunning}
+	denied := func(c context.Context, destination models.Task) {
+		t.Helper()
+		before, execution := destination, run
+		require.ErrorIs(t, repo.ClaimQueuedForChatExecution(c, input.ID, &destination, &execution, nil, nil, nil), persistence.ErrInputNotPending)
+		require.Equal(t, before, destination)
+		require.Equal(t, run, execution)
+		pending, err := repo.FindOldestQueuedForChat(ctx, input.ProjectID)
+		require.NoError(t, err)
+		require.NotNil(t, pending)
+		require.Equal(t, input.ID, pending.ID)
+	}
+	wrong := task
+	wrong.ProjectID = models.AllProjectsID
+	denied(ctx, wrong)
+	wrong = task
+	wrong.Category = models.CategoryActive
+	denied(ctx, wrong)
+	denied(t.Context(), task)
+	denied(persistence.WithMaintenanceOrg(t.Context(), "second"), task)
+	denied(member, task)
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='member'`)
+	require.NoError(t, err)
+	denied(member, task)
+	_, err = db.Exec(`INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	require.NoError(t, repo.ClaimQueuedForChatExecution(member, input.ID, &task, &run, nil, nil, nil))
+	require.NotEmpty(t, run.ID)
+	require.Equal(t, input.Content, run.PromptSent)
+	require.Equal(t, input.Content, task.Prompt)
+}
+
+func TestQueuedMessageCreationRequiresDestinationEditAccess(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewThreadInputRepo(db)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	task := createThreadInputTask(t, ctx, db, "default")
+	other := createThreadInputProject(t, ctx, db)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','viewer')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	chat := models.ThreadInput{ProjectID: "default", Scope: models.ThreadInputScopeChat, Content: "chat"}
+	followup := models.ThreadInput{ProjectID: "default", TaskID: task.ID, Scope: models.ThreadInputScopeTask, Content: "followup"}
+	deny := func(actor context.Context, input models.ThreadInput) {
+		t.Helper()
+		require.ErrorIs(t, repo.CreateQueued(actor, &input), persistence.ErrProjectDenied)
+		require.Empty(t, input.ID)
+	}
+	for _, input := range []models.ThreadInput{chat, followup} {
+		deny(t.Context(), input)
+		deny(persistence.WithMaintenanceOrg(t.Context(), "second"), input)
+		deny(member, input)
+	}
+	mismatch := followup
+	mismatch.ProjectID = other.ID
+	deny(ctx, mismatch)
+	mismatch.Scope = models.ThreadInputScopeChat
+	deny(ctx, mismatch)
+	run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+	deny(ctx, models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: other.ID, RunExecutionID: run.ID, Content: "wrong run"})
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM thread_inputs`).Scan(&count))
+	require.Zero(t, count)
+	_, err = db.Exec(`UPDATE project_members SET role='editor' WHERE user_id='member'`)
+	require.NoError(t, err)
+	require.NoError(t, repo.CreateQueued(member, &chat))
+	require.NoError(t, repo.CreateQueued(member, &followup))
+	_, err = db.Exec(`DELETE FROM org_memberships WHERE user_id='member'`)
+	require.NoError(t, err)
+	deny(member, models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: models.AllProjectsID, Content: "private"})
+}
+
+func TestSteeringCleanupRequiresExecutionEdit(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	task := createThreadInputTask(t, ctx, db, "default")
+	create := func(providerID string) *models.ThreadInput {
+		t.Helper()
+		run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+		require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+		input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, ExpectedTurnID: run.ID, Content: "instruction"}
+		require.NoError(t, repo.CreateSteeringForActiveExecution(ctx, input, run.ID))
+		require.NoError(t, repo.RecordProviderSteering(ctx, run.ID, []string{input.ID}, providerID, "prev", "", ProviderSteeringAcceptedPending))
+		return input
+	}
+	first, other := create("first"), create("other")
+	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('member','member'); INSERT INTO org_memberships VALUES('default','member','member'); INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member"})
+	run := first.RunExecutionID
+	denied := func(c context.Context, providerIDs, ids []string) {
+		t.Helper()
+		require.ErrorIs(t, repo.MarkProviderSteeringAmbiguous(c, run, providerIDs), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.ClearProviderSteering(c, run, providerIDs), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.RestorePreparedSteering(c, ids, run, "changed"), persistence.ErrProjectDenied)
+	}
+	for _, c := range []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "other")} {
+		denied(c, []string{"first"}, []string{first.ID})
+	}
+	denied(member, []string{"first", "other"}, []string{first.ID, other.ID})
+	_, err = db.Exec(`UPDATE project_members SET role='viewer' WHERE user_id='member'`)
+	require.NoError(t, err)
+	denied(member, []string{"first"}, []string{first.ID})
+	for _, input := range []*models.ThreadInput{first, other} {
+		saved, err := repo.GetByID(ctx, input.ID)
+		require.NoError(t, err)
+		require.Equal(t, input.RunExecutionID, saved.ExpectedTurnID)
+		var state string
+		require.NoError(t, db.QueryRow(`SELECT delivery_state FROM thread_input_provider_steering WHERE thread_input_id=?`, input.ID).Scan(&state))
+		require.Equal(t, ProviderSteeringAcceptedPending, state)
+	}
+}
+
+func TestInstallationContinuationWaitsOnlyForSameWorkspaceChat(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('second','Second');
+		INSERT INTO org_memberships VALUES ('second','local-owner','owner');
+		INSERT INTO users(id,username) VALUES('bob','bob');
+		INSERT INTO org_memberships VALUES('default','bob','member');
+		INSERT INTO tasks(id,title,project_id,category,chat_org_id,chat_owner_user_id) VALUES
+		('original','a','__all_projects__','chat','default','local-owner'),
+		('same','b','__all_projects__','chat','default','local-owner'),
+		('bob','c','__all_projects__','chat','default','bob'),
+		('second','d','__all_projects__','chat','second','local-owner');
+		INSERT INTO executions(id,task_id,status) VALUES ('original','original','completed'),
+		('same','same','queued'),('bob','bob','running'),('second','second','running')`)
+	require.NoError(t, err)
+	repo := NewChatInputRequestRepo(db)
+	question := persistence.ChatInputRequestRecord{ID: "installation", ProjectID: models.AllProjectsID, ExecutionID: "original", ExpiresAt: time.Now().Add(time.Hour), QuestionsJSON: `{"kind":"skill_installation","questions":[],"installation":{"manifest":{"identity":{"skill":"fixture"}}}}`}
+	require.NoError(t, repo.Create(ctx, question))
+	_, err = repo.Resolve(ctx, question.ID, question.ProjectID, `[{"question_id":"install","label":"Install dependencies"}]`)
+	require.NoError(t, err)
+	claim := func() *persistence.ChatInputRequestRecord {
+		t.Helper()
+		answer, err := repo.ClaimInstallationAnswer(ctx, question.ID, question.ProjectID, true)
+		require.NoError(t, err)
+		return answer
+	}
+	require.Nil(t, claim())
+	_, err = db.Exec(`UPDATE executions SET status='running' WHERE id='same'`)
+	require.NoError(t, err)
+	require.Nil(t, claim())
+	_, err = db.Exec(`UPDATE executions SET status='completed' WHERE id='same'`)
+	require.NoError(t, err)
+	require.NotNil(t, claim(), "other users and organizations must not block this chat")
+	require.Nil(t, claim(), "the answer can only be claimed once")
+}
+
+func TestChatQuestionWritesRequireConversationEdit(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+		INSERT INTO org_memberships VALUES('second','local-owner','owner');
+		INSERT INTO users(id,username) VALUES('bob','bob');
+		INSERT INTO org_memberships VALUES('default','bob','member');
+		INSERT INTO project_members VALUES('default','bob','viewer');
+		INSERT INTO tasks(id,title,project_id,category,chat_org_id,chat_owner_user_id) VALUES
+		('private','Private','__all_projects__','chat','default','local-owner'),
+		('shared','Shared','default','chat','default','');
+		INSERT INTO executions(id,task_id,status) VALUES ('private','private','completed'),('shared','shared','completed')`)
+	require.NoError(t, err)
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	denied := []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "second"),
+		models.WithPrincipal(t.Context(), models.Principal{UserID: "bob"}),
+		models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})}
+	repo := NewChatInputRequestRepo(db)
+	for id, project := range map[string]string{"private": models.AllProjectsID, "shared": "default"} {
+		t.Run(id, func(t *testing.T) {
+			q := persistence.ChatInputRequestRecord{ID: id, ProjectID: project, ExecutionID: id, ExpiresAt: time.Now().Add(time.Hour), QuestionsJSON: `{"kind":"skill_installation","questions":[],"installation":{}}`}
+			require.NoError(t, repo.Create(owner, q))
+			const answer = `[{"question_id":"install","label":"Install dependencies"}]`
+			for _, c := range denied {
+				got, err := repo.Resolve(c, id, project, answer)
+				require.Error(t, err)
+				require.Nil(t, got)
+			}
+			pending, err := repo.Get(owner, id)
+			require.NoError(t, err)
+			require.Equal(t, persistence.ChatInputRequestPending, pending.Status)
+			_, err = repo.Resolve(owner, id, project, answer)
+			require.NoError(t, err)
+			for _, c := range denied {
+				for _, resume := range []bool{false, true} {
+					got, err := repo.ClaimInstallationAnswer(c, id, project, resume)
+					require.Error(t, err)
+					require.Nil(t, got)
+				}
+			}
+			claimed, err := repo.ClaimInstallationAnswer(owner, id, project, true)
+			require.NoError(t, err)
+			require.NotNil(t, claimed)
+			_, meta, err := claimed.DecodeQuestions()
+			require.NoError(t, err)
+			run := meta.ContinuationExecutionID
+			require.NoError(t, repo.SaveInstallationContinuationResult(owner, id, run, "saved"))
+			for _, c := range denied {
+				require.Error(t, repo.SaveInstallationContinuationResult(c, id, run, "replacement"))
+			}
+			var result string
+			require.NoError(t, db.QueryRow(`SELECT json_extract(questions_json,'$.installation.result') FROM chat_input_requests WHERE id=?`, id).Scan(&result))
+			require.Equal(t, "saved", result)
+		})
+	}
 }

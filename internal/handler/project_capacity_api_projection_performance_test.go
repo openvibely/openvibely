@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil/storefixture"
@@ -105,7 +104,7 @@ func newProjectCapacityAPIProjectionFixture(tb testing.TB, projectCount int) *pr
 }
 func seedProjectCapacityAPIProjectionFixture(tb testing.TB, stores *teststores.Env, projectCount int) {
 	tb.Helper()
-	ctx := tb.Context()
+	ctx := testOrgContext(tb)
 	var projects []models.Project
 	for i := 0; i < projectCount; i++ {
 		var maxWorkers *int
@@ -231,7 +230,7 @@ func (fixture *projectCapacityAPIProjectionFixture) selectedProjectBytes(tb test
 	fixture.counter.SetEnabled(true)
 	defer fixture.counter.SetEnabled(false)
 	fixture.counter.Reset()
-	ctx := context.Background()
+	ctx := testOrgContext(tb)
 	if _, err := fixture.projectRepo.ListWorkerCapacityProjects(ctx); err != nil {
 		tb.Fatalf("list compact project rows for byte metric: %v", err)
 	}

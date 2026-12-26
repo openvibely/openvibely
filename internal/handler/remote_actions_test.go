@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -32,11 +33,11 @@ func runAction[R any](t *testing.T, h *Handler, ctx context.Context, name string
 func TestRemoteActionsDenyInaccessibleProjects(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	project := createProject(t, h, "Private actions")
 	task := createTask(t, h, project.ID, "Secret task")
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -92,7 +93,7 @@ func TestRemoteActionsDenyInaccessibleProjects(t *testing.T) {
 	_, res = runAction[any](t, h, outsider, "no.such.action", task.ID)
 	require.NotEmpty(t, res.Error)
 
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	_, res = runAction[components.TaskCardMergeMenuState](t, h, owner, "task.merge_menu", task.ID)
 	require.Empty(t, res.Code+res.Error)
 }

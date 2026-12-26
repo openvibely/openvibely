@@ -17,7 +17,7 @@ func TestDiscordAuthRepo_CRUD(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Discord Auth Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 
 	users, err := repo.ListByProject(ctx, project.ID)
 	require.NoError(t, err)
@@ -59,8 +59,8 @@ func TestDiscordAuthRepo_CreateRefreshesDuplicateUser(t *testing.T) {
 
 	project := &models.Project{Name: "Discord Duplicate"}
 	otherProject := &models.Project{Name: "Discord Duplicate Other"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 
 	original := &models.DiscordAuthorizedUser{ProjectID: project.ID, DiscordUserID: " 12345 ", DisplayName: "Alice", AddedBy: "first"}
 	require.NoError(t, repo.Create(ctx, original))
@@ -102,8 +102,8 @@ func TestDiscordAuthRepo_ProjectCleanupPreservesGlobalAllowlist(t *testing.T) {
 
 	project := &models.Project{Name: "Discord Delete Project"}
 	otherProject := &models.Project{Name: "Discord Keep Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 
 	require.NoError(t, repo.Create(ctx, &models.DiscordAuthorizedUser{ProjectID: project.ID, DiscordUserID: "111", DisplayName: "A", AddedBy: "test"}))
 	require.NoError(t, repo.Create(ctx, &models.DiscordAuthorizedUser{ProjectID: project.ID, DiscordUserID: "222", DisplayName: "B", AddedBy: "test"}))
@@ -127,7 +127,7 @@ func TestDiscordAuthRepo_AuthorizationChecks(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Discord Auth Check"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 
 	hasAny, err := repo.HasAnyAuthorizedUsers(ctx, project.ID)
 	require.NoError(t, err)
@@ -181,8 +181,8 @@ func TestDiscordAuthRepo_SystemAuthorizationAcrossProjects(t *testing.T) {
 
 	project := &models.Project{Name: "Discord Unique"}
 	otherProject := &models.Project{Name: "Discord Other"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 
 	require.NoError(t, repo.Create(ctx, &models.DiscordAuthorizedUser{
 		ProjectID:     project.ID,

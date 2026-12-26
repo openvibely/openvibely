@@ -138,7 +138,7 @@ func TestParseNumstatLinesNULDelimitedPathsAndRenameCopyRecords(t *testing.T) {
 }
 
 func TestCollectProducedCommitStatRoundTripsGitSpecialPaths(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -277,7 +277,7 @@ func TestCollectProducedCommitStatPreservesSpecialRenameAndCopyRecords(t *testin
 }
 
 func TestCommitTaskWorktreeChangesRecordsProducedCommitStat(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -331,7 +331,7 @@ func TestCommitTaskWorktreeChangesRecordsProducedCommitStat(t *testing.T) {
 }
 
 func TestFinalizeTaskOutputChangesRecordsProducedCommitStat(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -388,7 +388,7 @@ func TestFinalizeTaskOutputChangesRecordsProducedCommitStat(t *testing.T) {
 }
 
 func TestMergeBranchRecordsAppCreatedMergeCommitStat(t *testing.T) {
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -436,7 +436,7 @@ func TestMergeBranchRecordsAppCreatedMergeCommitStat(t *testing.T) {
 }
 
 func TestTaskCommitStatUpsertDoesNotDoubleCountDuplicateCommit(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -476,7 +476,7 @@ func TestTaskCommitStatUpsertDoesNotDoubleCountDuplicateCommit(t *testing.T) {
 }
 
 func TestTaskCommitStatsCascadeOnTaskDelete(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -498,7 +498,7 @@ func TestTaskCommitStatsCascadeOnTaskDelete(t *testing.T) {
 }
 
 func TestTaskCommitStatsCascadeOnProjectDelete(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks

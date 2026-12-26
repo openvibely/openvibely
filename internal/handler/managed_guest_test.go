@@ -12,6 +12,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,7 +20,7 @@ func TestManagedGuestSignInPreservesAccessUntilSave(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	t.Setenv("OAUTH_REDIRECT_MODE", "localhost_manual")
 	h, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	guest := &models.LLMConfig{Name: "Free guest", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth, OAuthScopes: "openvibely:guest", BaseURL: managedinference.Origin + "/inference/v1", ModelsURL: managedinference.Origin + "/inference/v1/models", Transport: "chat_completions", Model: "free", IsDefault: true, OAuthAccessToken: "ovg_" + strings.Repeat("g", 43), OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 	p, err := repo.CreateProviderConnection(ctx, guest, "OpenVibely")
 	require.NoError(t, err)
@@ -100,11 +101,12 @@ func TestManagedGuestSignInPreservesAccessUntilSave(t *testing.T) {
 func TestManagedGuestUsageHasNoBalanceRequest(t *testing.T) {
 	h, _, repo := setupTestHandler(t)
 	cfg := &models.LLMConfig{Name: "Guest", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth, OAuthScopes: "openvibely:guest", BaseURL: managedinference.Origin + "/inference/v1", Model: "free"}
-	p, err := repo.CreateProviderConnection(t.Context(), cfg, "OpenVibely")
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	p, err := repo.CreateProviderConnection(ctx, cfg, "OpenVibely")
 	require.NoError(t, err)
-	cfg, err = repo.GetByID(t.Context(), cfg.ID)
+	cfg, err = repo.GetByID(ctx, cfg.ID)
 	require.NoError(t, err)
-	usage, err := h.managedAccountUsage(t.Context(), *cfg)
+	usage, err := h.managedAccountUsage(ctx, *cfg)
 	require.NoError(t, err)
 	require.True(t, usage.Guest)
 	require.Equal(t, p.ID, usage.GuestProviderID)

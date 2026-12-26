@@ -65,7 +65,7 @@ func (h *Handler) streamDiscovery(ctx context.Context, cmd liveCommand, send fun
 		defer h.chatBroadcaster.Unsubscribe(chats)
 		missedChats = h.chatBroadcaster.Missed(chats)
 	}
-	user := principalUserID(ctx)
+	user := remote.SessionOwner(ctx)
 	hub := h.remoteHub()
 
 	servers, unwatch := h.remoteSessions.watch(user)

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"testing"
 
@@ -15,7 +14,7 @@ import (
 func TestLiveWebSocketProjectChatSnapshots(t *testing.T) {
 	tc, server := liveTestServer(t)
 	task := tc.CreateTask("default").WithCategory(models.CategoryChat).Build()
-	agent, err := tc.llmConfigRepo.GetDefault(context.Background())
+	agent, err := tc.llmConfigRepo.GetDefault(targetOwnerContext(t))
 	require.NoError(t, err)
 	exec := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("project chat turn").WithStatus(models.ExecRunning).Build()
 	question, err := tc.handler.chatInputRequests.create(task.ProjectID, exec.ID, []chatInputRequestQuestion{{
@@ -96,19 +95,19 @@ func TestLiveWebSocketTaskQuestions(t *testing.T) {
 	tc, server := liveTestServer(t)
 	task := tc.CreateTask("default").Build()
 	other := tc.CreateTask("default").WithTitle("Other").Build()
-	agent, err := tc.llmConfigRepo.GetDefault(t.Context())
+	agent, err := tc.llmConfigRepo.GetDefault(targetOwnerContext(t))
 	require.NoError(t, err)
 	exec := tc.CreateExecution(task.ID, agent.ID).Build()
 	question, err := tc.handler.chatInputRequests.create(task.ProjectID, exec.ID, []chatInputRequestQuestion{{
 		ID: "continue", Question: "Continue?", Options: []chatInputRequestOption{{Label: "Yes", Description: "Continue"}, {Label: "No", Description: "Stop"}},
 	}})
 	require.NoError(t, err)
-	require.NoError(t, tc.handler.persistChatInputRequest(t.Context(), question))
+	require.NoError(t, tc.handler.persistChatInputRequest(targetOwnerContext(t), question))
 	client := dialLive(t, server.URL)
 	cmd := liveCommand{Op: "task_snapshot", ID: "allowed", Mode: "questions", ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID}
 	client.send(t, cmd)
 	require.Contains(t, client.next(t, cmd.ID, "done").Data.(map[string]any)["html"], question.ID)
-	require.NoError(t, tc.handler.persistChatInputRequestResolution(t.Context(), question.ID, task.ProjectID, nil))
+	require.NoError(t, tc.handler.persistChatInputRequestResolution(targetOwnerContext(t), question.ID, task.ProjectID, nil))
 	cmd.ID = "resolved"
 	client.send(t, cmd)
 	require.Empty(t, client.next(t, cmd.ID, "done").Data.(map[string]any)["html"])
@@ -120,7 +119,7 @@ func TestLiveWebSocketTaskQuestions(t *testing.T) {
 func TestLiveJSONEventUpdates(t *testing.T) {
 	tc, s := liveTestServer(t)
 	c := dialLive(t, s.URL)
-	agent, err := tc.llmConfigRepo.GetDefault(t.Context())
+	agent, err := tc.llmConfigRepo.GetDefault(targetOwnerContext(t))
 	require.NoError(t, err)
 	task := tc.CreateTask("default").WithCategory(models.CategoryCompleted).Build()
 	c.send(t, liveCommand{ID: "view", Op: "live", ProjectID: "default", PromptTaskIDs: []string{task.ID}, TaskState: true, ChatWindow: 5})

@@ -23,14 +23,14 @@ func TestProjectComputerTaskSessionsAndLogin(t *testing.T) {
 	db := teststores.New(t)
 	projects := db.Projects
 	project := &models.Project{Name: "Sessions", RepoPath: t.TempDir()}
-	if err := projects.Create(t.Context(), project); err != nil {
+	if err := projects.Create(testOrgContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	tasks := db.Tasks
 	one := &models.Task{ProjectID: project.ID, Title: "One", Category: models.CategoryActive, Priority: 1, Status: models.StatusPending}
 	two := &models.Task{ProjectID: project.ID, Title: "Two", Category: models.CategoryActive, Priority: 1, Status: models.StatusPending}
 	for _, task := range []*models.Task{one, two} {
-		if err := tasks.Create(t.Context(), task); err != nil {
+		if err := tasks.Create(testOrgContext(t), task); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,19 +53,19 @@ func TestProjectComputerTaskSessionsAndLogin(t *testing.T) {
 	}))
 	defer server.Close()
 	svc := NewProjectComputerService(projects, &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: server.URL, Token: "secret"}})
-	if err := svc.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := svc.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Start(t.Context(), project.ID); err != nil {
+	if err := svc.Start(testOrgContext(t), project.ID); err != nil {
 		t.Fatal(err)
 	}
-	if rt := svc.RuntimeTools(t.Context(), project.ID, "not-a-task"); rt != nil {
+	if rt := svc.RuntimeTools(testOrgContext(t), project.ID, "not-a-task"); rt != nil {
 		t.Fatal("invented task got desktop")
 	}
 	enableComputerTaskForTest(t, svc, project.ID, one.ID)
 	enableComputerTaskForTest(t, svc, project.ID, two.ID)
-	first := svc.RuntimeTools(t.Context(), project.ID, one.ID)
-	second := svc.RuntimeTools(t.Context(), project.ID, two.ID)
+	first := svc.RuntimeTools(testOrgContext(t), project.ID, one.ID)
+	second := svc.RuntimeTools(testOrgContext(t), project.ID, two.ID)
 	for _, def := range first.Definitions {
 		if def.Schema == nil {
 			t.Fatalf("missing schema for %s", def.Name)
@@ -79,7 +79,7 @@ func TestProjectComputerTaskSessionsAndLogin(t *testing.T) {
 		if task == 2 {
 			rt = second
 		}
-		_, handled, bad, err := rt.Executor(t.Context(), name, json.RawMessage(input))
+		_, handled, bad, err := rt.Executor(testOrgContext(t), name, json.RawMessage(input))
 		if !handled {
 			t.Fatalf("unhandled %s", name)
 		}
@@ -108,14 +108,14 @@ func TestProjectComputerTaskSessionsAndLogin(t *testing.T) {
 	if err := execute(2, "project_browser", `{"action":"read"}`); err != nil {
 		t.Fatal("another task blocked", err)
 	}
-	scoped, err := svc.ForTask(t.Context(), project.ID, one.ID)
+	scoped, err := svc.ForTask(testOrgContext(t), project.ID, one.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Stop(t.Context(), project.ID); !errors.Is(err, persistence.ErrComputerBusy) {
+	if err := svc.Stop(testOrgContext(t), project.ID); !errors.Is(err, persistence.ErrComputerBusy) {
 		t.Fatal("stopped active sessions", err)
 	}
-	if err := scoped.CompleteLogin(t.Context(), project.ID); err != nil {
+	if err := scoped.CompleteLogin(testOrgContext(t), project.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(project.RepoPath, "fixture.txt"), []byte("fixture"), 0600); err != nil {
@@ -144,7 +144,7 @@ func TestProjectComputerTaskSessionsAndLogin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := svc.Stop(context.Background(), project.ID); err != nil {
+	if err := svc.Stop(testOrgContext(t), project.ID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -161,7 +161,7 @@ func TestProjectComputerDeletionCleansBeforeCommit(t *testing.T) {
 	db := teststores.New(t)
 	projects := db.Projects
 	project := &models.Project{Name: "Deletion"}
-	if err := projects.Create(t.Context(), project); err != nil {
+	if err := projects.Create(testOrgContext(t), project); err != nil {
 		t.Fatal(err)
 	}
 	removed := false
@@ -180,20 +180,20 @@ func TestProjectComputerDeletionCleansBeforeCommit(t *testing.T) {
 		return nil
 	}}
 	svc := NewProjectComputerService(projects, p)
-	if err := svc.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := svc.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Start(t.Context(), project.ID); err != nil {
+	if err := svc.Start(testOrgContext(t), project.ID); err != nil {
 		t.Fatal(err)
 	}
 	tasks := db.Tasks
 	task := &models.Task{ProjectID: project.ID, Title: "Task", Category: models.CategoryActive, Status: models.StatusPending, Priority: 1}
-	if err := tasks.Create(t.Context(), task); err != nil {
+	if err := tasks.Create(testOrgContext(t), task); err != nil {
 		t.Fatal(err)
 	}
 	taskSvc := NewTaskService(tasks, nil, nil)
 	taskSvc.SetProjectComputerService(svc)
-	if deleted, err := taskSvc.DeleteWithResult(t.Context(), task.ID); err != nil || !deleted {
+	if deleted, err := taskSvc.DeleteWithResult(testOrgContext(t), task.ID); err != nil || !deleted {
 		t.Fatalf("Delete task: deleted=%v err=%v", deleted, err)
 	}
 	if !closed {
@@ -202,7 +202,7 @@ func TestProjectComputerDeletionCleansBeforeCommit(t *testing.T) {
 	projectSvc := NewProjectService(projects)
 	projectSvc.SetProjectComputerService(svc)
 	projectSvc.SetTaskService(taskSvc)
-	if err := projectSvc.Delete(t.Context(), project.ID); err != nil {
+	if err := projectSvc.Delete(testOrgContext(t), project.ID); err != nil {
 		t.Fatal(err)
 	}
 	if !removed || !p.stopped {
