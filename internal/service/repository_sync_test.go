@@ -248,7 +248,7 @@ func TestRepositorySyncAndReplacementSerialize(t *testing.T) {
 			checked = true
 			waiting, stop := context.WithTimeout(ctx, 100*time.Millisecond)
 			defer stop()
-			_, _, err := gh.RecloneProjectRepoWithEndpoint(waiting, p.ID, p.RepoPath, next, "")
+			err := gh.RecloneProjectRepoAndSave(waiting, p.ID, p.RepoPath, next, func(string, string) error { return nil })
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 		}
 		return defaultRunGit(ctx, dir, env, args...)

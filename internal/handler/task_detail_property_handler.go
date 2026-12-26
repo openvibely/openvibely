@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
@@ -203,7 +204,7 @@ var actGitBranches = defineAction("task.git-branches", func(h *Handler, ctx cont
 	if p == nil || p.RepoPath == "" {
 		return []string{}, nil
 	}
-	return localChangesBranches(ctx, p.RepoPath)
+	return service.LocalChangesBranches(ctx, p.RepoPath)
 })
 
 // GetGitBranches lists local targets for task Git automation.
