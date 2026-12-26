@@ -7,10 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 )
 
@@ -33,6 +37,22 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		dec.DisallowUnknownFields()
 		return dec.Decode(v) == nil && dec.Decode(new(any)) == io.EOF
 	}
+	prepareAuthors := func(settings *persistence.XSettings) bool {
+		if settings == nil {
+			return true
+		}
+		for i := range settings.AddAuthors {
+			a := &settings.AddAuthors[i]
+			a.ApplicationUserID = strings.TrimSpace(a.ApplicationUserID)
+			if a.ApplicationUserID == "" && h.authMode == auth.AuthModeDisabled {
+				a.ApplicationUserID = models.BootstrapUserID
+			}
+			if _, err := strconv.ParseUint(a.XUserID, 10, 64); err != nil || a.ApplicationUserID == "" {
+				return false
+			}
+		}
+		return true
+	}
 	var result any
 	var err error
 	switch c.Path() {
@@ -41,7 +61,7 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 			return echo.NewHTTPError(403, "X callback origin mismatch")
 		}
 		var in service.XConnect
-		if !decode(&in) {
+		if !decode(&in) || !prepareAuthors(in.Settings) {
 			return echo.NewHTTPError(400, "Invalid X configuration")
 		}
 		browser := rand.Text()
@@ -94,7 +114,7 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 			result, err = x.List(ctx, project)
 		} else {
 			var in service.XManage
-			if !decode(&in) {
+			if !decode(&in) || !prepareAuthors(in.Settings) {
 				return echo.NewHTTPError(400, "Invalid X operation")
 			}
 			result, err = x.Manage(ctx, project, in)

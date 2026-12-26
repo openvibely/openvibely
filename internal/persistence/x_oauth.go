@@ -11,8 +11,14 @@ const XCleanupRejected = "X rejected subscription removal"
 
 // XSettings contains only the management edits staged for an existing grant.
 type XSettings struct {
-	Enabled     *bool
-	Assignments []XAssignmentEdit
+	Enabled       *bool
+	Assignments   []XAssignmentEdit
+	AddAuthors    []XAuthor
+	RemoveAuthors []string // Existing authorization row IDs, scoped to the source project.
+}
+
+type XAuthor struct {
+	XUserID, Username, ApplicationUserID string
 }
 
 type XAssignmentEdit struct {

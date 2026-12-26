@@ -180,7 +180,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 	}
 	switch in.Operation {
 	case "save_settings":
-		if in.Settings == nil || len(g.Token) == 0 || (in.Settings.Enabled == nil && len(in.Settings.Assignments) == 0) {
+		if in.Settings == nil || len(g.Token) == 0 || (in.Settings.Enabled == nil && len(in.Settings.Assignments) == 0 && len(in.Settings.AddAuthors) == 0 && len(in.Settings.RemoveAuthors) == 0) {
 			return nil, channel.ErrInvalidPolicy
 		}
 		defer x.lock(id)()

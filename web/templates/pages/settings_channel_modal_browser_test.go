@@ -1,13 +1,23 @@
 package pages
 
 import (
+	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/openvibely/openvibely/internal/models"
 )
 
 func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
-	content := renderSettingsContentForWebhookTest(t, nil)
+	view := defaultChannelsSettingsView("project-1")
+	view.XAuthorizedUsers = []models.XAuthorizedUser{{ProjectID: "project-1", ID: "saved-author", XUserID: "77"}}
+	var buf bytes.Buffer
+	if err := SettingsContent(view).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	content := buf.String()
 	fixture := `<main id="reconnect-result"></main>` + content + `<script>
  (async function() {
  const field = id => document.getElementById(id);
@@ -73,11 +83,25 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
      return Response.json({message:'Simulated stale save'},{status:409});
    };
    const selectOther=async()=>{form.destination.value='other';form.destination.dispatchEvent(new Event('change'));await wait();};
+   const author=x.querySelector('[data-x-authors] form'), row=id=>x.querySelector('[data-x-user-id="'+id+'"]');
+   const addAuthor=()=>{author.elements.x_user_id.value='88';author.requestSubmit();};
    form.Enabled.click();form.Default.click();await selectOther();form.Assigned.click();
+   row('77').querySelector('button').click();addAuthor();
+   assert(row('88')&&!row('77')&&!author.hasAttribute('hx-post'),'Author edits did not stage');
    assert(requests.length===3 && form.Cap.value==='200' && form.AppCap.value==='2000','Editing controls discarded the draft');
    x.querySelector('.modal-action button[type="button"]').click();await wait();
    x.openAccount('one','connected');await wait();await selectOther();
    assert(requests.length===3 && form.Enabled.checked && !form.Default.checked && !form.Assigned.checked && form.Cap.value==='100','Cancel persisted edits');
+   assert(!row('88')&&row('77'),'Cancel retained author edits');
+   addAuthor();row('88').querySelector('button').click();
+   assert(connect.textContent==='Reconnect X','Removed draft still dirty');
+   addAuthor();row('77').querySelector('button').click();
+   window.openVibelyConfirm=async()=>false;
+   connect.click();await wait();assert(requests.length===3&&row('88'),'Canceled author removal changed draft');
+   window.openVibelyConfirm=async()=>true;
+   connect.click();await wait();
+   const authorsOnly=requests.pop().body;
+   assert(authorsOnly.Operation==='save_settings'&&authorsOnly.Settings.AddAuthors[0].XUserID==='88'&&authorsOnly.Settings.RemoveAuthors[0]==='saved-author','Author edits required OAuth or lost row identity');
    form.Enabled.click();form.Default.click();form.Assigned.click();
    assert(connect.textContent==='Save','Management edits require Save');
    connect.click();await wait();

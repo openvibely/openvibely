@@ -1516,12 +1516,16 @@ func TestXVideoFinalStatus(t *testing.T) {
 }
 
 func TestXCombinedLimitAndAccountSave(t *testing.T) {
-	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
+	env := teststores.New(t)
+	_, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, api, g, _ := setupXGrant(t, env, base, project.ID, time.Hour)
 	o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
 	require.NoError(t, err)
 	in := XConnect{Client: g.C.Scope, Connection: g.C.ID, Revision: g.C.Revision, AppRevision: xAppRevision(g), AppCap: 900, Cap: 850, Estimate: 800}
 	enabled := false
-	in.Settings = &persistence.XSettings{Enabled: &enabled, Assignments: []persistence.XAssignmentEdit{{Project: o.Project, Active: true, Default: true, Revision: 1}}}
+	in.Settings = &persistence.XSettings{Enabled: &enabled,
+		AddAuthors:  []persistence.XAuthor{{XUserID: "77", ApplicationUserID: models.BootstrapUserID}},
+		Assignments: []persistence.XAssignmentEdit{{Project: o.Project, Active: true, Default: true, Revision: 1}}}
 	begin := func() string {
 		t.Helper()
 		link, err := x.Begin(ctx, o.Project, "browser", in)
@@ -1542,6 +1546,14 @@ func TestXCombinedLimitAndAccountSave(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, revision == g.C.Revision, saved.C.Enabled)
 		require.Equal(t, revision != g.C.Revision, a.Default)
+		authors, err := env.XAuth.ListByProject(ctx, o.Project)
+		require.NoError(t, err)
+		if revision == g.C.Revision {
+			require.Empty(t, authors)
+		} else {
+			require.Len(t, authors, 1)
+			require.Equal(t, "77", authors[0].XUserID)
+		}
 	}
 	// The new estimate exceeds the old shared limit, but fits both proposed limits.
 	invalid := in

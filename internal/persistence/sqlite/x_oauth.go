@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -92,7 +93,7 @@ func (s *ChannelStore) XLoad(ctx context.Context, id string) (g persistence.XGra
  FROM channel_connections c JOIN x_grants g ON g.connection=c.id JOIN x_apps a ON a.client=g.client AND a.owner=c.owner_id WHERE c.id=? AND c.provider='x' AND a.client=c.scope`, id).Scan(&c.OwnerID, &c.Scope, &c.Account, &c.DisplayName, &c.Config, &c.Enabled, &c.Revision, &g.App, &g.Token, &g.Version, &g.AppCap, &g.Cap, &g.Estimate, &g.Problem, &g.Subscription, &g.LastGap, &g.Used, &g.AppUsed)
 	return
 }
-func applyXAssignments(ctx context.Context, q sqlExecutor, files *staleFiles, project, id string, settings *persistence.XSettings) error {
+func applyXProjectSettings(ctx context.Context, q sqlExecutor, files *staleFiles, project, id string, settings *persistence.XSettings) error {
 	seen := map[string]bool{}
 	for _, a := range settings.Assignments {
 		if seen[a.Project] || a.Project == "" || (!a.Active && (a.Project == project || a.Default || a.Revision == 0)) || (a.Project != project && a.Default) {
@@ -100,6 +101,24 @@ func applyXAssignments(ctx context.Context, q sqlExecutor, files *staleFiles, pr
 		}
 		seen[a.Project] = true
 		if err := assignChannel(ctx, q, files, a.Project, id, a.Active, a.Default, a.Revision); err != nil {
+			return err
+		}
+	}
+	// Remove first so a sender can be rebound without carrying over verification.
+	for _, rowID := range settings.RemoveAuthors {
+		if err := deleteXAuthor(ctx, q, files, project, rowID); err != nil {
+			if err == persistence.ErrNotFound {
+				return channel.ErrConflict
+			}
+			return err
+		}
+	}
+	for _, a := range settings.AddAuthors {
+		if _, err := strconv.ParseUint(a.XUserID, 10, 64); err != nil || a.ApplicationUserID == "" {
+			return channel.ErrInvalidPolicy
+		}
+		u := &models.XAuthorizedUser{ProjectID: project, XUserID: a.XUserID, Username: a.Username, ApplicationUserID: a.ApplicationUserID}
+		if err := createXAuthor(ctx, q, u); err != nil {
 			return err
 		}
 	}
@@ -123,7 +142,7 @@ func (s *ChannelStore) XSaveSettings(ctx context.Context, project string, g pers
 				return err
 			}
 		}
-		if err := applyXAssignments(ctx, q, files, project, c.ID, g.Settings); err != nil {
+		if err := applyXProjectSettings(ctx, q, files, project, c.ID, g.Settings); err != nil {
 			return err
 		}
 		if enabled := g.Settings.Enabled; enabled != nil && *enabled != c.Enabled {
@@ -184,7 +203,7 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 		} else {
 			var enabled *bool
 			if g.Settings != nil {
-				if err := applyXAssignments(ctx, q, files, project, id, g.Settings); err != nil {
+				if err := applyXProjectSettings(ctx, q, files, project, id, g.Settings); err != nil {
 					return err
 				}
 				enabled = g.Settings.Enabled

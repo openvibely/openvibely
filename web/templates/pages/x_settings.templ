@@ -85,10 +85,9 @@ func projectNameForX(id string, projects []models.Project) string {
 }
 
 templ xAuthorizedAuthors(view ChannelsSettingsView) {
-	<div data-x-authors hidden>
+	<fieldset data-x-authors hidden class="min-w-0">
 		<div class="divider">Authorized mention authors</div>
-		<form method="post" action="/channels/x/authorized-users" hx-post="/channels/x/authorized-users" hx-swap="none" class="flex flex-wrap gap-2">
-			<input type="hidden" name="project_id" value={ view.CurrentProjectID }/>
+		<form method="post" class="flex flex-wrap gap-2">
 			<input class="input input-bordered flex-1" name="x_user_id" inputmode="numeric" pattern="[0-9]+" aria-label="Numeric X user ID" placeholder="Numeric X user ID" required/>
 			<input class="input input-bordered flex-1" name="x_username" aria-label="Username" placeholder="Username (optional)"/>
 			<select name="application_user_id" aria-label="Run as" class="select select-bordered flex-1" required?={ models.SenderOptions(ctx).Authenticated }>
@@ -101,7 +100,7 @@ templ xAuthorizedAuthors(view ChannelsSettingsView) {
 			</select>
 			<button class="btn btn-secondary" type="submit">Add</button>
 		</form>
-		<div class="mt-3 space-y-2">
+		<div class="mt-3 space-y-2" data-x-author-list>
 			for _, user := range view.XAuthorizedUsers {
 				<div data-x-authorized-user-id={ user.ID } data-x-authorized-project-id={ user.ProjectID } data-x-user-id={ user.XUserID } data-x-username={ user.Username } class="flex flex-wrap items-center justify-between rounded-box bg-base-200 px-3 py-2">
 					<span style="overflow-wrap:anywhere">
@@ -116,14 +115,12 @@ templ xAuthorizedAuthors(view ChannelsSettingsView) {
 							<span class="ml-2 text-xs">Unbound</span>
 						}
 					</span>
-					<button class="btn btn-ghost btn-xs text-error" hx-delete={ "/channels/x/authorized-users/" + user.ID + "?project_id=" + user.ProjectID } hx-confirm="Remove this sender across all X accounts in this project?" hx-swap="none">Delete</button>
+					<button type="button" class="btn btn-ghost btn-xs text-error">Delete</button>
 				</div>
 			}
-			if len(view.XAuthorizedUsers) == 0 {
-				<p class="text-sm opacity-60">No users authorized.</p>
-			}
 		</div>
-	</div>
+		<p class="text-sm opacity-60" hidden?={ len(view.XAuthorizedUsers) > 0 }>No users authorized.</p>
+	</fieldset>
 	<div class="modal-action">
 		<button class="btn btn-ghost" type="button" onclick="closeXConfigModal()">Cancel</button>
 		<button type="submit" form="x-consent" class="btn btn-primary" disabled>Save</button>

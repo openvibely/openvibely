@@ -311,6 +311,30 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		a, err = db.Assignment(ctx, other.ID, op.Connection)
 		require.NoError(t, err)
 		require.False(t, a.Active)
+		// Author-only changes are scoped to the selected project and keep the grant intact.
+		op.Revision = after.C.Revision
+		op.Settings = &persistence.XSettings{AddAuthors: []persistence.XAuthor{{XUserID: "77", ApplicationUserID: models.BootstrapUserID}}}
+		apply(200)
+		authors, err := env.XAuth.ListByProject(ctx, p.ID)
+		require.NoError(t, err)
+		require.Len(t, authors, 1)
+		require.Equal(t, models.BootstrapUserID, authors[0].VerifiedBy)
+		op.Settings.RemoveAuthors = []string{authors[0].ID}
+		op.Settings.AddAuthors[0].ApplicationUserID = "missing"
+		apply(403)
+		retained, err := env.XAuth.ListByProject(ctx, p.ID)
+		require.NoError(t, err)
+		require.Equal(t, authors, retained)
+		op.Settings.AddAuthors = nil
+		apply(200)
+		apply(409)
+		authors, err = env.XAuth.ListByProject(ctx, p.ID)
+		require.NoError(t, err)
+		require.Empty(t, authors)
+		saved, err := db.XLoad(ctx, op.Connection)
+		require.NoError(t, err)
+		require.Equal(t, after.Version, saved.Version)
+		require.Equal(t, after.C.Revision, saved.C.Revision)
 		return
 	}
 	if failure == "revoked" {
