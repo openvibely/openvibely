@@ -430,11 +430,11 @@ func TestManagedFileGuardResolvesSymlinkAncestors(t *testing.T) {
 
 func TestManagedSearchAuthorizesDiscoveredSymlinks(t *testing.T) {
 	root := t.TempDir()
-	for _, library := range []string{"memories", "skills", "agents"} {
+	for _, library := range []string{"memories", "skills", "agents", "organizations/7365636f6e64/agents/reviewer"} {
 		target := filepath.Join(root, ".openvibely", library, "private.md")
 		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0755))
 		require.NoError(t, os.WriteFile(target, []byte("needle private"), 0600))
-		require.NoError(t, os.Symlink(target, filepath.Join(root, library+"-alias.md")))
+		require.NoError(t, os.Symlink(target, filepath.Join(root, filepath.Base(library)+"-alias.md")))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "public.md"), []byte("needle public"), 0600))
 	require.NoError(t, os.Symlink(filepath.Join(root, "public.md"), filepath.Join(root, "public-alias.md")))
@@ -466,11 +466,11 @@ func TestManagedScopedSearchChecksEachFile(t *testing.T) {
 	root := t.TempDir()
 	_, scoped, err := buildScopedFilesRuntimeTools(context.Background(), "p1", root, models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely", Permissions: []string{"read"}}}})
 	require.NoError(t, err)
-	for _, library := range []string{"memories", "skills", "agents"} {
+	for _, library := range []string{"memories", "skills", "agents", "organizations/7365636f6e64/agents/reviewer"} {
 		target := filepath.Join(root, ".openvibely", library, "private.md")
 		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0755))
 		require.NoError(t, os.WriteFile(target, []byte("needle private"), 0600))
-		require.NoError(t, os.Symlink(target, filepath.Join(root, ".openvibely", library+"-alias.md")))
+		require.NoError(t, os.Symlink(target, filepath.Join(root, ".openvibely", filepath.Base(library)+"-alias.md")))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".openvibely", "public.md"), []byte("needle public"), 0600))
 	require.NoError(t, os.Symlink(filepath.Join(root, ".openvibely", "public.md"), filepath.Join(root, ".openvibely", "public-alias.md")))

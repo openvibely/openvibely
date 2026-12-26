@@ -309,12 +309,26 @@ func managedFileOperationAllowed(ctx context.Context, repo persistence.ProjectSt
 		}
 		return permissions.ReadMemories
 	}
-	path = "/" + strings.ToLower(filepath.ToSlash(filepath.Clean(path))) + "/" + strings.ToLower(filepath.ToSlash(filepath.Clean(suppliedPath))) + "/"
-	if strings.Contains(path, "/.openvibely/skills/") || strings.Contains(path, "/.openvibely/agents/") {
-		// Read instructions/support files through skill_view's permitted catalog.
-		return false
+	// Read instructions/support files through skill_view's permitted catalog.
+	return !managedLibraryPath(path) && !managedLibraryPath(suppliedPath)
+}
+
+func managedLibraryPath(path string) bool {
+	parts := strings.Split(strings.ToLower(filepath.ToSlash(filepath.Clean(path))), "/")
+	for i, part := range parts {
+		if part != ".openvibely" || i+1 >= len(parts) {
+			continue
+		}
+		switch parts[i+1] {
+		case "skills", "agents":
+			return true
+		case "organizations":
+			if i+3 < len(parts) && parts[i+3] == "agents" {
+				return true
+			}
+		}
 	}
-	return true
+	return false
 }
 
 type knowledgeSkills struct {
