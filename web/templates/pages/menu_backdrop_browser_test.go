@@ -136,7 +136,7 @@ func TestBrowserFunctional_AutomationMenuOpeningClickSurvivesReleasePaint(t *tes
 }
 
 func TestBrowserFunctional_CardMenuOpeningClickSurvivesReleasePaint(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "automation-menu-release")
 	channels := defaultChannelsSettingsView("project")
 	channels.HasGitHubChannel = true
 	cases := []struct {
@@ -170,7 +170,7 @@ func TestBrowserFunctional_CardMenuOpeningClickSurvivesReleasePaint(t *testing.T
 					fmt.Fprint(w, html)
 				}))
 				defer server.Close()
-				runComposerFocusCDP(t, chrome, server.URL+"/automations", "automation-menu-release", func(b *composerFocusCDP) {
+				runPage(t, server.URL+"/automations", func(b *composerFocusCDP) {
 					b.waitFor("ready", `String(!!window.ovMenuBackdrop && document.readyState==='complete')`, "true")
 					// Split release and click across paints, as can happen in a desktop
 					// WebView. Hit-test the eventual click instead of dispatching directly

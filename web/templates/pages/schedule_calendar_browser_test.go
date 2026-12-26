@@ -634,7 +634,7 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 }
 
 func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "calendar-aggregate")
 	for _, mode := range []string{"day", "hour", "partial", "exception"} {
 		t.Run(mode, func(t *testing.T) {
 			project := models.Project{ID: models.AllProjectsID, Name: "All Projects"}
@@ -704,7 +704,7 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 				_, _ = w.Write(out.Bytes())
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/schedule?project_id="+project.ID, "calendar-aggregate-"+mode, func(b *composerFocusCDP) {
+			runPage(t, server.URL+"/schedule?project_id="+project.ID, func(b *composerFocusCDP) {
 				// Reload so selection cannot depend on an in-memory Undo action.
 				b.evaluate(`window.calendarBeforeReload=true; location.reload(); "reloading"`)
 				b.waitFor("calendar loaded", `String(!window.calendarBeforeReload && document.readyState==='complete' && !!document.querySelector('#schedule-calendar-controls') && typeof updateScheduleSelection==='function')`, "true")
@@ -745,7 +745,7 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 
 // Regression for #2113: a modified press on empty grid space must refresh the toolbar when it clears the selection.
 func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "calendar-empty-press")
 	project := models.Project{ID: "calendar-empty-press", Name: "Calendar"}
 	week := 8
 	for start := getStartOfWeek(week); start.AddDate(0, 0, 7).Sub(start) != 7*24*time.Hour; start = getStartOfWeek(week) {
@@ -775,7 +775,7 @@ func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *te
 			for _, move := range []float64{0, 2} {
 				name := fmt.Sprintf("%s-%s-move%g", modifier, target, move)
 				t.Run(name, func(t *testing.T) {
-					runComposerFocusCDP(t, chrome, server.URL+"/schedule?project_id="+project.ID, "calendar-empty-press-"+name, func(b *composerFocusCDP) {
+					runPage(t, server.URL+"/schedule?project_id="+project.ID, func(b *composerFocusCDP) {
 						b.evaluate(`window.calendarBeforeReload=true; location.reload(); "reloading"`)
 						b.waitFor("calendar loaded", `String(!window.calendarBeforeReload && document.readyState==='complete' && !!document.querySelector('#schedule-calendar-controls') && typeof updateScheduleSelection==='function')`, "true")
 						selector := fmt.Sprintf(`[data-calendar-day="%s"]`, monday.Format("2006-01-02"))
