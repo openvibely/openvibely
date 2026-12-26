@@ -164,6 +164,17 @@ func ClearAgents(tb testing.TB, s persistence.AgentStore) {
 	}
 }
 
+// NewMigratedBackend prepares a fresh persistent store for fixtures that
+// need a current schema before starting a real app. Use OpenBackend directly
+// for tests exercising initial migrations or reopening an existing database.
+func NewMigratedBackend(tb testing.TB, path string, broadcaster *events.Broadcaster) persistence.Backend {
+	tb.Helper()
+	if Driver() == config.DatabaseDriverSQLite {
+		testutil.CreateMigratedTestDB(tb, path)
+	}
+	return OpenBackend(tb, path, broadcaster)
+}
+
 // OpenBackend opens isolated persistent test storage for startup/restart tests.
 // Callers supply a path under testing.TB.TempDir; no connection handles escape.
 func OpenBackend(tb testing.TB, path string, broadcaster *events.Broadcaster) persistence.Backend {
