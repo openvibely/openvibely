@@ -166,6 +166,9 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		_, limit, err := x.db.XApp(ctx, org, in.Client)
 		return map[string]int64{"AppCap": limit}, err
 	}
+	if x.setupProblem != "" {
+		return nil, channel.ErrUnavailable
+	}
 	id := in.Connection
 	if id == "" {
 		return nil, channel.ErrUnavailable
