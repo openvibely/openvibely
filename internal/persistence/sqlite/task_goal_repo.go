@@ -135,7 +135,7 @@ func (r *TaskGoalRepo) CreateOrReplace(ctx context.Context, goal *models.TaskGoa
 }
 
 func (r *TaskGoalRepo) GetByTaskID(ctx context.Context, taskID string) (*models.TaskGoal, error) {
-	goal, err := scanTaskGoal(r.db.QueryRowContext(ctx, `SELECT `+taskGoalSelectColumns+` FROM task_goals WHERE task_id = ?`, taskID))
+	goal, err := scanTaskGoal(r.db.QueryRowContext(ctx, `SELECT `+taskGoalSelectColumns+` FROM task_goals WHERE task_id = ? AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=task_goals.task_id AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`)`, taskID))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestModelServiceTierPersistenceAndIsolation(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	configs := NewLLMConfigRepo(db)
 	agent := &models.LLMConfig{Name: "Fast model", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", APIKey: "fixture", ServiceTier: "priority"}
 	require.NoError(t, configs.Create(ctx, agent))
@@ -49,7 +50,7 @@ func TestModelServiceTierPersistenceAndIsolation(t *testing.T) {
 
 func TestQueuedTaskClaimUsesServiceTierCurrentAtClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := &models.LLMConfig{Name: "Fast claim", Provider: models.ProviderOpenAI, Model: "gpt-6.1-terra", APIKey: "fixture", ServiceTier: "priority"}

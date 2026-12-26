@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 	"testing"
@@ -10,7 +11,7 @@ import (
 
 func TestSlackScheduleActionsRecheckBinding(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	auth := NewSlackAuthRepo(db)
 	entry := &models.SlackAuthorizedUser{ProjectID: "default", SlackUserID: "U123"}

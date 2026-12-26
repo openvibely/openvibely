@@ -23,7 +23,7 @@ func TestRepositorySyncRoutes(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "clone")
 	require.NoError(t, exec.Command("git", "clone", upstream, dir).Run())
 	project := &models.Project{Name: "Example", RepoPath: dir}
-	require.NoError(t, tc.projectRepo.Create(t.Context(), project))
+	require.NoError(t, tc.projectRepo.Create(testOrgContext(t), project))
 	path := "/projects/" + project.ID
 	endpoint := path + "/repository-sync"
 	openSettings := func() string {
@@ -75,7 +75,7 @@ func TestRepositorySyncRoutes(t *testing.T) {
 	form = url.Values{"name": {"Example"}, "repo_source": {"local"}, "repo_path": {replacement}}
 	rec = tc.HTMX().Put(path).WithForm(form).Execute()
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	p, err := tc.projectRepo.GetByID(t.Context(), project.ID)
+	p, err := tc.projectRepo.GetByID(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Zero(t, p.RepositorySync)
 	rec = tc.HTTP().Get(endpoint + "?sync_fingerprint=" + unopenedTab).Execute()

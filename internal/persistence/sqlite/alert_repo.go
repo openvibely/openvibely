@@ -135,6 +135,13 @@ func (r *AlertRepo) CreateIdempotent(ctx context.Context, a *models.Alert) (*mod
 	}
 	var created *models.Alert
 	err := r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
+		var allowed bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE id=? AND `+accessibleProjectPredicate(ctx, "id", true)+`)`, a.ProjectID).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return persistence.ErrProjectDenied
+		}
 		if a.IsFollowup() {
 			if a.SourceTaskID == nil || a.AutomationContext != nil || a.DecisionState != models.AlertDecisionPending || strings.TrimSpace(a.Body) == "" {
 				return errors.New("invalid follow-up notification")
@@ -801,11 +808,11 @@ func (r *AlertRepo) ClaimApproved(ctx context.Context, projectID, id, claimant s
 		var err error
 		a, err = scanAlert(conn.QueryRowContext(ctx, `UPDATE alerts SET
 			processing_state = 'claimed', claimant = ?, claimed_at = ?, claim_expires_at = ?, processing_error = '', updated_at = CURRENT_TIMESTAMP
-			WHERE project_id = ? AND publication_json IS NULL AND id = ? AND decision_state = 'approved' AND implementation_task_id IS NULL
+			WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND publication_json IS NULL AND id = ? AND decision_state = 'approved' AND implementation_task_id IS NULL
 			AND (processing_state IN ('unclaimed', 'failed') OR (processing_state = 'claimed' AND claim_expires_at <= ?))
 			RETURNING `+alertSelectColumns, claimant, now, expires, projectID, id, now))
 		if errors.Is(err, sql.ErrNoRows) {
-			a, err = scanAlert(conn.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts WHERE project_id = ? AND publication_json IS NULL AND id = ?`, projectID, id))
+			a, err = scanAlert(conn.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND publication_json IS NULL AND id = ?`, projectID, id))
 			if err == nil && (a.ProcessingState != models.AlertProcessingClaimed || a.Claimant != claimant) {
 				return fmt.Errorf("alert is not claimable")
 			}
@@ -837,7 +844,7 @@ func (r *AlertRepo) ReleaseClaim(ctx context.Context, projectID, id, claimant st
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `UPDATE alerts SET processing_state = 'unclaimed', claimant = NULL,
 			claimed_at = NULL, claim_expires_at = NULL, processing_error = '', updated_at = CURRENT_TIMESTAMP
-			WHERE project_id = ? AND publication_json IS NULL AND id = ? AND processing_state = 'claimed' AND claimant = ? AND implementation_task_id IS NULL
+			WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND publication_json IS NULL AND id = ? AND processing_state = 'claimed' AND claimant = ? AND implementation_task_id IS NULL
 			AND claim_expires_at > ?`, projectID, id, claimant, time.Now().UTC())
 		if err != nil {
 			return fmt.Errorf("releasing alert claim: %w", err)
@@ -862,7 +869,7 @@ func (r *AlertRepo) LinkImplementationTask(ctx context.Context, projectID, id, c
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `UPDATE alerts SET implementation_task_id = ?, implementation_task_was_linked = 1,
 			processing_state = 'implementation_task_linked', claim_expires_at = NULL, updated_at = CURRENT_TIMESTAMP
-			WHERE project_id = ? AND publication_json IS NULL AND id = ? AND processing_state = 'claimed' AND claimant = ?
+			WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND publication_json IS NULL AND id = ? AND processing_state = 'claimed' AND claimant = ?
 			AND claim_expires_at > ? AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND project_id = ?)`,
 			taskID, projectID, id, claimant, time.Now().UTC(), taskID, projectID)
 		if err != nil {
@@ -870,7 +877,7 @@ func (r *AlertRepo) LinkImplementationTask(ctx context.Context, projectID, id, c
 		}
 		if changed, _ := result.RowsAffected(); changed == 0 {
 			var linked sql.NullString
-			if err := conn.QueryRowContext(ctx, `SELECT implementation_task_id FROM alerts WHERE project_id = ? AND publication_json IS NULL AND id = ?`, projectID, id).Scan(&linked); err != nil {
+			if err := conn.QueryRowContext(ctx, `SELECT implementation_task_id FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND publication_json IS NULL AND id = ?`, projectID, id).Scan(&linked); err != nil {
 				return persistence.ErrAlertNotFound
 			}
 			if !linked.Valid || linked.String != taskID {
@@ -905,7 +912,7 @@ func (r *AlertRepo) CreateImplementationTask(ctx context.Context, projectID, ale
 		var activeClaim bool
 		if err := conn.QueryRowContext(ctx, `SELECT implementation_task_id, processing_state, COALESCE(claimant, ''),
 			COALESCE(claim_expires_at > ?, 0)
-			FROM alerts WHERE project_id = ? AND publication_json IS NULL AND id = ?`, time.Now().UTC(), projectID, alertID).Scan(&linked, &state, &storedClaimant, &activeClaim); err != nil {
+			FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND publication_json IS NULL AND id = ?`, time.Now().UTC(), projectID, alertID).Scan(&linked, &state, &storedClaimant, &activeClaim); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrAlertNotFound
 			}
@@ -933,6 +940,13 @@ func (r *AlertRepo) CreateImplementationTask(ctx context.Context, projectID, ale
 		agentID := strings.TrimSpace(input.AgentID)
 		var agentIDValue any
 		if agentID != "" {
+			var owned bool
+			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs a JOIN project_organizations p ON p.org_id=a.org_id WHERE p.project_id=? AND a.id=?)`, projectID, agentID).Scan(&owned); err != nil {
+				return err
+			}
+			if !owned {
+				return persistence.ErrProjectDenied
+			}
 			agentIDValue = agentID
 		}
 		if err := conn.QueryRowContext(ctx, `INSERT INTO tasks
@@ -947,7 +961,7 @@ func (r *AlertRepo) CreateImplementationTask(ctx context.Context, projectID, ale
 			}
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE alerts SET implementation_task_id = ?, implementation_task_was_linked = 1,
-				processing_state = 'implementation_task_linked', claim_expires_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND publication_json IS NULL AND id = ?`, taskID, projectID, alertID); err != nil {
+				processing_state = 'implementation_task_linked', claim_expires_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND publication_json IS NULL AND id = ?`, taskID, projectID, alertID); err != nil {
 			return err
 		}
 		if r.automationRepo != nil {
@@ -974,7 +988,7 @@ func (r *AlertRepo) MarkProcessing(ctx context.Context, projectID, id, claimant 
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `UPDATE alerts SET processing_state = ?, processing_error = ?,
 			claim_expires_at = NULL, updated_at = CURRENT_TIMESTAMP
-			WHERE project_id = ? AND publication_json IS NULL AND id = ? AND claimant = ? AND processing_state IN ('claimed', 'implementation_task_linked', 'failed')
+			WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND publication_json IS NULL AND id = ? AND claimant = ? AND processing_state IN ('claimed', 'implementation_task_linked', 'failed')
 			AND (? <> 'completed' OR implementation_task_was_linked = 1)
 			AND (processing_state <> 'claimed' OR claim_expires_at > ?)`,
 			state, strings.TrimSpace(message), projectID, id, claimant, state, time.Now().UTC())

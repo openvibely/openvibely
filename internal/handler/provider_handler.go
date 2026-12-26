@@ -464,11 +464,21 @@ func (h *Handler) UpdateProviderKey(c echo.Context) error {
 
 // RefreshProviderCatalogs runs after the owning server's scheduled token refresh.
 func (h *Handler) RefreshProviderCatalogs(ctx context.Context, startup bool) {
-	connections, err := h.llmConfigRepo.ListProviderConnections(ctx)
+	// Inventory includes API-key-only providers. Existing user and organization
+	// scopes take precedence over server maintenance.
+	inventory := persistence.WithServerMaintenance(ctx)
+	connections, err := h.llmConfigRepo.ListProviderConnections(inventory)
 	if err != nil {
 		return
 	}
 	for _, p := range connections {
-		h.refreshProviderLater(ctx, p, startup)
+		work := ctx
+		if persistence.ServerMaintenance(inventory) {
+			if p.OrgID == "" {
+				continue
+			}
+			work = persistence.WithMaintenanceOrg(ctx, p.OrgID)
+		}
+		h.refreshProviderLater(work, p, startup)
 	}
 }

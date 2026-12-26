@@ -41,7 +41,7 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal error"})
 	}
 
-	endpoint, err := h.webhookRepo.GetByPathToken(c.Request().Context(), pathToken)
+	endpoint, err := h.webhookRepo.GetByPathToken(persistence.WithServerMaintenance(c.Request().Context()), pathToken)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal error"})
 	}
@@ -127,10 +127,17 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		if userID == "" && h.authMode == auth.AuthModeDisabled {
 			userID = models.BootstrapUserID
 		}
-		var err error
-		ctx, err = h.projectAccessSvc.WebhookRunAs(ctx, endpoint.ProjectID, userID)
-		if err != nil {
-			return nil, err
+		if userID == "" {
+			return nil, authz.ErrDenied
+		}
+		var scopeErr error
+		ctx, scopeErr = h.projectAccessSvc.ResourceActor(ctx, "webhook", endpoint.ID, endpoint.ProjectID, userID)
+		if scopeErr != nil {
+			return nil, scopeErr
+		}
+		ctx, scopeErr = h.projectAccessSvc.WebhookRunAs(ctx, endpoint.ProjectID, userID)
+		if scopeErr != nil {
+			return nil, scopeErr
 		}
 	}
 

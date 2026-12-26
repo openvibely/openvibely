@@ -20,6 +20,7 @@ import (
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	llmoauth "github.com/openvibely/openvibely/internal/llm/oauth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/retrytest"
 	anthropicclient "github.com/openvibely/openvibely/pkg/anthropic_client"
@@ -27,6 +28,7 @@ import (
 )
 
 func TestAnthropicOAuthCallbackPersistsProfileAndAdoptsVerifiedSameUser(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(retrytest.Context(), models.DefaultOrgID)
 	attempts := map[string]int{}
 	profiles := map[string]string{
 		"Bearer access-a": `{"organization":{"uuid":"org-shared"},"account":{"uuid":"user-shared","display_name":"Primary account"}}`,
@@ -66,15 +68,16 @@ func TestAnthropicOAuthCallbackPersistsProfileAndAdoptsVerifiedSameUser(t *testi
 			OAuthAccessToken:  "old-access-" + suffix,
 			OAuthRefreshToken: "old-refresh-" + suffix,
 		}
-		require.NoError(t, repo.Create(retrytest.Context(), cfg))
+		require.NoError(t, repo.Create(targetOwnerContext(t), cfg))
 		configs = append(configs, cfg)
 	}
 
 	for i, cfg := range configs {
-		current, err := repo.GetByID(retrytest.Context(), cfg.ID)
+		current, err := repo.GetByID(ctx, cfg.ID)
 		require.NoError(t, err)
 		suffix := string(rune('a' + i))
 		_, err = h.exchangeOAuthCodeAndSaveTokensContext(retrytest.Context(), &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			ConfigID:       current.ID,
 			ConnectionID:   current.OAuthConnectionID,
 			Provider:       models.ProviderAnthropic,
@@ -84,21 +87,21 @@ func TestAnthropicOAuthCallbackPersistsProfileAndAdoptsVerifiedSameUser(t *testi
 		require.NoError(t, err)
 	}
 
-	first, err := repo.GetByID(retrytest.Context(), configs[0].ID)
+	first, err := repo.GetByID(ctx, configs[0].ID)
 	require.NoError(t, err)
-	second, err := repo.GetByID(retrytest.Context(), configs[1].ID)
+	second, err := repo.GetByID(ctx, configs[1].ID)
 	require.NoError(t, err)
-	third, err := repo.GetByID(retrytest.Context(), configs[2].ID)
+	third, err := repo.GetByID(ctx, configs[2].ID)
 	require.NoError(t, err)
 	require.Equal(t, second.OAuthConnectionID, first.OAuthConnectionID, "verified same-user connections should be adopted automatically")
 	require.NotEqual(t, second.OAuthConnectionID, third.OAuthConnectionID, "same-organization different-user connection must remain isolated")
 
-	connections, err := repo.ListOAuthConnections(retrytest.Context(), models.ProviderAnthropic)
+	connections, err := repo.ListOAuthConnections(ctx, models.ProviderAnthropic)
 	require.NoError(t, err)
 	require.Len(t, connections, 2)
 	names := []string{connections[0].Name, connections[1].Name}
 	require.ElementsMatch(t, []string{"Primary account", "Other account"}, names)
-	fullConnection, err := repo.GetOAuthConnectionByID(retrytest.Context(), second.OAuthConnectionID)
+	fullConnection, err := repo.GetOAuthConnectionByID(ctx, second.OAuthConnectionID)
 	require.NoError(t, err)
 	require.Equal(t, "Primary account", fullConnection.ProviderDisplayName)
 	require.NotEmpty(t, fullConnection.PrincipalHash)
@@ -153,15 +156,16 @@ func TestOpenAIOAuthCallbackPersistsIdentityAndAdoptsVerifiedSameUserAndAccount(
 			OAuthAccessToken:  "old-access-" + suffix,
 			OAuthRefreshToken: "old-refresh-" + suffix,
 		}
-		require.NoError(t, repo.Create(context.Background(), cfg))
+		require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), cfg))
 		configs = append(configs, cfg)
 	}
 
 	for i, cfg := range configs {
-		current, err := repo.GetByID(context.Background(), cfg.ID)
+		current, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), cfg.ID)
 		require.NoError(t, err)
 		suffix := string(rune('a' + i))
 		_, err = h.exchangeOAuthCodeAndSaveTokens(&oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			ConfigID:       current.ID,
 			ConnectionID:   current.OAuthConnectionID,
 			Provider:       models.ProviderOpenAI,
@@ -171,16 +175,16 @@ func TestOpenAIOAuthCallbackPersistsIdentityAndAdoptsVerifiedSameUserAndAccount(
 		require.NoError(t, err)
 	}
 
-	first, err := repo.GetByID(context.Background(), configs[0].ID)
+	first, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), configs[0].ID)
 	require.NoError(t, err)
-	second, err := repo.GetByID(context.Background(), configs[1].ID)
+	second, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), configs[1].ID)
 	require.NoError(t, err)
-	third, err := repo.GetByID(context.Background(), configs[2].ID)
+	third, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), configs[2].ID)
 	require.NoError(t, err)
 	require.Equal(t, first.OAuthConnectionID, second.OAuthConnectionID)
 	require.NotEqual(t, first.OAuthConnectionID, third.OAuthConnectionID, "different users in one ChatGPT account must remain isolated")
 
-	connections, err := repo.ListOAuthConnections(context.Background(), models.ProviderOpenAI)
+	connections, err := repo.ListOAuthConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), models.ProviderOpenAI)
 	require.NoError(t, err)
 	require.Len(t, connections, 2)
 	require.ElementsMatch(t, []string{"owner@example.com", "other@example.com"}, []string{connections[0].Name, connections[1].Name})
@@ -218,8 +222,8 @@ func TestStandardOAuthCallbackClearsStaleAccountIdentityWhenNewIdentityIsUnavail
 				OAuthExpiresAt:    time.Now().Add(time.Hour).UnixMilli(),
 				OAuthAccountID:    "previous-account",
 			}
-			require.NoError(t, repo.Create(context.Background(), config))
-			current, err := repo.GetByID(context.Background(), config.ID)
+			require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), config))
+			current, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), config.ID)
 			require.NoError(t, err)
 			sibling := &models.LLMConfig{
 				Name:       string(provider) + " reconnect sibling",
@@ -227,10 +231,11 @@ func TestStandardOAuthCallbackClearsStaleAccountIdentityWhenNewIdentityIsUnavail
 				Model:      "test-model-two",
 				AuthMethod: models.AuthMethodOAuth,
 			}
-			require.NoError(t, repo.Create(context.Background(), sibling))
-			require.NoError(t, env.Fixtures.LinkModelOAuthConnection(context.Background(), sibling.ID, current.OAuthConnectionID))
+			require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), sibling))
+			require.NoError(t, env.Fixtures.LinkModelOAuthConnection(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), sibling.ID, current.OAuthConnectionID))
 
 			_, err = h.exchangeOAuthCodeAndSaveTokens(&oauthPendingFlow{
+				ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 				ConfigID:       current.ID,
 				ConnectionID:   current.OAuthConnectionID,
 				Provider:       provider,
@@ -239,11 +244,11 @@ func TestStandardOAuthCallbackClearsStaleAccountIdentityWhenNewIdentityIsUnavail
 			}, "code", "state")
 			require.NoError(t, err)
 
-			stored, err := repo.GetByID(context.Background(), current.ID)
+			stored, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), current.ID)
 			require.NoError(t, err)
 			require.Empty(t, stored.OAuthAccountID, "reconnect must not retain identity from the previous OAuth principal")
 			require.Equal(t, current.OAuthConfigRevision+1, stored.OAuthConfigRevision)
-			storedSibling, err := repo.GetByID(context.Background(), sibling.ID)
+			storedSibling, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), sibling.ID)
 			require.NoError(t, err)
 			require.Equal(t, "new-access", storedSibling.OAuthAccessToken)
 			require.Equal(t, "new-refresh", storedSibling.OAuthRefreshToken)
@@ -265,6 +270,7 @@ func TestStandardOAuthProviderErrorsAreNotExposedOrLogged(t *testing.T) {
 	state := fmt.Sprintf("private-provider-error-%d", time.Now().UnixNano())
 	oauthFlowsMu.Lock()
 	oauthFlows[state] = &oauthPendingFlow{
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 		State:     state,
 		CreatedAt: time.Now(),
 		Provider:  models.ProviderOpenAI,
@@ -288,6 +294,7 @@ func TestOAuthManualCompleteSanitizesNoCodeProviderDenialAndConsumesState(t *tes
 	state := fmt.Sprintf("manual-provider-denial-%d", time.Now().UnixNano())
 	oauthFlowsMu.Lock()
 	oauthFlows[state] = &oauthPendingFlow{
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 		State:     state,
 		CreatedAt: time.Now(),
 		Provider:  models.ProviderOpenAI,
@@ -332,13 +339,14 @@ func TestStandardOAuthCallbackRejectsModelReassignedToAnotherConnection(t *testi
 			h, _, repo, env := setupTestHandlerWithStores(t)
 			first := &models.LLMConfig{Name: string(provider) + " first", Provider: provider, Model: "model-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "first-access", OAuthRefreshToken: "first-refresh"}
 			second := &models.LLMConfig{Name: string(provider) + " second", Provider: provider, Model: "model-two", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "second-access", OAuthRefreshToken: "second-refresh"}
-			require.NoError(t, repo.Create(context.Background(), first))
-			require.NoError(t, repo.Create(context.Background(), second))
-			started, err := repo.GetByID(context.Background(), first.ID)
+			require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), first))
+			require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), second))
+			started, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), first.ID)
 			require.NoError(t, err)
-			require.NoError(t, env.Fixtures.LinkModelOAuthConnection(context.Background(), first.ID, second.OAuthConnectionID))
+			require.NoError(t, env.Fixtures.LinkModelOAuthConnection(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), first.ID, second.OAuthConnectionID))
 
 			_, err = h.exchangeOAuthCodeAndSaveTokens(&oauthPendingFlow{
+				ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 				ConfigID:       started.ID,
 				ConnectionID:   started.OAuthConnectionID,
 				Provider:       provider,
@@ -347,11 +355,11 @@ func TestStandardOAuthCallbackRejectsModelReassignedToAnotherConnection(t *testi
 			}, "code", "state")
 			require.ErrorContains(t, err, "changed while authorization was in progress")
 
-			oldConnection, err := repo.GetOAuthConnectionByID(context.Background(), started.OAuthConnectionID)
+			oldConnection, err := repo.GetOAuthConnectionByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), started.OAuthConnectionID)
 			require.NoError(t, err)
 			require.Equal(t, "first-access", oldConnection.AccessToken)
 			require.Equal(t, "first-refresh", oldConnection.RefreshToken)
-			current, err := repo.GetByID(context.Background(), first.ID)
+			current, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), first.ID)
 			require.NoError(t, err)
 			require.Equal(t, second.OAuthConnectionID, current.OAuthConnectionID)
 			require.Equal(t, "second-access", current.OAuthAccessToken)
@@ -384,8 +392,8 @@ func TestStandardOAuthCallbackFencesConcurrentRefreshWrites(t *testing.T) {
 					OAuthRefreshToken: "old-refresh",
 					OAuthExpiresAt:    time.Now().Add(-time.Minute).UnixMilli(),
 				}
-				require.NoError(t, repo.Create(context.Background(), config))
-				current, err := repo.GetByID(context.Background(), config.ID)
+				require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), config))
+				current, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), config.ID)
 				require.NoError(t, err)
 
 				refreshStarted := make(chan struct{})
@@ -400,7 +408,7 @@ func TestStandardOAuthCallbackFencesConcurrentRefreshWrites(t *testing.T) {
 				refreshDone := make(chan error, 1)
 				manager := llmoauth.NewManager(repo)
 				go func() {
-					_, refreshErr := manager.EnsureFresh(context.Background(), *current, time.Hour, func(context.Context, models.LLMConfig) (llmoauth.TokenSet, error) {
+					_, refreshErr := manager.EnsureFresh(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), *current, time.Hour, func(context.Context, models.LLMConfig) (llmoauth.TokenSet, error) {
 						close(refreshStarted)
 						<-releaseRefresh
 						if permanentFailure {
@@ -417,6 +425,7 @@ func TestStandardOAuthCallbackFencesConcurrentRefreshWrites(t *testing.T) {
 				<-refreshStarted
 
 				flow := &oauthPendingFlow{
+					ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 					ConfigID:       current.ID,
 					Provider:       provider,
 					TokenURL:       tokenServer.URL,
@@ -427,7 +436,7 @@ func TestStandardOAuthCallbackFencesConcurrentRefreshWrites(t *testing.T) {
 				close(releaseRefresh)
 				require.Error(t, <-refreshDone, "stale refresh must be rejected after callback advances the credential generation")
 
-				stored, err := repo.GetByID(context.Background(), current.ID)
+				stored, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), current.ID)
 				require.NoError(t, err)
 				require.Equal(t, "callback-access", stored.OAuthAccessToken)
 				require.Equal(t, "callback-refresh", stored.OAuthRefreshToken)
@@ -472,9 +481,10 @@ func TestExchangeCustomOAuthRejectsMissingRequiredProfileMetadata(t *testing.T) 
 		BaseURL:              server.URL,
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
 	}
-	require.NoError(t, repo.Create(context.Background(), model))
+	require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 	flow := &oauthPendingFlow{
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 		ConfigID:     model.ID,
 		Provider:     models.ProviderOpenAICompatible,
 		TokenURL:     server.URL + "/token",
@@ -483,7 +493,7 @@ func TestExchangeCustomOAuthRejectsMissingRequiredProfileMetadata(t *testing.T) 
 	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(flow, "code-1")
 	require.ErrorContains(t, err, "required instance metadata")
 
-	stored, loadErr := repo.GetByID(context.Background(), model.ID)
+	stored, loadErr := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 	require.NoError(t, loadErr)
 	require.Empty(t, stored.OAuthAccessToken, "tokens must not be persisted when required profile metadata is missing")
 }
@@ -520,9 +530,10 @@ func TestExchangeCustomOAuthRejectsMissingRequiredTeamMetadata(t *testing.T) {
 		BaseURL:              server.URL,
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
 	}
-	require.NoError(t, repo.Create(context.Background(), model))
+	require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 	flow := &oauthPendingFlow{
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 		ConfigID:     model.ID,
 		Provider:     models.ProviderOpenAICompatible,
 		TokenURL:     server.URL + "/token",
@@ -531,7 +542,7 @@ func TestExchangeCustomOAuthRejectsMissingRequiredTeamMetadata(t *testing.T) {
 	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(flow, "code-1")
 	require.ErrorContains(t, err, "required team metadata")
 
-	stored, loadErr := repo.GetByID(context.Background(), model.ID)
+	stored, loadErr := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 	require.NoError(t, loadErr)
 	require.Empty(t, stored.OAuthAccessToken, "tokens must not be persisted when required team metadata is missing")
 }
@@ -568,9 +579,10 @@ func TestExchangeCustomOAuthRejectsInvalidProfileHeaderMetadataBeforePersistence
 		BaseURL:              server.URL,
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
 	}
-	require.NoError(t, repo.Create(context.Background(), model))
+	require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 	flow := &oauthPendingFlow{
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 		ConfigID:     model.ID,
 		Provider:     models.ProviderOpenAICompatible,
 		TokenURL:     server.URL + "/token",
@@ -579,7 +591,7 @@ func TestExchangeCustomOAuthRejectsInvalidProfileHeaderMetadataBeforePersistence
 	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(flow, "code-1")
 	require.ErrorContains(t, err, "team ID contains invalid HTTP header characters")
 
-	stored, loadErr := repo.GetByID(context.Background(), model.ID)
+	stored, loadErr := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 	require.NoError(t, loadErr)
 	require.Empty(t, stored.OAuthAccessToken, "tokens must not be persisted when profile header metadata is invalid")
 	require.Empty(t, stored.CustomAuthStateJSON, "invalid profile metadata must not be persisted")
@@ -621,14 +633,15 @@ func TestExchangeCustomOAuthRechecksRevisionBeforeProfileRequest(t *testing.T) {
 		BaseURL:              server.URL,
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
 	}
-	require.NoError(t, repo.Create(context.Background(), model))
+	require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 	invalidate = func() {
 		edited := *model
 		edited.Name = "Edited during token exchange"
-		invalidated <- repo.Update(context.Background(), &edited)
+		invalidated <- repo.Update(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &edited)
 	}
 
 	flow := &oauthPendingFlow{
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 		ConfigID:       model.ID,
 		Provider:       models.ProviderOpenAICompatible,
 		TokenURL:       server.URL + "/token",
@@ -664,15 +677,16 @@ func TestExchangeCustomOAuthRejectsStaleGenerationBeforeNetworkRequest(t *testin
 		OAuthTokenURL:        server.URL + "/token",
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
 	}
-	require.NoError(t, repo.Create(context.Background(), model))
+	require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 	flow := &oauthPendingFlow{
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 		ConfigID:       model.ID,
 		Provider:       models.ProviderOpenAICompatible,
 		TokenURL:       model.OAuthTokenURL,
 		CustomConfig:   model.CustomAuthConfigJSON,
 		ConfigRevision: model.OAuthConfigRevision,
 	}
-	_, advanced, err := repo.AdvanceCustomOAuthRevision(context.Background(), model.ID)
+	_, advanced, err := repo.AdvanceCustomOAuthRevision(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 	require.NoError(t, err)
 	require.True(t, advanced)
 
@@ -797,11 +811,11 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			OAuthTokenURL:        "https://identity.example.test/token",
 			CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
 		}
-		require.NoError(t, llmConfigRepo.Create(context.Background(), model))
+		require.NoError(t, llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -843,11 +857,11 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			OAuthTokenURL:        "https://identity.example.test/token",
 			CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
 		}
-		require.NoError(t, llmConfigRepo.Create(context.Background(), model))
+		require.NoError(t, llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -873,12 +887,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			OAuthTokenURL:        "https://identity.example.test/token",
 			CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{Enabled: true}),
 		}
-		require.NoError(t, repo.Create(context.Background(), model))
+		require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 		initiate := func() string {
 			req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 			rec := httptest.NewRecorder()
-			c := e.NewContext(req, rec)
+			c := e.NewContext(bootstrapRequest(req), rec)
 			c.SetParamNames("id")
 			c.SetParamValues(model.ID)
 			require.NoError(t, h.OAuthInitiate(c))
@@ -910,13 +924,13 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 		modelID := model.ID
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+modelID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(modelID)
 
@@ -956,12 +970,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate?external=1", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -993,12 +1007,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate?external=1&project_id=project-123", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -1032,13 +1046,13 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			OAuthTokenURL:     "https://example.com/oauth/token",
 			OAuthScopes:       "read write",
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 		modelID := model.ID
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+modelID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(modelID)
 
@@ -1071,12 +1085,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -1091,7 +1105,7 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
 		req := httptest.NewRequest(http.MethodGet, "/models/nonexistent/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues("nonexistent")
 
@@ -1115,12 +1129,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			Temperature: 0.7,
 			MaxTokens:   4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -1153,12 +1167,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -1203,12 +1217,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -1231,12 +1245,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			AuthMethod: models.AuthMethodOAuth,
 			Model:      "claude-3.5-sonnet",
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -1250,7 +1264,7 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 		req = httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		req.Header.Set("Accept", "application/json")
 		rec = httptest.NewRecorder()
-		c = e.NewContext(req, rec)
+		c = e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 		require.NoError(t, h.OAuthInitiate(c))
@@ -1275,12 +1289,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -1300,11 +1314,11 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 		for _, accountType := range []string{"personal", "business"} {
 			h, e, llmConfigRepo := setupTestHandler(t)
 			model := &models.LLMConfig{Name: "Hosted Gemini OAuth", Provider: models.ProviderGemini, AuthMethod: models.AuthMethodOAuth, Model: "gemini-3.8-flash"}
-			require.NoError(t, llmConfigRepo.Create(context.Background(), model))
+			require.NoError(t, llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 			req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate?gemini_account_type="+accountType, nil)
 			rec := httptest.NewRecorder()
-			c := e.NewContext(req, rec)
+			c := e.NewContext(bootstrapRequest(req), rec)
 			c.SetParamNames("id")
 			c.SetParamValues(model.ID)
 			require.NoError(t, h.OAuthInitiate(c))
@@ -1337,11 +1351,11 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 		t.Setenv("OAUTH_REDIRECT_MODE", "localhost_manual")
 		h, e, llmConfigRepo := setupTestHandler(t)
 		model := &models.LLMConfig{Name: "Local Gemini OAuth", Provider: models.ProviderGemini, AuthMethod: models.AuthMethodOAuth, Model: "gemini-3.8-flash"}
-		require.NoError(t, llmConfigRepo.Create(context.Background(), model))
+		require.NoError(t, llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 		require.NoError(t, h.OAuthInitiate(c))
@@ -1354,12 +1368,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 		t.Setenv("OAUTH_REDIRECT_MODE", "localhost_manual")
 		h, e, llmConfigRepo := setupTestHandler(t)
 		model := &models.LLMConfig{Name: "Workspace Gemini", Provider: models.ProviderGemini, AuthMethod: models.AuthMethodOAuth, Model: "gemini-3.8-flash"}
-		require.NoError(t, llmConfigRepo.Create(context.Background(), model))
+		require.NoError(t, llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 		req := httptest.NewRequest(http.MethodPost, "/models/"+model.ID+"/oauth/initiate", strings.NewReader("gemini_cloud_project=+my-proj+&gemini_account_type=business"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 		require.NoError(t, h.OAuthInitiate(c))
@@ -1385,12 +1399,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			Temperature: 0.7,
 			MaxTokens:   4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -1419,12 +1433,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			OAuthTokenURL:     "https://auth.openai.com/oauth/token",
 			OAuthScopes:       "openid profile email offline_access api.connectors.read api.connectors.invoke",
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -1447,12 +1461,12 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 			AuthMethod: models.AuthMethodOAuth,
 			Model:      "gpt-4",
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(model.ID)
 
@@ -1471,6 +1485,7 @@ func TestOAuthCallbackDoesNotReflectProviderErrorDescription(t *testing.T) {
 
 	oauthFlowsMu.Lock()
 	oauthFlows[state] = &oauthPendingFlow{
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 		State:     state,
 		CreatedAt: time.Now(),
 		Provider:  models.ProviderOpenAICompatible,
@@ -1545,7 +1560,7 @@ func TestHandler_standardOAuthCallbackRequiresUsableAccessToken(t *testing.T) {
 				model.OAuthExpiresAt = time.Now().Add(time.Hour).UnixMilli()
 				model.OAuthAccountID = "prior-account-id"
 			}
-			require.NoError(t, repo.Create(context.Background(), model))
+			require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 			priorExpiresAt := model.OAuthExpiresAt
 
 			tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1559,6 +1574,7 @@ func TestHandler_standardOAuthCallbackRequiresUsableAccessToken(t *testing.T) {
 			state := fmt.Sprintf("malformed-%d", time.Now().UnixNano())
 			oauthFlowsMu.Lock()
 			oauthFlows[state] = &oauthPendingFlow{
+				ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 				ConfigID:       model.ID,
 				State:          state,
 				CreatedAt:      time.Now(),
@@ -1576,7 +1592,7 @@ func TestHandler_standardOAuthCallbackRequiresUsableAccessToken(t *testing.T) {
 			require.Empty(t, rec.Header().Get("Location"))
 			require.Contains(t, rec.Body.String(), "Token Exchange Failed")
 
-			stored, err := repo.GetByID(context.Background(), model.ID)
+			stored, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 			require.NoError(t, err)
 			if tc.existingTokens {
 				require.Equal(t, "prior-access-token", stored.OAuthAccessToken)
@@ -1599,6 +1615,7 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 		expiredState := fmt.Sprintf("expired-completion-%d", time.Now().UnixNano())
 		oauthFlowsMu.Lock()
 		oauthFlows[expiredState] = &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			State:     expiredState,
 			CreatedAt: time.Now().Add(-oauthFlowLifetime - time.Second),
 		}
@@ -1624,6 +1641,7 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 		state := fmt.Sprintf("failed-completion-%d", time.Now().UnixNano())
 		oauthFlowsMu.Lock()
 		oauthFlows[state] = &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			State:     state,
 			CreatedAt: time.Now(),
 			Provider:  models.ProviderOpenAI,
@@ -1674,7 +1692,7 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 				AuthMethod: models.AuthMethodOAuth,
 				Model:      tc.model,
 			}
-			require.NoError(t, repo.Create(context.Background(), model))
+			require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 			tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
@@ -1689,6 +1707,7 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 			state := fmt.Sprintf("unchanged-%s-%d", tc.name, time.Now().UnixNano())
 			oauthFlowsMu.Lock()
 			oauthFlows[state] = &oauthPendingFlow{
+				ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 				ConfigID:       model.ID,
 				Verifier:       "verifier-" + tc.name,
 				State:          state,
@@ -1705,7 +1724,7 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 			require.Equal(t, oauthCompletionSucceeded, result.Outcome)
 			require.NoError(t, result.Err)
 
-			stored, err := repo.GetByID(context.Background(), model.ID)
+			stored, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 			require.NoError(t, err)
 			require.Equal(t, "fresh-"+tc.name+"-access", stored.OAuthAccessToken)
 			require.Equal(t, "fresh-"+tc.name+"-refresh", stored.OAuthRefreshToken)
@@ -1719,7 +1738,7 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 				AuthMethod: models.AuthMethodOAuth,
 				Model:      tc.model,
 			}
-			require.NoError(t, repo.Create(context.Background(), model))
+			require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 			tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
@@ -1734,6 +1753,7 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 			state := fmt.Sprintf("stale-%s-%d", tc.name, time.Now().UnixNano())
 			oauthFlowsMu.Lock()
 			oauthFlows[state] = &oauthPendingFlow{
+				ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 				ConfigID:       model.ID,
 				Verifier:       "verifier-" + tc.name,
 				State:          state,
@@ -1748,13 +1768,13 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 
 			edited := *model
 			edited.AuthMethod = models.AuthMethodAPIKey
-			require.NoError(t, repo.Update(context.Background(), &edited))
+			require.NoError(t, repo.Update(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &edited))
 
 			result := h.completeOAuthFlow(state, "stale-code")
 			require.Equal(t, oauthCompletionExchangeFailed, result.Outcome)
 			require.ErrorContains(t, result.Err, "configuration changed")
 
-			stored, err := repo.GetByID(context.Background(), model.ID)
+			stored, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.AuthMethodAPIKey, stored.AuthMethod)
 			require.Empty(t, stored.OAuthAccessToken)
@@ -1770,7 +1790,7 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 			AuthMethod: models.AuthMethodOAuth,
 			Model:      "gpt-4",
 		}
-		require.NoError(t, repo.Create(context.Background(), model))
+		require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 		tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
@@ -1785,6 +1805,7 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 		state := fmt.Sprintf("deleted-openai-%d", time.Now().UnixNano())
 		oauthFlowsMu.Lock()
 		oauthFlows[state] = &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			ConfigID:       model.ID,
 			Verifier:       "deleted-verifier",
 			State:          state,
@@ -1797,13 +1818,13 @@ func TestHandler_completeOAuthFlow(t *testing.T) {
 		}
 		oauthFlowsMu.Unlock()
 
-		require.NoError(t, repo.Delete(context.Background(), model.ID))
+		require.NoError(t, repo.Delete(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID))
 
 		result := h.completeOAuthFlow(state, "deleted-code")
 		require.Equal(t, oauthCompletionExchangeFailed, result.Outcome)
 		require.ErrorContains(t, result.Err, "configuration changed")
 
-		stored, err := repo.GetByID(context.Background(), model.ID)
+		stored, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 		require.NoError(t, err)
 		require.Nil(t, stored)
 	})
@@ -1819,7 +1840,7 @@ func TestHandler_OAuthManualComplete(t *testing.T) {
 			AuthMethod: models.AuthMethodOAuth,
 			Model:      "gpt-4",
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1837,6 +1858,7 @@ func TestHandler_OAuthManualComplete(t *testing.T) {
 		testState := "manual-openai-state"
 		oauthFlowsMu.Lock()
 		oauthFlows[testState] = &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			ConfigID:    model.ID,
 			Verifier:    "manual-verifier",
 			State:       testState,
@@ -1857,7 +1879,7 @@ func TestHandler_OAuthManualComplete(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.Contains(t, rec.Body.String(), `"status":"connected"`)
 
-		updatedModel, err := h.llmConfigRepo.GetByID(context.Background(), model.ID)
+		updatedModel, err := h.llmConfigRepo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 		require.NoError(t, err)
 		require.Equal(t, "manual-access-token", updatedModel.OAuthAccessToken)
 		require.Equal(t, "manual-refresh-token", updatedModel.OAuthRefreshToken)
@@ -1910,13 +1932,13 @@ func TestHandler_OAuthStatus(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 		modelID := model.ID
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+modelID+"/oauth/status", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(modelID)
 
@@ -1943,13 +1965,13 @@ func TestHandler_OAuthStatus(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 		modelID := model.ID
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+modelID+"/oauth/status", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(modelID)
 
@@ -1976,18 +1998,18 @@ func TestHandler_OAuthStatus(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 		modelID := model.ID
 
 		// Update with valid tokens
 		futureExpiry := time.Now().Add(1 * time.Hour).UnixMilli()
-		err = env.Fixtures.SetModelOAuthTokens(context.Background(), modelID, "access-token", "refresh-token", futureExpiry)
+		err = env.Fixtures.SetModelOAuthTokens(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), modelID, "access-token", "refresh-token", futureExpiry)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+modelID+"/oauth/status", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(modelID)
 
@@ -2014,18 +2036,18 @@ func TestHandler_OAuthStatus(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 		modelID := model.ID
 
 		// Update with expired tokens
 		pastExpiry := time.Now().Add(-1 * time.Hour).UnixMilli()
-		err = env.Fixtures.SetModelOAuthTokens(context.Background(), modelID, "access-token", "refresh-token", pastExpiry)
+		err = env.Fixtures.SetModelOAuthTokens(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), modelID, "access-token", "refresh-token", pastExpiry)
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(http.MethodGet, "/models/"+modelID+"/oauth/status", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(modelID)
 
@@ -2044,7 +2066,7 @@ func TestHandler_OAuthStatus(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodGet, "/models/nonexistent/oauth/status", nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues("nonexistent")
 
@@ -2083,7 +2105,7 @@ func TestHandler_OAuthCallback(t *testing.T) {
 			Temperature: 0.7,
 			MaxTokens:   4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2101,6 +2123,7 @@ func TestHandler_OAuthCallback(t *testing.T) {
 		testState := "hosted-openai-state"
 		oauthFlowsMu.Lock()
 		oauthFlows[testState] = &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			ConfigID:    model.ID,
 			Verifier:    "verifier-hosted",
 			State:       testState,
@@ -2121,7 +2144,7 @@ func TestHandler_OAuthCallback(t *testing.T) {
 		require.Contains(t, rec.Header().Get("Location"), "/models")
 		require.Contains(t, rec.Header().Get("Location"), "project_id=project-123")
 
-		updatedModel, err := h.llmConfigRepo.GetByID(context.Background(), model.ID)
+		updatedModel, err := h.llmConfigRepo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 		require.NoError(t, err)
 		require.Equal(t, "hosted-access-token", updatedModel.OAuthAccessToken)
 		require.Equal(t, "hosted-refresh-token", updatedModel.OAuthRefreshToken)
@@ -2145,7 +2168,7 @@ func TestHandler_OAuthCallback(t *testing.T) {
 			AuthMethod: models.AuthMethodOAuth,
 			Model:      "claude-3.5-sonnet",
 		}
-		require.NoError(t, llmConfigRepo.Create(context.Background(), model))
+		require.NoError(t, llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 
 		tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			require.Equal(t, http.MethodPost, r.Method)
@@ -2162,6 +2185,7 @@ func TestHandler_OAuthCallback(t *testing.T) {
 		const testState = "desktop-anthropic-state"
 		oauthFlowsMu.Lock()
 		oauthFlows[testState] = &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			ConfigID:    model.ID,
 			Verifier:    "desktop-verifier",
 			State:       testState,
@@ -2183,7 +2207,7 @@ func TestHandler_OAuthCallback(t *testing.T) {
 		require.Contains(t, rec.Body.String(), "Return to the OpenVibely desktop app")
 		require.NotContains(t, rec.Body.String(), "http://localhost/models")
 
-		updatedModel, err := llmConfigRepo.GetByID(context.Background(), model.ID)
+		updatedModel, err := llmConfigRepo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model.ID)
 		require.NoError(t, err)
 		require.Equal(t, "desktop-access-token", updatedModel.OAuthAccessToken)
 		require.Equal(t, "desktop-refresh-token", updatedModel.OAuthRefreshToken)
@@ -2200,12 +2224,13 @@ func TestHandler_OAuthCallback(t *testing.T) {
 			Temperature: 0.7,
 			MaxTokens:   4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 
 		testState := "hosted-error-state"
 		oauthFlowsMu.Lock()
 		oauthFlows[testState] = &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			ConfigID:  model.ID,
 			Verifier:  "verifier-hosted-error",
 			State:     testState,
@@ -2252,7 +2277,7 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 			ReasoningEffort: "medium",
 			MaxTokens:       4096,
 		}
-		err := llmConfigRepo.Create(context.Background(), model)
+		err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 		require.NoError(t, err)
 		modelID := model.ID
 
@@ -2277,6 +2302,7 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 		testState := "test-state-123"
 		oauthFlowsMu.Lock()
 		oauthFlows[testState] = &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			ConfigID:     modelID,
 			Verifier:     "test-verifier",
 			State:        testState,
@@ -2321,7 +2347,7 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 		require.Equal(t, "http://example.com/models", resp.Header.Get("Location"))
 
 		// Verify tokens were saved
-		updatedModel, err := h.llmConfigRepo.GetByID(context.Background(), modelID)
+		updatedModel, err := h.llmConfigRepo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), modelID)
 		require.NoError(t, err)
 		require.Equal(t, "test-access-token", updatedModel.OAuthAccessToken)
 		require.Equal(t, "test-refresh-token", updatedModel.OAuthRefreshToken)
@@ -2519,6 +2545,7 @@ func Test_generatePKCE(t *testing.T) {
 func Test_buildTokenExchangeBody(t *testing.T) {
 	t.Run("claude max flow", func(t *testing.T) {
 		flow := &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			ConfigID:     "test-config-id",
 			Verifier:     "test-verifier",
 			State:        "test-state",
@@ -2547,6 +2574,7 @@ func Test_buildTokenExchangeBody(t *testing.T) {
 
 	t.Run("openai flow with client secret", func(t *testing.T) {
 		flow := &oauthPendingFlow{
+			ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 			ConfigID:     "test-config-id",
 			Verifier:     "test-verifier",
 			State:        "test-state",
@@ -2577,6 +2605,7 @@ func Test_OAuthFlowCleanup(t *testing.T) {
 
 	// Add an old flow (> 10 minutes)
 	oldFlow := &oauthPendingFlow{
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 		ConfigID:  "old-config",
 		Verifier:  "old-verifier",
 		State:     "old-state",
@@ -2586,6 +2615,7 @@ func Test_OAuthFlowCleanup(t *testing.T) {
 
 	// Add a recent flow
 	recentFlow := &oauthPendingFlow{
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID,
 		ConfigID:  "recent-config",
 		Verifier:  "recent-verifier",
 		State:     "recent-state",
@@ -2607,13 +2637,13 @@ func Test_OAuthFlowCleanup(t *testing.T) {
 		ReasoningEffort: "medium",
 		MaxTokens:       4096,
 	}
-	err := llmConfigRepo.Create(context.Background(), model)
+	err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model)
 	require.NoError(t, err)
 	modelID := model.ID
 
 	req := httptest.NewRequest(http.MethodGet, "/models/"+modelID+"/oauth/initiate", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("id")
 	c.SetParamValues(modelID)
 
@@ -2874,7 +2904,7 @@ func TestOpenVibelyOAuthCompletionRefreshesSharedUsage(t *testing.T) {
 		Model: "test", BaseURL: "https://openvibely.ai/inference/v1",
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
 	}
-	require.NoError(t, repo.Create(context.Background(), model))
+	require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), model))
 	svc := service.NewUsageAnalyticsService(env.Usage, repo)
 	h.SetUsageAnalyticsService(svc)
 	fetched := make(chan string, 1)
@@ -2883,10 +2913,10 @@ func TestOpenVibelyOAuthCompletionRefreshesSharedUsage(t *testing.T) {
 		return &models.AccountUsageResult{Provider: "openvibely"}, nil
 	})
 	updated := make(chan struct{}, 10)
-	shared := svc.EnableSharedAccountUsage(context.Background(), func() { updated <- struct{}{} }, nil)
+	shared := svc.EnableSharedAccountUsage(context.Background(), func(string) { updated <- struct{}{} }, nil)
 	defer shared.Stop()
 	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(&oauthPendingFlow{
-		ConfigID: model.ID, ConfigRevision: model.OAuthConfigRevision, ConnectionID: model.OAuthConnectionID,
+		ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID, ConfigID: model.ID, ConfigRevision: model.OAuthConfigRevision, ConnectionID: model.OAuthConnectionID,
 		Provider: model.Provider, TokenURL: server.URL + "/token", CustomConfig: model.CustomAuthConfigJSON,
 	}, "code")
 	require.NoError(t, err)

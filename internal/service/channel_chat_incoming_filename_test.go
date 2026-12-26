@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -48,7 +47,7 @@ func TestChannelChatIncomingFileNames(t *testing.T) {
 }
 
 func TestChannelChatDownloadsUseNormalizedFileNames(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	for _, platform := range []string{"slack", "discord"} {
 		t.Run(platform, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

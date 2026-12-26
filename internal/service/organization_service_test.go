@@ -201,7 +201,7 @@ func TestOrganizationHostedOwnerDisplayName(t *testing.T) {
 	bind("first@example.com", "first@example.com")
 	bind("second@example.com", "second@example.com")
 	// Even the original placeholder is a valid choice after the first sign-in.
-	require.NoError(t, store.UpdateProfile(ctx, owner.UserID, "Owner", nil))
+	require.NoError(t, store.UpdateProfile(models.WithPrincipal(ctx, owner.Principal), owner.UserID, "Owner", nil))
 	bind("third@example.com", "Owner")
 }
 
@@ -247,7 +247,7 @@ func TestOrganizationPreferenceAtomicUpdatesAreUserScoped(t *testing.T) {
 	changed, err = env.Settings.CompareAndSet(bobCtx, "ui.model_favorites", "", "stale", nil)
 	require.NoError(t, err)
 	require.False(t, changed)
-	ownerValue, err := env.Settings.Get(ctx, "ui.model_favorites")
+	ownerValue, err := env.Settings.Get(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "ui.model_favorites")
 	require.NoError(t, err)
 	require.Empty(t, ownerValue)
 	bobValue, err := env.Settings.Get(bobCtx, "ui.model_favorites")

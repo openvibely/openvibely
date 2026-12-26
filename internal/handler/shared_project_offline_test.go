@@ -93,7 +93,7 @@ func TestSharedProjectTabSurvivesOfflineMachine(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "url": {box.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
 	sharedID := h.sharedProjects(ctx, h.remoteServerGroups(ctx))[0].ID
 
@@ -171,7 +171,7 @@ func TestSharedProjectGoneWhenNoCopyIsReachable(t *testing.T) {
 	h, e := setupHubHandler(t)
 	p := createProject(t, h, "Foo")
 	setRepoURL(t, h, p.ID, "https://github.com/acme/foo.git")
-	groups := h.repoGroups(context.Background(), nil)
+	groups := h.repoGroups(targetOwnerContext(t), nil)
 	require.Len(t, groups, 1)
 	require.False(t, groups[0].Combined())
 	id := groups[0].ID
@@ -190,7 +190,7 @@ func TestSharedProjectGoneWhenNoCopyIsReachable(t *testing.T) {
 func TestLivePagesHearWhenRemoteServerChanges(t *testing.T) {
 	h, e := setupHubHandler(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID})))
+		e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})))
 	}))
 	t.Cleanup(server.Close)
 	client := dialLive(t, server.URL)
@@ -213,7 +213,7 @@ func TestBoxOnlyTabWaitsForItsServer(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	foo := remoteid.ID(savedServerID(t, h), remoteProject.ID)
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	get := func(target string) *httptest.ResponseRecorder {
 		req := signedIn(httptest.NewRequest(http.MethodGet, target, nil))
 		req.Header.Set("Accept", "text/html")
@@ -270,7 +270,7 @@ func TestFirstPagesDoNotWaitForSavedServers(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "url": {box.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	server := savedServerID(t, h)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
 	sharedID := h.sharedProjects(ctx, h.remoteServerGroups(ctx))[0].ID
 
@@ -280,7 +280,7 @@ func TestFirstPagesDoNotWaitForSavedServers(t *testing.T) {
 	delete(h.remoteSessions.entries, remoteSessionKey{userID: models.BootstrapUserID, serverID: server})
 	h.remoteSessions.Unlock()
 	box.hang.Store(true)
-	restoreCtx, cancel := context.WithCancel(ctx)
+	restoreCtx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	h.StartRemoteRestore(restoreCtx)
 	require.True(t, h.restoring())
@@ -317,7 +317,7 @@ func TestServersPageShowsOfflineWhenConnectionIsDown(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "url": {box.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	status := func() string {
 		servers, err := h.serverViews(ctx)
 		require.NoError(t, err)
@@ -393,7 +393,7 @@ func TestSavedSharedProjectWaitsForItsOnlyServer(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "url": {box.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	require.Eventually(t, func() bool { return len(h.repoGroups(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
 	sharedID := models.SharedProjectID("github.com/acme/foo")
 	require.NoError(t, h.settingsRepo.Set(ctx, uiPreferenceSelectedProjectIDKey, sharedID))
@@ -451,7 +451,7 @@ func TestSharedProjectOfflineFallbackUsesRemainingRemoteModels(t *testing.T) {
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"B"}, "url": {backend2.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 20*time.Millisecond)
 	box.setOffline(true)
 	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 1 }, 10*time.Second, 20*time.Millisecond)

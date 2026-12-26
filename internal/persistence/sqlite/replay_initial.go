@@ -120,6 +120,9 @@ func insertReplayRows(ctx context.Context, tx sqlExecutor, owner models.Conversa
 func (r *ExecutionRepo) AppendEncodedReplayChanges(ctx context.Context, owner models.ConversationOwner, changes []models.ConversationChange) ([]models.ConversationChange, error) {
 	var saved []models.ConversationChange
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireConversationEdit(ctx, tx, owner); err != nil {
+			return err
+		}
 		var handled bool
 		var err error
 		saved, handled, err = appendReplayPutBatch(ctx, tx, owner, changes)
