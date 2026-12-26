@@ -7323,10 +7323,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
  url.searchParams.delete('cursor');
  if (!replace && state.cursor) url.searchParams.set('cursor', state.cursor);
 							url.searchParams.set('card_page', '1');
-							// A complete Skills page already filters the same search text locally.
+							// Complete Skills, Agents and Automations pages already filter the card text locally.
 							// Refresh that small page intact so backspacing can restore matches immediately.
-							var refreshAllSkills = replace && state.search && state.completeSkills;
-							if (state.search && !refreshAllSkills) url.searchParams.set('search', state.search);
+							// SQLite LOWER only folds ASCII for agent and automation filtering.
+							var refreshCompletePage = replace && state.search && state.completeLocalPage &&
+								(state.root.id === 'skills-container' || !/[^ -~]/.test(state.search));
+							if (state.search && !refreshCompletePage) url.searchParams.set('search', state.search);
 							else url.searchParams.delete('search');
 							var options = {
 								method: 'GET',
@@ -7347,10 +7349,14 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								if (!isCurrent(state) || state.generation !== generation) return;
 								var selector = state.root.getAttribute('data-card-pagination-list');
 								var incomingList = parseResponse(payload.html, selector);
-								var received = cardsFor(incomingList, state.root).length;
-								if (refreshAllSkills && payload.header !== 'false') {
-									// The collection grew past a page. Request authoritative filtered results.
-									state.completeSkills = false;
+								var incomingCards = cardsFor(incomingList, state.root);
+								var received = incomingCards.length;
+								// JavaScript folds İ and K to ASCII prefixes that SQLite LOWER leaves intact.
+								var needsServerMatch = refreshCompletePage && state.root.id === 'automations-container' &&
+									incomingCards.some(function(card) { return /[İK]/.test(card.getAttribute('data-search-text')); });
+								if (refreshCompletePage && (payload.header !== 'false' || needsServerMatch)) {
+									// Request authoritative matches for a partial page or incompatible text.
+									state.completeLocalPage = false;
 									state.loading = false;
 									requestPage(state, 0, true);
 									return;
@@ -7405,7 +7411,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							var statusHasMore = status && status.getAttribute('data-card-pagination-has-more');
 							if (statusHasMore !== null) initialHasMore = statusHasMore;
 							var initialCardCount = cardsFor(list, root).length;
-							var completeSkills = root.id === 'skills-container' && initialHasMore === 'false' && initialCardCount <= pageSize &&
+							var completeLocalPage = (root.id === 'skills-container' || root.id === 'agents-container' || root.id === 'automations-container') &&
+								initialHasMore === 'false' && initialCardCount <= pageSize &&
 								!initialSearch && !root.querySelector('input[data-card-search]')?.value &&
 								!new URL(root.getAttribute('data-card-pagination-url'), window.location.href).searchParams.has('search');
 							var hasMore = initialHasMore === null ? initialCardCount >= pageSize : initialHasMore === 'true';
@@ -7415,7 +7422,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								pageSize: pageSize,
 								nextPage: Math.max(1, Math.ceil(initialCardCount / pageSize)),
 								nextOffset: initialCardCount,
-								completeSkills: completeSkills,
+								completeLocalPage: completeLocalPage,
  cursor: status && status.getAttribute('data-card-pagination-cursor') || '',
 								hasMore: hasMore,
 								loading: false,
