@@ -126,7 +126,11 @@ func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *mode
 		return setPreferences(ctx, tx, persistence.PreferenceUser(ctx), preferences)
 	})
 	if err == nil && changed {
-		r.invalidateBoard(ctx, taskID)
+		if choice != "" && previous == nil {
+			r.invalidateBoardProperty(ctx, taskID, "agent_id")
+		} else {
+			r.invalidateBoard(ctx, taskID)
+		}
 	}
 	return err
 }
