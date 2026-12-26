@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -565,6 +564,10 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	logStartupPhase("database")
 	// Stores
 	localStores := backend.Stores()
+	alertUploads, _ := localStores.ChannelConnections.(persistence.AlertUploads)
+	if alertUploads != nil {
+		alertUploads.SetAlertUploads(uploadsPath)
+	}
 	remoteHub := &remote.Hub{OnTask: broadcaster.Publish, OnChat: chatBroadcaster.Publish}
 	stores := remote.Wrap(localStores, &remote.Router{Hub: remoteHub})
 	remoteExecutor := &remote.Executor{
@@ -805,9 +808,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	discordTaskContextRepo := stores.DiscordTaskContexts
 	discordUserProjectRepo := stores.DiscordUserProjects
 	xAuthRepo := stores.XAuth
-	xUserProjectRepo := stores.XUserProjects
 	xTaskContextRepo := stores.XTaskContexts
-	xInboundReceiptRepo := stores.XInboundReceipts
 	channelTargetRepo := stores.ChannelTargets
 
 	settingsRepo := stores.Settings
@@ -920,14 +921,9 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	channelMessageRouter.SetIssueAutomations(automationRepo)
 	alertSvc.SetChannelMessageRouter(channelMessageRouter)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
-	xSettingValues, _ := settingsRepo.GetMany(context.Background(), []string{service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken, service.XSettingAccessTokenSecret, service.XSettingPollIntervalSeconds})
-	xCredentials := service.XCredentials{ConsumerKey: xSettingValues[service.XSettingConsumerKey], ConsumerSecret: xSettingValues[service.XSettingConsumerSecret], AccessToken: xSettingValues[service.XSettingAccessToken], AccessTokenSecret: xSettingValues[service.XSettingAccessTokenSecret]}
-	xSvc := service.NewXService(xCredentials, settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc)
+	xSvc := service.NewXService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc)
 	xSvc.SetCredentialAuthorization(workerSvc)
-	xSvc.SetRepositories(xAuthRepo, xUserProjectRepo, xTaskContextRepo, xInboundReceiptRepo, stores.ThreadInputs)
-	if seconds, err := strconv.Atoi(strings.TrimSpace(xSettingValues[service.XSettingPollIntervalSeconds])); err == nil {
-		xSvc.SetPollInterval(time.Duration(seconds) * time.Second)
-	}
+	xSvc.SetRepositories(xAuthRepo, xTaskContextRepo, stores.ThreadInputs)
 	llmSvc.SetChannelMessageRouter(channelMessageRouter)
 	channelMessageRouter.SetSlackService(slackSvc)
 	channelMessageRouter.SetSlackAuthStore(slackAuthRepo)
@@ -1201,6 +1197,22 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 
 	// Start background services
 	srvCtx, srvCancel := context.WithCancel(ctx)
+	if alertUploads != nil {
+		go func() {
+			tick := time.NewTicker(15 * time.Minute)
+			defer tick.Stop()
+			for {
+				if err := alertUploads.SweepAlertUploads(srvCtx); err != nil && srvCtx.Err() == nil {
+					applog.Infof("warning: alert attachment cleanup failed: %v", err)
+				}
+				select {
+				case <-srvCtx.Done():
+					return
+				case <-tick.C:
+				}
+			}
+		}()
+	}
 	guestBootstrap := false
 	if bootstrap, ok := localStores.LLMConfigs.(interface {
 		BootstrapManagedProvider(context.Context, bool) error
@@ -1221,7 +1233,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		hostedPendingStore = auth.NewPendingStore(srvCtx, time.Now)
 	}
 
-	llmSvc.ProjectComputerService().StartIdleMaintenance(srvCtx)
 	backend.StartMaintenance(srvCtx)
 	updateDrain.StartExpirySupervisor(srvCtx)
 	workerSvc.Start(srvCtx)
@@ -1302,8 +1313,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetSlackTaskContextRepo(slackTaskContextRepo)
 	h.SetDiscordAuthRepo(discordAuthRepo)
 	h.SetDiscordTaskContextRepo(discordTaskContextRepo)
-	h.SetXRepositories(xAuthRepo, xUserProjectRepo, xTaskContextRepo, xInboundReceiptRepo)
-	h.SetXService(xSvc)
+	h.SetXRepositories(xAuthRepo, xTaskContextRepo)
 	h.SetReviewCommentRepo(reviewCommentRepo)
 	h.SetWorktreeService(worktreeSvc)
 	h.SetAgentRepo(agentRepo)
@@ -1349,6 +1359,34 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	emailSvc.SetStartGate(local.Enabled)
 	discordSvc.SetStartGate(local.Enabled)
 	xSvc.SetStartGate(local.Enabled)
+	if db, ok := localStores.ChannelConnections.(persistence.XStore); ok {
+		if cfg.AuthMode == auth.AuthModeDisabled {
+			if err := db.XBindLocalSenders(srvCtx); err != nil {
+				applog.Infof("[X] warning: could not bind existing senders to the local user: %v", err)
+			}
+		}
+		accounts := service.NewXAccounts(db, xSvc, os.Getenv("OV_X_GRANT_KEY"), os.Getenv("OV_X_REDIRECT_URI"), nil)
+		h.SetXAccounts(accounts)
+		if accounts != nil {
+			accounts.SetAlertService(alertSvc)
+			go accounts.RunDisabledCleanup(srvCtx)
+			oauthRefreshSvc.RegisterChannel(accounts.RefreshGrants)
+		}
+		go func() {
+			tick := time.NewTicker(15 * time.Second)
+			defer tick.Stop()
+			for {
+				select {
+				case <-srvCtx.Done():
+					return
+				case <-tick.C:
+					if local.Enabled() {
+						_ = channelMessageRouter.RunDeliveryPass(srvCtx)
+					}
+				}
+			}
+		}()
+	}
 	if telegramSvc != nil {
 		telegramSvc.SetStartGate(local.Enabled)
 	}
@@ -1470,6 +1508,8 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 
 	boundAddr := ln.Addr().String()
 
+	// Handler initialization must finish wiring the broadcaster before maintenance.
+	llmSvc.ProjectComputerService().StartIdleMaintenance(srvCtx)
 	sharedAccountUsage.Start()
 	oauthRefreshSvc.SetAfterRefresh(h.RefreshProviderCatalogs)
 	oauthRefreshSvc.Start(srvCtx)
@@ -1518,7 +1558,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		workerSvc.Stop()
 		pagePluginMgr.StopAll()
 
-		h.StopXService()
 		remoteHub.Shutdown()
 		e.Close()
 		agenttools.ShutdownProcesses()
