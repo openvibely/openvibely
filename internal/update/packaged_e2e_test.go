@@ -1010,7 +1010,9 @@ func buildGoCommandWithTags(t *testing.T, pkg, output string, values map[string]
 		for key, value := range values {
 			ldflags = append(ldflags, "-X", key+"="+value)
 		}
-		args = append(args, "-ldflags", strings.Join(ldflags, " "))
+		// Match the release builds in Makefile. Update tests inspect Go build
+		// metadata but do not need symbol tables or DWARF in every download.
+		args = append(args, "-ldflags", "-s -w "+strings.Join(ldflags, " "))
 	}
 	args = append(args, pkg)
 	cmd := exec.Command("go", args...)
