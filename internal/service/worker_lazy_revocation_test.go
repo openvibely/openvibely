@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -139,8 +140,21 @@ func TestWorkerPermissionLookupFailureAfterModelResponse(t *testing.T) {
 	access := &claimAccessStore{ProjectAccessStore: env.ProjectAccess}
 	caller := testutil.NewMockLLMCaller()
 	caller.Response = "Finished"
-	caller.OnCall = func(context.Context, testutil.MockLLMCall) { access.unavailable.Store(true) }
+	hub := events.NewExecutionStreamHub()
+	var sub events.ExecutionStreamSubscriber
+	caller.OnCall = func(_ context.Context, call testutil.MockLLMCall) {
+		var unsubscribe func()
+		var err error
+		sub, unsubscribe, err = hub.Subscribe(call.ExecID)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		t.Cleanup(unsubscribe)
+		access.unavailable.Store(true)
+	}
 	llm := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, nil, env.Attachments)
+	llm.SetExecutionStreamHub(hub)
 	llm.SetLLMCaller(caller)
 	promoted := make(chan string, 1)
 	llm.SetQueuedTaskThreadPromoter(func(id string) { promoted <- id })
@@ -163,6 +177,14 @@ func TestWorkerPermissionLookupFailureAfterModelResponse(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, history, 1)
 	require.Equal(t, models.ExecFailed, history[0].Status)
+	select {
+	case event := <-sub:
+		require.Equal(t, history[0].ID, event.ExecID)
+		require.Equal(t, events.ExecutionStreamError, event.Type)
+		require.Equal(t, "Could not verify execution permissions", event.Error)
+	default:
+		t.Fatal("missing terminal event after permission lookup failure")
+	}
 	stored, err := env.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusFailed, stored.Status)

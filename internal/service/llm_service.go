@@ -1703,6 +1703,8 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 					return exec, result.ChatContext, errors.Join(accessErr, closeErr)
 				}
 				if !denied {
+					status, message := persistence.AccessErrorOutcome(accessErr)
+					s.publishExecutionTerminal(exec.ID, status, message)
 					s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 				}
 			}
