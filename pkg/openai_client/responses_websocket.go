@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/openvibely/openvibely/internal/httpclient"
@@ -81,6 +82,10 @@ func (s *ResponsesTransportState) resetConnectionLocked() {
 		_ = s.conn.CloseNow()
 	}
 	s.conn = nil
+	s.clearBaselineLocked()
+}
+
+func (s *ResponsesTransportState) clearBaselineLocked() {
 	s.lastProperties = ""
 	s.lastBaseline = nil
 	s.lastResponseID = ""
@@ -520,6 +525,25 @@ func (c *Client) openResponsesWebsocketStream(ctx context.Context, payload map[s
 	}
 
 	stream := newResponsesEventStream()
+	iterator := newResponsesWebsocketEventIterator(stream)
+	readCtx, activity, stop := httpclient.WithActivityTimeout(ctx, 0)
+	// The reader waits in stream.send until the parser acknowledges the item
+	// with its next Scan. Send the interrupt before releasing that frame.
+	var drainingID string
+	if isResponsesLiteWebsocketModel(opts.Model) {
+		iterator.interrupt = func(id string) bool {
+			const timeout = 5 * time.Second
+			command, _ := json.Marshal(map[string]string{"type": "response.interrupt", "response_id": id, "mode": "discard_partial_items"})
+			writeCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			if conn.Write(writeCtx, websocket.MessageText, command) != nil {
+				return false
+			}
+			drainingID = id
+			activity(timeout) // Bound the entire drain, even if more deltas arrive.
+			return true
+		}
+	}
 	go func() {
 		defer func() {
 			state.mu.Unlock()
@@ -536,7 +560,6 @@ func (c *Client) openResponsesWebsocketStream(ctx context.Context, payload map[s
 		// One watchdog and scratch buffer per response, not per text delta.
 		// Pause the watchdog while forwarding to the consumer: application
 		// backpressure is not provider inactivity.
-		readCtx, activity, stop := httpclient.WithActivityTimeout(ctx, 0)
 		defer stop()
 		// Own cancellation for the entire response. Passing a cancellable
 		// context to Reader registers callbacks for every frame header/payload.
@@ -550,7 +573,11 @@ func (c *Client) openResponsesWebsocketStream(ctx context.Context, payload map[s
 			}
 		}()
 		readIOCtx := context.WithoutCancel(readCtx)
-		touch := func() { activity(httpclient.ModelIdleTimeout) }
+		touch := func() {
+			if drainingID == "" {
+				activity(httpclient.ModelIdleTimeout)
+			}
+		}
 		var frame bytes.Buffer
 		frameReader := httpclient.NewActivityReader(touch)
 		var decoder responsesWebsocketDecoder
@@ -563,7 +590,9 @@ func (c *Client) openResponsesWebsocketStream(ctx context.Context, payload map[s
 			if readErr != nil && context.Cause(readCtx) != nil {
 				readErr = context.Cause(readCtx)
 			}
-			activity(0)
+			if drainingID == "" {
+				activity(0)
+			}
 			data := frame.Bytes()
 			if readErr != nil {
 				state.resetConnectionLocked()
@@ -581,6 +610,27 @@ func (c *Client) openResponsesWebsocketStream(ctx context.Context, payload map[s
 				return
 			}
 			eventType, event, validJSON := decoder.decode(data)
+			if drainingID != "" {
+				// Discard output raced with the interrupt. Rejected commands may
+				// leave a response running, so never reuse that socket.
+				if eventType == "response.completed" || eventType == "response.incomplete" {
+					if event == nil {
+						event = decodeResponsesComplexEvent(data)
+					}
+					if id := responseIDFromEvent(event); id != "" && id != drainingID {
+						state.resetConnectionLocked()
+						return
+					}
+					state.clearBaselineLocked()
+					_ = stream.send(responsesEvent{data: data, typ: eventType, websocket: true})
+					return
+				}
+				if !validJSON || isTerminalResponsesWebsocketEvent(eventType) || eventType == "response.interrupt.failed" {
+					state.resetConnectionLocked()
+					return
+				}
+				continue
+			}
 			if eventType == "error" {
 				providerErr := responsesStreamTerminalError(eventType, event)
 				var apiErr *APIError
@@ -630,7 +680,7 @@ func (c *Client) openResponsesWebsocketStream(ctx context.Context, payload map[s
 			}
 		}
 	}()
-	return newResponsesWebsocketEventIterator(stream), nil
+	return iterator, nil
 }
 
 // interruptResponsesWebsocketRead installs one socket interrupt per response.

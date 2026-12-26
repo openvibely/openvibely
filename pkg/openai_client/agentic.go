@@ -2943,6 +2943,7 @@ func (c *Client) parseAgenticEvents(ctx context.Context, scanner *responsesEvent
 	}
 	textStart := textBuilder.Len()
 	var completed map[string]any
+	var activeID string
 	sawThinking := false
 	toolStarted := false
 
@@ -3011,6 +3012,8 @@ func (c *Client) parseAgenticEvents(ctx context.Context, scanner *responsesEvent
 			continue
 		}
 		switch typ {
+		case "response.created", "response.in_progress":
+			activeID = responseIDFromEvent(ev)
 		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 			if onThinking != nil {
 				delta := stringFromAny(ev["delta"])
@@ -3160,6 +3163,18 @@ func (c *Client) parseAgenticEvents(ctx context.Context, scanner *responsesEvent
 					emitter.Flush()
 					result.text = textBuilder.String()[textStart:]
 					result.stopReason = "mailbox"
+					// Only usage survives the interruption. If the server rejects it or
+					// disconnects, continue with mail without replaying this request.
+					if scanner.interrupt != nil && activeID != "" && scanner.interrupt(activeID) {
+						if scanner.Scan() {
+							terminal := decodeResponsesComplexEvent(scanner.event.data)
+							response, _ := terminal["response"].(map[string]any)
+							result.recordUsage(response)
+						}
+						if ctx.Err() != nil {
+							return result, ctx.Err()
+						}
+					}
 					return result, nil
 				}
 			}
@@ -3203,9 +3218,7 @@ func (c *Client) parseAgenticEvents(ctx context.Context, scanner *responsesEvent
 		}
 		result.responseID = stringFromAny(completed["id"])
 		result.model = stringFromAny(completed["model"])
-		result.inputTokens, result.outputTokens = extractUsage(completed)
-		result.cachedInputTokens = extractCachedInputTokens(completed)
-		result.reasoningTokens = extractReasoningTokens(completed)
+		result.recordUsage(completed)
 		result.stopReason = responseStopReasonMap(completed)
 	}
 	if result.stopReason == "" {
@@ -3213,6 +3226,12 @@ func (c *Client) parseAgenticEvents(ctx context.Context, scanner *responsesEvent
 	}
 
 	return result, nil
+}
+
+func (r *agenticTurnResult) recordUsage(response map[string]any) {
+	r.inputTokens, r.outputTokens = extractUsage(response)
+	r.cachedInputTokens = extractCachedInputTokens(response)
+	r.reasoningTokens = extractReasoningTokens(response)
 }
 
 type providerNativeToolEvent struct {

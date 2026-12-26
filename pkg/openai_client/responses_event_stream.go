@@ -77,6 +77,7 @@ func (s *responsesEventStream) Close() error {
 // responsesEventIterator strips framing only for actual HTTP/SSE input.
 // WebSocket events bypass both the line scanner and the synthetic SSE wrapper.
 type responsesEventIterator struct {
+	interrupt func(responseID string) bool // Responses Lite WebSocket only
 	close     func() error
 	nextEvent func() (responsesEvent, error)
 	event     responsesEvent

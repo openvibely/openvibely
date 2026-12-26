@@ -5905,3 +5905,99 @@ func testMailboxRevision(t *testing.T, steer bool) {
 	require.Equal(t, 1, boundaries)
 	require.Equal(t, "revised", result.Text)
 }
+
+func TestMailboxNativeInterruptWebsocket(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, terminal string
+		oauth                 bool
+	}{
+		{"api key", "gpt-5.6-luna", "response.completed", false},
+		{"oauth", "gpt-6.3-astra", "response.incomplete", true},
+		{"rejected", "gpt-5.6-luna", "response.interrupt.failed", false},
+		{"unsupported", "gpt-5.6-luna", "error", false},
+		{"standard", "gpt-5.5", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			var connections atomic.Int32
+			success := tc.terminal == "response.completed" || tc.terminal == "response.incomplete"
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.CloseNow()
+				write := func(frame string) {
+					if err := conn.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
+						t.Error(err)
+					}
+				}
+				_, body, err := conn.Read(ctx)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if connections.Add(1) == 1 {
+					write(`{"type":"response.created","response":{"id":"r1"}}`)
+					write(`{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"state","summary":[]}}`)
+					_, frame, err := conn.Read(ctx)
+					if tc.terminal == "" {
+						if err == nil {
+							t.Errorf("standard socket sent %s", frame)
+						}
+						return
+					}
+					var cmd map[string]string
+					if err != nil || json.Unmarshal(frame, &cmd) != nil || len(cmd) != 3 || cmd["type"] != "response.interrupt" || cmd["response_id"] != "r1" || cmd["mode"] != "discard_partial_items" {
+						t.Errorf("unexpected interrupt %s: %v", frame, err)
+						return
+					}
+					if !success {
+						write(fmt.Sprintf(`{"type":%q,"response_id":"r1","error":{"message":"unsupported"}}`, tc.terminal))
+						return
+					}
+					write(`{"type":"response.interrupt.accepted","response_id":"r1"}`)
+					write(`{"type":"response.output_text.delta","delta":"discarded"}`)
+					write(`{"type":"response.output_item.done","item":{"type":"function_call","call_id":"ignored","name":"ignored","arguments":"{}"}}`)
+					write(fmt.Sprintf(`{"type":%q,"response":{"id":"r1","usage":{"input_tokens":11,"output_tokens":7,"input_tokens_details":{"cached_tokens":4},"output_tokens_details":{"reasoning_tokens":3}}}}`, tc.terminal))
+					_, body, err = conn.Read(ctx)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+				}
+				if bytes.Count(body, []byte("worker report")) != 1 || bytes.Contains(body, []byte("ignored")) || bytes.Contains(body, []byte("discarded")) {
+					t.Errorf("incorrect continuation: %s", body)
+				}
+				write(`{"type":"response.completed","response":{"id":"r2","status":"completed","usage":{"input_tokens":13,"output_tokens":5},"output":[{"type":"message","content":[{"type":"output_text","text":"reviewed"}]}]}}`)
+			}))
+			defer srv.Close()
+			old, oldOAuth := OpenAIAPIBaseURL, OpenAIChatGPTAPIBaseURL
+			OpenAIAPIBaseURL, OpenAIChatGPTAPIBaseURL = srv.URL, srv.URL
+			defer func() { OpenAIAPIBaseURL, OpenAIChatGPTAPIBaseURL = old, oldOAuth }()
+			client := NewWithAPIKey("key")
+			if tc.oauth {
+				client = NewWithOAuthToken(testOAuthJWT("org_test"), "refresh", time.Now().Add(2*time.Hour).UnixMilli(), "org_test")
+			}
+			box := llmcontracts.MailboxInput{Pending: func(context.Context) bool { return true }, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+				return []llmcontracts.AgentMessage{{Author: "worker", Recipient: "lead", Text: "worker report"}}, nil
+			}}
+			result, err := client.SendAgentic(ctx, "start", &AgenticOptions{Model: tc.model, MaxTurns: 2, DisableTools: true, Mailbox: box, OnToolUse: func(name string, _ json.RawMessage) { t.Errorf("unexpected tool %s", name) }})
+			require.NoError(t, err)
+			require.Equal(t, "reviewed", result.Text)
+			if success {
+				require.EqualValues(t, 1, connections.Load())
+				require.Equal(t, 24, result.InputTokens)
+				require.Equal(t, 12, result.OutputTokens)
+				require.Equal(t, 4, result.CachedInputTokens)
+				require.Equal(t, 3, result.ReasoningTokens)
+			} else {
+				require.EqualValues(t, 2, connections.Load())
+				require.Equal(t, 13, result.InputTokens)
+				require.Equal(t, 5, result.OutputTokens)
+			}
+		})
+	}
+}
