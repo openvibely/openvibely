@@ -54,3 +54,52 @@ type OrganizationStore interface {
 	SetPreferences(ctx context.Context, userID string, values map[string]string) error
 	ComparePreferences(ctx context.Context, userID string, expected, values, guards map[string]string) (bool, error)
 }
+
+// MaintenanceOrg is for installation jobs iterating persisted organizations.
+// It never creates a user or overrides a session.
+type maintenanceOrgKey struct{}
+
+func WithMaintenanceOrg(ctx context.Context, org string) context.Context {
+	if _, ok := models.PrincipalFromContext(ctx); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, maintenanceOrgKey{}, org)
+}
+func MaintenanceOrg(ctx context.Context) (string, bool) {
+	org, ok := ctx.Value(maintenanceOrgKey{}).(string)
+	return org, ok
+}
+
+type serverMaintenance struct{}
+
+// WithServerMaintenance permits installation-wide inventory reads. A user or
+// organization scope always takes precedence, regardless of nesting order.
+func WithServerMaintenance(ctx context.Context) context.Context {
+	if _, ok := models.PrincipalFromContext(ctx); ok || ctx.Value(maintenanceOrgKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, maintenanceOrgKey{}, serverMaintenance{})
+}
+func ServerMaintenance(ctx context.Context) bool {
+	_, identified := models.PrincipalFromContext(ctx)
+	_, server := ctx.Value(maintenanceOrgKey{}).(serverMaintenance)
+	return server && !identified
+}
+
+type ModelWorkerLimitsReader interface {
+	ModelWorkerLimits(context.Context, string) (maxWorkers, timeoutSeconds int, err error)
+}
+type ProjectWorkerLimitReader interface {
+	ProjectWorkerLimit(context.Context, string) (int, error)
+}
+
+// SystemAgentCleaner is local maintenance only. Never expose it over RPC.
+type SystemAgentCleaner interface {
+	DeleteLegacySystemAgent(ctx context.Context, currentID, legacyID string) error
+}
+
+// WorktreeInventory is local-only. Each project contributes one path, including
+// duplicates so cleanup can recognize repositories shared between projects.
+type WorktreeInventory interface {
+	WorktreeRepositories(context.Context) (map[string][]string, error)
+}

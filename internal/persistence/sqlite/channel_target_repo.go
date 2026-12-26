@@ -88,7 +88,7 @@ func (r *ChannelTargetRepo) ListByProjectPage(ctx context.Context, projectID str
 	rows, err := r.db.QueryContext(ctx, `
 			SELECT connection_id, project_id, platform, target_kind, name, target_id, thread_id, is_home, default_subject
 			FROM channel_targets
-			WHERE project_id = ?`+channelTargetListByProjectOrder+`
+			WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+``+channelTargetListByProjectOrder+`
 			LIMIT ? OFFSET ?`, projectID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list channel targets page: %w", err)
@@ -100,14 +100,14 @@ func (r *ChannelTargetRepo) GetByID(ctx context.Context, id string) (*models.Cha
 	return r.findOne(ctx, `
 		SELECT id, connection_id, project_id, platform, target_kind, name, target_id, thread_id, is_home, default_subject, created_at, updated_at
 		FROM channel_targets
-		WHERE id = ?`, id)
+		WHERE `+accessibleProjectPredicate(ctx, "project_id", false)+` AND id = ?`, id)
 }
 
 func (r *ChannelTargetRepo) FindHome(ctx context.Context, projectID, platform string) (*models.ChannelTarget, error) {
 	return r.findOne(ctx, `
 		SELECT id, connection_id, project_id, platform, target_kind, name, target_id, thread_id, is_home, default_subject, created_at, updated_at
 		FROM channel_targets
-		WHERE project_id = ? AND platform = ? AND is_home = 1
+		WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND platform = ? AND is_home = 1
 		ORDER BY updated_at DESC LIMIT 1`, projectID, normalizeChannelTargetField(platform))
 }
 
@@ -115,32 +115,35 @@ func (r *ChannelTargetRepo) FindByName(ctx context.Context, projectID, platform,
 	return r.findOne(ctx, `
 		SELECT id, connection_id, project_id, platform, target_kind, name, target_id, thread_id, is_home, default_subject, created_at, updated_at
 		FROM channel_targets
-		WHERE project_id = ? AND platform = ? AND name = ?`, projectID, normalizeChannelTargetField(platform), normalizeChannelTargetField(name))
+		WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND platform = ? AND name = ?`, projectID, normalizeChannelTargetField(platform), normalizeChannelTargetField(name))
 }
 
 func (r *ChannelTargetRepo) FindByTarget(ctx context.Context, projectID, platform, targetID, threadID string) (*models.ChannelTarget, error) {
 	return r.findOne(ctx, `
 		SELECT id, connection_id, project_id, platform, target_kind, name, target_id, thread_id, is_home, default_subject, created_at, updated_at
 		FROM channel_targets
-		WHERE project_id = ? AND platform = ? AND target_id = ? AND thread_id = ? AND (?='' OR connection_id=?)`, projectID, normalizeChannelTargetField(platform), strings.TrimSpace(targetID), strings.TrimSpace(threadID), channel.TargetFilter(ctx), channel.TargetFilter(ctx))
+		WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND platform = ? AND target_id = ? AND thread_id = ? AND (?='' OR connection_id=?)`, projectID, normalizeChannelTargetField(platform), strings.TrimSpace(targetID), strings.TrimSpace(threadID), channel.TargetFilter(ctx), channel.TargetFilter(ctx))
 }
 
 func (r *ChannelTargetRepo) FindByTargetAndKind(ctx context.Context, projectID, platform, targetID, threadID, targetKind string) (*models.ChannelTarget, error) {
 	return r.findOne(ctx, `
 		SELECT id, connection_id, project_id, platform, target_kind, name, target_id, thread_id, is_home, default_subject, created_at, updated_at
 		FROM channel_targets
-		WHERE project_id = ? AND platform = ? AND target_id = ? AND thread_id = ? AND target_kind = ? AND (?='' OR connection_id=?)`,
+		WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND platform = ? AND target_id = ? AND thread_id = ? AND target_kind = ? AND (?='' OR connection_id=?)`,
 		projectID, normalizeChannelTargetField(platform), strings.TrimSpace(targetID), strings.TrimSpace(threadID), strings.TrimSpace(targetKind), channel.TargetFilter(ctx), channel.TargetFilter(ctx))
 }
 
 func (r *ChannelTargetRepo) Upsert(ctx context.Context, target models.ChannelTarget) error {
 	return withImmediateTx(ctx, r.db, func(conn sqlExecutor) error {
+		if err := requireProjectMutation(ctx, conn, target.ProjectID, false); err != nil {
+			return err
+		}
 		return upsertChannelTarget(ctx, conn, target)
 	})
 }
 
 func (r *ChannelTargetRepo) Delete(ctx context.Context, id string) error {
-	res, err := execBoundSQLite(ctx, r.db, `DELETE FROM channel_targets WHERE id = ?`, id)
+	res, err := execBoundSQLite(ctx, r.db, `DELETE FROM channel_targets WHERE `+managedProjectPredicate(ctx, "project_id")+` AND id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete channel target: %w", err)
 	}
@@ -151,7 +154,7 @@ func (r *ChannelTargetRepo) Delete(ctx context.Context, id string) error {
 }
 
 func (r *ChannelTargetRepo) DeleteForProject(ctx context.Context, projectID, id string) error {
-	res, err := execBoundSQLite(ctx, r.db, `DELETE FROM channel_targets WHERE project_id = ? AND id = ?`, projectID, id)
+	res, err := execBoundSQLite(ctx, r.db, `DELETE FROM channel_targets WHERE `+managedProjectPredicate(ctx, "project_id")+` AND project_id = ? AND id = ?`, projectID, id)
 	if err != nil {
 		return fmt.Errorf("delete channel target: %w", err)
 	}
@@ -163,7 +166,7 @@ func (r *ChannelTargetRepo) DeleteForProject(ctx context.Context, projectID, id 
 
 func (r *ChannelTargetRepo) DeleteProjectExcept(ctx context.Context, projectID string, keepIDs []string) error {
 	args := []interface{}{projectID}
-	query := `DELETE FROM channel_targets WHERE project_id = ?`
+	query := `DELETE FROM channel_targets WHERE ` + managedProjectPredicate(ctx, "project_id") + ` AND project_id = ?`
 	if len(keepIDs) > 0 {
 		placeholders := make([]string, 0, len(keepIDs))
 		for _, id := range keepIDs {
@@ -190,6 +193,9 @@ func (r *ChannelTargetRepo) ReplaceProjectTargets(ctx context.Context, projectID
 		return fmt.Errorf("begin replace channel targets: %w", err)
 	}
 	defer cleanup()
+	if err := requireProjectMutation(ctx, tx, projectID, false); err != nil {
+		return err
+	}
 
 	keepIDs := make([]string, 0, len(targets))
 	for _, target := range targets {
@@ -201,7 +207,7 @@ func (r *ChannelTargetRepo) ReplaceProjectTargets(ctx context.Context, projectID
 	}
 
 	args := []interface{}{projectID}
-	query := `DELETE FROM channel_targets WHERE project_id = ?`
+	query := `DELETE FROM channel_targets WHERE ` + managedProjectPredicate(ctx, "project_id") + ` AND project_id = ?`
 	if len(keepIDs) > 0 {
 		placeholders := make([]string, 0, len(keepIDs))
 		for _, id := range keepIDs {
@@ -277,7 +283,7 @@ func (r *ChannelTargetRepo) ListSendsByProject(ctx context.Context, projectID st
 		SELECT s.id, s.connection_id, s.project_id, s.platform, s.target_kind, s.target_id, s.thread_id, s.requested_by_surface, s.requested_by_user, s.message_preview, s.success, s.error, s.created_at, coalesce(d.state,'')
 		FROM channel_message_sends s LEFT JOIN channel_deliveries d
 		 ON d.id=s.id AND d.project_id=s.project_id AND d.connection_id=s.connection_id
-		WHERE s.project_id = ?
+		WHERE `+analyticsProjectPredicate(ctx, "s.project_id", projectID)+`
 		ORDER BY created_at DESC`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list channel message sends: %w", err)
@@ -383,7 +389,10 @@ func upsertChannelTarget(ctx context.Context, exec sqlExecutor, target models.Ch
 			return fmt.Errorf("clear channel home target: %w", err)
 		}
 	}
-	res, err := exec.ExecContext(ctx, `
+	// An omitted connection can retain the previous binding. Validate the
+	// effective connection before committing any target or home changes.
+	var connectionID string
+	err := exec.QueryRowContext(ctx, `
 		INSERT INTO channel_targets (id, connection_id, project_id, platform, target_kind, name, target_id, thread_id, is_home, default_subject, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(id) DO UPDATE SET
@@ -399,10 +408,14 @@ func upsertChannelTarget(ctx context.Context, exec sqlExecutor, target models.Ch
 			thread_id = excluded.thread_id,
 			is_home = excluded.is_home,
 			default_subject = excluded.default_subject,
-			updated_at = CURRENT_TIMESTAMP WHERE channel_targets.project_id=excluded.project_id`,
-		strings.TrimSpace(target.ID), target.ConnectionID, strings.TrimSpace(target.ProjectID), platform, targetKind, name, strings.TrimSpace(target.TargetID), strings.TrimSpace(target.ThreadID), target.Home, strings.TrimSpace(target.DefaultSubject))
+			updated_at = CURRENT_TIMESTAMP WHERE channel_targets.project_id=excluded.project_id RETURNING connection_id`,
+		strings.TrimSpace(target.ID), target.ConnectionID, strings.TrimSpace(target.ProjectID), platform, targetKind, name, strings.TrimSpace(target.TargetID), strings.TrimSpace(target.ThreadID), target.Home, strings.TrimSpace(target.DefaultSubject)).Scan(&connectionID)
+	if err == sql.ErrNoRows {
+		return channel.ErrConflict
+	}
 	if err != nil {
 		return fmt.Errorf("upsert channel target: %w", err)
 	}
-	return channelChange(res, nil)
+	_, err = resolveChannel(ctx, exec, target.ProjectID, platform, connectionID)
+	return err
 }

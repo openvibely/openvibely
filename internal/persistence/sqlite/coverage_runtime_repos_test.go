@@ -13,7 +13,7 @@ import (
 
 func TestGitHubPRFeedbackRepoRecordsAndSuppressesDuplicates(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewGitHubPRFeedbackRepo(db)
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -66,7 +66,7 @@ func TestGitHubPRFeedbackRepoRecordsAndSuppressesDuplicates(t *testing.T) {
 
 func TestSettingsRepoGetManyAndObservers(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewSettingsRepo(db)
 
 	var observed []string
@@ -119,7 +119,7 @@ func TestWorkerRepoRoundTripsMaxWorkers(t *testing.T) {
 
 func TestTaskRepoUpdateAgentDefinition(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewAgentRepo(db)
@@ -146,7 +146,7 @@ func TestTaskRepoUpdateAgentDefinition(t *testing.T) {
 
 func TestAutomationConfirmationReceiptsRoundTripAndMatchInputScope(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)

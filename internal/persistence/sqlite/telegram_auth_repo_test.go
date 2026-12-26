@@ -21,7 +21,7 @@ func TestTelegramAuthRepo_CRUD(t *testing.T) {
 
 	// Create a project
 	project := &models.Project{Name: "Auth Test Project"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -121,8 +121,8 @@ func TestTelegramAuthRepo_SystemAuthorizationAcrossProjects(t *testing.T) {
 
 	project := &models.Project{Name: "Unique Test"}
 	otherProject := &models.Project{Name: "Other Test"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 
 	user := &models.TelegramAuthorizedUser{
 		ProjectID:      project.ID,
@@ -157,7 +157,7 @@ func TestTelegramAuthRepo_IsAuthorized(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Auth Check"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -252,7 +252,7 @@ func TestTelegramAuthRepo_IsAuthorizedAnywhere(t *testing.T) {
 
 	// Add a user to a project
 	project := &models.Project{Name: "Anywhere Test"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 
 	u := &models.TelegramAuthorizedUser{
 		ProjectID:      project.ID,
@@ -294,7 +294,7 @@ func TestTelegramAuthRepo_BackfillUserID(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Backfill Test"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -350,7 +350,7 @@ func TestTelegramAuthRepo_CaseInsensitiveUsername(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Case Test"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -406,7 +406,7 @@ func TestTelegramAuthRepo_DoesNotDuplicateLegacyMixedCaseUsername(t *testing.T) 
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Legacy Mixed Case Username Test"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO telegram_authorized_users (id, project_id, telegram_user_id, telegram_username, display_name, added_by)
@@ -437,7 +437,7 @@ func TestTelegramAuthRepo_MultipleUsernameEntries(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Multi Username Test"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -562,7 +562,7 @@ func seedLargeTelegramUsernameOnlyFixture(tb testing.TB, db *sql.DB) string {
 	tb.Helper()
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Large Telegram Username Fixture"}
-	require.NoError(tb, projectRepo.Create(context.Background(), project))
+	require.NoError(tb, projectRepo.Create(defaultProjectFixtureContext(context.Background()), project))
 
 	const rowCount = 100000
 	_, err := db.ExecContext(context.Background(), `
@@ -604,7 +604,7 @@ func TestTelegramAuthRepo_ProjectDeletionPreservesGlobalSender(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTelegramAuthRepo(db)
 	projectRepo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	project := &models.Project{Name: "Cascade Test"}
 	if err := projectRepo.Create(ctx, project); err != nil {

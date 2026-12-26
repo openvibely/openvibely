@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,7 +22,7 @@ func TestHandler_GetTaskChanges_MergedTaskShowsPreservedDiff(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	_ = e // Use the echo instance variable
 
 	// Get default project from test setup
@@ -121,7 +120,7 @@ index abc123..def456 100644
 	// Create a request to get the changes tab
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -166,7 +165,7 @@ func TestHandler_GetTaskChanges_UnmergedTaskShowsLiveDiff(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	_ = e // Use the echo instance variable
 
 	// Get default project from test setup
@@ -233,7 +232,7 @@ func TestHandler_GetTaskChanges_UnmergedTaskShowsLiveDiff(t *testing.T) {
 	// Create a request to get the changes tab
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -266,7 +265,7 @@ func TestHandler_GetTaskChanges_PendingMergeStatusButMergedBranchShowsPreservedD
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := createHandlerTestGitRepo(t)
 	mainBranch := gitCurrentBranch(t, repoDir)
@@ -331,7 +330,7 @@ func TestHandler_GetTaskChanges_PendingMergeStatusButMergedBranchShowsPreservedD
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -352,7 +351,7 @@ func TestHandler_GetTaskChanges_CompletedUnmergedWorktreeShowsUncommittedChanges
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := createHandlerTestGitRepo(t)
 	mainBranch := gitCurrentBranch(t, repoDir)
@@ -386,7 +385,7 @@ func TestHandler_GetTaskChanges_CompletedUnmergedWorktreeShowsUncommittedChanges
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -415,7 +414,7 @@ func TestHandler_GetTaskChanges_StaleMergedBlankMetadataRecoverableBranchShowsFa
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := gitCurrentBranch(t, repoDir)
 
@@ -450,7 +449,7 @@ func TestHandler_GetTaskChanges_StaleMergedBlankMetadataRecoverableBranchShowsFa
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -487,7 +486,7 @@ func TestHandler_GetTaskChanges_StaleMergedDivergedBranchShowsLocalActions(t *te
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := gitCurrentBranch(t, repoDir)
 
@@ -531,7 +530,7 @@ func TestHandler_GetTaskChanges_StaleMergedDivergedBranchShowsLocalActions(t *te
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -571,7 +570,7 @@ func TestHandler_GetTask_DirectChangesTabLoadsRecoveredChangesRoute(t *testing.T
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := gitCurrentBranch(t, repoDir)
 
@@ -606,7 +605,7 @@ func TestHandler_GetTask_DirectChangesTabLoadsRecoveredChangesRoute(t *testing.T
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"?tab=changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -657,7 +656,7 @@ func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsRecoveredBranc
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := gitCurrentBranch(t, repoDir)
 
@@ -692,7 +691,7 @@ func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsRecoveredBranc
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/worktree", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -725,7 +724,7 @@ func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsRecoveredBranc
 func TestHandler_MergeTaskBranch_StaleMergedBlankMetadataFastForwardSucceeds(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := gitCurrentBranch(t, repoDir)
@@ -787,7 +786,7 @@ func TestHandler_GetTaskChanges_FastForwardMergedBranchHidesMergeOptions(t *test
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := createHandlerTestGitRepo(t)
 	mainBranch := gitCurrentBranch(t, repoDir)
@@ -851,7 +850,7 @@ func TestHandler_GetTaskChanges_FastForwardMergedBranchHidesMergeOptions(t *test
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -889,7 +888,7 @@ func TestHandler_MergeTaskBranch_RejectsAlreadyMergedBranch(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	mainBranch := gitCurrentBranch(t, repoDir)
 	taskBranch := "task/already-merged"
@@ -928,7 +927,7 @@ func TestHandler_MergeTaskBranch_RejectsAlreadyMergedBranch(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 
@@ -952,7 +951,7 @@ func TestHandler_GetTaskChanges_UsesActiveLiveWorktreeResolution(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := gitCurrentBranch(t, repoDir)
 
@@ -994,7 +993,7 @@ func TestHandler_GetTaskChanges_UsesActiveLiveWorktreeResolution(t *testing.T) {
 	}
 
 	summaryRecorder := httptest.NewRecorder()
-	summaryContext := e.NewContext(httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID, nil), summaryRecorder)
+	summaryContext := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID, nil)), summaryRecorder)
 	summaryContext.SetParamNames("taskId")
 	summaryContext.SetParamValues(task.ID)
 	if err := h.GetTaskChangesSummary(summaryContext); err != nil {
@@ -1014,7 +1013,7 @@ func TestHandler_GetTaskChanges_UsesMergedPreservedDiff(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := gitCurrentBranch(t, repoDir)
 	taskBranch := "task/merged-equivalent-preserved-diff"
@@ -1058,7 +1057,7 @@ func TestHandler_GetTaskChanges_UsesMergedPreservedDiff(t *testing.T) {
 	}
 
 	summaryRecorder := httptest.NewRecorder()
-	summaryContext := e.NewContext(httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID, nil), summaryRecorder)
+	summaryContext := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID, nil)), summaryRecorder)
 	summaryContext.SetParamNames("taskId")
 	summaryContext.SetParamValues(task.ID)
 	if err := h.GetTaskChangesSummary(summaryContext); err != nil {
@@ -1078,7 +1077,7 @@ func TestHandler_GetTaskChanges_UsesMissingWorktreeFallback(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := gitCurrentBranch(t, repoDir)
 	taskBranch := "task/missing-worktree-equivalent"
@@ -1120,7 +1119,7 @@ func TestHandler_GetTaskChanges_UsesMissingWorktreeFallback(t *testing.T) {
 	}
 
 	summaryRecorder := httptest.NewRecorder()
-	summaryContext := e.NewContext(httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID, nil), summaryRecorder)
+	summaryContext := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID, nil)), summaryRecorder)
 	summaryContext.SetParamNames("taskId")
 	summaryContext.SetParamValues(task.ID)
 	if err := h.GetTaskChangesSummary(summaryContext); err != nil {
@@ -1144,9 +1143,9 @@ func TestHandler_ChangesCleanupDuringReadUsesSavedDiff(t *testing.T) {
 	for _, status := range []models.TaskStatus{models.StatusRunning, models.StatusQueued} {
 		for _, reader := range []string{"summary", "file"} {
 			t.Run(string(status)+"/"+reader, func(t *testing.T) {
-				h, e, _, db := setupTestHandlerWithStores(t)
+				h, e, _, db := setupStreamingHandlerWithStores(t)
 				defer db.Close()
-				ctx := context.Background()
+				ctx := targetOwnerContext(t)
 				repoDir := createHandlerTestGitRepo(t)
 				target := gitCurrentBranch(t, repoDir)
 				branch := "task/cleanup-during-read"
@@ -1190,7 +1189,7 @@ exec "$TEST_REAL_GIT" "$@"
 				t.Setenv("PATH", wrapperDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 				if reader == "summary" {
 					rec := httptest.NewRecorder()
-					c := e.NewContext(httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID, nil), rec)
+					c := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID, nil)), rec)
 					c.SetParamNames("taskId")
 					c.SetParamValues(task.ID)
 					if err := h.GetTaskChangesSummary(c); err != nil {
@@ -1217,7 +1216,7 @@ func renderTaskChangesEndpoint(t *testing.T, h *Handler, e *echo.Echo, method, p
 	t.Helper()
 	req := httptest.NewRequest(method, path, nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(taskID)
 	if err := h.GetTaskChanges(c); err != nil {
@@ -1231,7 +1230,7 @@ func renderTaskChangesEndpoint(t *testing.T, h *Handler, e *echo.Echo, method, p
 
 func firstAgentID(t *testing.T, h *Handler) string {
 	t.Helper()
-	agents, err := h.llmConfigRepo.List(context.Background())
+	agents, err := h.llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil || len(agents) == 0 {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -1295,7 +1294,7 @@ func TestHandler_GetTaskWorktreeInfoDoesNotInferMerge(t *testing.T) {
 	for _, scenario := range []string{"unchanged", "synced main", "manual merge"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, _, db := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			repoDir := createHandlerTestGitRepo(t)
 			project := &models.Project{Name: "Unchanged worktree", RepoPath: repoDir}
 			projects := db.Projects
@@ -1331,7 +1330,7 @@ func TestHandler_GetTaskWorktreeInfoDoesNotInferMerge(t *testing.T) {
 
 			req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/worktree", nil)
 			rec := httptest.NewRecorder()
-			c := e.NewContext(req, rec)
+			c := e.NewContext(bootstrapRequest(req), rec)
 			c.SetParamNames("taskId")
 			c.SetParamValues(task.ID)
 			if err := h.GetTaskWorktreeInfo(c); err != nil {
@@ -1349,9 +1348,9 @@ func TestHandler_GetTaskWorktreeInfoDoesNotInferMerge(t *testing.T) {
 }
 
 func TestHandler_ActiveEmptyWorktreeKeepsSavedReviewChanges(t *testing.T) {
-	h, e, _, db := setupTestHandlerWithStores(t)
+	h, e, _, db := setupStreamingHandlerWithStores(t)
 	defer db.Close()
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	target := gitCurrentBranch(t, repoDir)
 	branch := "task/saved-review"
@@ -1383,7 +1382,7 @@ func TestHandler_ActiveEmptyWorktreeKeepsSavedReviewChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		rec := httptest.NewRecorder()
-		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID, nil), rec)
+		c := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID, nil)), rec)
 		c.SetParamNames("taskId")
 		c.SetParamValues(task.ID)
 		if err := h.GetTaskChangesSummary(c); err != nil {
@@ -1414,9 +1413,9 @@ func TestHandler_ActiveEmptyWorktreeKeepsSavedReviewChanges(t *testing.T) {
 func TestHandler_FinalDiffValidityAcrossReruns(t *testing.T) {
 	for _, scenario := range []string{"reverted", "uncommitted-undo", "noop", "merged"} {
 		t.Run(scenario, func(t *testing.T) {
-			h, _, _, db := setupTestHandlerWithStores(t)
+			h, _, _, db := setupStreamingHandlerWithStores(t)
 			defer db.Close()
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			repoDir := createHandlerTestGitRepo(t)
 			target := gitCurrentBranch(t, repoDir)
 			branch := "task/final-validity"
@@ -1493,7 +1492,7 @@ func TestHandler_FinalDiffValidityAcrossReruns(t *testing.T) {
 func TestTaskMergeStateAfterFastForwardAndTargetRebase(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	repo := createHandlerTestGitRepo(t)
 	target := gitCurrentBranch(t, repo)
 	project := &models.Project{Name: "Rebased target", RepoPath: repo}

@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/taskmention"
 
@@ -283,14 +284,15 @@ func (cmd liveCommand) paneInspector() bool {
 }
 
 func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(liveFrame) bool) {
-	if server, remote := remoteid.ServerOf(cmd.ProjectID); remote || models.IsAggregateProject(cmd.ProjectID) {
+	if server, isRemote := remoteid.ServerOf(cmd.ProjectID); isRemote || models.IsAggregateProject(cmd.ProjectID) {
 		if hub := h.remoteHub(); hub != nil && !cmd.LocalOnly {
-			defer hub.WatchReconcile(principalUserID(ctx), server, cmd.changed)()
+			defer hub.WatchReconcile(remote.SessionOwner(ctx), server, cmd.changed)()
 		}
 	}
 	var last map[string]liveTask
 	var dirty map[string]string
 	var seq uint64
+	var lastBatch time.Time
 	pending := map[string]events.TaskEvent{}
 	actors := map[string]string{}
 	sorts := taskSortPreferences{Backlog: cmd.BacklogSort, Completed: cmd.CompletedSort}
@@ -410,6 +412,8 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 				dirty[ev.TaskID] = ev.ProjectID
 			}
 		}
+		const batchWindow = 65 * time.Millisecond
+		immediate := false
 		select {
 		case <-ctx.Done():
 			return
@@ -420,14 +424,20 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 			dirty = nil
 		case ev := <-cmd.updates:
 			record(ev)
+			// Publish an isolated priority edit without waiting for a burst.
+			// Still drain queued changes together, including mixed actors.
+			immediate = ev.PriorityChanged && dirty != nil && time.Since(lastBatch) >= batchWindow
 		case <-cmd.changed:
 			dirty = nil
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(65 * time.Millisecond):
+		if !immediate {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(batchWindow):
+			}
 		}
+		lastBatch = time.Now()
 	drain:
 		for {
 			select {

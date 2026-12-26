@@ -346,9 +346,9 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("available version", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely 1.2.3 is available.")
 		waitFor("check preserves unsaved preference and allows another check", `String(!document.getElementById('automatic-updates').checked && !document.querySelector('[hx-target="#update-check-result"]').disabled)`, "true")
 		b.evaluate(`document.querySelector('#automatic-updates-form button').click();'save preference'`)
-		// The form swaps itself, independently of #settings-content. Wait for
-		// HTMX to bind the replacement before submitting it a second time.
-		waitFor("saved preference", `String(!document.querySelector('#automatic-updates-form.htmx-settling') && document.querySelector('#automatic-updates-form .settings-footer').textContent.includes('Update settings saved.') && document.querySelector('#automatic-updates-form button').disabled && !document.getElementById('automatic-updates').checked)`, "true")
+		// The success message appears before HTMX binds the replacement form.
+		// Submitting during settlement navigates away and loses the pending check.
+		waitFor("saved preference", `String(!document.querySelector('#automatic-updates-form:is(.htmx-added,.htmx-settling,.htmx-swapping)') && document.querySelector('#automatic-updates-form .settings-footer').textContent.includes('Update settings saved.') && document.querySelector('#automatic-updates-form button').disabled && !document.getElementById('automatic-updates').checked)`, "true")
 		waitFor("save preserves the update result", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely 1.2.3 is available.")
 		delayUpdateCheck.Store(true)
 		b.evaluate(`document.querySelector('[hx-target="#update-check-result"]').click();'check again'`)

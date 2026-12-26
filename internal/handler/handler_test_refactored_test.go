@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -179,7 +178,7 @@ func TestCreateModel_AnthropicAPIKey_Refactored(t *testing.T) {
 		Location("/models")
 
 	// Verify model was created
-	configs, err := tc.llmConfigRepo.List(testContext())
+	configs, err := tc.llmConfigRepo.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -241,7 +240,7 @@ func TestHandler_TaskThreadFollowup_Refactored(t *testing.T) {
 	// Verify task was reactivated. The asynchronous response goroutine may
 	// acquire a worker slot and transition it from queued to running before this
 	// assertion executes.
-	updatedTask, err := tc.taskRepo.GetByID(testContext(), task.ID)
+	updatedTask, err := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -255,9 +254,6 @@ func TestHandler_TaskThreadFollowup_Refactored(t *testing.T) {
 }
 
 // Helper functions
-func testContext() context.Context {
-	return context.Background()
-}
 
 func containsAny(s string, substrs ...string) bool {
 	for _, substr := range substrs {

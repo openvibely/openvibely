@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -38,7 +37,7 @@ func TestOllamaFailedDiscoveryPreservesContext(t *testing.T) {
 	}))
 	defer server.Close()
 	h.providerCatalogFetch = (providerdiscovery.Client{HTTP: server.Client()}).Fetch
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "Local", Provider: models.ProviderOllama, Model: "muse-ember:latest", OllamaBaseURL: server.URL}
 	connection, err := repo.CreateProviderConnection(ctx, cfg, "Local")
 	require.NoError(t, err)

@@ -61,7 +61,7 @@ func TestManagedAccountUsageLiveAndGrouping(t *testing.T) {
 				t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "fixture")
 			}
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			for _, name := range []string{"one", "two"} {
 				cfg := models.LLMConfig{Name: name, Model: "model", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "same-account", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 				if hosted {

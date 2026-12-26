@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -1023,7 +1024,7 @@ func TestAutomationDraftRejectsMissingAndUnsupportedSchemaVersions(t *testing.T)
 
 func TestAutomationTaskReferencesResolveInsideSelectedProject(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := storeEnv.Stores.Projects
 	project := automationTestProject(t, projectRepo, "Reference project")
 	other := automationTestProject(t, projectRepo, "Other reference project")

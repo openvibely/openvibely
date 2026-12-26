@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"testing"
@@ -12,7 +11,7 @@ import (
 
 func TestBroadReadOnlyRouteSmokeExercisesProjectTaskAndSettingsSurfaces(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Broad route project").Build()
 	other := tc.CreateProject().WithName("Other broad project").Build()
 	agent := tc.CreateLLMConfig().WithName("Broad model").WithProvider(models.ProviderTest).WithModel("test-model").AsDefault().Build()
@@ -101,7 +100,7 @@ func TestBroadReadOnlyRouteSmokeExercisesProjectTaskAndSettingsSurfaces(t *testi
 
 func TestBroadMutationRouteContractsExerciseMoreHandlers(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Broad mutation project").Build()
 	agent := tc.CreateLLMConfig().WithName("Broad mutation model").WithProvider(models.ProviderTest).WithModel("test-model").AsDefault().Build()
 	active := tc.CreateTask(project.ID).WithTitle("Broad mutation active").WithCategory(models.CategoryActive).WithPriority(3).Build()

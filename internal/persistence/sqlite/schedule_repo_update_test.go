@@ -7,6 +7,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -14,7 +15,7 @@ import (
 // does not modify other schedules (regression test for cross-schedule update bug)
 func TestUpdateSchedule_DoesNotAffectOtherSchedules(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	broadcaster := events.NewBroadcaster()
 
 	schedRepo := NewScheduleRepo(db)
@@ -126,7 +127,7 @@ func TestReschedulePreservesTimezone(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	scheduleRepo := NewScheduleRepo(db)
 	taskRepo := NewTaskRepo(db, events.NewBroadcaster())
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a task first (required for foreign key constraint)
 	task := &models.Task{

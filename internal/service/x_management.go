@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -138,6 +139,10 @@ func xAppRevision(g persistence.XGrant) string {
 }
 
 type XManage struct {
+	Settings                             *persistence.XSettings
+	Client                               string
+	Project                              string
+	AssignmentRevision                   int64
 	AppCap                               int64
 	AppRevision                          string
 	Secret, AppBearer                    *string
@@ -148,6 +153,22 @@ type XManage struct {
 }
 
 func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any, error) {
+	// App credentials and limits are shared across projects. Only expose the
+	// limit for the supplied client, without listing other projects' accounts.
+	if in.Operation == "lookup_app" {
+		org, err := x.db.XAdmin(ctx, project, "")
+		if err != nil {
+			return nil, err
+		}
+		if in.Client == "" || len(in.Client) > 256 {
+			return nil, channel.ErrInvalidPolicy
+		}
+		_, limit, err := x.db.XApp(ctx, org, in.Client)
+		return map[string]int64{"AppCap": limit}, err
+	}
+	if x.setupProblem != "" {
+		return nil, channel.ErrUnavailable
+	}
 	id := in.Connection
 	if id == "" {
 		return nil, channel.ErrUnavailable
@@ -160,6 +181,33 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		return nil, channel.ErrConflict
 	}
 	switch in.Operation {
+	case "save_settings":
+		if in.Settings == nil || len(g.Token) == 0 || (in.Settings.Enabled == nil && len(in.Settings.Assignments) == 0 && len(in.Settings.AddAuthors) == 0 && len(in.Settings.RemoveAuthors) == 0) {
+			return nil, channel.ErrInvalidPolicy
+		}
+		defer x.lock(id)()
+		g.Settings = in.Settings
+		if in.AppRevision != "" || in.AppCap != 0 {
+			if in.AppRevision != xAppRevision(g) || in.AppCap < 1 {
+				return nil, channel.ErrConflict
+			}
+			g.PendingAppCap = in.AppCap
+		}
+		if err := x.db.XSaveSettings(ctx, project, g); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ReloadFailed": x.reloadSettings(ctx, project, g) != nil}, nil
+	case "assignment":
+		// A visible source grant and authority over the destination are both required.
+		owner, err := x.db.XAdmin(ctx, in.Project, "")
+		if err != nil || owner != g.C.OwnerID || len(g.Token) == 0 {
+			return nil, channel.ErrUnavailable
+		}
+		a, err := x.db.Assignment(ctx, in.Project, id)
+		if err != nil && !errors.Is(err, channel.ErrUnavailable) {
+			return nil, err
+		}
+		return a, nil
 	case "set_app_cap":
 		if in.AppRevision != xAppRevision(g) {
 			return nil, channel.ErrConflict
@@ -189,6 +237,9 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if err != nil || !a.Active {
 			return nil, channel.ErrUnavailable
 		}
+		if in.AssignmentRevision != 0 && a.Revision != in.AssignmentRevision {
+			return nil, channel.ErrConflict
+		}
 		return nil, x.db.Assign(ctx, project, id, true, in.Default, a.Revision)
 	case "reconnect":
 		return nil, x.router.manager.Reconnect(id)
@@ -213,50 +264,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if in.Operation == "enable" && g.C.Enabled {
 			return nil, nil // XSwitch validated the revision and kept the current listener.
 		}
-		x.cleanupRetries.Delete(id)
-		x.router.manager.Stop(id)
-		err = x.router.ReloadConnections(ctx)
-		if in.Operation == "enable" && x.alerts != nil {
-			save := context.WithoutCancel(ctx)
-			// Disabled cleanup reports invalid grants through the subscription warning only.
-			if g.Problem == "reauthorize" {
-				x.reconnectAlert(save, g.C, true)
-			}
-			_ = x.alerts.xAccountAlert(save, project, g.C, xStreamBudget, false)
-		}
-		if in.Operation != "enable" {
-			if x.alerts != nil {
-				_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamAuth, false)
-			}
-			if in.Operation == "disable" {
-				cleaned := true
-				if g.Subscription != "" {
-					g.C.Revision++
-					g.C.Enabled = false
-					_, cleaned = x.removeDisabledSubscription(ctx, project, g, xRemovalRetry{revision: g.C.Revision})
-					if !cleaned {
-						select {
-						case x.cleanupWake <- struct{}{}:
-						default:
-						}
-					}
-				}
-				return map[string]bool{"disabled": true, "unsubscribed": cleaned}, err
-			}
-			x.reconnectAlert(context.WithoutCancel(ctx), g.C, false)
-			var t xToken
-			if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
-				return nil, channel.ErrTerminal
-			}
-			// A failed refresh must not prevent local removal or best-effort revocation.
-			cleaned := g.Subscription == "" || (t.Until > time.Now().Unix() && x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil)
-			if cleaned && x.alerts != nil {
-				_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
-			}
-			revoked := x.oauth(ctx, g, "revoke", map[string][]string{"token": {t.Refresh}, "token_type_hint": {"refresh_token"}}, nil) == nil
-			return map[string]bool{"disconnected": true, "revoked": revoked, "unsubscribed": cleaned}, err
-		}
-		return nil, err
+		return x.afterSwitch(ctx, project, g, in.Operation)
 	case "test", "verify":
 		g, t, err := x.token(ctx, g.C)
 		if err != nil {
@@ -355,4 +363,69 @@ func (x *XAccounts) rotateApp(ctx context.Context, project string, g persistence
 	}
 	g.App = sealed
 	return map[string]string{"AppRevision": xAppRevision(g)}, nil
+}
+
+// Called under the connection lock with the grant from before the switch.
+func (x *XAccounts) afterSwitch(ctx context.Context, project string, g persistence.XGrant, op string) (any, error) {
+	id := g.C.ID
+	x.cleanupRetries.Delete(id)
+	x.router.manager.Stop(id)
+	err := x.router.ReloadConnections(ctx)
+	if op == "enable" && x.alerts != nil {
+		save := context.WithoutCancel(ctx)
+		// Disabled cleanup reports invalid grants through the subscription warning only.
+		if g.Problem == "reauthorize" {
+			x.reconnectAlert(save, g.C, true)
+		}
+		_ = x.alerts.xAccountAlert(save, project, g.C, xStreamBudget, false)
+	}
+	if op != "enable" {
+		if x.alerts != nil {
+			_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamAuth, false)
+		}
+		if op == "disable" {
+			cleaned := true
+			// A combined OAuth save may have replaced the token and subscription state.
+			saved, loadErr := x.db.XLoad(ctx, id)
+			if loadErr != nil {
+				return nil, loadErr
+			}
+			if saved.Subscription != "" && !saved.C.Enabled && saved.C.Revision == g.C.Revision+1 {
+				g = saved
+				_, cleaned = x.removeDisabledSubscription(ctx, project, g, xRemovalRetry{revision: g.C.Revision})
+				if !cleaned {
+					select {
+					case x.cleanupWake <- struct{}{}:
+					default:
+					}
+				}
+			}
+			return map[string]bool{"disabled": true, "unsubscribed": cleaned}, err
+		}
+		x.reconnectAlert(context.WithoutCancel(ctx), g.C, false)
+		var t xToken
+		if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
+			return nil, channel.ErrTerminal
+		}
+		// A failed refresh must not prevent local removal or best-effort revocation.
+		cleaned := g.Subscription == "" || (t.Until > time.Now().Unix() && x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil)
+		if cleaned && x.alerts != nil {
+			_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
+		}
+		revoked := x.oauth(ctx, g, "revoke", map[string][]string{"token": {t.Refresh}, "token_type_hint": {"refresh_token"}}, nil) == nil
+		return map[string]bool{"disconnected": true, "revoked": revoked, "unsubscribed": cleaned}, err
+	}
+	return nil, err
+}
+
+func (x *XAccounts) reloadSettings(ctx context.Context, project string, g persistence.XGrant) error {
+	if enabled := g.Settings.Enabled; enabled != nil && *enabled != g.C.Enabled {
+		op := "disable"
+		if *enabled {
+			op = "enable"
+		}
+		_, err := x.afterSwitch(ctx, project, g, op)
+		return err
+	}
+	return x.router.ReloadConnections(ctx)
 }

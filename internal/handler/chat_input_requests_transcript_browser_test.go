@@ -53,6 +53,7 @@ func runChatInputRequestProgressBrowser(t *testing.T, resolution string) {
 		Options:  []chatInputRequestOption{{Label: "Small", Description: "Minimal"}, {Label: "Large", Description: "Broad"}},
 	}})
 	require.NoError(t, err)
+	require.NoError(t, tc.handler.persistChatInputRequest(targetOwnerContext(t), pending))
 
 	requestEvent := map[string]any{
 		"type":       "chat_user_input_requested",
@@ -267,6 +268,9 @@ func runChatInputRequestProgressBrowser(t *testing.T, resolution string) {
 			next, err := tc.handler.chatInputRequests.create(project.ID, runningExec.ID, []chatInputRequestQuestion{{
 				ID: "next", Question: "Continue with the next step?", Options: []chatInputRequestOption{{Label: "Yes", Description: "Continue"}, {Label: "No", Description: "Stop"}},
 			}})
+			if err == nil {
+				err = tc.handler.persistChatInputRequest(bootstrapRequest(r).Context(), next)
+			}
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -276,7 +280,7 @@ func runChatInputRequestProgressBrowser(t *testing.T, resolution string) {
 			return
 		}
 		if r.URL.Path == "/complete-execution" {
-			if err := tc.execRepo.Complete(r.Context(), runningExec.ID, models.ExecCompleted, "Finished", "", 0, 0); err != nil {
+			if err := tc.execRepo.Complete(bootstrapRequest(r).Context(), runningExec.ID, models.ExecCompleted, "Finished", "", 0, 0); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
