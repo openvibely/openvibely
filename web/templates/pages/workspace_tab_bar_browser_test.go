@@ -60,6 +60,10 @@ func TestBrowserFunctional_WorkspaceTabSplitSidebar(t *testing.T) {
 	runWorkspaceTabBar(t, "split-sidebar")
 }
 
+func TestBrowserFunctional_WorkspaceTabSplitMention(t *testing.T) {
+	runWorkspaceTabBar(t, "split-mention")
+}
+
 func TestBrowserFunctional_WorkspaceTabSplitMenu(t *testing.T) {
 	runWorkspaceTabBar(t, "split-menu")
 }
@@ -445,6 +449,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	remoteID, remoteProject := "r-bbbbbbbbbbbbbbbb-"+moving.ID, "r-bbbbbbbbbbbbbbbb-"+moving.ProjectID
 	projects := []models.Project{{ID: "p1", Name: "Project one"}, {ID: "p2", Name: "Project two"}}
 	pinned := []string{"p1", "p2"}
+	currentProject := "p1"
+	if deletedSide == "split-mention" {
+		currentProject = "__repo_1234567890abcdef"
+		startURL = "/tasks?project_id=" + currentProject
+		pinned = []string{currentProject}
+		tasks[0].Prompt = "Ask [Right conversation](ov://task/right)"
+		tasks[1].ProjectID = "p1"
+		saved = fmt.Sprintf(`{"version":1,"selected":"project:%[1]s","tabs":[{"id":"project:%[1]s","kind":"project","project_id":"%[1]s"},{"id":"task:left","kind":"split","focused_task_id":"left","tasks":[{"task_id":"left","project_id":"p1"},{"task_id":"right","project_id":"p1"}]}]}`, currentProject)
+	}
 	sidebarDeletion := strings.HasPrefix(deletedSide, "sidebar-delete-")
 	sidebarHandoff := strings.HasPrefix(deletedSide, "sidebar-handoff")
 	var catalogReady bool
@@ -731,7 +744,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				ctx = components.WithTaskPane(ctx)
 			}
 			var executions []models.Execution
-			if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "split-sidebar" {
+			if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "split-sidebar" || deletedSide == "split-mention" {
 				executions = []models.Execution{{ID: "exec-" + task.ID, TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Answer for " + task.ID, StartedAt: time.Unix(1, 0)}}
 			}
 			var goal *models.TaskGoal
@@ -798,7 +811,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		state, pinnedIDs := saved, pinned
 		mu.Unlock()
 		ctx = layout.WithUIPreferences(ctx, layout.UIPreferences{PinnedProjectIDs: pinnedIDs, WorkspaceTabs: state})
-		if err := layout.Base("Workspace tabs", projects, "p1").Render(templ.WithChildren(ctx, content), w); err != nil {
+		if deletedSide == "split-mention" {
+			ctx = layout.WithSharedProjects(ctx, []layout.SharedProject{{ID: currentProject, Name: "Project one", Members: []layout.SharedMember{
+				{ID: "p1", Name: "Project one", Machine: "Local"}, {ID: "r-1234567890abcdef-p1", Name: "Project one", Machine: "Remote"},
+			}}})
+		}
+		if err := layout.Base("Workspace tabs", projects, currentProject).Render(templ.WithChildren(ctx, content), w); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -806,6 +824,18 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", fmt.Sprintf(`String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===%d)`, len(tasks)), "true")
+		if deletedSide == "split-mention" {
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("shared project split with a task mention", `String(document.getElementById('project-selector').value==='`+currentProject+`' && document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-thread-view] [data-task-mention=right]'))`, "true")
+			require.Equal(t, "false", b.evaluate(`String(openVibelyTaskTabs.openTaskLink('/tasks/right?project_id=p2'))`))
+			b.evaluate(`window.originalPanes=[...document.querySelectorAll('[data-task-pane]')];'ready'`)
+			b.click(`[data-task-thread-view] [data-task-mention=right]`)
+			b.waitFor("mention focuses the other pane", `new URLSearchParams(location.search).get('workspace_task') || location.pathname`, "right")
+			require.Equal(t, "true", b.evaluate(`String(openVibelyTaskTabs.snapshot().selected==='task:left' && originalPanes.every(p=>p.offsetWidth>0) &&
+				openVibelyTaskWorkspaces.current()===taskWorkspaceFor(originalPanes.find(p=>p.dataset.taskId==='right')) &&
+				new URLSearchParams(location.search).get('project_id')==='`+currentProject+`')`))
+			return
+		}
 		if rapidSwitch || deletedSide == "failed-switch" {
 			b.evaluate(`window.switchErrors=[];window.showToast=message=>switchErrors.push(message);'watch'`)
 		}
@@ -3019,7 +3049,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide != "" && deletedSide != "drop-left" && deletedSide != "split-sidebar" && !strings.HasPrefix(deletedSide, "return-") && deletedSide != "tasks-link" && deletedSide != "computer-permission" && deletedSide != "explorer" && deletedSide != "settings" {
+	if deletedSide != "" && deletedSide != "drop-left" && deletedSide != "split-sidebar" && deletedSide != "split-mention" && !strings.HasPrefix(deletedSide, "return-") && deletedSide != "tasks-link" && deletedSide != "computer-permission" && deletedSide != "explorer" && deletedSide != "settings" {
 		if deletedSide == "hidden" {
 			deletedSide = "left"
 		}
