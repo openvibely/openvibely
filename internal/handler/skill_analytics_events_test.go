@@ -246,3 +246,61 @@ Imported analytics body.
 	e.ServeHTTP(rec, req)
 	return rec
 }
+
+func TestStandaloneSkillsIndependentAcrossOrganizations(t *testing.T) {
+	h, app, _, stores := setupTestHandlerWithStores(t)
+	h.SetAgentSkillRoot(t.TempDir())
+	require.NoError(t, stores.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	checkout := t.TempDir()
+	project := func(org, repo, name string) echo.Context {
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org, Role: "owner"})
+		p := &models.Project{Name: name, RepoPath: repo}
+		require.NoError(t, stores.Projects.Create(ctx, p))
+		return app.NewContext(httptest.NewRequest("GET", "/skills?project_id="+p.ID, nil).WithContext(ctx), httptest.NewRecorder())
+	}
+	a, b := project(models.DefaultOrgID, checkout, "First"), project("second", checkout, "Second")
+	other := project("second", t.TempDir(), "Separate checkout")
+	save := func(c echo.Context, body string) {
+		for _, scope := range []string{"global", "project"} {
+			_, err := h.writeStandaloneSkillFromDialog(c, skillSaveRequest{Handle: "custom_" + scope, Name: "Custom skill", Scope: scope, Body: body}, false)
+			require.NoError(t, err)
+		}
+	}
+	check := func(c echo.Context, want ...string) {
+		t.Helper()
+		cards, err := h.listStandaloneSkills(c)
+		require.NoError(t, err)
+		var listed, analytics []string
+		for _, card := range cards {
+			listed = append(listed, card.Handle)
+		}
+		for _, skill := range h.enabledSkillsForAnalytics(c) {
+			analytics = append(analytics, skill.Handle)
+		}
+		require.ElementsMatch(t, want, listed)
+		require.ElementsMatch(t, want, analytics)
+	}
+	save(a, "First instructions")
+	check(a, "custom_global", "custom_project")
+	check(b)
+	check(other)
+	save(b, "Second instructions")
+	check(b, "custom_global", "custom_project")
+	check(other, "custom_global")
+	for _, scope := range []string{"global", "project"} {
+		args := skillOperationArgs{Operation: "detail", Scope: scope, Handle: "custom_" + scope, ProjectID: b.QueryParam("project_id")}
+		got, err := h.executeSkillOperation(b.Request().Context(), args)
+		require.NoError(t, err)
+		require.Contains(t, got.Detail.Content, "Second instructions")
+		args.Operation = "delete"
+		_, err = h.executeSkillOperation(b.Request().Context(), args)
+		require.NoError(t, err)
+		args.Operation = "detail"
+		args.ProjectID = a.QueryParam("project_id")
+		got, err = h.executeSkillOperation(a.Request().Context(), args)
+		require.NoError(t, err)
+		require.Contains(t, got.Detail.Content, "First instructions")
+	}
+	check(b)
+	check(a, "custom_global", "custom_project")
+}

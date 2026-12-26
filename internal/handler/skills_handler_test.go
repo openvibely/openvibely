@@ -1387,7 +1387,7 @@ func TestSetBundledSkillEnabledPreservesPackageAndSurvivesSync(t *testing.T) {
 				require.NoError(t, err)
 				_, present := catalog.Lookup(key)
 				require.Equal(t, enabled, present)
-				c := e.NewContext(httptest.NewRequest(http.MethodGet, "/skills", nil), httptest.NewRecorder())
+				c := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/skills", nil)), httptest.NewRecorder())
 				cards, err := h.listStandaloneSkills(c)
 				require.NoError(t, err)
 				found := false
@@ -1399,7 +1399,7 @@ func TestSetBundledSkillEnabledPreservesPackageAndSurvivesSync(t *testing.T) {
 				}
 				require.True(t, found)
 				detailRec := httptest.NewRecorder()
-				detailContext := e.NewContext(httptest.NewRequest(http.MethodGet, "/skills/"+key+"?scope=global", nil), detailRec)
+				detailContext := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/skills/"+key+"?scope=global", nil)), detailRec)
 				detailContext.SetParamNames("skill")
 				detailContext.SetParamValues(key)
 				require.NoError(t, h.GetSkillDetail(detailContext))

@@ -168,7 +168,8 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 	// top-level standalone always_use settings.
 	var selectedSkillsProvenance agentskills.SkillSelectionProvenance
 	if !catalog.IsAgentOwned() {
-		selectedSkillHandles, selectedSkillsProvenance = agentskills.MergeAlwaysUseIntoSelected(catalog, w.globalSkillRoot, projectRoot, selectedSkillHandles)
+		roots := AgentFileRoots(ctx, w.globalSkillRoot, projectRoot)
+		selectedSkillHandles, selectedSkillsProvenance = agentskills.MergeAlwaysUseIntoSelected(catalog, roots.Global, roots.Project, selectedSkillHandles)
 		logAlwaysUseProvenance(task.ID, selectedSkillsProvenance)
 		// Patch the stored route_task output_json so the Lifecycle tab reflects
 		// the full merged skill list (always-use + skill_curator) rather than

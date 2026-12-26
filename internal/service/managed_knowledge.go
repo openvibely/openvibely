@@ -51,11 +51,11 @@ func (w *WorkerService) prepareMainModelKnowledge(ctx context.Context, task mode
 	})
 	ctx = context.WithValue(ctx, managedAgentResolverKey{}, func(c context.Context) *models.Agent { return w.taskAgentDefinition(c, task) })
 	// A new user turn is a fallback for dropped filesystem events.
-	if root := projectSkillRoot(ctx, w.projectRepo, task.ProjectID); root != "" {
-		knowledgecache.Invalidate(root)
-	}
-	if w.globalSkillRoot != "" {
-		knowledgecache.Invalidate(w.globalSkillRoot)
+	files := AgentFileRoots(ctx, w.globalSkillRoot, projectSkillRoot(ctx, w.projectRepo, task.ProjectID))
+	for _, root := range []string{files.Project, files.Global} {
+		if root != "" {
+			knowledgecache.Invalidate(root)
+		}
 	}
 	permissions := projectManagedPermissions(ctx, w.projectRepo, task.ProjectID)
 	agent := w.taskAgentDefinition(ctx, task)
@@ -323,7 +323,7 @@ func managedLibraryPath(path string) bool {
 		case "skills", "agents":
 			return true
 		case "organizations":
-			if i+3 < len(parts) && parts[i+3] == "agents" {
+			if i+3 < len(parts) && (parts[i+3] == "agents" || parts[i+3] == "skills") {
 				return true
 			}
 		}
@@ -362,7 +362,8 @@ func (w *WorkerService) loadCachedKnowledgeSkills(ctx context.Context, task mode
 	files := AgentReadRoots(ctx, w.globalSkillRoot, root, agentKey)
 	key := "skills:" + task.ProjectID + ":" + root + ":" + w.globalSkillRoot + ":" + agentID + ":" + files.Global + ":" + files.Project
 	var roots []string
-	for _, r := range []string{root, w.globalSkillRoot} {
+	skills := AgentFileRoots(ctx, w.globalSkillRoot, root)
+	for _, r := range []string{skills.Project, skills.Global} {
 		if r != "" {
 			roots = append(roots, filepath.Join(r, "skills"))
 		}

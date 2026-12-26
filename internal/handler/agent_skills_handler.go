@@ -437,12 +437,13 @@ func (h *Handler) agentOwnedSkillProjectRoot(c echo.Context, agent *models.Agent
 	return h.currentProjectSkillRoot(c), nil
 }
 
-func (h *Handler) rootForDialogScope(c echo.Context, scope string) (string, error) {
-	return h.rootForDialogScopeWithProjectRoot(scope, h.currentProjectSkillRoot(c))
+func (h *Handler) standaloneRoots(c echo.Context) agentlibrary.SkillRoots {
+	return service.AgentFileRoots(c.Request().Context(), h.agentSkillRoot, h.currentProjectSkillRoot(c))
 }
 
-func (h *Handler) rootForDialogScopeWithProjectRoot(scope, projectRoot string) (string, error) {
-	return dialogScopeRoot(scope, h.agentSkillRoot, projectRoot)
+func (h *Handler) rootForDialogScope(c echo.Context, scope string) (string, error) {
+	roots := h.standaloneRoots(c)
+	return dialogScopeRoot(scope, roots.Global, roots.Project)
 }
 
 func dialogScopeRoot(scope, globalRoot, projectRoot string) (string, error) {

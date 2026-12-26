@@ -430,7 +430,7 @@ func TestManagedFileGuardResolvesSymlinkAncestors(t *testing.T) {
 
 func TestManagedSearchAuthorizesDiscoveredSymlinks(t *testing.T) {
 	root := t.TempDir()
-	for _, library := range []string{"memories", "skills", "agents", "organizations/7365636f6e64/agents/reviewer"} {
+	for _, library := range []string{"memories", "skills", "agents", "organizations/7365636f6e64/agents/reviewer", "organizations/7365636f6e64/skills/custom"} {
 		target := filepath.Join(root, ".openvibely", library, "private.md")
 		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0755))
 		require.NoError(t, os.WriteFile(target, []byte("needle private"), 0600))
@@ -466,7 +466,7 @@ func TestManagedScopedSearchChecksEachFile(t *testing.T) {
 	root := t.TempDir()
 	_, scoped, err := buildScopedFilesRuntimeTools(context.Background(), "p1", root, models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely", Permissions: []string{"read"}}}})
 	require.NoError(t, err)
-	for _, library := range []string{"memories", "skills", "agents", "organizations/7365636f6e64/agents/reviewer"} {
+	for _, library := range []string{"memories", "skills", "agents", "organizations/7365636f6e64/agents/reviewer", "organizations/7365636f6e64/skills/custom"} {
 		target := filepath.Join(root, ".openvibely", library, "private.md")
 		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0755))
 		require.NoError(t, os.WriteFile(target, []byte("needle private"), 0600))
@@ -618,10 +618,10 @@ func TestCancelledSkillCatalogDoesNotReplaceNextTurn(t *testing.T) {
 	writeLifecycleStandaloneSkill(t, root, "demo", "instructions")
 	worker := &WorkerService{globalSkillRoot: root}
 	task := models.Task{ID: "test"}
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	cancel()
 	require.Empty(t, worker.cachedKnowledgeSkills(ctx, task).index)
-	require.Contains(t, worker.cachedKnowledgeSkills(t.Context(), task).index, "demo")
+	require.Contains(t, worker.cachedKnowledgeSkills(testOrgContext(t), task).index, "demo")
 }
 
 func TestFailedMemoryIndexRefreshCanRetry(t *testing.T) {
@@ -644,7 +644,7 @@ func TestSkillViewCatalogTimeoutCanRetry(t *testing.T) {
 	writeLifecycleStandaloneSkill(t, root, "demo", "Demo instructions")
 	worker := &WorkerService{globalSkillRoot: root}
 	task := models.Task{ID: "test"}
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	initial := worker.buildTaskSkillRuntimeTools(ctx, task, worker.cachedKnowledgeCatalog(ctx, task))
 	attempts := 0
 	readers := refreshingSkillReaders(initial, func(callCtx context.Context) (*llmcontracts.RuntimeTools, error) {
@@ -767,4 +767,35 @@ func TestManagedFileScopesRespectOrganizationMemories(t *testing.T) {
 	input, err := json.Marshal(map[string]string{"file_path": filepath.Join(other, "private.md")})
 	require.NoError(t, err)
 	require.False(t, managedFileOperationAllowed(first, nil, models.Task{}, false, nil, "read_file", input))
+}
+
+func TestSharedCheckoutStandaloneSkillCatalog(t *testing.T) {
+	env := teststores.New(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	global, repo := t.TempDir(), t.TempDir()
+	worker := NewWorkerService(nil, 0, env.Projects)
+	worker.SetLifecycleSkillRoot(global)
+	for _, org := range []string{models.DefaultOrgID, "second"} {
+		ctx := persistence.WithMaintenanceOrg(t.Context(), org)
+		project := &models.Project{Name: org, RepoPath: repo}
+		require.NoError(t, env.Projects.Create(ctx, project))
+		task := models.Task{ID: org, ProjectID: project.ID}
+		roots := AgentFileRoots(ctx, global, filepath.Join(repo, ".openvibely"))
+		require.Empty(t, worker.cachedKnowledgeCatalog(ctx, task).Entries())
+		writeLifecycleStandaloneSkill(t, roots.Global, "common", "Global "+org)
+		writeLifecycleStandaloneSkill(t, roots.Project, "local", "Project "+org)
+		turn := worker.PrepareRecallOnlyLifecycleTurn(ctx, task)
+		tools := llmcontracts.RuntimeToolsFromContext(turn.Ctx)
+		require.NotNil(t, tools)
+		for key, want := range map[string]string{"common": "Global " + org, "local": "Project " + org} {
+			input, err := json.Marshal(map[string]string{"handle": key})
+			require.NoError(t, err)
+			body, handled, failed, err := tools.Executor(turn.Ctx, "skill_view", input)
+			require.NoError(t, err)
+			require.True(t, handled)
+			require.False(t, failed, body)
+			require.Contains(t, body, want)
+		}
+	}
+	require.Empty(t, worker.cachedKnowledgeCatalog(t.Context(), models.Task{ID: "unscoped"}).Entries())
 }

@@ -10,8 +10,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-// AgentFileRoots scopes mutable agent packages, including those in shared checkouts.
-// The original organization keeps its existing paths. Standalone skills use separate roots.
+// AgentFileRoots scopes mutable agents and standalone skills, including shared checkouts.
 func AgentFileRoots(ctx context.Context, global, project string) agentlibrary.SkillRoots {
 	return agentlibrary.SkillRoots{Global: organizationFileRoot(ctx, global), Project: organizationFileRoot(ctx, project)}
 }

@@ -780,13 +780,13 @@ func TestPrepareLifecycleTurn_TaskRuntimeToolsExposeOnlySelectedSkillView(t *tes
 
 	worker := NewWorkerService(nil, 0, nil)
 	worker.SetLifecycleSkillRoot(root)
-	turn := worker.PrepareLifecycleTurn(context.Background(), models.Task{ID: "task-runtime-tools"})
+	turn := worker.PrepareLifecycleTurn(testOrgContext(t), models.Task{ID: "task-runtime-tools"})
 	rt := llmcontracts.RuntimeToolsFromContext(turn.Ctx)
 	if rt == nil || !rt.HasDefinition("skill_view") {
 		t.Fatalf("expected task skill_view runtime tools, got %#v", rt)
 	}
 	assertTaskRuntimeIsSelectedSkillOnly(t, rt)
-	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"task_skill"}`))
+	out, handled, isErr, err := rt.Executor(turn.Ctx, "skill_view", json.RawMessage(`{"handle":"task_skill"}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "task skill body") {
 		t.Fatalf("available skill must load, handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
@@ -1479,7 +1479,7 @@ func TestPrepareLifecycleTurn_AlwaysUseSkillsMergedAfterRouteTask(t *testing.T) 
 		"b-high": routePayload([]string{"curator_skill"}, 0.9),
 	}))
 
-	turn := worker.PrepareLifecycleTurn(context.Background(), models.Task{ID: "task-always-use-merge"})
+	turn := worker.PrepareLifecycleTurn(testOrgContext(t), models.Task{ID: "task-always-use-merge"})
 	ltc := lifecycleTurnFromContext(turn.Ctx)
 	handles := ltc.SelectedSkillHandles
 
@@ -1512,7 +1512,7 @@ func TestPrepareLifecycleTurn_AlwaysUseProvenanceTracked(t *testing.T) {
 		"b-high": routePayload([]string{"curator_skill", "shared_skill"}, 0.9),
 	}))
 
-	turn := worker.PrepareLifecycleTurn(context.Background(), models.Task{ID: "task-provenance"})
+	turn := worker.PrepareLifecycleTurn(testOrgContext(t), models.Task{ID: "task-provenance"})
 	ltc := lifecycleTurnFromContext(turn.Ctx)
 	prov := ltc.SelectedSkillsProvenance
 
@@ -1545,7 +1545,7 @@ func TestPrepareLifecycleTurn_DisabledAlwaysUseSkillExcluded(t *testing.T) {
 		"b-high": routePayload(nil, 0.1),
 	}))
 
-	turn := worker.PrepareLifecycleTurn(context.Background(), models.Task{ID: "task-disabled-always"})
+	turn := worker.PrepareLifecycleTurn(testOrgContext(t), models.Task{ID: "task-disabled-always"})
 	ltc := lifecycleTurnFromContext(turn.Ctx)
 	handles := ltc.SelectedSkillHandles
 
@@ -1613,7 +1613,7 @@ func TestPrepareLifecycleTurn_AlwaysUseDeduplicatesExistingHandles(t *testing.T)
 		"b-high": routePayload([]string{"skill_a"}, 0.9),
 	}))
 
-	turn := worker.PrepareLifecycleTurn(context.Background(), models.Task{ID: "task-dedup"})
+	turn := worker.PrepareLifecycleTurn(testOrgContext(t), models.Task{ID: "task-dedup"})
 	ltc := lifecycleTurnFromContext(turn.Ctx)
 	handles := ltc.SelectedSkillHandles
 

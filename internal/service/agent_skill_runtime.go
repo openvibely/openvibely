@@ -30,6 +30,7 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 	if s.projectRepo != nil {
 		projectRoot = projectSkillRoot(ctx, s.projectRepo, task.ProjectID)
 	}
+	files := AgentFileRoots(ctx, s.globalSkillRoot, projectRoot)
 	var inspector agentskills.AgentInspector
 	if s.agentRepo != nil {
 		inspector = newAgentInspector(s.agentRepo, s.lifecycleRepo, nil)
@@ -41,8 +42,8 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 		// their dependencies or wait for permission to install document tools.
 		var readers *llmcontracts.RuntimeTools
 		if library {
-			readers = agentskills.FilteredSkillRuntimeTools(catalog, s.globalSkillRoot, projectRoot, inspector, func(path string) bool {
-				return curatorMayInspectSkill(s.globalSkillRoot, path)
+			readers = agentskills.FilteredSkillRuntimeTools(catalog, files.Global, files.Project, inspector, func(path string) bool {
+				return curatorMayInspectSkill(files.Global, path)
 			})
 		} else if agentExplicitlyAllowsTool(agent, "skill_view") {
 			readers = agentskills.InspectSelectedSkillRuntimeTools(catalog)
@@ -58,7 +59,7 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 			return nil, err
 		}
 		if library {
-			standalone, err := agentskills.BuildCatalogContext(callCtx, task.ID+":standalone-skills", s.globalSkillRoot, projectRoot)
+			standalone, err := agentskills.BuildCatalogContext(callCtx, task.ID+":standalone-skills", files.Global, files.Project)
 			if err != nil {
 				return nil, err
 			}
@@ -74,11 +75,11 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 		}
 		editMeta := skillAnalyticsContext{ProjectID: task.ProjectID, TaskID: task.ID, ThreadID: turnThreadID(task.ID, turn), AgentID: agent.ID, Source: models.SkillEventSourceManual, Surface: skillAnalyticsSurface(task, turn)}
 		if agentExplicitlyAllowsTool(agent, "skill_manage") || agentExplicitlyAllowsTool(agent, "skill_import") {
-			importer := s.agentSkillImporter(agentlibrary.SkillRoots{Global: s.globalSkillRoot, Project: projectRoot})
+			importer := s.agentSkillImporter(files)
 			writers = append(writers, instrumentSkillEditRuntimeTools(s.skillAnalyticsRepo, agentlibrary.SkillMutationTools(importer, recorder), editMeta))
 		}
 		if agentExplicitlyAllowsTool(agent, "agent_skill_manage") {
-			importer := s.agentSkillImporter(AgentFileRoots(ctx, s.globalSkillRoot, projectRoot))
+			importer := s.agentSkillImporter(files)
 			writers = append(writers, instrumentSkillEditRuntimeTools(s.skillAnalyticsRepo, agentlibrary.LibraryAgentSkillMutationTools(importer, recorder), editMeta))
 		}
 	}

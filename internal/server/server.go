@@ -435,6 +435,32 @@ type updateCoordinatorCheckStopper interface {
 	StopChecks()
 }
 
+func syncBuiltinSkills(ctx context.Context, store persistence.OrganizationStore, root string) error {
+	if err := builtinskills.SyncTo(root); err != nil {
+		return err
+	}
+	// Reuse the installation inventory used by managed remote discovery.
+	inventory, ok := store.(interface {
+		ManagedRemoteOrganizations(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil
+	}
+	ids, err := inventory.ManagedRemoteOrganizations(persistence.WithServerMaintenance(ctx))
+	if err != nil {
+		return err
+	}
+	var syncErr error
+	for _, id := range ids {
+		if id == models.DefaultOrgID {
+			continue
+		}
+		files := service.AgentFileRoots(persistence.WithMaintenanceOrg(ctx, id), root, "")
+		syncErr = errors.Join(syncErr, builtinskills.SyncStandaloneTo(files.Global))
+	}
+	return syncErr
+}
+
 func createMCPStartupAlert(projectRepo persistence.ProjectStore, alertSvc *service.AlertService, mcpErr error) {
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	alertCtx, alertCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -1061,7 +1087,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		applog.Infof("[memory] repo-local memory enabled")
 	}
 	globalSkillRoot := cfg.AppDataDir
-	if err := builtinskills.SyncTo(globalSkillRoot); err != nil {
+	if err := syncBuiltinSkills(ctx, localStores.Organizations, globalSkillRoot); err != nil {
 		applog.Infof("warning: failed to sync built-in lifecycle skills: %v", err)
 	}
 	if err := agentskills.EnsureAgentsRoot(globalSkillRoot); err != nil {

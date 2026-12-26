@@ -36,7 +36,7 @@ func TestSharedDefinitionHTTPRequiresCurrentOrgAdmin(t *testing.T) {
 		{"GET", "/agents"}, {"POST", "/agents"}, {"POST", "/agents/generate"},
 		{"GET", "/agents/id/json"}, {"PUT", "/agents/id"}, {"DELETE", "/agents/id"},
 		{"DELETE", "/agents/bulk"}, {"PUT", "/agents/id/lifecycle-hooks"},
-		{"POST", "/agents/id/skills"}, {"POST", "/agents/plugins/install"}, {"POST", "/agents/plugins/uninstall"},
+		{"POST", "/agents/id/skills"}, {"GET", "/agents/plugins/state"},
 		{"GET", "/providers/id/reconnect"},
 		{"GET", "/models"}, {"POST", "/models"}, {"PUT", "/models/id"}, {"POST", "/models/id"},
 		{"GET", "/models/id/edit-details"}, {"DELETE", "/models/bulk"}, {"DELETE", "/models/id"},
@@ -130,5 +130,43 @@ func TestSharedDefinitionHTTPBlocksRealMutations(t *testing.T) {
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		require.Equal(t, 404, rec.Code, path)
+	}
+}
+
+func TestPluginInstallationRequiresServerAdmin(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h, ctx := tc.handler, t.Context()
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.authMode = auth.AuthModeLocal
+	require.NoError(t, tc.stores.Organizations.InitializeServerAdmin(ctx, true))
+	token, err := org.Invite(ctx, models.BootstrapUserID, "admin")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, token, "orgmanager", "long-password-value", "")
+	require.NoError(t, err)
+	admin := user.Principal
+	admin.IsServerAdmin = true // stale flag must be ignored
+	owner := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
+	e := echo.New()
+	e.Use(h.projectAccessBoundary)
+	for _, op := range []string{"install", "uninstall"} {
+		path := "/agents/plugins/" + op
+		e.POST(path, func(c echo.Context) error { return c.NoContent(204) })
+		for _, tc := range []struct {
+			p    models.Principal
+			want int
+		}{{admin, 404}, {owner, 204}} {
+			actor := models.WithPrincipal(ctx, tc.p)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, httptest.NewRequest("POST", path, nil).WithContext(actor))
+			require.Equal(t, tc.want, rec.Code)
+			_, _, err := serverActions["plugin.operation"].owner(h, actor, pluginOperationArgs{Operation: op})
+			if tc.want == 204 {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		}
 	}
 }

@@ -1360,3 +1360,37 @@ func startTestServer(t *testing.T, ctx context.Context, cfg *config.Config) (*In
 	cfg.DatabaseDriver = teststores.Driver()
 	return Start(ctx, cfg)
 }
+
+func TestSyncBuiltinSkillsAcrossOrganizations(t *testing.T) {
+	stores := teststores.New(t)
+	if err := stores.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := syncBuiltinSkills(t.Context(), stores.Organizations, root); err != nil {
+		t.Fatal(err)
+	}
+	second := service.AgentFileRoots(persistence.WithMaintenanceOrg(t.Context(), "second"), root, "").Global
+	read := func(base, rel string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(base, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	const skill = "skills/document_word/SKILL.md"
+	if read(root, skill) != read(second, skill) {
+		t.Fatal("bundled instructions differ")
+	}
+	const index = "skills/SKILLS.md"
+	if err := os.WriteFile(filepath.Join(root, index), []byte(read(root, index)+"\n## private_example\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncBuiltinSkills(t.Context(), stores.Organizations, root); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(root, index), "private_example") || strings.Contains(read(second, index), "private_example") {
+		t.Fatal("standalone index should remain organization-specific")
+	}
+}
