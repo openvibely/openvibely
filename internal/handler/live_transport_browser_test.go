@@ -1,14 +1,19 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
@@ -303,6 +308,9 @@ assert(sockets.length===2 && timers.size===0,'reconciliation created a socket or
 		{name: "stalled_native_headers", native: true},
 		{name: "stalled_native_body", native: true},
 	}
+	// The cases replace window timers and sockets. Give each its own global
+	// object and storage, while paying for one browser process tree.
+	openPage := transportBrowser(t, chrome)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			nativeAttr := "false"
@@ -392,9 +400,7 @@ window.addEventListener('load', async function() {
 				fmt.Fprint(w, page)
 			}))
 			defer server.Close()
-			cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", server.URL)
-			require.NoError(t, startHandlerBrowserProcess(t, cmd))
-			defer stopHandlerBrowserProcess(t, cmd)
+			openPage(t, server.URL)
 			select {
 			case got := <-result:
 				require.Equal(t, "pass", strings.TrimSpace(got))
@@ -402,5 +408,59 @@ window.addEventListener('load', async function() {
 				t.Fatal("transport browser regression timed out")
 			}
 		})
+	}
+}
+
+// transportBrowser returns a page opener for sequential transport fixtures.
+// A fresh debugger connection owns each context and disposes it on detach.
+func transportBrowser(t *testing.T, chrome string) func(*testing.T, string) {
+	t.Helper()
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--remote-debugging-port=0", "about:blank")
+	require.NoError(t, startHandlerBrowserProcess(t, cmd))
+	t.Cleanup(func() { stopHandlerBrowserProcess(t, cmd) })
+
+	// startHandlerBrowserProcess assigns an isolated profile to the command.
+	var profile string
+	for _, arg := range cmd.Args {
+		if path, ok := strings.CutPrefix(arg, "--user-data-dir="); ok {
+			profile = path
+			break
+		}
+	}
+	require.NotEmpty(t, profile)
+	var endpoint string
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(filepath.Join(profile, "DevToolsActivePort"))
+		lines := strings.Fields(string(data))
+		if err != nil || len(lines) < 2 {
+			return false
+		}
+		endpoint = "ws://127.0.0.1:" + lines[0] + lines[1]
+		return true
+	}, 10*time.Second, 25*time.Millisecond)
+
+	return func(t *testing.T, url string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		conn, _, err := websocket.Dial(ctx, endpoint, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { conn.CloseNow() })
+		call := func(id int, method string, params map[string]any) string {
+			t.Helper()
+			require.NoError(t, wsjson.Write(ctx, conn, map[string]any{"id": id, "method": method, "params": params}))
+			var reply struct {
+				ID     int
+				Error  *struct{ Message string }
+				Result struct{ BrowserContextID string }
+			}
+			require.NoError(t, wsjson.Read(ctx, conn, &reply))
+			require.Equal(t, id, reply.ID)
+			require.Nil(t, reply.Error)
+			return reply.Result.BrowserContextID
+		}
+		id := call(1, "Target.createBrowserContext", map[string]any{"disposeOnDetach": true})
+		require.NotEmpty(t, id)
+		call(2, "Target.createTarget", map[string]any{"url": url, "browserContextId": id})
 	}
 }
