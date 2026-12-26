@@ -360,6 +360,40 @@ func TestChatAccessLookupFailure(t *testing.T) {
 	require.Equal(t, models.CategoryActive, card.Category)
 }
 
+func TestFollowupLookupFailurePromotesNextQueuedInput(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h := tc.handler
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
+	h.SetRunIdentityStore(tc.stores.RunIdentities)
+	ctx := targetOwnerContext(t)
+	model := createAgent(t, tc.llmConfigRepo)
+	task := &models.Task{Title: "Followups", ProjectID: "default", Category: models.CategoryActive, Status: models.StatusRunning, AgentID: &model.ID}
+	require.NoError(t, tc.stores.Tasks.Create(ctx, task))
+	first := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecRunning, IsFollowup: true}
+	require.NoError(t, tc.stores.Executions.Create(ctx, first))
+	next := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, RunExecutionID: first.ID, AgentConfigID: model.ID, Content: "Next message", Source: models.TaskOriginWeb}
+	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(ctx, next))
+	caller := testutil.NewMockLLMCaller()
+	caller.Response = "Done"
+	h.llmSvc.SetLLMCaller(caller)
+
+	h.closeTurnOnAccessError(streamingResponseParams{TaskID: task.ID, ProjectID: task.ProjectID, ExecID: first.ID, IsTaskFollowup: true}, models.ExecRunning, fmt.Errorf("database busy"))
+	stored, err := tc.stores.Executions.GetByID(ctx, first.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecFailed, stored.Status)
+	require.Eventually(t, func() bool {
+		input, err := tc.stores.ThreadInputs.GetByID(ctx, next.ID)
+		if err != nil || input == nil || input.InputStatus != models.ThreadInputApplied {
+			return false
+		}
+		run, err := tc.stores.Executions.GetByID(ctx, input.RunExecutionID)
+		return err == nil && run != nil && run.Status == models.ExecCompleted && run.PromptSent == next.Content && run.AuthorUserID == models.BootstrapUserID
+	}, 3*time.Second, 10*time.Millisecond)
+	require.Equal(t, 1, caller.CallCount())
+}
+
 func TestRevokedBeforeStreamingCancelsWithoutFailure(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ctx := t.Context()

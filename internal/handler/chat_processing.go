@@ -354,7 +354,7 @@ func (h *Handler) closeTurnOnAccessError(params streamingResponseParams, expecte
 		// restores and authorizes that sender independently of the previous run.
 		sharedChat := params.ProjectID != "" && params.ProjectID != models.AllProjectsID &&
 			!params.IsTaskFollowup && !params.TaskScopedChat && params.PageConversation == nil
-		if !sharedChat {
+		if !sharedChat && persistence.IsAccessDenied(cause) {
 			params.suppressQueuedTurnPromotion = true
 		}
 		h.finalizeStreamingTurn(params, "")
