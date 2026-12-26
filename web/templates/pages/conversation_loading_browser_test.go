@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -85,12 +86,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 	project := models.Project{ID: "lazy-renderer", Name: "Lazy renderer"}
 	history := []models.Execution{{ID: "lazy-exec", Status: models.ExecCompleted, PromptSent: "Hello", Output: "**Rendered first**\n\n```go\nvar answer = 42\n```\n\n[Thinking]Private reasoning[/Thinking]\n[Using tool: bash]\n[Tool bash done]\nTool output\n[/Tool]\n\n[Task](/tasks/lazy-task)", StartedAt: time.Now()}}
 	task := &models.Task{ID: "lazy-task", ProjectID: project.ID, Title: "Renderer task", Status: models.StatusCompleted}
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/static/conversation-renderer.js" {
-			requests.Add(1)
-			time.Sleep(2300 * time.Millisecond)
-		}
+	servePage := func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
@@ -140,11 +136,30 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 		if err := component.Render(r.Context(), w); err != nil {
 			t.Error(err)
 		}
-	}))
-	defer server.Close()
+	}
 	for _, entry := range []string{"/schedule", "/providers", "/chat", "/tasks/lazy-task", "/alerts", "/alerts?closed", "/organization", "/providers?preview"} {
 		t.Run(entry, func(t *testing.T) {
-			before := requests.Load()
+			// Hold only dynamic requests until the pending-state checks finish.
+			// Direct transcript loads need the script to reach document complete.
+			var requests atomic.Int32
+			ready := make(chan struct{})
+			release := sync.OnceFunc(func() { close(ready) })
+			if entry == "/chat" || entry == "/tasks/lazy-task" {
+				release()
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/static/conversation-renderer.js" {
+					requests.Add(1)
+					select {
+					case <-ready:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				servePage(w, r)
+			}))
+			defer server.Close()
+			defer release()
 			initial := entry
 			if strings.HasPrefix(entry, "/alerts") {
 				initial = "/providers"
@@ -163,7 +178,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					if got := b.evaluate("typeof window.renderChatMarkdown"); got != "undefined" {
 						t.Fatalf("invite loaded Markdown: %s", got)
 					}
-					if got := requests.Load() - before; got != 0 {
+					if got := requests.Load(); got != 0 {
 						t.Fatalf("invite requested renderer %d times", got)
 					}
 					return
@@ -175,6 +190,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					if got := b.evaluate(`String(!!document.querySelector('.file-preview-loading') && !document.querySelector('[data-file-markdown]'))`); got != "true" {
 						t.Fatal("preview exposed source before renderer was ready")
 					}
+					release()
 					b.waitFor("formatted preview", `document.querySelector('[data-file-markdown] strong')?.textContent||''`, "Preview ready")
 					if got := b.evaluate(`String(!!document.querySelector('.file-preview-loading'))`); got != "false" {
 						t.Fatal("preview spinner remains")
@@ -198,6 +214,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					if entry == "/alerts?closed" {
 						b.evaluate(`document.querySelector('[data-alert-detail-url]').open=true;'reopened after restore'`)
 					}
+					release()
 					b.waitFor("alert Markdown", `document.querySelector('[data-alert-markdown] strong')?.textContent||''`, "Alert first")
 					b.evaluate(`document.querySelector('[data-alert-detail-url]').open=false;'closed'`)
 					b.evaluate(`document.querySelector('[data-alert-detail-url]').open=true;'reopened'`)
@@ -225,6 +242,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 						b.evaluate(`history.back();'back while loading'`)
 						b.waitFor("pending history transcript", "String(!!document.getElementById('chat-messages'))", "true")
 					}
+					release()
 					b.waitFor("first Markdown", `document.querySelector('.chat-stream-content strong')?.textContent||''`, "Rendered first")
 					b.evaluate(`document.querySelector('.stream-activity-summary')?.click();'expanded'`)
 					b.waitFor("tool and thinking", `String(!!document.querySelector('.stream-thinking')&&!!document.querySelector('.stream-tool')&&!!document.querySelector('.chat-stream-content a[href="/tasks/lazy-task"]'))`, "true")
@@ -247,7 +265,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					b.waitFor("history Markdown", `document.querySelector('.chat-stream-content strong')?.textContent||''`, "Rendered first")
 					b.waitFor("history copy control", `String(!!document.querySelector('.chat-stream-content .code-copy-btn'))`, "true")
 				}
-				if got := requests.Load() - before; got != 1 {
+				if got := requests.Load(); got != 1 {
 					t.Fatalf("renderer requests = %d, want 1", got)
 				}
 			})
