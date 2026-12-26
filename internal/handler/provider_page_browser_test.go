@@ -231,9 +231,18 @@ window.fetch=async(path,options)=>{
  assert(path==='/providers','unexpected request '+path);
  keySaves++;keyBody=options.body;return {ok:true,json:async()=>({saved:true})};
 };
+function expectMissingField(field,message) {
+ const dialogForm=field.form,previousToast=window.showToast,toasts=[];
+ window.showToast=(text,type)=>toasts.push({text,type});
+ dialogForm.querySelector('[data-provider-save]').click();
+ window.showToast=previousToast;
+ assert(dialogForm.querySelector('[role="tab"]').getAttribute('aria-selected')==='true'&&document.activeElement===field,'Save did not reveal and focus '+field.name);
+ assert(toasts.length===1&&toasts[0].type==='error'&&toasts[0].text===message,'expected one toast for '+field.name);
+}
 const changeKey=value=>{createTabs[0].click();form.elements.api_key.value=value;form.elements.api_key.dispatchEvent(new Event('input',{bubbles:true}))};
 createTabs[1].click();await settle();
 assert(!keyPreviews&&form.querySelector('[data-preview-status]').textContent.includes('API key'),'empty key should prompt without discovery');
+expectMissingField(form.elements.api_key,'API key is required.');
 changeKey('bad');createTabs[1].click();await settle();
 assert(!form.querySelector('[data-preview-retry]').hidden&&previewFields.hidden&&!save.disabled,'missing retry for rejected key');
 changeKey('old');createTabs[1].click();changeKey('first');createTabs[1].click();await settle();
@@ -415,8 +424,15 @@ models.value='work-two';window.ovProviderSelectModel(editor);
 assert(models.value==='work-two','saved decimal temperature blocked switching models');
 models.value='work-one';window.ovProviderSelectModel(editor);
 assert(temperature.value==='0.35','switching models changed the saved temperature');
-editor.elements.name.value='Renamed';tabs[1].click();editor.querySelector('[data-setting="context_window"]').value='64000';
 const saveFetch=window.fetch, oldToast=window.showToast;
+editor.elements.name.value='';editor.elements.api_key.value='';tabs[1].click();
+editor.querySelector('[data-setting="context_window"]').value='64000';
+expectMissingField(editor.elements.name,'Provider name is required.');
+editor.elements.name.value='Renamed';tabs[1].click();
+expectMissingField(editor.elements.api_key,'API key is required.');
+assert(editWrites===1,'missing connection fields submitted changes');
+editor.elements.api_key.value=settings.api_key;tabs[1].click();
+assert(editor.querySelector('[data-setting="context_window"]').value==='64000','missing connection fields discarded model edits');
 let limitToast;
 window.showToast=(message,type)=>{limitToast={message,type}};
 const limitMessage='Max workers cannot exceed the global worker limit of 2.';
@@ -476,6 +492,10 @@ for (const id of ['local-vllm','local-ollama']) {
  const localEditor=document.querySelector('#provider-edit-'+id+' [data-provider-edit]');
  localEditor.elements.name.value='Renamed local';
  assert(!localEditor.elements.api_key.required&&localEditor.checkValidity(),'empty local key blocks editing');
+ const endpoint=localEditor.elements.base_url,previousURL=endpoint.value;
+ endpoint.value='';localEditor.querySelectorAll('[role="tab"]')[1].click();
+ expectMissingField(endpoint,'Server URL is required.');
+ endpoint.value=previousURL;
  localEditor.requestSubmit(localEditor.querySelector('[data-provider-save]'));
  for(let i=0;i<10;i++) await Promise.resolve();
  assert(saves===1&&body.get('name')==='Renamed local'&&body.get('api_key')==='','local rename did not save without a key');

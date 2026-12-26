@@ -682,6 +682,15 @@
     form.querySelectorAll('input[type="number"][data-setting]:not([max])').forEach(input => {
       input.max = Number.MAX_SAFE_INTEGER;
     });
+    // Reveal the tab before the browser focuses the first invalid field.
+    form.addEventListener('invalid', event => {
+      const field = event.target;
+      const panel = field.closest('[data-provider-section]');
+      if (!panel?.hidden) return;
+      api.Tab(form.querySelector('[aria-controls="' + panel.id + '"]'), panel.dataset.providerSection);
+      const label = {name:'Provider name', api_key:'API key', base_url:'Server URL'}[field.name];
+      if (field.validity.valueMissing && label) window.showToast?.(label + ' is required.', 'error');
+    }, true);
     form.addEventListener('input', event => {
       if (event.target.matches('input[data-setting]')) validateModelNumbers(form);
     });
@@ -699,11 +708,6 @@
       if (createForm._models) resetPreview(createForm);
       previewModels(createForm);
     });
-    // A second account can require a name even when saving from Models.
-    createForm.addEventListener('invalid', event => {
-      const panel = event.target.closest('[data-provider-section]');
-      if (panel?.hidden) api.Tab(document.getElementById(panel.getAttribute('aria-labelledby')), panel.dataset.providerSection);
-    }, true);
     api.Form(createForm);
   }
 })();
