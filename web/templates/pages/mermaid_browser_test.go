@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -240,7 +241,9 @@ func TestBrowserFunctional_MermaidCompletedMessagesAndGallery(t *testing.T) {
 		loadAttempts.Store(0)
 		runComposerFocusCDP(t, chrome, server.URL, "mermaid-recovery", func(browser *composerFocusCDP) {
 			browser.waitFor("shared renderer", `typeof window.renderStreamingContent`, "function")
-			result := browser.evaluateAwait(`(async()=>{
+			// Both retry paths reach a working renderer. Exercise the real
+			// ten-second deadline once, after the manual recovery path.
+			result := browser.evaluateAwait(`(async(failures)=>{
     const assert=(ok,message)=>{if(!ok)throw new Error(message)};
     function message(source) {
      const pair=document.createElement('div');pair.dataset.executionPair='true';pair.dataset.execStatus='completed';
@@ -258,6 +261,7 @@ func TestBrowserFunctional_MermaidCompletedMessagesAndGallery(t *testing.T) {
      await window.renderMermaidDiagrams(first);
     }
     assert(first.querySelector('.chat-mermaid'),'library did not recover');
+    if(failures===1)return 'pass';
     const oldFrame=document.querySelector('iframe[data-mermaid-renderer]');
     let lateResolve;
     oldFrame.contentWindow.mermaid.render=()=>new Promise(resolve=>lateResolve=resolve);
@@ -278,7 +282,7 @@ func TestBrowserFunctional_MermaidCompletedMessagesAndGallery(t *testing.T) {
     assert(stalled.querySelector('.chat-mermaid'),'timed out diagram could not retry');
     assert(!stalled.querySelector('[role="status"]'),'retry error notice retained');
     return 'pass';
-   })()`)
+   })(` + strconv.Itoa(int(failures)) + `)`)
 			if result != "pass" {
 				t.Fatalf("recovery: %s", result)
 			}
