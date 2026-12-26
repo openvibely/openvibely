@@ -447,6 +447,38 @@ func TestViewSchedule_NotFound_Project(t *testing.T) {
 	}
 }
 
+func TestViewSchedule_HistoryRestoresSelectedWeek(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	path := "/schedule?project_id=" + project.ID + "&calendar_today=2026-12-22&calendar_timezone=America%2FNew_York&week=1"
+	for _, mode := range []string{"document", "fragment", "history", "history-with-hx"} {
+		t.Run(mode, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			if mode == "fragment" || mode == "history-with-hx" {
+				req.Header.Set("HX-Request", "true")
+			}
+			if strings.HasPrefix(mode, "history") {
+				req.Header.Set("HX-History-Restore-Request", "true")
+			}
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code)
+			body := rec.Body.String()
+			require.Contains(t, body, `id="schedule-content"`)
+			require.Contains(t, body, `data-week-offset="1"`)
+			require.Contains(t, body, `data-requested-zone="America/New_York"`)
+			require.Contains(t, body, `data-calendar-day="2026-12-27"`)
+			require.Contains(t, body, `data-calendar-day="2027-01-02"`)
+			require.Equal(t, mode == "document", strings.Contains(body, `id="ov-splash"`))
+			require.Equal(t, mode != "fragment", strings.Contains(body, `<title>Schedule - OpenVibely</title>`))
+			if strings.HasPrefix(mode, "history") {
+				require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+				require.Contains(t, body, `id="main-content" hx-history-elt`)
+			}
+		})
+	}
+}
+
 func TestViewSchedule_UsesCompactModelProjection(t *testing.T) {
 	h, e, llmConfigRepo, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO

@@ -626,9 +626,13 @@ func (h *Handler) ViewSchedule(c echo.Context) error {
 		return err
 	}
 	c.SetRequest(c.Request().WithContext(pages.WithScheduleToday(c.Request().Context(), c.QueryParam("calendar_today"), c.QueryParam("calendar_timezone"))))
-	// For HTMX requests, return just the schedule content
-	if isHTMX {
-		return render(c, http.StatusOK, pages.ScheduleContent(currentProject, tasks, weekOffset, agents, agentDefs, calendarState))
+	restore := c.Request().Header.Get("HX-History-Restore-Request") == "true"
+	if isHTMX || restore {
+		content := pages.ScheduleContent(currentProject, tasks, weekOffset, agents, agentDefs, calendarState)
+		if restore {
+			return renderHistory(c, "Schedule", content)
+		}
+		return render(c, http.StatusOK, content)
 	}
 
 	return render(c, http.StatusOK, pages.Schedule(projects, currentProject, tasks, weekOffset, agents, agentDefs, calendarState))
