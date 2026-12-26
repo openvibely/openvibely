@@ -64,6 +64,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		return nil
 	}
 	var out []NativeAccount
+	var app *githubAppIdentity
 	for _, c := range all {
 		if c.Legacy || c.Provider != "email" && c.Provider != "github" {
 			continue
@@ -77,8 +78,20 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		}
 		running := c.Enabled && a.Active
 		var status string
-		if c.Provider == "github" && c.OwnerKind == "user" && c.Enabled {
-			status = r.native.personalGitHubStatus(ctx, c)
+		if c.Provider == "github" && c.Enabled {
+			if c.OwnerKind == "user" {
+				status = r.native.personalGitHubStatus(ctx, c)
+			} else {
+				if app == nil {
+					app = r.native.github.localAppIdentity(ctx)
+				}
+				var b gitBinding
+				if app.appID == "" {
+					status = "Disconnected"
+				} else if json.Unmarshal([]byte(c.Config), &b) != nil || !app.matches(b, c.Account) {
+					status = "Unverified"
+				}
+			}
 			running = running && status == ""
 		}
 		if c.Provider == "email" && running {

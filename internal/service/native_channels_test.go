@@ -401,7 +401,9 @@ func TestNativeChannelGitHubInstallations(t *testing.T) {
 	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
-	g := NewGitHubService(env.Settings, "1", "test", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})), "")
+	privateKey := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	require.NoError(t, env.Settings.SetMany(ctx, map[string]string{GitHubSettingAppID: "1", GitHubSettingAppSlug: "test", GitHubSettingAppPrivateKey: privateKey}))
+	g := NewGitHubService(env.Settings, "", "", "", "")
 	g.SetChannelMessageRouter(r)
 	r.OpenNative(&EmailService{}, g, "")
 	var calls []string
@@ -436,6 +438,30 @@ func TestNativeChannelGitHubInstallations(t *testing.T) {
 		require.Equal(t, "Bearer "+strings.TrimPrefix(a.Connection.Account, "app:"), calls[len(calls)-1])
 	}
 	require.Len(t, calls, 2)
+
+	// Rendering cards should only consult local configuration.
+	g.httpClient.Transport = githubRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("unexpected GitHub request while rendering cards")
+		return nil, nil
+	})
+	checkCards := func(status string) {
+		t.Helper()
+		cards := r.NativeAccounts(ctx, p.ID)
+		require.Len(t, cards, 2)
+		for _, card := range cards {
+			require.Equal(t, status, card.Status)
+			require.Equal(t, status == "", card.Running)
+		}
+	}
+	checkCards("")
+	require.NoError(t, env.Settings.Set(ctx, GitHubSettingAppPrivateKey, ""))
+	checkCards("Disconnected")
+	require.NoError(t, env.Settings.SetMany(ctx, map[string]string{GitHubSettingAppPrivateKey: privateKey, GitHubSettingAppID: "2"}))
+	checkCards("Unverified")
+	require.NoError(t, env.Settings.SetMany(ctx, map[string]string{GitHubSettingAppID: "1", GitHubSettingAPIEndpoint: "https://enterprise.example.com/api/v3"}))
+	checkCards("Unverified")
+	require.NoError(t, env.Settings.Set(ctx, GitHubSettingAPIEndpoint, ""))
+	checkCards("")
 }
 
 func TestNativeChannelMailboxIgnoresStandaloneSettings(t *testing.T) {

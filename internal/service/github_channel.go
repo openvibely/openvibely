@@ -98,6 +98,31 @@ func (s *GitHubService) installationID(ctx context.Context) (string, error) {
 	}
 	return s.settingsRepo.Get(ctx, githubSettingInstallationID)
 }
+
+// Read the effective settings once per card list, without contacting GitHub.
+type githubAppIdentity struct {
+	appID, api string
+}
+
+func (s *GitHubService) localAppIdentity(ctx context.Context) *githubAppIdentity {
+	if s == nil || s.settingsRepo == nil {
+		return &githubAppIdentity{}
+	}
+	cfg, err := s.getAppConfig(ctx)
+	if err != nil || !cfg.isConfigured() {
+		return &githubAppIdentity{}
+	}
+	identity := &githubAppIdentity{appID: cfg.AppID}
+	if endpoint, err := s.settingsRepo.Get(ctx, GitHubSettingAPIEndpoint); err == nil {
+		identity.api, _ = personalGitHubAPIEndpoint(endpoint)
+	}
+	return identity
+}
+
+func (id *githubAppIdentity) matches(b gitBinding, account string) bool {
+	return id.appID != "" && id.appID == b.AppID && id.api != "" && id.api == b.API && b.Installation != "" && account == "app:"+b.Installation
+}
+
 func (s *GitHubService) bindGitHub(ctx context.Context, a channel.Action, repo *GitHubRepoRef, config string) (context.Context, error) {
 	var b gitBinding
 	o := a.Origin
@@ -110,16 +135,7 @@ func (s *GitHubService) bindGitHub(ctx context.Context, a channel.Action, repo *
 	}
 	bound := githubBound{action: a, api: b.API, installation: b.Installation}
 	if b.Installation != "" {
-		endpoint, err := s.settingsRepo.Get(ctx, GitHubSettingAPIEndpoint)
-		if err != nil {
-			return ctx, channel.ErrUnavailable
-		}
-		api, err := personalGitHubAPIEndpoint(endpoint)
-		if err != nil || api != b.API {
-			return ctx, channel.ErrUnavailable
-		}
-		cfg, err := s.getAppConfig(ctx)
-		if err != nil || cfg.AppID != b.AppID || !cfg.isConfigured() || o.Account != "app:"+b.Installation {
+		if !s.localAppIdentity(ctx).matches(b, o.Account) {
 			return ctx, channel.ErrUnavailable
 		}
 	} else {
