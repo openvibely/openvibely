@@ -237,13 +237,14 @@ func parsePersistedGitHubPullRequestURL(raw string, expectedPRNumber int, select
 	}
 	webBaseURL := "https://" + selectedHost
 	return &GitHubRepoRef{
-		Owner:      owner,
-		Name:       repo,
-		FullName:   owner + "/" + repo,
-		CloneURL:   fmt.Sprintf("%s/%s/%s.git", webBaseURL, owner, repo),
-		HTMLURL:    fmt.Sprintf("%s/%s/%s", webBaseURL, owner, repo),
-		ProjectID:  selectedRepo.ProjectID,
-		APIBaseURL: strings.TrimSpace(selectedRepo.APIBaseURL),
+		Owner:        owner,
+		Name:         repo,
+		FullName:     owner + "/" + repo,
+		CloneURL:     fmt.Sprintf("%s/%s/%s.git", webBaseURL, owner, repo),
+		HTMLURL:      fmt.Sprintf("%s/%s/%s", webBaseURL, owner, repo),
+		ProjectID:    selectedRepo.ProjectID,
+		ConnectionID: selectedRepo.ConnectionID,
+		APIBaseURL:   strings.TrimSpace(selectedRepo.APIBaseURL),
 	}, nil
 }
 

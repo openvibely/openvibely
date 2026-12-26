@@ -20,6 +20,7 @@ import (
 )
 
 type prFeedbackCall struct {
+	connectionID string
 	repoFullName string
 	apiBaseURL   string
 	prNumber     int
@@ -43,6 +44,7 @@ func (f *fakePRFeedbackProvider) GetAuthenticatedUserForRepo(ctx context.Context
 func (f *fakePRFeedbackProvider) ListPullRequestFeedback(ctx context.Context, repo *GitHubRepoRef, prNumber int) ([]GitHubPullRequestFeedback, error) {
 	call := prFeedbackCall{prNumber: prNumber}
 	if repo != nil {
+		call.connectionID = repo.ConnectionID
 		call.repoFullName = repo.FullName
 		call.apiBaseURL = repo.APIBaseURL
 	}
@@ -447,6 +449,7 @@ func TestGitHubPRFeedbackForwarderUsesEnterpriseHostAndAPIEndpoint(t *testing.T)
 		t.Fatalf("configure selected repository endpoint: %v", err)
 	}
 	selectedRepo := &parsedRepo
+	selectedRepo.ConnectionID = "selected-installation"
 	forwarder := NewGitHubPRFeedbackForwarder(provider, prRepo, feedbackRepo, authRepo)
 	result, err := forwarder.ForwardAuthorizedFeedback(ctx, project.ID, selectedRepo)
 	if err != nil {
@@ -455,7 +458,7 @@ func TestGitHubPRFeedbackForwarderUsesEnterpriseHostAndAPIEndpoint(t *testing.T)
 	if len(result.Forwarded) != 1 || result.Forwarded[0].TaskID != enterpriseTaskID {
 		t.Fatalf("forwarded = %#v, want only Enterprise PR feedback", result.Forwarded)
 	}
-	wantCalls := []prFeedbackCall{{repoFullName: "acme/widgets", apiBaseURL: "https://github.example.com/api/v3", prNumber: 42}}
+	wantCalls := []prFeedbackCall{{connectionID: selectedRepo.ConnectionID, repoFullName: "acme/widgets", apiBaseURL: "https://github.example.com/api/v3", prNumber: 42}}
 	if len(provider.calls) != len(wantCalls) || provider.calls[0] != wantCalls[0] {
 		t.Fatalf("provider calls = %#v, want %#v", provider.calls, wantCalls)
 	}
