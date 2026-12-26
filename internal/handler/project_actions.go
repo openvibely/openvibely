@@ -181,13 +181,15 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 		p.SkillMemoryPermissions = a.Knowledge
 	}
 
+	save := h.projectSvc.UpdateSettings
+	if limitSubmitted {
+		save = h.projectSvc.Update
+	}
 	if recloneGitHubRepo {
-		reclonedPath, normalizedURL, err := h.githubSvc.RecloneProjectRepo(ctx, p.ID, currentRepoPath, settings.RepoURL)
-		if err != nil {
-			return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error(), CloneError: true}, nil
-		}
-		p.RepoPath = reclonedPath
-		p.RepoURL = normalizedURL
+		err = h.githubSvc.RecloneProjectRepoAndSave(ctx, p.ID, currentRepoPath, settings.RepoURL, func(path, normalizedURL string) error {
+			p.RepoPath, p.RepoURL = path, normalizedURL
+			return save(ctx, p)
+		})
 	} else if settings.RepoSource == "github" {
 		p.RepoPath = currentRepoPath
 	} else if settings.PreserveLegacyLocalProject {
@@ -201,13 +203,12 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 	}
 	applog.Infof("[handler] UpdateProject id=%s name=%q repo_source=%q repo_path=%q repo_url=%q default_agent=%v max_workers=%v local_repo_path_enabled=%v legacy_local_project=%v", projectID, p.Name, settings.RepoSource, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, p.MaxWorkers, localRepoPathEnabled, settings.PreserveLegacyLocalProject)
 
-	save := h.projectSvc.UpdateSettings
-	if limitSubmitted {
-		save = h.projectSvc.Update
+	if !recloneGitHubRepo {
+		err = save(ctx, p)
 	}
-	if err := save(ctx, p); err != nil {
+	if err != nil {
 		applog.Infof("[handler] UpdateProject error: %v", err)
-		return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
+		return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error(), CloneError: recloneGitHubRepo}, nil
 	}
 	// Disabling a computer may stop it, so commit the project before touching it.
 	var result projectUpdateResult
