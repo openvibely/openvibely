@@ -142,7 +142,8 @@ func TestSharedDefinitionHTTPBlocksRealMutations(t *testing.T) {
 	}
 }
 
-func TestPluginInstallationRequiresServerAdmin(t *testing.T) {
+func pluginAdminFixture(t *testing.T) (*Handler, models.Principal, models.Principal) {
+	t.Helper()
 	tc := NewStoreTestContext(t)
 	h, ctx := tc.handler, t.Context()
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
@@ -157,6 +158,36 @@ func TestPluginInstallationRequiresServerAdmin(t *testing.T) {
 	admin := user.Principal
 	admin.IsServerAdmin = true // stale flag must be ignored
 	owner := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
+	return h, admin, owner
+}
+
+func TestPluginMarketplaceChangesRequireServerAdmin(t *testing.T) {
+	h, admin, owner := pluginAdminFixture(t)
+	e := echo.New()
+	e.Use(h.projectAccessBoundary)
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/agents/plugins/marketplaces"},
+		{http.MethodPost, "/agents/plugins/marketplaces/:name/update"},
+		{http.MethodDelete, "/agents/plugins/marketplaces/:name"},
+		{http.MethodPost, "/agents/plugins/marketplaces/reset-defaults"},
+	} {
+		e.Add(route.method, route.path, func(c echo.Context) error { return c.NoContent(http.StatusNoContent) })
+		path := strings.Replace(route.path, ":name", "community", 1)
+		for _, tc := range []struct {
+			actor models.Principal
+			want  int
+		}{{admin, http.StatusNotFound}, {owner, http.StatusNoContent}} {
+			rec := httptest.NewRecorder()
+			ctx := models.WithPrincipal(t.Context(), tc.actor)
+			e.ServeHTTP(rec, httptest.NewRequest(route.method, path, nil).WithContext(ctx))
+			require.Equal(t, tc.want, rec.Code, path)
+		}
+	}
+}
+
+func TestPluginInstallationRequiresServerAdmin(t *testing.T) {
+	h, admin, owner := pluginAdminFixture(t)
+	ctx := t.Context()
 	calls := stubPluginOperations(t)
 	e := echo.New()
 	e.Use(h.projectAccessBoundary)
