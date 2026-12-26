@@ -83,29 +83,26 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
 	if scrollStability {
 		count = 25
 	}
+	// Scroll tests prepend four pages of five executions. Keep multiple tools
+	// in every row without building the unrelated large cached transcript.
+	output := strings.Repeat("A paragraph of **formatted text**.\n\n", 20)
+	if scrollStability {
+		output = strings.Repeat("**Progress**\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 12)
+	}
 	for i := 0; i < count; i++ {
-		samples = append(samples, sample{fmt.Sprintf("Prompt %d", i), strings.Repeat("A paragraph of **formatted text**.\n\n", 20)})
+		samples = append(samples, sample{fmt.Sprintf("Prompt %d", i), output})
 	}
-	samples[len(samples)-1].Output = strings.Repeat("**Progress**\n[Using tool: shell | echo example]\n[Tool shell done]\n"+strings.Repeat("tool output line\n", 100)+"[/Tool]\n", 120) + "Final answer.\n"
-
-	if mode == "fold" {
+	switch {
+	case mode == "fold":
 		samples[len(samples)-1].Output = strings.Repeat("[Using tool: shell | echo compact]\n[Tool shell done]\n"+strings.Repeat("compact tool output\n", 100)+"[/Tool]\n", 160) + strings.Repeat("Final answer paragraph.\n\n", 30)
-	}
-
-	if nativeWheel {
+	case nativeWheel:
 		for i := range samples {
 			samples[i].Output = strings.Repeat("Assistant progress.\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 40)
 		}
-	}
-
-	if hiddenRow {
+	case hiddenRow:
 		samples[len(samples)-1].Output = strings.Repeat("Large **paragraph**.\n\n", 4000) + strings.Repeat("Tail progress paragraph.\n\n[Using tool: shell | echo tail]\n[Tool shell done]\nsmall result\n[/Tool]\n", 60) + "Latest message."
-	}
-
-	if scrollStability {
-		for i := range samples {
-			samples[i].Output = strings.Repeat("**Progress**\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 40)
-		}
+	case !scrollStability:
+		samples[len(samples)-1].Output = strings.Repeat("**Progress**\n[Using tool: shell | echo example]\n[Tool shell done]\n"+strings.Repeat("tool output line\n", 100)+"[/Tool]\n", 120) + "Final answer.\n"
 	}
 
 	for i, s := range samples {
