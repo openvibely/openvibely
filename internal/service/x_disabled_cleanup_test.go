@@ -78,7 +78,7 @@ func TestXDisabledCleanup(t *testing.T) {
 				require.Empty(t, rows)
 				return
 			case "restart", "throttled":
-				restarted := NewXAccounts(x.db, x.base, xfixture.Key, xfixture.Redirect, api)
+				restarted := OpenXAccounts(t.Context(), x.db, x.base, xfixture.Redirect, xfixture.LoadKey, api)
 				restarted.SetAlertService(x.alerts)
 				x = restarted
 				if mode == "throttled" {
@@ -195,7 +195,7 @@ func TestXUnconfirmedSubscriptionCleanup(t *testing.T) {
 			rows, err := x.alerts.ListByProject(ctx, o.Project, 10)
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
-			restart := NewXAccounts(x.db, x.base, xfixture.Key, xfixture.Redirect, api)
+			restart := OpenXAccounts(t.Context(), x.db, x.base, xfixture.Redirect, xfixture.LoadKey, api)
 			restart.SetAlertService(x.alerts)
 			pending, err := restart.db.XPendingRemovals(ctx)
 			require.NoError(t, err)
@@ -262,7 +262,7 @@ func TestXDeleteNotFoundRequiresConfirmation(t *testing.T) {
 		pending, err := x.db.XPendingRemovals(ctx)
 		require.NoError(t, err)
 		require.Len(t, pending, 1)
-		restart := NewXAccounts(x.db, x.base, xfixture.Key, xfixture.Redirect, api)
+		restart := OpenXAccounts(t.Context(), x.db, x.base, xfixture.Redirect, xfixture.LoadKey, api)
 		restart.SetAlertService(x.alerts)
 		require.Equal(t, i == 2, restart.retryDisabledCleanup(ctx, pending[0]).IsZero())
 	}
@@ -349,7 +349,7 @@ func TestXDisabledCleanupPermanentRejection(t *testing.T) {
 	result, err := x.Manage(ctx, o.Project, XManage{Operation: "disable", Connection: g.C.ID, Revision: g.C.Revision})
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{"disabled": true, "unsubscribed": false}, result)
-	restart := NewXAccounts(x.db, x.base, xfixture.Key, xfixture.Redirect, api)
+	restart := OpenXAccounts(t.Context(), x.db, x.base, xfixture.Redirect, xfixture.LoadKey, api)
 	restart.SetAlertService(x.alerts)
 	pending, err := restart.db.XPendingRemovals(ctx)
 	require.NoError(t, err)

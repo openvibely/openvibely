@@ -2,11 +2,25 @@
 
 You supply and fund an [X developer app](https://developer.x.com/). Check [current pricing](https://docs.x.com/x-api/getting-started/pricing), endpoint access and spending controls there before connecting. Each X identity grants access separately. You can reuse one app for several identities in the same organization. Use a dedicated app for OpenVibely so other subscribers do not generate unexpected stream charges.
 
-## Configure the server
+## Connect an account
 
-1. Enable OAuth 2.0 user authentication in the developer console. Register the exact callback URL, including the port. Set `OV_X_REDIRECT_URI` on the OpenVibely server to that URL. Use `https://your-host/channels/x/oauth/callback` for web access or a fixed loopback address such as `http://127.0.0.1:9111/channels/x/oauth/callback` on desktop. Use the same origin and browser throughout. Preserve the original Host header at a reverse proxy and exclude callback query strings and request bodies from logs.
-2. Set `OV_X_GRANT_KEY` to a persistent base64-encoded 32-byte random key, for example from `openssl rand -base64 32`. Store it separately from database backups. Losing or replacing the key makes the encrypted app credentials and grants unreadable. Restart the server with both variables available.
-3. As an organization administrator with project access, open **Settings → Channels → Connections** and choose the project. After sign-in, manage authorized senders in Channels. These OAuth 2.0 endpoints require the local SQLite service. Keep credentials out of chat, tasks and URLs.
+1. As an organization administrator with project access, open **Settings → Channels → Connections → Add X** and select your project. Copy **Callback URL for X app registration**. A fresh local installation needs no X environment variables.
+2. Enable OAuth 2.0 user authentication in your X developer app. Register the displayed URL exactly, including the port and `/channels/x/oauth/callback`. Use the same browser and origin throughout sign-in. If a local port changes, update the registered URL or use a fixed port.
+3. Enter your app details and spending limits in Channels and complete sign-in. Manage authorized senders there afterward. Keep secrets out of chat, tasks and URLs.
+
+### Desktop sign-in
+
+Keep the X settings dialog open while you sign in. The desktop app opens your system browser at the registered callback origin, then redirects you to X. If OpenVibely asks you to log in, use the same OpenVibely account as in the desktop app. Finish within ten minutes and return to the app. Channels refreshes automatically. If you closed the dialog, reopen Channels to see the result.
+
+Only register `/channels/x/oauth/callback` with X. The single-use `/channels/x/oauth/continue` link is for the browser handoff. Keep its query string out of logs alongside the OAuth callback query string.
+
+## Server configuration and recovery
+
+- **Callback URL.** `OV_X_REDIRECT_URI` overrides the entire URL. Otherwise OpenVibely uses `APP_BASE_URL` or, when unset, the local listener at `http://127.0.0.1:<actual-port>`. Use HTTPS for remote deployments. Plain HTTP is accepted only on `127.0.0.1` or `[::1]`. Use an origin without a path for `APP_BASE_URL`, such as `https://ov.example.com`. An explicit callback must end at `/channels/x/oauth/callback` with no query or fragment. Restart after changing settings.
+- **HTTPS proxy.** Preserve the public Host, overwrite `X-Forwarded-Proto` with `https`, and set `AUTH_TRUSTED_PROXIES` to the direct proxy addresses or CIDRs only. Exclude callback query strings and request bodies from logs. Request headers never determine the registered URL.
+- **Encryption.** At initial X startup on a fresh database, OpenVibely creates a random 32-byte key in `x-grant.key` under the app data directory (`OPENVIBELY_APP_DATA_DIR` if set). Keep the directory private and persistent. On Unix the file must be owner-only (mode `0600`). Back up the key securely and separately from the database. If your filesystem cannot create hard links, configure the key explicitly before connecting.
+- **Explicit key.** `OV_X_GRANT_KEY` takes precedence over the file. For a new installation you can supply a persistent base64-encoded 32-byte random key, for example from `openssl rand -base64 32`. Changing the key does not re-encrypt existing grants. For existing credentials, restore the original file or original variable and restart. OpenVibely will not overwrite a bad file or generate a replacement for existing data. Lost keys cannot be recovered from the database.
+- **Local services.** X requires the project's local SQLite service. If services are paused, enable local services on the hosting server. Authorized administrators can still list saved accounts and inspect the form while setup is blocked. `GET /channels/x/accounts?project_id=…` returns an account array with the callback in `X-OV-X-Callback` when available and a setup diagnostic in `X-OV-X-Setup-Error` when blocked.
 
 ## Token renewal
 

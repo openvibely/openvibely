@@ -21,6 +21,7 @@ templ xConsentForm(project string, projects []models.Project) {
 				}
 			</select>
 		</label>
+		<p class="text-error text-sm" role="alert" data-x-setup-error hidden></p>
 		<fieldset disabled class="space-y-3 min-w-0" data-x-fields>
 			<label data-x-account>Account<select class="select select-bordered select-sm w-full" name="account"><option value="">New account</option></select></label>
 			<div data-x-controls class="flex flex-wrap gap-2">
@@ -40,6 +41,10 @@ templ xConsentForm(project string, projects []models.Project) {
 				<label class="flex items-center gap-2" hidden><input type="checkbox" name="Assigned" class="checkbox checkbox-sm"/> Assigned</label>
 			</div>
 			<div class="divider">OAuth 2.0 with PKCE</div>
+			<label class="block" data-x-callback hidden>
+				Callback URL for X app registration
+				<input class="input input-bordered input-sm w-full font-mono" type="text" readonly onclick="this.select()"/>
+			</label>
 			<label>Client ID<input class="input input-bordered w-full" name="Client" list="x-apps" required/></label>
 			<datalist id="x-apps"></datalist>
 			<div data-x-secrets>

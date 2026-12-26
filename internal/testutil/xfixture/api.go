@@ -16,8 +16,9 @@ import (
 )
 
 const Redirect = "http://127.0.0.1:9111/channels/x/oauth/callback"
-const Key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 const Scopes = "tweet.read users.read offline.access tweet.write dm.read dm.write bookmark.read bookmark.write follows.write media"
+
+func LoadKey(bool) (string, error) { return "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", nil }
 
 type API struct {
 	mu            sync.Mutex
