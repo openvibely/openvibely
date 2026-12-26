@@ -517,9 +517,10 @@ func (c *AutomationCompiler) scheduleFromNode(taskID string, node models.Automat
 }
 
 type AutomationLifecycleService struct {
-	repo         persistence.AutomationStore
-	scheduleRepo persistence.ScheduleStore
-	taskSvc      automationTaskMutationService
+	wakeDispatcher func()
+	repo           persistence.AutomationStore
+	scheduleRepo   persistence.ScheduleStore
+	taskSvc        automationTaskMutationService
 }
 
 func NewAutomationLifecycleService(repo persistence.AutomationStore, scheduleRepo persistence.ScheduleStore, taskSvc ...automationTaskMutationService) *AutomationLifecycleService {
@@ -530,11 +531,21 @@ func NewAutomationLifecycleService(repo persistence.AutomationStore, scheduleRep
 	return service
 }
 
+// SetDispatchWake configures the local dispatcher before requests are served.
+// Periodic polling still covers restarts and launches from other processes.
+func (s *AutomationLifecycleService) SetDispatchWake(wake func()) {
+	s.wakeDispatcher = wake
+}
+
 func (s *AutomationLifecycleService) RunNow(ctx context.Context, projectID, automationID string) ([]models.AutomationInvocation, []models.AutomationDispatch, error) {
 	if s == nil || s.repo == nil {
 		return nil, nil, errors.New("automation lifecycle service is unavailable")
 	}
-	return s.repo.ClaimManualAutomationRun(ctx, projectID, automationID, time.Now().UTC())
+	invocations, dispatches, err := s.repo.ClaimManualAutomationRun(ctx, projectID, automationID, time.Now().UTC())
+	if err == nil && len(dispatches) > 0 && s.wakeDispatcher != nil {
+		s.wakeDispatcher()
+	}
+	return invocations, dispatches, err
 }
 
 func (s *AutomationLifecycleService) Pause(ctx context.Context, projectID, automationID string) error {
