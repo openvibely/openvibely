@@ -556,6 +556,7 @@ func (s *LLMService) taskControlRuntimeTools(task models.Task) *llmcontracts.Run
 		}
 	}
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
+		XAccounts:         xAccountsFromRouter(s.channelMessageRouter),
 		OnAgentSaved:      s.taskSvc.notifyAgentSaved,
 		GitHubConnection:  personalGitHubStatusProvider(s.gitCredentials),
 		ProjectID:         task.ProjectID,

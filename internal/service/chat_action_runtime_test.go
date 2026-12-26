@@ -4186,3 +4186,40 @@ func TestConcurrentProjectChatAdmission(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 }
+
+func TestChannelServiceListChannelsManagedX(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, auth, project, other := setupXServiceTestWithStores(t, env)
+	ctx, x, _, grant, _ := setupXGrant(t, env, base, project.ID, time.Hour)
+	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "77", ApplicationUserID: models.BootstrapUserID}))
+	require.NoError(t, x.router.ReloadConnections(ctx))
+	require.Eventually(t, func() bool { return x.router.manager.Status(grant.C.ID, time.Hour).State == "ready" }, 3*time.Second, 10*time.Millisecond)
+	slack := NewSlackService(env.Settings, env.Projects, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	discord := NewDiscordService(env.Settings, env.Projects, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	telegram := &TelegramService{settingsRepo: env.Settings, projectRepo: env.Projects}
+	slack.SetChannelMessageRouter(x.router)
+	discord.SetChannelMessageRouter(x.router)
+	telegram.SetChannelMessageRouter(x.router)
+	check := func(projectID string, configured, connected bool, count int) {
+		t.Helper()
+		for name, handlers := range map[string]map[string]chatcontrol.RuntimeActionHandler{
+			"slack":    slack.slackActionHandlers(projectID, slackActionContext{}, nil),
+			"discord":  discord.discordActionHandlers(projectID, discordActionContext{}, nil),
+			"telegram": telegram.telegramActionHandlers(projectID, 1001, 2002, nil),
+		} {
+			out, err := handlers["list_channels"](ctx, json.RawMessage(`{}`))
+			require.NoError(t, err, name)
+			var result channelStatusActionResponse
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			require.Equal(t, configured, result.X.Configured, name)
+			require.Equal(t, connected, result.X.Connected, name)
+			require.Equal(t, count, result.X.AuthorizedUserCount, name)
+			require.NotContains(t, out, "refresh-11")
+		}
+	}
+	check(project.ID, true, true, 1)
+	check(other.ID, false, false, 0)
+	_, err := x.Manage(ctx, project.ID, XManage{Operation: "disable", Connection: grant.C.ID, Revision: grant.C.Revision})
+	require.NoError(t, err)
+	check(project.ID, true, false, 1)
+}

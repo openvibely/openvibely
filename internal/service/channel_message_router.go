@@ -87,6 +87,7 @@ type outboundTelegramAuthorizedUserStore interface {
 
 type ChannelMessageRouter struct {
 	issueStore      persistence.AutomationStore
+	xAccounts       *XAccounts
 	xAccount        string
 	task, execution string
 	scheduledRun    bool

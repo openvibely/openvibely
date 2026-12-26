@@ -389,8 +389,7 @@ type channelUtilityActionHandlerOptions struct {
 	TelegramAuthRepo          telegramAuthCountByProjectStore
 	DiscordStatus             func(context.Context) (DiscordConnectionStatus, error)
 	DiscordAuthRepo           persistence.DiscordAuthStore
-	XStatus                   func() XConnectionStatus
-	XAuthRepo                 persistence.XAuthStore
+	XAccounts                 *XAccounts
 	EmailStatus               func(context.Context) EmailConnectionStatus
 	EmailAuthRepo             persistence.EmailAuthStore
 	WebhookRepo               persistence.WebhookStore
@@ -1092,6 +1091,13 @@ type channelTargetStatusActionSummary struct {
 	MessagingAvailable            bool `json:"messaging_available"`
 }
 
+func xAccountsFromRouter(router *ChannelMessageRouter) *XAccounts {
+	if router == nil {
+		return nil
+	}
+	return router.xAccounts
+}
+
 func channelTargetsFromRouter(router *ChannelMessageRouter) channelTargetStore {
 	if router == nil {
 		return nil
@@ -1139,9 +1145,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 				input.Discord = status
 			}
 		}
-		if opts.XStatus != nil {
-			input.X = opts.XStatus()
-		}
+		input.X = opts.XAccounts.ProjectStatus(ctx, projectID)
 		if opts.EmailStatus != nil {
 			input.Email = opts.EmailStatus(ctx)
 			input.EmailStatusProvided = true
@@ -1162,8 +1166,8 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 				input.AuthorizationCounts.DiscordUsers = count
 			}
 		}
-		if opts.XAuthRepo != nil {
-			if count, err := opts.XAuthRepo.CountByProject(ctx, projectID); err == nil {
+		if opts.XAccounts != nil && opts.XAccounts.base.authRepo != nil {
+			if count, err := opts.XAccounts.base.authRepo.CountByProject(ctx, projectID); err == nil {
 				input.AuthorizationCounts.XUsers = count
 			}
 		}

@@ -221,7 +221,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		list, err := h.xAccounts.List(ctx, p.ID)
 		require.NoError(t, err)
 		for _, a := range list {
-			require.Equal(t, a.Connection.Account != "11", xAccountConnected(a))
+			require.Equal(t, a.Connection.Account != "11", a.Connected())
 		}
 		rows, err := env.Alerts.ListByProject(ctx, p.ID, 10)
 		require.NoError(t, err)
@@ -248,7 +248,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.Empty(t, rows)
 		require.Eventually(t, func() bool {
 			current, e := h.xAccounts.List(ctx, p.ID)
-			return e == nil && len(current) == 2 && xAccountConnected(current[0]) && xAccountConnected(current[1])
+			return e == nil && len(current) == 2 && current[0].Connected() && current[1].Connected()
 		}, 3*time.Second, 10*time.Millisecond)
 		return
 	}
