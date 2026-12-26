@@ -70,9 +70,17 @@ templ TaskServerSwitch(taskID, projectID string) {
      const alreadyOpen=window.openVibelyTaskTabs?.hasTask?.(target);
      const drafts=window._taskThreadDrafts=window._taskThreadDrafts||{};
      const key='task-thread-draft-'+target;
+     const storageKey=workspacePrefix+'openvibely-'+key;
+     if(alreadyOpen&&drafts[key]===undefined){
+      try{drafts[key]=sessionStorage.getItem(storageKey)??undefined;}catch(_){}
+     }
      if(!alreadyOpen||!(input?.value??drafts[key])){
       const text=form?.querySelector('[name="message"]')?.value||'';
       drafts[key]=text===sentText?'':text;
+      try{
+       if(drafts[key])sessionStorage.setItem(storageKey,drafts[key]);
+       else sessionStorage.removeItem(storageKey);
+      }catch(_){}
       if(input&&input.value!==drafts[key]){
        input.value=drafts[key];
        input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -295,7 +303,11 @@ templ TaskServerSwitch(taskID, projectID string) {
        }
       }
      }
-     if(accepted){try{sessionStorage.removeItem(pendingKey);}catch(_){} window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
+     if(accepted){
+      const sourceKey='task-thread-draft-'+root.dataset.taskId;
+      window._taskThreadDrafts[sourceKey]='';
+      try{sessionStorage.removeItem(pendingKey);sessionStorage.removeItem(workspacePrefix+'openvibely-'+sourceKey);}catch(_){}
+     }
      const inPane=root.closest('[data-task-pane]');
      const updated=window.openVibelyTaskTabs?.moveTask(root.dataset.taskId,id,xhr.getResponseHeader('X-Task-Handoff-Project'));
      if(inPane){

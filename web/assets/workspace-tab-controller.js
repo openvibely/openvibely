@@ -901,11 +901,24 @@
             if (pickers.some(node => node.dataset.taskId === taskID)) return;
             const destination = pickers.find(node => node.dataset.taskId === targetID)?.closest('form');
             const input = destination?.querySelector('[name="message"]');
-            const drafts = window._taskThreadDrafts;
+            const drafts = window._taskThreadDrafts ||= {};
             const from = 'task-thread-draft-' + taskID, to = 'task-thread-draft-' + targetID;
-            if (drafts?.[from] && !(input?.value || drafts[to])) {
+            const draftPrefix = workspaceKey + 'openvibely-';
+            // A move notification can arrive after a reload, before either editor mounts.
+            for (const key of [from, to]) {
+                if (drafts[key] !== undefined) continue;
+                try {
+                    const saved = sessionStorage.getItem(draftPrefix + key);
+                    if (saved !== null) drafts[key] = saved;
+                } catch (_) {}
+            }
+            if (drafts[from] && !(input?.value || drafts[to])) {
                 drafts[to] = drafts[from];
                 delete drafts[from];
+                try {
+                    sessionStorage.setItem(draftPrefix + to, drafts[to]);
+                    sessionStorage.removeItem(draftPrefix + from);
+                } catch (_) {}
                 if (input) {
                     input.value = drafts[to];
                     input.dispatchEvent(new Event('input', {bubbles: true}));

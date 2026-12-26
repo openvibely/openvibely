@@ -475,7 +475,8 @@ const workspaceTabsRealBrowserScript = `
  for(const i of [0,1]) {
   input(i).value='unsent-'+i;input(i).dispatchEvent(new Event('input',{bubbles:true}));
   const key='task-thread-draft-'+refs[i].task_id;
-  if(sessionStorage.getItem(key)!==null)throw Error('draft written to session storage');
+  if(sessionStorage.getItem(key)!==null)throw Error('draft written to legacy key');
+  if(sessionStorage.getItem(openVibelyWorkspacePrefix+'openvibely-'+key)!=='unsent-'+i)throw Error('missing scoped task draft');
   sessionStorage.setItem(key,'legacy draft'); // Older versions persisted drafts across reloads.
  }
  // Persist selection with the remote task focused, then restore the actual URL.
@@ -484,7 +485,7 @@ const workspaceTabsRealBrowserScript = `
  location.reload();return;
  }
  await wait(()=>form(0)&&form(1),'both owners restored after reload');
- if(input(0).value||input(1).value)throw Error('reload restored unsent task text');
+ if(input(0).value!=='unsent-0'||input(1).value!=='unsent-1')throw Error('reload lost or mixed task drafts');
  if(!openVibelyTaskTabs.snapshot().tabs.some(tab=>tab.id===openVibelyTaskTabs.snapshot().selected&&tab.kind==='split'&&tab.focused_task_id===refs[1].task_id))throw Error('remote pair selection not persisted');
  const control=(i,role)=>window.taskPaneElement(root(i),role);
  input(0).dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));input(0).focus();document.querySelector('[data-task-group-toggle]:not([hidden])').click();

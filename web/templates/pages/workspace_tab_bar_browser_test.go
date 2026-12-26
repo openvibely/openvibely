@@ -2163,13 +2163,9 @@ sessionStorage.setItem('openvibely-task-thread-attachments-` + movedID + `-paste
 			if deletedSide == "external-inactive-existing" {
 				want = "destination draft"
 			}
-			wantText := want
-			if deletedSide == "external-missed" {
-				wantText = "" // Typed drafts are memory-only. Pasted attachments survive reload.
-			}
-			b.waitFor("moved draft text", `document.querySelector('[data-task-pane] [name=message]')?.value`, wantText)
+			b.waitFor("moved draft text", `document.querySelector('[data-task-pane] [name=message]')?.value`, want)
 			b.waitFor("moved pasted text", `String(document.querySelector('[data-task-pane] .ov-paste-title')?.textContent.startsWith('`+want+`'))`, "true")
-			if deletedSide == "external-inactive" && b.evaluate(`String(!Object.hasOwn(_taskThreadDrafts,sourceKey) && !_ovPasteDrafts[pasteKey] && !sessionStorage.getItem(pasteKey))`) != "true" {
+			if deletedSide == "external-inactive" && b.evaluate(`String(!Object.hasOwn(_taskThreadDrafts,sourceKey) && !sessionStorage.getItem('openvibely-'+sourceKey) && !_ovPasteDrafts[pasteKey] && !sessionStorage.getItem(pasteKey))`) != "true" {
 				t.Fatal("transferred draft still stored under old task ID")
 			}
 			return

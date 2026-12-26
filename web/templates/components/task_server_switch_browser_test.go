@@ -113,6 +113,7 @@ setTimeout(async()=>{try{
   if(url!='/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat')throw Error('wrong destination URL');
   if(!messages.textContent.includes('Existing conversation'))throw Error('conversation cleared before navigation');
   if(window._taskThreadDrafts['task-thread-draft-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']!==(accepted&&!mini?'':'Keep my prompt'))throw Error('wrong destination draft');
+  if(sessionStorage.getItem(prefix+'openvibely-task-thread-draft-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')!==(accepted&&!mini?null:'Keep my prompt'))throw Error('wrong stored destination draft');
   const draft=window._chatPendingAttachmentStates['openvibely-task-thread-attachments-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'];
   const expectedSession=mini?'unsent-session':'new-session';
   if(mini && (window._chatPendingAttachmentStates[sourceKey]||sessionStorage.getItem(prefix+sourceKey)))throw Error('stale source draft');
