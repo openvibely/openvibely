@@ -275,14 +275,20 @@ func TestXMentionInboxTransaction(t *testing.T) {
 			var count int
 			require.NoError(t, db.QueryRow(`SELECT count(*) FROM x_mention_inbox`).Scan(&count))
 			require.Zero(t, count)
-			if op != "disconnect" {
-				g.C.Revision++
-				g.C.Config = c.Config
-				require.NoError(t, s.XCommit(ctx, project, g, false, false))
+			g.C.Revision++
+			g.C.Config = c.Config
+			require.NoError(t, s.XCommit(ctx, project, g, false, false))
+			g, err = s.XLoad(ctx, c.ID)
+			require.NoError(t, err)
+			if op == "disable" {
+				require.False(t, g.C.Enabled, "saving a paused account must not restart intake")
+				require.Error(t, s.Acquire(ctx, g.C, "live"))
+				require.NoError(t, s.XSwitch(ctx, project, c.ID, g.C.Revision, "enable"))
 				g, err = s.XLoad(ctx, c.ID)
 				require.NoError(t, err)
-				require.NoError(t, s.Acquire(ctx, g.C, "live"))
 			}
+			require.True(t, g.C.Enabled)
+			require.NoError(t, s.Acquire(ctx, g.C, "live"))
 		})
 	}
 }

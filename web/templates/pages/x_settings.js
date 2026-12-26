@@ -159,7 +159,7 @@
       if (callbackStatus === 'reload_failed') {
         notify('Account authorized, but the connection failed to start.', true);
       } else if (callbackStatus === 'connected' && a) {
-        notify('Connected @' + a.Connection.DisplayName);
+        notify(a.Connection.Enabled ? 'Connected @' + a.Connection.DisplayName : `Saved @${a.Connection.DisplayName} · Disabled`);
       } else if (callbackStatus) {
         notify('X authorization failed', true);
       }

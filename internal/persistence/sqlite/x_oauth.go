@@ -137,7 +137,10 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 				}
 			}
 		} else {
-			if err = channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET revision=revision+1,enabled=1,display_name=?,config=? WHERE id=? AND revision=? AND scope=? AND account=?`, c.DisplayName, c.Config, id, c.Revision, c.Scope, c.Account)); err != nil {
+			// Reconnect a cleared grant, but preserve an explicit pause on a saved account.
+			if err = channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET revision=revision+1,
+ enabled=enabled OR EXISTS(SELECT 1 FROM x_grants WHERE connection=channel_connections.id AND length(sealed)=0),
+ display_name=?,config=? WHERE id=? AND revision=? AND scope=? AND account=?`, c.DisplayName, c.Config, id, c.Revision, c.Scope, c.Account)); err != nil {
 				return err
 			}
 			if _, err = q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, id); err != nil {
