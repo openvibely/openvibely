@@ -55,6 +55,13 @@ func TestChannelPermissionsBrowser(t *testing.T) {
 	}}}}, true)
 	require.NoError(t, err)
 	require.NoError(t, db.RecordMember(ctx, origin, "inbound.sender", channel.Member{ID: "300", RunAs: actor.UserID}, true))
+	// Reverify an existing sender under a different application user.
+	now := time.Now().Unix()
+	require.NoError(t, env.Organizations.CreateInvitation(ctx, actor.UserID, "invite", "invite-token", "admin", now+600))
+	_, err = env.Organizations.AcceptInvitation(ctx, "invite-token", now, models.Account{UserID: "sarah", Username: "sarah", PasswordHash: "fixture"}, "", "")
+	require.NoError(t, err)
+	require.NoError(t, db.RecordMember(ctx, origin, "inbound.sender", channel.Member{ID: "200", RunAs: actor.UserID}, true))
+	require.NoError(t, db.RecordMember(ctx, origin, "inbound.sender", channel.Member{ID: "200", RunAs: "sarah"}, false))
 	const route = "/channels/permissions"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -174,7 +181,15 @@ const permissionBrowserChecks = `<script>
   click('Defaults');assert(!q('.cp-check'),'defaults selection');click('Accounts');click('Save changes');await wait(()=>q('[data-save]').hidden);
   sender(4).click();
   assert(q('.cp-popup output[aria-label="Run as for 300"]').value==='Unverified','revoked sender shown as verified');
-  assert(q('.cp-popup output[aria-label="Run as for 200"]').value==='local-owner','verified sender lost Run as');
+  const runAs200=()=>q('.cp-popup output[aria-label="Run as for 200"]').value;
+  assert(runAs200()==='Unverified','stale sender shown as verified');
+  q('[aria-label="Remove 200"]').click();q('.cp-popup input').value='200';click('Add');
+  await wait(()=>runAs200()==='sarah');click('Done');await wait(()=>!q('[data-save]').hidden);
+  click('Save changes');await wait(()=>q('[data-save]').hidden);
+  const [saved]=await (await fetch(location.href+'&provider=discord')).json();
+  const members=saved.accounts.find(a=>a.id==='account04').values['inbound.sender'].members;
+  assert(members.find(m=>m.id==='200').run_as==='sarah','reassigned sender was not saved');
+  sender(4).click();assert(runAs200()==='sarah','verified sender lost Run as');
   const filter=q('.cp-popup input'),otherHidden=()=>q('.cp-popup [aria-label="Remove 100"]').parentElement.hidden;
   const heading=()=>q('.cp-popup strong').textContent;
   filter.value='20';filter.dispatchEvent(new Event('input'));

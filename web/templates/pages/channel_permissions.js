@@ -491,13 +491,14 @@
     const customLists = targets.filter((r) => r.a.id && f.list && !r.a.values[key].inherits_list);
     const original = multi ? [] : v.members || [];
     const members = original.slice();
+    const rebind = new Set();
     function listEdits() {
       // Leave unchanged members and their verified assignments untouched.
       const before = new Set(original.map((m) => m.id));
       const after = new Set(members.map((m) => m.id));
       const edits = [];
       for (const [operation, from, to] of [['remove', before, after], ['add', after, before]]) {
-        const delta = [...from].filter((id) => !to.has(id)).map((id) => ({ id }));
+        const delta = [...from].filter((id) => !to.has(id) || rebind.has(id)).map((id) => ({ id }));
         if (delta.length) edits.push({ p, edit: { ids: [a.id], field: key, op: operation, members: delta } });
       }
       return edits;
@@ -586,12 +587,14 @@
         const ids = new Set(subset.map((r) => r.a.id));
         const edits = changes.find((c) => c.provider === p.provider)?.edits || [];
         const edit = { ids: [...ids], field: key, op: op || 'add', members: [{ id }] };
+        const previewEdits = [...edits];
+        if (rebind.has(id)) previewEdits.push({ ...edit, op: 'remove' });
         // Simulate the confirmed replacement only in this read-only preview.
         // Done still requires confirmation before staging a destructive edit.
         if (op === 'replace') edit.confirm = true;
         const [preview] = await request({
           preview: true,
-          changes: [{ provider: p.provider, version: p.version, edits: [...edits, edit] }],
+          changes: [{ provider: p.provider, version: p.version, edits: [...previewEdits, edit] }],
         });
         const values = a.id
           ? preview.accounts.filter((account) => ids.has(account.id)).map((account) => account.values)
@@ -617,7 +620,7 @@
           const row = el('div', null, 'cp-line');
           row.append(el('span', m.id));
           if (key === 'inbound.sender' && op !== 'remove') {
-            const unverified = !multi && v.unverified_ids?.includes(m.id);
+            const unverified = !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id);
             const binding = el('output', unverified ? 'Unverified' : m.run_as ? userLabel(m.run_as) : 'Checking…');
             binding.setAttribute('aria-label', 'Run as for ' + m.id);
             row.append('Run as', binding);
@@ -637,7 +640,11 @@
       function add() {
         const id = input.value.trim();
         if (!id) return;
-        if (!members.some((m) => m.id === id)) members.push({ id });
+        if (!members.some((m) => m.id === id)) {
+          // Re-adding a stale sender must resolve the current binding, even if the ID is unchanged.
+          if (!multi && v.unverified_ids?.includes(id)) rebind.add(id);
+          members.push({ id });
+        }
         input.value = '';
         draw();
         input.focus();
