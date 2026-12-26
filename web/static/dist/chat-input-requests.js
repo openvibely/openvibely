@@ -21,6 +21,8 @@
 
   function showChatInputQuestion(card, index) {
     if (!card) return;
+    // An earlier pointer selection must not advance after keyboard navigation.
+    clearTimeout(card._chatInputAdvanceTimer);
     var groups = Array.prototype.slice.call(card.querySelectorAll('[data-chat-input-question-index]'));
     if (!groups.length) return;
     var nextIndex = Math.max(0, Math.min(Number(index) || 0, groups.length - 1));
@@ -122,7 +124,7 @@
     return chatInputRequestAnswers(card).length === card.querySelectorAll('[data-chat-input-question-id]').length;
   }
 
-  function selectChatInputOption(button) {
+  function selectChatInputOption(button, fromKeyboard) {
     if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
     var card = button.closest('[data-chat-input-request-id]');
     var fieldset = button.closest('[data-chat-input-question-id]');
@@ -136,18 +138,24 @@
                             }
                             var status = card.querySelector('[role="status"]');
     if (status) status.classList.add('hidden');
-    showChatInputQuestion(card, Number(card.getAttribute('data-current-question-index') || 0));
+    var currentIndex = Number(card.getAttribute('data-current-question-index') || 0);
+    var next = card.querySelector('[data-chat-input-question-index="' + (currentIndex + 1) + '"]');
+    // Keep pointer feedback visible. For keyboard answers, move focus
+    // immediately so the next Tab lands in the new question.
+    if (fromKeyboard && next && !isCustom) {
+      showChatInputQuestion(card, currentIndex + 1);
+      var option = next.querySelector('[data-chat-input-option][aria-pressed="true"]') || next.querySelector('[data-chat-input-option]');
+      if (option) option.focus();
+      return;
+    }
+    showChatInputQuestion(card, currentIndex);
     if (isCustom) {
       var customInput = fieldset.querySelector('[data-chat-input-custom-answer]');
       if (customInput) customInput.focus();
-    } else {
-      var currentIndex = Number(card.getAttribute('data-current-question-index') || 0);
-      var questionCount = card.querySelectorAll('[data-chat-input-question-index]').length;
-      if (currentIndex < questionCount - 1) {
-        window.setTimeout(function() {
-          if (card.getAttribute('data-current-question-index') === String(currentIndex)) showChatInputQuestion(card, currentIndex + 1);
-        }, 300);
-      }
+    } else if (next) {
+      card._chatInputAdvanceTimer = window.setTimeout(function() {
+        if (card.getAttribute('data-current-question-index') === String(currentIndex)) showChatInputQuestion(card, currentIndex + 1);
+      }, 300);
     }
   }
 
@@ -347,6 +355,10 @@ function submitChatInputRequest(button, overrideAnswers) {
       var control = event.target && event.target.closest ? event.target.closest('[role="button"][data-chat-input-option], [role="button"][data-chat-input-nav]') : null;
       if (!control || control.getAttribute('aria-disabled') === 'true' || (event.key !== 'Enter' && event.key !== ' ')) return;
       event.preventDefault();
+      if (control.hasAttribute('data-chat-input-option')) {
+        if (!event.repeat) selectChatInputOption(control, true);
+        return;
+      }
       control.click();
     });
     document.body.addEventListener('input', function(event) {
