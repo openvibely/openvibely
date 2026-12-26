@@ -10,7 +10,7 @@ import (
 )
 
 func TestMigration253GitActions(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "git.db"))
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "git.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 252))
