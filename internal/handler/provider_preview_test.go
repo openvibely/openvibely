@@ -97,6 +97,62 @@ func TestProviderAPIKeyPreviewAndSave(t *testing.T) {
 	}
 }
 
+func TestProviderReasoningEffortPreviewAndEdit(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "true")
+	t.Setenv("OPENVIBELY_HOSTED_CONTROL_URL", "https://workspace.example.org")
+	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "workspace-fixture")
+	for _, tc := range []struct{ provider, model, effort, unsupported string }{
+		{"openai", "gpt-5.6-luna", "none", "minimal"},
+		{"openvibely", "beam-contributor", "minimal", "none"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			h, e, repo := setupTestHandler(t)
+			h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
+				return []models.DiscoveredModel{{ID: tc.model, Visible: true, ReasoningEfforts: []string{tc.effort, "medium"}, DefaultEffort: "medium"}}, nil
+			}
+			form := url.Values{"provider": {tc.provider}, "auth_method": {"api_key"}, "api_key": {"fixture-key"}, "name": {"Work"}}
+			rec := postForm(e, "/providers/preview", form)
+			assertCode(t, rec, 200)
+			var preview struct {
+				ID     string                  `json:"preview_id"`
+				Models []providerSettingsModel `json:"models"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &preview))
+			require.Len(t, preview.Models, 1)
+			require.Contains(t, preview.Models[0].Efforts, tc.effort)
+			form.Set("preview_id", preview.ID)
+			save := func(path, id, effort string, want int) {
+				t.Helper()
+				form.Set("model_settings", `[{"id":"`+id+`","reasoning_effort":"`+effort+`"}]`)
+				assertCode(t, postForm(e, path, form), want)
+			}
+			save("/providers", tc.model, tc.unsupported, 400)
+			save("/providers", tc.model, tc.effort, 303)
+			cards, err := repo.ListProviderConnections(t.Context())
+			require.NoError(t, err)
+			require.Len(t, cards, 1)
+			path := "/providers/" + cards[0].ID + "/settings"
+			read := func() providerSettingsModel {
+				t.Helper()
+				var details struct {
+					Models []providerSettingsModel `json:"models"`
+				}
+				require.NoError(t, json.Unmarshal(htmxGet(e, path).Body.Bytes(), &details))
+				require.Len(t, details.Models, 1)
+				return details.Models[0]
+			}
+			saved := read()
+			require.Equal(t, tc.effort, saved.ReasoningEffort)
+			form = url.Values{"name": {"Work"}}
+			save(path, saved.ID, "medium", 303)
+			save(path, saved.ID, tc.unsupported, 400)
+			require.Equal(t, "medium", read().ReasoningEffort)
+			save(path, saved.ID, tc.effort, 303)
+			require.Equal(t, tc.effort, read().ReasoningEffort)
+		})
+	}
+}
+
 func TestProviderKeyPreviewRetainedUntilSaveOrEviction(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	calls := 0
