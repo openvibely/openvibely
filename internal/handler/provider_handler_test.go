@@ -349,7 +349,7 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 	require.JSONEq(t, `{"code":"model_worker_limit","message":"Max workers cannot exceed the global worker limit of 7."}`, rec.Body.String())
 	rec = postForm(e, "/providers/"+ps[0].ID+"/settings", url.Values{"name": {"Should not save"}, "model_settings": {`[{"id":"` + id + `","worker_timeout":9223372037}]`}})
 	require.Equal(t, http.StatusBadRequest, rec.Code)
-	unchanged, err := repo.GetByID(targetOwnerContext(t), id)
+	unchanged, err := repo.GetByID(t.Context(), id)
 	require.NoError(t, err)
 	require.Zero(t, unchanged.WorkerTimeout)
 	require.Zero(t, unchanged.MaxWorkers)

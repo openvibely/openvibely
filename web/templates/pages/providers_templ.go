@@ -1024,7 +1024,20 @@ func ProviderModelFields() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 85, "<label class=\"form-control\"><span class=\"label label-text\">Model</span><select data-provider-model class=\"select select-bordered w-full\" onchange=\"window.ovProviderSelectModel(this.form)\"></select></label><div data-provider-model-fields><label class=\"label justify-start gap-2\"><input type=\"checkbox\" class=\"checkbox checkbox-sm\" data-model-default onchange=\"window.ovProviderDefault(this.form)\"><span class=\"label-text\">Default model</span></label><h4 class=\"font-semibold mt-4 mb-2\">Generation</h4><div class=\"provider-settings-grid\"><label class=\"form-control\" data-model-thinking><span class=\"label label-text\">Thinking</span><select data-setting=\"thinking\" class=\"select select-bordered w-full\" onchange=\"window.ovProviderThinking(this.form)\"><option value=\"enabled\">On</option><option value=\"disabled\">Off</option></select></label> <label class=\"form-control\" data-model-temperature><span class=\"label label-text\">Temperature</span><input data-setting=\"temperature\" type=\"number\" step=\"any\" min=\"0\" max=\"2\" class=\"input input-bordered w-full\"></label> <label class=\"form-control\" data-model-reasoning><span class=\"label label-text\">Reasoning effort</span><select data-setting=\"reasoning_effort\" class=\"select select-bordered w-full\"></select></label> <label class=\"form-control\" data-model-speed><span class=\"label label-text\">Speed</span><select data-setting=\"service_tier\" class=\"select select-bordered w-full\"><option value=\"default\">Standard</option><option value=\"priority\">Fast</option></select></label> <label class=\"form-control\"><span class=\"label label-text\">Context window</span><input data-setting=\"context_window\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"></label> <label class=\"form-control\" data-model-output-limit><span class=\"label label-text\">Max output tokens</span><input data-setting=\"default_max_tokens\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"></label> <label class=\"form-control\"><span class=\"label label-text\">Compact at tokens</span><input data-setting=\"compaction_threshold\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"></label></div><h4 class=\"font-semibold mt-4 mb-2\">Task execution</h4><label class=\"label justify-start gap-2\"><input data-setting=\"auto_start_tasks\" type=\"checkbox\" class=\"checkbox checkbox-sm\"><span class=\"label-text\">Start created tasks automatically</span></label><div class=\"provider-settings-grid\"><label class=\"form-control\"><span class=\"label label-text\">Max workers</span><span class=\"provider-worker-limit\"><input data-setting=\"max_workers\" type=\"number\" min=\"0\" step=\"1\" aria-label=\"Max workers (blank or 0 means unlimited)\" class=\"input input-bordered w-full\"><span aria-hidden=\"true\">∞</span></span></label> <label class=\"form-control\"><span class=\"label label-text\">Worker timeout (seconds)</span><input data-setting=\"worker_timeout\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"></label></div></div><p data-provider-no-models class=\"text-sm opacity-60\" hidden>No models available yet. Save the connection and refresh models.</p>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 85, "<label class=\"form-control\"><span class=\"label label-text\">Model</span><select data-provider-model class=\"select select-bordered w-full\" onchange=\"window.ovProviderSelectModel(this.form)\"></select></label><div data-provider-model-fields><label class=\"label justify-start gap-2\"><input type=\"checkbox\" class=\"checkbox checkbox-sm\" data-model-default onchange=\"window.ovProviderDefault(this.form)\"><span class=\"label-text\">Default model</span></label><h4 class=\"font-semibold mt-4 mb-2\">Generation</h4><div class=\"provider-settings-grid\"><label class=\"form-control\" data-model-thinking><span class=\"label label-text\">Thinking</span><select data-setting=\"thinking\" class=\"select select-bordered w-full\" onchange=\"window.ovProviderThinking(this.form)\"><option value=\"enabled\">On</option><option value=\"disabled\">Off</option></select></label> <label class=\"form-control\" data-model-temperature><span class=\"label label-text\">Temperature</span><input data-setting=\"temperature\" type=\"number\" step=\"any\" min=\"0\" max=\"2\" class=\"input input-bordered w-full\"></label> <label class=\"form-control\" data-model-reasoning><span class=\"label label-text\">Reasoning effort</span><select data-setting=\"reasoning_effort\" class=\"select select-bordered w-full\"></select></label> <label class=\"form-control\" data-model-speed><span class=\"label label-text\">Speed</span><select data-setting=\"service_tier\" class=\"select select-bordered w-full\"><option value=\"default\">Standard</option><option value=\"priority\">Fast</option></select></label> <label class=\"form-control\"><span class=\"label label-text\">Context window</span><input data-setting=\"context_window\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"></label> <label class=\"form-control\" data-model-output-limit><span class=\"label label-text\">Max output tokens</span><input data-setting=\"default_max_tokens\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"></label> <label class=\"form-control\"><span class=\"label label-text\">Compact at tokens</span><input data-setting=\"compaction_threshold\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"></label></div><h4 class=\"font-semibold mt-4 mb-2\">Task execution</h4><label class=\"label justify-start gap-2\"><input data-setting=\"auto_start_tasks\" type=\"checkbox\" class=\"checkbox checkbox-sm\"><span class=\"label-text\">Start created tasks automatically</span></label><div class=\"provider-settings-grid\"><label class=\"form-control\"><span class=\"label label-text\">Max workers</span><span class=\"provider-worker-limit\"><input data-setting=\"max_workers\" type=\"number\" min=\"0\" step=\"1\" aria-label=\"Max workers (blank or 0 means unlimited)\" class=\"input input-bordered w-full\"><span aria-hidden=\"true\">∞</span></span></label> <label class=\"form-control\"><span class=\"label label-text\">Worker timeout (seconds)</span><input data-setting=\"worker_timeout\" type=\"number\" min=\"0\" max=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var49 string
+		templ_7745c5c3_Var49, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(models.MaxWorkerTimeoutSeconds)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 253, Col: 205}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var49)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, "\" class=\"input input-bordered w-full\"></label></div></div><p data-provider-no-models class=\"text-sm opacity-60\" hidden>No models available yet. Save the connection and refresh models.</p>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1049,7 +1062,7 @@ func ProviderModalStyle() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, "<style>\n .provider-settings-modal > .modal-box { display:flex;flex-direction:column;width:40rem;max-width:calc(100vw - 2rem);height:min(46rem,calc(100dvh - 2rem));max-height:calc(100dvh - 2rem);overflow:hidden!important; }\n .provider-settings-modal .modal-box > form {display:flex;flex:1;flex-direction:column;min-height:0;}\n .provider-settings-modal .form-control {margin-bottom:.5rem;}\n .provider-settings-modal .label {padding:.25rem 0;}\n .provider-settings-modal input,.provider-settings-modal select {min-width:0;}\n .provider-settings-modal input[type=\"number\"] {appearance:textfield;-moz-appearance:textfield;}\n .provider-settings-modal input[type=\"number\"]::-webkit-inner-spin-button,.provider-settings-modal input[type=\"number\"]::-webkit-outer-spin-button {-webkit-appearance:none;margin:0;}\n .provider-worker-limit {position:relative;display:flex;}\n .provider-worker-limit > span {position:absolute;left:1rem;top:50%;transform:translateY(-50%);pointer-events:none;display:none;}\n .provider-worker-limit input[data-unlimited] {-webkit-text-fill-color:transparent;caret-color:transparent;}\n .provider-worker-limit input[data-unlimited] + span {display:block;}\n .provider-settings-modal [data-searchable-selector-option] > .ov-badge-default {margin-left:auto;flex-shrink:0;}\n .provider-settings-modal [data-searchable-selector-trigger] {display:flex;align-items:center;}\n .provider-section-body {flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.25rem 1rem .5rem 0;}\n .provider-tabs {display:flex;flex-shrink:0;margin-bottom:.75rem;}\n .provider-tabs .tab {flex:1;white-space:nowrap;}\n .provider-footer {flex-shrink:0;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--fallback-b3, oklch(var(--b3)));}\n .provider-account-identity {display:flex;align-items:center;flex-wrap:wrap;gap:.625rem;min-width:0;overflow-wrap:anywhere;}\n .provider-oauth-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.5rem;}\n .provider-section-body > section {max-width:36rem;}\n .provider-name-field {max-width:17.5rem;}\n .provider-auth-grid {display:grid;grid-template-columns:minmax(0,1fr);gap:0 1rem;}\n @media(min-width:641px){.provider-auth-grid:has(>[data-provider-auth]:not(.hidden)){grid-template-columns:repeat(2,minmax(0,1fr));}}\n .provider-settings-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start;}\n @media(max-width:640px){.provider-settings-grid{grid-template-columns:1fr;}}\n </style>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, "<style>\n .provider-settings-modal > .modal-box { display:flex;flex-direction:column;width:40rem;max-width:calc(100vw - 2rem);height:min(46rem,calc(100dvh - 2rem));max-height:calc(100dvh - 2rem);overflow:hidden!important; }\n .provider-settings-modal .modal-box > form {display:flex;flex:1;flex-direction:column;min-height:0;}\n .provider-settings-modal .form-control {margin-bottom:.5rem;}\n .provider-settings-modal .label {padding:.25rem 0;}\n .provider-settings-modal input,.provider-settings-modal select {min-width:0;}\n .provider-settings-modal input[type=\"number\"] {appearance:textfield;-moz-appearance:textfield;}\n .provider-settings-modal input[type=\"number\"]::-webkit-inner-spin-button,.provider-settings-modal input[type=\"number\"]::-webkit-outer-spin-button {-webkit-appearance:none;margin:0;}\n .provider-worker-limit {position:relative;display:flex;}\n .provider-worker-limit > span {position:absolute;left:1rem;top:50%;transform:translateY(-50%);pointer-events:none;display:none;}\n .provider-worker-limit input[data-unlimited] {-webkit-text-fill-color:transparent;caret-color:transparent;}\n .provider-worker-limit input[data-unlimited] + span {display:block;}\n .provider-settings-modal [data-searchable-selector-option] > .ov-badge-default {margin-left:auto;flex-shrink:0;}\n .provider-settings-modal [data-searchable-selector-trigger] {display:flex;align-items:center;}\n .provider-section-body {flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.25rem 1rem .5rem 0;}\n .provider-tabs {display:flex;flex-shrink:0;margin-bottom:.75rem;}\n .provider-tabs .tab {flex:1;white-space:nowrap;}\n .provider-footer {flex-shrink:0;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--fallback-b3, oklch(var(--b3)));}\n .provider-account-identity {display:flex;align-items:center;flex-wrap:wrap;gap:.625rem;min-width:0;overflow-wrap:anywhere;}\n .provider-oauth-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.5rem;}\n .provider-section-body > section {max-width:36rem;}\n .provider-name-field {max-width:17.5rem;}\n .provider-auth-grid {display:grid;grid-template-columns:minmax(0,1fr);gap:0 1rem;}\n @media(min-width:641px){.provider-auth-grid:has(>[data-provider-auth]:not(.hidden)){grid-template-columns:repeat(2,minmax(0,1fr));}}\n .provider-settings-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start;}\n @media(max-width:640px){.provider-settings-grid{grid-template-columns:1fr;}}\n </style>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1075,33 +1088,33 @@ func ProviderReconnectContent(p models.ProviderConnection, projectID string, des
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, "<div data-provider-settings-root data-provider-modal-host data-project-id=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var51 string
-		templ_7745c5c3_Var51, templ_7745c5c3_Err = templruntime.NewAttributeExpression(projectID).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 291, Col: 86}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "\" data-desktop=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "<div data-provider-settings-root data-provider-modal-host data-project-id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var52 string
-		templ_7745c5c3_Var52, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(desktop)).Resolve(ctx)
+		templ_7745c5c3_Var52, templ_7745c5c3_Err = templruntime.NewAttributeExpression(projectID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 291, Col: 123}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 291, Col: 86}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var52)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "\" data-desktop=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var53 string
+		templ_7745c5c3_Var53, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(desktop)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 291, Col: 123}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1129,7 +1142,7 @@ func ProviderReconnectContent(p models.ProviderConnection, projectID string, des
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1154,7 +1167,7 @@ func ProviderSelectTemplate() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "<template id=\"provider-select-template\"><div data-searchable-selector data-searchable-selector-local data-searchable-selector-match-width data-searchable-selector-left-anchor data-searchable-selector-kind=\"option\"><button type=\"button\" class=\"select select-bordered w-full text-left\" data-searchable-selector-trigger aria-haspopup=\"dialog\" aria-expanded=\"false\"><span data-searchable-selector-current-label></span></button>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "<template id=\"provider-select-template\"><div data-searchable-selector data-searchable-selector-local data-searchable-selector-match-width data-searchable-selector-left-anchor data-searchable-selector-kind=\"option\"><button type=\"button\" class=\"select select-bordered w-full text-left\" data-searchable-selector-trigger aria-haspopup=\"dialog\" aria-expanded=\"false\"><span data-searchable-selector-current-label></span></button>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1162,7 +1175,7 @@ func ProviderSelectTemplate() templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "</div></template>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "</div></template>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

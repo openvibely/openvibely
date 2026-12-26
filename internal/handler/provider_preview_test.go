@@ -71,6 +71,9 @@ func TestProviderAPIKeyPreviewAndSave(t *testing.T) {
 			require.NoError(t, err)
 			require.Empty(t, cards)
 			form.Set("default_id", "second")
+			form.Set("model_settings", `[{"id":"first","worker_timeout":9223372037}]`)
+			assertCode(t, postForm(e, "/providers", form), 400)
+			form.Set("model_settings", `[{"id":"first","context_window":64000,"worker_timeout":9223372036}]`)
 			assertCode(t, postForm(e, "/providers", form), 303)
 			require.Equal(t, 2, calls, "saving should reuse the successful preview")
 			cards, err = repo.ListProviderConnections(t.Context())
@@ -86,6 +89,7 @@ func TestProviderAPIKeyPreviewAndSave(t *testing.T) {
 				}
 			}
 			require.Equal(t, 64000, saved["first"].ContextWindow)
+			require.Equal(t, int64(9223372036), int64(saved["first"].WorkerTimeout))
 			require.True(t, saved["second"].IsDefault)
 			form.Set("name", "Additional")
 			assertCode(t, postForm(e, "/providers", form), 409)

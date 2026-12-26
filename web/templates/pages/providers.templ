@@ -250,7 +250,7 @@ templ ProviderModelFields() {
        <label class="label justify-start gap-2"><input data-setting="auto_start_tasks" type="checkbox" class="checkbox checkbox-sm"/><span class="label-text">Start created tasks automatically</span></label>
        <div class="provider-settings-grid">
         <label class="form-control"><span class="label label-text">Max workers</span><span class="provider-worker-limit"><input data-setting="max_workers" type="number" min="0" step="1" aria-label="Max workers (blank or 0 means unlimited)" class="input input-bordered w-full"/><span aria-hidden="true">∞</span></span></label>
-        <label class="form-control"><span class="label label-text">Worker timeout (seconds)</span><input data-setting="worker_timeout" type="number" min="0" class="input input-bordered w-full"/></label>
+        <label class="form-control"><span class="label label-text">Worker timeout (seconds)</span><input data-setting="worker_timeout" type="number" min="0" max={ fmt.Sprint(models.MaxWorkerTimeoutSeconds) } class="input input-bordered w-full"/></label>
        </div>
       </div>
       <p data-provider-no-models class="text-sm opacity-60" hidden>No models available yet. Save the connection and refresh models.</p>

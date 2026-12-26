@@ -96,7 +96,7 @@ func (r *LLMConfigRepo) SaveProviderSettings(ctx context.Context, id, name strin
 func saveProviderModelSettingsTx(ctx context.Context, tx *manualTx, id string, edits []models.ProviderModelSettings, defaultID string) error {
 	var err error
 	for _, e := range edits {
-		if math.IsNaN(e.Temperature) || math.IsInf(e.Temperature, 0) || e.Temperature < 0 || e.Temperature > 2 || e.ContextWindow < 0 || e.DefaultMaxTokens < 0 || e.CompactionThreshold < 0 || e.MaxWorkers < 0 || e.WorkerTimeout < 0 {
+		if math.IsNaN(e.Temperature) || math.IsInf(e.Temperature, 0) || e.Temperature < 0 || e.Temperature > 2 || e.ContextWindow < 0 || e.DefaultMaxTokens < 0 || e.CompactionThreshold < 0 || e.MaxWorkers < 0 || e.WorkerTimeout < 0 || int64(e.WorkerTimeout) > models.MaxWorkerTimeoutSeconds {
 			return persistence.ErrInvalidProviderModelSettings
 		}
 		var current models.LLMConfig
