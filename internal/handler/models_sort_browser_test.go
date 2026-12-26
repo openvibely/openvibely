@@ -47,6 +47,7 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 		HasGitHubChannel: true,
 		HasSlackChannel:  true,
 		HasXChannel:      true,
+		XAccounts:        channelSortXAccounts(),
 		HasEmailChannel:  true,
 		Sort:             "name_desc",
 		WebhooksHasMore:  true,
@@ -147,7 +148,7 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 			var lowerAccent = root.querySelector('[data-webhook-id="lower-accent-hook"]');
 			var nonASCIIOrder = !!(upperAccent && lowerAccent &&
 				(lowerAccent.compareDocumentPosition(upperAccent) & Node.DOCUMENT_POSITION_FOLLOWING));
-			var complete = names.length === 28 && names.indexOf('mix webhook') !== -1 && names.indexOf('X (formerly Twitter)') !== -1 && names.indexOf('Outbound Message Targets') !== -1;
+			var complete = names.length === 29 && names.indexOf('mix webhook') !== -1 && names.indexOf('X @company') !== -1 && names.indexOf('X @support') !== -1 && names.indexOf('Outbound Message Targets') !== -1;
 			finish(sorted && equalNameOrder && nonASCIIOrder && complete ? 'pass' : 'fail', names.join('|') + '; equalNameOrder=' + equalNameOrder + '; nonASCIIOrder=' + nonASCIIOrder);
 		}
 		setTimeout(run, 50);
