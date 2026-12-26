@@ -47,7 +47,7 @@ func seedThreadQuestions(t *testing.T, h *Handler, project, agent string, n int,
 			ex.IsFollowup = i > 0
 		})
 		ids = append(ids, ex.ID)
-		require.NoError(t, h.execRepo.Complete(t.Context(), ex.ID, models.ExecCompleted, "small reply", "", 0, 0))
+		require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), ex.ID, models.ExecCompleted, "small reply", "", 0, 0))
 		if !mixed || i%5 > 2 {
 			continue
 		}
@@ -56,9 +56,9 @@ func seedThreadQuestions(t *testing.T, h *Handler, project, agent string, n int,
 			raw = `{"kind":"skill_installation","questions":` + raw + `,"installation":{"manifest":{"platform":"test","dependencies":[{"name":"sample"}]}}}`
 		}
 		id := persistence.NewID()
-		require.NoError(t, h.chatInputRequestRepo.Create(t.Context(), persistence.ChatInputRequestRecord{ID: id, ProjectID: project, ExecutionID: ex.ID, QuestionsJSON: raw, ExpiresAt: time.Now().Add(time.Hour)}))
+		require.NoError(t, h.chatInputRequestRepo.Create(targetOwnerContext(t), persistence.ChatInputRequestRecord{ID: id, ProjectID: project, ExecutionID: ex.ID, QuestionsJSON: raw, ExpiresAt: time.Now().Add(time.Hour)}))
 		if i%5 == 2 {
-			_, err := h.chatInputRequestRepo.Resolve(t.Context(), id, project, "[]")
+			_, err := h.chatInputRequestRepo.Resolve(targetOwnerContext(t), id, project, "[]")
 			require.NoError(t, err)
 		}
 	}
@@ -121,7 +121,7 @@ func TestThreadQuestionLoadingInChrome(t *testing.T) {
 			fmt.Fprintf(w, `<!doctype html><div id="page"></div><script>const scenarios=%s,runs=%d;</script>`, data, runs)
 			fmt.Fprint(w, questionFixture)
 		case "/resolve":
-			_, err := h.chatInputRequestRepo.Resolve(r.Context(), r.URL.Query().Get("id"), project.ID, "[]")
+			_, err := h.chatInputRequestRepo.Resolve(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), r.URL.Query().Get("id"), project.ID, "[]")
 			if err != nil {
 				http.Error(w, err.Error(), 500)
 			}

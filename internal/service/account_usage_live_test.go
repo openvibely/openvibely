@@ -17,7 +17,7 @@ type liveUsageWithoutStorage struct{ persistence.UsageStore }
 
 func TestLiveAccountUsageAlwaysFetchesAndNeverFallsBack(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	cfg := models.LLMConfig{Name: "live", Provider: models.ProviderOpenAI, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "account", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 	if err := env.LLMConfigs.Create(ctx, &cfg); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestLiveAccountUsageAlwaysFetchesAndNeverFallsBack(t *testing.T) {
 
 func TestLiveAccountUsageCancellationAndNavigationRead(t *testing.T) {
 	env := teststores.New(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 	task := models.Task{ProjectID: "default", Title: "Navigation", Category: models.CategoryBacklog, Status: models.StatusPending}
 	if err := env.Tasks.Create(ctx, &task); err != nil {
@@ -94,7 +94,7 @@ func TestLiveAccountUsageCancellationAndNavigationRead(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("provider did not start")
 	}
-	readCtx, stopRead := context.WithTimeout(context.Background(), time.Second)
+	readCtx, stopRead := context.WithTimeout(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), time.Second)
 	defer stopRead()
 	if _, err := env.Tasks.GetByID(readCtx, task.ID); err != nil {
 		t.Fatalf("unrelated database read blocked by provider: %v", err)
@@ -120,7 +120,7 @@ func TestLiveAccountUsageCredentialFallbackAndReconnect(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			for _, name := range []string{"first", "second"} {
 				cfg := models.LLMConfig{Name: name, Provider: models.ProviderOpenAI, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: name, OAuthAccountID: "same-account", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 				if err := env.LLMConfigs.Create(ctx, &cfg); err != nil {

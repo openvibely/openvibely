@@ -185,25 +185,30 @@ func (i *LLMHookInvoker) Invoke(ctx context.Context, hook models.AgentLifecycleH
 func (i *LLMHookInvoker) resolveLLMConfig(ctx context.Context, hook models.AgentLifecycleHook) (models.LLMConfig, *models.Agent, error) {
 	var agentDef *models.Agent
 	if i.agents != nil && hook.AgentID != "" {
-		if a, err := i.agents.GetByID(ctx, hook.AgentID); err == nil && a != nil {
-			agentDef = a
-			model := strings.TrimSpace(a.Model)
-			if model != "" && !strings.EqualFold(model, "inherit") {
-				if byID, ok := i.models.(LLMConfigByIDLookup); ok {
-					cfg, err := byID.GetByID(ctx, model)
-					if err != nil {
-						return models.LLMConfig{}, agentDef, err
-					}
-					if cfg != nil {
-						return *cfg, agentDef, nil
-					}
+		a, err := i.agents.GetByID(ctx, hook.AgentID)
+		if err != nil {
+			return models.LLMConfig{}, nil, fmt.Errorf("lifecycle: looking up hook agent: %w", err)
+		}
+		if a == nil {
+			return models.LLMConfig{}, nil, errors.New("lifecycle: hook agent unavailable")
+		}
+		agentDef = a
+		model := strings.TrimSpace(a.Model)
+		if model != "" && !strings.EqualFold(model, "inherit") {
+			if byID, ok := i.models.(LLMConfigByIDLookup); ok {
+				cfg, err := byID.GetByID(ctx, model)
+				if err != nil {
+					return models.LLMConfig{}, agentDef, err
 				}
-				if isPersistedLLMConfigID(model) {
-					return i.resolveDefaultForMissingModel(ctx, agentDef, model)
+				if cfg != nil {
+					return *cfg, agentDef, nil
 				}
-				// Legacy rows stored provider model slugs instead of model config IDs.
-				return models.LLMConfig{Name: a.Name, Model: model}, agentDef, nil
 			}
+			if isPersistedLLMConfigID(model) {
+				return i.resolveDefaultForMissingModel(ctx, agentDef, model)
+			}
+			// Legacy rows stored provider model slugs instead of model config IDs.
+			return models.LLMConfig{Name: a.Name, Model: model}, agentDef, nil
 		}
 	}
 	return i.resolveDefaultForMissingModel(ctx, agentDef, "")

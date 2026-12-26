@@ -24,7 +24,7 @@ func TestIncrementalDisplayExperiment(t *testing.T) {
 	}
 	for _, mode := range []string{"buffered", "structured", "direct-events", "integrated"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			env := teststores.New(t, teststores.WithProductionTopology())
 			task := &models.Task{ProjectID: "default", Title: "display experiment", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "synthetic"}
 			if err := env.Tasks.Create(ctx, task); err != nil {

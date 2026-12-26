@@ -23,7 +23,7 @@ import (
 type fileRuntimeAttachmentStore struct{ persistence.AttachmentStore }
 
 func TestPublishFileDurabilityOwnershipAndExplicitContext(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t)
 	projects := stores.Projects
 	tasks := stores.Tasks
@@ -83,7 +83,7 @@ func TestPublishFileDurabilityOwnershipAndExplicitContext(t *testing.T) {
 	require.Empty(t, file.Display)
 	orphan := filepath.Join(svc.taskSvc.uploadsDir, "generated", "orphan.txt")
 	require.NoError(t, os.WriteFile(orphan, []byte("orphan"), 0600))
-	removed, err := attachments.CleanupOrphanedFiles(ctx, svc.taskSvc.uploadsDir)
+	removed, err := attachments.CleanupOrphanedFiles(persistence.WithServerMaintenance(t.Context()), svc.taskSvc.uploadsDir)
 	require.NoError(t, err)
 	require.Equal(t, 1, removed, "only the unregistered file should be removed")
 	data, err := os.ReadFile(file.FilePath)
@@ -109,7 +109,7 @@ func TestPublishFileDurabilityOwnershipAndExplicitContext(t *testing.T) {
 }
 
 func TestPublishFilePersistsOfficeDocumentMediaTypes(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t)
 	project := &models.Project{Name: "Office files"}
 	require.NoError(t, stores.Projects.Create(ctx, project))

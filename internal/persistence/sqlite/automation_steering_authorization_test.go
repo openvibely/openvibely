@@ -42,15 +42,15 @@ func TestSharedAutomationSteeringRechecksAllActors(t *testing.T) {
 				input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: fixture.ProjectID, TaskID: task.ID, ExpectedTurnID: execution.ID, Content: "change automation"}
 				require.NoError(t, inputs.CreateSteeringForActiveExecution(models.WithPrincipal(ctx, models.Principal{UserID: "sender"}), input, execution.ID))
 				if boundary == "commit" {
-					prepared, err := inputs.PreparePendingSteering(ctx, execution.ID, execution.ID)
+					prepared, err := inputs.PreparePendingSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID, execution.ID)
 					require.NoError(t, err)
 					require.Len(t, prepared, 1)
 				}
 				require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, revoked, ""))
 				if boundary == "commit" {
-					err := inputs.CommitLocalSteering(ctx, persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"instruction"}})
+					err := inputs.CommitLocalSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"instruction"}})
 					require.ErrorIs(t, err, persistence.ErrProjectDenied)
-					stored, err := inputs.GetByID(ctx, input.ID)
+					stored, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 					require.NoError(t, err)
 					require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 					var count int
@@ -59,13 +59,13 @@ func TestSharedAutomationSteeringRechecksAllActors(t *testing.T) {
 				} else {
 					var prepared []models.ThreadInput
 					if boundary == "text" {
-						prepared, err = inputs.PreparePendingTextSteering(ctx, execution.ID, execution.ID)
+						prepared, err = inputs.PreparePendingTextSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID, execution.ID)
 					} else {
-						prepared, err = inputs.PreparePendingSteering(ctx, execution.ID, execution.ID)
+						prepared, err = inputs.PreparePendingSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID, execution.ID)
 					}
 					require.NoError(t, err)
 					require.Empty(t, prepared)
-					stored, err := inputs.GetByID(ctx, input.ID)
+					stored, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 					require.NoError(t, err)
 					require.Equal(t, models.ThreadInputCancelled, stored.InputStatus)
 				}

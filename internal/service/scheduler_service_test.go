@@ -21,7 +21,7 @@ func TestSchedulerService_CheckDueTasks(t *testing.T) {
 	taskRepo := env.Tasks
 	agentRepo := env.Agents
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.Agent{Name: "Scheduled Primary Agent", Key: "scheduled-primary-agent", SystemPrompt: "Run scheduled work", Model: "inherit", Scope: models.AgentScopeGlobal, Enabled: true, SelectableAsPrimary: true, GeneratedStatus: models.AgentStatusUserEdited}
 	if err := agentRepo.Create(ctx, agent); err != nil {
@@ -83,7 +83,7 @@ func TestSchedulerService_CheckDueTasksClearsCancellationRequestBeforeSubmit(t *
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
 	task := &models.Task{
@@ -117,7 +117,7 @@ func TestSchedulerService_CheckDueTasksDeletesOrphanedDueSchedule(t *testing.T) 
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
 	dueAt := time.Now().UTC().Add(-time.Minute)
@@ -140,7 +140,7 @@ func TestSchedulerService_CheckDueTasksSubmitsOneTimeScheduleCreatedForCompleted
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
 	task := &models.Task{
@@ -183,7 +183,7 @@ func TestSchedulerService_CheckDueTasksOneTimeScheduleUsesLastRunInsteadOfTaskSt
 			scheduleRepo := env.Schedules
 			taskRepo := env.Tasks
 			workerSvc := newTestWorkerService(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 			task := &models.Task{
 				ProjectID: "default",
@@ -236,7 +236,7 @@ func TestSchedulerService_ModifyRecurringScheduleToOnceUsesUpcomingOccurrence(t 
 			scheduleRepo := env.Schedules
 			taskRepo := env.Tasks
 			workerSvc := newTestWorkerService(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			now := time.Now().UTC().Truncate(time.Second)
 			upcoming := now.Add(time.Hour)
 
@@ -335,7 +335,7 @@ func TestSchedulerService_CheckDueTasksDoesNotReplayDispatchedOneTimeSchedule(t 
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -379,7 +379,7 @@ func TestSchedulerService_MalformedScheduleDoesNotBlockLaterValidSchedule(t *tes
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 	now := time.Now().UTC()
 
@@ -428,7 +428,7 @@ func TestSchedulerService_MalformedScheduleDoesNotBlockLaterValidSchedule(t *tes
 
 func TestSchedulerService_CheckDueTasks_PersistsContextBoundaryAfterWorkerReload(t *testing.T) {
 	env := teststores.New(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	scheduleRepo := env.Schedules
@@ -504,7 +504,7 @@ func TestSchedulerService_CheckDueTasks_PersistsContextBoundaryAfterWorkerReload
 
 func TestSchedulerService_CheckDueTasks_SwarmPlannerPersistsContextBoundary(t *testing.T) {
 	env := teststores.New(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	scheduleRepo := env.Schedules
@@ -585,7 +585,7 @@ func TestSchedulerService_CheckDueTasks_StartsPlannerForSwarmParent(t *testing.T
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 	svc.SetSwarmPlannerStarter(swarmSvc)
@@ -637,7 +637,7 @@ func TestSchedulerService_CheckDueTasks_SubmitsMemoryConsolidationTask(t *testin
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -692,7 +692,7 @@ func TestSchedulerService_CheckDueTasks_SkipsRunningRecurringTaskAndAdvancesNext
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
 	task := &models.Task{
@@ -748,7 +748,7 @@ func TestSchedulerService_CheckDueTasks_SkipsRunningTask(t *testing.T) {
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -784,7 +784,7 @@ func TestSchedulerService_CheckDueTasks_SkipsRunningTask(t *testing.T) {
 
 func TestSchedulerService_CheckActiveTasks_DoesNotSubmitBehindDirectFollowup(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	task := &models.Task{ProjectID: "default", Title: "Follow-up owns admission", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "stored original prompt"}
@@ -814,7 +814,7 @@ func TestSchedulerService_CheckActiveTasks_DoesNotSubmitBehindDirectFollowup(t *
 
 func TestSchedulerService_CheckActiveTasks_DoesNotRecoverStaleQueuedFollowup(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	task := &models.Task{ProjectID: "default", Title: "long follow-up", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "stored original prompt"}
@@ -847,7 +847,7 @@ func TestSchedulerService_CheckActiveTasks_DoesNotRecoverStaleQueuedFollowup(t *
 
 func TestSchedulerService_CheckActiveTasksSubmitsAdmissionWithoutPayload(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 
@@ -886,7 +886,7 @@ func TestSchedulerService_CheckActiveTasksSubmitsAdmissionWithoutPayload(t *test
 func TestSchedulerService_CheckActiveTasksUsesBoundedAdmissionQuery(t *testing.T) {
 	env := teststores.New(t, teststores.WithIOCounting())
 	counter := env.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	task := &models.Task{
@@ -952,7 +952,7 @@ func BenchmarkWorkerSchedulerActivePendingProjection(b *testing.B) {
 
 func seedActivePendingProjectionBenchmark(b *testing.B, repo persistence.TaskStore, taskCount, promptSize, workflowSize int) {
 	b.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	prompt := strings.Repeat("p", promptSize)
 	chainConfig := strings.Repeat("c", workflowSize)
 	swarmConfig := strings.Repeat("s", workflowSize)
@@ -988,7 +988,7 @@ func measureActivePendingAdmissionProjection(b *testing.B, repo persistence.Task
 
 func benchmarkActivePendingAdmissionProjection(b *testing.B, repo persistence.TaskStore, selectedPayloadBytes int64, expectedRows, statementCount int) {
 	b.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	var rows int
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -1013,7 +1013,7 @@ func TestSchedulerService_CheckActiveTasks(t *testing.T) {
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -1061,7 +1061,7 @@ func TestSchedulerService_CheckActiveTasks_NoDuplicateSubmission(t *testing.T) {
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -1104,7 +1104,7 @@ func TestSchedulerService_StartupCatchesMissedSchedules(t *testing.T) {
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -1187,7 +1187,7 @@ func TestSchedulerService_DragDropReschedule_DoesNotExecuteCompletedTask(t *test
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -1239,7 +1239,7 @@ func TestSchedulerService_RecurringSchedule_ExecutesCompletedTask(t *testing.T) 
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -1293,7 +1293,7 @@ func TestSchedulerService_RecoverStaleQueuedTasks(t *testing.T) {
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -1345,7 +1345,7 @@ func TestSchedulerService_RecoverStaleQueuedTasks(t *testing.T) {
 
 func TestSchedulerService_RestartRecoveryPromotesQueuedFollowupBeforeOriginalPrompt(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := env.Tasks
 	inputRepo := env.ThreadInputs
 	workerSvc := newTestWorkerService(t)
@@ -1398,7 +1398,7 @@ func TestSchedulerService_DoesNotRecoverRecentQueuedTasks(t *testing.T) {
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -1447,7 +1447,7 @@ func TestSchedulerService_WorktreeCleanupIntegration(t *testing.T) {
 	projectRepo := env.Projects
 	settingsRepo := env.Settings
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create worktree service
 	worktreeSvc := NewWorktreeService(taskRepo, projectRepo, settingsRepo)
@@ -1484,7 +1484,7 @@ func TestSchedulerService_CheckDueTasks_SkipsDisabledSchedule(t *testing.T) {
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -1525,7 +1525,7 @@ func TestSchedulerService_CheckDueTasks_ReenabledScheduleRuns(t *testing.T) {
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
@@ -1578,7 +1578,7 @@ func TestSchedulerService_CheckDueTasks_PausedDueScheduleResumesWithoutLosingOcc
 	scheduleRepo := env.Schedules
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{
 		ProjectID: "default", Title: "Paused due task", Category: models.CategoryScheduled,
 		Status: models.StatusPending, Prompt: "run after resume",
@@ -1636,7 +1636,7 @@ func TestSchedulerService_CheckActiveTasksStartsSwarmPlanner(t *testing.T) {
 	taskSvc.SetSwarmService(swarmSvc)
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 	svc.SetSwarmPlannerStarter(swarmSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	startImmediately := false
 	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Recovered active swarm", Prompt: "plan after restart", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
@@ -1708,7 +1708,7 @@ func TestSchedulerService_DSTGapPersistsNextRunAndDoesNotDispatchEarly(t *testin
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -1758,7 +1758,7 @@ func TestSchedulerConversationSchedulesAreAdmitted(t *testing.T) {
 	for _, repeat := range []models.RepeatType{models.RepeatOnce, models.RepeatDaily} {
 		for _, category := range []models.TaskCategory{models.CategoryChat, models.CategoryScheduled, models.CategoryBacklog} {
 			t.Run(string(repeat)+"/"+string(category), func(t *testing.T) {
-				ctx := context.Background()
+				ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 				env := teststores.New(t)
 				tasks := env.Tasks
 				schedules := env.Schedules
@@ -1798,8 +1798,56 @@ func TestSchedulerConversationSchedulesAreAdmitted(t *testing.T) {
 	}
 }
 
+func TestScheduledWorktreeCleanupUsesOwningOrganization(t *testing.T) {
+	for _, keep := range []string{models.DefaultOrgID, "second"} {
+		t.Run("retain-"+keep, func(t *testing.T) {
+			env := teststores.New(t)
+			require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+			ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+			scheduler := NewSchedulerService(env.Schedules, env.Tasks, nil)
+			scheduler.SetWorktreeService(ws)
+			paths := map[string]string{}
+			shared := createTestGitRepo(t)
+			var protected string
+			for _, org := range []string{models.DefaultOrgID, "second"} {
+				ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org})
+				policy := "after_merge"
+				if keep == org {
+					policy = "keep"
+				}
+				require.NoError(t, env.Settings.Set(ctx, "worktree_cleanup", policy))
+				create := func(repo string) string {
+					project := &models.Project{Name: org + repo, RepoPath: repo}
+					require.NoError(t, env.Projects.Create(ctx, project))
+					task := &models.Task{ProjectID: project.ID, Title: "Already merged", Category: models.CategoryActive, Status: models.StatusPending, MergeTargetBranch: GetDefaultBranch(repo)}
+					require.NoError(t, env.Tasks.Create(ctx, task))
+					path, _, err := ws.SetupWorktree(ctx, task, repo)
+					require.NoError(t, err)
+					require.NoError(t, env.Tasks.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+					return path
+				}
+				paths[org] = create(createTestGitRepo(t))
+				if org == keep {
+					protected = create(shared)
+				} else {
+					require.NoError(t, env.Projects.Create(ctx, &models.Project{Name: "Shared repository", RepoPath: shared}))
+				}
+			}
+			scheduler.checkWorktreeCleanup(t.Context())
+			for org, path := range paths {
+				if org == keep {
+					require.DirExists(t, path)
+				} else {
+					require.NoDirExists(t, path)
+				}
+			}
+			require.DirExists(t, protected, "another project's worktree is not an orphan")
+		})
+	}
+}
+
 func TestSchedulerService_MovedOccurrenceDispatchesOnceAndKeepsCadence(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	env := teststores.New(t)
 	workers := newTestWorkerService(t)
 	svc := NewSchedulerService(env.Schedules, env.Tasks, workers)

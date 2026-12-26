@@ -57,7 +57,7 @@ func buildAutomationSaveHarness(t *testing.T, stores *teststores.Env, name strin
 
 func TestAutomationSaveDefaultModelSentinelUsesRuntimeDefaultLookup(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Default model execution")
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	candidate := customTaskOnlyCandidate("Default model execution", "Run with the runtime default model.", models.CategoryActive)
 	candidate.Nodes[0].Config["model_config_id"] = automationDefaultModelConfigID
@@ -81,7 +81,7 @@ func TestAutomationSaveDefaultModelSentinelUsesRuntimeDefaultLookup(t *testing.T
 
 func TestAutomationSaveStoresSelectedModelForTaskExecution(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Selected model execution")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	llmConfigRepo := h.stores.LLMConfigs
 	selectedModel := models.LLMConfig{Name: "Selected automation model", Provider: models.ProviderTest, Model: "selected-model"}
 	require.NoError(t, llmConfigRepo.Create(ctx, &selectedModel))
@@ -114,7 +114,7 @@ func TestAutomationSaveStoresSelectedModelForTaskExecution(t *testing.T) {
 
 func seedExistingVisionDriverAutomation(t *testing.T, h automationSaveHarness) (*models.AutomationDefinition, models.AutomationDraftCandidate) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	candidate, err := h.drafts.TemplateCandidate(AutomationAdapterVisionDriver)
 	require.NoError(t, err)
 	driver := automationDraftNodeByKey(t, candidate, "vision_driver")
@@ -176,7 +176,7 @@ func TestGitHubSDLCReducedGraphRequiresSetupOnlyForRetainedGitHubRuntimeNodes(t 
 			}
 		}
 		customized.Nodes[0].Config["prompt"] = test.prompt
-		customizedResult, err := h.compiler.Save(context.Background(), AutomationSaveRequest{
+		customizedResult, err := h.compiler.Save(testOrgContext(t), AutomationSaveRequest{
 			ProjectID: h.project.ID, Source: "template", CreatedVia: "web", Candidate: customized,
 		})
 		require.NoError(t, err, test.key)
@@ -184,7 +184,7 @@ func TestGitHubSDLCReducedGraphRequiresSetupOnlyForRetainedGitHubRuntimeNodes(t 
 		require.Equal(t, test.key, customizedResult.Definition.Nodes[0].NodeKey)
 	}
 
-	_, err = h.compiler.Save(context.Background(), AutomationSaveRequest{
+	_, err = h.compiler.Save(testOrgContext(t), AutomationSaveRequest{
 		ProjectID: h.project.ID, Source: "template", CreatedVia: "web", Candidate: candidate,
 	})
 	require.ErrorContains(t, err, "Configure the selected GitHub authentication mode")
@@ -195,7 +195,7 @@ func TestGitHubSDLCReducedGraphRequiresSetupOnlyForRetainedGitHubRuntimeNodes(t 
 			terminalOnly = automationCandidateWithoutNode(terminalOnly, node.Key)
 		}
 	}
-	result, err := h.compiler.Save(context.Background(), AutomationSaveRequest{
+	result, err := h.compiler.Save(testOrgContext(t), AutomationSaveRequest{
 		ProjectID: h.project.ID, Source: "template", CreatedVia: "web", Candidate: terminalOnly,
 	})
 	require.NoError(t, err)
@@ -207,7 +207,7 @@ func TestMaintainedSDLCSaveRemovesOptionalVisionProducerAndOwnedResources(t *tes
 	for _, adapterKey := range []string{AutomationAdapterNativeSDLC, AutomationAdapterGitHubSDLC} {
 		t.Run(adapterKey, func(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, "Optional producer "+adapterKey)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			if adapterKey == AutomationAdapterGitHubSDLC {
 				projectRepo := h.stores.Projects
 				h.project.RepoURL = "https://github.com/example/automation.git"
@@ -299,7 +299,7 @@ func TestMaintainedSDLCSaveRemovesOptionalVisionProducerAndOwnedResources(t *tes
 
 func TestAutomationSaveRejectsNewVisionDriverAndAllowsExistingEdit(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Vision Driver creation boundary")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate, err := h.drafts.TemplateCandidate(AutomationAdapterVisionDriver)
 	require.NoError(t, err)
 
@@ -412,7 +412,7 @@ func TestAutomationSaveRejectsSemanticRepairsAndPreservesSelectedTaskCategories(
 				test.mutate(&candidate)
 			}
 
-			_, err := h.compiler.Save(context.Background(), AutomationSaveRequest{
+			_, err := h.compiler.Save(testOrgContext(t), AutomationSaveRequest{
 				ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate,
 			})
 			require.ErrorContains(t, err, "automation graph validation failed")
@@ -445,15 +445,15 @@ func TestAutomationSaveRejectsSemanticRepairsAndPreservesSelectedTaskCategories(
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, test.name)
-			saved, err := h.compiler.Save(context.Background(), AutomationSaveRequest{
+			saved, err := h.compiler.Save(testOrgContext(t), AutomationSaveRequest{
 				ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: test.candidate,
 			})
 			require.NoError(t, err)
-			task, err := h.taskRepo.GetByID(context.Background(), automationResourceID(t, saved.Definition, test.nodeKey, "task"))
+			task, err := h.taskRepo.GetByID(testOrgContext(t), automationResourceID(t, saved.Definition, test.nodeKey, "task"))
 			require.NoError(t, err)
 			require.Equal(t, test.want, task.Category)
 
-			metadata, err := h.automationRepo.GetAutomationGraphMetadata(t.Context(), h.project.ID, saved.Definition.Automation.ID, saved.Definition.Version.ID)
+			metadata, err := h.automationRepo.GetAutomationGraphMetadata(testOrgContext(t), h.project.ID, saved.Definition.Automation.ID, saved.Definition.Version.ID)
 			require.NoError(t, err)
 			require.NotNil(t, metadata)
 			candidateJSON := metadata.CandidateJSON
@@ -466,7 +466,7 @@ func TestAutomationSaveRejectsSemanticRepairsAndPreservesSelectedTaskCategories(
 
 func TestAutomationQueuedRootClaimsReplacementDispatchStateAtomically(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Atomic queued root dispatch")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agentRepo := h.stores.Agents
 	staleAgent := models.Agent{Name: "Stale dispatch agent", Key: "stale_dispatch_agent", Scope: models.AgentScopeProject,
 		ProjectID: h.project.ID, Enabled: true, SelectableAsPrimary: true, SystemPrompt: "stale agent must not execute"}
@@ -606,9 +606,9 @@ func TestAutomationSaveHardensCustomNativeInboxPersistedProjectPrompt(t *testing
 	candidate := customNativeMailboxCandidate("Custom Native inbox prompt")
 	candidate.Nodes[3].Config["prompt"] = "Process approved notifications safely."
 
-	saved, err := h.compiler.Save(context.Background(), AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
+	saved, err := h.compiler.Save(testOrgContext(t), AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
-	inboxTask, err := h.taskRepo.GetByID(context.Background(), automationResourceID(t, saved.Definition, "custom_approved_inbox", "task"))
+	inboxTask, err := h.taskRepo.GetByID(testOrgContext(t), automationResourceID(t, saved.Definition, "custom_approved_inbox", "task"))
 	require.NoError(t, err)
 	require.Contains(t, inboxTask.Prompt, "Only process approved notifications owned by this same Automation in the current project")
 	require.Contains(t, inboxTask.Prompt, `Producer: "Daily review"`)
@@ -641,14 +641,14 @@ func TestAutomationSaveHardensCustomNativeInboxPersistedProjectPrompt(t *testing
 
 func TestAutomationSaveCreatesCustomNativeMailboxWithoutImplementationPlaceholderTask(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Custom Native mailbox")
-	saved, err := h.compiler.Save(context.Background(), AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: customNativeMailboxCandidate("Custom Native mailbox")})
+	saved, err := h.compiler.Save(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: customNativeMailboxCandidate("Custom Native mailbox")})
 	require.NoError(t, err)
 	require.NotEmpty(t, automationResourceID(t, saved.Definition, "custom_producer", "task"))
 	require.NotEmpty(t, automationResourceID(t, saved.Definition, "custom_approved_inbox", "task"))
 	for _, resource := range saved.Definition.Resources {
 		require.False(t, resource.NodeKey == "custom_implementation" && resource.ResourceType == "task", "Native implementation is projection-only")
 	}
-	persisted, err := h.automationRepo.GetDefinition(context.Background(), h.project.ID, saved.Definition.Automation.ID)
+	persisted, err := h.automationRepo.GetDefinition(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), h.project.ID, saved.Definition.Automation.ID)
 	require.NoError(t, err)
 	require.NotNil(t, persisted)
 	var tasks, schedules int
@@ -666,7 +666,7 @@ func TestAutomationSaveCreatesCustomNativeMailboxWithoutImplementationPlaceholde
 
 func TestAutomationSaveCreatesCurrentGraphTaskAndScheduleAtomically(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Atomic custom Save")
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	candidate := customScheduledTaskCandidate("Daily review", "Review one request.")
 
 	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
@@ -693,7 +693,7 @@ func TestAutomationSaveCreatesCurrentGraphTaskAndScheduleAtomically(t *testing.T
 
 func TestAutomationSaveRecreatesDeletedRetainedNativeNodeResources(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Recover deleted retained Native node resources")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate, err := h.drafts.TemplateCandidate(AutomationAdapterNativeSDLC)
 	require.NoError(t, err)
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "template", CreatedVia: "web", Candidate: candidate})
@@ -770,7 +770,7 @@ func TestAutomationSaveRecreatesDeletedRetainedNativeNodeResources(t *testing.T)
 
 func TestAutomationSaveRecreatesDeletedRetainedNativeResourcesPreservesPausedLifecycle(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Recover deleted retained paused Native resources")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate, err := h.drafts.TemplateCandidate(AutomationAdapterNativeSDLC)
 	require.NoError(t, err)
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "template", CreatedVia: "web", Candidate: candidate})
@@ -808,7 +808,7 @@ func TestAutomationSaveRecreatesDeletedRetainedNativeResourcesPreservesPausedLif
 
 func TestAutomationLiveCandidateDerivesMissingMetadataFromLiveGraph(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Live candidate graph fallback")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customScheduledTaskCandidate("Live candidate graph fallback", "Review the current request.")
 	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -831,7 +831,7 @@ func TestAutomationLiveCandidateDerivesMissingMetadataFromLiveGraph(t *testing.T
 
 func TestAutomationLiveCandidateMatchesCurrentCandidate(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Live candidate serialization")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customScheduledTaskCandidate("Live candidate serialization", "Review the current request.")
 	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -853,7 +853,7 @@ func TestAutomationLiveCandidateMatchesCurrentCandidate(t *testing.T) {
 
 func TestAutomationLiveCandidatePreservesLegacyScheduleContext(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Live legacy schedule context")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customScheduledTaskCandidate("Live legacy schedule context", "Review the current request.")
 	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -882,7 +882,7 @@ func TestAutomationLiveCandidatePreservesLegacyScheduleContext(t *testing.T) {
 
 func TestAutomationCurrentCandidateRecoversMissingScheduleContextAfterDeletion(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Recover missing schedule context")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customScheduledTaskCandidate("Recover missing schedule context", "Review one request.")
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -905,7 +905,7 @@ func TestAutomationCurrentCandidateRecoversMissingScheduleContextAfterDeletion(t
 
 func TestAutomationSavePreservesLegacyScheduleClearContextValue(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Legacy schedule context")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customScheduledTaskCandidate("Legacy schedule context", "Review one request.")
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{
 		ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate,
@@ -939,7 +939,7 @@ func TestAutomationSavePreservesLegacyScheduleClearContextValue(t *testing.T) {
 
 func TestAutomationReplacementUsesOneCurrentGraphAndDeletesRemovedSchedule(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Atomic replacement")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customScheduledTaskCandidate("Daily review", "Review one request.")
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -974,7 +974,7 @@ func TestAutomationSaveRollsBackAllRowsWhenScheduleCreationFails(t *testing.T) {
 }
 func testAutomationSaveRollsBackAllRowsWhenScheduleCreationFails(t *testing.T, opts ...teststores.Option) {
 	h := newAutomationSaveStoreHarnessWithOptions(t, opts, "Atomic automation save")
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	candidate, err := h.drafts.TemplateCandidate(AutomationAdapterNativeSDLC)
 	require.NoError(t, err)
 	require.NoError(t, h.stores.Fixtures.FailScheduleCreation(ctx))
@@ -992,7 +992,7 @@ func TestAutomationReplacementRollsBackToCurrentGraphWhenScheduleUpdateFails(t *
 }
 func testAutomationReplacementRollsBackToCurrentGraphWhenScheduleUpdateFails(t *testing.T, opts ...teststores.Option) {
 	h := newAutomationSaveStoreHarnessWithOptions(t, opts, "Atomic automation replacement")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate, err := h.drafts.TemplateCandidate(AutomationAdapterNativeSDLC)
 	require.NoError(t, err)
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "template", CreatedVia: "web", Candidate: candidate})
@@ -1020,7 +1020,7 @@ func testAutomationReplacementRollsBackToCurrentGraphWhenScheduleUpdateFails(t *
 
 func TestAutomationSavePreservesPausedAndArchivedLifecycle(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Atomic lifecycle Save")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate, err := h.drafts.TemplateCandidate(AutomationAdapterNativeSDLC)
 	require.NoError(t, err)
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "template", CreatedVia: "web", Candidate: candidate})
@@ -1050,7 +1050,7 @@ func TestAutomationPauseAndArchiveDemotePendingActiveRoots(t *testing.T) {
 	for _, state := range []models.AutomationLifecycleState{models.AutomationPaused, models.AutomationArchived} {
 		t.Run(string(state), func(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, "Lifecycle root admission "+string(state))
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			candidate := customTaskOnlyCandidate("Lifecycle root", "Wait for lifecycle changes.", models.CategoryActive)
 			saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 			require.NoError(t, err)
@@ -1072,7 +1072,7 @@ func TestAutomationPauseAndArchiveDemotePendingActiveRoots(t *testing.T) {
 
 func seedActivityOnlyAutomationIssueTask(t *testing.T, h automationSaveHarness, definition *models.AutomationDefinition, nodeKey string, category models.TaskCategory, activityKey ...string) models.Task {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	node := automationNodeByKey(t, definition, nodeKey)
 	task := models.Task{ProjectID: h.project.ID, Title: "Issue-specific task " + persistence.NewID(), Category: category,
 		Priority: 2, Status: models.StatusPending, Prompt: "Implement the approved issue.",
@@ -1097,7 +1097,7 @@ func TestAutomationPauseArchiveAndResumeActivityOnlyIssueTasks(t *testing.T) {
 	for _, state := range []models.AutomationLifecycleState{models.AutomationPaused, models.AutomationArchived} {
 		t.Run(string(state), func(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, "Activity issue lifecycle "+string(state))
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web",
 				Candidate: customTaskOnlyCandidate("Activity issue lifecycle", "Keep the definition task in Backlog.", models.CategoryBacklog)})
 			require.NoError(t, err)
@@ -1132,7 +1132,7 @@ func TestAutomationPauseArchiveAndResumeActivityOnlyIssueTasks(t *testing.T) {
 
 func TestAutomationPauseAndResumeGenericActivityOnlyCreatedTask(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Generic activity child lifecycle")
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web",
 		Candidate: customTaskOnlyCandidate("Generic activity child lifecycle", "Keep the definition task in Backlog.", models.CategoryBacklog)})
 	require.NoError(t, err)
@@ -1150,7 +1150,7 @@ func TestAutomationPauseAndResumeGenericActivityOnlyCreatedTask(t *testing.T) {
 
 func TestAutomationDispatchClaimRejectsCurrentActivityTaskAfterLifecycleDeactivation(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Activity issue dispatch gate")
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web",
 		Candidate: customTaskOnlyCandidate("Activity issue dispatch gate", "Keep the definition task in Backlog.", models.CategoryBacklog)})
 	require.NoError(t, err)
@@ -1172,7 +1172,7 @@ func TestAutomationDispatchClaimRejectsCurrentActivityTaskAfterLifecycleDeactiva
 
 func TestAutomationSaveReplacesLegacyRetainedDraftGraph(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Legacy retained draft Save")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customTaskOnlyCandidate("Legacy retained draft Save", "Run current behavior.", models.CategoryBacklog)
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -1208,7 +1208,7 @@ func TestAutomationSaveReplacesLegacyRetainedDraftGraph(t *testing.T) {
 
 func TestAutomationSavePreservesScheduleTimingWhenCadenceIsUnchanged(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Preserve schedule timing")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -1231,7 +1231,7 @@ func TestAutomationSavePreservesScheduleTimingWhenCadenceIsUnchanged(t *testing.
 
 func TestAutomationRenameUpdatesBoundTaskTitles(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Rename task titles")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customTaskOnlyCandidate("Original automation", "Do the work.", models.CategoryBacklog)
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -1253,17 +1253,17 @@ func TestAutomationSaveSubmitsExistingRootsThatBecomePendingActive(t *testing.T)
 		setup func(*testing.T, *teststores.Env, string)
 	}{
 		{name: "backlog to active", setup: func(t *testing.T, db *teststores.Env, taskID string) {
-			err := db.Fixtures.SetTaskCategory(t.Context(), taskID, models.CategoryBacklog)
+			err := db.Fixtures.SetTaskCategory(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), taskID, models.CategoryBacklog)
 			require.NoError(t, err)
 		}},
 		{name: "completed reset to pending", setup: func(t *testing.T, db *teststores.Env, taskID string) {
-			err := db.Fixtures.SetTaskStatus(t.Context(), taskID, models.StatusCompleted)
+			err := db.Fixtures.SetTaskStatus(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), taskID, models.StatusCompleted)
 			require.NoError(t, err)
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, "Submit existing root "+test.name)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			recorder := &recordingAutomationTaskService{TaskService: NewTaskService(h.taskRepo, h.stores.Attachments, nil)}
 			h.compiler.taskSvc = recorder
 			candidate := customTaskOnlyCandidate("Runnable root", "Run this root.", models.CategoryActive)
@@ -1316,7 +1316,7 @@ func TestAutomationCompiledCustomGitHubInboxScopeIsLimitedToItsAssignmentBranch(
 
 func TestAutomationCustomScheduledGitHubInboxCreatesRuntimeIssueTasksWithoutRelay(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Scheduled GitHub inbox")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := h.stores.Projects
 	h.project.RepoURL = "https://github.com/example/automation.git"
 	require.NoError(t, projectRepo.Update(ctx, &h.project))
@@ -1367,7 +1367,7 @@ func TestAutomationCustomScheduledGitHubInboxCreatesRuntimeIssueTasksWithoutRela
 
 func TestAutomationResumeAdmitsDeferredScheduleGitHubInboxHandoff(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Deferred scheduled GitHub inbox")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := h.stores.Projects
 	h.project.RepoURL = "https://github.com/example/automation.git"
 	require.NoError(t, projectRepo.Update(ctx, &h.project))
@@ -1447,7 +1447,7 @@ func TestAutomationResumeAdmitsDeferredScheduleGitHubInboxHandoff(t *testing.T) 
 func TestAutomationPublishedCustomTaskActivationPreservesDownstreamHandoffPrompts(t *testing.T) {
 	activate := func(t *testing.T, h automationSaveHarness, candidate models.AutomationDraftCandidate, parentKey, childKey string) models.Task {
 		t.Helper()
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 		saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 		require.NoError(t, err)
 		parent, err := h.taskRepo.GetByID(ctx, automationResourceID(t, saved.Definition, parentKey, "task"))
@@ -1486,7 +1486,7 @@ func TestAutomationPublishedCustomTaskActivationPreservesDownstreamHandoffPrompt
 
 	t.Run("pull request handoff", func(t *testing.T) {
 		h := newAutomationSaveStoreHarness(t, "Custom PR activation")
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 		projectRepo := h.stores.Projects
 		h.project.RepoURL = "https://github.com/example/automation.git"
 		require.NoError(t, projectRepo.Update(ctx, &h.project))
@@ -1567,7 +1567,7 @@ func TestAutomationCustomTaskFanoutContinuesAfterBusyBranch(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, "Independent fanout "+test.name)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			candidate := models.AutomationDraftCandidate{
 				SchemaVersion: 1, Name: "Independent fanout", Description: "Activate every eligible child",
 				AutomationType: "custom", AdapterKey: AutomationAdapterCustom,
@@ -1647,7 +1647,7 @@ func TestAutomationInactiveLifecycleDefersCompiledChildHandoff(t *testing.T) {
 	for _, state := range []models.AutomationLifecycleState{models.AutomationPaused, models.AutomationArchived} {
 		t.Run(string(state), func(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, "Deferred child handoff "+string(state))
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			candidate := customScheduledTaskCandidate("Deferred handoff", "Produce parent output.")
 			candidate.Nodes = append(candidate.Nodes, models.AutomationDraftNode{Key: "downstream", Name: "Downstream", Type: models.AutomationNodeAgentTask, Role: "task",
 				Config: map[string]any{"prompt": "Continue after the producer.", "category": string(models.CategoryActive), "priority": 2}, Position: &models.AutomationDraftPoint{X: 480, Y: 0}})
@@ -1743,7 +1743,7 @@ func TestAutomationPauseOrArchiveAfterChildActivationPreventsSubmission(t *testi
 	for _, state := range []models.AutomationLifecycleState{models.AutomationPaused, models.AutomationArchived} {
 		t.Run(string(state), func(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, "Post-activation handoff "+string(state))
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			candidate := customScheduledTaskCandidate("Post-activation handoff", "Produce parent output.")
 			candidate.Nodes = append(candidate.Nodes, models.AutomationDraftNode{Key: "downstream", Name: "Downstream", Type: models.AutomationNodeAgentTask, Role: "task",
 				Config: map[string]any{"prompt": "Continue after the producer.", "category": string(models.CategoryActive), "priority": 2}, Position: &models.AutomationDraftPoint{X: 480, Y: 0}})
@@ -1816,7 +1816,7 @@ func TestAutomationPauseOrArchiveAfterChildActivationPreventsSubmission(t *testi
 
 func TestAutomationDeleteRemovesOwnedScheduleAndTriggerTask(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Atomic delete")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate, err := h.drafts.TemplateCandidate(AutomationAdapterNativeSDLC)
 	require.NoError(t, err)
 	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "template", CreatedVia: "web", Candidate: candidate})
@@ -1913,7 +1913,7 @@ func countAutomationHandoffs(t *testing.T, h automationSaveHarness, definition *
 	count := 0
 	cursor := ""
 	for {
-		page, err := h.automationRepo.ListAutomationTransitions(t.Context(), h.project.ID, definition.Automation.ID, "", "", 100, cursor)
+		page, err := h.automationRepo.ListAutomationTransitions(testOrgContext(t), h.project.ID, definition.Automation.ID, "", "", 100, cursor)
 		require.NoError(t, err)
 		for _, transition := range page.Items {
 			if transition.VersionID == definition.Version.ID && transition.FromNodeID == from && transition.ToNodeID == to && transition.State == state {
@@ -1930,7 +1930,7 @@ func countAutomationHandoffs(t *testing.T, h automationSaveHarness, definition *
 
 func TestAutomationScheduleExplicitDate(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Dated schedule")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
 	config := candidate.Nodes[0].Config
 	start := time.Now().Local().AddDate(0, 0, 5)
@@ -1999,7 +1999,7 @@ func TestAutomationScheduleExplicitDate(t *testing.T) {
 
 func TestAutomationYAMLIntervalEditUsesNextRun(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "YAML schedule")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
 	config := candidate.Nodes[0].Config
 	start := time.Now().Add(24 * time.Hour).Truncate(time.Minute)
@@ -2038,7 +2038,7 @@ func TestAutomationScheduleStaleTimezone(t *testing.T) {
 	for _, edit := range []string{"frequency", "start", "timezone"} {
 		t.Run(edit, func(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, "Schedule timezone")
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
 			config := candidate.Nodes[0].Config
 			date := time.Now().UTC().AddDate(0, 0, 3).Format("2006-01-02")
@@ -2089,7 +2089,7 @@ func TestAutomationScheduleStaleTimezone(t *testing.T) {
 
 func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 	scheduletest.CheckEdits(t, func(t *testing.T, initial models.Schedule) (persistence.ScheduleStore, string, string, func(string, string, models.RepeatType, int)) {
-		ctx := t.Context()
+		ctx := testOrgContext(t)
 		h := newAutomationSaveStoreHarness(t, "Schedule cadence")
 		candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
 		config := candidate.Nodes[0].Config
@@ -2121,7 +2121,7 @@ func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 }
 
 func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
 	eleven := nine.Add(2 * time.Hour)
 	h := newAutomationSaveStoreHarness(t, "Schedule cadence")
@@ -2195,7 +2195,7 @@ func TestScheduleTimezoneAfterOccurrenceMove(t *testing.T) {
 }
 
 func testScheduleTimezoneAfterMove(t *testing.T, repeat, newRepeat models.RepeatType, interval int, step time.Duration) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
 	eleven := nine.Add(2 * time.Hour)
 	h := newAutomationSaveStoreHarness(t, "Schedule cadence")
