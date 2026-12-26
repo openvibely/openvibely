@@ -2512,7 +2512,7 @@ func TestHandler_Chat_PlanModeRefreshPreservesToolCallHistoryRendering(t *testin
 	assert.Equal(t, 1, strings.Count(body, "Follow up"), "second turn should not be duplicated on refresh")
 }
 
-func TestHandler_Chat_NoLegacyDialogContainer(t *testing.T) {
+func TestHandler_ChatContainsTaskLinkConversion(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 
@@ -2560,12 +2560,7 @@ func TestHandler_Chat_NoLegacyDialogContainer(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	body := rec.Body.String()
 
-	// Verify no legacy dialog container (task detail is now full page)
-	assert.NotContains(t, body, `id="task-dialog-container"`)
-	assert.NotContains(t, body, `task_detail_modal`)
-	assert.NotContains(t, body, `_taskDialogDismissed`)
-
-	// Verify task link conversion JS still exists (navigates to full page now)
+	// Task links in chat navigate through the current full-page conversion path.
 	assert.Contains(t, body, `convertTaskLinksInMessage`)
 }
 

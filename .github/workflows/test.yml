@@ -196,16 +196,6 @@ jobs:
         # The timeout covers the whole package, including the handler Chrome integration tests.
         run: go test ./... -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
 
-      - name: Run component functional browser tests
-        # Aggregate budget for sequential fixtures; each browser session keeps
-        # its own timeout and reserves time for diagnostics and cleanup.
-        run: go test ./web/templates/components -run '^TestBrowserFunctional_' -count=1 -timeout 20m -v
-
-      - name: Run page functional browser tests
-        # This is the aggregate budget for all sequential browser fixtures;
-        # individual browser sessions and condition waits remain bounded.
-        run: go test ./web/templates/pages -run '^TestBrowserFunctional_' -count=1 -timeout 60m -v
-
       - name: Compile and test the Linux GTK3 desktop path
         run: go test -tags gtk3 ./cmd/desktop -count=1 -timeout 120s
 
@@ -237,6 +227,47 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.filtered.out
           disable_search: true
+
+  browser:
+    name: Functional browser tests (${{ matrix.package }} ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/New_York
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [pages]
+        shard: [0, 1, 2]
+        include:
+          - package: components
+            shard: 0
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run functional browser tests
+        shell: bash
+        env:
+          PACKAGE: ./web/templates/${{ matrix.package }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          pattern='^TestBrowserFunctional_'
+          if [[ "$PACKAGE" == ./web/templates/pages ]]; then
+            # Round-robin over the same sorted list on every runner. Select
+            # whole top-level tests so subtests share their original fixture.
+            names=$(go test "$PACKAGE" -list "$pattern" |
+              LC_ALL=C sort | awk -v shard="$SHARD" '/^TestBrowserFunctional_/ && count++ % 3 == shard' |
+              paste -sd '|' -)
+            pattern="^(${names:?empty page shard})$"
+          fi
+          go test "$PACKAGE" -run "$pattern" -count=1 -timeout 30m -v
 
   packaged-update:
     name: Packaged update (${{ matrix.os }}, ${{ matrix.arch }})
@@ -407,7 +438,7 @@ jobs:
 
   notify-openvibely:
     name: Notify OpenVibely of main failure
-    needs: [test, packaged-update]
+    needs: [test, browser, packaged-update]
     if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -423,6 +454,7 @@ jobs:
           WEBHOOK_URL: ${{ secrets.OV_WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.OV_WEBHOOK_SECRET }}
           TEST_RESULT: ${{ needs.test.result }}
+          BROWSER_RESULT: ${{ needs.browser.result }}
           PACKAGED_RESULT: ${{ needs.packaged-update.result }}
         shell: bash
         run: |
@@ -459,11 +491,12 @@ jobs:
             --arg attempt "$GITHUB_RUN_ATTEMPT" \
             --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg test "$TEST_RESULT" \
+            --arg browser "$BROWSER_RESULT" \
             --arg packaged "$PACKAGED_RESULT" \
             '{event_type: "main_ci_failed",
               title: "main CI failed @ \($sha[0:7])",
               repository: $repo, commit: $sha, run_id: $run_id, attempt: $attempt, url: $url,
-              jobs: {test: $test, "packaged-update": $packaged},
+              jobs: {test: $test, browser: $browser, "packaged-update": $packaged},
               failures: $failures}' | tr -d '\n' > body.json
           SIGNATURE=$(openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" < body.json | awk '{print $NF}')
           curl --fail-with-body --silent --show-error --connect-timeout 20 --max-time 60 --retry 3 --retry-all-errors \

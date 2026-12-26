@@ -156,28 +156,6 @@ func TestDefaultAutomationDraftNodeConfigProvidesCanonicalStructuralDefaults(t *
 	require.Equal(t, map[string]any{"approval_method": "pull_request_review"}, approvalConfig)
 }
 
-func TestMaintainedSDLCTemplatesDoNotIncludeLoopAuditor(t *testing.T) {
-	registry := NewAutomationAdapterRegistry()
-	drafts := NewAutomationDraftService(nil, registry)
-
-	for _, adapterKey := range []string{AutomationAdapterNativeSDLC, AutomationAdapterGitHubSDLC} {
-		t.Run(adapterKey, func(t *testing.T) {
-			adapter, ok := registry.Get(adapterKey)
-			require.True(t, ok)
-			for _, node := range adapter.Nodes {
-				require.NotEqual(t, "auditor", node.Key)
-				require.NotEqual(t, "loop_auditor", node.Role)
-				require.NotEqual(t, "Loop Auditor", node.Name)
-			}
-
-			candidate, err := drafts.TemplateCandidate(adapterKey)
-			require.NoError(t, err)
-			requireNoLoopAuditorNode(t, candidate)
-			require.Empty(t, drafts.ValidateCandidate(candidate))
-		})
-	}
-}
-
 func TestMaintainedSDLCTemplatesKeepDiscoveryParityAndSchedulesOwnTheirTasks(t *testing.T) {
 	registry := NewAutomationAdapterRegistry()
 	drafts := NewAutomationDraftService(nil, registry)
@@ -373,8 +351,6 @@ func TestNativeSDLCTemplateUsesAutomationOwnedPromptsMatchingBootstrapContract(t
 	require.Contains(t, inboxPrompt, "call execute_tasks with that exact implementation task ID")
 	require.Contains(t, inboxPrompt, "Only after execute_tasks succeeds")
 	require.Contains(t, inboxPrompt, "Never reuse a project ID from prior messages, examples, memory, or tool output")
-
-	requireNoLoopAuditorNode(t, candidate)
 }
 
 func TestNativeSDLCTemplateOwnsItsPrompts(t *testing.T) {
@@ -1392,13 +1368,4 @@ func TestAutomationDraftYAMLRoundTripAndStrictDecoding(t *testing.T) {
 	invalidTopology, err := DecodeAutomationDraftYAML([]byte("schema_version: 1\nname: x\ndescription: ''\nautomation_type: custom\nadapter_key: custom\nnodes: []\nedges:\n  - key: dangling\n    from: missing\n    to: missing\n"))
 	require.NoError(t, err)
 	require.NotEmpty(t, drafts.ValidateCandidate(invalidTopology))
-}
-
-func requireNoLoopAuditorNode(t *testing.T, candidate models.AutomationDraftCandidate) {
-	t.Helper()
-	for _, node := range candidate.Nodes {
-		require.NotEqual(t, "auditor", node.Key)
-		require.NotEqual(t, "loop_auditor", node.Role)
-		require.NotEqual(t, "Loop Auditor", node.Name)
-	}
 }

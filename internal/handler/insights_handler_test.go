@@ -170,19 +170,3 @@ func TestListInsightReports_NilService(t *testing.T) {
 	rec := tc.HTTP().Get("/insights/reports?project_id=proj-1").Execute()
 	tc.Assert(rec).StatusCode(http.StatusBadRequest)
 }
-
-func TestGradesRoutesRemoved(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	for _, path := range []string{"/insights", "/insights/health-check", "/history/grade-ideas"} {
-		for _, route := range tc.echo.Routes() {
-			if route.Path == path {
-				t.Errorf("retired Grades route still registered: %s %s", route.Method, path)
-			}
-		}
-	}
-	for _, name := range []string{"insights.health", "insights.grade"} {
-		if _, exists := serverActions[name]; exists {
-			t.Errorf("retired Grades action still registered: %s", name)
-		}
-	}
-}

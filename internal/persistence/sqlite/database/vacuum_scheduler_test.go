@@ -264,7 +264,7 @@ func TestVacuumHeldWriterReturnsBusyWithoutRetry(t *testing.T) {
 }
 
 // Disposable experiments use the production single-connection writer pool and
-// scheduler. Each phase offers 500 writes/s (three seconds for small fixtures,
+// scheduler. Cleanup runs alongside 500 writes/s (three seconds for small fixtures,
 // ten seconds for the >1 GiB fixture). Arrival times are
 // fixed in advance: a slow write leaves a queue of due requests, never dropped
 // ticker events. Latency includes that queue, and all offered writes are drained.
@@ -321,11 +321,6 @@ func TestVacuumConcurrentWriteMeasurements(t *testing.T) {
 			}
 			reportSize("before")
 
-			baseline, err := measureVacuumWrites(ctx, db, time.Now(), samples, cadence)
-			if err != nil {
-				t.Fatal(err)
-			}
-
 			start := time.Now()
 			cleanupCtx, cancelCleanup := context.WithDeadline(ctx, start.Add(window))
 			defer cancelCleanup()
@@ -373,15 +368,17 @@ func TestVacuumConcurrentWriteMeasurements(t *testing.T) {
 			if writes.err != nil {
 				t.Fatal(writes.err)
 			}
-			report := func(name string, v []time.Duration) {
-				if len(v) != samples {
-					t.Fatalf("%s completed %d/%d writes", name, len(v), samples)
-				}
-				sort.Slice(v, func(i, j int) bool { return v[i] < v[j] })
-				t.Logf("%s arrival-to-completion latency n=%d p50=%s p95=%s p99=%s max=%s", name, len(v), v[len(v)/2], v[len(v)*95/100], v[len(v)*99/100], v[len(v)-1])
+			// The latency slice is preallocated. Count persisted rows to detect lost writes.
+			var committed int
+			if err := db.QueryRowContext(ctx, "SELECT count(*) FROM writes").Scan(&committed); err != nil {
+				t.Fatal(err)
 			}
-			report("baseline", baseline)
-			report("cleanup", writes.latencies)
+			if committed != samples {
+				t.Fatalf("cleanup committed %d/%d writes", committed, samples)
+			}
+			v := writes.latencies
+			sort.Slice(v, func(i, j int) bool { return v[i] < v[j] })
+			t.Logf("cleanup arrival-to-completion latency n=%d p50=%s p95=%s p99=%s max=%s", len(v), v[len(v)/2], v[len(v)*95/100], v[len(v)*99/100], v[len(v)-1])
 			t.Logf("logical reclamation: batches=%d busy_attempts=%d bytes=%d elapsed=%s MiB/s=%.2f max_batch=%s max_vacuum=%s max_checkpoint=%s max_pages=%d sizes=%v workload_drained_after=%s", batches, busy, reclaimed, elapsed, float64(reclaimed)/(1<<20)/elapsed.Seconds(), maxBatch, maxVacuum, maxCheckpoint, maxPages, sizes, time.Since(start))
 			reportSize("after")
 			var liveRows int

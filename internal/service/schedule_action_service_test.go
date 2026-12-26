@@ -1195,7 +1195,12 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 	}
 	t.Run("weekly at an explicit time uses the upcoming day of an ongoing series", func(t *testing.T) {
 		now := time.Now().UTC()
+		// Keep the two-hour move on the same UTC day. A move across
+		// midnight would change the upcoming weekday used by Modify.
 		upcoming := now.Add(12 * time.Hour).Truncate(time.Hour)
+		if upcoming.Hour() >= 22 {
+			upcoming = upcoming.Add(-2 * time.Hour)
+		}
 		row := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: upcoming.AddDate(0, 0, -10), NextRun: &upcoming, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
 		require.NoError(t, env.Schedules.Create(ctx, row))
 		require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, project.ID, []string{row.ID}, func(stored *models.Schedule) error {

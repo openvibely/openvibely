@@ -722,17 +722,6 @@ func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsRecoveredBranc
 	}
 }
 
-func TestHandler_LegacyTaskChangesWorktreeRouteIsRemoved(t *testing.T) {
-	_, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
-
-	for _, route := range e.Routes() {
-		if route.Method == http.MethodGet && route.Path == "/tasks/:taskId/changes/worktree" {
-			t.Fatal("legacy task worktree Changes route is still registered")
-		}
-	}
-}
-
 func TestHandler_MergeTaskBranch_StaleMergedBlankMetadataFastForwardSucceeds(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))

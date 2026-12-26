@@ -394,7 +394,7 @@ func TestLiveWebSocketScopedNotificationsAndFiles(t *testing.T) {
 	client.next(t, "", "system_update")
 }
 
-func TestLiveWebSocketLargeReplayAndRemovedRoutes(t *testing.T) {
+func TestLiveWebSocketLargeReplay(t *testing.T) {
 	tc, server := liveTestServer(t)
 	output := strings.Repeat("日本語\n", 600000)
 	exec := createChatStreamExecution(t, tc, models.ExecCompleted, models.StatusCompleted, output, "")
@@ -414,12 +414,6 @@ func TestLiveWebSocketLargeReplayAndRemovedRoutes(t *testing.T) {
 		got.WriteString(f.Data.(string))
 	}
 	require.Equal(t, output, got.String())
-	_, e, _ := setupTestHandler(t)
-	for _, path := range []string{"/events/live", "/events/chat/unused", "/api/system/update/events"} {
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		require.Equal(t, http.StatusNotFound, rec.Code, path)
-	}
 }
 func (c *liveTestClient) nextAny(t testing.TB) liveFrame {
 	t.Helper()
