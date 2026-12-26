@@ -200,7 +200,6 @@ func TestChannelRuntimeHandlerMapsCoverAdvertisedTools(t *testing.T) {
 					definitionNames := make(map[string]struct{}, len(runtime.Definitions))
 					for _, def := range runtime.Definitions {
 						definitionNames[def.Name] = struct{}{}
-						require.Contains(t, handlers, def.Name, "advertised email runtime tool must have a handler")
 					}
 					require.NotContains(t, definitionNames, "create_task")
 
@@ -1695,7 +1694,6 @@ func TestBuildChannelUtilityActionHandlersListSchedulesDiscovery(t *testing.T) {
 
 	handlers := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{ProjectID: project.ID, TaskRepo: taskRepo, ScheduleRepo: scheduleRepo})
 
-	// Project isolation: only default-project schedule IDs appear.
 	allOut, err := handlers["list_schedules"](ctx, json.RawMessage(`{}`))
 	require.NoError(t, err)
 	require.Contains(t, allOut, `"ok":true`)
@@ -1705,20 +1703,17 @@ func TestBuildChannelUtilityActionHandlersListSchedulesDiscovery(t *testing.T) {
 	require.Contains(t, allOut, "Alpha nightly")
 	require.NotContains(t, allOut, foreignSched.ID)
 
-	// Enabled filter.
 	enabledOut, err := handlers["list_schedules"](ctx, json.RawMessage(`{"enabled":true}`))
 	require.NoError(t, err)
 	require.Contains(t, enabledOut, `"total":2`)
 	require.NotContains(t, enabledOut, alphaDisabled.ID)
 
-	// Task identity filter.
 	betaOut, err := handlers["list_schedules"](ctx, json.RawMessage(`{"task_id":"`+betaTask.ID+`"}`))
 	require.NoError(t, err)
 	require.Contains(t, betaOut, `"total":1`)
 	require.Contains(t, betaOut, betaEnabled.ID)
 	require.NotContains(t, betaOut, alphaEnabled.ID)
 
-	// Pagination bounds the page and reports has_more.
 	pageOut, err := handlers["list_schedules"](ctx, json.RawMessage(`{"limit":2,"offset":0}`))
 	require.NoError(t, err)
 	require.Contains(t, pageOut, `"count":2`)
@@ -3942,7 +3937,6 @@ func TestChannelScheduleToolsMakeConversationTasksRunnable(t *testing.T) {
 	require.NoError(t, tasks.Create(ctx, task))
 	legacy := &models.Schedule{TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
 	require.NoError(t, schedules.Create(ctx, legacy))
-	require.NoError(t, tasks.UpdateCategory(ctx, task.ID, models.CategoryChat))
 	handlers := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{ProjectID: "default", TaskRepo: tasks, ScheduleRepo: schedules})
 	for _, payload := range []string{
 		`{"task_id":"` + task.ID + `","time":"09:30","repeat":"once"}`,

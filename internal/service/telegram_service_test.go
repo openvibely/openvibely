@@ -700,7 +700,6 @@ func telegramJSONResponse(body string) *http.Response {
 	}
 }
 
-// Helper to create a TelegramService for testing (no real bot connection)
 func closedTestStores(t *testing.T) *teststores.Env {
 	t.Helper()
 	db := teststores.New(t)
@@ -2381,7 +2380,6 @@ func TestTelegramService_GetActiveProject_FallsBackToDefault(t *testing.T) {
 
 	// Should fall back to the seeded default project (migration 003 seeds id="default")
 	projectID := svc.getActiveProject(99999)
-	assert.NotEmpty(t, projectID, "should return some project ID")
 	assert.Equal(t, "default", projectID, "should return the seeded default project")
 }
 
@@ -3649,7 +3647,6 @@ func TestTelegramService_StreamEditTerminalOutputDoesNotAppendGenerating(t *test
 	select {
 	case text := <-edited:
 		require.Equal(t, "final answer", text)
-		require.NotContains(t, text, "Generating")
 	case <-time.After(time.Second):
 		t.Fatal("expected terminal stream edit")
 	}
@@ -4059,7 +4056,6 @@ func TestTelegramService_SendChatResponse_RichDraftFinalSendRejectionPartialLega
 	var endpoints []string
 	var markdownChunks []string
 	var plainChunks []string
-	placeholderCleared := false
 	svc := &TelegramService{
 		makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
 			endpoints = append(endpoints, endpoint)
@@ -4081,7 +4077,6 @@ func TestTelegramService_SendChatResponse_RichDraftFinalSendRejectionPartialLega
 				plainChunks = append(plainChunks, msg.Text)
 				return tgbotapi.Message{}, fmt.Errorf("Bad Request: message rejected")
 			case tgbotapi.EditMessageTextConfig:
-				placeholderCleared = true
 				t.Fatalf("partial legacy fallback must not clear the Thinking placeholder")
 			default:
 				t.Fatalf("unexpected Telegram config type %T", c)
@@ -4112,7 +4107,6 @@ func TestTelegramService_SendChatResponse_RichDraftFinalSendRejectionPartialLega
 	require.Len(t, plainChunks, 1)
 	require.Len(t, markdownChunks[0], maxMessageLength)
 	require.Len(t, plainChunks[0], maxMessageLength)
-	require.False(t, placeholderCleared)
 }
 
 func TestTelegramService_SendChatResponse_AmbiguousFinalRichEditErrorDoesNotSendOrEditFallback(t *testing.T) {
@@ -4199,30 +4193,25 @@ func TestTelegramService_GoalTools_SetGetClearPauseResume(t *testing.T) {
 	taskIDJSON, err := json.Marshal(map[string]string{"task_id": task.ID, "goal": "All tests pass"})
 	require.NoError(t, err)
 
-	// set_task_goal
 	handlers := svc.telegramActionHandlers(project.ID, 12345, 12345, nil)
 	out, err := handlers["set_task_goal"](ctx, taskIDJSON)
 	require.NoError(t, err, "set_task_goal must not return an error on Telegram")
 	require.Contains(t, out, "ok")
 	require.Contains(t, out, "All tests pass")
 
-	// get_task_goal
 	getInput, _ := json.Marshal(map[string]string{"task_id": task.ID})
 	out, err = handlers["get_task_goal"](ctx, getInput)
 	require.NoError(t, err, "get_task_goal must not return an error on Telegram")
 	require.Contains(t, out, "All tests pass")
 
-	// pause_task_goal
 	out, err = handlers["pause_task_goal"](ctx, getInput)
 	require.NoError(t, err, "pause_task_goal must not return an error on Telegram")
 	require.Contains(t, out, "paused")
 
-	// resume_task_goal
 	out, err = handlers["resume_task_goal"](ctx, getInput)
 	require.NoError(t, err, "resume_task_goal must not return an error on Telegram")
 	require.Contains(t, out, "active")
 
-	// clear_task_goal
 	out, err = handlers["clear_task_goal"](ctx, getInput)
 	require.NoError(t, err, "clear_task_goal must not return an error on Telegram")
 	require.Contains(t, out, "ok")

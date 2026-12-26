@@ -12,7 +12,6 @@ import (
 func TestWorkspaceChatCompactionIsPersonal(t *testing.T) {
 	s := &LLMService{}
 	for _, transport := range []string{"", "chat:project:" + models.AllProjectsID} {
-		var previous string
 		for _, user := range []string{"alice", "bob"} {
 			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: user})
 			req := llmcontracts.AgentRequest{Ctx: ctx, ProjectID: models.AllProjectsID, Operation: llmcontracts.OperationStreaming, TransportScope: transport}
@@ -20,8 +19,6 @@ func TestWorkspaceChatCompactionIsPersonal(t *testing.T) {
 			require.True(t, ok)
 			require.Equal(t, "chat_project", scope.Type)
 			require.Equal(t, models.AllProjectsID+":user:"+user, scope.ID)
-			require.NotEqual(t, previous, scope.ID)
-			previous = scope.ID
 			req.TransportScope = "chat:project:" + scope.ID
 			again, ok := s.compactionScopeForRequest(req)
 			require.True(t, ok)

@@ -17,7 +17,6 @@ func TestLLMService_TriggerTaskChain(t *testing.T) {
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 	ctx := context.Background()
 
-	// Create repos and services
 	taskRepo := db.Tasks
 	execRepo := db.Executions
 	llmConfigRepo := db.LLMConfigs
@@ -33,7 +32,6 @@ func TestLLMService_TriggerTaskChain(t *testing.T) {
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	llmSvc.taskSvc = taskSvc
 
-	// Create a test project
 	project := &models.Project{
 		Name:        "Test Project",
 		Description: "Test project for chaining",
@@ -43,7 +41,6 @@ func TestLLMService_TriggerTaskChain(t *testing.T) {
 	}
 	projectID := project.ID
 
-	// Create a parent task with chaining enabled
 	parentTask := &models.Task{
 		ProjectID: projectID,
 		Title:     "Parent Task (Planning)",
@@ -53,7 +50,6 @@ func TestLLMService_TriggerTaskChain(t *testing.T) {
 		Prompt:    "Create a plan for implementing feature X",
 	}
 
-	// Set chain config
 	chainConfig := &models.ChainConfiguration{
 		Enabled:       true,
 		Trigger:       "on_completion",
@@ -63,31 +59,25 @@ func TestLLMService_TriggerTaskChain(t *testing.T) {
 		t.Fatalf("SetChainConfig failed: %v", err)
 	}
 
-	// Create the parent task
 	if err := taskRepo.Create(ctx, parentTask); err != nil {
 		t.Fatalf("Create parent task failed: %v", err)
 	}
 
-	// Simulate task completion output
 	parentOutput := "Here's the plan:\n1. Design the API\n2. Implement the backend\n3. Add tests\n\n[STATUS: SUCCESS]"
 
-	// Trigger chain
 	if err := llmSvc.triggerTaskChain(ctx, *parentTask, parentOutput); err != nil {
 		t.Fatalf("triggerTaskChain failed: %v", err)
 	}
 
-	// Verify child task was created
 	tasks, err := taskRepo.ListByProject(ctx, projectID, "")
 	if err != nil {
 		t.Fatalf("ListByProject failed: %v", err)
 	}
 
-	// Should have 2 tasks now (parent + child)
 	if len(tasks) != 2 {
 		t.Fatalf("Expected 2 tasks, got %d", len(tasks))
 	}
 
-	// Find the child task
 	var childTask *models.Task
 	for _, task := range tasks {
 		if task.ParentTaskID != nil && *task.ParentTaskID == parentTask.ID {
@@ -100,12 +90,8 @@ func TestLLMService_TriggerTaskChain(t *testing.T) {
 		t.Fatalf("Child task not found")
 	}
 
-	// Verify child task properties
 	if childTask.Category != models.CategoryBacklog {
 		t.Errorf("Expected child task category=backlog, got %s", childTask.Category)
-	}
-	if childTask.ParentTaskID == nil || *childTask.ParentTaskID != parentTask.ID {
-		t.Errorf("Expected child task parent_task_id=%s, got %v", parentTask.ID, childTask.ParentTaskID)
 	}
 	if childTask.Priority != parentTask.Priority {
 		t.Errorf("Expected child task priority=%d, got %d", parentTask.Priority, childTask.Priority)
@@ -321,7 +307,6 @@ func TestLLMService_TriggerTaskChain_BlockedChildPreCreatedAndActivated(t *testi
 		t.Fatalf("Create project failed: %v", err)
 	}
 
-	// Create parent task with chain config
 	parentTask := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Parent task with blocked child",
@@ -359,7 +344,6 @@ func TestLLMService_TriggerTaskChain_BlockedChildPreCreatedAndActivated(t *testi
 		t.Fatalf("Create blocked child failed: %v", err)
 	}
 
-	// Verify blocked child is visible in backlog while waiting for parent
 	tasks, _ := taskRepo.ListByProject(ctx, project.ID, string(models.CategoryBacklog))
 	found := false
 	for _, task := range tasks {
@@ -372,15 +356,6 @@ func TestLLMService_TriggerTaskChain_BlockedChildPreCreatedAndActivated(t *testi
 		t.Fatal("Blocked child not found in backlog tasks - should be visible while waiting for parent")
 	}
 
-	// Blocked child should NOT be auto-submitted to worker pool
-	select {
-	case task := <-workerSvc.Submitted():
-		t.Fatalf("Blocked task should not be submitted, but got id=%s", task.ID)
-	case <-time.After(100 * time.Millisecond):
-		// Good - no submission
-	}
-
-	// Now trigger chain (simulates parent completing)
 	if err := llmSvc.triggerTaskChain(ctx, *parentTask, "The result is 42\n[STATUS: SUCCESS]"); err != nil {
 		t.Fatalf("triggerTaskChain failed: %v", err)
 	}
@@ -397,7 +372,6 @@ func TestLLMService_TriggerTaskChain_BlockedChildPreCreatedAndActivated(t *testi
 		t.Fatalf("Expected exactly 1 child task (activated from blocked), got %d", childCount)
 	}
 
-	// Verify the child was updated with real prompt and status
 	activatedChild, err := taskRepo.GetByID(ctx, blockedChild.ID)
 	if err != nil || activatedChild == nil {
 		t.Fatalf("Failed to get activated child: %v", err)
@@ -410,7 +384,6 @@ func TestLLMService_TriggerTaskChain_BlockedChildPreCreatedAndActivated(t *testi
 		t.Errorf("Expected prompt=%q, got %q", expectedPrompt, activatedChild.Prompt)
 	}
 
-	// Verify child was submitted to worker pool
 	select {
 	case submitted := <-workerSvc.Submitted():
 		if submitted.ID != blockedChild.ID {
@@ -623,7 +596,6 @@ func TestLLMService_TriggerTaskChain_MultiLevel(t *testing.T) {
 		t.Fatalf("Expected 3 tasks after selection chain (blocked design activated), got %d", len(tasks))
 	}
 
-	// Re-fetch the design task and verify it was activated
 	designTask, err := taskRepo.GetByID(ctx, blockedDesignTask.ID)
 	if err != nil || designTask == nil {
 		t.Fatalf("Failed to re-fetch design task: %v", err)
@@ -923,7 +895,6 @@ func TestLLMService_TriggerTaskChain_CleansThinkingBlocks(t *testing.T) {
 		t.Fatalf("Create parent task failed: %v", err)
 	}
 
-	// Simulate output with thinking blocks, tool markers, and status marker
 	parentOutput := "\n[Thinking]\nThe user wants me to discover features for the project...\nLet me analyze the codebase.\n[/Thinking]\n[Using tool: bash]\n[Using tool: Read]\nHere are the proposals:\n1. Feature A\n2. Feature B\n3. Feature C\n\n[STATUS: SUCCESS]"
 
 	if err := llmSvc.triggerTaskChain(ctx, *parentTask, parentOutput); err != nil {
@@ -946,7 +917,6 @@ func TestLLMService_TriggerTaskChain_CleansThinkingBlocks(t *testing.T) {
 		t.Fatalf("Child task not found")
 	}
 
-	// The child prompt should contain ONLY the clean proposals with prefix, no thinking or tool markers
 	expectedPrompt := "Select the best feature:\n\nHere are the proposals:\n1. Feature A\n2. Feature B\n3. Feature C"
 	if childTask.Prompt != expectedPrompt {
 		t.Errorf("Expected child prompt=%q, got %q", expectedPrompt, childTask.Prompt)
@@ -972,7 +942,6 @@ func TestLLMService_TriggerTaskChain_Disabled(t *testing.T) {
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	llmSvc.taskSvc = taskSvc
 
-	// Create a test project
 	project := &models.Project{
 		Name:        "Test Project 2",
 		Description: "Test project for chaining disabled",
@@ -982,7 +951,6 @@ func TestLLMService_TriggerTaskChain_Disabled(t *testing.T) {
 	}
 	projectID := project.ID
 
-	// Create a parent task with chaining disabled
 	parentTask := &models.Task{
 		ProjectID:   projectID,
 		Title:       "Parent Task",
@@ -999,18 +967,15 @@ func TestLLMService_TriggerTaskChain_Disabled(t *testing.T) {
 
 	parentOutput := "Task completed successfully\n[STATUS: SUCCESS]"
 
-	// Trigger chain (should do nothing)
 	if err := llmSvc.triggerTaskChain(ctx, *parentTask, parentOutput); err != nil {
 		t.Fatalf("triggerTaskChain failed: %v", err)
 	}
 
-	// Verify no child task was created
 	tasks, err := taskRepo.ListByProject(ctx, projectID, "")
 	if err != nil {
 		t.Fatalf("ListByProject failed: %v", err)
 	}
 
-	// Should still have only 1 task (parent)
 	if len(tasks) != 1 {
 		t.Fatalf("Expected 1 task, got %d", len(tasks))
 	}

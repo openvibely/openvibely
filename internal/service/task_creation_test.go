@@ -46,7 +46,6 @@ func TestExecuteTaskCreations(t *testing.T) {
 		t.Errorf("expected summary to contain 'Created 2 task(s)', got %q", summary)
 	}
 
-	// Verify tasks were actually created in the database
 	tasks, err := taskRepo.ListByProject(context.Background(), project.ID, "")
 	if err != nil {
 		t.Fatalf("failed to list tasks: %v", err)
@@ -55,7 +54,6 @@ func TestExecuteTaskCreations(t *testing.T) {
 		t.Fatalf("expected 2 tasks in DB, got %d", len(tasks))
 	}
 
-	// Verify each task ID appears in the summary
 	for _, task := range tasks {
 		expectedMarker := "[TASK_ID:" + task.ID + "]"
 		if !strings.Contains(summary, expectedMarker) {
@@ -218,7 +216,6 @@ func TestExecuteTaskCreations_SummaryMatchesFrontendRegex(t *testing.T) {
 
 	// The frontend JS regex: /(?:-\s*)?"([^"]+)"\s*(?:\(([^)]+)\)\s*)?\[TASK_ID:([^\]]+)\]/g
 	// This expects the format: - "Title" (category) [TASK_ID:id] (with optional leading dash)
-	// Verify the exact expected pattern exists in the summary
 	expectedPattern := fmt.Sprintf(`- "My Test Task" (backlog) [TASK_ID:%s]`, taskID)
 	if !strings.Contains(summary, expectedPattern) {
 		t.Errorf("summary does not match expected frontend pattern.\nExpected to contain: %s\nGot: %s", expectedPattern, summary)
@@ -304,7 +301,6 @@ func TestExecuteTaskEdits(t *testing.T) {
 		t.Errorf("expected summary to mention 'priority' change, got %q", summary)
 	}
 
-	// Verify task was actually updated in database
 	updated, err := taskRepo.GetByID(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
@@ -474,7 +470,6 @@ func TestExecuteTaskEdits_CategoryChange(t *testing.T) {
 		t.Errorf("expected 'category' change mention, got %q", summary)
 	}
 
-	// Verify category was updated
 	updated, err := taskRepo.GetByID(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
@@ -801,7 +796,6 @@ func TestExecuteTaskEdits_AgentReassignment(t *testing.T) {
 		t.Errorf("expected summary to mention 'agent' change, got %q", summary)
 	}
 
-	// Verify agent was actually updated in database
 	updated, err := taskRepo.GetByID(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
@@ -974,7 +968,6 @@ func TestExecuteTaskEdits_AgentAssignmentFromNil(t *testing.T) {
 		t.Errorf("expected 'agent' change mention, got %q", summary)
 	}
 
-	// Verify agent was assigned
 	updated, err := taskRepo.GetByID(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
@@ -1256,7 +1249,6 @@ func TestExecuteTaskEdits_InvalidCategory(t *testing.T) {
 		t.Errorf("expected 'no changes' for invalid category, got %q", summary)
 	}
 
-	// Verify category was NOT changed
 	updated, err := taskRepo.GetByID(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
@@ -1312,7 +1304,6 @@ func TestExecuteTaskEdits_WithAttachments(t *testing.T) {
 		t.Errorf("expected summary to mention attachments, got %q", summary)
 	}
 
-	// Verify task was updated
 	updated, err := taskRepo.GetByID(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
@@ -1320,12 +1311,10 @@ func TestExecuteTaskEdits_WithAttachments(t *testing.T) {
 	if updated.Title != "Updated With Attachment" {
 		t.Errorf("expected title 'Updated With Attachment', got %q", updated.Title)
 	}
-	// Verify prompt was updated with attachment reference
 	if !strings.Contains(updated.Prompt, "test-screenshot.png") {
 		t.Errorf("expected prompt to reference attachment file, got %q", updated.Prompt)
 	}
 
-	// Verify attachment record was created
 	attachments, err := attachmentRepo.ListByTask(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("failed to list attachments: %v", err)
@@ -1337,7 +1326,6 @@ func TestExecuteTaskEdits_WithAttachments(t *testing.T) {
 		t.Errorf("expected attachment filename 'test-screenshot.png', got %q", attachments[0].FileName)
 	}
 
-	// Verify file was copied
 	if _, err := os.Stat(attachments[0].FilePath); os.IsNotExist(err) {
 		t.Error("expected attachment file to exist on disk")
 	}
@@ -2745,14 +2733,6 @@ func TestBuildTaskContextWithModels_ShowsChainInfo(t *testing.T) {
 	}
 }
 
-// --- View Thread Tests ---
-
-// --- Send To Task Tests ---
-
-// --- System Prompt Instruction Tests ---
-
-// --- System Prompt Strengthening Tests ---
-
 // --- Schedule Context Tests ---
 
 func TestBuildScheduleContextString_WithScheduledTasks(t *testing.T) {
@@ -3088,7 +3068,6 @@ func TestAutoStartTasks_EnabledInModel(t *testing.T) {
 	// Create agent with auto-start enabled
 	agent := &models.LLMConfig{
 		Name:           "Auto Start Model",
-		Provider:       models.ProviderTest,
 		Model:          "test-model",
 		MaxTokens:      4096,
 		Temperature:    0.0,
@@ -3145,7 +3124,6 @@ func TestAutoStartTasks_DisabledInModel(t *testing.T) {
 	// Create agent with auto-start disabled (default)
 	agent := &models.LLMConfig{
 		Name:           "Manual Start Model",
-		Provider:       models.ProviderTest,
 		Model:          "test-model",
 		MaxTokens:      4096,
 		Temperature:    0.0,
@@ -3325,7 +3303,6 @@ func TestAutoStartTasks_ExplicitCategoryOverrides(t *testing.T) {
 	// Create agent with auto-start enabled
 	agent := &models.LLMConfig{
 		Name:           "Auto Start Model",
-		Provider:       models.ProviderTest,
 		Model:          "test-model",
 		MaxTokens:      4096,
 		Temperature:    0.0,

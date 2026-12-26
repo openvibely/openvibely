@@ -806,7 +806,6 @@ func TestDiscordProcessIncomingMessageSwitchProjectViaRuntimeToolsPersists(t *te
 		t.Fatal("expected RuntimeTools to be non-nil on ChannelChatRunRequest from processIncomingMessage")
 	}
 
-	// Call switch_project through the channel RuntimeTools executor.
 	result, handled, _, err := got.RuntimeTools.Executor(ctx, "switch_project", []byte(`{"project":"Beta"}`))
 	if err != nil {
 		t.Fatalf("switch_project executor error: %v", err)
@@ -821,7 +820,6 @@ func TestDiscordProcessIncomingMessageSwitchProjectViaRuntimeToolsPersists(t *te
 		t.Fatalf("result must include same-turn semantics message: %q", result)
 	}
 
-	// Verify the selection was persisted to the user-project repo.
 	saved, err := userProjectRepo.GetUserProject(ctx, "user-rt2")
 	if err != nil {
 		t.Fatalf("get saved project: %v", err)
@@ -1856,7 +1854,6 @@ func useDiscordFileServers(t *testing.T, svc *DiscordService, servers map[string
 	svc.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if serverURL := serverURLs[req.URL.Hostname()]; serverURL != nil {
 			rewritten := req.Clone(req.Context())
-			rewritten.URL = cloneURL(req.URL)
 			rewritten.URL.Scheme = serverURL.Scheme
 			rewritten.URL.Host = serverURL.Host
 			return transport.RoundTrip(rewritten)
@@ -1898,7 +1895,6 @@ func TestDiscordSendTaskCompletionNotificationRoutesToContext(t *testing.T) {
 	}
 
 	svc.SendTaskCompletionNotification(ctx, task, "finished", "")
-	time.Sleep(10 * time.Millisecond)
 
 	if channelID != "chan-1" || messageID != "msg-1" || !strings.Contains(text, "Discord Task") || !strings.Contains(text, "finished") {
 		t.Fatalf("completion routed incorrectly channel=%q message=%q text=%q", channelID, messageID, text)

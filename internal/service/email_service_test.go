@@ -876,11 +876,9 @@ func BenchmarkEmailAcknowledgements(b *testing.B) {
 }
 
 type benchmarkEmailInboundReceiptStore struct {
-	received         map[string]struct{}
-	existsCalls      int
-	batchCalls       int
-	recordCalls      int
-	withHandoffCalls int
+	received    map[string]struct{}
+	existsCalls int
+	batchCalls  int
 }
 
 func (s *benchmarkEmailInboundReceiptStore) Exists(_ context.Context, _, messageKey string) (bool, error) {
@@ -901,17 +899,11 @@ func (s *benchmarkEmailInboundReceiptStore) ExistsBatch(_ context.Context, _ str
 }
 
 func (s *benchmarkEmailInboundReceiptStore) Record(_ context.Context, _, _ string) error {
-	s.recordCalls++
 	return nil
 }
 
 func (s *benchmarkEmailInboundReceiptStore) WithHandoff(_ context.Context, _, _ string, _ func(persistence.Tx) error) (bool, error) {
-	s.withHandoffCalls++
 	return false, nil
-}
-
-func newEmailPollBenchmarkFixture(messageCount, receiptedCount int) (*fakeEmailIMAPClient, *benchmarkEmailInboundReceiptStore, *EmailService) {
-	return newEmailPollBenchmarkFixtureWithMIME(messageCount, receiptedCount, 4*1024, 0)
 }
 
 func newEmailPollBenchmarkFixtureWithMIME(messageCount, receiptedCount, bodySize, attachmentSize int) (*fakeEmailIMAPClient, *benchmarkEmailInboundReceiptStore, *EmailService) {
@@ -1002,9 +994,7 @@ func BenchmarkEmailPollOnceReceiptDeduplication(b *testing.B) {
 		{name: "MIME256KiBWith16KiBAttachment", bodySize: 256 * 1024, attachmentSize: 16 * 1024},
 	}
 	for _, profile := range profiles {
-		profile := profile
 		for _, messageCount := range []int{10, 100, 1000} {
-			messageCount := messageCount
 			for _, mix := range []struct {
 				name          string
 				receiptedRate int
@@ -1013,7 +1003,6 @@ func BenchmarkEmailPollOnceReceiptDeduplication(b *testing.B) {
 				{name: "50%", receiptedRate: 50},
 				{name: "100%", receiptedRate: 100},
 			} {
-				mix := mix
 				name := fmt.Sprintf("%s/%d/%s", profile.name, messageCount, mix.name)
 				b.Run(name, func(b *testing.B) {
 					benchmarkEmailPollOnce(b, messageCount, mix.receiptedRate, profile.bodySize, profile.attachmentSize)
@@ -1024,12 +1013,11 @@ func BenchmarkEmailPollOnceReceiptDeduplication(b *testing.B) {
 }
 
 type emailPollAddressSnapshotBenchmarkFixture struct {
-	db           *teststores.Env
-	counter      storefixture.IOCounter
-	settingsRepo persistence.SettingsStore
-	svc          *EmailService
-	client       *fakeEmailIMAPClient
-	cfg          EmailRuntimeConfig
+	db      *teststores.Env
+	counter storefixture.IOCounter
+	svc     *EmailService
+	client  *fakeEmailIMAPClient
+	cfg     EmailRuntimeConfig
 }
 
 func newEmailPollAddressSnapshotBenchmarkFixture(tb testing.TB, messageCount int) *emailPollAddressSnapshotBenchmarkFixture {
@@ -1042,11 +1030,10 @@ func newEmailPollAddressSnapshotBenchmarkFixture(tb testing.TB, messageCount int
 		tb.Fatalf("save email address: %v", err)
 	}
 	fixture := &emailPollAddressSnapshotBenchmarkFixture{
-		db:           db,
-		counter:      counter,
-		settingsRepo: settingsRepo,
-		client:       newFakeEmailIMAPClient(emailPollSelfMessages(messageCount)...),
-		cfg:          EmailRuntimeConfig{Address: " Bot@Example.com ", IMAPHost: "imap.example.com"},
+		db:      db,
+		counter: counter,
+		client:  newFakeEmailIMAPClient(emailPollSelfMessages(messageCount)...),
+		cfg:     EmailRuntimeConfig{Address: " Bot@Example.com ", IMAPHost: "imap.example.com"},
 	}
 	fixture.svc = &EmailService{settingsRepo: settingsRepo}
 	fixture.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) {
@@ -1080,10 +1067,6 @@ func (f *emailPollAddressSnapshotBenchmarkFixture) reset() {
 	f.client.storedIDs = nil
 }
 
-func (f *emailPollAddressSnapshotBenchmarkFixture) useAddressSnapshot() {
-	f.svc.processIncomingMessageFn = nil
-}
-
 func (f *emailPollAddressSnapshotBenchmarkFixture) poll(ctx context.Context) {
 	f.svc.pollOnce(ctx, f.cfg)
 }
@@ -1092,10 +1075,8 @@ func TestEmailPollOnceAddressSnapshotAvoidsSettingsQueries(t *testing.T) {
 	for _, messageCount := range []int{1, 10, 100} {
 		t.Run(fmt.Sprintf("%d messages", messageCount), func(t *testing.T) {
 			fixture := newEmailPollAddressSnapshotBenchmarkFixture(t, messageCount)
-			fixture.useAddressSnapshot()
 			fixture.counter.Reset()
 			fixture.counter.SetEnabled(true)
-			fixture.reset()
 			fixture.poll(context.Background())
 			require.Len(t, fixture.client.seenIDs(), messageCount)
 			require.Zero(t, fixture.counter.Snapshot().Requests)
@@ -1108,14 +1089,11 @@ func BenchmarkEmailPollAddressSnapshot(b *testing.B) {
 	for _, messageCount := range []int{1, 10, 100} {
 		b.Run(fmt.Sprintf("%d/current", messageCount), func(b *testing.B) {
 			fixture := newEmailPollAddressSnapshotBenchmarkFixture(b, messageCount)
-			fixture.useAddressSnapshot()
 			ctx := context.Background()
 			fixture.counter.Reset()
 			fixture.counter.SetEnabled(true)
-			fixture.reset()
 			fixture.poll(ctx)
 			require.Len(b, fixture.client.seenIDs(), messageCount, "warm poll must acknowledge every self-sent message")
-			fixture.counter.Reset()
 			fixture.counter.Reset()
 			durations := make([]time.Duration, 0, b.N)
 			b.ReportAllocs()
@@ -1188,13 +1166,10 @@ func (s *emailPollContentionReceiptStore) WithHandoff(_ context.Context, _, _ st
 func measureEmailPollAddressSnapshotContention(tb testing.TB) []time.Duration {
 	tb.Helper()
 	fixture := newEmailPollAddressSnapshotBenchmarkFixture(tb, emailPollContentionMessageCount)
-	fixture.useAddressSnapshot()
 	ctx := context.Background()
 	waits := make([]time.Duration, 0, emailPollContentionSamples*emailPollContentionQueries)
 	for sample := 0; sample < emailPollContentionSamples; sample++ {
 		fixture.client = newFakeEmailIMAPClient(emailPollSelfMessages(emailPollContentionMessageCount)...)
-		fixture.reset()
-		fixture.useAddressSnapshot()
 		acquired := make(chan struct{})
 		release := make(chan struct{})
 		finished := make(chan struct{})
@@ -2505,7 +2480,6 @@ func BenchmarkEmailServiceSettingsContention(b *testing.B) {
 		}
 		svc := NewEmailService(settingsRepo, db.Projects, db.LLMConfigs, db.Tasks, db.Executions, db.Schedules, nil, nil, nil, db.EmailAuth, db.EmailTaskContexts)
 		var settingsSelects atomic.Int64
-		db.ObserveSettingsReads(func() { settingsSelects.Add(1) }, nil)
 		var smtpCalls atomic.Int64
 		svc.sendMail = func(context.Context, EmailRuntimeConfig, string, string, string, string, string, string) error {
 			smtpCalls.Add(1)
@@ -3177,14 +3151,12 @@ func TestEmailServiceSwitchProjectViaRuntimeToolsPersists(t *testing.T) {
 
 	require.NotNil(t, got.RuntimeTools, "RuntimeTools must be non-nil for email channel turns")
 
-	// Call switch_project through the channel runtime executor.
 	result, handled, _, err := got.RuntimeTools.Executor(ctx, "switch_project", []byte(`{"project":"Target Email Project"}`))
 	require.NoError(t, err)
 	require.True(t, handled, "switch_project must be handled by email channel executor")
 	require.Contains(t, result, "Target Email Project", "result must mention the project")
 	require.Contains(t, result, "Future messages", "result must include same-turn semantics message")
 
-	// Verify the selection was persisted.
 	saved, err := emailSenderProjectRepo.GetSenderProject(ctx, "alice@example.com")
 	require.NoError(t, err)
 	require.Equal(t, project2.ID, saved, "switch_project must have persisted selection to email_sender_projects")

@@ -23,14 +23,11 @@ func newTestMemoryResolver(t *testing.T) (*memory.PathResolver, string) {
 	return resolver, dir
 }
 
-// TestMemoryService_SetLifecycleRepo verifies nil safety on a nil service receiver.
 func TestMemoryService_SetLifecycleRepo_NilSafe(t *testing.T) {
 	var svc *MemoryService
-	// Should not panic
 	svc.SetLifecycleRepo(nil)
 }
 
-// TestMemoryService_SetLifecycleRepo verifies the repo is stored.
 func TestMemoryService_SetLifecycleRepo_Stores(t *testing.T) {
 	resolver, _ := newTestMemoryResolver(t)
 	store := memory.NewFileStore(resolver)
@@ -45,7 +42,6 @@ func TestMemoryService_SetLifecycleRepo_Stores(t *testing.T) {
 	}
 }
 
-// TestMemoryService_EnsureProject_NilTaskRepo_Idempotent verifies double-call safety.
 func TestMemoryService_EnsureProject_NilTaskRepo_Idempotent(t *testing.T) {
 	resolver, _ := newTestMemoryResolver(t)
 	store := memory.NewFileStore(resolver)
@@ -58,8 +54,6 @@ func TestMemoryService_EnsureProject_NilTaskRepo_Idempotent(t *testing.T) {
 	}
 }
 
-// TestMemoryService_EnsureProject_NoRepoPath verifies that EnsureProject returns an
-// error when the project has no local repo_path configured.
 func TestMemoryService_EnsureProject_NoRepoPath(t *testing.T) {
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
@@ -72,14 +66,12 @@ func TestMemoryService_EnsureProject_NoRepoPath(t *testing.T) {
 
 	svc := NewMemoryService(taskRepo, scheduleRepo, agentRepo, projectRepo, store, resolver)
 
-	// Create a project with no repo_path
 	p := &models.Project{Name: "No-Path Project"}
 	if err := projectRepo.Create(context.Background(), p); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
 	err := svc.EnsureProject(context.Background(), p.ID)
-	// Should fail because no local repo_path is set
 	if err == nil {
 		t.Fatal("expected error for project with no repo_path, got nil")
 	}
@@ -99,7 +91,6 @@ func TestMemoryService_EnsureProject_WithRepoPath(t *testing.T) {
 
 	svc := NewMemoryService(taskRepo, scheduleRepo, agentRepo, projectRepo, store, resolver)
 
-	// Create a project with a real temp dir as the repo path
 	repoPath := t.TempDir()
 	p := &models.Project{Name: "Repo-Path Project", RepoPath: repoPath}
 	if err := projectRepo.Create(context.Background(), p); err != nil {
@@ -111,13 +102,11 @@ func TestMemoryService_EnsureProject_WithRepoPath(t *testing.T) {
 		t.Fatalf("EnsureProject failed: %v", err)
 	}
 
-	// Verify the memory directory was created
 	expectedDir := repoPath + "/.openvibely/memories"
 	if _, err := os.Stat(expectedDir); err != nil {
 		t.Errorf("expected memory dir %s to exist: %v", expectedDir, err)
 	}
 
-	// Verify the consolidation task was created
 	task, err := taskRepo.GetByProjectAndTitle(ctx, p.ID, memoryConsolidationTaskTitle)
 	if err != nil {
 		t.Fatalf("GetByProjectAndTitle: %v", err)
@@ -129,7 +118,6 @@ func TestMemoryService_EnsureProject_WithRepoPath(t *testing.T) {
 		t.Errorf("expected category scheduled, got %q", task.Category)
 	}
 
-	// Verify the schedule was created
 	schedules, err := scheduleRepo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("ListByTask: %v", err)
@@ -320,23 +308,10 @@ func TestMemoryService_EnsureGlobalAgentsCreatesAndRepairsMemoryCuratorAndHooks(
 	if err := agentRepo.Update(ctx, agent); err != nil {
 		t.Fatalf("make Memory Curator stale: %v", err)
 	}
-	for _, hook := range hooks {
-		switch hook.When {
-		case models.LifecycleRouteTask:
-			hook.Blocking = true
-			hook.OutputContract = models.OutputContractActivitySummary
-		case models.LifecycleAfterComplete:
-			hook.PayloadJSON = "{}"
-		}
-		if err := lifecycleRepo.UpdateHook(ctx, &hook); err != nil {
-			t.Fatalf("make hook stale: %v", err)
-		}
-	}
 	for _, legacy := range []models.AgentLifecycleHook{
 		{AgentID: agent.ID, When: models.LifecycleBeforeRun, SkillKey: "recall_memory", OutputContract: models.OutputContractSelectedMemories, Enabled: true},
 		{AgentID: agent.ID, When: models.LifecycleScheduled, SkillKey: "consolidate_memory", OutputContract: models.OutputContractActivitySummary, Enabled: true},
 	} {
-		legacy := legacy
 		if err := lifecycleRepo.CreateHook(ctx, &legacy); err != nil {
 			t.Fatalf("create legacy hook: %v", err)
 		}
@@ -408,7 +383,6 @@ func TestMemoryService_EnsureGlobalAgentsRepairsLegacyMemoryAliasInPlace(t *test
 		{AgentID: legacy.ID, When: models.LifecycleBeforeRun, SkillKey: "recall_memory", OutputContract: models.OutputContractSelectedMemories, Enabled: true},
 		{AgentID: legacy.ID, When: models.LifecycleScheduled, SkillKey: "consolidate_memory", OutputContract: models.OutputContractActivitySummary, Enabled: true},
 	} {
-		legacyHook := legacyHook
 		if err := lifecycleRepo.CreateHook(ctx, &legacyHook); err != nil {
 			t.Fatalf("create legacy hook: %v", err)
 		}

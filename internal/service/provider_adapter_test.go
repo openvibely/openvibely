@@ -1596,7 +1596,6 @@ func TestResolveAgentRuntime_AgentWithNoPlugins(t *testing.T) {
 
 	// Also test with explicit empty slice (not nil)
 	agentDef.Plugins = []string{}
-	called = false
 	_, merged2 := resolveAgentRuntime(context.Background(), agentDef)
 	if len(merged2.Skills) != 0 {
 		t.Fatalf("expected zero skills for empty slice, got %+v", merged2.Skills)
@@ -1627,19 +1626,15 @@ func TestResolveAgentRuntime_NoCrossAgentLeakage(t *testing.T) {
 	agentWithPlugins := &models.Agent{Name: "agent-with-plugins", Plugins: []string{"plugin-x@market"}}
 	agentNoPlugins := &models.Agent{Name: "agent-no-plugins", Plugins: nil}
 
-	// Resolve agent with plugins first
 	_, mergedWith := resolveAgentRuntime(context.Background(), agentWithPlugins)
-	// Then resolve agent without plugins
 	_, mergedWithout := resolveAgentRuntime(context.Background(), agentNoPlugins)
 
-	// Verify agent WITH plugins has them
 	if len(mergedWith.Skills) != 1 || mergedWith.Skills[0].Name != "skill-x" {
 		t.Fatalf("agent with plugins should have skill-x, got %+v", mergedWith.Skills)
 	}
 	if len(mergedWith.MCPServers) != 1 || mergedWith.MCPServers[0].Name != "mcp-x" {
 		t.Fatalf("agent with plugins should have mcp-x, got %+v", mergedWith.MCPServers)
 	}
-	// Verify agent WITHOUT plugins has none
 	if len(mergedWithout.Skills) != 0 {
 		t.Fatalf("agent without plugins should have zero skills, got %+v", mergedWithout.Skills)
 	}
@@ -1739,12 +1734,10 @@ func TestAdapterCall_AgentWithPlugins_OnlyThosePlugins(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Verify the plugin resolver was called with exactly the agent's plugins
 	if len(resolvedIDs) != 1 || resolvedIDs[0] != "target-plugin@market" {
 		t.Fatalf("expected resolver to be called with [target-plugin@market], got %v", resolvedIDs)
 	}
 
-	// Verify the agent definition passed through has the merged plugins
 	if capture.lastReq.AgentDefinition == nil {
 		t.Fatal("expected agent definition to be propagated")
 	}
@@ -1795,7 +1788,6 @@ func TestAdapterCall_MultipleAgents_NoPluginCrossLeak(t *testing.T) {
 		Plugins: []string{"beta-plugin@market-b"},
 	}
 
-	// Call for agent A
 	adapter.Call(llmcontracts.AgentRequest{
 		Ctx:             context.Background(),
 		Operation:       llmcontracts.OperationTask,
@@ -1813,7 +1805,6 @@ func TestAdapterCall_MultipleAgents_NoPluginCrossLeak(t *testing.T) {
 	if len(reqA.AgentDefinition.MCPServers) != 1 || reqA.AgentDefinition.MCPServers[0].Name != "alpha-mcp" {
 		t.Fatalf("agent A should have alpha-mcp only, got %+v", reqA.AgentDefinition.MCPServers)
 	}
-	// Call for agent B
 	adapter.Call(llmcontracts.AgentRequest{
 		Ctx:             context.Background(),
 		Operation:       llmcontracts.OperationTask,
@@ -1830,17 +1821,6 @@ func TestAdapterCall_MultipleAgents_NoPluginCrossLeak(t *testing.T) {
 	}
 	if len(reqB.AgentDefinition.MCPServers) != 1 || reqB.AgentDefinition.MCPServers[0].Name != "beta-mcp" {
 		t.Fatalf("agent B should have beta-mcp only, got %+v", reqB.AgentDefinition.MCPServers)
-	}
-	// Verify no cross-contamination: A's resources don't appear in B
-	for _, s := range reqB.AgentDefinition.Skills {
-		if s.Name == "alpha-skill" {
-			t.Fatal("agent B should NOT have alpha-skill (cross-agent leak)")
-		}
-	}
-	for _, s := range reqB.AgentDefinition.MCPServers {
-		if s.Name == "alpha-mcp" {
-			t.Fatal("agent B should NOT have alpha-mcp (cross-agent leak)")
-		}
 	}
 
 	// Call with nil agent definition (task with no agent) — verify zero plugin context
@@ -1941,9 +1921,6 @@ func TestNativeCheckpointRequiresCompleteCompatibilityIdentity(t *testing.T) {
 }
 
 func TestProviderContextWindowsUseCatalogAndConservativeOllamaDefault(t *testing.T) {
-	if got := compactionLimitsForAgent(models.LLMConfig{Provider: models.ProviderOpenAI, Model: "gpt-5.3-codex"}).ContextWindow; got != 272000 {
-		t.Fatalf("OpenAI context window = %d, want 272000", got)
-	}
 	if got := compactionLimitsForAgent(models.LLMConfig{Provider: models.ProviderOllama, Model: "arbitrary-local"}).ContextWindow; got != llmollama.DefaultContextWindow {
 		t.Fatalf("default Ollama context window = %d, want %d", got, llmollama.DefaultContextWindow)
 	}

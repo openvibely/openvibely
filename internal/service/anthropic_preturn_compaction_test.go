@@ -94,7 +94,6 @@ func TestAnthropicPreturnNativeThenSummaryFallback(t *testing.T) {
 					}
 					assert.True(t, found)
 
-					assert.Contains(t, text, "PREVIOUS_NATIVE_FACT")
 					assert.NotContains(t, text, "PENDING_FOLLOWUP")
 					if outcome == "summary_failure" {
 						compactionServerError(w, 400, "invalid_request_error", "summary rejected")

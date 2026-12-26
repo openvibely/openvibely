@@ -588,9 +588,6 @@ func TestWorkerService_Submit_DifferentTasksAllowed(t *testing.T) {
 			t.Fatalf("expected 3 tasks, got %d", received)
 		}
 	}
-	if received != 3 {
-		t.Errorf("expected 3 tasks, got %d", received)
-	}
 }
 
 func TestWorkerService_Submit_DedupHoldsDuringExecution(t *testing.T) {
@@ -1168,12 +1165,6 @@ func TestTaskService_RunTask_ResetsStatusAndSubmits(t *testing.T) {
 	}
 	svc.Create(ctx, task)
 
-	// Drain create submission
-	select {
-	case <-workerSvc.Submitted():
-	case <-time.After(50 * time.Millisecond):
-	}
-
 	// Manually set status to completed
 	taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted)
 
@@ -1213,12 +1204,6 @@ func TestTaskService_RunTask_MovesBacklogToActive(t *testing.T) {
 		Prompt:    "do something",
 	}
 	svc.Create(ctx, task)
-
-	// Drain create submission
-	select {
-	case <-workerSvc.Submitted():
-	case <-time.After(50 * time.Millisecond):
-	}
 
 	// RunTask should move to active category and set status to pending
 	if err := svc.RunTask(ctx, task.ID); err != nil {
@@ -1260,12 +1245,6 @@ func TestTaskService_RunTask_KeepsActiveCategory(t *testing.T) {
 		Prompt:    "do something",
 	}
 	svc.Create(ctx, task)
-
-	// Drain create submission (backlog tasks don't auto-submit, but drain just in case)
-	select {
-	case <-workerSvc.Submitted():
-	case <-time.After(50 * time.Millisecond):
-	}
 
 	// Move to active directly in the DB
 	taskRepo.UpdateCategory(ctx, task.ID, models.CategoryActive)
@@ -1404,18 +1383,9 @@ func TestTaskService_MoveCompletedActiveToCompleted(t *testing.T) {
 	taskRepo.Create(ctx, pendingActive)
 	taskRepo.Create(ctx, foreignCompletedActive)
 
-	// Drain any auto-submissions from active category
-	for i := 0; i < 2; i++ {
-		select {
-		case <-workerSvc.Submitted():
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-
 	_, err := svc.MoveCompletedActiveToCompleted(ctx, " ")
 	require.ErrorIs(t, err, ErrTaskProjectScopeRequired)
 
-	// Move completed active tasks
 	count, err := svc.MoveCompletedActiveToCompleted(ctx, "default")
 	if err != nil {
 		t.Fatalf("MoveCompletedActiveToCompleted: %v", err)
@@ -1424,13 +1394,11 @@ func TestTaskService_MoveCompletedActiveToCompleted(t *testing.T) {
 		t.Errorf("expected 1 task moved, got %d", count)
 	}
 
-	// Verify the completed task was moved to completed category
 	movedTask, _ := taskRepo.GetByID(ctx, completedActive.ID)
 	if movedTask.Category != models.CategoryCompleted {
 		t.Errorf("expected completed task moved to completed category, got %q", movedTask.Category)
 	}
 
-	// Verify the pending task remained in active
 	unchangedTask, _ := taskRepo.GetByID(ctx, pendingActive.ID)
 	if unchangedTask.Category != models.CategoryActive {
 		t.Errorf("expected pending task to remain active, got %q", unchangedTask.Category)
@@ -1458,12 +1426,6 @@ func TestTaskService_Create_DuplicateTitle(t *testing.T) {
 	}
 	if err := svc.Create(ctx, task1); err != nil {
 		t.Fatalf("Create first task: %v", err)
-	}
-
-	// Drain auto-submission
-	select {
-	case <-workerSvc.Submitted():
-	case <-time.After(50 * time.Millisecond):
 	}
 
 	// Attempt to create another task with the same title
@@ -1501,14 +1463,6 @@ func TestTaskService_Update_DuplicateTitle(t *testing.T) {
 	}
 	svc.Create(ctx, task1)
 	svc.Create(ctx, task2)
-
-	// Drain auto-submissions
-	for i := 0; i < 2; i++ {
-		select {
-		case <-workerSvc.Submitted():
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
 
 	// Try to update task2 to have the same title as task1
 	task2.Title = "Task 1"
@@ -1930,7 +1884,6 @@ func TestTaskService_Delete_DeletesAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create a task
 	task := &models.Task{
 		ProjectID:    "default",
 		Title:        "Test Task",
@@ -1953,7 +1906,6 @@ func TestTaskService_Delete_DeletesAttachments(t *testing.T) {
 	tmpFile.Close()
 	tmpFilePath := tmpFile.Name()
 
-	// Create an attachment
 	attachment := &models.Attachment{
 		TaskID:    task.ID,
 		FileName:  "test.txt",
@@ -1985,7 +1937,6 @@ func TestTaskService_Delete_DeletesAttachments(t *testing.T) {
 		Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "follow up", AttachmentSessionID: pendingSessionID,
 	}))
 
-	// Verify attachment exists in DB
 	attachments, err := attachmentRepo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("ListByTask before delete: %v", err)
@@ -1994,12 +1945,10 @@ func TestTaskService_Delete_DeletesAttachments(t *testing.T) {
 		t.Fatalf("expected 1 attachment before delete, got %d", len(attachments))
 	}
 
-	// Verify file exists
 	if _, err := os.Stat(tmpFilePath); os.IsNotExist(err) {
 		t.Fatalf("file should exist before deletion")
 	}
 
-	// Delete the task
 	deleted, deleteErr := svc.DeleteWithResult(ctx, task.ID)
 	require.NoError(t, deleteErr)
 	require.True(t, deleted)
@@ -2009,7 +1958,6 @@ func TestTaskService_Delete_DeletesAttachments(t *testing.T) {
 		t.Fatal("deleting a task did not cancel its registered execution")
 	}
 
-	// Verify task was deleted
 	deletedTask, err := taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("GetByID after delete: %v", err)
@@ -2018,7 +1966,6 @@ func TestTaskService_Delete_DeletesAttachments(t *testing.T) {
 		t.Error("expected task to be deleted")
 	}
 
-	// Verify attachment was deleted from DB
 	attachments, err = attachmentRepo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("ListByTask after delete: %v", err)
@@ -2027,7 +1974,6 @@ func TestTaskService_Delete_DeletesAttachments(t *testing.T) {
 		t.Errorf("expected 0 attachments after delete, got %d", len(attachments))
 	}
 
-	// Verify physical file was deleted
 	if _, err := os.Stat(tmpFilePath); !os.IsNotExist(err) {
 		t.Error("expected task attachment file to be deleted")
 	}
@@ -2060,12 +2006,10 @@ func TestTaskService_UpdateCategory_FromCompletedToActiveResetsStatus(t *testing
 	}
 	taskRepo.Create(ctx, task)
 
-	// Move it to active
 	if err := svc.UpdateCategory(ctx, task.ID, models.CategoryActive); err != nil {
 		t.Fatalf("UpdateCategory: %v", err)
 	}
 
-	// Verify the task still exists
 	updatedTask, err := taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
@@ -2074,17 +2018,14 @@ func TestTaskService_UpdateCategory_FromCompletedToActiveResetsStatus(t *testing
 		t.Fatal("task should still exist after moving to active")
 	}
 
-	// Verify category was updated to active
 	if updatedTask.Category != models.CategoryActive {
 		t.Errorf("expected Category=active, got %q", updatedTask.Category)
 	}
 
-	// Verify status was reset to pending
 	if updatedTask.Status != models.StatusPending {
 		t.Errorf("expected Status=pending after moving completed task to active, got %q", updatedTask.Status)
 	}
 
-	// Verify it was auto-submitted
 	select {
 	case submitted := <-workerSvc.Submitted():
 		if submitted.ID != task.ID {
@@ -3068,12 +3009,6 @@ func TestTaskService_DeleteAllCompleted(t *testing.T) {
 	taskRepo.Create(ctx, completedTaskProject2)
 	svc.Create(ctx, activeTask)
 
-	// Drain any auto-submissions
-	select {
-	case <-workerSvc.Submitted():
-	case <-time.After(50 * time.Millisecond):
-	}
-
 	// Delete all completed tasks for project1
 	count, err := svc.DeleteAllCompleted(ctx, project1.ID)
 	if err != nil {
@@ -3162,12 +3097,6 @@ func TestTaskService_DeleteAllBacklog(t *testing.T) {
 	taskRepo.Create(ctx, backlogTask2)
 	taskRepo.Create(ctx, backlogTaskProject2)
 	svc.Create(ctx, activeTask)
-
-	// Drain any auto-submissions
-	select {
-	case <-workerSvc.Submitted():
-	case <-time.After(50 * time.Millisecond):
-	}
 
 	// Delete all backlog tasks for project1
 	count, err := svc.DeleteAllBacklog(ctx, project1.ID)
@@ -3740,12 +3669,10 @@ func TestTaskService_Create_ChatTaskDoesNotAutoSubmit(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	// Verify chat task was NOT auto-submitted to worker pool
 	select {
 	case <-workerSvc.Submitted():
 		t.Error("chat task should NOT be auto-submitted to worker pool")
 	case <-time.After(100 * time.Millisecond):
-		// Expected - nothing submitted
 	}
 }
 
@@ -3766,7 +3693,6 @@ func TestWorkerService_ProjectConcurrency_Tracking(t *testing.T) {
 
 	ws := NewWorkerService(nil, 0, projectRepo)
 
-	// Initial state: 0 running
 	if got := ws.TotalRunning(); got != 0 {
 		t.Errorf("expected TotalRunning=0, got %d", got)
 	}
@@ -3774,7 +3700,6 @@ func TestWorkerService_ProjectConcurrency_Tracking(t *testing.T) {
 		t.Errorf("expected ProjectRunning=0, got %d", got)
 	}
 
-	// Acquire first slot - should succeed
 	if !ws.tryAcquireProjectSlot(p.ID) {
 		t.Error("expected first slot acquisition to succeed")
 	}
@@ -3785,7 +3710,6 @@ func TestWorkerService_ProjectConcurrency_Tracking(t *testing.T) {
 		t.Errorf("expected TotalRunning=1, got %d", got)
 	}
 
-	// Acquire second slot - should succeed (limit is 2)
 	if !ws.tryAcquireProjectSlot(p.ID) {
 		t.Error("expected second slot acquisition to succeed")
 	}
@@ -3793,7 +3717,6 @@ func TestWorkerService_ProjectConcurrency_Tracking(t *testing.T) {
 		t.Errorf("expected ProjectRunning=2, got %d", got)
 	}
 
-	// Acquire third slot - should FAIL (limit is 2)
 	if ws.tryAcquireProjectSlot(p.ID) {
 		t.Error("expected third slot acquisition to FAIL (project at capacity)")
 	}
@@ -3801,7 +3724,6 @@ func TestWorkerService_ProjectConcurrency_Tracking(t *testing.T) {
 		t.Errorf("expected ProjectRunning still 2, got %d", got)
 	}
 
-	// Release a slot
 	ws.releaseProjectSlot(p.ID)
 	if got := ws.ProjectRunning(p.ID); got != 1 {
 		t.Errorf("expected ProjectRunning=1 after release, got %d", got)
@@ -3836,7 +3758,6 @@ func TestWorkerService_ProjectConcurrency_NoLimit(t *testing.T) {
 		t.Errorf("expected TotalRunning=10, got %d", got)
 	}
 
-	// Release all
 	for i := 0; i < 10; i++ {
 		ws.releaseProjectSlot("default")
 	}
@@ -3864,12 +3785,10 @@ func TestWorkerService_ProjectConcurrency_MultipleProjects(t *testing.T) {
 	projectRepo := env.Projects
 	ctx := context.Background()
 
-	// Project A: max 1 worker
 	maxA := 1
 	pA := &models.Project{Name: "Project A", MaxWorkers: &maxA}
 	projectRepo.Create(ctx, pA)
 
-	// Project B: max 3 workers
 	maxB := 3
 	pB := &models.Project{Name: "Project B", MaxWorkers: &maxB}
 	projectRepo.Create(ctx, pB)
@@ -4096,7 +4015,6 @@ func TestWorkerService_DispatchPrunesNonPendingTasks(t *testing.T) {
 		t.Fatalf("failed to update status: %v", err)
 	}
 
-	// Add directly to queue and pending map
 	ws.mu.Lock()
 	ws.pending[task.ID] = true
 	ws.queue = append(ws.queue, *task)

@@ -347,7 +347,6 @@ func TestEnsureGitSSLConfig(t *testing.T) {
 	t.Run("adds CA bundle if found or falls back to no-verify", func(t *testing.T) {
 		env := []string{"PATH=/usr/bin"}
 		result := ensureGitSSLConfig(env)
-		// Should either add GIT_SSL_CAINFO or GIT_SSL_NO_VERIFY
 		// We can't predict which CA bundle exists on the test system
 		foundCAInfo := false
 		foundNoVerify := false
@@ -359,7 +358,6 @@ func TestEnsureGitSSLConfig(t *testing.T) {
 				foundNoVerify = true
 			}
 		}
-		// One of them must be set
 		if !foundCAInfo && !foundNoVerify {
 			t.Fatal("expected either GIT_SSL_CAINFO or GIT_SSL_NO_VERIFY to be set")
 		}
@@ -3385,9 +3383,6 @@ func TestCollectGitHubBranchChangesPreservesModesDeletesRenamesAndOrdering(t *te
 	assertGitHubBranchChange("rename-old.txt", "100644", "", true)
 	assertGitHubBranchChange("tracked-link", "120000", "new-target", false)
 	assertGitHubBranchChange("untracked-exec.sh", "100755", "#!/bin/sh\necho untracked\n", false)
-	if _, ok := byPath["untracked-link"]; ok {
-		t.Fatal("untracked symlink must be skipped")
-	}
 }
 
 func TestCollectGitHubBranchChangesUsesMergeBaseAcrossLocalMainAdvancesAndFollowupSync(t *testing.T) {

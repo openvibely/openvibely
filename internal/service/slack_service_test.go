@@ -70,21 +70,12 @@ func useSlackFileServers(t *testing.T, svc *SlackService, servers map[string]*ht
 	svc.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if serverURL := serverURLs[req.URL.Hostname()]; serverURL != nil {
 			rewritten := req.Clone(req.Context())
-			rewritten.URL = cloneURL(req.URL)
 			rewritten.URL.Scheme = serverURL.Scheme
 			rewritten.URL.Host = serverURL.Host
 			return transport.RoundTrip(rewritten)
 		}
 		return transport.RoundTrip(req)
 	})}
-}
-
-func cloneURL(u *url.URL) *url.URL {
-	if u == nil {
-		return nil
-	}
-	copied := *u
-	return &copied
 }
 
 func TestSlackService_GetConnectionStatus(t *testing.T) {
@@ -2176,29 +2167,24 @@ func TestSlackService_GoalTools_SetGetClearPauseResume(t *testing.T) {
 	taskIDJSON, err := json.Marshal(map[string]string{"task_id": task.ID, "goal": "All tests pass"})
 	require.NoError(t, err)
 
-	// set_task_goal
 	out, err := handlers["set_task_goal"](ctx, taskIDJSON)
 	require.NoError(t, err, "set_task_goal must not return an error on Slack")
 	require.Contains(t, out, "ok")
 	require.Contains(t, out, "All tests pass")
 
-	// get_task_goal
 	getInput, _ := json.Marshal(map[string]string{"task_id": task.ID})
 	out, err = handlers["get_task_goal"](ctx, getInput)
 	require.NoError(t, err, "get_task_goal must not return an error on Slack")
 	require.Contains(t, out, "All tests pass")
 
-	// pause_task_goal
 	out, err = handlers["pause_task_goal"](ctx, getInput)
 	require.NoError(t, err, "pause_task_goal must not return an error on Slack")
 	require.Contains(t, out, "paused")
 
-	// resume_task_goal
 	out, err = handlers["resume_task_goal"](ctx, getInput)
 	require.NoError(t, err, "resume_task_goal must not return an error on Slack")
 	require.Contains(t, out, "active")
 
-	// clear_task_goal
 	out, err = handlers["clear_task_goal"](ctx, getInput)
 	require.NoError(t, err, "clear_task_goal must not return an error on Slack")
 	require.Contains(t, out, "ok")
@@ -3895,19 +3881,16 @@ func TestSlackService_RuntimeSwitchProject_PersistsToRepo(t *testing.T) {
 	rt := svc.buildSlackActionToolRuntime(project1.ID, actionCtx, nil)
 	require.NotNil(t, rt)
 
-	// Execute switch_project via the runtime tool executor.
 	output, handled, isErr, err := rt.Executor(ctx, "switch_project", json.RawMessage(`{"project":"Beta"}`))
 	require.True(t, handled)
 	require.False(t, isErr)
 	require.NoError(t, err)
 	require.Contains(t, output, "Beta")
 
-	// Assert persistence: the repo row must exist for (T1, U1) → project2.
 	savedID, err := slackUserProjectRepo.GetUserProject(ctx, "T1", "U1")
 	require.NoError(t, err)
 	require.Equal(t, project2.ID, savedID, "switch_project must persist selection to slack_user_projects")
 
-	// Assert the live cache reflects the successful switch as well.
 	svc.mu.RLock()
 	cachedID := svc.userProjects[slackUserProjectKey("T1", "U1")]
 	svc.mu.RUnlock()
@@ -3955,7 +3938,6 @@ func TestSlackService_RuntimeSwitchProjectPersistenceFailurePreservesCacheAndInb
 	const teamID = "T1"
 	const userID = "U1"
 
-	require.NoError(t, svc.slackUserProjectRepo.SetUserProject(ctx, teamID, userID, project1.ID))
 	require.NoError(t, svc.setActiveProject(ctx, teamID, userID, project1.ID))
 
 	require.NoError(t, db.Fixtures.SetSlackProjectSelectionUnavailable(ctx, true))

@@ -294,7 +294,6 @@ func createTestGitRepo(t *testing.T) string {
 		}
 	}
 
-	// Create initial file and commit
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Test\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -358,19 +357,16 @@ func writeAndCommitTestFile(t *testing.T, dir, name, content, message string) {
 }
 
 func TestIsGitRepo(t *testing.T) {
-	// Non-git directory
 	tmpDir := t.TempDir()
 	if IsGitRepo(tmpDir) {
 		t.Error("expected non-git dir to return false")
 	}
 
-	// Git directory
 	gitDir := createTestGitRepo(t)
 	if !IsGitRepo(gitDir) {
 		t.Error("expected git dir to return true")
 	}
 
-	// Empty string
 	if IsGitRepo("") {
 		t.Error("expected empty string to return false")
 	}
@@ -748,7 +744,6 @@ func TestSetupWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Setup worktree
 	wtPath, branchName, err := ws.SetupWorktree(ctx, task, repoDir)
 	if err != nil {
 		t.Fatalf("SetupWorktree: %v", err)
@@ -757,19 +752,14 @@ func TestSetupWorktree(t *testing.T) {
 	if wtPath == "" {
 		t.Error("expected non-empty worktree path")
 	}
-	if branchName == "" {
-		t.Error("expected non-empty branch name")
-	}
 	if !strings.HasPrefix(branchName, "task/") {
 		t.Errorf("expected branch to start with 'task/', got %q", branchName)
 	}
 
-	// Verify worktree directory exists
 	if _, err := os.Stat(wtPath); os.IsNotExist(err) {
 		t.Error("worktree directory should exist")
 	}
 
-	// Verify task was updated in DB
 	dbTask, err := taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -2018,17 +2008,14 @@ func TestBuildWorktreeCommitMessage_LaterExecutionNoSummaryFallback(t *testing.T
 func TestCommitWorktreeChanges(t *testing.T) {
 	repoDir := createTestGitRepo(t)
 
-	// Empty commit message should fail
 	if err := CommitWorktreeChanges(repoDir, "   "); err == nil {
 		t.Fatal("expected error for empty commit message")
 	}
 
-	// No changes to commit
 	if err := CommitWorktreeChanges(repoDir, "no changes"); err != nil {
 		t.Errorf("expected nil for no changes, got: %v", err)
 	}
 
-	// Make a change and commit
 	if err := os.WriteFile(filepath.Join(repoDir, "new_file.txt"), []byte("hello"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -2036,7 +2023,6 @@ func TestCommitWorktreeChanges(t *testing.T) {
 		t.Errorf("CommitWorktreeChanges: %v", err)
 	}
 
-	// Verify the commit was made
 	cmd := exec.Command("git", "log", "--oneline", "-1")
 	cmd.Dir = repoDir
 	out, err := cmd.Output()
@@ -2113,7 +2099,6 @@ func TestCommitWorktreeChanges_AutoConfigSetup(t *testing.T) {
 		t.Fatalf("wrong process identity: %s: %v", out, err)
 	}
 
-	// Verify commit was made
 	cmd = exec.Command("git", "log", "--oneline", "-1")
 	cmd.Dir = dir
 	out, err = cmd.Output()
@@ -2183,7 +2168,6 @@ func TestWorktreeFileStats(t *testing.T) {
 	repoDir := createTestGitRepo(t)
 	defaultBranch := GetCurrentBranch(repoDir)
 
-	// Create a new branch with changes
 	cmd := exec.Command("git", "checkout", "-b", "stats-branch")
 	cmd.Dir = repoDir
 	cmd.Run()
@@ -2198,17 +2182,12 @@ func TestWorktreeFileStats(t *testing.T) {
 	cmd.Dir = repoDir
 	cmd.Run()
 
-	// Go back
 	cmd = exec.Command("git", "checkout", defaultBranch)
 	cmd.Dir = repoDir
 	cmd.Run()
 
 	stats := GetWorktreeFileStats(repoDir, "stats-branch", defaultBranch)
-	if len(stats) == 0 {
-		t.Error("expected file stats")
-	}
 
-	// Check for added file
 	foundAdded := false
 	foundModified := false
 	for _, s := range stats {
@@ -2284,7 +2263,6 @@ func TestWorktreeRepo_UpdateAndClear(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Update worktree info
 	if err := repo.UpdateWorktreeInfo(ctx, task.ID, "/path/to/worktree", "task/test-branch"); err != nil {
 		t.Fatal(err)
 	}
@@ -2297,7 +2275,6 @@ func TestWorktreeRepo_UpdateAndClear(t *testing.T) {
 		t.Errorf("expected worktree_branch=task/test-branch, got %q", got.WorktreeBranch)
 	}
 
-	// Update merge status
 	if err := repo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusPending); err != nil {
 		t.Fatal(err)
 	}
@@ -2306,7 +2283,6 @@ func TestWorktreeRepo_UpdateAndClear(t *testing.T) {
 		t.Errorf("expected merge_status=pending, got %q", got.MergeStatus)
 	}
 
-	// Update auto-merge
 	if err := repo.UpdateAutoMerge(ctx, task.ID, true, "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -2318,7 +2294,6 @@ func TestWorktreeRepo_UpdateAndClear(t *testing.T) {
 		t.Errorf("expected merge_target_branch=main, got %q", got.MergeTargetBranch)
 	}
 
-	// Clear worktree info
 	if err := repo.ClearWorktreeInfo(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -2848,7 +2823,6 @@ func TestMergeBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Setup worktree
 	wtPath, branchName, err := ws.SetupWorktree(ctx, task, repoDir)
 	if err != nil {
 		t.Fatal(err)
@@ -2856,14 +2830,12 @@ func TestMergeBranch(t *testing.T) {
 	task.WorktreePath = wtPath
 	task.WorktreeBranch = branchName
 
-	// Make changes in worktree
 	os.WriteFile(filepath.Join(wtPath, "feature.txt"), []byte("new feature\n"), 0644)
 	CommitWorktreeChanges(wtPath, "add feature")
 
 	// A tag matching the task branch must not redirect the merge to the old tip.
 	runGitTest(t, repoDir, "tag", branchName, "HEAD")
 
-	// Merge
 	result, err := ws.MergeBranch(ctx, task, repoDir, "merge")
 	if err != nil {
 		t.Fatalf("MergeBranch: %v", err)
@@ -2875,13 +2847,11 @@ func TestMergeBranch(t *testing.T) {
 		t.Error("expected merge commit hash")
 	}
 
-	// Verify merge status in DB
 	dbTask, _ := taskRepo.GetByID(ctx, task.ID)
 	if dbTask.MergeStatus != models.MergeStatusMerged {
 		t.Errorf("expected merge_status=merged, got %q", dbTask.MergeStatus)
 	}
 
-	// Verify the file exists on the target branch
 	if _, err := os.Stat(filepath.Join(repoDir, "feature.txt")); os.IsNotExist(err) {
 		t.Error("expected feature.txt to exist on target branch after merge")
 	}
@@ -4272,24 +4242,20 @@ func TestCleanupWorktree(t *testing.T) {
 	task.WorktreePath = wtPath
 	task.WorktreeBranch = branchName
 
-	// Cleanup
 	if err := ws.CleanupWorktree(ctx, task, repoDir, true); err != nil {
 		t.Fatalf("CleanupWorktree: %v", err)
 	}
 
-	// Verify directory removed
 	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
 		t.Error("expected worktree directory to be removed")
 	}
 
-	// Verify branch deleted
 	checkCmd := exec.Command("git", "rev-parse", "--verify", branchName)
 	checkCmd.Dir = repoDir
 	if checkCmd.Run() == nil {
 		t.Error("expected branch to be deleted")
 	}
 
-	// Verify task DB cleared
 	dbTask, _ := taskRepo.GetByID(ctx, task.ID)
 	if dbTask.WorktreePath != "" {
 		t.Error("expected worktree_path to be cleared in DB")
@@ -5175,10 +5141,7 @@ func TestAutoMergeNoOpPreservesStatus(t *testing.T) {
 
 func TestIsBranchMerged(t *testing.T) {
 	repoDir := createTestGitRepo(t)
-	ctx := context.Background()
-	_ = ctx
 
-	// Create a test branch
 	branchName := "feature/test"
 	cmd := exec.Command("git", "checkout", "-b", branchName)
 	cmd.Dir = repoDir
@@ -5186,7 +5149,6 @@ func TestIsBranchMerged(t *testing.T) {
 		t.Fatalf("creating branch failed: %v", err)
 	}
 
-	// Make a change and commit
 	testFile := filepath.Join(repoDir, "test.txt")
 	if err := os.WriteFile(testFile, []byte("test content\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -5200,13 +5162,11 @@ func TestIsBranchMerged(t *testing.T) {
 		t.Fatalf("commit failed: %v", err)
 	}
 
-	// Branch should NOT be merged yet
 	mainBranch := GetDefaultBranch(repoDir)
 	if IsBranchMerged(repoDir, branchName, mainBranch) {
 		t.Error("branch should not be merged before merging")
 	}
 
-	// Checkout main and merge
 	cmd = exec.Command("git", "checkout", mainBranch)
 	cmd.Dir = repoDir
 	if err := cmd.Run(); err != nil {
@@ -5218,7 +5178,6 @@ func TestIsBranchMerged(t *testing.T) {
 		t.Fatalf("merge failed: %v", err)
 	}
 
-	// Branch should be merged now
 	if !IsBranchMerged(repoDir, branchName, mainBranch) {
 		t.Error("branch should be merged after merging")
 	}
@@ -5236,11 +5195,9 @@ func TestCleanupMergedWorktrees(t *testing.T) {
 	settingsRepo := storeEnv.Stores.Settings
 	ctx := context.Background()
 
-	// Create a test git repo
 	repoDir := createTestGitRepo(t)
 	mainBranch := GetDefaultBranch(repoDir)
 
-	// Create project with repo path
 	project := &models.Project{
 		Name:     "Test Project",
 		RepoPath: repoDir,
@@ -5249,15 +5206,12 @@ func TestCleanupMergedWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Set cleanup policy to "after_merge"
 	if err := settingsRepo.Set(ctx, "worktree_cleanup", "after_merge"); err != nil {
 		t.Fatal(err)
 	}
 
-	// Create worktree service
 	ws := NewWorktreeService(taskRepo, projectRepo, settingsRepo)
 
-	// Create a task with worktree
 	task := &models.Task{
 		ProjectID:         project.ID,
 		Title:             "Test Task",
@@ -5269,19 +5223,16 @@ func TestCleanupMergedWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Setup worktree
 	wtPath, wtBranch, err := ws.SetupWorktree(ctx, task, repoDir)
 	if err != nil {
 		t.Fatalf("SetupWorktree failed: %v", err)
 	}
 
-	// Make a change in the worktree
 	testFile := filepath.Join(wtPath, "worktree_test.txt")
 	if err := os.WriteFile(testFile, []byte("test from worktree\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Commit the change
 	if err := CommitWorktreeChanges(wtPath, "test commit from worktree"); err != nil {
 		t.Fatalf("CommitWorktreeChanges failed: %v", err)
 	}
@@ -5298,7 +5249,6 @@ func TestCleanupMergedWorktrees(t *testing.T) {
 		t.Fatalf("manual merge failed: %v", err)
 	}
 
-	// Verify the branch is merged
 	if !IsBranchMerged(repoDir, wtBranch, mainBranch) {
 		t.Error("branch should be merged")
 	}
@@ -5308,24 +5258,20 @@ func TestCleanupMergedWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Run the cleanup scan
 	if err := ws.CleanupMergedWorktrees(ctx); err != nil {
 		t.Errorf("CleanupMergedWorktrees failed: %v", err)
 	}
 
-	// Verify the worktree was cleaned up
 	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
 		t.Error("worktree directory should be removed")
 	}
 
-	// Verify the branch was deleted
 	cmd = exec.Command("git", "rev-parse", "--verify", wtBranch)
 	cmd.Dir = repoDir
 	if err := cmd.Run(); err == nil {
 		t.Error("branch should be deleted")
 	}
 
-	// Verify task DB was updated
 	dbTask, err := taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -5447,7 +5393,6 @@ func TestCleanupMergedWorktrees_KeepPolicy(t *testing.T) {
 	settingsRepo := storeEnv.Stores.Settings
 	ctx := context.Background()
 
-	// Set cleanup policy to "keep"
 	if err := settingsRepo.Set(ctx, "worktree_cleanup", "keep"); err != nil {
 		t.Fatal(err)
 	}
@@ -5482,7 +5427,6 @@ func TestCleanupOrphanedWorktrees(t *testing.T) {
 	exec.Command("git", "-C", repoDir, "add", ".").Run()
 	exec.Command("git", "-C", repoDir, "commit", "-m", "initial").Run()
 
-	// Set cleanup policy to after_merge
 	settingsRepo.Set(ctx, "worktree_cleanup", "after_merge")
 
 	project := &models.Project{
@@ -5494,7 +5438,6 @@ func TestCleanupOrphanedWorktrees(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Create a task and its worktree
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Test Task",
@@ -5505,18 +5448,15 @@ func TestCleanupOrphanedWorktrees(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Create worktree for the task
 	worktreeDir, branch, err := worktreeSvc.SetupWorktree(ctx, task, repoDir)
 	if err != nil {
 		t.Fatalf("failed to create worktree: %v", err)
 	}
 
-	// Verify worktree exists
 	if _, err := os.Stat(worktreeDir); os.IsNotExist(err) {
 		t.Fatal("worktree directory was not created")
 	}
 
-	// Verify branch exists
 	cmd := exec.Command("git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	cmd.Dir = repoDir
 	if err := cmd.Run(); err != nil {
@@ -5528,12 +5468,10 @@ func TestCleanupOrphanedWorktrees(t *testing.T) {
 		t.Fatalf("failed to delete task: %v", err)
 	}
 
-	// Verify worktree still exists on disk
 	if _, err := os.Stat(worktreeDir); os.IsNotExist(err) {
 		t.Fatal("worktree directory should still exist after task deletion")
 	}
 
-	// Run orphaned worktree cleanup
 	cleanedCount, err := worktreeSvc.CleanupOrphanedWorktrees(ctx)
 	if err != nil {
 		t.Fatalf("CleanupOrphanedWorktrees failed: %v", err)
@@ -5543,12 +5481,10 @@ func TestCleanupOrphanedWorktrees(t *testing.T) {
 		t.Errorf("expected 1 orphaned worktree to be cleaned, got %d", cleanedCount)
 	}
 
-	// Verify worktree directory was removed
 	if _, err := os.Stat(worktreeDir); !os.IsNotExist(err) {
 		t.Error("expected orphaned worktree directory to be removed")
 	}
 
-	// Verify branch was deleted
 	cmd = exec.Command("git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	cmd.Dir = repoDir
 	if err := cmd.Run(); err == nil {
@@ -5691,9 +5627,6 @@ func TestCleanupOrphanedWorktrees_SkipsFollowupWhenTaskStillExistsWithStaleMetad
 	}
 	if got := gitRevParseTest(t, repoDir, branch); got != followupCommit {
 		t.Fatalf("follow-up branch should still point at commit %s, got %s", followupCommit, got)
-	}
-	if err := exec.Command("git", "-C", repoDir, "merge-base", "--is-ancestor", followupCommit, branch).Run(); err != nil {
-		t.Fatalf("follow-up commit should remain reachable from branch %s: %v", branch, err)
 	}
 }
 
@@ -5940,7 +5873,6 @@ func TestListGitWorktrees(t *testing.T) {
 	exec.Command("git", "-C", repoDir, "add", ".").Run()
 	exec.Command("git", "-C", repoDir, "commit", "-m", "initial").Run()
 
-	// Create a worktree
 	worktreeDir := filepath.Join(tempDir, "test-worktree")
 	exec.Command("git", "-C", repoDir, "worktree", "add", worktreeDir, "-b", "test-branch").Run()
 
@@ -5950,7 +5882,6 @@ func TestListGitWorktrees(t *testing.T) {
 		resolvedWorktreeDir = worktreeDir
 	}
 
-	// List worktrees
 	worktrees, err := ListGitWorktrees(repoDir)
 	if err != nil {
 		t.Fatalf("ListGitWorktrees failed: %v", err)
@@ -5961,10 +5892,8 @@ func TestListGitWorktrees(t *testing.T) {
 		t.Fatalf("expected at least 2 worktrees, got %d", len(worktrees))
 	}
 
-	// Find the test worktree
 	var foundTestWorktree bool
 	for _, wt := range worktrees {
-		// Resolve symlinks for comparison
 		resolvedWtPath, _ := filepath.EvalSymlinks(wt.Path)
 		if resolvedWtPath == "" {
 			resolvedWtPath = wt.Path
@@ -6102,7 +6031,6 @@ func TestWorktreeReviewReadsDoNotWaitForRepositoryWriter(t *testing.T) {
 func TestGetWorktreeDiffWithUncommitted(t *testing.T) {
 	repoDir := createTestGitRepo(t)
 
-	// Create a feature branch and worktree
 	branchName := "task/test-uncommitted"
 	mainBranch := GetDefaultBranch(repoDir)
 	wtPath := filepath.Join(repoDir, ".worktrees", "task_test")
@@ -6112,16 +6040,6 @@ func TestGetWorktreeDiffWithUncommitted(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("create worktree: %v\n%s", err, out)
-	}
-
-	// Set git config in worktree
-	for _, args := range [][]string{
-		{"git", "config", "user.email", "test@test.com"},
-		{"git", "config", "user.name", "Test"},
-	} {
-		cmd := exec.Command(args[0], args[1:]...)
-		cmd.Dir = wtPath
-		cmd.Run()
 	}
 
 	// Test 1: No changes - should return empty

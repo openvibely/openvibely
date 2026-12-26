@@ -22,15 +22,6 @@ import (
 // before_run). Otherwise the Tasks page shows the task as "queued" while
 // expensive lifecycle hooks run (which may invoke an LLM), and the dropzone
 // only updates after the user manually refreshes.
-//
-// The test:
-//  1. Sets up a worker with a lifecycle runner whose route_task invoker
-//     blocks until released, then reads the task's status from the DB.
-//  2. Submits a pending task.
-//  3. Asserts that, by the time the route_task invoker is called, the task
-//     status is already "running" — proving the claim happened first.
-//  4. Asserts that a TaskStatusChanged(pending -> running) event was
-//     published before the lifecycle hook fired.
 func TestWorkerService_TaskAdmissionQueuesFollowupAfterPersistedClaim(t *testing.T) {
 	env := teststores.New(t)
 	ctx := context.Background()
@@ -215,7 +206,6 @@ func TestWorkerService_TaskClaimedBeforeLifecycleHooks(t *testing.T) {
 	}
 	defer broadcaster.Unsubscribe(sub)
 
-	// Project + agent fixtures.
 	project := &models.Project{Name: "claim-before-hooks"}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("Create project: %v", err)
@@ -232,7 +222,6 @@ func TestWorkerService_TaskClaimedBeforeLifecycleHooks(t *testing.T) {
 		t.Fatalf("Create agent: %v", err)
 	}
 
-	// Pending active task.
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Claim Before Hooks",
@@ -269,7 +258,6 @@ func TestWorkerService_TaskClaimedBeforeLifecycleHooks(t *testing.T) {
 		Enabled:        true,
 	}}}
 	invoker := routeHookInvokerFunc(func(invCtx context.Context, _ models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
-		// Snapshot status visible to the hook.
 		dbTask, _ := taskRepo.GetByID(invCtx, in.TaskID)
 		mu.Lock()
 		if dbTask != nil {
@@ -277,7 +265,6 @@ func TestWorkerService_TaskClaimedBeforeLifecycleHooks(t *testing.T) {
 		}
 		mu.Unlock()
 
-		// Signal the test that we entered the hook, then block until released.
 		select {
 		case hookEntered <- struct{}{}:
 		default:
@@ -300,7 +287,6 @@ func TestWorkerService_TaskClaimedBeforeLifecycleHooks(t *testing.T) {
 
 	ws.Submit(*task)
 
-	// Wait until the route_task hook is invoked.
 	select {
 	case <-hookEntered:
 	case <-time.After(5 * time.Second):

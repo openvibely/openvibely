@@ -592,19 +592,11 @@ func TestAgentLibraryMaintenanceService_EnsureProjectCreatesVisibleScheduledTask
 	for _, hook := range hooks {
 		have[string(hook.When)+"/"+hook.SkillKey] = hook
 	}
-	if _, ok := have["route_task/route_task"]; ok {
-		t.Fatal("obsolete selector installed")
-	}
 	if hook, ok := have["after_complete/observe_task_for_learning"]; !ok || hook.OutputContract != models.OutputContractLearningSummary || hook.Blocking || hook.Enabled {
 		t.Fatalf("bad observe hook: %#v", hook)
 	}
 	if hook := have["after_complete/observe_task_for_learning"]; hook.PayloadJSON != `{"blocks":["conversation_transcript","learning_snapshot"]}` {
 		t.Fatalf("Skill Curator observe hook must declare compact after-complete payload, got %s", hook.PayloadJSON)
-	}
-	staleRoute := have["route_task/route_task"]
-	staleRoute.Blocking = true
-	if err := lifecycleRepo.UpdateHook(ctx, &staleRoute); err != nil {
-		t.Fatalf("make route hook stale blocking: %v", err)
 	}
 	staleObserve := have["after_complete/observe_task_for_learning"]
 	staleObserve.PayloadJSON = "{}"
@@ -743,7 +735,6 @@ func TestAgentLibraryMaintenanceService_EnsureProjectPreservesSystemAgentModelAn
 		if hooks[i].Enabled != wantEnabled {
 			t.Fatalf("unexpected default enabled state: %+v", hooks[i])
 		}
-		// Opt into learning and opt out of routing; repair must preserve both.
 		hooks[i].Enabled = !wantEnabled
 		if err := lifecycleRepo.UpdateHook(ctx, &hooks[i]); err != nil {
 			t.Fatal(err)

@@ -30,7 +30,6 @@ func TestSchedulerService_CheckDueTasks(t *testing.T) {
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
-	// Create a scheduled task with a past due schedule
 	task := &models.Task{
 		ProjectID:         "default",
 		Title:             "Due Task",
@@ -52,10 +51,8 @@ func TestSchedulerService_CheckDueTasks(t *testing.T) {
 	}
 	scheduleRepo.Create(ctx, sched)
 
-	// Run checkDueTasks
 	svc.checkDueTasks(ctx)
 
-	// Verify task was submitted
 	select {
 	case submitted := <-workerSvc.Submitted():
 		if submitted.ID != task.ID {
@@ -71,7 +68,6 @@ func TestSchedulerService_CheckDueTasks(t *testing.T) {
 		t.Error("expected due task to be submitted")
 	}
 
-	// Verify schedule was marked as ran
 	updated, _ := scheduleRepo.GetByID(ctx, sched.ID)
 	if updated.LastRun == nil {
 		t.Error("expected LastRun to be set after checkDueTasks")
@@ -752,7 +748,6 @@ func TestSchedulerService_CheckDueTasks_SkipsRunningTask(t *testing.T) {
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
-	// Create a task that's already running
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Running Task",
@@ -778,7 +773,6 @@ func TestSchedulerService_CheckDueTasks_SkipsRunningTask(t *testing.T) {
 	case <-workerSvc.Submitted():
 		t.Error("running task should not be submitted again")
 	case <-time.After(100 * time.Millisecond):
-		// Expected - not submitted
 	}
 }
 
@@ -928,7 +922,6 @@ func BenchmarkWorkerSchedulerActivePendingProjection(b *testing.B) {
 	}
 
 	for _, fixture := range fixtures {
-		fixture := fixture
 		b.Run(fixture.name, func(b *testing.B) {
 			env := teststores.New(b, teststores.WithIOCounting())
 			counter := env.IO
@@ -1017,7 +1010,6 @@ func TestSchedulerService_CheckActiveTasks(t *testing.T) {
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
-	// Create an active+pending task
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Active Pending",
@@ -1047,12 +1039,10 @@ func TestSchedulerService_CheckActiveTasks(t *testing.T) {
 		t.Error("expected active pending task to be submitted")
 	}
 
-	// Verify backlog task was NOT submitted
 	select {
 	case submitted := <-workerSvc.Submitted():
 		t.Errorf("backlog task should not be submitted, got %q", submitted.Title)
 	case <-time.After(100 * time.Millisecond):
-		// Expected
 	}
 }
 
@@ -1065,7 +1055,6 @@ func TestSchedulerService_CheckActiveTasks_NoDuplicateSubmission(t *testing.T) {
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
-	// Create multiple active+pending tasks
 	task1 := &models.Task{ProjectID: "default", Title: "Task 1", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	task2 := &models.Task{ProjectID: "default", Title: "Task 2", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	task3 := &models.Task{ProjectID: "default", Title: "Task 3", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
@@ -1073,10 +1062,8 @@ func TestSchedulerService_CheckActiveTasks_NoDuplicateSubmission(t *testing.T) {
 	taskRepo.Create(ctx, task2)
 	taskRepo.Create(ctx, task3)
 
-	// First call submits all 3
 	svc.checkActiveTasks(ctx)
 
-	// Drain the channel
 	drained := 0
 	for i := 0; i < 3; i++ {
 		select {
@@ -1095,7 +1082,6 @@ func TestSchedulerService_CheckActiveTasks_NoDuplicateSubmission(t *testing.T) {
 	case got := <-workerSvc.Submitted():
 		t.Errorf("expected no duplicates on second call, got task %q", got.Title)
 	case <-time.After(100 * time.Millisecond):
-		// Expected - dedup prevents re-submission
 	}
 }
 
@@ -1148,7 +1134,6 @@ func TestSchedulerService_StartupCatchesMissedSchedules(t *testing.T) {
 	// Simulate app startup: checkDueTasks runs immediately
 	svc.checkDueTasks(ctx)
 
-	// Both missed tasks should be submitted
 	submitted := make(map[string]bool)
 	for i := 0; i < 2; i++ {
 		select {
@@ -1166,13 +1151,11 @@ func TestSchedulerService_StartupCatchesMissedSchedules(t *testing.T) {
 		t.Error("expected missed daily task to be submitted on startup")
 	}
 
-	// Verify one-time schedule has no next run
 	updated1, _ := scheduleRepo.GetByID(ctx, sched1.ID)
 	if updated1.NextRun != nil {
 		t.Error("expected one-time schedule to have nil NextRun after execution")
 	}
 
-	// Verify daily schedule has next run in the future
 	updated2, _ := scheduleRepo.GetByID(ctx, sched2.ID)
 	if updated2.NextRun == nil {
 		t.Fatal("expected daily schedule to have NextRun set")
@@ -1219,7 +1202,6 @@ func TestSchedulerService_DragDropReschedule_DoesNotExecuteCompletedTask(t *test
 	storedSchedule.NextRun = &pastTime
 	require.NoError(t, scheduleRepo.Update(ctx, storedSchedule))
 
-	// Run checkDueTasks - the already dispatched occurrence must not execute again.
 	svc.checkDueTasks(ctx)
 
 	select {
@@ -1254,7 +1236,6 @@ func TestSchedulerService_RecurringSchedule_ExecutesCompletedTask(t *testing.T) 
 	taskRepo.Create(ctx, task)
 
 	now := time.Now().UTC()
-	// Create a daily schedule with next_run due now
 	sched := &models.Schedule{
 		TaskID:         task.ID,
 		RunAt:          now.Add(-24 * time.Hour),
@@ -1264,10 +1245,8 @@ func TestSchedulerService_RecurringSchedule_ExecutesCompletedTask(t *testing.T) 
 	}
 	scheduleRepo.Create(ctx, sched)
 
-	// Run checkDueTasks - this SHOULD execute the task for recurring schedules
 	svc.checkDueTasks(ctx)
 
-	// Verify task WAS submitted
 	select {
 	case submitted := <-workerSvc.Submitted():
 		if submitted.ID != task.ID {
@@ -1277,7 +1256,6 @@ func TestSchedulerService_RecurringSchedule_ExecutesCompletedTask(t *testing.T) 
 		t.Fatal("expected daily recurring task to be submitted even though it was completed")
 	}
 
-	// Verify task status was reset to pending
 	updatedTask, _ := taskRepo.GetByID(ctx, task.ID)
 	if updatedTask.Status != models.StatusPending {
 		t.Errorf("expected task status to be reset to pending, got %s", updatedTask.Status)
@@ -1297,7 +1275,6 @@ func TestSchedulerService_RecoverStaleQueuedTasks(t *testing.T) {
 
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 
-	// Create a task with "queued" status in active category
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Stale Queued Task",
@@ -1309,7 +1286,6 @@ func TestSchedulerService_RecoverStaleQueuedTasks(t *testing.T) {
 		t.Fatalf("Create task: %v", err)
 	}
 
-	// Set status to queued
 	if err := taskRepo.UpdateStatus(ctx, task.ID, models.StatusQueued); err != nil {
 		t.Fatalf("UpdateStatus to queued: %v", err)
 	}
@@ -1320,10 +1296,8 @@ func TestSchedulerService_RecoverStaleQueuedTasks(t *testing.T) {
 		t.Fatalf("Set stale updated_at: %v", err)
 	}
 
-	// Run checkActiveTasks — should recover the stale queued task
 	svc.checkActiveTasks(ctx)
 
-	// Verify task was reset to pending
 	updatedTask, err := taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
@@ -1332,7 +1306,6 @@ func TestSchedulerService_RecoverStaleQueuedTasks(t *testing.T) {
 		t.Errorf("expected stale queued task to be reset to pending, got %s", updatedTask.Status)
 	}
 
-	// Verify it was submitted to the worker
 	select {
 	case submitted := <-workerSvc.Submitted():
 		if submitted.ID != task.ID {
@@ -1419,10 +1392,8 @@ func TestSchedulerService_DoesNotRecoverRecentQueuedTasks(t *testing.T) {
 		t.Fatalf("UpdateStatus to queued: %v", err)
 	}
 
-	// Run checkActiveTasks — should NOT recover the recent queued task
 	svc.checkActiveTasks(ctx)
 
-	// Verify task is still queued (not reset to pending)
 	updatedTask, err := taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
@@ -1436,7 +1407,6 @@ func TestSchedulerService_DoesNotRecoverRecentQueuedTasks(t *testing.T) {
 	case <-workerSvc.Submitted():
 		t.Fatal("expected no tasks to be submitted for recent queued task")
 	case <-time.After(100 * time.Millisecond):
-		// Good — no submission
 	}
 }
 
@@ -1449,14 +1419,11 @@ func TestSchedulerService_WorktreeCleanupIntegration(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 	ctx := context.Background()
 
-	// Create worktree service
 	worktreeSvc := NewWorktreeService(taskRepo, projectRepo, settingsRepo)
 
-	// Create scheduler service and wire worktree service
 	svc := NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
 	svc.SetWorktreeService(worktreeSvc)
 
-	// Set cleanup policy
 	if err := settingsRepo.Set(ctx, "worktree_cleanup", "after_merge"); err != nil {
 		t.Fatal(err)
 	}
@@ -1465,7 +1432,6 @@ func TestSchedulerService_WorktreeCleanupIntegration(t *testing.T) {
 	// (actual cleanup functionality is tested in worktree_service_test.go)
 	svc.checkWorktreeCleanup(ctx)
 
-	// Verify lastCleanupAt was set
 	if svc.lastCleanupAt.IsZero() {
 		t.Error("expected lastCleanupAt to be set after cleanup check")
 	}
@@ -1506,7 +1472,6 @@ func TestSchedulerService_CheckDueTasks_SkipsDisabledSchedule(t *testing.T) {
 		Enabled:        true,
 	}
 	scheduleRepo.Create(ctx, sched)
-	// Disable the schedule
 	_, err := scheduleRepo.SetEnabledForTask(ctx, sched.ID, task.ID, false)
 	require.NoError(t, err)
 
@@ -1516,7 +1481,6 @@ func TestSchedulerService_CheckDueTasks_SkipsDisabledSchedule(t *testing.T) {
 	case submitted := <-workerSvc.Submitted():
 		t.Errorf("expected no task submission for disabled schedule, got task %s", submitted.ID)
 	case <-time.After(50 * time.Millisecond):
-		// expected: no submission
 	}
 }
 
@@ -1548,20 +1512,16 @@ func TestSchedulerService_CheckDueTasks_ReenabledScheduleRuns(t *testing.T) {
 	}
 	scheduleRepo.Create(ctx, sched)
 
-	// Confirm disabled schedule is not submitted
 	svc.checkDueTasks(ctx)
 	select {
 	case submitted := <-workerSvc.Submitted():
 		t.Errorf("expected no submission while disabled, got %s", submitted.ID)
 	case <-time.After(50 * time.Millisecond):
-		// correct
 	}
 
-	// Re-enable
 	_, err := scheduleRepo.SetEnabledForTask(ctx, sched.ID, task.ID, true)
 	require.NoError(t, err)
 
-	// Now it should run
 	svc.checkDueTasks(ctx)
 	select {
 	case submitted := <-workerSvc.Submitted():

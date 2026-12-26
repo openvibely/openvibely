@@ -5,11 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -17,30 +14,10 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
-const (
-	validationProjectionSamples    = 7
-	validationProjectionIterations = 3
-)
-
 type validationProjectionFixture struct {
 	counter     storefixture.IOCounter
 	projectRepo persistence.ProjectStore
 	projectSvc  *ProjectService
-	repoPath    string
-}
-
-type validationProjectionMeasurement struct {
-	latency        time.Duration
-	p95Latency     time.Duration
-	allocatedBytes uint64
-	allocations    uint64
-	selectedBytes  int
-	statements     int
-}
-
-type validationProjectionFixtureMeasurement struct {
-	load           validationProjectionMeasurement
-	fullValidation validationProjectionMeasurement
 }
 
 func TestValidateRepoPathsUsesCompactProductionProjection(t *testing.T) {
@@ -133,7 +110,6 @@ func newValidationProjectionFixture(tb testing.TB, projectCount int) *validation
 		counter:     env.IO,
 		projectRepo: repo,
 		projectSvc:  NewProjectService(repo),
-		repoPath:    repoPath,
 	}
 }
 
@@ -152,78 +128,6 @@ func seedValidationProjectionProjects(tb testing.TB, env *teststores.Env, projec
 	}
 	if err := env.Fixtures.SeedProjects(ctx, projects); err != nil {
 		tb.Fatal(err)
-	}
-}
-
-func (fixture *validationProjectionFixture) measure(tb testing.TB) validationProjectionFixtureMeasurement {
-	tb.Helper()
-	fixture.counter.SetEnabled(false)
-	for range 2 {
-		fixture.measureProjectLoad(tb)
-		fixture.measureCompleteValidation(tb)
-	}
-
-	loadLatencies := make([]time.Duration, 0, validationProjectionSamples)
-	loadBytes := make([]uint64, 0, validationProjectionSamples)
-	loadAllocs := make([]uint64, 0, validationProjectionSamples)
-	for range validationProjectionSamples {
-		measurement := fixture.measureProjectLoad(tb)
-		loadLatencies = append(loadLatencies, measurement.latency)
-		loadBytes = append(loadBytes, measurement.allocatedBytes)
-		loadAllocs = append(loadAllocs, measurement.allocations)
-	}
-	loadStatements := fixture.countProjectLoadStatements(tb)
-	load := summarizeValidationMeasurement(tb, loadLatencies, loadBytes, loadAllocs, fixture.selectedBytes(tb), loadStatements)
-
-	validationLatencies := make([]time.Duration, 0, validationProjectionSamples)
-	validationBytes := make([]uint64, 0, validationProjectionSamples)
-	validationAllocs := make([]uint64, 0, validationProjectionSamples)
-	for range validationProjectionSamples {
-		measurement := fixture.measureCompleteValidation(tb)
-		validationLatencies = append(validationLatencies, measurement.latency)
-		validationBytes = append(validationBytes, measurement.allocatedBytes)
-		validationAllocs = append(validationAllocs, measurement.allocations)
-	}
-	validationStatements := fixture.countCompleteValidationStatements(tb)
-	fullValidation := summarizeValidationMeasurement(tb, validationLatencies, validationBytes, validationAllocs, 0, validationStatements)
-	return validationProjectionFixtureMeasurement{load: load, fullValidation: fullValidation}
-}
-
-func (fixture *validationProjectionFixture) measureProjectLoad(tb testing.TB) validationProjectionMeasurement {
-	tb.Helper()
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	startedAt := time.Now()
-	for range validationProjectionIterations {
-		if _, err := fixture.projectRepo.ListRepoValidationProjects(context.Background()); err != nil {
-			tb.Fatalf("compact project load: %v", err)
-		}
-	}
-	elapsed := time.Since(startedAt)
-	runtime.ReadMemStats(&after)
-	return validationProjectionMeasurement{
-		latency:        elapsed / validationProjectionIterations,
-		allocatedBytes: (after.TotalAlloc - before.TotalAlloc) / validationProjectionIterations,
-		allocations:    (after.Mallocs - before.Mallocs) / validationProjectionIterations,
-	}
-}
-
-func (fixture *validationProjectionFixture) measureCompleteValidation(tb testing.TB) validationProjectionMeasurement {
-	tb.Helper()
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	startedAt := time.Now()
-	if got := fixture.projectSvc.ValidateRepoPaths(context.Background()); len(got) != 0 {
-		tb.Fatalf("compact validation warnings = %v", got)
-	}
-	elapsed := time.Since(startedAt)
-	runtime.ReadMemStats(&after)
-	return validationProjectionMeasurement{
-		latency:        elapsed,
-		allocatedBytes: after.TotalAlloc - before.TotalAlloc,
-		allocations:    after.Mallocs - before.Mallocs,
 	}
 }
 
@@ -266,24 +170,4 @@ func validationCompactSelectedBytes(tb testing.TB, repo persistence.ProjectStore
 		total += len(project.ID) + len(project.Name) + len(project.RepoPath) + len(project.RepoURL)
 	}
 	return total
-}
-
-func summarizeValidationMeasurement(tb testing.TB, latencies []time.Duration, allocatedBytes, allocations []uint64, selectedBytes, statements int) validationProjectionMeasurement {
-	tb.Helper()
-	if len(latencies) == 0 || len(latencies) != len(allocatedBytes) || len(latencies) != len(allocations) {
-		tb.Fatalf("invalid validation measurement samples: latencies=%d bytes=%d allocations=%d", len(latencies), len(allocatedBytes), len(allocations))
-	}
-	slices.Sort(latencies)
-	slices.Sort(allocatedBytes)
-	slices.Sort(allocations)
-	p95Index := (len(latencies)*95+99)/100 - 1
-	middle := len(latencies) / 2
-	return validationProjectionMeasurement{
-		latency:        latencies[middle],
-		p95Latency:     latencies[p95Index],
-		allocatedBytes: allocatedBytes[middle],
-		allocations:    allocations[middle],
-		selectedBytes:  selectedBytes,
-		statements:     statements,
-	}
 }

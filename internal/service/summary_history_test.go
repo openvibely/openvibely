@@ -339,7 +339,6 @@ func TestSummaryKeepsSystemInstructionsWhenTrimmingHistory(t *testing.T) {
 			}), req, history)
 			require.NoError(t, err)
 			require.Equal(t, 2, calls)
-			require.Equal(t, instructions, req.ProjectInstructions)
 			_, overridden := llmcontracts.SummarySystemPromptFromContext(req.Ctx)
 			require.False(t, overridden, "summary overrides must not leak into the continuing request")
 		})

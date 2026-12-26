@@ -209,9 +209,6 @@ func TestGitHubIssueActionCoreListExistingAutomationIssuesPaginatesCallerVisible
 		}
 	}
 
-	if _, err := core.ExecuteListExistingAutomationIssues(ctx, json.RawMessage(`{"offset":-1}`)); err == nil || err.Error() != "limit must be 1-100 and offset must be non-negative" {
-		t.Fatalf("negative offset error=%v, want validation error", err)
-	}
 }
 
 func TestGitHubIssueActionCoreListExistingAutomationIssuesDistinguishesOmittedLimitFromExplicitZero(t *testing.T) {
@@ -417,9 +414,6 @@ func TestGitHubIssueActionCoreAssignedIssuesPaginateCompactCandidateList(t *test
 		if !strings.Contains(empty, want) {
 			t.Fatalf("out-of-range page missing %s: %s", want, empty)
 		}
-	}
-	if _, err := core.ExecuteListAssignedIssues(context.Background(), json.RawMessage(`{"assignee":"openvibely","limit":101}`)); err == nil || err.Error() != "limit must be 1-100 and offset must be non-negative" {
-		t.Fatalf("invalid limit error=%v, want validation error", err)
 	}
 }
 

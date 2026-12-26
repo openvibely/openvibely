@@ -38,9 +38,6 @@ func computerParityFixture(t *testing.T, handler http.HandlerFunc) (*teststores.
 	svc.SetAttachmentDirectory(t.TempDir())
 	scoped, err := svc.ForTask(t.Context(), p.ID, task.ID)
 	require.NoError(t, err)
-	if err := scoped.SetEnabled(t.Context(), p.ID, true); err != nil {
-		t.Fatal(err)
-	}
 	require.NoError(t, scoped.SetTaskEnabled(t.Context(), p.ID, true))
 	return db, scoped, p, task
 }

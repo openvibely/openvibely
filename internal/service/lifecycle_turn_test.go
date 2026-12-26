@@ -90,11 +90,6 @@ func contextBlockPayload(title string) json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{"title":%q,"content":"test context"}`, title))
 }
 
-func memoryContextBlockPayload(content string, sources ...string) json.RawMessage {
-	b, _ := json.Marshal(lifecycle.ContextBlock{Content: content, Sources: sources, Confidence: 0.9})
-	return b
-}
-
 func routeTestRunner(outputs map[string]json.RawMessage) *lifecycle.Runner {
 	store := &routeHookStore{hooks: []models.AgentLifecycleHook{
 		{ID: "a-low", When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true},
@@ -777,9 +772,6 @@ func TestPrepareLifecycleTurn_TaskRuntimeToolsExposeOnlySelectedSkillView(t *tes
 	worker.SetLifecycleSkillRoot(root)
 	turn := worker.PrepareLifecycleTurn(context.Background(), models.Task{ID: "task-runtime-tools"})
 	rt := llmcontracts.RuntimeToolsFromContext(turn.Ctx)
-	if rt == nil || !rt.HasDefinition("skill_view") {
-		t.Fatalf("expected task skill_view runtime tools, got %#v", rt)
-	}
 	assertTaskRuntimeIsSelectedSkillOnly(t, rt)
 	out, handled, isErr, err := rt.Executor(context.Background(), "skill_view", json.RawMessage(`{"handle":"task_skill"}`))
 	if !handled || err != nil || isErr || !strings.Contains(out, "task skill body") {
@@ -1446,16 +1438,13 @@ func TestAfterCompleteEligibilityRunsProtectedGoalAgentOnlyForActiveGoal(t *test
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Always-use routing merge tests
-// ---------------------------------------------------------------------------
 
 func TestPrepareLifecycleTurn_AlwaysUseSkillsMergedAfterRouteTask(t *testing.T) {
 	root := t.TempDir()
 	writeLifecycleStandaloneSkill(t, root, "curator_skill", "body of curator")
 	writeLifecycleStandaloneSkill(t, root, "always_skill", "body of always")
 
-	// Mark always_skill as always_use in the SKILLS.md frontmatter.
 	skillsIndex := filepath.Join(root, "skills", "SKILLS.md")
 	if err := setAlwaysUseInIndex(skillsIndex, "always_skill"); err != nil {
 		t.Fatalf("set always use: %v", err)
@@ -1520,7 +1509,6 @@ func TestPrepareLifecycleTurn_AlwaysUseProvenanceTracked(t *testing.T) {
 func TestPrepareLifecycleTurn_DisabledAlwaysUseSkillExcluded(t *testing.T) {
 	root := t.TempDir()
 	writeLifecycleStandaloneSkill(t, root, "active_skill", "body")
-	// Write a disabled standalone skill.
 	writeLifecycleDisabledStandaloneSkill(t, root, "disabled_always", "body")
 
 	skillsIndex := filepath.Join(root, "skills", "SKILLS.md")
@@ -1595,7 +1583,6 @@ func TestPrepareLifecycleTurn_AlwaysUseDeduplicatesExistingHandles(t *testing.T)
 		t.Fatalf("set always use: %v", err)
 	}
 
-	// route_task also selects skill_a
 	worker := NewWorkerService(nil, 0, nil)
 	worker.SetLifecycleSkillRoot(root)
 	worker.SetLifecycleRunner(routeTestRunner(map[string]json.RawMessage{

@@ -123,7 +123,6 @@ func TestAnalyzeComplexity_StepCounting(t *testing.T) {
 5. Write tests`
 
 	result := AnalyzeComplexity(prompt)
-	// Should detect multi-step task
 	if result.Score < 50 {
 		t.Errorf("expected higher score for multi-step task, got %d", result.Score)
 	}
@@ -256,7 +255,6 @@ func TestSelectLLM_FallbackToDefault(t *testing.T) {
 	if result == nil {
 		t.Fatal("expected non-nil result")
 	}
-	// Should find a moderate-tier config as fallback (both are moderate, picks first)
 	if result.LLMConfig.ID != "1" {
 		t.Errorf("expected first moderate config as fallback, got %q", result.LLMConfig.ID)
 	}
@@ -269,13 +267,11 @@ func TestSelectLLM_GPTModels(t *testing.T) {
 		{ID: "3", Name: "GPT-4o", Model: "gpt-4o", Provider: models.ProviderOpenAICompatible},
 	}
 
-	// Complex -> gpt-4o
 	result := SelectLLM(ComplexityResult{Level: ComplexityComplex, Score: 80}, configs)
 	if result.LLMConfig.ID != "3" {
 		t.Errorf("expected GPT-4o for complex task, got %q", result.LLMConfig.Name)
 	}
 
-	// Simple -> gpt-3.5
 	result = SelectLLM(ComplexityResult{Level: ComplexitySimple, Score: 20}, configs)
 	if result.LLMConfig.ID != "1" {
 		t.Errorf("expected GPT-3.5 for simple task, got %q", result.LLMConfig.Name)
