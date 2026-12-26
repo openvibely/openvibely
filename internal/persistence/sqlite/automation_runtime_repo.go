@@ -650,9 +650,17 @@ func (r *AutomationRepo) ClaimScheduledOccurrence(ctx context.Context, schedule 
 	if changed != 1 {
 		return nil, nil, persistence.ErrAutomationScheduleChanged
 	}
+	var reactivated *models.TaskGoal
+	if dispatch != nil {
+		reactivated, err = reactivateRecurringGoal(ctx, conn, schedule.ID, taskID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return nil, nil, err
 	}
+	publishRecurringGoal(ctx, r.broadcaster, owner.ProjectID, reactivated)
 	automationobs.Event("automation.invocation.created",
 		automationobs.String("project_id", owner.ProjectID), automationobs.String("automation_id", owner.AutomationID),
 		automationobs.String("version_id", owner.VersionID), automationobs.String("invocation_id", invocation.ID),
