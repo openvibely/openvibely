@@ -78,22 +78,24 @@
    frame.addEventListener('load',reveal,{once:true});
   });
  }
- // JSON Lines records are independent. Keep the entire source in the DOM
+ // Keep the entire source in the DOM
  // for Find and Copy, but only tokenize batches as they come into view.
- let jsonLinesObserver;
+ let sourceObserver;
  function highlightFile(code){
   const hljs=window.hljs;
   if(!hljs)return;
-  if(!/\.(jsonl|ndjson)$/i.test(code.closest('[data-file-viewer]')?.dataset.fileName)||!hljs.getLanguage('json')){
-   hljs.highlightElement(code);return;
-  }
-  code.classList.add('language-json');
+  const name=code.closest('[data-file-viewer]')?.dataset.fileName;
+  const language=/\.(jsonl|ndjson)$/i.test(name)?'json':/\.go$/i.test(name)?'go':'';
+  if(!language||!hljs.getLanguage(language)){hljs.highlightElement(code);return}
+  code.classList.add('language-'+language);
   const source=code.textContent;
+  // Raw strings and block comments can span line groups in Go.
+  if(language==='go'&&(source.length<131072||source.includes(String.fromCharCode(96))||source.includes('/*'))){hljs.highlightElement(code);return}
   if(source.length<16384||!window.IntersectionObserver){hljs.highlightElement(code);return}
   function color(part){
-   part.className='language-json';hljs.highlightElement(part);part.classList.remove('hljs');
+   part.className='language-'+language;hljs.highlightElement(part);part.classList.remove('hljs');
   }
-  jsonLinesObserver=new IntersectionObserver((entries,observer)=>{
+  sourceObserver=new IntersectionObserver((entries,observer)=>{
    for(const {target,isIntersecting} of entries){
     if(!isIntersecting||!target.isConnected)continue;
     observer.unobserve(target);
@@ -112,12 +114,12 @@
    }
    const part=document.createElement('span');
    part.textContent=source.slice(start,end);code.append(part);
-   if(!start)color(part);else jsonLinesObserver.observe(part);
+   if(!start)color(part);else sourceObserver.observe(part);
    start=end;
   }
  }
  function clear(){
-  jsonLinesObserver?.disconnect();jsonLinesObserver=null;
+  sourceObserver?.disconnect();sourceObserver=null;
   restoreHTML();
   svgPreview?.dispose();svgPreview=null;
   dialog.querySelectorAll('header [data-sheet-tabs],header [data-sheet-count]').forEach(node=>node.remove());
