@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -34,10 +35,21 @@ func TestGuardBrowserProcessAddsMockKeychainOnlyForChrome(t *testing.T) {
 	}
 }
 
+func TestBrowserShutdownGrace(t *testing.T) {
+	for _, args := range [][]string{nil, {"--headless"}, {"--user-data-dir=/tmp/example"}} {
+		if browserShutdownGrace(args) != 2*time.Second {
+			t.Fatalf("changed normal shutdown for %v", args)
+		}
+	}
+	if runtime.GOOS == "linux" && browserShutdownGrace([]string{"--headless=new", "--user-data-dir=/tmp/example"}) != 250*time.Millisecond {
+		t.Fatal("expected short headless shutdown")
+	}
+}
+
 func TestStopBrowserProcessGroupWithExistingWait(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
 	// Leave a child that ignores graceful shutdown in the browser's group.
-	cmd := exec.Command("/bin/sh", "-c", `trap '' TERM; sleep 60 & echo ready > "$1"; wait`, "sh", ready)
+	cmd := exec.Command("/bin/sh", "-c", `trap '' TERM; sleep 60 & echo ready > "$1"; wait`, "sh", ready, "--headless=new", "--user-data-dir="+t.TempDir())
 	GuardBrowserProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
