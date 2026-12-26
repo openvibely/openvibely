@@ -400,8 +400,10 @@
             else picker.position(root);
         });
         observer.observe(root.mentionAnchor);
+        let searchTimer;
         function finish(insertion) {
             if (events.signal.aborted) return;
+            clearTimeout(searchTimer);
             events.abort();
             observer.disconnect();
             visibility.disconnect();
@@ -431,6 +433,11 @@
             pendingKey = false;
             results.inert = true;
             window.htmx.trigger(search, 'htmx:abort');
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => {
+                searchTimer = null;
+                if (dialog.open && root.mentionScopeCurrent()) window.htmx.trigger(search, 'search');
+            }, 200);
         }, {signal:events.signal});
         root.addEventListener('htmx:configRequest', event => {
             event.detail.parameters.mention_project = target || project;
@@ -472,7 +479,23 @@
         search.addEventListener('keydown', event => {
             if (event.isComposing) return;
             if ((event.key === 'Enter' || event.key === 'Tab') && (results.inert || !results.childElementCount)) {
-                event.preventDefault(); pendingKey = true;
+                event.preventDefault();
+                // A single matching row in the complete task menu can be picked
+                // directly during the debounce. Never guess across people,
+                // shared checkouts, filtered responses or in-flight searches.
+                const query = search.value.trim().toLowerCase();
+                if (searchTimer && !people && scope === project && root.mentionScopeCurrent() &&
+                    query && /^[ -~]+$/.test(query)) {
+                    const rows = results.querySelectorAll('[data-complete-task-list] [data-searchable-selector-option]');
+                    const matches = Array.from(rows).filter(row => row.dataset.selectorProject === project &&
+                        row.querySelector('[data-selector-title]').textContent.replace(/[A-Z]/g, c => c.toLowerCase()).includes(query));
+                    if (matches.length === 1) {
+                        results.inert = false;
+                        matches[0].click();
+                        return;
+                    }
+                }
+                pendingKey = true;
             }
             if (event.key === 'Backspace' && !search.value) {
                 event.preventDefault(); finish('');

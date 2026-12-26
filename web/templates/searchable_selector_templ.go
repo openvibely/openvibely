@@ -388,7 +388,7 @@ func SearchableSelector(config SearchableSelectorConfig) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				if config.ID == "task-mention" {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, " hx-trigger=\"input delay:200ms, search\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, " hx-trigger=\"search\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
