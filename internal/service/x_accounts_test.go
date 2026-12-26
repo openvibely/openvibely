@@ -22,6 +22,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestXCallbackDefaultPort(t *testing.T) {
+	ctx, x, api, existing, _ := setupXRefresh(t, time.Hour)
+	o, err := x.db.Inbound(ctx, existing.C.ID, "", existing.C.Account)
+	require.NoError(t, err)
+	x.redirect = "https://public.example:443/channels/x/oauth/callback"
+	link, err := x.Begin(ctx, o.Project, "browser", XConnect{Client: "new-app", AppCap: 500, Cap: 200, Estimate: 1})
+	require.NoError(t, err)
+	u, err := url.Parse(link)
+	require.NoError(t, err)
+	api.Bind("21", u.Query().Get("code_challenge"))
+	state := u.Query().Get("state")
+	_, err = x.Callback(ctx, "browser", "public.example:8443", state, "21")
+	require.Error(t, err)
+	_, err = x.Callback(ctx, "browser", "public.example", state, "21")
+	require.NoError(t, err)
+}
+
 func TestXAccountsDurableRouting(t *testing.T) {
 	env := teststores.New(t)
 	ctx, base, _, auth, p, other := setupXServiceTestWithStores(t, env)

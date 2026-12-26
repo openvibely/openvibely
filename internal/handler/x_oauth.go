@@ -74,7 +74,9 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 	var err error
 	switch c.Path() {
 	case "/channels/x/oauth/start":
-		if !h.xCallbackOrigin(req) || req.Header.Get("Origin") != "" && req.Header.Get("Origin") != strings.TrimSuffix(x.CallbackURL(), "/channels/x/oauth/callback") {
+		origin := req.Header.Get("Origin")
+		scheme, host, _ := strings.Cut(origin, "://")
+		if !h.xCallbackOrigin(req) || origin != "" && !x.CallbackOrigin(scheme, host) {
 			return echo.NewHTTPError(403, "X callback origin mismatch. Open Channels at the registered callback origin. For HTTPS proxies, check AUTH_TRUSTED_PROXIES and X-Forwarded-Proto.")
 		}
 		var in service.XConnect

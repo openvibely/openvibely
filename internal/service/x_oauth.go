@@ -280,7 +280,21 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 }
 func (x *XAccounts) CallbackOrigin(scheme, host string) bool {
 	u, err := url.Parse(x.redirect)
-	return err == nil && scheme == u.Scheme && host == u.Host
+	return err == nil && scheme == u.Scheme && xCallbackHost(u, host)
+}
+
+// Browsers omit default ports. Compare only the two equivalent host forms
+// without rewriting the registered redirect_uri sent to X.
+func xCallbackHost(u *url.URL, host string) bool {
+	port := ":443"
+	if u.Scheme == "http" {
+		port = ":80"
+	}
+	if u.Port() != "" && !strings.HasSuffix(u.Host, port) {
+		return strings.EqualFold(host, u.Host)
+	}
+	base := strings.TrimSuffix(u.Host, port)
+	return strings.EqualFold(host, base) || strings.EqualFold(host, base+port)
 }
 
 // Concurrent first-time setups independently seal the same credentials with random
@@ -304,7 +318,7 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	u, _ := url.Parse(x.redirect)
 	x.mu.Lock()
 	p, ok := x.pending[state]
-	if !ok || actor.UserID != p.actor || p.browser != browser || host != u.Host {
+	if !ok || actor.UserID != p.actor || p.browser != browser || !xCallbackHost(u, host) {
 		x.mu.Unlock()
 		return "", channel.ErrUnavailable
 	}
