@@ -61,7 +61,7 @@ func (h *Handler) sendMessageExplicitTargetsAllowed(c echo.Context, projectID st
 
 func (h *Handler) handleOutboundTargetsFragment(c echo.Context) error {
 	projectID, targets, explicitAllowed := h.outboundTargetsData(c)
-	return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, explicitAllowed, ""))
+	return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, h.xAccountCards(c.Request().Context(), projectID), explicitAllowed, ""))
 }
 
 func (h *Handler) handleOutboundTargetsCardFragment(c echo.Context) error {
@@ -76,6 +76,9 @@ func (h *Handler) handleOutboundTargetTest(c echo.Context) error {
 	projectID, target, err := h.outboundTargetForRequestProject(c)
 	if err != nil || target == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "Outbound target not found")
+	}
+	if target.Platform == "x" && target.ConnectionID == "" {
+		return outboundTargetTestResultHTML(c, service.SendMessageResult{Error: "Edit this target and select an X account first."})
 	}
 	// Build the target reference for the router. For user-kind targets use the
 	// platform:user:<id> syntax so the router dispatches as a direct message.
@@ -160,7 +163,7 @@ func (h *Handler) handleSendMessageExplicitTargets(c echo.Context) error {
 			}
 			targets, explicitAllowed := h.outboundTargetsDataForProject(c, projectID)
 			c.Response().Header().Set("HX-Trigger", "outbound-targets-save-error")
-			return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, explicitAllowed, outboundTargetSaveErrorMessage(err)))
+			return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, h.xAccountCards(c.Request().Context(), projectID), explicitAllowed, outboundTargetSaveErrorMessage(err)))
 		}
 	}
 	if h.settingsRepo != nil {
@@ -174,7 +177,7 @@ func (h *Handler) handleSendMessageExplicitTargets(c echo.Context) error {
 	}
 	targets, explicitAllowed := h.outboundTargetsDataForProject(c, projectID)
 	c.Response().Header().Set("HX-Trigger", "outbound-targets-card-refresh")
-	return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, explicitAllowed, "Saved outbound message targets."))
+	return render(c, http.StatusOK, pages.OutboundTargetsFragment(projectID, targets, h.xAccountCards(c.Request().Context(), projectID), explicitAllowed, "Saved outbound message targets."))
 }
 
 func outboundTargetSaveErrorMessage(err error) string {
@@ -198,6 +201,8 @@ func (h *Handler) saveOutboundTargetsDraft(c echo.Context, projectID string) err
 	}
 	form := c.Request().PostForm
 	ids := form["target_row_id"]
+	connections := form["target_connection_id"]
+	var xAccounts map[string]string
 	platforms := form["target_platform"]
 	targetKinds := form["target_kind"]
 	names := form["target_name"]
@@ -206,7 +211,7 @@ func (h *Handler) saveOutboundTargetsDraft(c echo.Context, projectID string) err
 	homes := form["target_is_home"]
 	defaultSubjects := form["target_default_subject"]
 	rowCount := len(platforms)
-	if len(ids) != rowCount || len(names) != rowCount || len(targetIDs) != rowCount || len(threadIDs) != rowCount || len(homes) != rowCount || len(defaultSubjects) != rowCount {
+	if (len(connections) != 0 && len(connections) != rowCount) || len(ids) != rowCount || len(names) != rowCount || len(targetIDs) != rowCount || len(threadIDs) != rowCount || len(homes) != rowCount || len(defaultSubjects) != rowCount {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid outbound target form")
 	}
 	// target_kind is optional per row; if absent, default by platform.
@@ -242,18 +247,12 @@ func (h *Handler) saveOutboundTargetsDraft(c echo.Context, projectID string) err
 			}
 			seenNames[nameKey] = struct{}{}
 		}
-		// Include target_kind in the destination uniqueness key so the same ID can
-		// be saved as both a channel target and a user DM target.
-		destinationKey := target.Platform + "\x00" + target.TargetKind + "\x00" + target.TargetID + "\x00" + target.ThreadID
-		if _, exists := seenDestinations[destinationKey]; exists {
-			return echo.NewHTTPError(http.StatusBadRequest, "Duplicate outbound target destination")
-		}
-		seenDestinations[destinationKey] = struct{}{}
 		id := strings.TrimSpace(ids[i])
+		var existing *models.ChannelTarget
 		if id == "" {
 			id = persistence.NewID()
 		} else {
-			existing, err := h.channelTargetRepo.GetByID(c.Request().Context(), id)
+			existing, err = h.channelTargetRepo.GetByID(c.Request().Context(), id)
 			if err != nil {
 				return echo.NewHTTPError(http.StatusInternalServerError, "Failed to load outbound target")
 			}
@@ -261,6 +260,28 @@ func (h *Handler) saveOutboundTargetsDraft(c echo.Context, projectID string) err
 				return echo.NewHTTPError(http.StatusNotFound, "Outbound target not found")
 			}
 		}
+		if target.Platform == "x" {
+			if len(connections) != 0 {
+				target.ConnectionID = strings.TrimSpace(connections[i])
+			}
+			// Saving unrelated rows must not reassign a disconnected or legacy target.
+			unchanged := existing != nil && existing.Platform == "x" && existing.ConnectionID == target.ConnectionID && existing.Name == target.Name && existing.TargetID == target.TargetID && existing.Home == target.Home
+			if !unchanged {
+				if xAccounts == nil {
+					xAccounts = pages.XTargetNames(h.xAccountCards(c.Request().Context(), projectID))
+				}
+				if _, ok := xAccounts[target.ConnectionID]; !ok {
+					return echo.NewHTTPError(http.StatusBadRequest, "Select an available X account for this project.")
+				}
+			}
+		}
+		// Include target_kind in the destination uniqueness key so the same ID can
+		// be saved as both a channel target and a user DM target.
+		destinationKey := target.Platform + "\x00" + target.ConnectionID + "\x00" + target.TargetKind + "\x00" + target.TargetID + "\x00" + target.ThreadID
+		if _, exists := seenDestinations[destinationKey]; exists {
+			return echo.NewHTTPError(http.StatusBadRequest, "Duplicate outbound target destination")
+		}
+		seenDestinations[destinationKey] = struct{}{}
 		target.ID = id
 		target.ProjectID = projectID
 		targets = append(targets, target)

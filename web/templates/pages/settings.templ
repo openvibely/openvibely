@@ -48,6 +48,7 @@ func channelCardMatchesFilters(view ChannelsSettingsView, channelType string, co
 }
 
 type XAccountCard struct {
+	TargetConnectionID string
 	RequiresReconnect bool
 	Selection string
 	Status service.XConnectionStatus
@@ -797,7 +798,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						</div>
 					</div>
 				}
-			@OutboundTargetsModal(view.CurrentProjectID, view.ChannelTargets, view.SendMessageExplicitTargets)
+			@OutboundTargetsModal(view.CurrentProjectID, view.ChannelTargets, view.XAccounts, view.SendMessageExplicitTargets)
 			<dialog id="delete_channel_confirm_modal" class="modal">
 				<div class="modal-box">
 					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeDeleteChannelConfirm()" aria-label="Close delete confirmation">
@@ -1634,6 +1635,11 @@ templ settingsContent(view ChannelsSettingsView) {
 						const targetInput = form ? form.querySelector('input[name="target_id"]') : null;
 						const threadInput = form ? form.querySelector('input[name="thread_id"]') : null;
 						if (targetInput) {
+							const account = form.elements.x_account;
+							account.disabled = platform !== 'x';
+							account.required = platform === 'x';
+							account.classList.toggle('hidden', platform !== 'x');
+							targetInput.classList.toggle('hidden', platform === 'x');
 							if (platform === 'x') {
 								targetInput.value = 'me';
 								targetInput.readOnly = true;
@@ -1731,7 +1737,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						return input ? input.value : '';
 					}
 
-					function outboundTargetsAppendDraftFields(rowKey, id, platform, targetKind, name, targetID, threadID, isHome, defaultSubject) {
+					function outboundTargetsAppendDraftFields(rowKey, id, platform, targetKind, name, targetID, threadID, isHome, defaultSubject, connectionID) {
 						const fields = document.getElementById('outbound-targets-draft-fields');
 						if (!fields) return;
 						let group = outboundTargetsFindDraftGroup(rowKey);
@@ -1744,6 +1750,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						while (group.firstChild) group.removeChild(group.firstChild);
 						group.appendChild(outboundTargetsDraftInput('target_row_id', id));
 						group.appendChild(outboundTargetsDraftInput('target_platform', platform));
+						group.appendChild(outboundTargetsDraftInput('target_connection_id', connectionID));
 						group.appendChild(outboundTargetsDraftInput('target_kind', targetKind));
 						group.appendChild(outboundTargetsDraftInput('target_name', name));
 						group.appendChild(outboundTargetsDraftInput('target_target_id', targetID));
@@ -1807,6 +1814,13 @@ templ settingsContent(view ChannelsSettingsView) {
 						if (!rowKey || !group) return;
 						form.reset();
 						form.elements.platform.value = outboundTargetsDraftValue(group, 'target_platform');
+						if (form.elements.platform.value === 'x') {
+							const id = outboundTargetsDraftValue(group, 'target_connection_id');
+							if (id && id !== 'legacy:x') {
+								form.elements.x_account.value = id;
+								if (!form.elements.x_account.value) form.elements.x_account.value = '';
+							}
+						}
 						form.elements.target_kind.value = outboundTargetsDraftValue(group, 'target_kind') || 'channel';
 						form.elements.name.value = outboundTargetsDraftValue(group, 'target_name');
 						form.elements.target_id.value = outboundTargetsDraftValue(group, 'target_target_id');
@@ -1836,7 +1850,9 @@ templ settingsContent(view ChannelsSettingsView) {
 						const threadID = (form.elements.thread_id.value || '').trim();
 						const isHome = !!form.elements.is_home.checked;
 						const defaultSubject = (form.elements.default_subject.value || '').trim();
-						if (!platform || !targetID) return false;
+						const connectionID = platform === 'x' ? form.elements.x_account.value : '';
+						if (!platform || !targetID || (platform === 'x' && !connectionID)) return false;
+						const targetLabel = connectionID ? form.elements.x_account.selectedOptions[0].textContent : targetID;
 						if (isHome) {
 							document.querySelectorAll('#outbound-targets-draft-tbody tr[data-platform="' + platform + '"] .outbound-target-home-cell').forEach(function(cell) {
 								cell.innerHTML = '';
@@ -1854,15 +1870,15 @@ templ settingsContent(view ChannelsSettingsView) {
 							const row = document.createElement('tr');
 							row.setAttribute('data-outbound-target-draft-key', rowKey);
 							row.setAttribute('data-platform', platform);
-							row.innerHTML = outboundTargetsRenderDraftRow(rowKey, platform, targetKind, name, targetID, threadID, isHome);
+							row.innerHTML = outboundTargetsRenderDraftRow(rowKey, platform, targetKind, name, targetLabel, threadID, isHome);
 							tbody.appendChild(row);
-							outboundTargetsAppendDraftFields(rowKey, '', platform, targetKind, name, targetID, threadID, isHome, defaultSubject);
+							outboundTargetsAppendDraftFields(rowKey, '', platform, targetKind, name, targetID, threadID, isHome, defaultSubject, connectionID);
 							if (window.htmx && typeof window.htmx.process === 'function') window.htmx.process(row);
 						} else {
 							const id = outboundTargetsDraftValue(editingGroup, 'target_row_id');
 							editingRow.setAttribute('data-platform', platform);
-							editingRow.innerHTML = outboundTargetsRenderDraftRow(editingRowKey, platform, targetKind, name, targetID, threadID, isHome);
-							outboundTargetsAppendDraftFields(editingRowKey, id, platform, targetKind, name, targetID, threadID, isHome, defaultSubject);
+							editingRow.innerHTML = outboundTargetsRenderDraftRow(editingRowKey, platform, targetKind, name, targetLabel, threadID, isHome);
+							outboundTargetsAppendDraftFields(editingRowKey, id, platform, targetKind, name, targetID, threadID, isHome, defaultSubject, connectionID);
 							if (window.htmx && typeof window.htmx.process === 'function') window.htmx.process(editingRow);
 						}
 						resetOutboundTargetAddForm();
@@ -2048,13 +2064,13 @@ templ OutboundTargetsCard(currentProjectID string, summary persistence.ChannelTa
 	</div>
 }
 
-templ OutboundTargetsModal(currentProjectID string, targets []models.ChannelTarget, explicitAllowed bool) {
+templ OutboundTargetsModal(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool) {
 		<dialog id="outbound_targets_modal" data-project-id={ currentProjectID } class="modal" onclose="handleOutboundTargetsModalClose()">
 		<div class="modal-box max-w-5xl">
 			<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeOutboundTargetsModal()" aria-label="Close outbound message targets">
 				<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
-			@OutboundTargetsSection(currentProjectID, targets, explicitAllowed, "")
+			@OutboundTargetsSection(currentProjectID, targets, xAccounts, explicitAllowed, "")
 		</div>
 		<form method="dialog" class="modal-backdrop">
 			<button>close</button>
@@ -2062,15 +2078,26 @@ templ OutboundTargetsModal(currentProjectID string, targets []models.ChannelTarg
 	</dialog>
 }
 
-templ OutboundTargetsFragment(currentProjectID string, targets []models.ChannelTarget, explicitAllowed bool, notice string) {
-	@OutboundTargetsSection(currentProjectID, targets, explicitAllowed, notice)
+templ OutboundTargetsFragment(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string) {
+	@OutboundTargetsSection(currentProjectID, targets, xAccounts, explicitAllowed, notice)
 }
 
 templ OutboundTargetsCardFragment(currentProjectID string, summary persistence.ChannelTargetProjectSummary, explicitAllowed bool) {
 	@OutboundTargetsCard(currentProjectID, summary, explicitAllowed)
 }
 
-templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTarget, explicitAllowed bool, notice string) {
+func XTargetNames(accounts []XAccountCard) map[string]string {
+	names := make(map[string]string)
+	for _, account := range accounts {
+		if account.TargetConnectionID != "" {
+			names[account.TargetConnectionID] = "@" + account.Status.Username
+		}
+	}
+	return names
+}
+
+templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string) {
+		{{ xNames := XTargetNames(xAccounts) }}
 		<div id="outbound-targets-section" data-project-id={ currentProjectID }>
 			<div>
 				<div class="pr-10">
@@ -2082,7 +2109,7 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 					</svg>
 					<div>
 						<p class="font-semibold">Saved destinations for send_message</p>
-						<p class="text-xs opacity-80 mt-1">These saved destinations are available to the `send_message` chat tool. Use names like `slack:#ops`, `telegram:#alerts`, `discord:#ops`, or `email:#client`. Saved targets and Home targets are preferred first.</p>
+						<p class="text-xs opacity-80 mt-1">These saved destinations are available to the `send_message` chat tool. Use names like `slack:#ops`, `telegram:#alerts`, `discord:#ops`, `x:#announcements`, or `email:#client`. Saved targets and Home targets are preferred first.</p>
 						<p class="text-xs opacity-70 mt-1">Authorized Users control who can talk to OpenVibely. Outbound targets control where agents may send messages.</p>
 						<p class="text-xs opacity-70 mt-1">Authorized channel users/senders can also be direct recipients, such as authorized Email senders, Telegram numeric user IDs, or Slack/Discord user DMs. Other arbitrary unsaved targets require the project policy below.</p>
 					</div>
@@ -2119,6 +2146,18 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 					<span id="outbound-target-kind-fixed-label" class="hidden select select-bordered select-sm w-full pointer-events-none opacity-60 flex items-center text-sm"></span>
 				</div>
 				<input name="name" class="input input-bordered input-sm" placeholder="name, e.g. ops"/>
+				<select name="x_account" aria-label="X account" class="select select-bordered select-sm md:col-span-2 hidden" disabled>
+					if len(xNames) == 0 {
+						<option value="">Connect an X account first</option>
+					} else {
+						<option value="">Select X account</option>
+						for _, account := range xAccounts {
+							if account.TargetConnectionID != "" {
+								<option value={ account.TargetConnectionID } selected?={ len(xNames) == 1 }>{ xNames[account.TargetConnectionID] }</option>
+							}
+						}
+					}
+				</select>
 				<input name="target_id" class="input input-bordered input-sm md:col-span-2" placeholder="channel/chat/user ID or email" required/>
 				<input name="thread_id" class="input input-bordered input-sm" placeholder="thread/topic ID"/>
 				<label class="label cursor-pointer justify-start gap-2 py-0">
@@ -2163,7 +2202,15 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 											<span class="opacity-50">unnamed</span>
 										}
 									</td>
-									<td class="font-mono text-xs break-all">{ target.TargetID }</td>
+									<td class="font-mono text-xs break-all">
+										if target.Platform != "x" || models.IsAggregateProject(currentProjectID) {
+											{ target.TargetID }
+										} else if xNames[target.ConnectionID] != "" {
+											{ xNames[target.ConnectionID] }
+										} else {
+											<span class="text-warning">Select X account</span>
+										}
+									</td>
 									<td class="font-mono text-xs">{ target.ThreadID }</td>
 									<td class="outbound-target-home-cell">
 										if target.Home {
@@ -2194,6 +2241,7 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 										<div id={ "outbound-target-draft-fields-" + target.ID } data-outbound-target-draft-key={ target.ID }>
 										<input type="hidden" name="target_row_id" value={ target.ID }/>
 										<input type="hidden" name="target_platform" value={ target.Platform }/>
+										<input type="hidden" name="target_connection_id" value={ target.ConnectionID }/>
 										<input type="hidden" name="target_kind" value={ target.TargetKind }/>
 										<input type="hidden" name="target_name" value={ target.Name }/>
 										<input type="hidden" name="target_target_id" value={ target.TargetID }/>

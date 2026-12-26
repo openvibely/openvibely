@@ -27,6 +27,9 @@ func TestXOAuthAccountsHTTP(t *testing.T) {
 		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, "GET /2/activity/stream") })
 	}
 }
+func TestXOutboundTargetAccounts(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "targets")
+}
 func TestXPostingOnlyReconnectHTTP(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "revoked")
 }
@@ -189,6 +192,13 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}
 	requested := []string{"tweet.write", "media"}
 	connect("11", "", requested)
+	if failure == "targets" {
+		h.SetChannelTargetRepo(env.ChannelTargets)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/channels/outbound-targets"+query, nil).WithContext(ctx)
+		require.NoError(t, h.handleOutboundTargetsFragment(e.NewContext(req, rec)))
+		require.Contains(t, rec.Body.String(), `selected>@user11</option>`)
+	}
 	connect("22", "", requested)
 	_, errList := h.xAccounts.List(ctx, p.ID)
 	require.NoError(t, errList)
@@ -276,6 +286,57 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		return status.Connected && status.Running && (bearer != "" || status.LastError == "")
 	}, 3*time.Second, 10*time.Millisecond)
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
+	if failure == "targets" {
+		// Old Settings rows had no connection. Editing must repair the original row.
+		old := models.ChannelTarget{ID: persistence.NewID(), ProjectID: p.ID, Platform: "x", TargetKind: "account", TargetID: "me", Name: "news"}
+		require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p.ID, []models.ChannelTarget{old}))
+		form := url.Values{
+			"project_id": {p.ID}, "target_row_id": {old.ID, ""}, "target_platform": {"x", "x"},
+			"target_name": {"news", "support"}, "target_target_id": {"me", "me"},
+			"target_thread_id": {"", ""}, "target_is_home": {"true", "false"}, "target_default_subject": {"", ""},
+		}
+		save := func(first, second string, success bool) string {
+			t.Helper()
+			form["target_connection_id"] = []string{first, second}
+			req := httptest.NewRequest("POST", "/channels/send-message-explicit-targets", strings.NewReader(form.Encode())).WithContext(ctx)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			require.NoError(t, h.handleSendMessageExplicitTargets(e.NewContext(req, rec)))
+			require.Equal(t, success, rec.Header().Get("HX-Trigger") == "outbound-targets-card-refresh", rec.Body.String())
+			return rec.Body.String()
+		}
+		a, b := accounts[0].Connection, accounts[1].Connection
+		save(a.ID, "", false)
+		save(a.ID, "other-project", false)
+		save(a.ID, a.ID, false)
+		body := save(a.ID, b.ID, true)
+		require.NotContains(t, body, `selected>@user`)
+		for i, name := range form["target_name"] {
+			c := accounts[i].Connection
+			require.Contains(t, body, `name="target_connection_id" value="`+c.ID+`"`)
+			saved, err := env.ChannelTargets.FindByName(ctx, p.ID, "x", name)
+			require.NoError(t, err)
+			require.Equal(t, c.ID, saved.ConnectionID)
+			if i == 0 {
+				require.Equal(t, old.ID, saved.ID)
+			}
+			result := router.Send(ctx, p.ID, service.SendMessageRequest{Target: "x:#" + name, Message: name})
+			require.True(t, result.OK, result.Error)
+			require.Equal(t, c.Account+":"+name, api.Writes[i])
+		}
+		draft := url.Values{"project_id": {p.ID}, "target_platform": {"x"}, "target_target_id": {"me"}, "target_connection_id": {b.ID}}
+		req := httptest.NewRequest("POST", "/channels/outbound-targets/test-draft", strings.NewReader(draft.Encode())).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		require.NoError(t, h.handleOutboundTargetDraftTest(e.NewContext(req, rec)))
+		require.Contains(t, rec.Body.String(), "Test sent")
+		require.Equal(t, b.Account+":Test message from OpenVibely", api.Writes[2])
+		call("accounts"+query, `{"Operation":"disable","Connection":"`+b.ID+`","Revision":1}`, nil, 200)
+		res := router.Send(ctx, p.ID, service.SendMessageRequest{Target: "x:#support", Message: "should not send"})
+		require.False(t, res.OK)
+		require.Len(t, api.Writes, 3)
+		return
+	}
 	for _, v := range accounts {
 		require.True(t, v.Polling)
 		require.True(t, v.PollHealthy)
