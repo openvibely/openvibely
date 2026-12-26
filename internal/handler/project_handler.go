@@ -703,6 +703,12 @@ func render(c echo.Context, status int, component templ.Component) error {
 			ctx = layout.WithSharedProjects(ctx, h.repoGroups(ctx, servers))
 		}
 	}
+	// Week navigation can reuse the previous response's scripts and styles.
+	if status == http.StatusOK && c.Path() == "/schedule" && c.Request().Method == http.MethodGet &&
+		isHTMX(c) && c.Request().Header.Get("HX-Target") == "schedule-content" &&
+		c.Request().Header.Get("Sec-Fetch-Site") == "same-origin" && c.Request().Header.Get(paneBlocksHeader) != "" {
+		return renderPaneBlocks(c, ctx, component)
+	}
 	if status == http.StatusOK && c.Path() == "/tasks/:taskId" && c.Request().Method == http.MethodGet && c.Request().Header.Get("X-Task-Pane") == "1" && c.Request().Header.Get(paneBlocksHeader) != "" {
 		return renderPaneBlocks(c, ctx, component)
 	}

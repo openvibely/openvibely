@@ -635,6 +635,42 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 			</form>
 		</dialog>
 		<script>
+			// Keep one ordered script/style set. HTMX still receives complete HTML
+			// and initializes every new week through the normal swap lifecycle.
+			if (!window._scheduleBlocksRegistered) {
+				window._scheduleBlocksRegistered = true;
+				(() => {
+					const header = 'X-OV-Pane-Blocks';
+					const pending = new WeakMap();
+					let previous;
+					document.addEventListener('htmx:configRequest', ({detail}) => {
+						if (detail.target?.id !== 'schedule-content' || detail.verb !== 'get' ||
+							!detail.elt?.matches('button[hx-get^="/schedule?"]')) return;
+						detail.headers[header] = previous?.key || 'new';
+						pending.set(detail, previous);
+					});
+					document.addEventListener('htmx:beforeSwap', event => {
+						const detail = event.detail;
+						const request = detail.requestConfig;
+						if (!pending.has(request) || !detail.shouldSwap ||
+							!detail.xhr.getResponseHeader('Content-Type')?.includes('application/json')) return;
+						const key = detail.xhr.getResponseHeader(header);
+						const prior = pending.get(request);
+						try {
+							const {parts, blocks} = JSON.parse(detail.serverResponse);
+							const shared = blocks || (key && prior?.key === key && prior.blocks);
+							if (!Array.isArray(shared) || parts.length !== shared.length + 1) throw new Error('Missing schedule blocks');
+							detail.serverResponse = parts.map((part, i) => part + (shared[i] || '')).join('');
+							if (blocks && key) previous = {key, blocks};
+						} catch {
+							previous = null;
+							event.preventDefault();
+							// A proxy may strip the digest. Recover with a normal HTML request.
+							if (request.elt.isConnected) window.location.assign(request.elt.getAttribute('hx-get'));
+						}
+					});
+				})();
+			}
 						var deleteScheduleID = '';
 						var deleteScheduleTarget = '#schedule-content';
 						var deleteScheduleSwap = 'outerHTML show:none';
