@@ -367,17 +367,20 @@
     const ceiling = Number(workers.dataset.ceiling);
     const modelEdited = () => [...form.querySelectorAll('[data-setting]:enabled')].some(input =>
       String(settingValue(input)) !== input.dataset.displayValue);
-    if (ceiling > 0 && (Number(workers.dataset.displayValue) <= ceiling || modelEdited())) workers.max = ceiling;
-    else workers.removeAttribute('max');
+    const applyCeiling = ceiling > 0 && ceiling < Number.MAX_SAFE_INTEGER &&
+      (Number(workers.dataset.displayValue) <= ceiling || modelEdited());
+    workers.max = applyCeiling ? ceiling : Number.MAX_SAFE_INTEGER;
     const invalid = form._selectedModel && form.querySelector('input[data-setting]:invalid');
     const picker = form.querySelector('[data-provider-model]');
     const error = form.querySelector('[data-provider-error]');
     if (invalid) {
       const label = invalid.closest('label').querySelector('.label-text').textContent;
-      if (invalid === workers && workers.validity.rangeOverflow) {
-        error.textContent = 'Max workers cannot exceed the global worker limit of ' + workers.max + '.';
-      } else if (invalid.dataset.setting === 'temperature') {
+      if (invalid.dataset.setting === 'temperature') {
         error.textContent = 'Enter a temperature from 0 to 2.';
+      } else if (invalid === workers && applyCeiling && workers.validity.rangeOverflow) {
+        error.textContent = 'Max workers cannot exceed the global worker limit of ' + workers.max + '.';
+      } else if (invalid.validity.rangeOverflow) {
+        error.textContent = label + ' cannot exceed ' + invalid.max + '.';
       } else {
         error.textContent = label + ' must be a whole number of 0 or more.';
       }
@@ -671,6 +674,9 @@
   });
   root.querySelectorAll('form[data-provider-create],form[data-provider-edit]').forEach(form => {
     syncFormSelects(form);
+    form.querySelectorAll('input[type="number"][data-setting]:not([max])').forEach(input => {
+      input.max = Number.MAX_SAFE_INTEGER;
+    });
     form.addEventListener('input', event => {
       if (event.target.matches('input[data-setting]')) validateModelNumbers(form);
     });

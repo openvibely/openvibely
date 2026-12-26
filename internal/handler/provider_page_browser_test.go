@@ -123,6 +123,13 @@ previewPicker.value='other-model';previewPicker.dispatchEvent(new Event('change'
 assert(previewPicker.value==='new-model'&&context.value==='1.5','invalid edit survived a switch to another model');
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
 assert(saved===0,'invalid preview submitted');
+enterNumber(context,'1e20');
+assert(save.disabled&&previewPicker.disabled&&previewError.textContent.includes('Context window')&&previewError.textContent.includes(String(Number.MAX_SAFE_INTEGER)),'oversized context was not flagged');
+previewPicker.value='other-model';previewPicker.dispatchEvent(new Event('change',{bubbles:true}));
+await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
+assert(previewPicker.value==='new-model'&&saved===0,'oversized context allowed switching or saving');
+enterNumber(context,String(Number.MAX_SAFE_INTEGER));
+assert(!save.disabled&&!previewPicker.disabled&&!previewError.textContent,'maximum safe integer rejected');
 enterNumber(context,'64000');
 enterNumber(form.querySelector('[data-setting="temperature"]'),'0.375');
 assert(!save.disabled&&!previewPicker.disabled,'decimal temperature blocked the preview');
@@ -273,6 +280,9 @@ window.fetch=async(path,options)=>{
 assert(form.querySelector('[data-provider-key]').classList.contains('hidden')&&form.querySelector('[data-provider-oauth]').classList.contains('hidden')&&!save.disabled,'workspace requires credentials');
 createTabs[1].click();await settle();
 assert(!workspaceSave&&!previewFields.hidden&&previewPicker.value==='workspace-model','workspace models unavailable before Save');
+enterNumber(previewWorkers,'1e20');
+assert(save.disabled&&previewPicker.disabled&&previewError.textContent.includes('Max workers')&&!previewError.textContent.includes('global'),'oversized worker limit without a global ceiling');
+enterNumber(previewWorkers,'');
 context.value='64000';form.querySelector('[data-model-default]').click();
 createTabs[0].click();createTabs[1].click();await settle();
 form.requestSubmit(save);await settle();
@@ -324,6 +334,11 @@ const editSave=editor.querySelector('[data-provider-save]'),editError=editor.que
 const editWorkers=editor.querySelector('[data-setting="max_workers"]'),temperature=editor.querySelector('[data-setting="temperature"]');
 assert(temperature.value==='0.35'&&!editSave.disabled&&!editError.textContent,'saved decimal temperature blocked editing');
 assert(unlimited(editWorkers)&&editWorkers.value==='', 'global capacity shown as an explicit model limit');
+const timeout=editor.querySelector('[data-setting="worker_timeout"]');
+enterNumber(timeout,String(Number.MAX_SAFE_INTEGER+1));
+assert(editSave.disabled&&modelMenu.querySelector('[data-searchable-selector-trigger]').disabled&&editError.textContent.includes('Worker timeout'),'unsafe timeout allowed in editor');
+enterNumber(timeout,'1800');
+assert(!editSave.disabled&&!editError.textContent,'corrected timeout still blocked Save');
 enterNumber(editWorkers,'-5');
 assert(editSave.disabled&&editError.textContent.includes('Max workers')&&!unlimited(editWorkers),'negative worker count accepted');
 enterNumber(temperature,'-0.01');enterNumber(editWorkers,'3');
