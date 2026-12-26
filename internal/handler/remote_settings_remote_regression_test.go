@@ -25,9 +25,6 @@ func TestRemoteSettingsBulkDeletesOnOwner(t *testing.T) {
 	h, e := env.Handler, env.Echo
 	h.SetRemote(hub, nil)
 	h.agentRepo = remote.Wrap(local.Stores, &remote.Router{Hub: hub}).Agents
-	p := &models.Project{Name: "Project 1"}
-	require.NoError(t, local.Stores.Projects.Create(context.Background(), p))
-	require.NoError(t, local.Stores.Alerts.Create(context.Background(), &models.Alert{ProjectID: p.ID, Title: "Local alert", Type: models.AlertCustom, Severity: models.SeverityInfo}))
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	owner.SetAgentRepo(owner.remoteExecutor.Stores.Agents)
 	rp := &models.Project{Name: "Project 2"}

@@ -102,7 +102,6 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   let reset=view('reset');await tick();const resetStream=streams.at(-1);reset.listener.close();
   reset=view('reset','long stale seed');await tick();resetStream.emit('reset','new');
   assert(reset.output==='new','reset did not replace an ahead HTTP seed');resetStream.emit('done','completed');reset.listener.close();
-  active=[];
   // Only a mounted viewer is exempt. Background output must not renew idle age.
   const foreground=view('foreground');await tick();
   now+=29*60*1000;remote.emit('message',' still running');
@@ -145,7 +144,6 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   // exactly 64 MiB including one segment's 128-byte estimate. References to
   // the same strings across both page shells and source/model fields count
   // only once within the thread. No single category is over budget alone.
-  active=[];
   const MiB=1024*1024;
   const mixedOutput='o'.repeat(8*MiB), mixedHTML='h'.repeat(8*MiB);
   const mixedNormalized='n'.repeat(4*MiB), mixedContent='c'.repeat(4*MiB);

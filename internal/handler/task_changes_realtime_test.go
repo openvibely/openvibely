@@ -22,7 +22,6 @@ import (
 
 // TestGetTaskChanges_ShowsRealtimeDiffDuringExecution verifies that the Changes tab
 // displays in-progress diffs from running executions, not just completed ones.
-// This is the end-to-end test for the realtime diff update feature.
 func TestGetTaskChanges_ShowsRealtimeDiffDuringExecution(t *testing.T) {
 	env := teststores.New(t)
 	ctx := context.Background()
@@ -32,7 +31,6 @@ func TestGetTaskChanges_ShowsRealtimeDiffDuringExecution(t *testing.T) {
 	execRepo := env.Executions
 	llmConfigRepo := env.LLMConfigs
 
-	// Create test project
 	project := &models.Project{
 		Name:     "test-project",
 		RepoPath: t.TempDir(),
@@ -41,7 +39,6 @@ func TestGetTaskChanges_ShowsRealtimeDiffDuringExecution(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 
-	// Create agent
 	agent := &models.LLMConfig{
 		Name:      "test-agent",
 		Provider:  models.ProviderTest,
@@ -52,7 +49,6 @@ func TestGetTaskChanges_ShowsRealtimeDiffDuringExecution(t *testing.T) {
 		t.Fatalf("create agent: %v", err)
 	}
 
-	// Create task
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "test realtime changes",
@@ -65,7 +61,6 @@ func TestGetTaskChanges_ShowsRealtimeDiffDuringExecution(t *testing.T) {
 		t.Fatalf("create task: %v", err)
 	}
 
-	// Create running execution
 	exec := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: agent.ID,
@@ -124,17 +119,14 @@ index 0000000..d3103f9
 
 	body := loadInlineTaskDiffCards(t, h, e, task.ID, rec.Body.String())
 
-	// The response should contain the diff content from the running execution
 	if !strings.Contains(body, "func main") {
 		t.Errorf("response should contain diff content from running execution, got:\n%s", body)
 	}
 
-	// Should show the file being added
 	if !strings.Contains(body, "main.go") {
 		t.Errorf("response should contain filename from diff, got:\n%s", body)
 	}
 
-	// Verify the diff is visible even though execution is still running
 	freshExec, err := execRepo.GetByID(ctx, exec.ID)
 	if err != nil {
 		t.Fatalf("get execution: %v", err)
@@ -385,7 +377,6 @@ new file mode 100644
 
 	e := echo.New()
 
-	// Make 3 identical requests with the same unchanged diff
 	var hashes []string
 	for i := 0; i < 3; i++ {
 		req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes", nil)
@@ -402,7 +393,6 @@ new file mode 100644
 		}
 
 		body := rec.Body.String()
-		// Verify content is present
 		if !strings.Contains(body, "main.go") {
 			t.Fatalf("request %d: expected main.go in response", i)
 		}
@@ -486,7 +476,6 @@ func TestGetTaskChanges_DiffUpdateProducesDifferentDOM(t *testing.T) {
 
 	e := echo.New()
 
-	// First request with initial diff
 	diff1 := `diff --git a/file1.go b/file1.go
 new file mode 100644
 --- /dev/null

@@ -35,6 +35,5 @@ func TestHandler_CreateTaskProvisionalTitleCollisionAndExplicitTitle(t *testing.
 	}
 	require.Equal(t, "Fix login", titles[0])
 	require.True(t, strings.HasPrefix(titles[1], "Fix login "))
-	require.NotEqual(t, titles[0], titles[1])
 	require.Equal(t, "My chosen title", titles[2])
 }

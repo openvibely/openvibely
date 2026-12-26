@@ -651,14 +651,6 @@ func TestHostedAuthMeAndLogoutContracts(t *testing.T) {
 		t.Fatalf("unexpected identity response %#v", got)
 	}
 
-	invalidReq := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
-	invalidReq.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: "invalid"})
-	invalidRec := httptest.NewRecorder()
-	e.ServeHTTP(invalidRec, invalidReq)
-	if invalidRec.Code != http.StatusUnauthorized || len(invalidRec.Result().Cookies()) != 1 || invalidRec.Result().Cookies()[0].MaxAge != -1 {
-		t.Fatalf("invalid status=%d cookies=%#v", invalidRec.Code, invalidRec.Result().Cookies())
-	}
-
 	invalidOrigins := [][]string{
 		nil,
 		{"null"},

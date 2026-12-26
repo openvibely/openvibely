@@ -24,7 +24,6 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 	scheduleRepo := storeEnv.Stores.Schedules
 	taskRepo := storeEnv.Stores.Tasks
 
-	// Create a task with completed status (simulating a task that already ran)
 	task := &models.Task{
 		Title:     "Completed Task",
 		ProjectID: "default",
@@ -59,7 +58,6 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 		t.Fatalf("failed to mark as ran: %v", err)
 	}
 
-	// Verify initial state
 	schedule, err := scheduleRepo.GetByID(context.Background(), schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to reload schedule: %v", err)
@@ -79,7 +77,6 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 		t.Fatalf("expected task status to be completed, got %s", task.Status)
 	}
 
-	// Now update the schedule to a future time
 	tomorrow := time.Now().UTC().AddDate(0, 0, 1)
 	futureRunAt := time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 15, 30, 0, 0, time.UTC)
 
@@ -103,13 +100,11 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 	c.SetParamNames("id")
 	c.SetParamValues(schedule.ID)
 
-	// Call UpdateSchedule
 	err = h.UpdateSchedule(c)
 	if err != nil {
 		t.Fatalf("UpdateSchedule failed: %v", err)
 	}
 
-	// Verify schedule was updated correctly
 	updated, err := scheduleRepo.GetByID(context.Background(), schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to reload after update: %v", err)
@@ -134,5 +129,4 @@ func TestUpdateSchedule_CompletedTaskToFuture(t *testing.T) {
 		t.Log("This means the scheduler won't be able to run this task because ClaimTask only works on pending tasks")
 	}
 
-	t.Logf("Schedule updated successfully: NextRun=%v, TaskStatus=%s", updated.NextRun, updatedTask.Status)
 }

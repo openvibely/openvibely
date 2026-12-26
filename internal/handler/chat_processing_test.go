@@ -438,7 +438,6 @@ func TestBuildThreadSystemContext_WithoutHistory_NoTaskPrompt(t *testing.T) {
 func TestBuildThreadSystemContext_NoAttachments(t *testing.T) {
 	result := buildThreadSystemContext("Fix login bug", true, "")
 
-	// Should not have double newlines from empty attachment context
 	if strings.Contains(result, "\n\n\n") {
 		t.Error("system context should not have triple newlines when no attachment context")
 	}
@@ -614,7 +613,6 @@ func TestFilterChatHistory_MultiTurnPreservesOrder(t *testing.T) {
 		{ID: "exec4", Status: models.ExecRunning, PromptSent: "current followup", IsFollowup: true},
 	}
 
-	// Current exec is exec4
 	result := filterChatHistory(executions, "exec4")
 
 	if len(result) != 3 {
@@ -1749,7 +1747,6 @@ func TestHandler_InitialTaskTurnQueuesRuntimeFollowupBeforeExecutionExistsAndPro
 		}
 	}
 	h.llmSvc.SetLLMCaller(mock)
-	h.llmSvc.SetThreadInputRepo(h.threadInputRepo)
 
 	done := make(chan error, 1)
 	go func() {
@@ -2930,7 +2927,6 @@ func TestStartQueuedEmailChatInputUsesSessionScopedHistory(t *testing.T) {
 	history := mock.LastAgentRequest().ChatHistory
 	require.Len(t, history, 1)
 	require.Equal(t, "same thread prompt", history[0].PromptSent)
-	require.NotContains(t, history[0].PromptSent, "other thread")
 }
 
 func TestStartQueuedChatInputFallsBackWhenQueuedAgentDeleted(t *testing.T) {
@@ -2943,7 +2939,6 @@ func TestStartQueuedChatInputFallsBackWhenQueuedAgentDeleted(t *testing.T) {
 	})
 	fallbackAgent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Fallback Agent"
-		a.IsDefault = true
 	})
 	project := createProject(t, h, "Queued Deleted Agent Project")
 	activeTask := createTask(t, h, project.ID, "Active Chat", func(tk *models.Task) {
@@ -3297,7 +3292,6 @@ func TestResolveTaskThreadExecutionAgentUsesOpenAICodexTaskModelAfterStaleAnthro
 		a.Provider = models.ProviderOpenAI
 		a.AuthMethod = models.AuthMethodOAuth
 		a.Model = "gpt-5.5"
-		a.IsDefault = true
 	})
 	project := createProject(t, h, "OpenAI Codex Resolver Project")
 	task := createTask(t, h, project.ID, "OpenAI Codex Resolver Task", func(tk *models.Task) {
@@ -3336,9 +3330,7 @@ func TestRetryLatestFailedTaskThreadFollowupUsesCurrentTaskModel(t *testing.T) {
 	})
 	codex := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Codex 5.5"
-		a.Provider = models.ProviderTest
 		a.Model = "gpt-5.5"
-		a.IsDefault = true
 	})
 	project := createProject(t, h, "Failed Followup Model Switch Project")
 	task := createTask(t, h, project.ID, "Failed Followup Model Switch Task", func(tk *models.Task) {
@@ -3391,9 +3383,7 @@ func TestStartQueuedTaskThreadInputUsesCurrentTaskModelAfterModelChange(t *testi
 	})
 	codex := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Codex 5.5"
-		a.Provider = models.ProviderTest
 		a.Model = "gpt-5.5"
-		a.IsDefault = true
 	})
 	project := createProject(t, h, "Queued Followup Model Switch Project")
 	task := createTask(t, h, project.ID, "Queued Followup Model Switch Task", func(tk *models.Task) {
@@ -3884,8 +3874,6 @@ func TestStartChannelTaskRun_RoutesSwarmChildBeforeSetupFailure(t *testing.T) {
 	h.worktreeSvc = service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo)
 	wtPath, wtBranch, err := h.worktreeSvc.SetupWorktree(ctx, worker, repoDir)
 	require.NoError(t, err)
-	worker.WorktreePath = wtPath
-	worker.WorktreeBranch = wtBranch
 	require.NoError(t, os.WriteFile(filepath.Join(wtPath, ".git"), []byte("not a gitdir"), 0644))
 	require.NoError(t, h.taskRepo.UpdateWorktreeInfo(ctx, worker.ID, wtPath, wtBranch))
 	exec := createExec(t, h, worker.ID, agent.ID, func(ex *models.Execution) {
@@ -4213,9 +4201,6 @@ func TestProcessStreamingResponse_AppliesPendingSteeringBeforeModelCall(t *testi
 		t.Fatalf("expected one model call, got %d", mock.CallCount())
 	}
 	request := mock.LastAgentRequest()
-	if request.Message == "" {
-		t.Fatalf("expected steering request to keep a non-empty current user turn")
-	}
 	if !strings.Contains(request.Message, "active prompt") || !strings.Contains(request.Message, "do not change the public API") {
 		t.Fatalf("expected current request message to combine active prompt and steering, got %q", request.Message)
 	}
@@ -5370,7 +5355,6 @@ func TestProcessStreamingResponse_TaskFollowupFailedMarkerMarksTaskFailed(t *tes
 		Agent:          *agent,
 		ProjectID:      project.ID,
 		SystemContext:  "continue from where you left off",
-		WorkDir:        "",
 		IsTaskFollowup: true,
 	})
 
@@ -6013,7 +5997,6 @@ func TestCompleteWithSuccess_UpdatesTaskStatusBeforeDiffCapture(t *testing.T) {
 	// Call completeWithSuccess (no workDir so no git diff capture)
 	h.completeWithSuccess(ctx, exec.ID, task.ID, "output text", "", 100, 5000)
 
-	// Verify execution is completed
 	completedExec, err := h.execRepo.GetByID(ctx, exec.ID)
 	if err != nil {
 		t.Fatalf("failed to get execution: %v", err)
@@ -6022,7 +6005,6 @@ func TestCompleteWithSuccess_UpdatesTaskStatusBeforeDiffCapture(t *testing.T) {
 		t.Errorf("expected execution status %q, got %q", models.ExecCompleted, completedExec.Status)
 	}
 
-	// Verify task status is completed
 	completedTask, err := h.taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
@@ -6031,7 +6013,6 @@ func TestCompleteWithSuccess_UpdatesTaskStatusBeforeDiffCapture(t *testing.T) {
 		t.Errorf("expected task status %q, got %q", models.StatusCompleted, completedTask.Status)
 	}
 
-	// Verify category moved to completed
 	if completedTask.Category != models.CategoryCompleted {
 		t.Errorf("expected category %q, got %q", models.CategoryCompleted, completedTask.Category)
 	}
@@ -6401,7 +6382,6 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 
 	h.completeWithFailure(ctx, exec.ID, task.ID, "something failed", 3000)
 
-	// Verify execution is failed
 	failedExec, err := h.execRepo.GetByID(ctx, exec.ID)
 	if err != nil {
 		t.Fatalf("failed to get execution: %v", err)
@@ -6410,7 +6390,6 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 		t.Errorf("expected execution status %q, got %q", models.ExecFailed, failedExec.Status)
 	}
 
-	// Verify task status is failed
 	failedTask, err := h.taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
@@ -6424,7 +6403,6 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 		t.Errorf("expected category %q, got %q", models.CategoryBacklog, failedTask.Category)
 	}
 
-	// Verify failure alert was created
 	alerts, err := h.alertSvc.ListByProject(creator, project.ID, 100)
 	if err != nil {
 		t.Fatalf("failed to list alerts: %v", err)
@@ -6573,7 +6551,6 @@ func TestSelectAgent_DefaultReturnsDefaultModel(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create two agents, mark the second as default
 	agent1 := &models.LLMConfig{
 		Name: "Haiku", Provider: models.ProviderTest, Model: "claude-3-haiku",
 		APIKey: "key1", MaxTokens: 4096, Temperature: 1.0, IsDefault: false,
@@ -6589,7 +6566,6 @@ func TestSelectAgent_DefaultReturnsDefaultModel(t *testing.T) {
 		t.Fatalf("failed to create agent2: %v", err)
 	}
 
-	// selectAgent with "default" should return the default agent (agent2)
 	selected, err := h.selectAgent(ctx, "default", "hello", false)
 	if err != nil {
 		t.Fatalf("selectAgent default failed: %v", err)
@@ -6612,7 +6588,6 @@ func TestSelectAgent_DefaultFallsBackWhenNoDefaultConfigured(t *testing.T) {
 		_ = llmConfigRepo.Delete(ctx, seeded.ID)
 	}
 
-	// Create agent without IsDefault set
 	agent := &models.LLMConfig{
 		Name: "Haiku", Provider: models.ProviderTest, Model: "claude-3-haiku",
 		APIKey: "key1", MaxTokens: 4096, Temperature: 1.0, IsDefault: false,
@@ -6852,16 +6827,13 @@ func TestFollowupResetsMergeStatus(t *testing.T) {
 		t.Fatalf("failed to create agent: %v", err)
 	}
 
-	// Create a test git repository
 	repoDir := createHandlerTestGitRepo(t)
 
-	// Create project with repo
 	project := &models.Project{Name: "Test Project", RepoPath: repoDir}
 	if err := h.projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Create task with worktree
 	task := createTask(t, h, project.ID, "Test Task with Worktree", func(tk *models.Task) {
 		tk.Category = models.CategoryActive
 		tk.Status = models.StatusRunning
@@ -6869,14 +6841,12 @@ func TestFollowupResetsMergeStatus(t *testing.T) {
 		tk.AutoMerge = false
 	})
 
-	// Set up worktree service and create worktree
 	h.worktreeSvc = service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo)
 	wtPath, branch, err := h.worktreeSvc.SetupWorktree(ctx, task, repoDir)
 	if err != nil {
 		t.Fatalf("setup worktree: %v", err)
 	}
 
-	// Create initial changes and commit them
 	if err := os.WriteFile(filepath.Join(wtPath, "test.txt"), []byte("initial change\n"), 0644); err != nil {
 		t.Fatalf("write initial change: %v", err)
 	}
@@ -6890,12 +6860,10 @@ func TestFollowupResetsMergeStatus(t *testing.T) {
 	mergeOutput, mergeErr := merge.CombinedOutput()
 	require.NoError(t, mergeErr, "%s", mergeOutput)
 
-	// Record the successful merge.
 	if err := h.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusMerged); err != nil {
 		t.Fatalf("update merge status to merged: %v", err)
 	}
 
-	// Verify merge status is "merged"
 	task, err = h.taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("get task: %v", err)
@@ -6916,7 +6884,6 @@ func TestFollowupResetsMergeStatus(t *testing.T) {
 		t.Fatalf("write followup change: %v", err)
 	}
 
-	// Mock LLM caller
 	h.llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 
 	// Hold the commit open so the UI can observe completion ordering reliably.
@@ -7004,7 +6971,6 @@ func TestFollowupResetsMergeStatus(t *testing.T) {
 		}
 	}
 
-	// Verify execution completed
 	updatedExec, err := h.execRepo.GetByID(ctx, followupExec.ID)
 	if err != nil {
 		t.Fatalf("get execution: %v", err)
@@ -7013,7 +6979,6 @@ func TestFollowupResetsMergeStatus(t *testing.T) {
 		t.Fatalf("expected execution completed, got %s (error: %s)", updatedExec.Status, updatedExec.ErrorMessage)
 	}
 
-	// Verify merge status was reset to "pending"
 	updatedTask, err := h.taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("get task: %v", err)
@@ -7027,7 +6992,6 @@ func TestFollowupResetsMergeStatus(t *testing.T) {
 	assert.Contains(t, card.String(), `data-task-state-icon data-task-state="completed"`)
 	assert.NotContains(t, card.String(), `data-task-state-icon data-task-state="merged"`)
 
-	// Verify the diff was captured
 	if updatedExec.DiffOutput == "" {
 		t.Error("expected diff output to be captured for followup")
 	}
@@ -7108,8 +7072,6 @@ func TestFollowupResetsConflictMergeStatus(t *testing.T) {
 	}
 }
 
-// TestFollowupNoChangesDoesNotResetMergeStatus verifies that when a follow-up
-// does NOT create new changes, the merge_status stays as "merged".
 func TestFollowupNoChangesDoesNotResetMergeStatus(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
@@ -7170,7 +7132,6 @@ func TestFollowupNoChangesDoesNotResetMergeStatus(t *testing.T) {
 	// Mock LLM caller (doesn't create any files)
 	h.llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 
-	// Process the follow-up
 	h.processStreamingResponse(streamingResponseParams{
 		ExecID:         followupExec.ID,
 		TaskID:         task.ID,
@@ -7182,7 +7143,6 @@ func TestFollowupNoChangesDoesNotResetMergeStatus(t *testing.T) {
 		IsTaskFollowup: true,
 	})
 
-	// Verify execution completed
 	updatedExec, err := h.execRepo.GetByID(ctx, followupExec.ID)
 	if err != nil {
 		t.Fatalf("get execution: %v", err)
@@ -7191,7 +7151,6 @@ func TestFollowupNoChangesDoesNotResetMergeStatus(t *testing.T) {
 		t.Fatalf("expected execution completed, got %s (error: %s)", updatedExec.Status, updatedExec.ErrorMessage)
 	}
 
-	// Verify merge status stayed as "merged" (not reset)
 	updatedTask, err := h.taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("get task: %v", err)
@@ -7200,7 +7159,6 @@ func TestFollowupNoChangesDoesNotResetMergeStatus(t *testing.T) {
 		t.Errorf("expected merge_status=merged after followup without changes, got %s", updatedTask.MergeStatus)
 	}
 
-	// Verify no diff was captured (no changes)
 	if updatedExec.DiffOutput != "" {
 		t.Errorf("expected no diff output for read-only followup, got %d bytes", len(updatedExec.DiffOutput))
 	}
@@ -7539,12 +7497,10 @@ func TestRetryLatestFailedTaskThreadFollowup_ReplaysFailedFollowupPrompt(t *test
 
 				call := mock.LastCall()
 				assert.Equal(t, "fix the failed follow-up", call.Prompt)
-				assert.NotEqual(t, "original task prompt", call.Prompt)
 				req := mock.LastAgentRequest()
 				require.Len(t, req.ChatHistory, 1)
 				assert.Equal(t, "original task prompt", req.ChatHistory[0].PromptSent)
 				assert.Contains(t, req.ChatHistory[0].Output, "initial task output")
-				assert.NotContains(t, req.ChatHistory, failedFollowup)
 				require.Eventually(t, func() bool {
 					execs, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
 					if err != nil || len(execs) != 3 || execs[2].Status != models.ExecCompleted {
@@ -7643,7 +7599,6 @@ func TestProcessStreamingResponse_TaskFollowupRateLimitFailurePreservesHistory(t
 		Agent:          *agent,
 		ProjectID:      project.ID,
 		SystemContext:  "continue work",
-		WorkDir:        "",
 		IsTaskFollowup: true,
 	})
 
@@ -7715,7 +7670,6 @@ func TestProcessStreamingResponse_TaskFollowupBroadcastsRealtimeDiffSnapshots(t 
 	}
 
 	followupExec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "Apply follow-up"
 		ex.IsFollowup = true
 	})
@@ -8005,7 +7959,6 @@ func TestProcessStreamingResponse_MixtureSupportedAggregatorInjectsCreateTask(t 
 		task.AgentID = &mixture.ID
 	})
 	exec := createExec(t, h, chatHostTask.ID, mixture.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "Create an investigation task"
 	})
 
@@ -8095,20 +8048,16 @@ func TestProcessStreamingResponse_ActionMarkerTextIsInert(t *testing.T) {
 		tk.AgentID = &agent.ID
 	})
 	exec := createExec(t, h, chatHostTask.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "Create a task to fix overlapping thinking content"
 	})
 
 	// Simulate the call pattern used by ChatSend / APIChatMessage: a chat turn
 	h.processStreamingResponse(streamingResponseParams{
-		ExecID:         exec.ID,
-		TaskID:         chatHostTask.ID,
-		Message:        "Create a task to fix overlapping thinking content",
-		Agent:          *agent,
-		ProjectID:      project.ID,
-		SystemContext:  "",
-		WorkDir:        "",
-		IsTaskFollowup: false,
+		ExecID:    exec.ID,
+		TaskID:    chatHostTask.ID,
+		Message:   "Create a task to fix overlapping thinking content",
+		Agent:     *agent,
+		ProjectID: project.ID,
 	})
 
 	tasks, err := h.taskRepo.ListByProject(ctx, project.ID, "")
@@ -8143,7 +8092,6 @@ func TestStartQueuedChatInputPreservesChannelOriginMetadata(t *testing.T) {
 		tk.AgentID = &agent.ID
 	})
 	activeExec := createExec(t, h, activeTask.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "active chat"
 	})
 
@@ -8179,7 +8127,6 @@ func TestStartQueuedChatInputPreservesChannelOriginMetadata(t *testing.T) {
 	require.Equal(t, int64(12345), telegramTask.TelegramChatID)
 
 	activeExec2 := createExec(t, h, activeTask.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
 		ex.PromptSent = "second active chat"
 	})
 	slackInput := &models.ThreadInput{
@@ -8430,7 +8377,6 @@ func TestProcessStreamingResponseConstructsRealHardenedGitHubRuntimeOnceFor50Too
 		task.AgentID = &agent.ID
 	})
 	execution := createExec(t, h, task.ID, agent.ID, func(execution *models.Execution) {
-		execution.Status = models.ExecRunning
 		execution.PromptSent = "Run fifty tools"
 		execution.IsFollowup = true
 	})
@@ -8671,7 +8617,6 @@ func TestExecuteViewTaskThreadUsesBoundedExecutionReads(t *testing.T) {
 		output := fmt.Sprintf("output-%02d %s", i, strings.Repeat("x", 20*1024))
 		exec := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) {
 			exec.ID = fmt.Sprintf("thread-exec-%02d", i)
-			exec.Status = models.ExecRunning
 			exec.PromptSent = fmt.Sprintf("prompt-%02d", i)
 			exec.IsFollowup = i > 0
 		})
@@ -8729,7 +8674,6 @@ func TestExecuteViewTaskThreadPreservesBrowserFormattingContract(t *testing.T) {
 	})
 	exec := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) {
 		exec.ID = "browser-thread-formatting-exec"
-		exec.Status = models.ExecRunning
 		exec.PromptSent = "format prompt"
 	})
 	require.NoError(t, h.execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "[Thinking]\ninternal browser thought\n[/Thinking]\nVisible browser answer.", "", 0, 0))
@@ -8748,9 +8692,7 @@ func TestQueuedFailedRetryPreservesSourceAndExcludesItOnPromotion(t *testing.T) 
 	h.workerSvc = nil
 	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
-		a.Provider = models.ProviderTest
 		a.Model = "retry-queue-model"
-		a.IsDefault = true
 	})
 	project := createProject(t, h, "Queued Retry Source Project")
 	task := createTask(t, h, project.ID, "Queued Retry Source Task", func(task *models.Task) {
@@ -9016,7 +8958,6 @@ func TestProcessStreamingResponse_FollowupIndexLock(t *testing.T) {
 				defer func() { require.NoError(t, <-released) }()
 			}
 			execution := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-				ex.Status = models.ExecRunning
 				ex.IsFollowup = true
 				ex.PromptSent = "Continue"
 			})

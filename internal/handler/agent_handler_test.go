@@ -694,7 +694,6 @@ func TestHandler_GenerateAgent_RetriesTransientTimeoutThenSucceeds(t *testing.T)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = `{"name":"Retry Agent","description":"test","system_prompt":"do work","model":"inherit","color":"cyan","tools":["Read"],"skills":[{"name":"s","description":"d","tools":"Read","content":"c"}]}`
 	calls := 0
-	mock.Err = nil
 	h.llmSvc.SetLLMCaller(llmCallerFunc(func(ctx context.Context, prompt string, attachments []models.Attachment, agent models.LLMConfig, execID string, workDir string) (string, string, int, error) {
 		calls++
 		if calls == 1 {
@@ -3733,7 +3732,6 @@ func TestHandler_UpdateAgent_ProjectScopedWritesCorrectProjectDirectory(t *testi
 		t.Fatalf("create proj2: %v", err)
 	}
 
-	// Create a project-scoped agent in proj2, initially enabled.
 	agent := &models.Agent{
 		Name:                "Proj2 Agent",
 		Key:                 "proj2-agent",
@@ -3748,7 +3746,6 @@ func TestHandler_UpdateAgent_ProjectScopedWritesCorrectProjectDirectory(t *testi
 		t.Fatalf("create agent: %v", err)
 	}
 
-	// PUT /agents/:id?project_id=<proj2-id> with enabled=false and scope=project.
 	form := url.Values{}
 	form.Set("name", "Proj2 Agent")
 	form.Set("description", "project two agent")
@@ -3775,7 +3772,6 @@ func TestHandler_UpdateAgent_ProjectScopedWritesCorrectProjectDirectory(t *testi
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// DB row must now be disabled.
 	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
 	if err != nil {
 		t.Fatalf("reload agent after PUT: %v", err)
@@ -3787,7 +3783,6 @@ func TestHandler_UpdateAgent_ProjectScopedWritesCorrectProjectDirectory(t *testi
 		t.Fatalf("expected Enabled=false after PUT, got Enabled=true")
 	}
 
-	// proj2 SKILLS.md must contain "enabled: false".
 	proj2SkillsPath := filepath.Join(proj2RepoDir, ".openvibely", "agents", "proj2-agent", "SKILLS.md")
 	data, readErr := os.ReadFile(proj2SkillsPath)
 	if readErr != nil {

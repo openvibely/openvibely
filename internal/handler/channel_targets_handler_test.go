@@ -718,7 +718,6 @@ func TestSavingUserDMOutboundTargetPersistsTargetKind(t *testing.T) {
 	tc.handler.SetChannelTargetRepo(targetRepo)
 	tc.handler.SetChannelMessageRouter(router)
 
-	// POST a single Slack user DM target with target_kind=user.
 	form := url.Values{}
 	form.Set("project_id", project.ID)
 	form.Add("target_row_id", "")
@@ -736,7 +735,6 @@ func TestSavingUserDMOutboundTargetPersistsTargetKind(t *testing.T) {
 		t.Fatalf("save status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Verify the target was saved with target_kind='user'.
 	targets, err := targetRepo.ListByProject(context.Background(), project.ID)
 	if err != nil {
 		t.Fatalf("list targets: %v", err)
@@ -897,8 +895,6 @@ func TestDiscordOutboundTargetDraftTestUserDMDispatchesAsDM(t *testing.T) {
 	}
 }
 
-// TestAuthorizedUsersMutationDoesNotAffectOutboundTargets verifies that adding and removing
-// Slack or Discord authorized users does not mutate the outbound channel_targets table.
 func BenchmarkOutboundTargetsCardRefreshUsesAggregateSummary(b *testing.B) {
 	env := teststores.New(b, teststores.WithIOCounting())
 	counter := env.IO
@@ -971,8 +967,6 @@ func seedOutboundTargetsCardBenchFixture(tb testing.TB, env *teststores.Env, pro
 		case 0:
 			platform = "email"
 			targetKind = "email"
-		case 1:
-			platform = "slack"
 		case 2:
 			platform = "telegram"
 			targetKind = "chat"

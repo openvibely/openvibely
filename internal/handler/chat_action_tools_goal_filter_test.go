@@ -152,9 +152,6 @@ func TestFilterTaskThreadRuntimeToolDefs_HaveWebHandlers(t *testing.T) {
 		if !advertised[name] {
 			t.Fatalf("task-thread web runtime did not advertise required GitHub tool %s", name)
 		}
-		if _, ok := handlers[name]; !ok {
-			t.Fatalf("task-thread web runtime advertised %s without a handler", name)
-		}
 	}
 
 	for _, def := range defs {

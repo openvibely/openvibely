@@ -69,58 +69,49 @@ type HTTPClient struct {
 	htmx   bool
 }
 
-// HTMX creates a new HTMX-enabled HTTP client
 func (tc *TestContext) HTMX() *HTTPClient {
 	return &HTTPClient{tc: tc, htmx: true}
 }
 
-// HTTP creates a new regular HTTP client
 func (tc *TestContext) HTTP() *HTTPClient {
 	return &HTTPClient{tc: tc, htmx: false}
 }
 
-// Get sets up a GET request
 func (c *HTTPClient) Get(path string) *HTTPClient {
 	c.method = http.MethodGet
 	c.path = path
 	return c
 }
 
-// Post sets up a POST request
 func (c *HTTPClient) Post(path string) *HTTPClient {
 	c.method = http.MethodPost
 	c.path = path
 	return c
 }
 
-// Put sets up a PUT request
 func (c *HTTPClient) Put(path string) *HTTPClient {
 	c.method = http.MethodPut
 	c.path = path
 	return c
 }
 
-// Patch sets up a PATCH request
 func (c *HTTPClient) Patch(path string) *HTTPClient {
 	c.method = http.MethodPatch
 	c.path = path
 	return c
 }
 
-// Delete sets up a DELETE request
 func (c *HTTPClient) Delete(path string) *HTTPClient {
 	c.method = http.MethodDelete
 	c.path = path
 	return c
 }
 
-// WithForm adds form data to the request
 func (c *HTTPClient) WithForm(form url.Values) *HTTPClient {
 	c.form = form
 	return c
 }
 
-// Execute performs the request and returns the response recorder
 func (c *HTTPClient) Execute() *httptest.ResponseRecorder {
 	var body string
 	if c.form != nil && (c.method == http.MethodPost || c.method == http.MethodPut || c.method == http.MethodPatch) {
@@ -146,7 +137,6 @@ type ProjectBuilder struct {
 	project *models.Project
 }
 
-// CreateProject creates a new project builder
 func (tc *TestContext) CreateProject() *ProjectBuilder {
 	return &ProjectBuilder{
 		tc:      tc,
@@ -154,13 +144,11 @@ func (tc *TestContext) CreateProject() *ProjectBuilder {
 	}
 }
 
-// WithName sets the project name
 func (b *ProjectBuilder) WithName(name string) *ProjectBuilder {
 	b.project.Name = name
 	return b
 }
 
-// Build creates the project and returns it
 func (b *ProjectBuilder) Build() *models.Project {
 	b.tc.t.Helper()
 	if b.project.Name == "" {
@@ -178,7 +166,6 @@ type LLMConfigBuilder struct {
 	config *models.LLMConfig
 }
 
-// CreateLLMConfig creates a new LLM config builder
 func (tc *TestContext) CreateLLMConfig() *LLMConfigBuilder {
 	return &LLMConfigBuilder{
 		tc: tc,
@@ -191,25 +178,21 @@ func (tc *TestContext) CreateLLMConfig() *LLMConfigBuilder {
 	}
 }
 
-// WithName sets the config name
 func (b *LLMConfigBuilder) WithName(name string) *LLMConfigBuilder {
 	b.config.Name = name
 	return b
 }
 
-// WithProvider sets the provider
 func (b *LLMConfigBuilder) WithProvider(provider models.LLMProvider) *LLMConfigBuilder {
 	b.config.Provider = provider
 	return b
 }
 
-// WithModel sets the model
 func (b *LLMConfigBuilder) WithModel(model string) *LLMConfigBuilder {
 	b.config.Model = model
 	return b
 }
 
-// WithAPIKey sets the API key
 func (b *LLMConfigBuilder) WithAPIKey(key string) *LLMConfigBuilder {
 	b.config.APIKey = key
 	return b
@@ -221,7 +204,6 @@ func (b *LLMConfigBuilder) AsDefault() *LLMConfigBuilder {
 	return b
 }
 
-// Build creates the LLM config and returns it
 func (b *LLMConfigBuilder) Build() *models.LLMConfig {
 	b.tc.t.Helper()
 	if b.config.Name == "" {
@@ -239,7 +221,6 @@ type TaskBuilder struct {
 	task *models.Task
 }
 
-// CreateTask creates a new task builder
 func (tc *TestContext) CreateTask(projectID string) *TaskBuilder {
 	return &TaskBuilder{
 		tc: tc,
@@ -252,43 +233,31 @@ func (tc *TestContext) CreateTask(projectID string) *TaskBuilder {
 	}
 }
 
-// WithTitle sets the task title
 func (b *TaskBuilder) WithTitle(title string) *TaskBuilder {
 	b.task.Title = title
 	return b
 }
 
-// WithPrompt sets the task prompt
 func (b *TaskBuilder) WithPrompt(prompt string) *TaskBuilder {
 	b.task.Prompt = prompt
 	return b
 }
 
-// WithStatus sets the task status
 func (b *TaskBuilder) WithStatus(status models.TaskStatus) *TaskBuilder {
 	b.task.Status = status
 	return b
 }
 
-// WithCategory sets the task category
 func (b *TaskBuilder) WithCategory(category models.TaskCategory) *TaskBuilder {
 	b.task.Category = category
 	return b
 }
 
-// WithPriority sets the task priority
 func (b *TaskBuilder) WithPriority(priority int) *TaskBuilder {
 	b.task.Priority = priority
 	return b
 }
 
-// WithTag sets the task tag
-func (b *TaskBuilder) WithTag(tag models.TaskTag) *TaskBuilder {
-	b.task.Tag = tag
-	return b
-}
-
-// Build creates the task and returns it
 func (b *TaskBuilder) Build() *models.Task {
 	b.tc.t.Helper()
 	if b.task.Title == "" {
@@ -306,7 +275,6 @@ type ScheduleBuilder struct {
 	schedule *models.Schedule
 }
 
-// CreateSchedule creates a new schedule builder
 func (tc *TestContext) CreateSchedule(taskID string) *ScheduleBuilder {
 	return &ScheduleBuilder{
 		tc: tc,
@@ -319,31 +287,26 @@ func (tc *TestContext) CreateSchedule(taskID string) *ScheduleBuilder {
 	}
 }
 
-// WithRunAt sets the schedule run time
 func (b *ScheduleBuilder) WithRunAt(runAt time.Time) *ScheduleBuilder {
 	b.schedule.RunAt = runAt
 	return b
 }
 
-// WithRepeatType sets the repeat type
 func (b *ScheduleBuilder) WithRepeatType(repeatType models.RepeatType) *ScheduleBuilder {
 	b.schedule.RepeatType = repeatType
 	return b
 }
 
-// WithRepeatInterval sets the repeat interval
 func (b *ScheduleBuilder) WithRepeatInterval(interval int) *ScheduleBuilder {
 	b.schedule.RepeatInterval = interval
 	return b
 }
 
-// Disabled marks the schedule as disabled
 func (b *ScheduleBuilder) Disabled() *ScheduleBuilder {
 	b.schedule.Enabled = false
 	return b
 }
 
-// Build creates the schedule and returns it
 func (b *ScheduleBuilder) Build() *models.Schedule {
 	b.tc.t.Helper()
 	if b.schedule.RunAt.IsZero() {
@@ -361,7 +324,6 @@ type ExecutionBuilder struct {
 	exec *models.Execution
 }
 
-// CreateExecution creates a new execution builder
 func (tc *TestContext) CreateExecution(taskID, agentID string) *ExecutionBuilder {
 	return &ExecutionBuilder{
 		tc: tc,
@@ -373,31 +335,26 @@ func (tc *TestContext) CreateExecution(taskID, agentID string) *ExecutionBuilder
 	}
 }
 
-// WithStatus sets the execution status
 func (b *ExecutionBuilder) WithStatus(status models.ExecutionStatus) *ExecutionBuilder {
 	b.exec.Status = status
 	return b
 }
 
-// WithOutput sets the execution output
 func (b *ExecutionBuilder) WithOutput(output string) *ExecutionBuilder {
 	b.exec.Output = output
 	return b
 }
 
-// WithError sets the execution error
 func (b *ExecutionBuilder) WithError(err string) *ExecutionBuilder {
 	b.exec.ErrorMessage = err
 	return b
 }
 
-// WithPromptSent sets the prompt sent
 func (b *ExecutionBuilder) WithPromptSent(prompt string) *ExecutionBuilder {
 	b.exec.PromptSent = prompt
 	return b
 }
 
-// Build creates the execution and returns it
 func (b *ExecutionBuilder) Build() *models.Execution {
 	b.tc.t.Helper()
 	if err := b.tc.execRepo.Create(context.Background(), b.exec); err != nil {
@@ -412,12 +369,10 @@ type Assertions struct {
 	rec *httptest.ResponseRecorder
 }
 
-// Assert creates a new assertions helper
 func (tc *TestContext) Assert(rec *httptest.ResponseRecorder) *Assertions {
 	return &Assertions{t: tc.t, rec: rec}
 }
 
-// StatusCode checks that the response has the expected status code
 func (a *Assertions) StatusCode(want int) *Assertions {
 	a.t.Helper()
 	if a.rec.Code != want {
@@ -426,7 +381,6 @@ func (a *Assertions) StatusCode(want int) *Assertions {
 	return a
 }
 
-// Contains checks that the response body contains the given string
 func (a *Assertions) Contains(substr string) *Assertions {
 	a.t.Helper()
 	if !strings.Contains(a.rec.Body.String(), substr) {
@@ -435,7 +389,6 @@ func (a *Assertions) Contains(substr string) *Assertions {
 	return a
 }
 
-// NotContains checks that the response body does NOT contain the given string
 func (a *Assertions) NotContains(substr string) *Assertions {
 	a.t.Helper()
 	if strings.Contains(a.rec.Body.String(), substr) {
@@ -444,7 +397,6 @@ func (a *Assertions) NotContains(substr string) *Assertions {
 	return a
 }
 
-// Header checks that the response has the expected header value
 func (a *Assertions) Header(key, value string) *Assertions {
 	a.t.Helper()
 	got := a.rec.Header().Get(key)
@@ -454,7 +406,6 @@ func (a *Assertions) Header(key, value string) *Assertions {
 	return a
 }
 
-// Location checks that the response has the expected Location header (for redirects)
 func (a *Assertions) Location(path string) *Assertions {
 	a.t.Helper()
 	return a.Header("Location", path)

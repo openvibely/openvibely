@@ -125,7 +125,6 @@ func TestHandler_TaskBoardDefersTerminalCardGitState(t *testing.T) {
 
 	const taskCount = 24
 	targets := []string{"target-one", "target-two", "target-three"}
-	tasks := make([]*models.Task, 0, taskCount)
 	for _, target := range targets {
 		runGit(t, repoDir, "branch", target, "main")
 	}
@@ -151,7 +150,6 @@ func TestHandler_TaskBoardDefersTerminalCardGitState(t *testing.T) {
 		if err := h.taskRepo.Create(ctx, task); err != nil {
 			t.Fatal(err)
 		}
-		tasks = append(tasks, task)
 	}
 	runGit(t, repoDir, "checkout", "target-two")
 	if err := os.WriteFile(filepath.Join(repoDir, "target-two.txt"), []byte("target advance\n"), 0o644); err != nil {
@@ -501,7 +499,6 @@ func TestHandler_UpdateTask_UnchecksAutoMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create task with auto_merge enabled
 	task := &models.Task{
 		ProjectID:               project.ID,
 		Title:                   "Auto Merge Test",
@@ -516,7 +513,6 @@ func TestHandler_UpdateTask_UnchecksAutoMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verify auto_merge is true
 	got, _ := h.taskSvc.GetByID(ctx, task.ID)
 	if !got.AutoMerge {
 		t.Fatal("expected auto_merge=true after create")
@@ -543,7 +539,6 @@ func TestHandler_UpdateTask_UnchecksAutoMerge(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Verify auto_merge is now false
 	updated, _ := h.taskSvc.GetByID(ctx, task.ID)
 	if updated.AutoMerge {
 		t.Error("expected auto_merge=false after unchecking, but got true")
@@ -578,7 +573,6 @@ func TestHandler_UpdateTaskAutoMerge_Toggle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Enable auto-merge via the worktree panel endpoint
 	form := url.Values{
 		"auto_merge":                  {"on"},
 		"auto_merge_on_goal_achieved": {"on"},
@@ -651,7 +645,6 @@ func TestHandler_GetTaskWorktreeInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Task without worktree - should show "no worktree" message
 	req := worktreeFormRequest(http.MethodGet, "/tasks/"+task.ID+"/worktree", nil)
 	req.Header.Set("HX-Request", "true")
 	rec := worktreeExecute(e, req)
@@ -664,7 +657,6 @@ func TestHandler_GetTaskWorktreeInfo(t *testing.T) {
 		t.Error("worktree properties visible before creation")
 	}
 
-	// Set worktree info manually
 	if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, "/tmp/wt", "task/abc-test"); err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +664,6 @@ func TestHandler_GetTaskWorktreeInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Task with worktree - should show branch info
 	req = worktreeFormRequest(http.MethodGet, "/tasks/"+task.ID+"/worktree", nil)
 	req.Header.Set("HX-Request", "true")
 	rec = worktreeExecute(e, req)
@@ -1140,7 +1131,6 @@ func TestHandler_RebaseTaskBranch_TaskCardConflictRefreshesOnlyCard(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.WorktreePath, task.WorktreeBranch = worktreePath, branchName
 	if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, worktreePath, branchName); err != nil {
 		t.Fatal(err)
 	}
@@ -1419,7 +1409,6 @@ func TestHandler_StaleTerminalConflictRecoversChangesAndRecoveryPosts(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.WorktreePath, task.WorktreeBranch = wtPath, branchName
 	if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, wtPath, branchName); err != nil {
 		t.Fatal(err)
 	}
@@ -1443,9 +1432,6 @@ func TestHandler_StaleTerminalConflictRecoversChangesAndRecoveryPosts(t *testing
 		t.Fatalf("clean conflict status = %q, want conflict until another merge action replaces it", updated.MergeStatus)
 	}
 
-	if err := h.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusConflict); err != nil {
-		t.Fatal(err)
-	}
 	form := url.Values{"merge_source": {"changes_tab"}}
 	for _, path := range []string{"resolve", "abort"} {
 		req := worktreeFormRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/"+path, form)
@@ -1482,7 +1468,6 @@ func TestHandler_MergeTaskBranch_CommitFailure_ReturnsHTMXErrorWithToast(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.WorktreePath, task.WorktreeBranch = worktreePath, branchName
 	if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, worktreePath, branchName); err != nil {
 		t.Fatal(err)
 	}
@@ -1541,8 +1526,6 @@ func TestHandler_MergeTaskBranch_ChangesTabRecoverableFailureRendersRetryAndSucc
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.WorktreePath = wtPath
-	task.WorktreeBranch = branchName
 	if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, wtPath, branchName); err != nil {
 		t.Fatal(err)
 	}
@@ -1627,7 +1610,6 @@ func TestHandler_MergeTaskBranch_ChangesTabSquashConflictRefreshesRetryWithoutRe
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.WorktreePath, task.WorktreeBranch = wtPath, branchName
 	if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, wtPath, branchName); err != nil {
 		t.Fatal(err)
 	}
@@ -1671,7 +1653,6 @@ func TestHandler_MergeTaskBranch_ChangesTabSquashConflictRefreshesRetryWithoutRe
 
 func TestHandler_GetTaskChanges_LiveConflictRecoverySurvivesStatusPersistenceFailure(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 	ctx := context.Background()
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := service.GetCurrentBranch(repoDir)
@@ -2072,7 +2053,6 @@ func TestHandler_MergeTaskBranch_TaskCardFastForwardFailureRefreshesCardWithToas
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.WorktreePath, task.WorktreeBranch = worktreePath, branchName
 	if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, worktreePath, branchName); err != nil {
 		t.Fatal(err)
 	}
@@ -2153,8 +2133,6 @@ func TestHandler_MergeTaskBranch_RefreshesOwningSurfaceOnce(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				task.WorktreePath = wtPath
-				task.WorktreeBranch = branchName
 				if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, wtPath, branchName); err != nil {
 					t.Fatal(err)
 				}

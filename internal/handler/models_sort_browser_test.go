@@ -190,19 +190,3 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 		t.Fatalf("browser regression did not report a result; DOM length=%d", len(dom))
 	}
 }
-
-func geometryToolbarFixture(t *testing.T) string {
-	t.Helper()
-	var buf bytes.Buffer
-	for _, config := range []pages.CardListToolbarConfig{
-		{PageKey: "channels-geometry", Sort: "name_asc", SortOptions: []pages.CardListOption{{Value: "name_asc", Label: "Name A–Z"}, {Value: "name_desc", Label: "Name Z–A"}}},
-		{PageKey: "automations-geometry", Sort: "updated_asc", SortOptions: []pages.CardListOption{{Value: "name_asc", Label: "Name A–Z"}, {Value: "updated_asc", Label: "Least recently updated"}}},
-	} {
-		buf.WriteString(`<div data-geometry-toolbar>`)
-		if err := pages.CardListToolbar(config).Render(context.Background(), &buf); err != nil {
-			t.Fatalf("render geometry toolbar: %v", err)
-		}
-		buf.WriteString(`</div>`)
-	}
-	return buf.String()
-}

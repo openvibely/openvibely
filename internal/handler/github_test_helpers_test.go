@@ -16,21 +16,15 @@ type fakeGitHubService struct {
 	cloneFn                func(ctx context.Context, projectID, repoURL string) (string, string, error)
 	recloneFn              func(ctx context.Context, projectID, currentRepoPath, repoURL string) (string, string, error)
 	resolveRepoFn          func(ctx context.Context, repoURL, repoPath string) (*service.GitHubRepoRef, error)
-	defaultBranchFn        func(ctx context.Context, repo *service.GitHubRepoRef) (string, error)
 	publishBranchFn        func(ctx context.Context, repo *service.GitHubRepoRef, publishReq service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error)
 	replaceBranchHeadFn    func(ctx context.Context, repo *service.GitHubRepoRef, req service.GitHubReplaceBranchHeadRequest) (string, error)
 	getPullRequestFn       func(ctx context.Context, repo *service.GitHubRepoRef, number int) (*service.GitHubPullRequest, error)
 	findPRFn               func(ctx context.Context, repo *service.GitHubRepoRef, branch string) (*service.GitHubPullRequest, error)
 	createPRFn             func(ctx context.Context, repo *service.GitHubRepoRef, createReq service.GitHubCreatePullRequestRequest) (*service.GitHubPullRequest, error)
 	createIssueFn          func(ctx context.Context, repo *service.GitHubRepoRef, createReq service.GitHubCreateIssueRequest) (*service.GitHubIssue, error)
-	getIssueFn             func(ctx context.Context, repo *service.GitHubRepoRef, issueNumber int) (*service.GitHubIssue, error)
-	getAuthenticatedUserFn func(ctx context.Context) (*service.GitHubAuthenticatedUser, error)
 	listMyAssignedIssuesFn func(ctx context.Context, repo *service.GitHubRepoRef) (*service.GitHubAuthenticatedUser, []service.GitHubIssue, error)
-	listCreatedIssuesFn    func(ctx context.Context, repo *service.GitHubRepoRef) (*service.GitHubAuthenticatedUser, []service.GitHubIssue, error)
 	listAssignedIssuesFn   func(ctx context.Context, repo *service.GitHubRepoRef, assignee string) ([]service.GitHubIssue, error)
 	listAssignedIssuesPRFn func(ctx context.Context, repo *service.GitHubRepoRef, assignee string) ([]service.GitHubIssueWithPullRequest, error)
-	findIssuePRFn          func(ctx context.Context, repo *service.GitHubRepoRef, issueNumber int) (*service.GitHubPullRequest, error)
-	listPRFeedbackFn       func(ctx context.Context, repo *service.GitHubRepoRef, prNumber int) ([]service.GitHubPullRequestFeedback, error)
 	commentOnIssueFn       func(ctx context.Context, repo *service.GitHubRepoRef, issueNumber int, bodyText string) error
 	addLabelsToIssueFn     func(ctx context.Context, repo *service.GitHubRepoRef, issueNumber int, labels []string) error
 	closeIssueFn           func(ctx context.Context, repo *service.GitHubRepoRef, issueNumber int) error
@@ -91,9 +85,6 @@ func (f *fakeGitHubService) ResolveRepo(ctx context.Context, repoURL, repoPath s
 }
 
 func (f *fakeGitHubService) DefaultBranch(ctx context.Context, repo *service.GitHubRepoRef) (string, error) {
-	if f != nil && f.defaultBranchFn != nil {
-		return f.defaultBranchFn(ctx, repo)
-	}
 	return "main", nil
 }
 
@@ -144,16 +135,10 @@ func (f *fakeGitHubService) CreateIssue(ctx context.Context, repo *service.GitHu
 }
 
 func (f *fakeGitHubService) GetIssue(ctx context.Context, repo *service.GitHubRepoRef, issueNumber int) (*service.GitHubIssue, error) {
-	if f != nil && f.getIssueFn != nil {
-		return f.getIssueFn(ctx, repo, issueNumber)
-	}
 	return nil, fmt.Errorf("get issue not configured")
 }
 
 func (f *fakeGitHubService) GetAuthenticatedUser(ctx context.Context) (*service.GitHubAuthenticatedUser, error) {
-	if f != nil && f.getAuthenticatedUserFn != nil {
-		return f.getAuthenticatedUserFn(ctx)
-	}
 	return &service.GitHubAuthenticatedUser{Login: "openvibely", Source: service.GitHubAuthModePAT}, nil
 }
 
@@ -169,9 +154,6 @@ func (f *fakeGitHubService) ListAuthenticatedAssignedIssues(ctx context.Context,
 }
 
 func (f *fakeGitHubService) ListAuthenticatedCreatedIssues(ctx context.Context, repo *service.GitHubRepoRef) (*service.GitHubAuthenticatedUser, []service.GitHubIssue, error) {
-	if f != nil && f.listCreatedIssuesFn != nil {
-		return f.listCreatedIssuesFn(ctx, repo)
-	}
 	return nil, nil, fmt.Errorf("list existing automation issues not configured")
 }
 
@@ -190,16 +172,10 @@ func (f *fakeGitHubService) ListAssignedIssuesWithPullRequests(ctx context.Conte
 }
 
 func (f *fakeGitHubService) FindPullRequestForIssue(ctx context.Context, repo *service.GitHubRepoRef, issueNumber int) (*service.GitHubPullRequest, error) {
-	if f != nil && f.findIssuePRFn != nil {
-		return f.findIssuePRFn(ctx, repo, issueNumber)
-	}
 	return nil, nil
 }
 
 func (f *fakeGitHubService) ListPullRequestFeedback(ctx context.Context, repo *service.GitHubRepoRef, prNumber int) ([]service.GitHubPullRequestFeedback, error) {
-	if f != nil && f.listPRFeedbackFn != nil {
-		return f.listPRFeedbackFn(ctx, repo, prNumber)
-	}
 	return nil, fmt.Errorf("list pull request feedback not configured")
 }
 

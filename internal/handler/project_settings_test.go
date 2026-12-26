@@ -30,9 +30,6 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 	ctx := context.Background()
 
-	// Setup broadcaster
-
-	// Setup repositories
 	projectRepo := db.Projects
 	llmConfigRepo := db.LLMConfigs
 	taskRepo := db.Tasks
@@ -49,7 +46,6 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 	workerSvc := service.NewWorkerService(llmSvc, 0, projectRepo) // 0 workers for testing
 	taskSvc := service.NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
-	// Create handler
 	h := New(
 		projectSvc,
 		taskSvc,
@@ -75,7 +71,6 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 
 	e := echo.New()
 
-	// Create a project
 	project := &models.Project{
 		Name:        "Test Project",
 		Description: "Test project for settings",
@@ -106,7 +101,6 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 		t.Fatalf("failed to create config2: %v", err)
 	}
 
-	// Test 1: Get the edit dialog
 	t.Run("GetEditDialog", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/projects/"+project.ID+"/edit", nil).WithContext(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}))
 		rec := httptest.NewRecorder()
@@ -123,15 +117,12 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 		}
 
 		body := rec.Body.String()
-		// Check that the dialog contains the model selector
 		if !strings.Contains(body, "Default Model") {
 			t.Error("dialog should contain 'Default Model' label")
 		}
-		// Check that the dialog contains max workers selector
 		if !strings.Contains(body, "Worker limit") {
 			t.Error("dialog should contain 'Worker limit' label")
 		}
-		// Check that both configs are in the dropdown
 		if !strings.Contains(body, "Opus Config") {
 			t.Error("dialog should contain 'Opus Config' option")
 		}
@@ -172,7 +163,6 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 		}
 	})
 
-	// Test 2: Update project settings with default model and max workers
 	t.Run("UpdateProjectSettings", func(t *testing.T) {
 		form := url.Values{}
 		form.Set("name", "Updated Project")
@@ -197,7 +187,6 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 			t.Errorf("expected status 200, got %d", rec.Code)
 		}
 
-		// Verify the project was updated in the database
 		updated, err := projectRepo.GetByID(ctx, project.ID)
 		if err != nil {
 			t.Fatalf("failed to get updated project: %v", err)
@@ -226,7 +215,6 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 		}
 	})
 
-	// Test 3: Clear settings (set to nil)
 	t.Run("ClearProjectSettings", func(t *testing.T) {
 		form := url.Values{}
 		form.Set("name", "Updated Project")
@@ -246,7 +234,6 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 			t.Fatalf("UpdateProject failed: %v", err)
 		}
 
-		// Verify settings were cleared
 		updated, err := projectRepo.GetByID(ctx, project.ID)
 		if err != nil {
 			t.Fatalf("failed to get updated project: %v", err)
@@ -281,7 +268,6 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 			t.Fatalf("UpdateProject failed: %v", err)
 		}
 
-		// Verify max_workers is nil (no limit)
 		updated, err := projectRepo.GetByID(ctx, project.ID)
 		if err != nil {
 			t.Fatalf("failed to get updated project: %v", err)
@@ -293,9 +279,7 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 	})
 }
 
-// TestNewProjectDialog tests the new project creation dialog endpoint
 func TestProjectDialogsUseCompactDefaultModelProjection(t *testing.T) {
-	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
 
 	h, e, llmConfigRepo, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO
@@ -424,7 +408,6 @@ func TestNewProjectDialog(t *testing.T) {
 		RuntimeStores{},
 	)
 
-	// Create LLM configs
 	config1 := &models.LLMConfig{
 		Name:      "Opus Config",
 		Provider:  models.ProviderTest,
@@ -457,11 +440,9 @@ func TestNewProjectDialog(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-	// Check that the dialog contains the model selector
 	if !strings.Contains(body, "Default Model") {
 		t.Error("dialog should contain 'Default Model' label")
 	}
-	// Check that it contains the project worker limit input and current global ceiling.
 	if !strings.Contains(body, `type="number" name="max_workers"`) {
 		t.Error("dialog should contain a numeric max workers input")
 	}
@@ -471,25 +452,21 @@ func TestNewProjectDialog(t *testing.T) {
 	if strings.Contains(body, `max="10"`) {
 		t.Error("dialog should not retain the removed hard maximum of 10")
 	}
-	// Check that both configs are in the dropdown
 	if !strings.Contains(body, "Opus Config") {
 		t.Error("dialog should contain 'Opus Config' option")
 	}
 	if !strings.Contains(body, "Sonnet Config") {
 		t.Error("dialog should contain 'Sonnet Config' option")
 	}
-	// Check it has the form fields for name and repo path
 	if !strings.Contains(body, `name="name"`) {
 		t.Error("dialog should contain name input")
 	}
 	if !strings.Contains(body, `name="repo_path"`) {
 		t.Error("dialog should contain repo_path input")
 	}
-	// Check that "Global default" option exists
 	if !strings.Contains(body, "Global default") {
 		t.Error("dialog should contain 'Global default' option")
 	}
-	// Check that blank/zero inheritance guidance exists for the numeric input.
 	if !strings.Contains(body, "Leave blank to inherit") {
 		t.Error("dialog should explain how to inherit the global worker limit")
 	}
@@ -607,7 +584,6 @@ func TestProjectDialogs_GitHubOnlyModeHidesLocalSourceOption(t *testing.T) {
 		if !strings.Contains(body, `<option value="local"`) {
 			t.Fatal("edit dialog for legacy local project should keep Local Path option as current selection")
 		}
-		// Should NOT show Choose Folder (local editing is disabled)
 		if strings.Contains(body, "Choose Folder") {
 			t.Fatal("edit dialog should not render Choose Folder button when local mode is disabled")
 		}
@@ -619,7 +595,6 @@ func TestProjectDialogs_GitHubOnlyModeHidesLocalSourceOption(t *testing.T) {
 		if !strings.Contains(body, `id="edit-project-repo-url"`) {
 			t.Fatal("edit dialog should contain GitHub URL input for switching")
 		}
-		// Should have guidance about switching
 		if !strings.Contains(body, "Switch to GitHub URL") {
 			t.Fatal("edit dialog should explain GitHub URL switching option")
 		}
@@ -650,7 +625,6 @@ func TestProjectDialogs_GitHubOnlyModeHidesLocalSourceOption(t *testing.T) {
 		if !strings.Contains(body, `value="https://github.example.com/owner/repo"`) {
 			t.Fatal("edit dialog should pre-fill existing GitHub URL")
 		}
-		// Should NOT have a local path option
 		if strings.Contains(body, `<option value="local"`) {
 			t.Fatal("edit dialog for github project should not show local path option when local mode is disabled")
 		}
@@ -693,7 +667,6 @@ func TestUpdateProject_SwitchLocalToGitHub_LocalDisabled(t *testing.T) {
 		RuntimeStores{},
 	)
 
-	// A legacy local project can submit repo_source=local and preserve local path
 	t.Run("legacy local project preserves local path on save", func(t *testing.T) {
 		project := &models.Project{
 			Name:     "Legacy Local Save",
@@ -762,11 +735,6 @@ func TestUpdateProject_SwitchLocalToGitHub_LocalDisabled(t *testing.T) {
 		// "GitHub integration is not configured", NOT "Local repository paths are disabled"
 		err := h.UpdateProject(c)
 		_ = err // HTMX path returns via toast, check response
-		body := rec.Body.String()
-		_ = body
-		// The handler should reach the github clone path (not the local-disabled rejection).
-		// With nil githubSvc it returns a toast error about GitHub integration, not about local paths.
-		// Check that we didn't get the local-disabled error
 		toastHeader := rec.Header().Get("HX-Trigger")
 		if strings.Contains(toastHeader, "Local repository paths are disabled") {
 			t.Fatal("handler should not reject github source switch with local-disabled error")
@@ -849,9 +817,6 @@ func TestProjectCreate_WithDefaultSettings(t *testing.T) {
 		}
 		if created.RepoPath != specifiedPath {
 			t.Fatalf("expected RepoPath=%q, got %q", specifiedPath, created.RepoPath)
-		}
-		if strings.Contains(created.RepoPath, "/openvibely/openvibely/") {
-			t.Fatalf("repo path should not be prefixed with current repository root, got %q", created.RepoPath)
 		}
 	})
 
@@ -1052,7 +1017,6 @@ func TestProjectCreate_WithSettings(t *testing.T) {
 		RuntimeStores{},
 	)
 
-	// Create an LLM config
 	config := &models.LLMConfig{
 		Name:      "Test Config",
 		Provider:  models.ProviderTest,
@@ -1063,7 +1027,6 @@ func TestProjectCreate_WithSettings(t *testing.T) {
 		t.Fatalf("failed to create config: %v", err)
 	}
 
-	// Create project with settings
 	form := url.Values{}
 	form.Set("name", "New Project")
 	form.Set("description", "New project description")
@@ -1098,7 +1061,6 @@ func TestProjectCreate_WithSettings(t *testing.T) {
 		t.Fatal("project was not created")
 	}
 
-	// Verify settings
 	if created.DefaultAgentConfigID == nil {
 		t.Fatal("expected default_agent_config_id to be set")
 	}
@@ -1164,7 +1126,6 @@ func TestDeleteProject(t *testing.T) {
 	e := echo.New()
 
 	t.Run("DeleteNonDefaultProject", func(t *testing.T) {
-		// Create a non-default project
 		project := &models.Project{
 			Name:        "To Delete",
 			Description: "Will be deleted",
@@ -1180,7 +1141,6 @@ func TestDeleteProject(t *testing.T) {
 			t.Fatalf("failed to create task: %v", err)
 		}
 
-		// Delete the project via HTMX request
 		req := httptest.NewRequest(http.MethodDelete, "/projects/"+project.ID, nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
@@ -1196,13 +1156,11 @@ func TestDeleteProject(t *testing.T) {
 			t.Errorf("expected status 200, got %d", rec.Code)
 		}
 
-		// Verify HX-Redirect header is set
 		redirect := rec.Header().Get("HX-Redirect")
 		if redirect == "" {
 			t.Error("expected HX-Redirect header to be set")
 		}
 
-		// Verify project is gone
 		deleted, err := projectRepo.GetByID(ctx, project.ID)
 		if err != nil {
 			t.Fatalf("error checking deleted project: %v", err)
@@ -1211,7 +1169,6 @@ func TestDeleteProject(t *testing.T) {
 			t.Error("expected project to be deleted but it still exists")
 		}
 
-		// Verify task was cascade-deleted
 		task, err := taskRepo.GetByID(ctx, seededTask.ID)
 		if err != nil {
 			t.Fatalf("error checking deleted task: %v", err)
@@ -1460,7 +1417,6 @@ func TestDeleteProject(t *testing.T) {
 			t.Fatal("expected error when deleting default project")
 		}
 
-		// Should return 400 Bad Request
 		httpErr, ok := err.(*echo.HTTPError)
 		if !ok {
 			t.Fatalf("expected echo.HTTPError, got %T", err)
@@ -1469,7 +1425,6 @@ func TestDeleteProject(t *testing.T) {
 			t.Errorf("expected status 400, got %d", httpErr.Code)
 		}
 
-		// Verify default project still exists
 		defaultProject, err := projectRepo.GetByID(ctx, "default")
 		if err != nil {
 			t.Fatalf("error checking default project: %v", err)
@@ -1501,7 +1456,6 @@ func TestDeleteProject(t *testing.T) {
 	})
 
 	t.Run("DeleteProjectNonHTMX", func(t *testing.T) {
-		// Create another project to delete
 		project := &models.Project{
 			Name:        "To Delete Non-HTMX",
 			Description: "Will be deleted via non-HTMX",
@@ -1521,7 +1475,6 @@ func TestDeleteProject(t *testing.T) {
 			t.Fatalf("DeleteProject failed: %v", err)
 		}
 
-		// Non-HTMX should redirect
 		if rec.Code != http.StatusSeeOther {
 			t.Errorf("expected status 303, got %d", rec.Code)
 		}

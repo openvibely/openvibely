@@ -484,7 +484,6 @@ func TestLiveTasksComposerSettingsInChrome(t *testing.T) {
 			stores := teststores.New(t, teststores.WithBroadcaster(bus))
 			env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
 			h, e := env.Handler, env.Echo
-			e.GET("/events/ws", h.LiveWebSocket)
 			a := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 			b := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) {
 				m.Provider = models.ProviderOpenAI
@@ -563,11 +562,9 @@ func TestLiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
 	h, e := env.Handler, env.Echo
-	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) {
 		m.Provider = models.ProviderOpenAI
 		m.Model = "gpt-6.1-sol"
-		m.IsDefault = true
 	})
 	task := createTask(t, h, "default", "Auto composer", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Status = models.StatusCompleted })
 	path := "/tasks/" + task.ID + "?project_id=default"
@@ -599,7 +596,6 @@ func TestLiveTasksDeletedModelReplacementInChrome(t *testing.T) {
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
 	h, e := env.Handler, env.Echo
-	e.GET("/events/ws", h.LiveWebSocket)
 	replacement := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 	old := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Name = "Retired"; m.IsDefault = false })
 	task := createTask(t, h, "default", "Live replacement", func(tk *models.Task) { tk.AgentID = &old.ID; tk.Status = models.StatusCompleted })
@@ -655,7 +651,6 @@ func testBlockedSwarmGrouping(t *testing.T, category models.TaskCategory) {
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
-	env.Echo.GET("/events/ws", env.Handler.LiveWebSocket)
 	parent := createTask(t, env.Handler, "default", "Blocked swarm", func(task *models.Task) {
 		task.Category, task.Status, task.SwarmRole = category, models.StatusBlocked, models.SwarmRoleParent
 	})

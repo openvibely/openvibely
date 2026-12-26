@@ -190,7 +190,6 @@ func TestProviderDisappearanceRetainsRuntimeDefaultsAndChatPreferences(t *testin
 	favorites := htmxGet(e, "/ui/model-favorites")
 	require.Equal(t, http.StatusOK, favorites.Code)
 	require.JSONEq(t, `{"`+cfg.ID+`":true}`, favorites.Body.String())
-	require.NotContains(t, favorites.Body.String(), peer.ID)
 }
 
 func TestLocalProviderOptionsCreateDiscoverableConnections(t *testing.T) {

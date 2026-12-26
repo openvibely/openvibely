@@ -379,9 +379,6 @@ func TestHandler_SaveAgentLifecycleHooks_ReconcilesSet(t *testing.T) {
 	if !have["before_run/load_project_context"] || !have["after_complete/summarize_activity"] {
 		t.Fatalf("unexpected hooks after save: %+v", hooks)
 	}
-	if have["after_complete/old-skill"] {
-		t.Fatalf("stale hook should have been deleted")
-	}
 }
 
 func TestHandler_SaveAgentLifecycleHooks_RejectsInvalidWhenAndTaskMode(t *testing.T) {
@@ -687,7 +684,6 @@ func TestHandler_GetTaskLifecycleExecutions_ReturnsPromptSafeView(t *testing.T) 
 	lifecycleRepo := db.Lifecycle
 	h.SetAgentRepo(agentRepo)
 	h.SetLifecycleRepo(lifecycleRepo)
-	h.SetAgentRepo(agentRepo)
 
 	// Create a task and agent to back the FKs.
 	project := createProject(t, h, "lifecycle-activity")

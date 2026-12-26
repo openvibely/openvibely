@@ -123,7 +123,6 @@ func TestCreateProject_Local_Success_Redirect(t *testing.T) {
 		"repo_source": {"local"},
 		"repo_path":   {""},
 	}).Execute()
-	// Should redirect to /tasks?project_id=...
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303, got %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -150,11 +149,6 @@ func TestCreateProject_HTMX_Success(t *testing.T) {
 
 func TestCreateProject_LocalPathDisabled(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	// Force local path to be disabled via env — we can test the normalizeRepoSource fallback
-	// by submitting repo_source=local without setting the enable env var.
-	// The handler checks isLocalRepoPathEnabled() which reads OPENVIBELY_ENABLE_LOCAL_REPO_PATH.
-	// In test environments it defaults to the config default, which allows local paths.
-	// This test verifies the github URL-required branch instead.
 	rec := tc.HTMX().Post("/projects").WithForm(url.Values{
 		"name":        {"GitHub Project"},
 		"repo_source": {"github"},

@@ -320,7 +320,6 @@ func BenchmarkNewTaskFirstSubmitHandlerPath(b *testing.B) {
 						afterLatencies = append(afterLatencies, pairAfter)
 						pairedLatencyDeltas = append(pairedLatencyDeltas, pairAfter-pairBefore)
 					}
-					b.StopTimer()
 					b.ReportMetric(float64(medianInt64(beforeLatencies)), "median-before-ns/op")
 					b.ReportMetric(float64(medianInt64(afterLatencies)), "median-after-ns/op")
 					b.ReportMetric(float64(medianInt64(pairedLatencyDeltas)), "median-paired-delta-ns/op")

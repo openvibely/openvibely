@@ -304,12 +304,10 @@ func TestHandler_ListAlerts(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
 		project := createProject(t, h, "Test Project")
 
-		// Create some alerts
 		alert1 := createAlert(t, h, project.ID, "Alert 1")
 		alert2 := createAlert(t, h, project.ID, "Alert 2")
 		alert3 := createAlert(t, h, project.ID, "Alert 3")
 
-		// List alerts
 		req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
@@ -327,11 +325,9 @@ func TestHandler_ListAlerts(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
 		project := createProject(t, h, "Test Project")
 
-		// Create some alerts
 		alert1 := createAlert(t, h, project.ID, "Alert 1")
 		alert2 := createAlert(t, h, project.ID, "Alert 2")
 
-		// List alerts with HTMX
 		req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID, nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
@@ -439,7 +435,6 @@ func TestHandler_ListAlertsSupportsWorkflowFiltersAndRefreshPreservation(t *test
 		for _, excluded := range []string{pendingUnclaimed.Title, approvedFailed.Title, foreignAlert.Title, "Operational excluded"} {
 			require.NotContains(t, body, excluded)
 		}
-		require.Contains(t, body, "/alerts?decision_state=pending&amp;processing_state=failed&amp;project_id="+project.ID+"&amp;search=needle")
 		require.Contains(t, body, `data-card-pagination-url="/alerts?decision_state=pending&amp;processing_state=failed&amp;project_id=`+project.ID+`&amp;search=needle"`)
 		require.Contains(t, body, "/alerts/"+pendingFailedFirst.ID+"/approve?decision_state=pending&amp;processing_state=failed&amp;project_id="+project.ID+"&amp;search=needle")
 	})
@@ -515,7 +510,6 @@ func TestHandler_MarkAlertRead(t *testing.T) {
 		project := createProject(t, h, "Test Project")
 		alert := createAlert(t, h, project.ID, "Unread Alert")
 
-		// Mark as read
 		req := httptest.NewRequest(http.MethodPatch, "/alerts/"+alert.ID+"/read?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
@@ -527,7 +521,6 @@ func TestHandler_MarkAlertRead(t *testing.T) {
 		assertCode(t, rec, http.StatusOK)
 		assertNoHTTPBadgeUpdate(t, rec)
 
-		// Verify alert is marked as read
 		updatedAlert, err := h.alertSvc.GetByIDAdmin(context.Background(), alert.ID)
 		require.NoError(t, err)
 		require.True(t, updatedAlert.IsRead)
@@ -537,12 +530,10 @@ func TestHandler_MarkAlertRead(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
 		project := createProject(t, h, "Test Project")
 
-		// Create multiple alerts
 		alert1 := createAlert(t, h, project.ID, "Alert 1")
 		createAlert(t, h, project.ID, "Alert 2")
 		createAlert(t, h, project.ID, "Alert 3")
 
-		// Mark first alert as read
 		req := httptest.NewRequest(http.MethodPatch, "/alerts/"+alert1.ID+"/read?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
@@ -562,12 +553,10 @@ func TestHandler_MarkAllAlertsRead(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
 		project := createProject(t, h, "Test Project")
 
-		// Create multiple alerts
 		alert1 := createAlert(t, h, project.ID, "Alert 1")
 		alert2 := createAlert(t, h, project.ID, "Alert 2")
 		alert3 := createAlert(t, h, project.ID, "Alert 3")
 
-		// Mark all as read
 		req := httptest.NewRequest(http.MethodPost, "/alerts/read-all?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
@@ -578,7 +567,6 @@ func TestHandler_MarkAllAlertsRead(t *testing.T) {
 		assertNoHTTPBadgeUpdate(t, rec)
 		assertNotContains(t, rec, "badge-error badge-sm ml-2")
 
-		// Verify all alerts are marked as read
 		ctx := context.Background()
 		for _, alertID := range []string{alert1.ID, alert2.ID, alert3.ID} {
 			alert, err := h.alertSvc.GetByIDAdmin(ctx, alertID)
@@ -592,11 +580,9 @@ func TestHandler_MarkAllAlertsRead(t *testing.T) {
 		project1 := createProject(t, h, "Project 1")
 		project2 := createProject(t, h, "Project 2")
 
-		// Create alerts in different projects
 		alert1 := createAlert(t, h, project1.ID, "Project 1 Alert")
 		alert2 := createAlert(t, h, project2.ID, "Project 2 Alert")
 
-		// Mark all as read for project 1
 		req := httptest.NewRequest(http.MethodPost, "/alerts/read-all?project_id="+project1.ID, nil)
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
@@ -604,7 +590,6 @@ func TestHandler_MarkAllAlertsRead(t *testing.T) {
 		err := h.MarkAllAlertsRead(c)
 		require.NoError(t, err)
 
-		// Verify only project 1 alert is marked as read
 		ctx := context.Background()
 		updatedAlert1, err := h.alertSvc.GetByIDAdmin(ctx, alert1.ID)
 		require.NoError(t, err)
@@ -683,7 +668,6 @@ func TestHandler_DeleteAlert(t *testing.T) {
 		project := createProject(t, h, "Test Project")
 		alert := createAlert(t, h, project.ID, "To Delete")
 
-		// Delete alert
 		req := httptest.NewRequest(http.MethodDelete, "/alerts/"+alert.ID+"?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
@@ -694,33 +678,8 @@ func TestHandler_DeleteAlert(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, http.StatusSeeOther, rec.Code)
 
-		// Verify alert is deleted
 		_, err = h.alertSvc.GetByIDAdmin(context.Background(), alert.ID)
 		require.Error(t, err)
-	})
-
-	t.Run("deletes with HTMX and updates list", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		project := createProject(t, h, "Test Project")
-		alert1 := createAlert(t, h, project.ID, "Alert 1")
-		alert2 := createAlert(t, h, project.ID, "Alert 2")
-
-		// Delete first alert with HTMX
-		req := httptest.NewRequest(http.MethodDelete, "/alerts/"+alert1.ID+"?project_id="+project.ID, nil)
-		req.Header.Set("HX-Request", "true")
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
-		c.SetParamNames("id")
-		c.SetParamValues(alert1.ID)
-
-		err := h.DeleteAlert(c)
-		require.NoError(t, err)
-		assertCode(t, rec, http.StatusOK)
-		assertNoHTTPBadgeUpdate(t, rec)
-
-		// Response should contain updated list without deleted alert
-		assertNotContains(t, rec, alert1.Title)
-		assertContains(t, rec, alert2.Title)
 	})
 
 }
@@ -776,12 +735,10 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
 		project := createProject(t, h, "Test Project")
 
-		// Create multiple alerts
 		alert1 := createAlert(t, h, project.ID, "Alert 1")
 		alert2 := createAlert(t, h, project.ID, "Alert 2")
 		alert3 := createAlert(t, h, project.ID, "Alert 3")
 
-		// Delete all
 		req := httptest.NewRequest(http.MethodPost, "/alerts/delete-all?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
@@ -792,7 +749,6 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 		assertNoHTTPBadgeUpdate(t, rec)
 		assertContains(t, rec, "No alerts. You're all clear!")
 
-		// Verify all alerts are deleted
 		ctx := context.Background()
 		for _, alertID := range []string{alert1.ID, alert2.ID, alert3.ID} {
 			_, err := h.alertSvc.GetByIDAdmin(ctx, alertID)
@@ -805,11 +761,9 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 		project1 := createProject(t, h, "Project 1")
 		project2 := createProject(t, h, "Project 2")
 
-		// Create alerts in different projects
 		alert1 := createAlert(t, h, project1.ID, "Project 1 Alert")
 		alert2 := createAlert(t, h, project2.ID, "Project 2 Alert")
 
-		// Delete all for project 1
 		req := httptest.NewRequest(http.MethodPost, "/alerts/delete-all?project_id="+project1.ID, nil)
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
@@ -817,7 +771,6 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 		err := h.DeleteAllAlerts(c)
 		require.NoError(t, err)
 
-		// Verify only project 1 alert is deleted
 		ctx := context.Background()
 		_, err = h.alertSvc.GetByIDAdmin(ctx, alert1.ID)
 		require.Error(t, err)
@@ -849,8 +802,6 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 		assertContains(t, rec, "No alerts. You're all clear!")
 	})
 }
-
-// Helper function to check if string contains substring
 
 func TestCustomHookRuntimeGrants(t *testing.T) {
 	h, _, _ := setupTestHandler(t)

@@ -779,7 +779,6 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 	t.Setenv("APP_BASE_URL", "")
 
 	t.Run("custom oauth uses configured loopback host and path with an automatic port", func(t *testing.T) {
-		t.Setenv("APP_BASE_URL", "")
 		h, e, llmConfigRepo := setupTestHandler(t)
 		cfg := llmcustomauth.Config{
 			Enabled:           true,
@@ -1054,7 +1053,6 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 		require.Contains(t, location, "state=")
 		require.Contains(t, location, "code_challenge=")
 		require.Contains(t, location, "redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback")
-		require.Contains(t, location, "%2Fauth%2Fcallback")
 		require.Contains(t, location, "scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke")
 		require.Contains(t, location, "originator="+openAIOriginator)
 		require.NotContains(t, location, "code=true")
@@ -1135,7 +1133,6 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 		require.Contains(t, location, "id_token_add_organizations=true")
 		require.Contains(t, location, "codex_cli_simplified_flow=true")
 		require.Contains(t, location, "originator="+openAIOriginator)
-		require.Contains(t, location, "%2Fauth%2Fcallback")
 	})
 
 	t.Run("stores flow state correctly", func(t *testing.T) {
@@ -1900,7 +1897,6 @@ func TestHandler_OAuthStatus(t *testing.T) {
 	t.Run("returns not_configured for API key model", func(t *testing.T) {
 		h, e, llmConfigRepo := setupTestHandler(t)
 
-		// Create an API key model
 		model := &models.LLMConfig{
 			Name:            "Test Claude API key",
 			Provider:        models.ProviderAnthropic,
@@ -1933,7 +1929,6 @@ func TestHandler_OAuthStatus(t *testing.T) {
 	t.Run("returns not_connected for OAuth model without tokens", func(t *testing.T) {
 		h, e, llmConfigRepo := setupTestHandler(t)
 
-		// Create an OAuth model without tokens
 		model := &models.LLMConfig{
 			Name:            "Test Claude OAuth",
 			Provider:        models.ProviderAnthropic,
@@ -1966,7 +1961,6 @@ func TestHandler_OAuthStatus(t *testing.T) {
 	t.Run("returns connected for OAuth model with valid tokens", func(t *testing.T) {
 		h, e, llmConfigRepo, env := setupTestHandlerWithStores(t)
 
-		// Create an OAuth model
 		model := &models.LLMConfig{
 			Name:            "Test Claude OAuth",
 			Provider:        models.ProviderAnthropic,
@@ -1980,7 +1974,6 @@ func TestHandler_OAuthStatus(t *testing.T) {
 		require.NoError(t, err)
 		modelID := model.ID
 
-		// Update with valid tokens
 		futureExpiry := time.Now().Add(1 * time.Hour).UnixMilli()
 		err = env.Fixtures.SetModelOAuthTokens(context.Background(), modelID, "access-token", "refresh-token", futureExpiry)
 		require.NoError(t, err)
@@ -2004,7 +1997,6 @@ func TestHandler_OAuthStatus(t *testing.T) {
 	t.Run("returns expired for OAuth model with expired tokens", func(t *testing.T) {
 		h, e, llmConfigRepo, env := setupTestHandlerWithStores(t)
 
-		// Create an OAuth model
 		model := &models.LLMConfig{
 			Name:            "Test Claude OAuth",
 			Provider:        models.ProviderAnthropic,
@@ -2018,7 +2010,6 @@ func TestHandler_OAuthStatus(t *testing.T) {
 		require.NoError(t, err)
 		modelID := model.ID
 
-		// Update with expired tokens
 		pastExpiry := time.Now().Add(-1 * time.Hour).UnixMilli()
 		err = env.Fixtures.SetModelOAuthTokens(context.Background(), modelID, "access-token", "refresh-token", pastExpiry)
 		require.NoError(t, err)
@@ -2242,7 +2233,6 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 	t.Run("handles successful callback", func(t *testing.T) {
 		h, _, llmConfigRepo := setupTestHandler(t)
 
-		// Create an OAuth model
 		model := &models.LLMConfig{
 			Name:            "Test Claude OAuth",
 			Provider:        models.ProviderAnthropic,
@@ -2256,14 +2246,11 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 		require.NoError(t, err)
 		modelID := model.ID
 
-		// Set up a mock token server
 		tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Verify request
 			require.Equal(t, "POST", r.Method)
 			require.Equal(t, "application/json", r.Header.Get("Content-Type"))
 			require.Equal(t, "2024-11-21", r.Header.Get("anthropic-version"))
 
-			// Return success response
 			w.WriteHeader(http.StatusOK)
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"access_token":  "test-access-token",
@@ -2273,7 +2260,6 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 		}))
 		defer tokenServer.Close()
 
-		// Create a pending flow
 		testState := "test-state-123"
 		oauthFlowsMu.Lock()
 		oauthFlows[testState] = &oauthPendingFlow{
@@ -2289,12 +2275,10 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 		}
 		oauthFlowsMu.Unlock()
 
-		// Start a listener
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		port := listener.Addr().(*net.TCPAddr).Port
 
-		// Start the callback server with context
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		done := make(chan bool)
@@ -2316,21 +2300,17 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 		require.NoError(t, err)
 		defer resp.Body.Close()
 
-		// Should redirect to models page
 		require.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
 		require.Equal(t, "http://example.com/models", resp.Header.Get("Location"))
 
-		// Verify tokens were saved
 		updatedModel, err := h.llmConfigRepo.GetByID(context.Background(), modelID)
 		require.NoError(t, err)
 		require.Equal(t, "test-access-token", updatedModel.OAuthAccessToken)
 		require.Equal(t, "test-refresh-token", updatedModel.OAuthRefreshToken)
 		require.True(t, updatedModel.OAuthExpiresAt > time.Now().UnixMilli())
 
-		// Wait for server to shut down
 		select {
 		case <-done:
-			// Server shut down successfully
 		case <-time.After(2 * time.Second):
 			t.Fatal("Server did not shut down")
 		}
@@ -2339,12 +2319,10 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 	t.Run("handles callback with error", func(t *testing.T) {
 		h, _, _ := setupTestHandler(t)
 
-		// Start a listener
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		port := listener.Addr().(*net.TCPAddr).Port
 
-		// Start the callback server with context
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		done := make(chan bool)
@@ -2355,7 +2333,6 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 
 		waitForTCPPort(t, port, 2*time.Second)
 
-		// Make a callback request with error
 		callbackURL := fmt.Sprintf("http://localhost:%d/callback?error=access_denied&error_description=User%%20denied%%20access", port)
 		resp, err := http.Get(callbackURL)
 		require.NoError(t, err)
@@ -2369,10 +2346,8 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 		require.Contains(t, bodyStr, "Session Expired")
 		require.NotContains(t, bodyStr, "User denied access")
 
-		// Wait for server to shut down
 		select {
 		case <-done:
-			// Server shut down successfully
 		case <-time.After(2 * time.Second):
 			t.Fatal("Server did not shut down")
 		}
@@ -2396,7 +2371,6 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 		// Server should shut down within ~200ms + some buffer
 		select {
 		case <-done:
-			// Server shut down from timeout as expected
 		case <-time.After(2 * time.Second):
 			t.Fatal("Server did not shut down after context timeout")
 		}
@@ -2423,7 +2397,6 @@ func TestHandler_startOAuthCallbackServer(t *testing.T) {
 
 		select {
 		case <-done:
-			// Server shut down from cancellation as expected
 		case <-time.After(2 * time.Second):
 			t.Fatal("Server did not shut down after context cancel")
 		}
@@ -2462,7 +2435,6 @@ func TestOAuthServerTracking(t *testing.T) {
 		oauthServersMu.Unlock()
 		require.False(t, exists, "Tracked server should be removed")
 
-		_ = ctx // keep linter happy
 	})
 
 	t.Run("shutdownPreviousOAuthServer no-op when no server exists", func(t *testing.T) {
@@ -2512,7 +2484,6 @@ func Test_generatePKCE(t *testing.T) {
 	require.NotEmpty(t, challenge)
 	require.Regexp(t, "^[A-Za-z0-9_-]+$", challenge)
 
-	// Verifier and challenge should be different
 	require.NotEqual(t, verifier, challenge)
 }
 
@@ -2571,7 +2542,6 @@ func Test_buildTokenExchangeBody(t *testing.T) {
 }
 
 func Test_OAuthFlowCleanup(t *testing.T) {
-	// Clear any existing flows
 	oauthFlowsMu.Lock()
 	oauthFlows = make(map[string]*oauthPendingFlow)
 
@@ -2584,7 +2554,6 @@ func Test_OAuthFlowCleanup(t *testing.T) {
 	}
 	oauthFlows["old-state"] = oldFlow
 
-	// Add a recent flow
 	recentFlow := &oauthPendingFlow{
 		ConfigID:  "recent-config",
 		Verifier:  "recent-verifier",
@@ -2597,7 +2566,6 @@ func Test_OAuthFlowCleanup(t *testing.T) {
 	// Trigger cleanup by initiating a new flow
 	h, e, llmConfigRepo := setupTestHandler(t)
 
-	// Create an OAuth model
 	model := &models.LLMConfig{
 		Name:            "Test Cleanup",
 		Provider:        models.ProviderAnthropic,
@@ -2620,7 +2588,6 @@ func Test_OAuthFlowCleanup(t *testing.T) {
 	err = h.OAuthInitiate(c)
 	require.NoError(t, err)
 
-	// Check that old flow was cleaned up
 	oauthFlowsMu.Lock()
 	_, oldExists := oauthFlows["old-state"]
 	_, recentExists := oauthFlows["recent-state"]
@@ -2732,14 +2699,12 @@ func Test_startOAuthCallbackListener(t *testing.T) {
 		require.NotNil(t, listener)
 		defer listener.Close()
 
-		// Should be on a random port
 		addr := listener.Addr().(*net.TCPAddr)
 		require.Equal(t, "127.0.0.1", addr.IP.String())
 		require.NotEqual(t, openAIOAuthPort, addr.Port)
 	})
 
 	t.Run("starts on fixed port for OpenAI", func(t *testing.T) {
-		// Clean up any existing listener
 		stopOpenAIOAuthCallbackServerForTest(t)
 
 		listener, err := startOAuthCallbackListener(models.ProviderOpenAI)
@@ -2747,7 +2712,6 @@ func Test_startOAuthCallbackListener(t *testing.T) {
 		require.NotNil(t, listener)
 		defer listener.Close()
 
-		// Should be on the fixed OpenAI port
 		addr := listener.Addr().(*net.TCPAddr)
 		require.Equal(t, "127.0.0.1", addr.IP.String())
 		require.Equal(t, openAIOAuthPort, addr.Port)

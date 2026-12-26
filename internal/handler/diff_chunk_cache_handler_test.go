@@ -25,7 +25,6 @@ func (s *countingDiffStore) GetLatestNonEmptyDiffOutput(ctx context.Context, tas
 
 func TestHandler_DiffChunkSnapshotCache(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 	h.SetReviewCommentRepo(db.ReviewComments)
 	ctx := context.Background()
 	projects, err := db.Projects.List(ctx)
@@ -143,7 +142,6 @@ func TestHandler_DiffChunkSnapshotCache(t *testing.T) {
 
 func TestHandler_DiffChunkRejectsOversizedFile(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	defer db.Close()
 	ctx := context.Background()
 	projects, err := db.Projects.List(ctx)
 	if err != nil || len(projects) == 0 {

@@ -134,7 +134,6 @@ const desktopAlignmentScenario = `<script>
   for(const layout of ['floating','unified'])for(const tabs of ['detached','attached']){
    root.setAttribute('data-layout',layout);
    root.setAttribute('data-tab-style',tabs);
-   if(root.classList.contains('task-list-collapsed'))toggle.click();
    for(const collapsed of [false,true,false]){
     if(root.classList.contains('task-list-collapsed')!==collapsed)toggle.click();
     await frame();

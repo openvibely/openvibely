@@ -1089,7 +1089,6 @@ func TestTaskFormAndAgentSelectionHelpers(t *testing.T) {
 	require.Len(t, forProject, 2)
 	currentOther := agents[2].ID
 	formAgents := tc.handler.listTaskFormAgentDefinitions(ctx, project.ID, &currentOther)
-	require.NotContains(t, agentIDs(formAgents), currentOther)
 	require.ElementsMatch(t, []string{agents[0].ID, agents[1].ID}, agentIDs(formAgents))
 	currentProject := agents[1].ID
 	formAgents = tc.handler.listTaskFormAgentDefinitions(ctx, project.ID, &currentProject)

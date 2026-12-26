@@ -16,7 +16,6 @@ import (
 )
 
 func TestRepositorySyncRoutes(t *testing.T) {
-	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
 	tc := NewStoreTestContext(t)
 	tc.handler.SetWorktreeService(service.NewWorktreeService(tc.taskRepo, tc.projectRepo, tc.settingsRepo))
 	upstream := createHandlerTestGitRepo(t)

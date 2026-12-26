@@ -151,7 +151,6 @@ func TestHandler_GetTaskReferenceCatalog(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var response TaskReferenceCatalogResponse
 	require.NoError(t, json.NewDecoder(rec.Body).Decode(&response))
-	require.NotNil(t, response.Tasks)
 	require.Len(t, response.Tasks, 28)
 
 	byID := make(map[string]TaskReference, len(response.Tasks))
@@ -246,7 +245,6 @@ func TestHandler_CancelTask(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a project
 	project := &models.Project{
 		Name:        "Test Project",
 		Description: "Test",
@@ -258,7 +256,6 @@ func TestHandler_CancelTask(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Create a task in running status
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Test Running Task",
@@ -271,7 +268,6 @@ func TestHandler_CancelTask(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Cancel the task
 	req := httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/cancel", nil)
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
@@ -281,7 +277,6 @@ func TestHandler_CancelTask(t *testing.T) {
 		t.Errorf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Verify the task was moved to backlog with pending status
 	updatedTask, err := h.taskSvc.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to get updated task: %v", err)
@@ -831,13 +826,11 @@ func TestHandler_CancelTask_RejectsBacklogPendingTask(t *testing.T) {
 func TestHandler_CancelTask_NotFound(t *testing.T) {
 	_, e, _ := setupTestHandler(t)
 
-	// Try to cancel a non-existent task
 	req := httptest.NewRequest(http.MethodPost, "/tasks/nonexistent-id/cancel", nil)
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
-	// Should return not found
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("expected status 404, got %d", rec.Code)
 	}
@@ -1002,7 +995,6 @@ func TestHandler_CreateTask_WithMultipleAttachments(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a project
 	project := &models.Project{
 		Name:        "Test Project",
 		Description: "Test",
@@ -1013,7 +1005,6 @@ func TestHandler_CreateTask_WithMultipleAttachments(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Create multipart form with multiple files
 	body, contentType, err := createMultipartFormWithFiles(t, map[string]string{
 		"title":    "Task with Multiple Attachments",
 		"prompt":   "Test prompt",
@@ -1024,7 +1015,6 @@ func TestHandler_CreateTask_WithMultipleAttachments(t *testing.T) {
 		t.Fatalf("failed to create multipart form: %v", err)
 	}
 
-	// Create task with attachments
 	req := httptest.NewRequest(http.MethodPost, "/tasks?project_id="+project.ID, body)
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("HX-Request", "true")
@@ -1036,7 +1026,6 @@ func TestHandler_CreateTask_WithMultipleAttachments(t *testing.T) {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Verify task was created
 	tasks, err := h.taskSvc.ListByProject(ctx, project.ID, "")
 	if err != nil {
 		t.Fatalf("failed to list tasks: %v", err)
@@ -1050,7 +1039,6 @@ func TestHandler_CreateTask_WithMultipleAttachments(t *testing.T) {
 		t.Fatalf("expected multipart priority=0 to normalize to 2, got %d", task.Priority)
 	}
 
-	// Verify all 3 attachments were created
 	attachments, err := h.attachmentRepo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to list attachments: %v", err)
@@ -1060,7 +1048,6 @@ func TestHandler_CreateTask_WithMultipleAttachments(t *testing.T) {
 		t.Errorf("expected 3 attachments, got %d", len(attachments))
 	}
 
-	// Verify filenames
 	expectedFiles := map[string]bool{
 		"file1.txt": false,
 		"file2.txt": false,
@@ -1086,7 +1073,6 @@ func TestHandler_GetTask_AfterCategoryChange(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a project
 	project := &models.Project{
 		Name:        "Test Project",
 		Description: "Test",
@@ -1098,7 +1084,6 @@ func TestHandler_GetTask_AfterCategoryChange(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Create a task in active category with running status
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Test Task",
@@ -1129,7 +1114,6 @@ func TestHandler_GetTask_AfterCategoryChange(t *testing.T) {
 		t.Error("expected dialog to show running status")
 	}
 
-	// Simulate task completion: update status to completed and category to completed
 	err = h.taskSvc.UpdateStatus(ctx, task.ID, models.StatusCompleted)
 	if err != nil {
 		t.Fatalf("failed to update task status: %v", err)
@@ -1150,15 +1134,12 @@ func TestHandler_GetTask_AfterCategoryChange(t *testing.T) {
 	}
 
 	body = rec.Body.String()
-	// Verify the dialog now shows completed category
 	if !bytes.Contains([]byte(body), []byte("completed")) {
 		t.Error("expected dialog to show 'completed' category after update")
 	}
-	// Verify the status badge is updated
 	if !bytes.Contains([]byte(body), []byte("Completed")) {
 		t.Error("expected dialog to show 'Completed' status label after update")
 	}
-	// Verify we no longer see running status
 	if bytes.Contains([]byte(body), []byte("In Progress")) {
 		t.Error("dialog should not show 'In Progress' after completion")
 	}
@@ -1324,21 +1305,18 @@ func TestHandler_TaskThread_LightModeToolCallContrastStyles(t *testing.T) {
 	}
 }
 
-// createMultipartFormWithFiles creates a multipart form with form fields and multiple files
 func createMultipartFormWithFiles(t *testing.T, fields map[string]string, filenames []string) (io.Reader, string, error) {
 	t.Helper()
 
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
 
-	// Add form fields
 	for key, value := range fields {
 		if err := writer.WriteField(key, value); err != nil {
 			return nil, "", err
 		}
 	}
 
-	// Add files
 	for i, filename := range filenames {
 		fileWriter, err := writer.CreateFormFile("files", filename)
 		if err != nil {

@@ -298,7 +298,6 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	// Fail after the destination has imported history, then retry the same transfer.
 	moveTestGit(t, target, "update-ref", "refs/heads/task", "HEAD")
-	rec = httptest.NewRecorder()
 	rec = moveRequest(t, h, ctx, task.ID, sid)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	projects, err := owner.projectSvc.List(ctx)
@@ -378,7 +377,6 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	restored, err := os.ReadFile(filepath.Join(owner.checklistDir(destID, group), "0"))
 	require.NoError(t, err)
 	require.Equal(t, "unsent file", string(restored))
-	require.NotNil(t, imported)
 	destinationModel, err := owner.llmConfigRepo.GetDefault(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, destinationModel)
@@ -966,7 +964,6 @@ func testTaskMoveSend(t *testing.T, reject, auto, conversation bool) {
 	require.Equal(t, "private unsent draft", string(private))
 	require.NoDirExists(t, unsentDir)
 	require.Equal(t, "/tasks/"+task.ID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
-	require.Equal(t, localProject.ID, rec.Header().Get("X-Task-Handoff-Project"))
 	require.Eventually(t, func() bool {
 		current, err := h.taskRepo.GetByID(ctx, task.ID)
 		return err == nil && current != nil && models.IsTerminalStatus(current.Status)

@@ -328,7 +328,6 @@ func TestCreateTaskPullRequest_UsesGlobalEnterpriseEndpointAndIgnoresRequestOver
 	h, e, _, db := setupTestHandlerWithStores(t)
 	h.SetTaskPullRequestRepo(db.TaskPullRequests)
 
-	// Seed the global GitHub API endpoint setting.
 	settingsRepo := db.Settings
 	if err := settingsRepo.Set(context.Background(), service.GitHubSettingAPIEndpoint, enterpriseEndpoint); err != nil {
 		t.Fatal(err)
@@ -535,9 +534,6 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 	}
 	if publishedReq.CommitMessage != "Add analytics template" {
 		t.Fatalf("expected diff-derived API commit subject, got %q", publishedReq.CommitMessage)
-	}
-	if strings.Contains(publishedReq.CommitMessage, "Task updates") || strings.Contains(publishedReq.CommitMessage, "Create PR") {
-		t.Fatalf("expected no static task PR-prep wording, got %q", publishedReq.CommitMessage)
 	}
 
 	click := func() string {

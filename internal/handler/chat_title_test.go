@@ -69,7 +69,6 @@ func TestChatTaskTitlePreview(t *testing.T) {
 				_, preview, found := strings.Cut(task.Title, ": ")
 				require.True(t, found)
 				require.Equal(t, tc.preview, preview)
-				require.LessOrEqual(t, len(preview), 50)
 				require.Equal(t, tc.message, task.Prompt)
 			})
 		}

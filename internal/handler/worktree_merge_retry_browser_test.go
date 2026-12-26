@@ -55,8 +55,6 @@ func TestChangesMergeFailureRetryAndIneligibleStatesInChrome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.WorktreePath = wtPath
-	task.WorktreeBranch = branchName
 	if err := h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, wtPath, branchName); err != nil {
 		t.Fatal(err)
 	}

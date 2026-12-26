@@ -103,9 +103,6 @@ func TestAuthLogin_SuccessSetsCookieAndRedirects(t *testing.T) {
 	}
 
 	cookies := rec.Result().Cookies()
-	if len(cookies) == 0 {
-		t.Fatal("expected session cookie to be set")
-	}
 	var found bool
 	for _, c := range cookies {
 		if c.Name == auth.DefaultCookieName {

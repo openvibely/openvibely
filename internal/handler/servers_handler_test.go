@@ -48,7 +48,6 @@ func serveTestOV(t *testing.T, password string, e *echo.Echo) (*httptest.Server,
 			w.WriteHeader(http.StatusOK)
 			return
 		}
-		_ = r.ParseForm()
 		if r.FormValue("username") != "alice" || r.FormValue("password") != password {
 			w.WriteHeader(http.StatusUnauthorized)
 			return

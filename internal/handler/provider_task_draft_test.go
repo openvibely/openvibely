@@ -21,7 +21,6 @@ import (
 func providerTaskDraftFixture(t *testing.T) (*Handler, *echo.Echo, persistence.LLMConfigStore, string, string, string) {
 	t.Helper()
 	h, e, repo := setupTestHandler(t)
-	e.GET("/events/ws", h.LiveWebSocket)
 	ctx := context.Background()
 	personal := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, Model: "gpt-5.6-luna", AuthMethod: models.AuthMethodAPIKey, APIKey: "personal-key", IsDefault: true}
 	_, err := repo.CreateProviderConnection(ctx, personal, "Personal")
@@ -60,9 +59,7 @@ func TestTaskDraftOptionsRetainHiddenAccountAndProjectDefault(t *testing.T) {
 		}
 		require.Contains(t, response.Body.String(), `data-picker-effective-id="`+projectDefault+`"`)
 		require.Contains(t, response.Body.String(), `data-value="`+personal+`"`)
-		if strings.Contains(path, "model_options") {
-			require.Contains(t, response.Body.String(), `data-value="`+work+`"`)
-		}
+		require.Contains(t, response.Body.String(), `data-value="`+work+`"`)
 	}
 	response := htmxGet(e, "/tasks/new?model_options=1&project_id=default&current_id="+remoteid.ID("0123456789abcdef", work))
 	require.Equal(t, http.StatusBadRequest, response.Code)
@@ -542,7 +539,6 @@ func TestTaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
 	for _, scenario := range []string{"live", "destination", "draft override"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
-			e.GET("/events/ws", h.LiveWebSocket)
 			a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 			b := createAgent(t, repo, func(m *models.LLMConfig) {
 				m.Name = "Second"
@@ -596,7 +592,6 @@ func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
 	for _, scenario := range []string{"automatic", "manual"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
-			e.GET("/events/ws", h.LiveWebSocket)
 			ctx := t.Context()
 			model := func(name, id string) *models.LLMConfig {
 				return createAgent(t, repo, func(m *models.LLMConfig) { m.Name = name; m.Provider = models.ProviderOpenAI; m.Model = id })
@@ -660,7 +655,6 @@ func TestDeletedTaskModelInChrome(t *testing.T) {
 	for _, scenario := range []string{"project", "global", "no replacement"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
-			e.GET("/events/ws", h.LiveWebSocket)
 			ctx := t.Context()
 			project := createProject(t, h, "Replacement")
 			gone := createAgent(t, repo)

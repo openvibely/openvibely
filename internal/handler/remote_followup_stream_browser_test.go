@@ -58,7 +58,6 @@ func testRemoteFollowupStream(t *testing.T, mode string) {
 		task.Status, task.Category, task.AgentID = models.StatusRunning, models.CategoryActive, &agent.ID
 	})
 	first := createExec(t, owner, task.ID, agent.ID, func(exec *models.Execution) {
-		exec.Status = models.ExecRunning
 		exec.PromptSent = "Initial prompt"
 	})
 	// Hold the follow-up open so a completed transcript cannot mask a lost stream.

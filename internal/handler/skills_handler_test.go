@@ -900,7 +900,6 @@ func TestEditSkillViaModalWithEnabledTrueDoesNotWriteEnabledTrue(t *testing.T) {
 	root := t.TempDir()
 	h.SetAgentSkillRoot(root)
 
-	// Start with a disabled skill
 	writeDisabledSkill(t, root, "was_disabled", "Was Disabled", "desc", "global")
 
 	// Re-enable via modal (toggle=true)
@@ -963,7 +962,6 @@ func TestSetSkillEnabledDisablesAndEnablesSkill(t *testing.T) {
 	h.SetAgentSkillRoot(root)
 	writeStandaloneSkill(t, root, "debug_tests", "Debug Tests", "Find and fix tests", "global")
 
-	// Disable the skill
 	disableBody := `{"enabled":false,"scope":"global"}`
 	req := httptest.NewRequest(http.MethodPost, "/skills/debug_tests/enabled", strings.NewReader(disableBody))
 	req.Header.Set("Content-Type", "application/json")
@@ -975,7 +973,6 @@ func TestSetSkillEnabledDisablesAndEnablesSkill(t *testing.T) {
 		t.Fatalf("disable: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Verify the SKILL.md now has enabled: false
 	data, err := os.ReadFile(filepath.Join(root, "skills", "debug_tests", "SKILL.md"))
 	if err != nil {
 		t.Fatalf("read skill after disable: %v", err)
@@ -984,7 +981,6 @@ func TestSetSkillEnabledDisablesAndEnablesSkill(t *testing.T) {
 		t.Fatalf("expected SKILL.md to contain 'enabled: false', got:\n%s", data)
 	}
 
-	// Verify the response shows the Disabled badge
 	body := rec.Body.String()
 	if !strings.Contains(body, "Disabled") {
 		t.Fatalf("expected response to show Disabled badge for disabled skill")
@@ -993,7 +989,6 @@ func TestSetSkillEnabledDisablesAndEnablesSkill(t *testing.T) {
 		t.Fatalf("expected disabled skill to remain visible in management page")
 	}
 
-	// Re-enable the skill
 	enableBody := `{"enabled":true,"scope":"global"}`
 	req2 := httptest.NewRequest(http.MethodPost, "/skills/debug_tests/enabled", strings.NewReader(enableBody))
 	req2.Header.Set("Content-Type", "application/json")
@@ -1052,9 +1047,7 @@ func TestSkillsPageShowsDisabledBadgeAndKebabToggle(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	root := t.TempDir()
 	h.SetAgentSkillRoot(root)
-	// Write an enabled skill
 	writeStandaloneSkill(t, root, "global_enabled", "Enabled Skill", "enabled", "global")
-	// Write a disabled skill directly
 	writeDisabledStandaloneSkill(t, root, "global_disabled", "Disabled Skill", "disabled", "global")
 
 	req := httptest.NewRequest(http.MethodGet, "/skills", nil)
@@ -1085,7 +1078,6 @@ func TestSkillsPageShowsDisabledBadgeAndKebabToggle(t *testing.T) {
 		t.Fatalf("expected data-skill-enabled=true attribute on enabled card")
 	}
 
-	// Enable/Disable buttons should appear in kebab menus
 	if !strings.Contains(body, "setSkillEnabled") {
 		t.Fatalf("expected setSkillEnabled JS call in skill card kebab menu")
 	}
@@ -1167,7 +1159,6 @@ func TestSetSkillAlwaysUse_SetsAlwaysUseFlagInIndex(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Verify SKILLS.md was updated with always_use list
 	indexData, err := os.ReadFile(filepath.Join(root, "skills", "SKILLS.md"))
 	if err != nil {
 		t.Fatalf("read SKILLS.md: %v", err)
@@ -1177,7 +1168,6 @@ func TestSetSkillAlwaysUse_SetsAlwaysUseFlagInIndex(t *testing.T) {
 		t.Fatalf("expected [guidance_skill] in always_use, got %v", meta.AlwaysUse)
 	}
 
-	// Response should show "Always use" badge
 	body := rec.Body.String()
 	if !strings.Contains(body, "Always use") {
 		t.Fatalf("expected response to show 'Always use' badge; got: %s", body)
@@ -1190,7 +1180,6 @@ func TestSetSkillAlwaysUse_RemovesAlwaysUseFlag(t *testing.T) {
 	h.SetAgentSkillRoot(root)
 	writeStandaloneSkill(t, root, "guidance_skill", "Guidance", "project guidance", "global")
 
-	// First set always_use
 	req1 := httptest.NewRequest(http.MethodPost, "/skills/guidance_skill/always_use", strings.NewReader(`{"always_use":true,"scope":"global"}`))
 	req1.Header.Set("Content-Type", "application/json")
 	req1.Header.Set("HX-Request", "true")
@@ -1200,7 +1189,6 @@ func TestSetSkillAlwaysUse_RemovesAlwaysUseFlag(t *testing.T) {
 		t.Fatalf("set: expected 200, got %d: %s", rec1.Code, rec1.Body.String())
 	}
 
-	// Then remove always_use
 	req2 := httptest.NewRequest(http.MethodPost, "/skills/guidance_skill/always_use", strings.NewReader(`{"always_use":false,"scope":"global"}`))
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("HX-Request", "true")

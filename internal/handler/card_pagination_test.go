@@ -347,9 +347,8 @@ func TestCollectionSortMenusUseConsistentDefaultsAndOptions(t *testing.T) {
 	project := tc.CreateProject().WithName("Sort menu contract").Build()
 
 	for _, test := range []struct {
-		name      string
-		path      string
-		forbidden []string
+		name string
+		path string
 	}{
 		{name: "channels", path: "/channels?project_id=" + project.ID},
 		{name: "automations", path: "/automations?project_id=" + project.ID},
@@ -364,9 +363,6 @@ func TestCollectionSortMenusUseConsistentDefaultsAndOptions(t *testing.T) {
 				require.Contains(t, body, `<option value="name_desc">Name Z–A</option>`)
 			} else {
 				require.Contains(t, body, `<option value="name_asc" selected>Name A–Z</option>`)
-			}
-			for _, value := range test.forbidden {
-				require.NotContains(t, body, value)
 			}
 		})
 	}
@@ -1779,7 +1775,6 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
       if (!teardown.aborted || !teardown.disconnected || teardown.staleScrolls !== 0) {
         return fail('direct replacement did not tear down the detached loader');
       }
-      var nextRoot = document.getElementById('agents-container');
       waitForLiveResult();
       return;
     }

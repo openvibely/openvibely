@@ -252,8 +252,6 @@ func TestUpdateProjectSettingsCapabilityAndInheritedDefaultModel(t *testing.T) {
 	require.NotNil(t, resolved)
 	require.Equal(t, model.ID, resolved.ID)
 
-	_, err = db.Projects.GetByID(ctx, project.ID)
-	require.NoError(t, err)
 }
 
 func TestListCapabilitiesExecutorIncludesSelectedMemoryHandles(t *testing.T) {
@@ -1400,7 +1398,6 @@ func TestScheduleTaskRuntimeToolExecutesTypedRequest(t *testing.T) {
 			foreignProject := createProject(t, h, "Foreign Schedule Project "+string(surface))
 			task := createTask(t, h, project.ID, "Schedule directly")
 			require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
-			task.Status = models.StatusCompleted
 			foreignTask := createTask(t, h, foreignProject.ID, "Foreign schedule")
 			handlers := h.chatActionHandlers(
 				streamingResponseParams{ExecID: "typed-schedule-exec", ProjectID: project.ID},
@@ -2681,7 +2678,6 @@ func TestGitHubAuthAndInboxRuntimeToolsUseConfiguredRepository(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	authRepo := db.GitHubAuth
-	h.SetGitHubAuthRepo(authRepo)
 	if err := authRepo.UpsertProjectInbox(ctx, &models.GitHubProjectInbox{ProjectID: project.ID, GitHubLogin: "Dev-Bot", Enabled: true}); err != nil {
 		t.Fatalf("configure github inbox: %v", err)
 	}

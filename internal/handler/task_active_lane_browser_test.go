@@ -130,7 +130,6 @@ func driveActiveLaneNativeDrags(debugPort int, serverURL string, ready <-chan ac
 				return
 			}
 		}
-		return
 	}()
 	return result
 }

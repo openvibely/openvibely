@@ -58,7 +58,6 @@ func TestChatPendingInputs_ExcludesPreparedInFlightSteering(t *testing.T) {
 		t.Skip("no default agent configured")
 	}
 
-	// Create a synthetic active execution backed by the chat task.
 	exec := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: agent.ID,
@@ -69,7 +68,6 @@ func TestChatPendingInputs_ExcludesPreparedInFlightSteering(t *testing.T) {
 		t.Fatalf("create execution: %v", err)
 	}
 
-	// Create a valid pending steering row.
 	steering := &models.ThreadInput{
 		Scope:          models.ThreadInputScopeChat,
 		ProjectID:      p.ID,
@@ -203,7 +201,6 @@ func TestTaskThreadPendingInputs_QueryFailureIsServerError(t *testing.T) {
 }
 
 func TestTaskThreadPendingInputs_ExcludesPreparedInFlightSteering(t *testing.T) {
-	// Regression: prepared/in-flight steering must not appear in the fragment.
 	tc := NewStoreTestContext(t)
 	ctx := context.Background()
 	p := tc.CreateProject().Build()
@@ -506,9 +503,6 @@ func TestQueuedSteerIdleFallback(t *testing.T) {
 				input.Scope = models.ThreadInputScopeChat
 				input.TaskID = ""
 			}
-			oldUploads := uploadsDir
-			uploadsDir = t.TempDir()
-			t.Cleanup(func() { uploadsDir = oldUploads })
 			input.AttachmentSessionID = "00000000000000000000000000000015"
 			pendingDir := filepath.Join(uploadsDir, "chat", "pending", input.AttachmentSessionID)
 			require.NoError(t, os.MkdirAll(pendingDir, 0755))
@@ -650,7 +644,6 @@ func TestTaskSteeringQueuesAfterFinalInputCheck(t *testing.T) {
 		task.GitAutoAction = models.GitCreatePR
 	})
 	run := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) {
-		exec.Status = models.ExecRunning
 		exec.IsFollowup = true
 	})
 	queued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, RunExecutionID: run.ID, Content: "first"}

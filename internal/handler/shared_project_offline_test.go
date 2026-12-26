@@ -154,7 +154,6 @@ func TestSharedProjectTabSurvivesOfflineMachine(t *testing.T) {
 	require.Contains(t, body, "Local shared task")
 	require.NotContains(t, body, "Remote shared task")
 	require.Contains(t, body, `data-pinned-projects="[&#34;`+sharedID+`&#34;]"`, "the open tab is still listed")
-	require.Contains(t, body, `data-project-tab="`+sharedID+`"`)
 	require.Contains(t, body, `aria-selected="true" tabindex="0" data-project-tab="`+sharedID+`"`, "the local copy's page selects the repository tab")
 	require.NotContains(t, body, "data-shared-project-group", "+ list offers no combined entry with one copy")
 	require.Equal(t, 1, strings.Count(body, `data-searchable-selector-id="`+localProject.ID+`"`), "+ lists Foo once")

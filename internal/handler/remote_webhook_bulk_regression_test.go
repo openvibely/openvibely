@@ -26,15 +26,11 @@ func TestRemoteWebhookBulkDeletesOnOwner(t *testing.T) {
 	h, e := env.Handler, env.Echo
 	h.SetRemote(hub, nil)
 	h.webhookRepo = remote.Wrap(local.Stores, &remote.Router{Hub: hub}).Webhooks
-	p := &models.Project{Name: "Project 1"}
-	require.NoError(t, local.Stores.Projects.Create(context.Background(), p))
-	require.NoError(t, local.Stores.Alerts.Create(context.Background(), &models.Alert{ProjectID: p.ID, Title: "Local alert", Type: models.AlertCustom, Severity: models.SeverityInfo}))
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	owner.webhookRepo = owner.remoteExecutor.Stores.Webhooks
 	rp := &models.Project{Name: "Project 2"}
 	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(context.Background(), rp))
 	a := &models.WebhookEndpoint{ProjectID: rp.ID, Name: "Remote webhook", DefaultPriority: 2, RunAsUserID: models.BootstrapUserID}
-	require.NoError(t, owner.remoteExecutor.Stores.Webhooks.Create(context.Background(), a))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote 1"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code)

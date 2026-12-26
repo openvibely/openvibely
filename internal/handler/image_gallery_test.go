@@ -21,7 +21,6 @@ import (
 
 func TestImageGalleryAttachmentAccess(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	useTempUploadsDir(t)
 	p := tc.CreateProject().Build()
 	other := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
@@ -49,7 +48,6 @@ func TestImageGalleryAttachmentAccess(t *testing.T) {
 
 func TestNewTaskMessageImagesRemainInAttachmentPanel(t *testing.T) {
 	h, e, modelsRepo := setupTestHandler(t)
-	useTempUploadsDir(t)
 	project := createProject(t, h, "Gallery first send")
 	other := createProject(t, h, "Other gallery")
 	agent := createAgent(t, modelsRepo, func(a *models.LLMConfig) {
@@ -119,7 +117,6 @@ func TestDeferredTaskImagesRemainAvailable(t *testing.T) {
 	for _, scheduled := range []bool{false, true} {
 		t.Run(fmt.Sprint(scheduled), func(t *testing.T) {
 			h, e, modelsRepo := setupTestHandler(t)
-			useTempUploadsDir(t)
 			project := createProject(t, h, "Gallery first send")
 			other := createProject(t, h, "Other gallery")
 			agent := createAgent(t, modelsRepo)
@@ -188,7 +185,6 @@ func TestSwarmComposerUploadsSurviveCreationAndFollowup(t *testing.T) {
 	for _, category := range []string{"active", "backlog", "scheduled"} {
 		t.Run(category, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
-			useTempUploadsDir(t)
 			project := createProject(t, h, "Swarm uploads")
 			agent := createAgent(t, repo)
 			session := "01234567890123456789012345678901"

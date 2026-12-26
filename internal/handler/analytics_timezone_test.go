@@ -122,5 +122,3 @@ func TestParseUsageFilter_AllRange(t *testing.T) {
 		t.Errorf("expected zero DateTo for range=all, got %v", filter.DateTo)
 	}
 }
-
-// TestParseUsageFilter_GroupByDefault verifies that GroupBy defaults to "day" when not specified.

@@ -10,7 +10,6 @@ import (
 )
 
 func TestPickProjectFolder_Success(t *testing.T) {
-	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
 	h, e, _ := setupTestHandler(t)
 	h.SetProjectFolderPicker(func(ctx context.Context) (string, bool, error) {
 		if runtime.GOOS == "windows" {
@@ -33,7 +32,6 @@ func TestPickProjectFolder_Success(t *testing.T) {
 }
 
 func TestPickProjectFolder_Canceled(t *testing.T) {
-	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
 	h, e, _ := setupTestHandler(t)
 	h.SetProjectFolderPicker(func(ctx context.Context) (string, bool, error) {
 		return "", true, nil
@@ -49,7 +47,6 @@ func TestPickProjectFolder_Canceled(t *testing.T) {
 }
 
 func TestPickProjectFolder_NotImplementedWhenUnavailable(t *testing.T) {
-	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
 	h, e, _ := setupTestHandler(t)
 	h.SetProjectFolderPicker(func(ctx context.Context) (string, bool, error) {
 		return "", false, errProjectFolderPickerUnavailable
@@ -65,7 +62,6 @@ func TestPickProjectFolder_NotImplementedWhenUnavailable(t *testing.T) {
 }
 
 func TestPickProjectFolder_RejectsNonAbsoluteSelection(t *testing.T) {
-	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
 	h, e, _ := setupTestHandler(t)
 	h.SetProjectFolderPicker(func(ctx context.Context) (string, bool, error) {
 		return "relative/path", false, nil
@@ -80,7 +76,6 @@ func TestPickProjectFolder_RejectsNonAbsoluteSelection(t *testing.T) {
 }
 
 func TestPickProjectFolder_LocalModeDisabled(t *testing.T) {
-	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "false")
 	t.Setenv("ENVIRONMENT", "production")
 
 	h, e, _ := setupTestHandler(t)

@@ -70,7 +70,6 @@ func TestHandler_DeleteAgent_RemovesAgentFromList(t *testing.T) {
 		t.Fatal("expected Cindy to be absent from agents list after delete, but found her card in response")
 	}
 
-	// Verify DB row is gone.
 	gone, err := agentRepo.GetByID(t.Context(), agent.ID)
 	if err != nil {
 		t.Fatalf("GetByID after delete: %v", err)
@@ -109,7 +108,6 @@ func TestHandler_DeleteAgent_ProtectedAgentRejected(t *testing.T) {
 		t.Fatalf("expected 403 for protected agent delete, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Agent must still exist in DB.
 	still, err := agentRepo.GetByID(t.Context(), protected.ID)
 	if err != nil {
 		t.Fatalf("GetByID after rejected delete: %v", err)
@@ -142,7 +140,6 @@ func TestHandler_DeleteAgent_DoesNotReappearAfterListAgents(t *testing.T) {
 	h.SetAgentSkillRoot(root)
 	h.SetAgentLibraryMaintenanceService(maintenanceSvc)
 
-	// Create the "Claudia" agent in the DB.
 	agent := &models.Agent{
 		Name:        "Claudia",
 		Key:         "claudia",
@@ -188,7 +185,6 @@ func TestHandler_DeleteAgent_DoesNotReappearAfterListAgents(t *testing.T) {
 		t.Fatal("Claudia reappeared after GET /agents; on-disk SKILLS.md re-created her via SyncRootDeclarations")
 	}
 
-	// DB must not have Claudia.
 	claudia, err := agentRepo.GetByKey(t.Context(), "claudia")
 	if err != nil {
 		t.Fatalf("GetByKey after delete: %v", err)
@@ -197,7 +193,6 @@ func TestHandler_DeleteAgent_DoesNotReappearAfterListAgents(t *testing.T) {
 		t.Fatalf("expected Claudia to be absent from DB after delete, got %+v", claudia)
 	}
 
-	// On-disk directory must also be gone.
 	agentDir := filepath.Join(root, "agents", "claudia")
 	if _, err := os.Stat(agentDir); !os.IsNotExist(err) {
 		t.Fatalf("expected on-disk agent directory to be removed, stat err=%v", err)
@@ -234,7 +229,6 @@ func TestHandler_ListAgents_ProtectedAgentShowsDisabledDelete(t *testing.T) {
 	}
 	body := rec.Body.String()
 
-	// Must show the disabled "Delete (protected)" button.
 	if !strings.Contains(body, "Delete (protected)") {
 		t.Error("expected protected agent to show 'Delete (protected)' disabled button")
 	}
@@ -310,7 +304,6 @@ func TestHandler_DeleteAgent_CleansUpAgentsIndex(t *testing.T) {
 		t.Fatalf("expected ## claudia section in AGENTS.md before delete:\n%s", before)
 	}
 
-	// Persist the agent in DB.
 	agent := &models.Agent{
 		Name:    "Claudia",
 		Key:     "claudia",
@@ -322,10 +315,6 @@ func TestHandler_DeleteAgent_CleansUpAgentsIndex(t *testing.T) {
 		t.Fatalf("create agent: %v", err)
 	}
 
-	// Register routes and DELETE.
-	e.DELETE("/agents/:id", h.DeleteAgent)
-	e.GET("/agents", h.ListAgents)
-
 	req := httptest.NewRequest(http.MethodDelete, "/agents/"+agent.ID, nil)
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
@@ -335,7 +324,6 @@ func TestHandler_DeleteAgent_CleansUpAgentsIndex(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// AGENTS.md must no longer contain the ## claudia section.
 	after, err := os.ReadFile(agentsIndexPath)
 	if err != nil {
 		t.Fatalf("read AGENTS.md after delete: %v", err)
@@ -369,7 +357,6 @@ func TestHandler_DisabledAgentSurvivesListAgents(t *testing.T) {
 	h.SetAgentSkillRoot(root)
 	h.SetAgentLibraryMaintenanceService(maintenanceSvc)
 
-	// Create the agent disabled.
 	agent := &models.Agent{
 		Name:                "Disabled Agent",
 		Key:                 "disabled-agent",
@@ -413,13 +400,11 @@ func TestHandler_DisabledAgentSurvivesListAgents(t *testing.T) {
 
 	body := rec.Body.String()
 
-	// The rendered card must carry data-agent-enabled="false".
 	if !strings.Contains(body, `data-agent-enabled="false"`) {
 		t.Fatalf("expected card with data-agent-enabled=\"false\" after ListAgents, but not found.\nBody excerpt: %s",
 			truncateBody(body, 2000))
 	}
 
-	// Verify the DB row remained disabled.
 	stored, err := agentRepo.GetByKey(t.Context(), "disabled-agent")
 	if err != nil {
 		t.Fatalf("GetByKey after ListAgents: %v", err)
@@ -530,7 +515,6 @@ func TestHandler_DeleteAgent_ProjectScopedRemovesCorrectProjectDirectory(t *test
 	h.SetAgentSkillRoot(globalRoot)
 	h.SetAgentLibraryMaintenanceService(maintenanceSvc)
 
-	// Two projects with distinct temp directories.
 	proj1RepoDir := t.TempDir()
 	proj1 := &models.Project{Name: "Project One", RepoPath: proj1RepoDir}
 	if err := h.projectSvc.Create(t.Context(), proj1); err != nil {
@@ -543,7 +527,6 @@ func TestHandler_DeleteAgent_ProjectScopedRemovesCorrectProjectDirectory(t *test
 		t.Fatalf("create proj2: %v", err)
 	}
 
-	// Write the agent SKILLS.md inside proj2's .openvibely root.
 	proj2Root := filepath.Join(proj2RepoDir, ".openvibely")
 	writeAgentRootSKILLSmd(t, proj2Root, "proj-agent", "Proj Agent", "project two agent")
 
@@ -561,7 +544,6 @@ func TestHandler_DeleteAgent_ProjectScopedRemovesCorrectProjectDirectory(t *test
 		t.Fatalf("expected ## proj-agent in proj2 AGENTS.md before delete:\n%s", before)
 	}
 
-	// Create the project-scoped agent in the DB with ProjectID = proj2.ID.
 	agent := &models.Agent{
 		Name:      "Proj Agent",
 		Key:       "proj-agent",
@@ -574,7 +556,6 @@ func TestHandler_DeleteAgent_ProjectScopedRemovesCorrectProjectDirectory(t *test
 		t.Fatalf("create agent: %v", err)
 	}
 
-	// DELETE with explicit ?project_id=<proj2-id>.
 	req := httptest.NewRequest(http.MethodDelete, "/agents/"+agent.ID+"?project_id="+proj2.ID, nil)
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
@@ -584,7 +565,6 @@ func TestHandler_DeleteAgent_ProjectScopedRemovesCorrectProjectDirectory(t *test
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// DB row must be gone.
 	gone, err := agentRepo.GetByID(t.Context(), agent.ID)
 	if err != nil {
 		t.Fatalf("GetByID after delete: %v", err)
@@ -593,12 +573,10 @@ func TestHandler_DeleteAgent_ProjectScopedRemovesCorrectProjectDirectory(t *test
 		t.Fatalf("expected agent deleted from DB, got %+v", gone)
 	}
 
-	// proj2 agent directory must be removed.
 	if _, err := os.Stat(agentDir); !os.IsNotExist(err) {
 		t.Fatalf("expected proj2 agent directory removed, stat err=%v", err)
 	}
 
-	// proj2 AGENTS.md must no longer have ## proj-agent.
 	after, readErr := os.ReadFile(agentsIndexPath)
 	if readErr != nil && !os.IsNotExist(readErr) {
 		t.Fatalf("read proj2 AGENTS.md after delete: %v", readErr)
@@ -713,7 +691,6 @@ func TestHandler_DeleteAgent_ProjectScopedUsesAgentProjectID(t *testing.T) {
 		t.Fatalf("select owning project: %v", err)
 	}
 
-	// Write the agent's SKILLS.md inside the project's .openvibely root.
 	projectRoot := filepath.Join(projectRepoDir, ".openvibely")
 	writeAgentRootSKILLSmd(t, projectRoot, "project-agent", "Project Agent", "project scoped agent")
 
@@ -722,7 +699,6 @@ func TestHandler_DeleteAgent_ProjectScopedUsesAgentProjectID(t *testing.T) {
 		t.Fatalf("expected agent dir to exist before delete: %v", err)
 	}
 
-	// Create the project-scoped agent in the DB with ProjectID set.
 	agent := &models.Agent{
 		Name:      "Project Agent",
 		Key:       "project-agent",
@@ -750,7 +726,6 @@ func TestHandler_DeleteAgent_ProjectScopedUsesAgentProjectID(t *testing.T) {
 		t.Fatalf("expected project agent directory removed via agent.ProjectID, stat err=%v", err)
 	}
 
-	// DB row must be gone.
 	gone, err := agentRepo.GetByID(t.Context(), agent.ID)
 	if err != nil {
 		t.Fatalf("GetByID after delete: %v", err)

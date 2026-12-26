@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// createTestImage creates a simple test image with the given dimensions and color
 func createTestImage(width, height int, fillColor color.Color) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
 	for y := 0; y < height; y++ {
@@ -34,7 +33,6 @@ func TestChatImageAnalysis_SingleImage(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create an Anthropic agent (supports vision)
 	agent := &models.LLMConfig{
 		Name:        "Claude Sonnet (Vision)",
 		Provider:    models.ProviderTest,
@@ -49,12 +47,6 @@ func TestChatImageAnalysis_SingleImage(t *testing.T) {
 	projects, _ := h.projectSvc.List(ctx)
 	projectID := projects[0].ID
 
-	tmpDir := t.TempDir()
-	oldUploadsDir := uploadsDir
-	uploadsDir = tmpDir
-	defer func() { uploadsDir = oldUploadsDir }()
-
-	// Create a test image
 	imgData := createTestImage(100, 100, color.RGBA{255, 0, 0, 255})
 
 	// Create multipart form with image attachment
@@ -73,7 +65,6 @@ func TestChatImageAnalysis_SingleImage(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
-	// Should return 201 Created
 	assert.Equal(t, http.StatusCreated, rec.Code)
 
 	// Verify chat attachment was created with correct media type
@@ -90,7 +81,6 @@ func TestChatImageAnalysis_SingleImage(t *testing.T) {
 	assert.Equal(t, "image/png", attachments[0].MediaType)
 	assert.True(t, attachments[0].FileSize > 0)
 
-	// Verify file was saved to disk
 	assert.FileExists(t, attachments[0].FilePath)
 
 	// Read the saved file and verify it's valid PNG
@@ -117,12 +107,6 @@ func TestChatImageAnalysis_MultipleImages(t *testing.T) {
 	projects, _ := h.projectSvc.List(ctx)
 	projectID := projects[0].ID
 
-	tmpDir := t.TempDir()
-	oldUploadsDir := uploadsDir
-	uploadsDir = tmpDir
-	defer func() { uploadsDir = oldUploadsDir }()
-
-	// Create multiple test images
 	redImg := createTestImage(50, 50, color.RGBA{255, 0, 0, 255})
 	blueImg := createTestImage(75, 75, color.RGBA{0, 0, 255, 255})
 	greenImg := createTestImage(100, 100, color.RGBA{0, 255, 0, 255})
@@ -227,11 +211,6 @@ func TestChatImageAnalysis_SupportedImageFormats(t *testing.T) {
 			projects, _ := h.projectSvc.List(ctx)
 			projectID := projects[0].ID
 
-			tmpDir := t.TempDir()
-			oldUploadsDir := uploadsDir
-			uploadsDir = tmpDir
-			defer func() { uploadsDir = oldUploadsDir }()
-
 			var buf bytes.Buffer
 			writer := multipart.NewWriter(&buf)
 			writer.WriteField("message", "Analyze this "+tc.mediaType)
@@ -282,12 +261,6 @@ func TestChatImageAnalysis_MixedAttachments(t *testing.T) {
 	projects, _ := h.projectSvc.List(ctx)
 	projectID := projects[0].ID
 
-	tmpDir := t.TempDir()
-	oldUploadsDir := uploadsDir
-	uploadsDir = tmpDir
-	defer func() { uploadsDir = oldUploadsDir }()
-
-	// Create test image and text file
 	imgData := createTestImage(50, 50, color.RGBA{128, 128, 128, 255})
 	textData := []byte("This is a text file with context information.")
 

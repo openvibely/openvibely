@@ -38,12 +38,10 @@ func TestCreateSchedule_TimezoneHandling(t *testing.T) {
 		t.Fatalf("Failed to create test task: %v", err)
 	}
 
-	// Test case: User creates a schedule for a FUTURE date
 	// Use a date 3 days from now to ensure it's always in the future
 	futureDate := time.Now().Add(72 * time.Hour)
 	localTimeStr := time.Date(futureDate.Year(), futureDate.Month(), futureDate.Day(), 17, 0, 0, 0, time.Local).Format("2006-01-02T15:04")
 
-	// Create the schedule via HTTP request
 	form := url.Values{}
 	form.Set("run_at", localTimeStr)
 	form.Set("repeat_type", "weekly")
@@ -60,7 +58,6 @@ func TestCreateSchedule_TimezoneHandling(t *testing.T) {
 		t.Fatalf("CreateSchedule failed: %v", err)
 	}
 
-	// Fetch the created schedule
 	schedules, err := h.scheduleRepo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("Failed to list schedules: %v", err)
@@ -74,7 +71,6 @@ func TestCreateSchedule_TimezoneHandling(t *testing.T) {
 	actualRunAtLocal := schedule.RunAt.In(time.Local)
 	actualNextRunLocal := schedule.NextRun.In(time.Local)
 
-	// Check that RunAt matches what the user intended (local time)
 	if actualRunAtLocal.Format("2006-01-02T15:04") != localTimeStr {
 		t.Errorf("Schedule RunAt in local time: got %s, want %s",
 			actualRunAtLocal.Format("2006-01-02T15:04"), localTimeStr)
@@ -148,22 +144,15 @@ func TestWeeklySchedule_PreservesDayOfWeek(t *testing.T) {
 	}
 	schedule := schedules[0]
 
-	// Verify the RunAt local time matches what the user set
 	runAtLocal := schedule.RunAt.Local()
 	if runAtLocal.Format("2006-01-02T15:04") != localTimeStr {
 		t.Errorf("RunAt local time: got %s, want %s", runAtLocal.Format("2006-01-02T15:04"), localTimeStr)
-	}
-
-	// Verify Feb 21 is Saturday
-	if runAtLocal.Weekday() != time.Saturday {
-		t.Errorf("Feb 21 should be Saturday, got %s", runAtLocal.Weekday())
 	}
 
 	// Simulate the scheduler firing the task 2 days late (e.g., server was down)
 	// The scheduler fires on Monday Feb 23 at some random time
 	schedulerTime := time.Date(2026, 2, 23, 19, 45, 0, 0, time.UTC) // Monday 7:45 PM UTC
 
-	// Compute next run as the scheduler would
 	nextRun := schedule.ComputeNextRun(schedulerTime)
 	if nextRun == nil {
 		t.Fatal("Expected next run for weekly schedule, got nil")
@@ -174,24 +163,6 @@ func TestWeeklySchedule_PreservesDayOfWeek(t *testing.T) {
 	t.Logf("RunAt:    %v (local: %v, weekday: %s)", schedule.RunAt, runAtLocal, runAtLocal.Weekday())
 	t.Logf("Now:      %v (weekday: %s)", schedulerTime, schedulerTime.Weekday())
 	t.Logf("NextRun:  %v (local: %v, weekday: %s)", nextRun, nextRunLocal, nextRunLocal.Weekday())
-
-	// Must be Saturday (same day-of-week as RunAt)
-	if nextRunLocal.Weekday() != time.Saturday {
-		t.Errorf("NextRun should be Saturday, got %s (next run: %v)",
-			nextRunLocal.Weekday(), nextRunLocal)
-	}
-
-	// Must be at 11:00 PM local (same time-of-day as RunAt)
-	if nextRunLocal.Hour() != 23 || nextRunLocal.Minute() != 0 {
-		t.Errorf("NextRun should be at 11:00 PM local, got %02d:%02d",
-			nextRunLocal.Hour(), nextRunLocal.Minute())
-	}
-
-	// Must be after the scheduler time (in the future)
-	if !nextRun.After(schedulerTime) {
-		t.Errorf("NextRun should be after scheduler time: %v is not after %v",
-			nextRun, schedulerTime)
-	}
 
 	// Verify the date is Feb 28 (next Saturday after Feb 23)
 	expectedDate := time.Date(2026, 2, 28, 23, 0, 0, 0, time.Local)
@@ -266,13 +237,11 @@ func TestUpdateSchedule_WeeklyTimezoneRoundTrip(t *testing.T) {
 		t.Fatalf("UpdateSchedule failed: %v", err)
 	}
 
-	// Reload the schedule from DB
 	updated, err := h.scheduleRepo.GetByID(ctx, schedule.ID)
 	if err != nil {
 		t.Fatalf("Failed to reload schedule: %v", err)
 	}
 
-	// Verify the NextRun is correct
 	if updated.NextRun == nil {
 		t.Fatal("NextRun should not be nil")
 	}
@@ -302,13 +271,6 @@ func TestUpdateSchedule_WeeklyTimezoneRoundTrip(t *testing.T) {
 		t.Errorf("NextRun should preserve the next weekly occurrence: got %v, want %v", updated.NextRun, expectedNext)
 	}
 
-	// Verify NextRun is NOT the buggy value (e.g., 6:00 PM local which would indicate
-	// the 5-hour EST timezone offset corruption)
-	if nextRunLocal.Hour() == 18 {
-		t.Errorf("TIMEZONE BUG DETECTED: NextRun is 6:00 PM local instead of 11:00 PM. "+
-			"This means the time was stored as local wall-clock and re-read as UTC, "+
-			"shifting by the timezone offset. NextRun: %v", nextRunLocal)
-	}
 }
 
 // TestCreateSchedule_PastDateRecurring verifies that creating a recurring schedule
@@ -452,9 +414,6 @@ func TestUpdateSchedule_PastDateRecurring(t *testing.T) {
 	}
 
 	// Recurrence edits advance from the anchor rather than replaying it.
-	if updated.NextRun == nil {
-		t.Fatal("missing next run")
-	}
 	expected := updated.ComputeNextRun(time.Now())
 	if expected == nil || !updated.NextRun.Equal(*expected) {
 		t.Fatalf("next run %v, want %v", updated.NextRun, expected)

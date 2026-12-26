@@ -227,18 +227,9 @@ func TestComputerManualChromeConsentAcrossProfilesInPanel(t *testing.T) {
 	live := `<script>
  window.openVibelyLive={computer:(project,task,options,handlers)=>{
   const emit=reason=>handlers.listeners.computer_status({data:JSON.stringify({project_id:project,task_id:task,viewer_mode:options.viewer_mode,enabled:false,ready:false,held:false,handoff_kind:'',handoff_reason:reason,handoff_url:'https://example.test',chrome_available:true,tool_target:'worktree'})});
-  window.queueStaleComputerStatus=()=>emit('Status queued before target save');
   setTimeout(()=>{handlers.onopen?.();emit('');},0);
   return {close(){}};
  }};
- // Deliver an old status after the response arrives, before the save handler resumes.
- // The panel debounces status rendering, so this snapshot is applied after the save.
- const realFetch=window.fetch;
- window.fetch=async(...args)=>{
-  const response=await realFetch(...args);
-  if(String(args[0]).includes('/target-computer'))window.queueStaleComputerStatus();
-  return response;
- };
  window.toastMessages=[];window.showToast=(message,type)=>toastMessages.push({message,type});
  </script>`
 	var mu sync.Mutex

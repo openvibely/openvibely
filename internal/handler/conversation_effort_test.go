@@ -301,7 +301,6 @@ func TestManagedConversationPickerAndOverrides(t *testing.T) {
 		require.Contains(t, options, `data-picker-efforts="high,max"`)
 	}
 	endpoint := "/tasks/" + task.ID + "/thread/model"
-	// Use the same route as the existing composer tests.
 	response := postForm(e, endpoint, url.Values{"agent_id": {agent.ID}, "reasoning_effort": {"max"}})
 	require.Equal(t, http.StatusNoContent, response.Code, response.Body.String())
 	settings, err := h.taskRepo.TaskModelSettings(ctx, task.ID, agent.ID)

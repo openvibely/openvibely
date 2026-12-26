@@ -79,7 +79,6 @@ func TestConversationModelSettingsPreservesResolvedTaskDefault(t *testing.T) {
 	global := createAgent(t, repo, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderOpenAI
 		a.Model = "gpt-6.1-sol"
-		a.IsDefault = true
 	})
 	projectAgent := createAgent(t, repo, func(a *models.LLMConfig) {
 		a.Name = "Project default"

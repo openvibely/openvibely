@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -38,7 +37,6 @@ func TestHandler_RescheduleTask_Simple1AMto2AM(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Create schedule for 1:30 AM
 	scheduleTime := time.Date(time.Now().Year()+1, 1, 14, 1, 30, 0, 0, time.Local).UTC()
 	schedule := &models.Schedule{
 		TaskID:         task.ID,
@@ -47,7 +45,6 @@ func TestHandler_RescheduleTask_Simple1AMto2AM(t *testing.T) {
 		RepeatInterval: 1,
 		Enabled:        true,
 	}
-	schedule.NextRun = &scheduleTime
 	if err := h.scheduleRepo.Create(ctx, schedule); err != nil {
 		t.Fatalf("failed to create schedule: %v", err)
 	}
@@ -55,7 +52,6 @@ func TestHandler_RescheduleTask_Simple1AMto2AM(t *testing.T) {
 	t.Logf("Original schedule time (UTC): %v", schedule.RunAt)
 	t.Logf("Original schedule time (Local): %v", schedule.RunAt.Local())
 
-	// Now drag it to 2 AM on the same day
 	form := url.Values{}
 	form.Set("new_date", scheduleTime.Local().Format(time.DateOnly))
 	form.Set("hour", "2")
@@ -73,12 +69,10 @@ func TestHandler_RescheduleTask_Simple1AMto2AM(t *testing.T) {
 		t.Fatalf("RescheduleTask failed: %v", err)
 	}
 
-	// Check the response
 	if rec.Code != http.StatusNoContent {
 		t.Errorf("expected status %d, got %d", http.StatusNoContent, rec.Code)
 	}
 
-	// Fetch the updated schedule
 	updated, err := h.scheduleRepo.GetByID(ctx, schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to fetch updated schedule: %v", err)
@@ -102,5 +96,4 @@ func TestHandler_RescheduleTask_Simple1AMto2AM(t *testing.T) {
 		t.Errorf("expected date %s, got %s", form.Get("new_date"), actualLocal.Format(time.DateOnly))
 	}
 
-	fmt.Printf("✓ Successfully rescheduled from 1:30 AM to 2:30 AM\n")
 }

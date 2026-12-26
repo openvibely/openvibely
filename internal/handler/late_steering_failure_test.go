@@ -104,7 +104,6 @@ func TestSteeringAttachmentCommitRetriesAfterFailure(t *testing.T) {
 	for _, failure := range []string{"delivery", "second-upload"} {
 		t.Run(failure, func(t *testing.T) {
 			h, _, configs := setupTestHandler(t)
-			useTempUploadsDir(t)
 			ctx := context.Background()
 			agent := createAgent(t, configs)
 			project := createProject(t, h, "Attachment retry")
@@ -159,7 +158,6 @@ func TestSteeringDuplicateFilenamesKeepPreviewPaths(t *testing.T) {
 	for _, category := range []models.TaskCategory{models.CategoryActive, models.CategoryChat} {
 		t.Run(string(category), func(t *testing.T) {
 			h, _, configs := setupTestHandler(t)
-			useTempUploadsDir(t)
 			ctx := context.Background()
 			agent := createAgent(t, configs)
 			agent.Provider = models.ProviderOpenAI
@@ -243,7 +241,6 @@ func TestSteeringAttachmentRefreshFailureKeepsUploadForRetry(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				h, _, configs := setupTestHandler(t)
-				useTempUploadsDir(t)
 				ctx := context.Background()
 				agent := createAgent(t, configs)
 				project := createProject(t, h, "Refresh failure")
@@ -328,7 +325,6 @@ func (s failSteeringAttachmentRefreshStore) ListByTask(ctx context.Context, task
 func TestSteeringAttachmentRefreshFailurePreventsModelCall(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
 	h.workerSvc = nil
-	useTempUploadsDir(t)
 	ctx := context.Background()
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Before send")
@@ -361,7 +357,6 @@ func TestSteeringAttachmentRefreshFailurePreventsModelCall(t *testing.T) {
 func TestOpenAISteeringAttachmentsRefreshBeforeProviderBuildsContext(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
 	h.workerSvc = nil
-	useTempUploadsDir(t)
 	ctx := context.Background()
 	agent := createAgent(t, configs)
 	agent.Provider = models.ProviderOpenAI

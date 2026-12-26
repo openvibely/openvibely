@@ -21,7 +21,6 @@ func TestHandler_RescheduleTask_RecurringTaskPreservesNewTime(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 
-	// Create a project
 	project := &models.Project{
 		Name:        "Test Project",
 		Description: "For testing reschedule",
@@ -30,7 +29,6 @@ func TestHandler_RescheduleTask_RecurringTaskPreservesNewTime(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Create a task with a daily schedule at 3:00 PM
 	task := &models.Task{
 		Title:     "Daily Task",
 		Prompt:    "Test daily task",
@@ -42,7 +40,6 @@ func TestHandler_RescheduleTask_RecurringTaskPreservesNewTime(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Create a daily schedule for 3:00 PM
 	originalTime := time.Date(2026, 2, 20, 15, 0, 0, 0, time.UTC)
 	schedule := &models.Schedule{
 		TaskID:         task.ID,
@@ -55,12 +52,10 @@ func TestHandler_RescheduleTask_RecurringTaskPreservesNewTime(t *testing.T) {
 		t.Fatalf("failed to create schedule: %v", err)
 	}
 
-	// Verify initial schedule
 	if schedule.RunAt.Hour() != 15 {
 		t.Errorf("initial RunAt hour = %d, want 15", schedule.RunAt.Hour())
 	}
 
-	// Reschedule to 5:00 PM on Feb 22
 	newDate := "2026-02-22"
 	newHour := "17"
 
@@ -79,7 +74,6 @@ func TestHandler_RescheduleTask_RecurringTaskPreservesNewTime(t *testing.T) {
 		t.Errorf("expected 204 No Content, got %d", rec.Code)
 	}
 
-	// Verify the schedule was updated
 	updatedSchedule, err := h.scheduleRepo.GetByID(ctx, schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to get updated schedule: %v", err)
@@ -107,7 +101,6 @@ func TestHandler_RescheduleTask_RecurringTaskPreservesNewTime(t *testing.T) {
 		t.Fatal("ComputeNextRun returned nil for daily schedule")
 	}
 
-	// Next run should be 5:00 PM local on Feb 23
 	expectedNextRun := time.Date(2026, 2, 23, 17, 0, 0, 0, time.Local)
 	if !nextRun.Equal(expectedNextRun) {
 		t.Errorf("ComputeNextRun after reschedule = %v (local: %v), want %v",
@@ -156,7 +149,6 @@ func TestHandler_RescheduleTask_OneTimeTask(t *testing.T) {
 		t.Fatalf("failed to create schedule: %v", err)
 	}
 
-	// Reschedule to 5:00 PM on Feb 22
 	expected := time.Date(year, 2, 22, 17, 0, 0, 0, time.Local)
 	newDate := expected.Format(time.DateOnly)
 	newHour := "17"
@@ -176,7 +168,6 @@ func TestHandler_RescheduleTask_OneTimeTask(t *testing.T) {
 		t.Errorf("expected 204 No Content, got %d", rec.Code)
 	}
 
-	// Verify the schedule was updated
 	updatedSchedule, err := h.scheduleRepo.GetByID(ctx, schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to get updated schedule: %v", err)
@@ -187,7 +178,6 @@ func TestHandler_RescheduleTask_OneTimeTask(t *testing.T) {
 		t.Errorf("after reschedule, RunAt = %v (local: %v), want %v", updatedSchedule.RunAt, updatedSchedule.RunAt.Local(), expected)
 	}
 
-	// Verify NextRun was also updated
 	if updatedSchedule.NextRun == nil {
 		t.Fatal("NextRun is nil after reschedule")
 	}
@@ -195,7 +185,6 @@ func TestHandler_RescheduleTask_OneTimeTask(t *testing.T) {
 		t.Errorf("after reschedule, NextRun = %v (local: %v), want %v", updatedSchedule.NextRun, updatedSchedule.NextRun.Local(), expected)
 	}
 
-	// Verify ComputeNextRun returns nil for one-time tasks
 	nextRun := updatedSchedule.ComputeNextRun(expected)
 	if nextRun != nil {
 		t.Errorf("ComputeNextRun for one-time task = %v, want nil", nextRun)
@@ -217,7 +206,6 @@ func TestHandler_RescheduleTask_DoesNotChangeTaskStatus(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Test with various initial task statuses to ensure none are changed
 	for _, initialStatus := range []models.TaskStatus{
 		models.StatusPending,
 		models.StatusCompleted,
@@ -267,7 +255,6 @@ func TestHandler_RescheduleTask_DoesNotChangeTaskStatus(t *testing.T) {
 				t.Fatalf("expected 204, got %d", rec.Code)
 			}
 
-			// Verify task status was NOT changed
 			updatedTask, err := h.taskSvc.GetByID(ctx, task.ID)
 			if err != nil {
 				t.Fatalf("failed to get task: %v", err)
@@ -344,7 +331,6 @@ func TestHandler_RescheduleTask_DoesNotSubmitToWorker(t *testing.T) {
 		t.Errorf("task status = %s, want completed; reschedule should not trigger execution", updatedTask.Status)
 	}
 
-	// Verify the worker queue is empty (no task was submitted)
 	if h.workerSvc.QueueSize() != 0 {
 		t.Errorf("worker queue size = %d, want 0; reschedule should not submit tasks", h.workerSvc.QueueSize())
 	}
@@ -376,7 +362,6 @@ func TestHandler_RescheduleTask_PastTimeAdjustsToNextOccurrence(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Create a daily schedule
 	schedule := &models.Schedule{
 		TaskID:         task.ID,
 		RunAt:          time.Now().Add(24 * time.Hour), // Tomorrow
@@ -388,7 +373,6 @@ func TestHandler_RescheduleTask_PastTimeAdjustsToNextOccurrence(t *testing.T) {
 		t.Fatalf("failed to create schedule: %v", err)
 	}
 
-	// Drag to a past date (1 week ago) at 4:00 PM
 	pastDate := time.Now().AddDate(0, 0, -7).Format("2006-01-02")
 	formData := url.Values{}
 	formData.Set("new_date", pastDate)
@@ -405,7 +389,6 @@ func TestHandler_RescheduleTask_PastTimeAdjustsToNextOccurrence(t *testing.T) {
 		t.Fatalf("expected 204, got %d", rec.Code)
 	}
 
-	// Verify the schedule's NextRun was adjusted to a FUTURE time
 	updatedSchedule, err := h.scheduleRepo.GetByID(ctx, schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to get schedule: %v", err)
@@ -421,12 +404,10 @@ func TestHandler_RescheduleTask_PastTimeAdjustsToNextOccurrence(t *testing.T) {
 		t.Errorf("Drag/drop to past time should adjust NextRun to next future occurrence, not trigger immediate execution")
 	}
 
-	// Verify the hour is preserved (4:00 PM local time)
 	if updatedSchedule.NextRun.Local().Hour() != 16 {
 		t.Errorf("NextRun local hour = %d, want 16 (hour from drag should be preserved)", updatedSchedule.NextRun.Local().Hour())
 	}
 
-	// Verify task status is still completed (not reset to pending)
 	updatedTask, err := h.taskSvc.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
@@ -439,7 +420,6 @@ func TestHandler_RescheduleTask_PastTimeAdjustsToNextOccurrence(t *testing.T) {
 // TestScheduler_NoTimeDrift verifies that the scheduler doesn't cause time drift
 // when executing recurring tasks
 func TestScheduler_NoTimeDrift(t *testing.T) {
-	// Create a daily schedule for 3:00 PM
 	runAt := time.Date(2026, 2, 20, 15, 0, 0, 0, time.UTC)
 	schedule := &models.Schedule{
 		TaskID:         "test-task",
@@ -475,7 +455,6 @@ func TestScheduler_NoTimeDrift(t *testing.T) {
 		if nextRun == nil {
 			t.Fatalf("iteration %d: unexpected nil next run", i)
 		}
-		// Time should always be 3:00 PM
 		if nextRun.Hour() != 15 || nextRun.Minute() != 0 || nextRun.Second() != 0 {
 			t.Errorf("iteration %d: time drifted to %02d:%02d:%02d, want 15:00:00",
 				i, nextRun.Hour(), nextRun.Minute(), nextRun.Second())
