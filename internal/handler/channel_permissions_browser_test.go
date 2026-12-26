@@ -232,7 +232,18 @@ const permissionBrowserEnd = `
 })();</script>`
 
 func TestChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
-	runChannelPermissionsBrowser(t, `
+	for _, both := range []bool{false, true} {
+		t.Run(fmt.Sprintf("automation=%t", both), func(t *testing.T) {
+			runChannelPermissionsBrowser(t, fmt.Sprintf(`
+  const both = %t;
+  if (both) {
+   const builder=document.createElement('div');
+   builder.hidden=true;
+   builder.dataset.automationYamlBuilder='';
+   builder.hasUnsavedAutomationChanges=()=>true;
+   builder.automationDraftForCopy=()=>({yaml:'name: draft',edits:'name: renamed'});
+   document.body.append(builder);
+  }
   sourceFilter('List overridden','All');
   click('Actions');q('.cp-field').click();click('Allow');await wait(()=>!q('[data-save]').hidden);
   const originalFetch = window.fetch;
@@ -242,7 +253,10 @@ func TestChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
   await window.refreshAccount();
   const warning=document.getElementById('workspace-draft-dialog');
   assert(warning.matches(':modal'),'workspace is still interactive');
-  const copy=warning.querySelector('textarea');
+  const visible=Array.from(warning.querySelectorAll('textarea')).filter(field=>field.getClientRects().length);
+  assert(visible.length===(both?3:1) && visible.every(field=>field.readOnly),'missing draft fields');
+  if (both) assert(visible[0].value==='name: draft' && visible[1].value==='name: renamed','missing automation edits');
+  const copy=visible.at(-1);
   assert(copy.readOnly && copy.value.includes('Discord') && copy.value.includes('account00') && copy.value.includes('Allow'),'missing changes '+copy.value);
   assert(!warning.dispatchEvent(new Event('cancel',{cancelable:true})),'dismissed into old workspace');
   await window.refreshAccount();
@@ -250,7 +264,9 @@ func TestChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
   window.addEventListener('beforeunload',event=>{sessionStorage.leave=event.defaultPrevented?'blocked':'confirmed'});
   warning.querySelector('button').click();
   return;
- `)
+ `, both))
+		})
+	}
 }
 
 func TestChannelPermissionsBrowserFilteredBulk(t *testing.T) {

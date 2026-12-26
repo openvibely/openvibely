@@ -1490,8 +1490,17 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
             <div class="modal-box space-y-4">
                 <h2 id="workspace-draft-title" class="text-lg font-semibold">Organization changed in another window</h2>
                 <p>Copy your unsaved changes before continuing. Leaving this page will discard them.</p>
-                <textarea readonly class="textarea textarea-bordered w-full font-mono" rows="9" aria-label="Automation YAML" autofocus></textarea>
-                <textarea readonly hidden class="textarea textarea-bordered w-full" aria-label="Edited fields"></textarea>
+                <div class="grid gap-4">
+                    <label>Automation YAML
+                        <textarea readonly class="textarea textarea-bordered w-full font-mono" rows="9"></textarea>
+                    </label>
+                    <label>Edited automation fields
+                        <textarea readonly class="textarea textarea-bordered w-full"></textarea>
+                    </label>
+                    <label>Channel permission changes
+                        <textarea readonly class="textarea textarea-bordered w-full" rows="5"></textarea>
+                    </label>
+                </div>
                 <div class="modal-action"><button type="button" class="btn btn-primary">Discard changes and continue</button></div>
             </div>
         </dialog>
@@ -1639,20 +1648,22 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const builder = document.querySelector('[data-automation-yaml-builder]');
                         const permissions = document.querySelector('[data-permissions]');
                         const permissionDraft = permissions?.permissionDraftForCopy?.();
-                        if (!permissionDraft && !builder?.hasUnsavedAutomationChanges?.()) return enterWorkspace();
-                        const draft = permissionDraft ? null : builder.automationDraftForCopy();
-                        const [text, edits] = warning.querySelectorAll('textarea');
-                        text.setAttribute('aria-label', permissionDraft ? 'Channel permission changes' : 'Automation YAML');
-                        text.value = permissionDraft || draft.yaml;
-                        edits.hidden = !draft?.edits;
+                        const draft = builder?.hasUnsavedAutomationChanges?.() ? builder.automationDraftForCopy() : null;
+                        if (!permissionDraft && !draft) return enterWorkspace();
+                        const [yaml, edits, channels] = warning.querySelectorAll('textarea');
+                        yaml.value = draft?.yaml || '';
                         edits.value = draft?.edits || '';
+                        channels.value = permissionDraft || '';
+                        for (const field of [yaml, edits, channels]) {
+                            field.parentElement.hidden = !field.value;
+                        }
                         warning.oncancel = event => event.preventDefault();
                         warning.querySelector('button').onclick = () => {
                             if (permissionDraft) permissions.discardForWorkspaceChange();
                             enterWorkspace();
                         };
                         warning.showModal();
-                        text.select();
+                        warning.querySelector('label:not([hidden]) textarea')?.select();
                     }
                     window.addEventListener('pageshow', event => { if (event.persisted) window.refreshAccount(); });
                     window.addEventListener('live-transport-disconnected', () => {
