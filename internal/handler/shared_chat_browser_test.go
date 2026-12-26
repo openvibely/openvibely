@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -168,13 +167,5 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/chat?project_id="+url.QueryEscape(shared.ID))
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(50 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	runLivePage(t, chrome, server.URL+"/chat?project_id="+url.QueryEscape(shared.ID), result, 50*time.Second)
 }

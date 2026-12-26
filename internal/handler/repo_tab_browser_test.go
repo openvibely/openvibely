@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -84,15 +83,7 @@ func TestOneCopyRepoUsesOneTabInChrome(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+foo.ID)
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(50 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	runLivePage(t, chrome, server.URL+"/tasks?project_id="+foo.ID, result, 50*time.Second)
 }
 
 func TestOpenPageFollowsRemoteServerInChrome(t *testing.T) {
@@ -182,15 +173,7 @@ func TestOpenPageFollowsRemoteServerInChrome(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+tab)
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(80 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	runLivePage(t, chrome, server.URL+"/tasks?project_id="+tab, result, 80*time.Second)
 }
 
 func TestRemoteTextLinksGetServerOnClickInChrome(t *testing.T) {
@@ -247,13 +230,5 @@ func TestRemoteTextLinksGetServerOnClickInChrome(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+foo.ID)
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(50 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	runLivePage(t, chrome, server.URL+"/tasks?project_id="+foo.ID, result, 50*time.Second)
 }

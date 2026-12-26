@@ -540,21 +540,28 @@ func runLiveBrowser(t *testing.T, chrome, target string, app http.Handler) {
 		app.ServeHTTP(w, r)
 	}))
 	defer server.Close()
+	runLivePage(t, chrome, server.URL+target, result, 45*time.Second)
+}
+
+// Each fixture owns its server and result channel. Only the Chrome launch
+// flags and result protocol are shared.
+func runLivePage(t *testing.T, chrome, url string, result <-chan string, timeout time.Duration) {
+	t.Helper()
 	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900")
 	waitForResult := func() {
 		t.Helper()
 		select {
 		case got := <-result:
 			require.Equal(t, "pass", got)
-		case <-time.After(45 * time.Second):
+		case <-time.After(timeout):
 			t.Fatal("browser timed out")
 		}
 	}
 	if batchedLivePage != nil {
-		batchedLivePage(t, cmd, server.URL+target, waitForResult)
+		batchedLivePage(t, cmd, url, waitForResult)
 		return
 	}
-	cmd.Args = append(cmd.Args, server.URL+target)
+	cmd.Args = append(cmd.Args, url)
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	defer stopHandlerBrowserProcess(t, cmd)
 	waitForResult()
