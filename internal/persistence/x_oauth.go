@@ -9,8 +9,28 @@ import (
 
 const XCleanupRejected = "X rejected subscription removal"
 
+// XSettings contains only the management edits staged for an existing grant.
+type XSettings struct {
+	Enabled       *bool
+	Assignments   []XAssignmentEdit
+	AddAuthors    []XAuthor
+	RemoveAuthors []string // Existing authorization row IDs, scoped to the source project.
+}
+
+type XAuthor struct {
+	XUserID, Username, ApplicationUserID string
+}
+
+type XAssignmentEdit struct {
+	Project         string
+	Revision        int64
+	Active, Default bool
+}
+
 // Only ciphertext crosses the storage boundary. Amounts are micro-USD.
 type XGrant struct {
+	Settings                                               *XSettings `json:"-"`
+	PendingAppCap                                          int64      `json:"-"` // Optional shared limit change committed with reauthorization.
 	C                                                      channel.Connection
 	App, Token                                             []byte `json:"-"`
 	Version, AppCap, Cap, Estimate, Used, AppUsed, LastGap int64
@@ -50,6 +70,7 @@ type XStore interface {
 	oauthrefresh.LeaseStore
 	XAdmin(context.Context, string, string) (string, error)
 	XApp(context.Context, string, string) ([]byte, int64, error)
+	XSaveSettings(context.Context, string, XGrant) error
 	XSetAppCap(context.Context, string, XGrant, int64) error
 	XRotateApp(context.Context, string, XGrant, []byte) error
 	XLoad(context.Context, string) (XGrant, error)

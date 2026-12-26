@@ -5,18 +5,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"strings"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 func conversationTestRepo(t *testing.T) (*sql.DB, *ExecutionRepo, models.ConversationOwner) {
 	t.Helper()
 	db := testutil.NewTestDB(t)
 	task := &models.Task{ProjectID: "default", Title: "conversation", Prompt: "test", Category: models.CategoryBacklog, Status: models.StatusPending}
-	if err := NewTaskRepo(db, nil).Create(context.Background(), task); err != nil {
+	if err := NewTaskRepo(db, nil).Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("INSERT INTO executions(id,task_id,status,prompt_sent) VALUES('conversation-test',?,'running','test')", task.ID); err != nil {
@@ -31,7 +33,7 @@ func conversationChange(id, item, payload string) models.ConversationChange {
 
 func TestConversationChangesCursorAndRevision(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	first := conversationChange("first", "tool", `{"results":["one"]}`)
 	written, err := repo.AppendConversationChanges(ctx, owner, []models.ConversationChange{first})
 	if err != nil {
@@ -73,7 +75,7 @@ func TestConversationChangesCursorAndRevision(t *testing.T) {
 
 func TestConversationChangesBatchRollbackAndLaneIsolation(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	good := conversationChange("good", "visible", `{"text":"hello 世界"}`)
 	bad := conversationChange("bad", "absent", `{"text":"oops"}`)
 	bad.Operation = models.ConversationAppend
@@ -116,7 +118,7 @@ func TestConversationChangesBatchRollbackAndLaneIsolation(t *testing.T) {
 func TestConversationCheckpointTransaction(t *testing.T) {
 	db, repo, _ := conversationTestRepo(t)
 	createCheckpointTask(t, db, "test-scope")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	if err := repo.UpsertChatCompactionCheckpoint(ctx, models.ChatCompactionCheckpoint{ScopeType: "task", ScopeID: "test-scope"}); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +181,7 @@ func TestConversationCatchupUsesSequenceIndex(t *testing.T) {
 
 func TestConversationPagePartialAndFinalizedItems(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	c := conversationChange("create", "message", `{"type":"markdown","text":"Hello "}`)
 	changes, err := repo.AppendConversationChanges(ctx, owner, []models.ConversationChange{c})
 	if err != nil {
@@ -233,7 +235,7 @@ func TestConversationPagePartialAndFinalizedItems(t *testing.T) {
 
 func TestConversationPageGenerationAndKeyset(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	a := conversationChange("a", "a", `{"text":"first"}`)
 	b := conversationChange("b", "b", `{"text":"second"}`)
 	replacement := conversationChange("new", "a", `{"text":"replacement"}`)
@@ -266,7 +268,7 @@ func TestConversationPageGenerationAndKeyset(t *testing.T) {
 
 func TestConversationAppendRejectsNonText(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	c := conversationChange("first", "tool", `{"type":"tool","results":[]}`)
 	result, err := repo.AppendConversationChanges(ctx, owner, []models.ConversationChange{c})
 	if err != nil {
@@ -293,4 +295,65 @@ func createCheckpointTask(t *testing.T, db *sql.DB, id string) {
 	if _, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES(?,'default','checkpoint owner')`, id); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestExecutionConversationAccess(t *testing.T) {
+	db, repo, owner := conversationTestRepo(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member'),('second','member','owner');
+ INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	actor := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	item := conversationChange("first", "answer", `{"text":"private"}`)
+	item.Lane = models.ConversationProvider
+	saved, err := repo.AppendConversationChanges(actor, owner, []models.ConversationChange{item})
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO execution_stream_text(execution_id,end_offset,text) VALUES(?,7,'pending')`, owner.ExecutionID)
+	require.NoError(t, err)
+	edit := item
+	edit.MutationID = "replace"
+	edit.PreviousRevision = saved[0].Sequence
+	edit.Payload = []byte(`{"text":"changed"}`)
+	check := func(ctx context.Context, visible bool) {
+		t.Helper()
+		changes, err := repo.ReadConversationChanges(ctx, owner, item.Lane, 0, 10)
+		require.NoError(t, err)
+		heads, err := repo.ReadConversationHeads(ctx, owner, item.Lane, 0)
+		require.NoError(t, err)
+		page, err := repo.ReadConversationPage(ctx, owner, item.Lane, 0, -1, "", 10)
+		require.NoError(t, err)
+		revision, err := repo.ConversationRevision(ctx, owner, item.Lane, item.ItemID, 0)
+		require.NoError(t, err)
+		if visible {
+			require.Len(t, changes, 1)
+			require.Len(t, heads, 1)
+			require.Equal(t, saved[0].Sequence, page.Cursor)
+			require.Equal(t, page.Cursor, revision)
+		} else {
+			require.Empty(t, changes)
+			require.Empty(t, heads)
+			require.Empty(t, page.Items)
+			require.Zero(t, page.Cursor)
+			require.Zero(t, revision)
+		}
+		display, err := repo.ReadConversationPage(ctx, owner, models.ConversationDisplay, 0, -1, "", 10)
+		require.NoError(t, err)
+		require.Equal(t, visible, len(display.Items) > 0)
+		_, err = repo.AppendConversationChanges(ctx, owner, []models.ConversationChange{edit})
+		require.ErrorIs(t, err, persistence.ErrProjectDenied)
+		_, err = repo.AppendEncodedReplayChanges(ctx, owner, []models.ConversationChange{edit})
+		require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	}
+	check(t.Context(), false)
+	check(persistence.WithMaintenanceOrg(t.Context(), "second"), false)
+	check(models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: "second"}), false)
+	_, err = db.Exec(`UPDATE project_members SET role='viewer' WHERE user_id='member'`)
+	require.NoError(t, err)
+	check(actor, true)
+	_, err = db.Exec(`DELETE FROM org_memberships WHERE user_id='member'`)
+	require.NoError(t, err)
+	check(actor, false)
+	_, err = repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, []models.ConversationChange{edit})
+	require.NoError(t, err)
 }

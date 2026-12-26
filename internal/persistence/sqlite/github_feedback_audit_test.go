@@ -24,7 +24,7 @@ func TestGitHubFeedbackAuditFailureRollsBackQueue(t *testing.T) {
 	execution := models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "forward feedback"}
 	require.NoError(t, NewExecutionRepo(db).Create(ctx, &execution))
 	legacy := models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "legacy"}
-	require.NoError(t, NewExecutionRepo(db).Create(t.Context(), &legacy))
+	require.NoError(t, NewExecutionRepo(db).Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &legacy))
 	for _, source := range []models.GitHubFeedbackExecution{
 		{TaskID: "other-task", ExecutionID: execution.ID, RequireIdentity: true},
 		{TaskID: task.ID, ExecutionID: "missing", RequireIdentity: true},

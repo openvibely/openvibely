@@ -743,7 +743,7 @@ func TestInitialTaskAndFollowupShareTransportScope(t *testing.T) {
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
 	execRepo := storeEnv.Stores.Executions
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	task := &models.Task{
 		ProjectID: "default", Title: "Transport reuse", Category: models.CategoryActive,
 		Status: models.StatusPending, Prompt: "test",

@@ -28,7 +28,7 @@ func TestSkillsPageListsGlobalAndProjectStandaloneSkillCards(t *testing.T) {
 	h.SetAgentSkillRoot(globalRoot)
 	project := createProject(t, h, "Skills Project")
 	project.RepoPath = projectRepoPath
-	if err := h.projectRepo.Update(context.Background(), project); err != nil {
+	if err := h.projectRepo.Update(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("update project repo path: %v", err)
 	}
 
@@ -275,7 +275,7 @@ func TestDeleteGlobalSkillUsesTargetScopeOnUnfilteredProjectPage(t *testing.T) {
 	h.SetAgentSkillRoot(globalRoot)
 	project := createProject(t, h, "Global Skill Delete Project")
 	project.RepoPath = projectRepoPath
-	require.NoError(t, h.projectRepo.Update(t.Context(), project))
+	require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), project))
 	writeStandaloneSkill(t, globalRoot, "global_delete", "Global Delete", "Delete from global root", "global")
 	projectSkillRoot := filepath.Join(projectRepoPath, ".openvibely")
 	writeStandaloneSkill(t, projectSkillRoot, "global_delete", "Project Survivor", "Keep the project package", "project")
@@ -300,7 +300,7 @@ func TestDeleteProjectSkillClearsOnlyProjectAlwaysUsePreference(t *testing.T) {
 	h.SetAgentSkillRoot(globalRoot)
 	project := createProject(t, h, "Project Skill Delete Preference Project")
 	project.RepoPath = projectRepoPath
-	require.NoError(t, h.projectRepo.Update(t.Context(), project))
+	require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), project))
 	projectRoot := filepath.Join(projectRepoPath, ".openvibely")
 	writeStandaloneSkill(t, globalRoot, "shared_delete", "Global Shared", "global package", "global")
 	writeStandaloneSkill(t, projectRoot, "shared_delete", "Project Shared", "project package", "project")
@@ -333,7 +333,7 @@ func TestDeleteSkillRemovesStandaloneSkillAndReturnsCards(t *testing.T) {
 	h.SetAgentSkillRoot(root)
 	project := createProject(t, h, "Delete Skill Analytics Project")
 	project.RepoPath = t.TempDir()
-	require.NoError(t, h.projectRepo.Update(t.Context(), project))
+	require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), project))
 	writeStandaloneSkill(t, root, "debug_tests", "Debug Tests", "Find and fix tests", "global")
 	indexPath := filepath.Join(root, "skills", "SKILLS.md")
 	require.NoError(t, agentlibrary.SetSkillAlwaysUse(indexPath, "debug_tests", true))
@@ -417,7 +417,7 @@ func TestDeleteSkillUsesSharedIndexCleanupSemantics(t *testing.T) {
 			h.SetAgentSkillRoot(root)
 			project := createProject(t, h, "Shared Skill Index Cleanup Project")
 			project.RepoPath = t.TempDir()
-			require.NoError(t, h.projectRepo.Update(t.Context(), project))
+			require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), project))
 			writeStandaloneSkill(t, root, "verify", "Verify", "checks changes", "global")
 			indexPath := filepath.Join(root, "skills", "SKILLS.md")
 			if tt.missingIndex {
@@ -467,7 +467,7 @@ func TestDeleteSkillsBulkUsesScopeSpecificIndexCleanup(t *testing.T) {
 	h.SetAgentSkillRoot(globalRoot)
 	project := createProject(t, h, "Bulk Skill Index Cleanup Project")
 	project.RepoPath = projectRepoPath
-	require.NoError(t, h.projectRepo.Update(t.Context(), project))
+	require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), project))
 
 	writeStandaloneSkill(t, globalRoot, "shared_skill", "Global Shared", "global", "global")
 	writeStandaloneSkill(t, globalRoot, "global_keep", "Global Keep", "global", "global")
@@ -655,7 +655,7 @@ func TestSkillDetailLoadsProjectOverrideForSelectedScope(t *testing.T) {
 	h.SetAgentSkillRoot(globalRoot)
 	project := createProject(t, h, "Skills Override Project")
 	project.RepoPath = projectRepoPath
-	if err := h.projectRepo.Update(context.Background(), project); err != nil {
+	if err := h.projectRepo.Update(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("update project repo path: %v", err)
 	}
 	projectRoot := filepath.Join(projectRepoPath, ".openvibely")
@@ -1387,7 +1387,7 @@ func TestSetBundledSkillEnabledPreservesPackageAndSurvivesSync(t *testing.T) {
 				require.NoError(t, err)
 				_, present := catalog.Lookup(key)
 				require.Equal(t, enabled, present)
-				c := e.NewContext(httptest.NewRequest(http.MethodGet, "/skills", nil), httptest.NewRecorder())
+				c := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/skills", nil)), httptest.NewRecorder())
 				cards, err := h.listStandaloneSkills(c)
 				require.NoError(t, err)
 				found := false
@@ -1399,7 +1399,7 @@ func TestSetBundledSkillEnabledPreservesPackageAndSurvivesSync(t *testing.T) {
 				}
 				require.True(t, found)
 				detailRec := httptest.NewRecorder()
-				detailContext := e.NewContext(httptest.NewRequest(http.MethodGet, "/skills/"+key+"?scope=global", nil), detailRec)
+				detailContext := e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/skills/"+key+"?scope=global", nil)), detailRec)
 				detailContext.SetParamNames("skill")
 				detailContext.SetParamValues(key)
 				require.NoError(t, h.GetSkillDetail(detailContext))

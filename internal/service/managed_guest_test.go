@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -40,7 +41,7 @@ func guestStore(t *testing.T, store persistence.LLMConfigStore) guestTestStore {
 }
 
 func TestManagedGuestBootstrapLifecycle(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	path := filepath.Join(t.TempDir(), "guest.db")
 	backend := teststores.OpenBackend(t, path, nil)
 	repo := guestStore(t, backend.Stores().LLMConfigs)
@@ -79,7 +80,13 @@ func TestManagedGuestBootstrapLifecycle(t *testing.T) {
 			return guestResponse(500, `{}`), nil
 		}
 	})}
-	require.Error(t, SyncManagedGuest(ctx, repo, client))
+	// Exercise the full 503 retry path without sleeping through the backoff.
+	retryCtx := httpretry.WithRetryTimer(ctx, func(time.Duration) <-chan time.Time { return time.After(0) })
+	require.Error(t, SyncManagedGuest(retryCtx, repo, client))
+	acquired, err := repo.TryAcquireOAuthRefreshLease(ctx, id, "next-refresh", time.Now(), time.Minute)
+	require.NoError(t, err)
+	require.True(t, acquired, "guest refresh must release its lease before discovery retries")
+	require.NoError(t, repo.ReleaseOAuthRefreshLease(ctx, id, "next-refresh"))
 	stored, err := repo.GetByID(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, token, stored.OAuthAccessToken)
@@ -157,7 +164,7 @@ func TestManagedGuestBootstrapLifecycle(t *testing.T) {
 }
 
 func TestManagedGuestPreservesExistingConfiguration(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := guestStore(t, teststores.New(t).LLMConfigs)
 	teststores.ClearLLMConfigs(t, repo)
 	cfg := &models.LLMConfig{Name: "Existing", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "secret", Model: "test"}
@@ -188,7 +195,7 @@ func TestManagedGuestPreservesExistingConfiguration(t *testing.T) {
 }
 
 func TestManagedGuestReadyOnFirstAttempt(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := guestStore(t, teststores.New(t).LLMConfigs)
 	teststores.ClearLLMConfigs(t, repo)
 	require.NoError(t, repo.BootstrapManagedGuest(ctx))
@@ -222,7 +229,7 @@ func TestManagedGuestEarlyRenewalWithCachedCatalog(t *testing.T) {
 		{"revoked near expiry", 4 * time.Minute, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			repo := guestStore(t, teststores.New(t).LLMConfigs)
 			teststores.ClearLLMConfigs(t, repo)
 			require.NoError(t, repo.BootstrapManagedGuest(ctx))

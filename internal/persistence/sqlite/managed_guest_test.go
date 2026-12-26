@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -13,7 +14,7 @@ func TestManagedGuestUpgradeDefault(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	for _, model := range []string{"free", "account-model"} {
 		t.Run(model, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			_, err := db.Exec(`DELETE FROM agent_configs`)
 			require.NoError(t, err)
@@ -54,7 +55,7 @@ func TestManagedGuestUpgradeDefault(t *testing.T) {
 }
 
 func TestBuiltinOpenVibelyReusesConnection(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
 	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "existing"}
@@ -80,7 +81,7 @@ func TestBuiltinOpenVibelyReusesConnection(t *testing.T) {
 
 func TestBuiltinOpenVibelyCreatesGuestAfterPreviousRemoval(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	_, err := db.Exec(`DELETE FROM agent_configs`)
 	require.NoError(t, err)
@@ -109,7 +110,7 @@ func TestBuiltinOpenVibelyWithoutGuestAccess(t *testing.T) {
 				t.Setenv("OPENVIBELY_HOSTED_CONTROL_URL", "https://openvibely.ai")
 				t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "test-workspace-secret")
 			}
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewLLMConfigRepo(db)
 			require.NoError(t, repo.BootstrapManagedProvider(ctx, false))

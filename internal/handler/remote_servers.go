@@ -37,15 +37,16 @@ var (
 // in remoteSessionsSettingKey so a restart reconnects without the password,
 // which is never stored.
 type remoteSession struct {
-	authorize func(context.Context, http.Header) error
-	jar       *remoteJar
-	base      *url.URL
-	username  string
-	user      string
-	at        time.Time
-	expired   bool
-	key       remoteSessionKey
-	stop      context.CancelFunc
+	managedOrg string
+	authorize  func(context.Context, http.Header) error
+	jar        *remoteJar
+	base       *url.URL
+	username   string
+	user       string
+	at         time.Time
+	expired    bool
+	key        remoteSessionKey
+	stop       context.CancelFunc
 }
 
 // remoteJar records the remote's cookie lifetime and reports every cookie
@@ -235,7 +236,7 @@ func (r *remoteSessions) put(userID, serverID string, s *remoteSession) {
 // dropServer either fails current or is followed by dropServer removing s.
 func (r *remoteSessions) connect(userID, serverID string, s *remoteSession, current func() bool) bool {
 	r.Lock()
-	if !current() {
+	if userID == "" || !current() {
 		r.Unlock()
 		return false
 	}
@@ -331,24 +332,26 @@ func (r *remoteSessions) store(key remoteSessionKey) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	owner := remote.SessionPrincipal(key.userID)
+	ctx = persistence.WithMaintenanceOrg(ctx, owner.OrgID)
 	all, err := loadStoredRemoteSessions(ctx, settings)
 	if err != nil {
 		applog.Infof("[remote] load saved sessions: %v", err)
 		return
 	}
 	if record == nil {
-		if _, ok := all[key.userID][key.serverID]; !ok {
+		if _, ok := all[owner.UserID][key.serverID]; !ok {
 			return
 		}
-		delete(all[key.userID], key.serverID)
-		if len(all[key.userID]) == 0 {
-			delete(all, key.userID)
+		delete(all[owner.UserID], key.serverID)
+		if len(all[owner.UserID]) == 0 {
+			delete(all, owner.UserID)
 		}
 	} else {
-		if all[key.userID] == nil {
-			all[key.userID] = map[string]storedRemoteSession{}
+		if all[owner.UserID] == nil {
+			all[owner.UserID] = map[string]storedRemoteSession{}
 		}
-		all[key.userID][key.serverID] = *record
+		all[owner.UserID][key.serverID] = *record
 	}
 	encoded, err := json.Marshal(all)
 	if err == nil {
@@ -416,27 +419,42 @@ func (h *Handler) RestoreRemoteSessions(ctx context.Context) {
 	if settings == nil {
 		return
 	}
-	all, err := loadStoredRemoteSessions(ctx, settings)
+	orgs, err := h.remoteOrganizations(ctx)
 	if err != nil {
-		applog.Infof("[remote] load saved sessions: %v", err)
+		applog.Infof("[remote] list session organizations: %v", err)
 		return
 	}
 	var wg sync.WaitGroup
-	for userID, servers := range all {
-		for serverID, record := range servers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				h.restoreRemoteSession(ctx, userID, serverID, record)
-			}()
+	for _, org := range orgs {
+		all, err := loadStoredRemoteSessions(persistence.WithMaintenanceOrg(ctx, org), settings)
+		if err != nil {
+			applog.Infof("[remote] load saved sessions: %v", err)
+			continue
+		}
+		for userID, servers := range all {
+			for serverID, record := range servers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					h.restoreRemoteSession(ctx, models.Principal{UserID: userID, OrgID: org}, serverID, record)
+				}()
+			}
 		}
 	}
 	wg.Wait()
 }
 
-func (h *Handler) restoreRemoteSession(ctx context.Context, userID, serverID string, record storedRemoteSession) {
+func (h *Handler) restoreRemoteSession(ctx context.Context, owner models.Principal, serverID string, record storedRemoteSession) {
 	r := &h.remoteSessions
-	userCtx := models.WithPrincipal(ctx, models.Principal{UserID: userID})
+	userCtx := models.WithPrincipal(ctx, owner)
+	if h.organizationSvc != nil {
+		user, err := h.organizationSvc.Store.UserByID(userCtx, owner.UserID)
+		if err != nil || user == nil || user.Disabled || user.Role == "" || user.OrgID != owner.OrgID {
+			return
+		}
+		userCtx = models.WithPrincipal(userCtx, user.Principal)
+	}
+	userID := remote.SessionOwner(userCtx)
 	key := remoteSessionKey{userID, serverID}
 	server, err := h.findSavedServer(userCtx, serverID)
 	if err != nil {
@@ -485,21 +503,18 @@ func restoredRemoteSession(server pages.SavedServer, record storedRemoteSession)
 	return &remoteSession{jar: jar, base: base, username: server.Username, user: record.User, at: time.Now()}
 }
 
-// dropServer signs every user out of a saved server that was removed or changed.
-func (r *remoteSessions) dropServer(serverID string) {
+// Saved servers belong to one local user in one organization.
+func (r *remoteSessions) dropServer(ctx context.Context, serverID string) {
+	owner := remote.SessionOwner(ctx)
 	r.Lock()
-	var users []string
-	var sessions []*remoteSession
-	for key, s := range r.entries {
-		if key.serverID == serverID {
-			users = append(users, key.userID)
-			sessions = append(sessions, s)
-		}
+	s := r.entries[remoteSessionKey{owner, serverID}]
+	if s != nil {
+		r.putLocked(owner, serverID, nil)
 	}
 	r.Unlock()
-	for i, userID := range users {
-		r.put(userID, serverID, nil)
-		go r.logout(sessions[i])
+	if s != nil {
+		r.store(s.key)
+		go r.logout(s)
 	}
 }
 
@@ -525,7 +540,7 @@ func principalUserID(ctx context.Context) string {
 	if p, ok := models.PrincipalFromContext(ctx); ok && p.UserID != "" {
 		return p.UserID
 	}
-	return models.BootstrapUserID
+	return ""
 }
 
 func newServerID() string {
@@ -625,7 +640,7 @@ func (h *Handler) serverViews(ctx context.Context) ([]pages.SavedServer, error) 
 	if err != nil {
 		return nil, err
 	}
-	userID := principalUserID(ctx)
+	userID := remote.SessionOwner(ctx)
 	for i := range servers {
 		s := h.remoteSessions.get(userID, servers[i].ID)
 		switch {
@@ -836,7 +851,7 @@ func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer 
 		if err != nil || len(servers) == 0 {
 			return nil
 		}
-		userID := principalUserID(ctx)
+		userID := remote.SessionOwner(ctx)
 		groups := make([]*layout.RemoteServer, len(servers))
 		var wg sync.WaitGroup
 		for i, server := range servers {
