@@ -1434,7 +1434,7 @@ func (h *Handler) xAccountCards(ctx context.Context, projectID string) []pages.X
 				Selection:          pages.XAccountSelection(a.Connection.ID, a.Connection.Revision),
 				RequiresReconnect:  a.RequiresReconnect(),
 				Status: service.XConnectionStatus{
-					Configured: true, Connected: xAccountConnected(a), Username: a.Connection.DisplayName,
+					Configured: true, Connected: a.Connected(), Username: a.Connection.DisplayName,
 					Streaming: a.Streaming, Polling: a.PollHealthy, LastError: a.Problem,
 				},
 			})

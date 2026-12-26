@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,44 @@ type XStatus struct {
 }
 
 func (s XStatus) RequiresReconnect() bool { return s.Problem == "reauthorize" }
+
+func (a XStatus) Connected() bool {
+	return !a.RequiresReconnect() && a.Connection.Enabled && a.Health.State == "ready" && (!a.Options.Intake || a.Streaming || a.PollHealthy)
+}
+
+// Keep disconnected records in the management API for reauthorization only.
+func (x *XAccounts) ConfiguredAccounts(ctx context.Context, project string) ([]XStatus, error) {
+	if x == nil {
+		return nil, nil
+	}
+	accounts, err := x.List(ctx, project)
+	return slices.DeleteFunc(accounts, func(a XStatus) bool { return a.Problem == "disconnected" }), err
+}
+
+// ProjectStatus summarizes the project's managed X accounts for Settings and chat.
+func (x *XAccounts) ProjectStatus(ctx context.Context, project string) XConnectionStatus {
+	accounts, err := x.ConfiguredAccounts(ctx, project)
+	if err != nil || len(accounts) == 0 {
+		return XConnectionStatus{}
+	}
+	status := XConnectionStatus{Configured: true}
+	if len(accounts) == 1 {
+		status.Username = accounts[0].Connection.DisplayName
+	}
+	var problems []string
+	for _, a := range accounts {
+		status.SendResponses = status.SendResponses || a.Connection.Enabled && a.Options.Responses
+		status.Connected = status.Connected || a.Connected()
+		if a.RequiresReconnect() {
+			problems = append(problems, "@"+a.Connection.DisplayName+" — Reconnect required")
+		} else if a.Problem != "" {
+			problems = append(problems, "@"+a.Connection.DisplayName+" — "+a.Problem)
+		}
+	}
+	status.Running = status.Connected
+	status.LastError = strings.Join(problems, " · ")
+	return status
+}
 
 func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error) {
 	org, err := x.db.XAdmin(ctx, project, "")

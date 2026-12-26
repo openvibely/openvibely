@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -297,38 +296,9 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 }
 
 func (h *Handler) xProjectStatus(ctx context.Context, projectID string) service.XConnectionStatus {
-	var xStatus service.XConnectionStatus
-	if h.xAccounts != nil {
-		if accounts, err := h.xConfiguredAccounts(ctx, projectID); err == nil && len(accounts) > 0 {
-			xStatus = service.XConnectionStatus{Configured: true}
-			var problems []string
-			for _, a := range accounts {
-				xStatus.SendResponses = xStatus.SendResponses || a.Connection.Enabled && a.Options.Responses
-				if len(accounts) == 1 {
-					xStatus.Username = a.Connection.DisplayName
-				}
-				if xAccountConnected(a) {
-					xStatus.Connected = true
-					xStatus.Running = true
-				}
-				if a.RequiresReconnect() {
-					problems = append(problems, "@"+a.Connection.DisplayName+" — Reconnect required")
-				} else if a.Problem != "" {
-					problems = append(problems, "@"+a.Connection.DisplayName+" — "+a.Problem)
-				}
-			}
-			xStatus.LastError = strings.Join(problems, " · ")
-		}
-	}
-	return xStatus
+	return h.xAccounts.ProjectStatus(h.projectRuntimePrincipalContext(ctx), projectID)
 }
 
-func xAccountConnected(a service.XStatus) bool {
-	return !a.RequiresReconnect() && a.Connection.Enabled && a.Health.State == "ready" && (!a.Options.Intake || a.Streaming || a.PollHealthy)
-}
-
-// Keep disconnected records in the management API for reauthorization only.
 func (h *Handler) xConfiguredAccounts(ctx context.Context, project string) ([]service.XStatus, error) {
-	accounts, err := h.xAccounts.List(h.projectRuntimePrincipalContext(ctx), project)
-	return slices.DeleteFunc(accounts, func(a service.XStatus) bool { return a.Problem == "disconnected" }), err
+	return h.xAccounts.ConfiguredAccounts(h.projectRuntimePrincipalContext(ctx), project)
 }

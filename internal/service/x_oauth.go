@@ -100,6 +100,7 @@ func NewXAccounts(db persistence.XStore, s *XService, key, redirect string, tran
 		x.client.Transport = transport
 	}
 	x.router.manager.Register("x", x.open)
+	x.router.xAccounts = x
 	return x
 }
 func (x *XAccounts) seal(label string, v any) []byte {
