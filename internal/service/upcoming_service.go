@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -879,7 +878,7 @@ func (s *UpcomingService) getProjectChangesInRangeWithFiles(repoPath string, sin
 	// Use git log to get list of changed files.
 	cmd = exec.Command("git", append(logArgs,
 		"--pretty=format:",
-		"--name-only",
+		"--name-only", "-z",
 	)...)
 	cmd.Dir = absPath
 	fileOut, err := cmd.Output()
@@ -887,13 +886,12 @@ func (s *UpcomingService) getProjectChangesInRangeWithFiles(repoPath string, sin
 		applog.Infof("[upcoming-svc] error getting changed files (non-fatal): %v", err)
 	}
 
-	// Count unique files
+	// -z keeps paths unquoted, matching the paths in recorded task stats.
+	// Skip empty records between commits without trimming the paths.
 	uniqueFiles := map[string]bool{}
-	scanner := bufio.NewScanner(bytes.NewReader(fileOut))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" {
-			uniqueFiles[line] = true
+	for file := range bytes.SplitSeq(fileOut, []byte{0}) {
+		if len(file) > 0 {
+			uniqueFiles[string(file)] = true
 		}
 	}
 	files := make([]string, 0, len(uniqueFiles))
@@ -907,7 +905,7 @@ func (s *UpcomingService) getProjectChangesInRangeWithFiles(repoPath string, sin
 		Available:    true,
 		TotalCommits: len(commits),
 		Commits:      commits,
-		FileTypes:    parseFileTypes(strings.Join(files, "\n")),
+		FileTypes:    fileTypeCountsFromFiles(files),
 		FilesChanged: len(files),
 	}
 
@@ -991,23 +989,9 @@ func parseShortStat(line string, commit *models.GitCommit) {
 	}
 }
 
-// parseFileTypes counts changed files by extension.
-func parseFileTypes(output string) []models.FileTypeCount {
-	var files []string
-	scanner := bufio.NewScanner(strings.NewReader(output))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" {
-			files = append(files, line)
-		}
-	}
-	return fileTypeCountsFromFiles(files)
-}
-
 func fileTypeCountsFromFiles(files []string) []models.FileTypeCount {
 	counts := map[string]int{}
 	for _, file := range files {
-		file = strings.TrimSpace(file)
 		if file == "" {
 			continue
 		}
