@@ -799,36 +799,12 @@ window.addEventListener('DOMContentLoaded', function() {
 	}))
 	defer server.Close()
 
-	stderrPath := filepath.Join(t.TempDir(), "backlog-execute-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-
-		server.URL+"/tasks?project_id="+project.ID,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(20 * time.Second):
-		outcome = "fail: timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
+	outcome := runReportedPage(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, 20*time.Second)
 	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
 		requestMu.Lock()
 		requests := strings.Join(requestLog, "\n")
 		requestMu.Unlock()
-		t.Fatalf("Backlog Execute All browser regression failed: %s\nRequests:\n%s\nChrome:\n%s", outcome, requests, strings.TrimSpace(string(stderr)))
+		t.Fatalf("Backlog Execute All browser regression failed: %s\nRequests:\n%s", outcome, requests)
 	}
 	requestMu.Lock()
 	defer requestMu.Unlock()
@@ -1003,32 +979,9 @@ data: {"type":"task_board_updated","project_id":"` + project.ID + `","task_id":"
 	}))
 	defer server.Close()
 
-	stderrPath := filepath.Join(t.TempDir(), "automation-capacity-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-		server.URL+"/tasks?project_id="+project.ID,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(20 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
+	outcome := runReportedPage(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, 20*time.Second)
 	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
-		t.Fatalf("Automation capacity browser regression failed: %s\nChrome:\n%s", outcome, strings.TrimSpace(string(stderr)))
+		t.Fatalf("Automation capacity browser regression failed: %s", outcome)
 	}
 }
 
@@ -2550,35 +2503,12 @@ window.addEventListener('DOMContentLoaded', function() {
 	}))
 	defer server.Close()
 
-	stderrPath := filepath.Join(t.TempDir(), "tasks-delete-all-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-		server.URL+"/tasks?project_id="+project.ID,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
+	outcome := runReportedPage(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, 30*time.Second)
 	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
 		mu.Lock()
 		requestCount := deleteRequests
 		mu.Unlock()
-		t.Fatalf("Task-board delete-all browser regression failed: %s (delete requests=%d)\nChrome:\n%s", outcome, requestCount, strings.TrimSpace(string(stderr)))
+		t.Fatalf("Task-board delete-all browser regression failed: %s (delete requests=%d)", outcome, requestCount)
 	}
 }
 

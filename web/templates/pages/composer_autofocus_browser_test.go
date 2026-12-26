@@ -346,6 +346,24 @@ func (c *composerFocusCDP) navigateHistory(delta int) {
 
 var batchedFixturePage func(*testing.T, *exec.Cmd, func(string))
 
+// These fixtures report their own outcome over HTTP. Record failures
+// inside the callback so Chrome diagnostics survive batch cleanup.
+func runReportedPage(t *testing.T, chrome, url string, result <-chan string, timeout time.Duration) string {
+	t.Helper()
+	var outcome string
+	runComposerFocusCDP(t, chrome, url, "reported-page", func(_ *composerFocusCDP) {
+		select {
+		case outcome = <-result:
+		case <-time.After(timeout):
+			outcome = "fail: timed out waiting for browser result"
+		}
+		if !strings.HasPrefix(outcome, "pass") {
+			t.Errorf("browser result: %s", outcome)
+		}
+	})
+	return outcome
+}
+
 func runComposerFocusCDP(t *testing.T, chrome, targetURL, profileName string, run func(*composerFocusCDP)) {
 	t.Helper()
 	if batchedFixturePage != nil && strings.HasPrefix(t.Name(), "TestBrowserFunctional_") {
