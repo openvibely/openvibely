@@ -41,6 +41,8 @@ type xAccountConfig struct {
 	ConnectedAt time.Time
 }
 type XConnect struct {
+	Settings                              *persistence.XSettings
+	AppRevision                           string // Present only when changing the shared limit with the grant.
 	Client, Secret, AppBearer, Connection string
 	Revision, AppCap, Cap, Estimate       int64
 	Default, Migrate                      bool
@@ -58,6 +60,7 @@ type xToken struct {
 	Until   int64
 }
 type xConsent struct {
+	probeCap, probeEstimate                int64
 	actor, org, project, browser, verifier string
 	expires                                time.Time
 	grant                                  persistence.XGrant
@@ -153,12 +156,18 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 	}
 	in.Scopes = scopes
 	c := channel.Connection{ID: persistence.NewID(), Provider: "x", OwnerKind: "organization", OwnerID: org, Scope: in.Client, Enabled: true}
+	probeCap, probeEstimate := in.Cap, in.Estimate
 	if in.Connection != "" {
 		old, err := x.db.XLoad(ctx, in.Connection)
-		if err != nil || old.C.Revision != in.Revision || old.C.Scope != in.Client {
+		if err != nil || old.C.Revision != in.Revision || old.C.Scope != in.Client || (in.Settings != nil || in.AppRevision != "") && len(old.Token) == 0 {
 			return "", channel.ErrConflict
 		}
 		c = old.C
+		if in.AppRevision != "" {
+			// A combined save takes effect only after /users/me. Charge that
+			// request against the account settings still in force.
+			probeCap, probeEstimate = old.Cap, old.Estimate
+		}
 	}
 	app, cap, err := x.db.XApp(ctx, org, in.Client)
 	if err != nil {
@@ -171,10 +180,22 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 	} else if x.unseal(appLabel(c), app, &creds) != nil || in.Secret != "" && in.Secret != creds.Secret || in.AppBearer != "" && in.AppBearer != creds.Bearer {
 		return "", channel.ErrConflict
 	}
-	if cap < in.Estimate || cap > 1e12 {
+	if cap < probeEstimate || cap > 1e12 {
 		return "", channel.ErrInvalidPolicy
 	}
-	g := persistence.XGrant{C: c, App: app, AppCap: cap, Cap: in.Cap, Estimate: in.Estimate}
+	if in.Settings != nil && in.Connection == "" {
+		return "", channel.ErrInvalidPolicy
+	}
+	g := persistence.XGrant{C: c, App: app, AppCap: cap, Cap: in.Cap, Estimate: in.Estimate, Settings: in.Settings}
+	if in.AppRevision != "" {
+		if in.Connection == "" || in.AppRevision != xAppRevision(g) {
+			return "", channel.ErrConflict
+		}
+		if in.AppCap < in.Estimate || in.AppCap > 1e12 {
+			return "", channel.ErrInvalidPolicy
+		}
+		g.PendingAppCap = in.AppCap
+	}
 	state := rand.Text()
 	verifier := rand.Text() + rand.Text()
 	sum := sha256.Sum256([]byte(verifier))
@@ -188,7 +209,11 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 	if len(x.pending) >= 128 {
 		return "", channel.ErrUnavailable
 	}
-	x.pending[state] = xConsent{actor.UserID, org, project, browser, verifier, time.Now().Add(10 * time.Minute), g, in.XOptions, in.Default, in.Migrate}
+	x.pending[state] = xConsent{
+		actor: actor.UserID, org: org, project: project, browser: browser, verifier: verifier,
+		expires: time.Now().Add(10 * time.Minute), grant: g, options: in.XOptions,
+		def: in.Default, migrate: in.Migrate, probeCap: probeCap, probeEstimate: probeEstimate,
+	}
 	q := url.Values{"response_type": {"code"}, "client_id": {in.Client}, "redirect_uri": {x.redirect}, "scope": {strings.Join(scopes, " ")}, "state": {state}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}}
 	return "https://x.com/i/oauth2/authorize?" + q.Encode(), nil
 }
@@ -242,10 +267,13 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 			return false, err
 		}
 		changed := !bytes.Equal(current, g.App)
+		if g.PendingAppCap != 0 && (changed || limit != g.AppCap) {
+			return false, channel.ErrConflict
+		}
 		if changed && !x.reuseInitialApp(&g, current, limit) {
 			return false, channel.ErrConflict
 		}
-		if limit < g.Estimate {
+		if limit < p.probeEstimate {
 			return false, channel.ErrInvalidPolicy
 		}
 		changed = changed || limit != g.AppCap
@@ -265,6 +293,7 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	// A disabled connection can still be reauthorized. The commit fences its revision.
 	probe := g
 	probe.C.Revision = 0
+	probe.Cap, probe.Estimate = p.probeCap, p.probeEstimate
 	me, err := x.me(ctx, probe, t)
 	if errors.Is(err, channel.ErrConflict) {
 		// The local spending reservation failed before sending /users/me.
@@ -309,6 +338,9 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	}
 	if c.Revision != 0 {
 		x.reconnectAlert(context.WithoutCancel(ctx), *c, false)
+	}
+	if g.Settings != nil {
+		return c.ID, x.reloadSettings(ctx, p.project, g)
 	}
 	return c.ID, x.router.ReloadConnections(ctx)
 }

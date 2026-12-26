@@ -61,7 +61,7 @@ func (r *AutomationRepo) ListByProject(ctx context.Context, projectID string, li
 	rows, err := r.db.QueryContext(ctx, `SELECT id, project_id, stable_key, name, description, automation_type,
 		lifecycle_state, health_state, health_reason, health_evaluated_at, published_version_id, template_revision,
 		created_via, created_at, updated_at, archived_at
-		FROM automations WHERE project_id = ? ORDER BY updated_at DESC, id LIMIT ?`, projectID, limit)
+		FROM automations WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` ORDER BY updated_at DESC, id LIMIT ?`, projectID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("listing automations: %w", err)
 	}
@@ -81,7 +81,7 @@ func (r *AutomationRepo) ListSavedByProject(ctx context.Context, projectID strin
 	rows, err := r.db.QueryContext(ctx, `SELECT id, project_id, stable_key, name, description, automation_type,
 		lifecycle_state, health_state, health_reason, health_evaluated_at, published_version_id, template_revision,
 		created_via, created_at, updated_at, archived_at
-		FROM automations WHERE project_id = ? AND published_version_id IS NOT NULL
+		FROM automations WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND published_version_id IS NOT NULL
 		ORDER BY updated_at DESC, id`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing saved automations: %w", err)
@@ -108,7 +108,7 @@ func (r *AutomationRepo) ListPortfolioCards(ctx context.Context, projectID strin
 			WHERE n.project_id = a.project_id AND n.automation_id = a.id AND n.version_id = v.id)
 		FROM automations a
 		JOIN automation_versions v ON v.id = a.published_version_id AND v.automation_id = a.id AND v.project_id = a.project_id
-		WHERE a.project_id = ? AND v.state = 'published'
+		WHERE `+analyticsProjectPredicate(ctx, "a.project_id", projectID)+` AND v.state = 'published'
 		ORDER BY a.updated_at DESC, a.id`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing automation portfolio cards: %w", err)
@@ -200,7 +200,7 @@ func (r *AutomationRepo) ListRuntimeAutomationCards(ctx context.Context, project
 	rows, err := r.db.QueryContext(ctx, `SELECT `+runtimeAutomationCardColumns+`
 		FROM automations a
 		JOIN automation_versions v ON v.id = a.published_version_id AND v.automation_id = a.id AND v.project_id = a.project_id
-		WHERE a.project_id = ? AND v.state = 'published'
+		WHERE `+analyticsProjectPredicate(ctx, "a.project_id", projectID)+` AND v.state = 'published'
 		ORDER BY a.updated_at DESC, a.id ASC
 		LIMIT ? OFFSET ?`, projectID, limit, offset)
 	if err != nil {
@@ -221,7 +221,7 @@ func (r *AutomationRepo) ListRuntimeAutomationCards(ctx context.Context, project
 	var hasMore bool
 	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM automations a
 		JOIN automation_versions v ON v.id = a.published_version_id AND v.automation_id = a.id AND v.project_id = a.project_id
-		WHERE a.project_id = ? AND v.state = 'published'
+		WHERE `+analyticsProjectPredicate(ctx, "a.project_id", projectID)+` AND v.state = 'published'
 		ORDER BY a.updated_at DESC, a.id ASC
 		LIMIT 1 OFFSET ?)`, projectID, offset+limit).Scan(&hasMore); err != nil {
 		return nil, false, fmt.Errorf("checking runtime automation card next page: %w", err)
@@ -233,7 +233,7 @@ func (r *AutomationRepo) GetRuntimeAutomationCard(ctx context.Context, projectID
 	card, err := scanAutomationRuntimeCard(r.db.QueryRowContext(ctx, `SELECT `+runtimeAutomationCardColumns+`
 		FROM automations a
 		JOIN automation_versions v ON v.id = a.published_version_id AND v.automation_id = a.id AND v.project_id = a.project_id
-		WHERE a.project_id = ? AND a.id = ? AND v.state = 'published'`, projectID, automationID))
+		WHERE `+analyticsProjectPredicate(ctx, "a.project_id", projectID)+` AND a.id = ? AND v.state = 'published'`, projectID, automationID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -260,7 +260,7 @@ func (r *AutomationRepo) ListPortfolioCardsPageFiltered(ctx context.Context, pro
 			WHERE n.project_id = a.project_id AND n.automation_id = a.id AND n.version_id = v.id)
 		FROM automations a
 		JOIN automation_versions v ON v.id = a.published_version_id AND v.automation_id = a.id AND v.project_id = a.project_id
-		WHERE a.project_id = ? AND v.state = 'published'`
+		WHERE ` + accessibleProjectPredicate(ctx, "a.project_id", false) + ` AND a.project_id = ? AND v.state = 'published'`
 	args := []any{projectID}
 	if models.IsAggregateProject(projectID) {
 		query = strings.Replace(query, "a.project_id = ?", aggregateProjectPredicate(ctx, "a.project_id", projectID, false), 1)
@@ -321,7 +321,7 @@ func (r *AutomationRepo) GetByStableKey(ctx context.Context, projectID, stableKe
 	var a models.Automation
 	err := scanAutomation(r.db.QueryRowContext(ctx, `SELECT id, project_id, stable_key, name, description, automation_type,
 		lifecycle_state, health_state, health_reason, health_evaluated_at, published_version_id, template_revision,
-		created_via, created_at, updated_at, archived_at FROM automations WHERE project_id = ? AND stable_key = ?`, projectID, stableKey), &a)
+		created_via, created_at, updated_at, archived_at FROM automations WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND stable_key = ?`, projectID, stableKey), &a)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -333,7 +333,7 @@ func (r *AutomationRepo) GetByStableKey(ctx context.Context, projectID, stableKe
 
 func (r *AutomationRepo) Exists(ctx context.Context, projectID, automationID string) (bool, error) {
 	var exists bool
-	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM automations WHERE project_id = ? AND id = ?)`, projectID, automationID).Scan(&exists); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM automations WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND id = ?)`, projectID, automationID).Scan(&exists); err != nil {
 		return false, fmt.Errorf("checking automation existence: %w", err)
 	}
 	return exists, nil

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/pkg/gitidentity"
 	"github.com/stretchr/testify/require"
@@ -21,11 +23,11 @@ func TestPersonalGitProductionAutoCommitAndMerge(t *testing.T) {
 			stores := teststores.New(t)
 			repo := createTestGitRepo(t)
 			project := &models.Project{Name: "Personal Git", RepoPath: repo}
-			require.NoError(t, stores.Projects.Create(ctx, project))
+			require.NoError(t, stores.Projects.Create(testOrgContext(t), project))
 			_, err := gitOutput(repo, "checkout", "-b", "task/personal")
 			require.NoError(t, err)
 			task := &models.Task{ProjectID: project.ID, Title: "Personal commit", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreePath: repo, WorktreeBranch: "task/personal", MergeTargetBranch: "main"}
-			require.NoError(t, stores.Tasks.Create(ctx, task))
+			require.NoError(t, stores.Tasks.Create(testOrgContext(t), task))
 			github := personalServiceForTest(t)
 			// Execution belongs to Alice even though the task's fallback owner is Bob.
 			github.SetGitRunIdentities(gitIdentityRunStore{executionUser: "alice", executionFound: true})
@@ -80,9 +82,53 @@ func TestPersonalGitProductionPRAndIssueCredentials(t *testing.T) {
 
 func TestPersonalGitAppModeLeavesGitContextUnchanged(t *testing.T) {
 	stores := teststores.New(t)
-	require.NoError(t, stores.Settings.Set(t.Context(), GitHubSettingAuthMode, GitHubAuthModeApp))
+	require.NoError(t, stores.Settings.Set(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), GitHubSettingAuthMode, GitHubAuthModeApp))
 	s := personalServiceForTest(t)
 	s.settingsRepo = stores.Settings
-	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice"})
+	seedResourceMember(t, stores.Organizations, "alice")
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice", OrgID: models.DefaultOrgID})
 	require.False(t, gitidentity.Configured(s.GitContext(ctx)), "App mode must not inject a personal PAT")
+}
+
+func TestTaskGitCredentialsRecheckProjectGrant(t *testing.T) {
+	for _, mode := range []string{GitHubAuthModeApp, GitHubAuthModePAT} {
+		t.Run(mode, func(t *testing.T) {
+			stores := teststores.New(t)
+			seedResourceMember(t, stores.Organizations, "alice")
+			project := &models.Project{Name: "Git grant"}
+			require.NoError(t, stores.Projects.Create(testOrgContext(t), project))
+			task := &models.Task{ProjectID: project.ID, Title: "Publish", Status: models.StatusCompleted, Category: models.CategoryActive, GitAutoAction: "create_pr"}
+			require.NoError(t, stores.Tasks.Create(testOrgContext(t), task))
+			setRole := func(role string) {
+				require.NoError(t, stores.ProjectAccess.SetMember(testOrgContext(t), models.BootstrapUserID, project.ID, "alice", role))
+			}
+			setRole("maintainer")
+			require.NoError(t, stores.Settings.Set(testOrgContext(t), GitHubSettingAuthMode, mode))
+			s := personalServiceForTest(t)
+			s.settingsRepo = stores.Settings
+			s.SetGitRunIdentities(stores.RunIdentities)
+			actor := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice", OrgID: models.DefaultOrgID})
+			ctx, err := s.TaskGitContext(actor, task.ID, "")
+			require.NoError(t, err)
+			require.Equal(t, mode == GitHubAuthModePAT, gitidentity.Configured(ctx))
+			calls := 0
+			s.httpClient = &http.Client{Transport: githubRoundTripFunc(func(*http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+			})}
+			s.runGit = func(context.Context, string, []string, ...string) ([]byte, error) { calls++; return nil, nil }
+			request := func() error {
+				req, err := s.newGitHubJSONRequest(ctx, http.MethodGet, "https://api.github.com/user", "issued-token", nil)
+				require.NoError(t, err)
+				return s.doGitHubJSON(req, nil)
+			}
+			require.NoError(t, request())
+			setRole("editor")
+			_, err = s.createOperationAccessToken(ctx, "https://api.github.com")
+			require.ErrorIs(t, err, persistence.ErrProjectDenied)
+			require.ErrorIs(t, request(), persistence.ErrProjectDenied)
+			require.ErrorIs(t, s.cloneWithToken(ctx, "https://github.com/acme/app.git", "dest", "issued-token"), persistence.ErrProjectDenied)
+			require.Equal(t, 1, calls)
+		})
+	}
 }

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -18,10 +17,10 @@ func customPageTask(t *testing.T, env *pluginTestEnv) (*models.Task, string) {
 	t.Helper()
 	dir := t.TempDir()
 	task := &models.Task{ProjectID: env.projA.ID, Title: "Create custom page", Prompt: "Create a sales page", Category: models.CategoryBacklog, Status: models.StatusPending}
-	if err := env.h.taskRepo.Create(context.Background(), task); err != nil {
+	if err := env.h.taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.h.taskRepo.UpdateWorktreeInfo(context.Background(), task.ID, dir, "task/test"); err != nil {
+	if err := env.h.taskRepo.UpdateWorktreeInfo(targetOwnerContext(t), task.ID, dir, "task/test"); err != nil {
 		t.Fatal(err)
 	}
 	task.WorktreePath = dir
@@ -48,7 +47,7 @@ func TestCustomPagePublishFromInitialTaskAndFollowup(t *testing.T) {
 	env := setupPluginPages(t)
 	task, root := customPageTask(t, env)
 	customPageBundle(t, root, false)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	env.h.broadcaster = events.NewBroadcaster()
 	sub, err := env.h.broadcaster.SubscribeProject(task.ProjectID)
 	if err != nil {
@@ -140,7 +139,7 @@ func TestCustomPagePublishBoundaries(t *testing.T) {
 	customPageBundle(t, root, false)
 	params := streamingResponseParams{TaskID: task.ID, ProjectID: task.ProjectID, IsTaskFollowup: true}
 	for _, input := range []string{`{"package_path":"../escape"}`, `{"package_path":"/tmp"}`, `{"package_path":"custom-pages/report","project_id":"other"}`} {
-		if _, err := env.h.publishCustomPageTool(context.Background(), params, json.RawMessage(input)); err == nil {
+		if _, err := env.h.publishCustomPageTool(targetOwnerContext(t), params, json.RawMessage(input)); err == nil {
 			t.Fatalf("accepted %s", input)
 		}
 	}
@@ -149,16 +148,16 @@ func TestCustomPagePublishBoundaries(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "custom-pages", "report"), filepath.Join(root, "outside")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.h.publishCustomPageTool(context.Background(), params, json.RawMessage(`{"package_path":"outside"}`)); err == nil {
+	if _, err := env.h.publishCustomPageTool(targetOwnerContext(t), params, json.RawMessage(`{"package_path":"outside"}`)); err == nil {
 		t.Fatal("accepted symlink escape")
 	}
 	params.ProjectID = env.projB.ID
-	if _, err := env.h.publishCustomPageTool(context.Background(), params, json.RawMessage(`{"package_path":"custom-pages/report"}`)); err == nil {
+	if _, err := env.h.publishCustomPageTool(targetOwnerContext(t), params, json.RawMessage(`{"package_path":"custom-pages/report"}`)); err == nil {
 		t.Fatal("accepted foreign task")
 	}
 	params.ProjectID = task.ProjectID
 	params.IsTaskFollowup = false
-	if _, err := env.h.publishCustomPageTool(context.Background(), params, json.RawMessage(`{"package_path":"custom-pages/report"}`)); err == nil {
+	if _, err := env.h.publishCustomPageTool(targetOwnerContext(t), params, json.RawMessage(`{"package_path":"custom-pages/report"}`)); err == nil {
 		t.Fatal("accepted project chat")
 	}
 	if chatcontrol.IsAllowed("publish_custom_page", models.ChatModePlan, chatcontrol.SurfaceWeb) == nil {
@@ -172,7 +171,7 @@ func TestCustomPageNativePublicationReportsStartupFailure(t *testing.T) {
 	env := setupPluginPages(t)
 	task, root := customPageTask(t, env)
 	customPageBundle(t, root, true)
-	_, err := env.h.publishCustomPageTool(context.Background(), streamingResponseParams{TaskID: task.ID, ProjectID: task.ProjectID, IsTaskFollowup: true}, json.RawMessage(`{"package_path":"custom-pages/report"}`))
+	_, err := env.h.publishCustomPageTool(targetOwnerContext(t), streamingResponseParams{TaskID: task.ID, ProjectID: task.ProjectID, IsTaskFollowup: true}, json.RawMessage(`{"package_path":"custom-pages/report"}`))
 	if err == nil {
 		t.Fatal("invalid backend startup must fail publication")
 	}
@@ -181,15 +180,15 @@ func TestCustomPageNativePublicationReportsStartupFailure(t *testing.T) {
 func TestCustomPageStartupStatusTool(t *testing.T) {
 	env := setupPluginPages(t)
 	task, _ := customPageTask(t, env)
-	rt := env.h.initialTaskRuntimeTools(t.Context(), *task, "exec", map[string]bool{"get_custom_page_status": true})
-	instances, err := env.h.pagePlugins.ListEnabled(t.Context(), task.ProjectID)
+	rt := env.h.initialTaskRuntimeTools(targetOwnerContext(t), *task, "exec", map[string]bool{"get_custom_page_status": true})
+	instances, err := env.h.pagePlugins.ListEnabled(targetOwnerContext(t), task.ProjectID)
 	if err != nil || len(instances) == 0 {
 		t.Fatal(err)
 	}
 	id := instances[0].ID
 	call := func(id string) (string, bool) {
 		t.Helper()
-		raw, handled, bad, err := rt.Executor(t.Context(), "get_custom_page_status", json.RawMessage(`{"instance_id":"`+id+`"}`))
+		raw, handled, bad, err := rt.Executor(targetOwnerContext(t), "get_custom_page_status", json.RawMessage(`{"instance_id":"`+id+`"}`))
 		if !handled || err != nil {
 			t.Fatalf("status unavailable: %s %v", raw, err)
 		}
@@ -199,7 +198,7 @@ func TestCustomPageStartupStatusTool(t *testing.T) {
 	if bad || !strings.Contains(raw, "not_opened") {
 		t.Fatal(raw)
 	}
-	r, err := env.h.pagePlugins.Resolve(t.Context(), id, task.ProjectID)
+	r, err := env.h.pagePlugins.Resolve(targetOwnerContext(t), id, task.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,11 +213,11 @@ func TestCustomPageStartupStatusTool(t *testing.T) {
 	if bad || !strings.Contains(raw, `"state":"loaded"`) {
 		t.Fatal(raw)
 	}
-	other, err := env.h.pagePlugins.ListEnabled(t.Context(), env.projB.ID)
+	other, err := env.h.pagePlugins.ListEnabled(targetOwnerContext(t), env.projB.ID)
 	if err != nil || len(other) == 0 {
 		t.Fatal(err)
 	}
-	_, _, bad, err = rt.Executor(t.Context(), "get_custom_page_status", json.RawMessage(`{"instance_id":"`+other[0].ID+`"}`))
+	_, _, bad, err = rt.Executor(targetOwnerContext(t), "get_custom_page_status", json.RawMessage(`{"instance_id":"`+other[0].ID+`"}`))
 	if !bad && err == nil {
 		t.Fatal("cross-project status exposed")
 	}

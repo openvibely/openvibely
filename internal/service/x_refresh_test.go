@@ -139,7 +139,7 @@ func TestXRefreshIdleSharedLease(t *testing.T) {
 			return err
 		})
 	}
-	run, cancel := context.WithTimeout(ctx, 5*time.Second)
+	run, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	worker.Start(run)
 	for range 2 {
@@ -157,4 +157,29 @@ func TestXRefreshIdleSharedLease(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, g.Version+1, saved.Version)
 	require.ErrorIs(t, x.db.XProblem(ctx, g, "reauthorize"), channel.ErrConflict)
+}
+func TestXRefreshIdleOrganizationScope(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	_, x, api, g, token := setupXGrant(t, env, base, project.ID, 30*time.Minute)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	second := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second", Role: "owner"})
+	require.NoError(t, x.RefreshGrants(second, time.Hour))
+	require.Zero(t, api.Refresh)
+
+	p := &models.Project{Name: "Second"}
+	require.NoError(t, env.Projects.Create(second, p))
+	c := channel.Connection{ID: "second-idle", Provider: "x", Scope: "second-app", OwnerID: "second", Account: "22", Config: g.C.Config}
+	token.Refresh = "refresh-22"
+	grant := persistence.XGrant{C: c, App: x.seal(appLabel(c), xApp{}), Token: x.seal(grantLabel(c), token), AppCap: 500, Cap: 50, Estimate: 1}
+	require.NoError(t, x.db.XCommit(second, p.ID, grant, false, false))
+	seen := map[string]string{}
+	api.Hook = func(req *http.Request) (int, string) {
+		org, _ := persistence.MaintenanceOrg(req.Context())
+		seen[req.FormValue("client_id")] = org
+		return 0, ""
+	}
+	require.NoError(t, x.RefreshGrants(t.Context(), time.Hour))
+	require.Equal(t, map[string]string{g.C.Scope: models.DefaultOrgID, c.Scope: "second"}, seen)
+	require.Equal(t, 2, api.Refresh)
 }

@@ -16,6 +16,7 @@ import (
 
 	contracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/pkg/attachment"
 	"github.com/stretchr/testify/require"
@@ -79,7 +80,7 @@ func TestSharedOperations(t *testing.T) {
 
 func TestSkillAndImageToolsPersistAndReplay(t *testing.T) {
 	env := teststores.New(t)
-	ctx := attachment.WithToolImages(context.Background())
+	ctx := attachment.WithToolImages(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 	task := &models.Task{ProjectID: "default", Title: "fixture", Prompt: "inspect", Category: models.CategoryActive, Status: models.StatusPending}
 	require.NoError(t, env.Tasks.Create(ctx, task))
 	agent, err := env.LLMConfigs.GetDefault(ctx)

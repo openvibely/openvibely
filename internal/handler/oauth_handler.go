@@ -60,6 +60,7 @@ const (
 // oauthPendingFlow stores the PKCE verifier and model config ID for an in-progress OAuth flow.
 type oauthPendingFlow struct {
 	ActorUserID       string
+	ActorOrgID        string
 	SetupID           string
 	ConfigID          string
 	ConnectionID      string
@@ -401,6 +402,7 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 	}
 	oauthFlows[state] = &oauthPendingFlow{
 		ActorUserID:       actor.UserID,
+		ActorOrgID:        actor.OrgID,
 		SetupID:           setupID,
 		ConfigID:          id,
 		ConnectionID:      agent.OAuthConnectionID,
@@ -707,7 +709,7 @@ func (h *Handler) completeOAuthFlow(state, code string) oauthCompletionResult {
 	}
 
 	if flow.SetupID == "" {
-		ctx := oauthActorContext(context.Background(), flow.ActorUserID)
+		ctx := flow.actorContext(context.Background())
 		if cfg, err := h.llmConfigRepo.GetByID(ctx, flow.ConfigID); err == nil && cfg != nil && cfg.ProviderConnectionID != "" {
 			if p, err := h.llmConfigRepo.GetProviderConnection(ctx, cfg.ProviderConnectionID); err == nil && p != nil {
 				h.refreshProviderLater(ctx, *p, true)
@@ -726,11 +728,12 @@ func (h *Handler) exchangeOAuthCodeAndSaveTokens(flow *oauthPendingFlow, code, s
 }
 
 func (h *Handler) exchangeOAuthCodeAndSaveTokensContext(ctx context.Context, flow *oauthPendingFlow, code, state string) (int64, error) {
+	ctx = flow.actorContext(ctx)
 	if err := h.requireOAuthActor(ctx, flow.ActorUserID); err != nil {
 		return 0, err
 	}
 	if flow.SetupID != "" {
-		if _, err := h.modelOAuthSetupConfig(flow.SetupID, false, models.WithPrincipal(ctx, models.Principal{UserID: flow.ActorUserID})); err != nil {
+		if _, err := h.modelOAuthSetupConfig(flow.SetupID, false, ctx); err != nil {
 			return 0, err
 		}
 	}
@@ -807,7 +810,7 @@ func (h *Handler) exchangeOAuthCodeAndSaveTokensContext(ctx context.Context, flo
 	if flow.SetupID != "" {
 		return expiresAt, h.finishModelOAuthSetup(flow.SetupID, tokenResult.AccessToken, tokenResult.RefreshToken, expiresAt, "", accountID, profileDisplayName, principalHash)
 	}
-	bgCtx := oauthActorContext(context.Background(), flow.ActorUserID)
+	bgCtx := flow.actorContext(context.Background())
 	var updated bool
 	if flow.ConnectionID != "" {
 		updated, err = h.llmConfigRepo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(
@@ -869,13 +872,13 @@ func (h *Handler) finishGeminiOAuth(ctx context.Context, flow *oauthPendingFlow,
 		applog.Infof("[handler] Gemini OAuth profile unavailable after authorization")
 	}
 	email, principalHash := user.Email, geminiclient.PrincipalHash(project, user.ID)
-	if err := h.requireOAuthActor(ctx, flow.ActorUserID); err != nil {
+	if err := h.requireOAuthActor(flow.actorContext(ctx), flow.ActorUserID); err != nil {
 		return 0, err
 	}
 	if flow.SetupID != "" {
 		return tokens.ExpiresAt, h.finishModelOAuthSetup(flow.SetupID, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, "", project, email, principalHash)
 	}
-	bgCtx := oauthActorContext(context.Background(), flow.ActorUserID)
+	bgCtx := flow.actorContext(context.Background())
 	var updated bool
 	if flow.ConnectionID != "" {
 		updated, err = h.llmConfigRepo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(
@@ -899,10 +902,11 @@ func (h *Handler) finishGeminiOAuth(ctx context.Context, flow *oauthPendingFlow,
 }
 
 func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, code string) (int64, error) {
-	if err := h.requireOAuthActor(context.Background(), flow.ActorUserID); err != nil {
+	ctx := flow.actorContext(context.Background())
+	if err := h.requireOAuthActor(ctx, flow.ActorUserID); err != nil {
 		return 0, err
 	}
-	if err := h.ensureCustomOAuthFlowCurrent(context.Background(), flow); err != nil {
+	if err := h.ensureCustomOAuthFlowCurrent(ctx, flow); err != nil {
 		return 0, err
 	}
 	cfg, err := llmcustomauth.ParseConfig(flow.CustomConfig)
@@ -969,7 +973,7 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 	}
 	customState := llmcustomauth.State{}
 	if cfg.ProfileURL != "" {
-		if err := h.ensureCustomOAuthFlowCurrent(context.Background(), flow); err != nil {
+		if err := h.ensureCustomOAuthFlowCurrent(ctx, flow); err != nil {
 			return 0, err
 		}
 		if _, err := llmcustomauth.ValidateEndpoint(cfg.ProfileURL, cfg.AllowPrivateEndpoints); err != nil {
@@ -1006,7 +1010,7 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 	if err := llmcustomauth.ValidateRequestHeaderValues(cfg, customState, tokens.AccessToken); err != nil {
 		return 0, err
 	}
-	if err := h.requireOAuthActor(context.Background(), flow.ActorUserID); err != nil {
+	if err := h.requireOAuthActor(ctx, flow.ActorUserID); err != nil {
 		return 0, err
 	}
 	if flow.TokenURL == "https://openvibely.ai/oauth/token" && tokens.WorkspacePresent {
@@ -1022,7 +1026,7 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 
 	if flow.ConnectionID != "" {
 		updated, err := h.llmConfigRepo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(
-			oauthActorContext(context.Background(), flow.ActorUserID), flow.ConfigID, flow.ConnectionID, flow.ConfigRevision, flow.Provider,
+			ctx, flow.ConfigID, flow.ConnectionID, flow.ConfigRevision, flow.Provider,
 			tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, managedOAuthAccountID(flow.TokenURL, tokens.AccountID), managedOAuthAccountID(flow.TokenURL, tokens.AccountEmail), managedPrincipalHash(managedOAuthAccountID(flow.TokenURL, tokens.AccountID)))
 		if err != nil {
 			return 0, err
@@ -1031,7 +1035,6 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 			return 0, fmt.Errorf("OpenVibely connection changed while authorization was in progress; reconnect")
 		}
 		if tokens.WorkspacePresent && flow.TokenURL == "https://openvibely.ai/oauth/token" {
-			ctx := oauthActorContext(context.Background(), flow.ActorUserID)
 			current, err := h.llmConfigRepo.GetByID(ctx, flow.ConfigID)
 			if err != nil {
 				return 0, err
@@ -1048,7 +1051,7 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 	}
 
 	updated, err := h.llmConfigRepo.UpdateCustomOAuthConnectionIfRevision(
-		oauthActorContext(context.Background(), flow.ActorUserID), flow.ConfigID, flow.ConfigRevision,
+		ctx, flow.ConfigID, flow.ConfigRevision,
 		tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, llmcustomauth.MarshalState(customState),
 	)
 	if err != nil {
@@ -1058,7 +1061,7 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 		return 0, fmt.Errorf("custom OAuth configuration changed while authorization was in progress; reconnect using the current configuration")
 	}
 	if accountID := managedOAuthAccountID(flow.TokenURL, tokens.AccountID); accountID != "" {
-		updated, err := h.llmConfigRepo.UpdateOAuthAccountIDIfRevision(oauthActorContext(context.Background(), flow.ActorUserID), flow.ConfigID, flow.ConfigRevision, models.ProviderOpenAICompatible, accountID)
+		updated, err := h.llmConfigRepo.UpdateOAuthAccountIDIfRevision(ctx, flow.ConfigID, flow.ConfigRevision, models.ProviderOpenAICompatible, accountID)
 		if err != nil {
 			return 0, err
 		}
@@ -1165,7 +1168,7 @@ func (h *Handler) ensureCustomOAuthFlowCurrent(ctx context.Context, flow *oauthP
 		return fmt.Errorf("custom OAuth authorization flow is missing")
 	}
 	if flow.SetupID != "" {
-		_, err := h.modelOAuthSetupConfig(flow.SetupID, false, models.WithPrincipal(ctx, models.Principal{UserID: flow.ActorUserID}))
+		_, err := h.modelOAuthSetupConfig(flow.SetupID, false, flow.actorContext(ctx))
 		return err
 	}
 

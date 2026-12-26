@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,7 +27,7 @@ func TestUpdateSchedule_RecurringAfterRun(t *testing.T) {
 		Category:  "scheduled",
 		Status:    "pending",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -45,19 +44,19 @@ func TestUpdateSchedule_RecurringAfterRun(t *testing.T) {
 		ClearContextOnStart: true,
 	}
 
-	if err := scheduleRepo.Create(context.Background(), schedule); err != nil {
+	if err := scheduleRepo.Create(targetOwnerContext(t), schedule); err != nil {
 		t.Fatalf("failed to create schedule: %v", err)
 	}
 
 	// Simulate the scheduler having run it
 	now := time.Now()
 	nextRun := schedule.ComputeNextRun(now)
-	if err := storeEnv.Fixtures.SetScheduleRunTimes(context.Background(), schedule.ID, now, nextRun); err != nil {
+	if err := storeEnv.Fixtures.SetScheduleRunTimes(targetOwnerContext(t), schedule.ID, now, nextRun); err != nil {
 		t.Fatalf("failed to mark as ran: %v", err)
 	}
 
 	// Reload to get the updated state
-	schedule, err := scheduleRepo.GetByID(context.Background(), schedule.ID)
+	schedule, err := scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to reload: %v", err)
 	}
@@ -81,7 +80,7 @@ func TestUpdateSchedule_RecurringAfterRun(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/schedules/"+schedule.ID, strings.NewReader(formData.Encode()))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("id")
 	c.SetParamValues(schedule.ID)
 
@@ -92,7 +91,7 @@ func TestUpdateSchedule_RecurringAfterRun(t *testing.T) {
 	}
 
 	// Reload the schedule
-	updated, err := scheduleRepo.GetByID(context.Background(), schedule.ID)
+	updated, err := scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to reload after update: %v", err)
 	}

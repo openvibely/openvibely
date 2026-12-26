@@ -116,7 +116,7 @@ func (f *fixtures) SeedMigratedChannelConnection(ctx context.Context, provider, 
 }
 
 func (f *fixtures) SeedChannelTarget(ctx context.Context, target models.ChannelTarget) error {
-	return sqlite.NewChannelTargetRepo(f.db).Upsert(ctx, target)
+	return sqlite.NewChannelTargetRepo(f.db).Upsert(persistence.WithServerMaintenance(ctx), target)
 }
 func (f *fixtures) ChannelMessageSends(ctx context.Context, projectID string) ([]models.ChannelMessageSend, error) {
 	return sqlite.NewChannelTargetRepo(f.db).ListSendsByProject(ctx, projectID)

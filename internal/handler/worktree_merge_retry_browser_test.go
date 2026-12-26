@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -32,7 +31,7 @@ func TestChangesMergeFailureRetryAndIneligibleStatesInChrome(t *testing.T) {
 
 	h, e, _ := setupTestHandler(t)
 	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repoDir := createHandlerTestGitRepo(t)
 	targetBranch := service.GetCurrentBranch(repoDir)
 	project := &models.Project{Name: "Browser merge retry", RepoPath: repoDir, IsDefault: true}

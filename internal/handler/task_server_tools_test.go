@@ -27,7 +27,7 @@ func TestTaskToolsCreateOnSelectedServer(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	sid := savedServerID(t, h)
 	remoteModel := createAgent(t, owner.llmConfigRepo)
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	require.Eventually(t, func() bool { return len(h.taskServerChoices(ctx, localProject.ID)) == 2 }, 5*time.Second, 20*time.Millisecond)
 	handlers := h.chatActionHandlers(streamingResponseParams{ProjectID: localProject.ID}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
 	result, err := handlers["list_task_servers"](ctx, json.RawMessage(`{}`))
@@ -108,7 +108,7 @@ func TestTaskToolsUngroupedRemoteProject(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Oldmac"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	sid := savedServerID(t, h)
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectID := remoteid.ID(sid, project.ID)
 	require.Eventually(t, func() bool {
 		for _, server := range h.remoteServerGroups(ctx) {

@@ -20,7 +20,7 @@ import (
 func TestComputerResourceSettings(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "Resource settings"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	running := false
 	failure := false
 	p := &LocalComputerProvisioner{run: func(_ context.Context, _ io.Reader, args ...string) ([]byte, error) {
@@ -38,28 +38,28 @@ func TestComputerResourceSettings(t *testing.T) {
 		}
 	}}
 	svc := NewProjectComputerService(db.Projects, p)
-	defaults, err := svc.ResourceSettings(t.Context(), project.ID)
+	defaults, err := svc.ResourceSettings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.DefaultComputerResources(), defaults)
 	for _, bad := range []models.ComputerResources{{CPUs: 0, MemoryGiB: 4, PidsLimit: 4096}, {CPUs: 2, MemoryGiB: 0, PidsLimit: 4096}, {CPUs: 2, MemoryGiB: 4, PidsLimit: -1}, {CPUs: 65, MemoryGiB: 4, PidsLimit: 4096}} {
-		require.Error(t, svc.SetResourceSettings(t.Context(), project.ID, bad))
+		require.Error(t, svc.SetResourceSettings(testOrgContext(t), project.ID, bad))
 	}
 	custom := models.ComputerResources{CPUs: 3, MemoryGiB: 6, PidsLimit: 8192}
-	require.NoError(t, svc.SetResourceSettings(t.Context(), project.ID, custom))
-	saved, err := svc.ResourceSettings(t.Context(), project.ID)
+	require.NoError(t, svc.SetResourceSettings(testOrgContext(t), project.ID, custom))
+	saved, err := svc.ResourceSettings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, custom, saved)
 	// A fresh service reads the durable per-project settings.
-	saved, err = NewProjectComputerService(db.Projects, p).ResourceSettings(t.Context(), project.ID)
+	saved, err = NewProjectComputerService(db.Projects, p).ResourceSettings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, custom, saved)
 	running = true
-	require.ErrorContains(t, svc.SetResourceSettings(t.Context(), project.ID, defaults), "Stop the project computer")
+	require.ErrorContains(t, svc.SetResourceSettings(testOrgContext(t), project.ID, defaults), "Stop the project computer")
 	custom.PidsLimit = 4096
-	require.NoError(t, svc.SetResourceSettings(t.Context(), project.ID, custom))
+	require.NoError(t, svc.SetResourceSettings(testOrgContext(t), project.ID, custom))
 	failure = true
-	require.ErrorContains(t, svc.SetResourceSettings(t.Context(), project.ID, defaults), "Docker unavailable")
-	saved, err = svc.ResourceSettings(t.Context(), project.ID)
+	require.ErrorContains(t, svc.SetResourceSettings(testOrgContext(t), project.ID, defaults), "Docker unavailable")
+	saved, err = svc.ResourceSettings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, custom, saved)
 }
@@ -101,7 +101,7 @@ func TestComputerProvisionerUsesResourceSettings(t *testing.T) {
 func TestComputerSettingsSaveTogether(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "Settings save"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	running := true
 	exists := false
 	p := &LocalComputerProvisioner{run: func(_ context.Context, _ io.Reader, args ...string) ([]byte, error) {
@@ -118,7 +118,7 @@ func TestComputerSettingsSaveTogether(t *testing.T) {
 		}
 	}}
 	svc := NewProjectComputerService(db.Projects, p)
-	initial, err := svc.Settings(t.Context(), project.ID)
+	initial, err := svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.False(t, initial.Enabled)
 	require.Equal(t, "balanced", initial.PreviewQuality)
@@ -127,52 +127,52 @@ func TestComputerSettingsSaveTogether(t *testing.T) {
 	initial.IdleMinutes = 60
 	initial.TimeZone = "Europe/London"
 	initial.Resources.PidsLimit = 8192
-	require.NoError(t, svc.SaveSettings(t.Context(), project.ID, initial))
-	saved, err := svc.Settings(t.Context(), project.ID)
+	require.NoError(t, svc.SaveSettings(testOrgContext(t), project.ID, initial))
+	saved, err := svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, initial, saved)
 	task := &models.Task{ProjectID: project.ID, Title: "Quality viewer", Status: models.StatusPending, Category: models.CategoryActive, Priority: 2}
-	require.NoError(t, db.Tasks.Create(t.Context(), task))
-	scoped, err := svc.ForTask(t.Context(), project.ID, task.ID)
+	require.NoError(t, db.Tasks.Create(testOrgContext(t), task))
+	scoped, err := svc.ForTask(testOrgContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	state, err := scoped.Get(t.Context(), project.ID)
+	state, err := scoped.Get(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, "high", state.PreviewQuality, "task viewers inherit the project quality")
 	exists = true
 	bad := initial
 	bad.PreviewQuality = "invalid"
-	require.ErrorContains(t, svc.SaveSettings(t.Context(), project.ID, bad), "preview quality")
+	require.ErrorContains(t, svc.SaveSettings(testOrgContext(t), project.ID, bad), "preview quality")
 	bad = initial
 	bad.Resources.CPUs = 3
 	bad.IdleMinutes = 120
-	require.NoError(t, db.Projects.Computers().Reserve(t.Context(), project.ID, "agent"))
-	require.Error(t, svc.SaveSettings(t.Context(), project.ID, bad))
-	require.NoError(t, db.Projects.Computers().Release(t.Context(), project.ID, "agent"))
-	saved, err = svc.Settings(t.Context(), project.ID)
+	require.NoError(t, db.Projects.Computers().Reserve(testOrgContext(t), project.ID, "agent"))
+	require.Error(t, svc.SaveSettings(testOrgContext(t), project.ID, bad))
+	require.NoError(t, db.Projects.Computers().Release(testOrgContext(t), project.ID, "agent"))
+	saved, err = svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, initial, saved, "failed CPU change must not persist idle changes")
 	bad = initial
 	bad.TimeZone = "Invalid/Zone"
 	bad.Resources.PidsLimit = 4096
-	require.Error(t, svc.SaveSettings(t.Context(), project.ID, bad))
-	saved, err = svc.Settings(t.Context(), project.ID)
+	require.Error(t, svc.SaveSettings(testOrgContext(t), project.ID, bad))
+	saved, err = svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, initial, saved)
-	require.NoError(t, db.Projects.Computers().Reserve(t.Context(), project.ID, "agent"))
+	require.NoError(t, db.Projects.Computers().Reserve(testOrgContext(t), project.ID, "agent"))
 	bad = initial
 	bad.Enabled = false
 	bad.IdleMinutes = 15
-	require.Error(t, svc.SaveSettings(t.Context(), project.ID, bad))
-	saved, err = svc.Settings(t.Context(), project.ID)
+	require.Error(t, svc.SaveSettings(testOrgContext(t), project.ID, bad))
+	saved, err = svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, initial, saved, "busy disable must not persist other fields")
-	require.NoError(t, db.Projects.Computers().Release(t.Context(), project.ID, "agent"))
+	require.NoError(t, db.Projects.Computers().Release(testOrgContext(t), project.ID, "agent"))
 	running = false
 	exists = false
 	initial.Enabled = false
 	initial.Resources.CPUs = 3
-	require.NoError(t, svc.SaveSettings(t.Context(), project.ID, initial))
-	saved, err = svc.Settings(t.Context(), project.ID)
+	require.NoError(t, svc.SaveSettings(testOrgContext(t), project.ID, initial))
+	saved, err = svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, initial, saved)
 }
@@ -180,7 +180,7 @@ func TestComputerSettingsSaveTogether(t *testing.T) {
 func TestComputerSettingsApplyOnSave(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "Immediate settings"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	var unavailable atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if unavailable.Load() {
@@ -270,60 +270,60 @@ func TestComputerSettingsApplyOnSave(t *testing.T) {
 		return nil, nil
 	}}
 	svc := NewProjectComputerService(db.Projects, p)
-	require.NoError(t, svc.SetEnabled(t.Context(), project.ID, true))
-	settings, err := svc.Settings(t.Context(), project.ID)
+	require.NoError(t, svc.SetEnabled(testOrgContext(t), project.ID, true))
+	settings, err := svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	settings.Resources.CPUs = 3
 	settings.Resources.MemoryGiB = 6
 	settings.TimeZone = "Europe/London"
-	require.ErrorContains(t, svc.SaveSettings(t.Context(), project.ID, settings), "could not restart")
+	require.ErrorContains(t, svc.SaveSettings(testOrgContext(t), project.ID, settings), "could not restart")
 	failRemove = false
-	require.NoError(t, svc.SaveSettings(t.Context(), project.ID, settings))
+	require.NoError(t, svc.SaveSettings(testOrgContext(t), project.ID, settings))
 	require.Equal(t, 1, runs)
 	require.Contains(t, env, "OPENVIBELY_COMPUTER_CPUS=3")
 	require.Contains(t, env, "OPENVIBELY_COMPUTER_MEMORY_GIB=6")
 	require.Contains(t, env, "TZ=Europe/London")
 	settings.Resources.PidsLimit = 8192
 	failUpdate = true
-	require.ErrorContains(t, svc.SaveSettings(t.Context(), project.ID, settings), "could not be applied")
+	require.ErrorContains(t, svc.SaveSettings(testOrgContext(t), project.ID, settings), "could not be applied")
 	failUpdate = false
-	require.NoError(t, svc.SaveSettings(t.Context(), project.ID, settings))
+	require.NoError(t, svc.SaveSettings(testOrgContext(t), project.ID, settings))
 	require.Equal(t, 2, updates)
 	require.Equal(t, 1, runs, "process limit must not restart")
 	settings.PreviewQuality = "low"
 	unavailable.Store(true)
-	require.NoError(t, svc.SaveSettings(t.Context(), project.ID, settings))
+	require.NoError(t, svc.SaveSettings(testOrgContext(t), project.ID, settings))
 	require.Equal(t, 2, updates)
 	require.Equal(t, 1, runs, "quality must not restart")
 	unavailable.Store(false)
 	pids = 4096
 	ignoreUpdate = true
-	require.ErrorContains(t, svc.SaveSettings(t.Context(), project.ID, settings), "does not match")
+	require.ErrorContains(t, svc.SaveSettings(testOrgContext(t), project.ID, settings), "does not match")
 	ignoreUpdate = false
-	require.NoError(t, svc.SaveSettings(t.Context(), project.ID, settings))
+	require.NoError(t, svc.SaveSettings(testOrgContext(t), project.ID, settings))
 	require.Equal(t, int64(8192), pids)
 	require.True(t, running, "retry after failed restart restores running computer")
 
 	cpus = 2e9
 	failRun = true
-	require.ErrorContains(t, svc.SaveSettings(t.Context(), project.ID, settings), "creation failed")
+	require.ErrorContains(t, svc.SaveSettings(testOrgContext(t), project.ID, settings), "creation failed")
 	require.False(t, exists)
 	failRun = false
-	require.NoError(t, svc.SaveSettings(t.Context(), project.ID, settings))
+	require.NoError(t, svc.SaveSettings(testOrgContext(t), project.ID, settings))
 	require.True(t, exists)
 	require.True(t, running)
 
 	// Docker run can create the correctly configured container but fail to start it.
 	cpus = 2e9
 	failStart = true
-	require.ErrorContains(t, svc.SaveSettings(t.Context(), project.ID, settings), "start failed after creation")
+	require.ErrorContains(t, svc.SaveSettings(testOrgContext(t), project.ID, settings), "start failed after creation")
 	require.True(t, exists)
 	require.False(t, running)
 	createdRuns := runs
-	require.ErrorContains(t, svc.SaveSettings(t.Context(), project.ID, settings), "start failed")
+	require.ErrorContains(t, svc.SaveSettings(testOrgContext(t), project.ID, settings), "start failed")
 	require.False(t, running)
 	failStart = false
-	require.NoError(t, svc.SaveSettings(t.Context(), project.ID, settings))
+	require.NoError(t, svc.SaveSettings(testOrgContext(t), project.ID, settings))
 	require.True(t, running, "retry must start the correctly configured container")
 	require.Equal(t, createdRuns, runs, "retry must reuse the existing container")
 	require.Equal(t, 2, starts)
@@ -333,17 +333,17 @@ func TestComputerSettingsApplyOnSave(t *testing.T) {
 	settings.TimeZone = "Europe/Berlin"
 	beforeRuns, beforeUpdates := runs, updates
 	for i := 0; i < 2; i++ {
-		require.NoError(t, svc.SaveSettings(t.Context(), project.ID, settings))
+		require.NoError(t, svc.SaveSettings(testOrgContext(t), project.ID, settings))
 		require.False(t, running, "disabled computer must stay stopped on repeated saves")
 		require.Equal(t, beforeRuns, runs)
 		require.Equal(t, beforeUpdates, updates)
 	}
-	saved, err := svc.Settings(t.Context(), project.ID)
+	saved, err := svc.Settings(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, settings, saved)
 	require.Contains(t, env, "TZ=Europe/London", "disabled changes are saved without starting the computer")
-	require.NoError(t, svc.SetEnabled(t.Context(), project.ID, true))
-	require.NoError(t, svc.Start(t.Context(), project.ID))
+	require.NoError(t, svc.SetEnabled(testOrgContext(t), project.ID, true))
+	require.NoError(t, svc.Start(testOrgContext(t), project.ID))
 	require.True(t, running)
 	require.Contains(t, env, "TZ=Europe/Berlin", "normal startup applies saved changes")
 

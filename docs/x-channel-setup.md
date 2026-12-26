@@ -6,7 +6,7 @@ You supply and fund an [X developer app](https://developer.x.com/). Check [curre
 
 1. Enable OAuth 2.0 user authentication in the developer console. Register the exact callback URL, including the port. Set `OV_X_REDIRECT_URI` on the OpenVibely server to that URL. Use `https://your-host/channels/x/oauth/callback` for web access or a fixed loopback address such as `http://127.0.0.1:9111/channels/x/oauth/callback` on desktop. Use the same origin and browser throughout. Preserve the original Host header at a reverse proxy and exclude callback query strings and request bodies from logs.
 2. Set `OV_X_GRANT_KEY` to a persistent base64-encoded 32-byte random key, for example from `openssl rand -base64 32`. Store it separately from database backups. Losing or replacing the key makes the encrypted app credentials and grants unreadable. Restart the server with both variables available.
-3. As an organization administrator with project access, use the authenticated server endpoints below. After sign-in, manage authorized senders in Channels. These OAuth 2.0 endpoints require the local SQLite service. Keep credentials out of chat, tasks and URLs.
+3. As an organization administrator with project access, open **Settings → Channels → Connections** and choose the project. After sign-in, manage authorized senders in Channels. These OAuth 2.0 endpoints require the local SQLite service. Keep credentials out of chat, tasks and URLs.
 
 ## Token renewal
 
@@ -14,7 +14,13 @@ OpenVibely checks enabled accounts at startup and every 15 minutes, including ac
 
 ## Authorize an account
 
-Send JSON to `POST /channels/x/oauth/start?project_id=PROJECT` from the logged-in browser. This example requests mention intake and posting. The amounts illustrate the units only. Choose your own estimates and set consent only after the account holder agrees.
+Choose **Add Channel → X (formerly Twitter)**. Enter the client ID, optional app credentials and estimated costs in micro-US dollars. Select only the scopes and automation options you intend to authorize. Choose **Save**, grant consent in the same browser and check the returned account name. Repeat Add Channel to connect another identity. To renew consent, open the existing card and choose **Reconnect X**. The account must match. Editing account settings changes **Reconnect X** to **Save**. Changing only the shared app limit requires confirmation without OAuth. If you edit both, the shared limit and account settings take effect together after authorization.
+
+**Enabled** applies across all assigned projects. **Project default** applies to the current project. Under **Project assignments**, select another project and check or clear **Assigned**. You can edit several projects before choosing **Save**. **Cancel** discards pending edits. Changing these settings alone requires no OAuth. When a change also requires authorization, all edits take effect together after authorization succeeds.
+
+Mention intake requires exactly one active project assignment. To move a receiver, assign the new project and save. Open the account there, unassign the original project and save again. Review permissions and verify senders in the new project.
+
+For API clients, send JSON to `POST /channels/x/oauth/start?project_id=PROJECT` from the logged-in browser. This example requests mention intake and posting. The amounts illustrate the units only. Choose your own estimates and set consent only after the account holder agrees.
 
 ```json
 {
@@ -74,9 +80,9 @@ Saving checks the format locally. X checks the secret on the next OAuth exchange
 
 ## Enable mentions
 
-1. Assign one receiving project. In Channels, bind the allowed sender's numeric X ID to an active application user with project access under **Authorized mention authors for this project**. When login is enabled, the application user ID is required. With login disabled, a blank ID selects the default local user. At startup, OpenVibely also binds previously unbound senders in the default organization to that user when login is disabled and the user is an active administrator.
-2. Verify the handle for each receiving connection using `POST /channels/x/accounts?project_id=PROJECT` with `{"Operation":"verify","Connection":"ID","Revision":1,"Field":"inbound.sender","Handle":"@jimbob"}`. Check that the returned numeric ID matches and the Run as user is present. If only the X profile is returned, complete the binding and verify again.
-3. Use channel permissions to enable `inbound.account` for the receiver and set `inbound.sender` to a list containing the verified ID. An inherited list requires verification on each applicable account. Recheck bindings after configuration changes. Authorizing a sender does not grant public posting rights.
+1. Assign one receiving project. In Channels, bind the allowed sender's numeric X ID to an active application user with project access under **Authorized mention authors**. Choose **Add**, then **Save** before verifying the author. **Delete** also takes effect on Save. **Cancel** discards pending author changes. When login is enabled, the application user ID is required. With login disabled, a blank ID selects the default local user. At startup, OpenVibely also binds previously unbound senders in the default organization to that user when login is disabled and the user is an active administrator.
+2. Choose **Mention author**, enter the handle and click **Verify** for each receiving account. API clients can use `POST /channels/x/accounts?project_id=PROJECT` with `{"Operation":"verify","Connection":"ID","Revision":1,"Field":"inbound.sender","Handle":"@jimbob"}`. Check that the returned numeric ID matches and the Run as user is present. If only the X profile is returned, complete the binding and verify again.
+3. In **Channels → Permissions → Inbound**, enable **Account** (`inbound.account`) for the receiver and set **Senders** (`inbound.sender`) to a list containing the verified ID. An inherited list requires verification on each applicable account. Recheck bindings after configuration changes. Authorizing a sender does not grant public posting rights.
 
 OpenVibely checks sender access every 15 seconds. When no verified sender can run commands on an account, it stops polling and removes the mention subscription. This also applies in **Allow all** mode. Intake resumes automatically when a verified sender has access again. Outbound permissions stay unchanged.
 

@@ -17,7 +17,7 @@ import (
 )
 
 func TestComputerPanelCompletionResumesExactTask(t *testing.T) {
-	h, _, configs := setupTestHandler(t)
+	h, _, configs := setupStreamingHandler(t)
 	h.workerSvc = nil
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Computer continuation")
@@ -30,14 +30,14 @@ func TestComputerPanelCompletionResumesExactTask(t *testing.T) {
 	bridge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"verified":true}`) }))
 	defer bridge.Close()
 	h.computerSvc = service.NewProjectComputerService(h.projectRepo, liveComputerFixture{service.ComputerConnection{Endpoint: bridge.URL, Token: "fixture"}})
-	require.NoError(t, h.projectRepo.Computers().Configure(t.Context(), project.ID, "local"))
-	if err := h.projectRepo.Computers().SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, h.projectRepo.Computers().Configure(targetOwnerContext(t), project.ID, "local"))
+	if err := h.projectRepo.Computers().SetEnabled(targetOwnerContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	scoped, err := h.projectRepo.Computers().ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := h.projectRepo.Computers().ForTask(targetOwnerContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	require.NoError(t, scoped.SetEnabled(t.Context(), project.ID, true))
-	require.NoError(t, scoped.RequestHandoff(t.Context(), project.ID, "request_browser_login", "https://example.test/account", "Open account", "Dashboard"))
+	require.NoError(t, scoped.SetEnabled(targetOwnerContext(t), project.ID, true))
+	require.NoError(t, scoped.RequestHandoff(targetOwnerContext(t), project.ID, "request_browser_login", "https://example.test/account", "Open account", "Dashboard"))
 	started := make(chan testutil.MockLLMCall, 2)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "Resumed"
@@ -48,7 +48,7 @@ func TestComputerPanelCompletionResumesExactTask(t *testing.T) {
 	e.POST("/projects/:id/computer/:action", h.ProjectComputerLifecycle)
 	path := "/projects/" + project.ID + "/computer/login-done?task_id=" + task.ID
 	record := httptest.NewRecorder()
-	e.ServeHTTP(record, httptest.NewRequest("POST", path, nil))
+	e.ServeHTTP(record, bootstrapRequest(httptest.NewRequest("POST", path, nil)))
 	require.Equal(t, 200, record.Code, record.Body.String())
 	select {
 	case call := <-started:
@@ -57,10 +57,10 @@ func TestComputerPanelCompletionResumesExactTask(t *testing.T) {
 		t.Fatal("task did not resume")
 	}
 	record = httptest.NewRecorder()
-	e.ServeHTTP(record, httptest.NewRequest("POST", path, nil))
+	e.ServeHTTP(record, bootstrapRequest(httptest.NewRequest("POST", path, nil)))
 	require.Equal(t, 400, record.Code)
 	require.Eventually(t, func() bool {
-		executions, err := h.execRepo.ListByTask(t.Context(), task.ID)
+		executions, err := h.execRepo.ListByTask(targetOwnerContext(t), task.ID)
 		if err != nil {
 			return false
 		}
@@ -74,7 +74,7 @@ func TestComputerPanelCompletionResumesExactTask(t *testing.T) {
 }
 
 func TestComputerPanelVisualCheckResumesOriginalTask(t *testing.T) {
-	h, _, configs := setupTestHandler(t)
+	h, _, configs := setupStreamingHandler(t)
 	h.workerSvc = nil
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Visual login")
@@ -90,14 +90,14 @@ func TestComputerPanelVisualCheckResumesOriginalTask(t *testing.T) {
 	defer bridge.Close()
 	h.computerSvc = service.NewProjectComputerService(h.projectRepo, liveComputerFixture{service.ComputerConnection{Endpoint: bridge.URL, Token: "fixture"}})
 	h.llmSvc.SetProjectComputerService(h.computerSvc)
-	require.NoError(t, h.projectRepo.Computers().Configure(t.Context(), project.ID, "local"))
-	if err := h.projectRepo.Computers().SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, h.projectRepo.Computers().Configure(targetOwnerContext(t), project.ID, "local"))
+	if err := h.projectRepo.Computers().SetEnabled(targetOwnerContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	scoped, err := h.projectRepo.Computers().ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := h.projectRepo.Computers().ForTask(targetOwnerContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	require.NoError(t, scoped.SetEnabled(t.Context(), project.ID, true))
-	require.NoError(t, scoped.RequestHandoff(t.Context(), project.ID, "request_browser_login", "https://example.test/account", "Read account", "Account dashboard"))
+	require.NoError(t, scoped.SetEnabled(targetOwnerContext(t), project.ID, true))
+	require.NoError(t, scoped.RequestHandoff(targetOwnerContext(t), project.ID, "request_browser_login", "https://example.test/account", "Read account", "Account dashboard"))
 	calls := make(chan testutil.MockLLMCall, 4)
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = `{"verified":true}`
@@ -107,7 +107,7 @@ func TestComputerPanelVisualCheckResumesOriginalTask(t *testing.T) {
 	e := echo.New()
 	e.POST("/projects/:id/computer/:action", h.ProjectComputerLifecycle)
 	record := httptest.NewRecorder()
-	e.ServeHTTP(record, httptest.NewRequest("POST", "/projects/"+project.ID+"/computer/login-done?task_id="+task.ID, nil))
+	e.ServeHTTP(record, bootstrapRequest(httptest.NewRequest("POST", "/projects/"+project.ID+"/computer/login-done?task_id="+task.ID, nil)))
 	require.Equal(t, 200, record.Code, record.Body.String())
 	for index := 0; index < 2; index++ {
 		select {
@@ -122,7 +122,7 @@ func TestComputerPanelVisualCheckResumesOriginalTask(t *testing.T) {
 		}
 	}
 	require.Eventually(t, func() bool {
-		executions, err := h.execRepo.ListByTask(t.Context(), task.ID)
+		executions, err := h.execRepo.ListByTask(targetOwnerContext(t), task.ID)
 		if err != nil {
 			return false
 		}

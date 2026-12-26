@@ -307,8 +307,9 @@ func (s *SlackService) Start() error {
 	if !s.startAllowed() {
 		return nil
 	}
-	appToken := s.getSetting(context.Background(), SlackSettingAppToken)
-	botToken := s.resolveBotToken(context.Background())
+	listenerCtx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	appToken := s.getSetting(listenerCtx, SlackSettingAppToken)
+	botToken := s.resolveBotToken(listenerCtx)
 	if strings.TrimSpace(appToken) == "" || strings.TrimSpace(botToken) == "" {
 		return nil
 	}
@@ -324,7 +325,7 @@ func (s *SlackService) Start() error {
 
 	botClient := slack.New(botToken, slack.OptionAppLevelToken(appToken), slack.OptionHTTPClient(s.httpClient))
 	socketClient := socketmode.New(botClient)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(listenerCtx)
 
 	s.botClient = botClient
 	s.socketClient = socketClient
@@ -521,6 +522,10 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		return fmt.Errorf("slack configuration changed during OAuth, please reconnect")
 	}
 
+	// The legacy socket reads the default organization's credentials at startup.
+	if actor, ok := models.PrincipalFromContext(ctx); ok && actor.OrgID != "" && actor.OrgID != models.DefaultOrgID {
+		return nil
+	}
 	return s.ReloadFromSettings(ctx)
 }
 
@@ -997,7 +1002,10 @@ func (s *SlackService) finishIncomingMessageCleanup(msg slackIncomingMessage) {
 	delete(s.processingMessageEvents, key)
 }
 
-func (s *SlackService) cleanupProvisionalTaskUntilSuccess(msg slackIncomingMessage, taskID, reason string) {
+func (s *SlackService) cleanupProvisionalTask(ctx context.Context, msg slackIncomingMessage, taskID, reason string) {
+	defer s.finishIncomingMessageCleanup(msg)
+	// Cleanup outlives the socket deadline, but must retain the sender and Slack binding.
+	ctx = context.WithoutCancel(ctx)
 	deleteTask := s.deleteProvisionalTaskFn
 	if deleteTask == nil {
 		deleteTask = s.taskRepo.Delete
@@ -1007,12 +1015,15 @@ func (s *SlackService) cleanupProvisionalTaskUntilSuccess(msg slackIncomingMessa
 		delay = 100 * time.Millisecond
 	}
 	for {
-		if err := deleteTask(context.Background(), taskID); err == nil {
-			s.finishIncomingMessageCleanup(msg)
+		err := deleteTask(ctx, taskID)
+		if err == nil {
 			return
-		} else {
-			applog.Infof("[slack] cleanup %s task failed task=%s; retrying: %v", reason, taskID, err)
 		}
+		if errors.Is(err, persistence.ErrProjectDenied) || errors.Is(err, persistence.ErrOrgDenied) {
+			applog.Infof("[slack] cleanup %s denied task=%s: %v", reason, taskID, err)
+			return
+		}
+		applog.Infof("[slack] cleanup %s task failed task=%s; retrying: %v", reason, taskID, err)
 		time.Sleep(delay)
 	}
 }
@@ -1504,7 +1515,7 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 					return
 				}
 				s.beginIncomingMessageCleanup(msg)
-				go s.cleanupProvisionalTaskUntilSuccess(msg, taskID, reason)
+				go s.cleanupProvisionalTask(ctx, msg, taskID, reason)
 			},
 			CompleteExecution: channelCompletionFunc("slack", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
 			LinkAttachments:   s.linkAttachmentsToExecution, AttachmentContextAndImages: slackAttachmentContextAndImages,
@@ -1756,7 +1767,7 @@ func (s *SlackService) getActiveProject(ctx context.Context, teamID, userID stri
 		if s.projectRepo == nil {
 			return "", nil
 		}
-		projects, err := s.projectRepo.List(ctx)
+		projects, err := s.projectRepo.ListSelectorOptions(ctx)
 		if err != nil {
 			return "", fmt.Errorf("list Slack projects: %w", err)
 		}
@@ -2477,7 +2488,7 @@ func (s *SlackService) openSlackDirectMessage(userID string) (string, error) {
 	client := s.botClient
 	s.mu.RUnlock()
 	if client == nil {
-		botToken := strings.TrimSpace(s.resolveBotToken(context.Background()))
+		botToken := strings.TrimSpace(s.resolveBotToken(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)))
 		if botToken == "" {
 			return "", errSlackBotTokenMissing
 		}
@@ -2505,7 +2516,7 @@ func (s *SlackService) postSlackMessage(channelID, threadTS, text string) (strin
 	client := s.botClient
 	s.mu.RUnlock()
 	if client == nil {
-		botToken := strings.TrimSpace(s.resolveBotToken(context.Background()))
+		botToken := strings.TrimSpace(s.resolveBotToken(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)))
 		if botToken == "" {
 			return "", errSlackBotTokenMissing
 		}
@@ -2667,7 +2678,8 @@ func (s *SlackService) senderPrincipalContext(ctx context.Context, msg slackInco
 	if s.slackAuthRepo == nil || strings.TrimSpace(msg.TeamID) == "" || strings.TrimSpace(msg.UserID) == "" {
 		return ctx, authz.ErrDenied
 	}
-	projectID, err := s.getActiveProject(ctx, msg.TeamID, msg.UserID)
+	// Resolve only the project ID needed to verify the sender binding.
+	projectID, err := s.getActiveProject(persistence.WithServerMaintenance(ctx), msg.TeamID, msg.UserID)
 	if err != nil {
 		return ctx, err
 	}

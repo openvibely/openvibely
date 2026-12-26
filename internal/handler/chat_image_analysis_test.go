@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -32,7 +31,7 @@ func createTestImage(width, height int, fillColor color.Color) []byte {
 
 func TestChatImageAnalysis_SingleImage(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create an Anthropic agent (supports vision)
 	agent := &models.LLMConfig{
@@ -101,7 +100,7 @@ func TestChatImageAnalysis_SingleImage(t *testing.T) {
 
 func TestChatImageAnalysis_MultipleImages(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Claude Sonnet (Vision)",
@@ -211,7 +210,7 @@ func TestChatImageAnalysis_SupportedImageFormats(t *testing.T) {
 		t.Run(tc.filename, func(t *testing.T) {
 			// Create a fresh handler for each test to avoid cross-test pollution
 			h, e, llmConfigRepo := setupTestHandler(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 
 			agent := &models.LLMConfig{
 				Name:        "Claude Sonnet (Vision)",
@@ -266,7 +265,7 @@ func TestChatImageAnalysis_SupportedImageFormats(t *testing.T) {
 
 func TestChatImageAnalysis_MixedAttachments(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Claude Sonnet (Vision)",

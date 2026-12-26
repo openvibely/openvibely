@@ -8,17 +8,23 @@ import (
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
+
+func (h *Handler) followupUserID(userID string) string {
+	if userID == "" && h.authMode == auth.AuthModeDisabled {
+		return models.BootstrapUserID
+	}
+	return userID
+}
 
 func (h *Handler) followupUserContext(ctx context.Context, userID string) (context.Context, error) {
 	ctx = h.followupAuthorizationContext(ctx)
 	if h.projectAccessSvc == nil {
 		return ctx, nil
 	}
-	if userID == "" && h.authMode == auth.AuthModeDisabled {
-		userID = models.BootstrapUserID
-	}
+	userID = h.followupUserID(userID)
 	if userID == "" || h.organizationSvc == nil {
 		return ctx, authz.ErrDenied
 	}
@@ -153,7 +159,7 @@ func (h *Handler) rejectUnauthorizedQueuedFollowup(ctx context.Context, input mo
 	}
 	// Database outages remain retryable. Only an explicit authorization denial
 	// cancels the row; CancelPending cannot alter an already-applied input.
-	if _, err := h.threadInputRepo.CancelPending(context.WithoutCancel(ctx), input.ID); err != nil {
+	if _, err := h.threadInputRepo.CancelPending(persistence.WithServerMaintenance(context.WithoutCancel(ctx)), input.ID); err != nil {
 		return cause
 	}
 	if h.broadcaster != nil {
