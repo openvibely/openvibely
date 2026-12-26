@@ -82,6 +82,20 @@ func TestBrowserFunctional_DesktopDownload(t *testing.T) {
 		}
 		b.evaluate(`document.body.append(document.querySelector('#save-file'));document.getElementById('image-gallery').close();'closed'`)
 		b.waitFor("toasts return to page", `String(document.querySelector('#toast-container').parentElement===document.body)`, "true")
+		if result := b.evaluateAwait(`(async () => {
+			showToast('First download', 'completed');
+			showToast('Second download', 'completed');
+			const [first, second] = document.querySelectorAll('.toast-notification');
+			await Promise.all([first, second].flatMap(t => t.getAnimations().map(a => a.finished)));
+			const button = first.querySelector('.toast-close'), r = button.getBoundingClientRect();
+			button.click();
+			const target = document.elementFromPoint(r.x + r.width/2, r.y + r.height/2);
+			if (first.isConnected || !second.querySelector('.toast-close').contains(target)) return 'next close button unavailable';
+			dismissToast(second);
+			return second.classList.contains('toast-dismiss') && second.isConnected ? 'ok' : 'automatic dismissal lost its animation';
+		})()`); result != "ok" {
+			t.Fatal(result)
+		}
 		b.evaluate(`document.documentElement.dataset.runtime='web';document.querySelector('#save-file').addEventListener('click',e=>{window.webDownloadIntercepted=e.defaultPrevented;e.preventDefault()});document.querySelector('#save-file').click();'clicked'`)
 		if got := b.evaluate(`String(window.webDownloadIntercepted)`); got != "false" {
 			t.Fatal("desktop handler intercepted browser download")

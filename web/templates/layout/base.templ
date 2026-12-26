@@ -6029,7 +6029,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							'<span class="font-semibold text-xs uppercase tracking-wider opacity-80">' + escapeToastHtml(statusLabel) + '</span>' +
 							'<span class="text-sm break-words">' + escapeToastHtml(displayTitle) + '</span>' +
 						'</div>' +
-						'<button type="button" class="toast-close btn btn-ghost btn-circle" aria-label="Dismiss notification" onclick="event.stopPropagation(); dismissToast(this.parentElement)">' +
+						'<button type="button" class="toast-close btn btn-ghost btn-circle" aria-label="Dismiss notification" onclick="event.stopPropagation(); dismissToast(this.parentElement, true)">' +
 							'<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>' +
 						'</button>';
 
@@ -6129,9 +6129,14 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					});
 				}
 
-				window.dismissToast = function(toast) {
+				window.dismissToast = function(toast, immediate) {
 					if (!toast || toast.classList.contains('toast-dismiss')) return;
 					if (toast._autoDismiss) clearTimeout(toast._autoDismiss);
+					// On an explicit close, put the next notification under the pointer now.
+					if (immediate === true) {
+						toast.remove();
+						return;
+					}
 					toast.classList.add('toast-dismiss');
 					toast.addEventListener('animationend', function() {
 						toast.remove();
