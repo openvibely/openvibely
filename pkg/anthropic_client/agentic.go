@@ -156,6 +156,7 @@ type AgenticOptions struct {
 	// OnToolBoundarySteering is called after local tool results are appended and before the next model request.
 	OnToolBoundarySteering func(ctx context.Context) (string, error)
 	Mailbox                llmcontracts.MailboxInput
+	OnResponseBoundary     func()
 	// RecoveryMessages replaces history and prompt after service-side compaction.
 	RecoveryMessages []Message
 	OnReplay         func([]Message)
@@ -828,6 +829,10 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 					return result, err
 				}
 				if more {
+					allText.Reset()
+					if opts.OnResponseBoundary != nil {
+						opts.OnResponseBoundary()
+					}
 					continue
 				}
 			}

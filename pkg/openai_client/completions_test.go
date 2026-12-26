@@ -1065,8 +1065,8 @@ func TestCompletionsMailboxAtFinish(t *testing.T) {
 			}
 			return nil, nil
 		}}
-		_, err := client.SendCompletions(t.Context(), "start", &CompletionsOptions{Model: "fixture", MaxTurns: limit, Mailbox: box})
-		if err != nil || calls != min(2, limit) || checks != min(2, limit-1) {
+		resp, err := client.SendCompletions(t.Context(), "start", &CompletionsOptions{Model: "fixture", MaxTurns: limit, Mailbox: box})
+		if err != nil || resp.Text != "done" || calls != min(2, limit) || checks != min(2, limit-1) {
 			t.Fatalf("limit=%d calls=%d checks=%d err=%v", limit, calls, checks, err)
 		}
 	}

@@ -145,6 +145,14 @@ func (w *Writer) eventStructured(e Event, skipThinking bool) bool {
 	var live string
 	text := strings.ToValidUTF8(e.Text, "\uFFFD")
 	switch e.Type {
+	case EventResponseBoundary:
+		w.textBuf.Reset()
+		if s.active != nil && s.active.item.Type == "text" {
+			// Keep the paragraph break out of the answer body used for worker mail.
+			live = "\n\n"
+			s.active.item.Suffix = live
+			s.finishActive()
+		}
 	case EventTextDelta:
 		if s.active == nil || s.active.item.Type != "text" {
 			s.finishActive()

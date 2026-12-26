@@ -5856,3 +5856,33 @@ func TestMailboxResponsesBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestMailboxRevisesResponsesAnswer(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		text := "original"
+		if calls.Add(1) == 2 {
+			body, _ := io.ReadAll(r.Body)
+			if !bytes.Contains(body, []byte("original")) || !bytes.Contains(body, []byte("worker report")) {
+				t.Errorf("missing previous answer or mail: %s", body)
+			}
+			text = "revised"
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, buildSSE([]string{fmt.Sprintf(`{"type":"response.output_text.delta","delta":%q}`, text), fmt.Sprintf(`{"type":"response.output_item.done","item":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":%q}]}}`, text), `{"type":"response.completed","response":{"status":"completed"}}`}))
+	}))
+	defer server.Close()
+	old := OpenAIAPIBaseURL
+	OpenAIAPIBaseURL = server.URL
+	defer func() { OpenAIAPIBaseURL = old }()
+	client := NewWithAPIKey("key")
+	client.responsesTransportState.websocketDisabled.Store(true)
+	boundaries := 0
+	box := llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+		return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil
+	}}
+	result, err := client.SendAgentic(t.Context(), "start", &AgenticOptions{Model: "gpt-5.6-luna", MaxTurns: 2, DisableTools: true, Mailbox: box, OnResponseBoundary: func() { boundaries++ }})
+	require.NoError(t, err)
+	require.Equal(t, 1, boundaries)
+	require.Equal(t, "revised", result.Text)
+}

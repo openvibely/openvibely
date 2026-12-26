@@ -12,6 +12,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/events"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
+	llmstream "github.com/openvibely/openvibely/internal/llm/stream"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -323,6 +324,17 @@ func TestWorkerFinalAnswersReachIdleLead(t *testing.T) {
 		next := models.Execution{TaskID: worker.ID, Status: models.ExecRunning, IsFollowup: true, PromptSent: "retry"}
 		require.NoError(t, env.Executions.Create(ctx, &next))
 		require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+		if output == "Reset fixed." {
+			writer := llmstream.NewStructuredWriterWithPublisher(next.ID, worker.ID, env.Executions, ctx, time.Hour, nil)
+			llmstream.WriteEvent(writer, llmstream.Event{Type: llmstream.EventTextDelta, Text: "Reset still broken."}, false)
+			writer.ResponseBoundary()
+			llmstream.WriteEvent(writer, llmstream.Event{Type: llmstream.EventTextDelta, Text: output}, false)
+			transcript, err := writer.Result()
+			writer.Stop()
+			require.NoError(t, err)
+			require.Equal(t, "Reset still broken.\n\nReset fixed.", transcript)
+			output = transcript
+		}
 		_, err := env.Tasks.CompleteExecutionSuccess(ctx, next.ID, output, 0, 0)
 		require.NoError(t, err)
 	}

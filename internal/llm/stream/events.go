@@ -12,16 +12,17 @@ import (
 type EventType string
 
 const (
-	EventTextDelta    EventType = "text_delta"
-	EventTextOnly     EventType = "text_only"
-	EventRawOutput    EventType = "raw_output"
-	EventThinkingOpen EventType = "thinking_open"
-	EventThinkingText EventType = "thinking_text"
-	EventThinkingEnd  EventType = "thinking_end"
-	EventToolUse      EventType = "tool_use"
-	EventToolResult   EventType = "tool_result"
-	EventSessionID    EventType = "session_id"
-	EventError        EventType = "error"
+	EventResponseBoundary EventType = "response_boundary"
+	EventTextDelta        EventType = "text_delta"
+	EventTextOnly         EventType = "text_only"
+	EventRawOutput        EventType = "raw_output"
+	EventThinkingOpen     EventType = "thinking_open"
+	EventThinkingText     EventType = "thinking_text"
+	EventThinkingEnd      EventType = "thinking_end"
+	EventToolUse          EventType = "tool_use"
+	EventToolResult       EventType = "tool_result"
+	EventSessionID        EventType = "session_id"
+	EventError            EventType = "error"
 )
 
 // Event is a provider-agnostic stream event shape.
@@ -49,12 +50,25 @@ func TruncateToolSecondary(value string, max int) string {
 	return value[:max] + "…"
 }
 
+// ResponseBoundary starts a revised answer without discarding the displayed transcript.
+func (w *Writer) ResponseBoundary() {
+	WriteEvent(w, Event{Type: EventResponseBoundary}, false)
+}
+
 // WriteEvent maps canonical events to writer output/state in one place.
 func WriteEvent(writer *Writer, event Event, skipThinking bool) {
 	if writer.eventStructured(event, skipThinking) {
 		return
 	}
 	switch event.Type {
+	case EventResponseBoundary:
+		writer.mu.Lock()
+		hasText := writer.textBuf.Len() > 0
+		writer.textBuf.Reset()
+		writer.mu.Unlock()
+		if hasText {
+			writer.WriteString("\n\n")
+		}
 	case EventTextDelta:
 		if event.Text == "" {
 			return

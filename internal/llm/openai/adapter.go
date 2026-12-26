@@ -625,6 +625,7 @@ func (a *Adapter) CallStreaming(ctx context.Context, prompt string, attachments 
 		OnAsyncToolRejected:            asyncCallbacks.onRejected,
 		OnSteeringToolRefresh:          openAISteeringToolRefresh(steeringBaseTools, steeringBaseExecutor, steeringBaseFilter, toolPolicy, agentSkipDefaultTools(agentDef), enableAsyncTools),
 		Mailbox:                        llmcontracts.MailboxFromContext(ctx),
+		OnResponseBoundary:             sw.ResponseBoundary,
 		OnToolBoundarySteering:         llmcontracts.SteeringCallbackFromContext(ctx),
 		OnLocalSteering:                openAILocalSteeringCallback(ctx, agent.Model),
 		HasPendingSteering:             llmcontracts.SteeringPendingCheckFromContext(ctx),
@@ -780,6 +781,7 @@ func (a *Adapter) CallChatStreaming(ctx context.Context, message string, attachm
 		OnAsyncToolRejected:            asyncCallbacks.onRejected,
 		OnSteeringToolRefresh:          openAISteeringToolRefresh(steeringBaseTools, steeringBaseExecutor, steeringBaseFilter, toolPolicy, agentSkipDefaultTools(agentDef), enableAsyncTools),
 		Mailbox:                        llmcontracts.MailboxFromContext(ctx),
+		OnResponseBoundary:             sw.ResponseBoundary,
 		OnToolBoundarySteering:         llmcontracts.SteeringCallbackFromContext(ctx),
 		OnLocalSteering:                openAILocalSteeringCallback(ctx, agent.Model),
 		HasPendingSteering:             llmcontracts.SteeringPendingCheckFromContext(ctx),
@@ -885,6 +887,7 @@ func (a *Adapter) CallCompletionsStreaming(ctx context.Context, prompt string, a
 	skipDefaultTools := agentSkipDefaultTools(agentDef) || llmcontracts.RuntimeSkipDefaultTools(rt)
 	resp, err := client.SendCompletions(ctx, fullPrompt, &openaiclient.CompletionsOptions{
 		Mailbox:             llmcontracts.MailboxFromContext(ctx),
+		OnResponseBoundary:  sw.ResponseBoundary,
 		ContinueFromHistory: llmcontracts.HistoryContinuationFromContext(ctx),
 		Model:               agent.Model,
 		ReasoningEffort:     configReasoningEffort(agent),
@@ -977,6 +980,7 @@ func (a *Adapter) CallCompletionsChatStreaming(ctx context.Context, message stri
 	skipDefaultTools := agentSkipDefaultTools(agentDef) || llmcontracts.RuntimeSkipDefaultTools(rt)
 	resp, err := client.SendCompletions(ctx, message, &openaiclient.CompletionsOptions{
 		Mailbox:             llmcontracts.MailboxFromContext(ctx),
+		OnResponseBoundary:  sw.ResponseBoundary,
 		ContinueFromHistory: llmcontracts.HistoryContinuationFromContext(ctx),
 		Model:               agent.Model,
 		ReasoningEffort:     configReasoningEffort(agent),

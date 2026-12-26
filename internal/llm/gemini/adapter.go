@@ -208,6 +208,7 @@ func (a *Adapter) callStreaming(ctx context.Context, req llmcontracts.AgentReque
 
 	sw := llmstream.NewStructuredWriterWithPublisher(req.ExecID, "", a.execRepo, ctx, 500*time.Millisecond, a.streamHub)
 	defer sw.Stop()
+	opts.OnResponseBoundary = sw.ResponseBoundary
 	opts.OnText = streamText(sw)
 	opts.OnToolUse = streamToolUse(sw)
 	opts.OnToolResult = streamToolResult(sw)

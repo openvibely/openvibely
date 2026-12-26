@@ -148,6 +148,7 @@ type AgenticOptions struct {
 	// OnToolBoundarySteering is called after local tool results are appended and before the next model request.
 	OnToolBoundarySteering func(ctx context.Context) (string, error)
 	Mailbox                llmcontracts.MailboxInput
+	OnResponseBoundary     func()
 	// OnLocalSteering claims structured input for an active turn.
 	// It is preferred over OnToolBoundarySteering after sampling and tools finish.
 	// Pending input is drained before the next model request.
@@ -797,6 +798,10 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 				return nil, err
 			}
 			if more {
+				allText.Reset()
+				if opts.OnResponseBoundary != nil {
+					opts.OnResponseBoundary()
+				}
 				continue
 			}
 			break

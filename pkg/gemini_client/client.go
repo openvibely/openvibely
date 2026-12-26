@@ -106,6 +106,7 @@ type Options struct {
 	OnReplayChanged        func(context.Context, []Content, int) error
 	OnToolBoundarySteering func(context.Context) (string, error)
 	Mailbox                llmcontracts.MailboxInput
+	OnResponseBoundary     func()
 	OnText                 func(string)
 	OnToolUse              func(name string, input json.RawMessage)
 	OnToolResult           func(name, output string, isError bool)
@@ -307,6 +308,10 @@ func (c *Client) Send(ctx context.Context, prompt string, opts *Options) (*Respo
 					return result, err
 				}
 				if more {
+					allText.Reset()
+					if opts.OnResponseBoundary != nil {
+						opts.OnResponseBoundary()
+					}
 					continue
 				}
 			}

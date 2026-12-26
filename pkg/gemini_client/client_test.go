@@ -348,8 +348,8 @@ func TestGeminiMailboxAtFinish(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	_, err := client.Send(t.Context(), "start", &Options{Model: "gemini-3.8-flash", Mailbox: box, MaxTurns: 3})
-	if err != nil || calls.Load() != 2 {
+	resp, err := client.Send(t.Context(), "start", &Options{Model: "gemini-3.8-flash", Mailbox: box, MaxTurns: 3})
+	if err != nil || calls.Load() != 2 || resp.Text != "Done." {
 		t.Fatalf("calls=%d err=%v", calls.Load(), err)
 	}
 }

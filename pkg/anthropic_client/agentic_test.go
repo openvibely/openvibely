@@ -3196,7 +3196,7 @@ func TestMailboxDuringResponse(t *testing.T) {
 				return nil, nil
 			}}
 			resp, err := NewWithAPIKey("test-key").SendAgentic(t.Context(), "start", &AgenticOptions{Model: "claude-sonnet-4-20250514", Mailbox: box, MaxTurns: 3})
-			if err != nil || calls.Load() != 2 || !strings.HasSuffix(resp.Text, "reviewed") {
+			if err != nil || calls.Load() != 2 || resp.Text != "reviewed" {
 				t.Fatalf("calls=%d response=%v err=%v", calls.Load(), resp, err)
 			}
 		})

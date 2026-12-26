@@ -357,3 +357,36 @@ func TestStructuredWriterPagedPlanAndReconnect(t *testing.T) {
 		t.Fatalf("reconnect: %v %#v", err, delta)
 	}
 }
+
+func TestResponseBoundarySeparatesRevisedAnswer(t *testing.T) {
+	w, env, exec := structuredTestWriter(t)
+	pub := &recordingExecutionStreamPublisher{}
+	w.publisher = pub
+	WriteEvent(w, Event{Type: EventTextDelta, Text: "All tests passed."}, false)
+	w.flushPeriodicOnce()
+	w.ResponseBoundary()
+	WriteEvent(w, Event{Type: EventTextDelta, Text: "Three tests "}, false)
+	WriteEvent(w, Event{Type: EventTextDelta, Text: "failed."}, false)
+	output, err := w.Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var live strings.Builder
+	for _, event := range pub.events {
+		live.WriteString(event.Delta)
+	}
+	if output != "All tests passed.\n\nThree tests failed." || live.String() != output || w.TextString() != "Three tests failed." {
+		t.Fatalf("output=%q live=%q final=%q", output, live.String(), w.TextString())
+	}
+	if err := env.Executions.Complete(t.Context(), exec.ID, models.ExecCompleted, output, "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := env.Executions.ReadConversationChanges(t.Context(), models.ConversationOwner{ExecutionID: exec.ID}, models.ConversationDisplay, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := changes[len(changes)-1]
+	if last.Position != 1 || !strings.Contains(string(last.Payload), `"text":"Three tests failed."`) {
+		t.Fatalf("expected a separate revised answer, got %+v", changes)
+	}
+}

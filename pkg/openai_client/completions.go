@@ -84,6 +84,7 @@ type CompletionsOptions struct {
 	// images have been appended, before the next model request.
 	OnToolBoundarySteering func(context.Context) (string, error)
 	Mailbox                llmcontracts.MailboxInput
+	OnResponseBoundary     func()
 
 	// Callbacks for real-time output
 	OnText       func(text string)
@@ -443,6 +444,10 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 					return result, err
 				}
 				if more {
+					allText.Reset()
+					if opts.OnResponseBoundary != nil {
+						opts.OnResponseBoundary()
+					}
 					continue
 				}
 			}
