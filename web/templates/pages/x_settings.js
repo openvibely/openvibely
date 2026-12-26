@@ -127,10 +127,19 @@
     if (Object.keys(settings).length) return settings;
   }
   function updateSave() {
-    save.disabled = fields.disabled || fields.hidden || checkingApp || !setupError.hidden;
-    const unchanged = current && !pendingSettings() && f.AppCap.valueAsNumber === current.AppCap &&
-      JSON.stringify(accountSettings()) === originalAccount;
-    save.textContent = unchanged ? 'Reconnect X' : 'Save';
+    const payload = accountSettings();
+    const accountChanged = JSON.stringify(payload) !== originalAccount;
+    payload.AppCap = f.AppCap.valueAsNumber;
+    const limitChanged = current && payload.AppCap !== current.AppCap;
+    const settings = pendingSettings();
+    // Only OAuth needs the registered browser origin. A mixed edit still requires consent.
+    const settingsOnly = !accountChanged && (settings || limitChanged);
+    const problem = setupProblem || (settingsOnly ? '' : originProblem);
+    setupError.textContent = problem;
+    setupError.hidden = !problem;
+    save.disabled = fields.disabled || fields.hidden || checkingApp || !!problem;
+    save.textContent = current && !accountChanged && !settings && !limitChanged ? 'Reconnect X' : 'Save';
+    return { payload, accountChanged, limitChanged, settings };
   }
   form.addEventListener('input', updateSave);
   let appTimer, appRequest = 0;
@@ -203,7 +212,8 @@
   }
   account.onchange = () => configure(accounts.find((a) => a.Connection.ID === account.value));
   function load(target, callbackStatus) {
-    setupError.hidden = callback.hidden = true;
+    setupProblem = originProblem = '';
+    callback.hidden = true;
     configure(null);
     account.replaceChildren(new Option('New account', ''));
     accounts = [];
@@ -217,12 +227,11 @@
         const url = headers.get('X-OV-X-Callback');
         callback.hidden = !url;
         callback.querySelector('input').value = url || '';
-        let problem = headers.get('X-OV-X-Setup-Error');
-        if (!problem && url && new URL(url).origin !== location.origin) {
-          problem = `Open Channels at ${new URL(url).origin} to connect X, or correct APP_BASE_URL or OV_X_REDIRECT_URI and restart.`;
+        setupProblem = headers.get('X-OV-X-Setup-Error') || '';
+        const origin = url && new URL(url).origin;
+        if (origin && origin !== location.origin) {
+          originProblem = `Open Channels at ${origin} to connect X, or correct APP_BASE_URL or OV_X_REDIRECT_URI and restart.`;
         }
-        setupError.textContent = problem || '';
-        setupError.hidden = !problem;
       });
       if (!active()) return;
       accounts = rows || [];
