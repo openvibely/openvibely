@@ -829,7 +829,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("shared project split with a task mention", `String(document.getElementById('project-selector').value==='`+currentProject+`' && document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-thread-view] [data-task-mention=right]'))`, "true")
 			require.Equal(t, "false", b.evaluate(`String(openVibelyTaskTabs.openTaskLink('/tasks/right?project_id=p2'))`))
 			b.evaluate(`window.originalPanes=[...document.querySelectorAll('[data-task-pane]')];'ready'`)
-			b.click(`[data-task-thread-view] [data-task-mention=right]`)
+			// Cold transcripts mount their links before hydration reveals them.
+			const mention = `[data-task-thread-view] [data-task-mention=right]`
+			b.waitFor("visible mention after transcript hydration", `String(document.querySelector('`+mention+`')?.checkVisibility({visibilityProperty:true}))`, "true")
+			b.click(mention)
 			b.waitFor("mention focuses the other pane", `new URLSearchParams(location.search).get('workspace_task') || location.pathname`, "right")
 			require.Equal(t, "true", b.evaluate(`String(openVibelyTaskTabs.snapshot().selected==='task:left' && originalPanes.every(p=>p.offsetWidth>0) &&
 				openVibelyTaskWorkspaces.current()===taskWorkspaceFor(originalPanes.find(p=>p.dataset.taskId==='right')) &&
