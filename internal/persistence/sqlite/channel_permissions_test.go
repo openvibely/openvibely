@@ -320,6 +320,16 @@ func TestChannelPermissionRunAsChangedAfterPreview(t *testing.T) {
 		require.Equal(t, []string{bob.ID}, v.UnverifiedIDs)
 		require.Equal(t, []channel.Member{bob}, v.Members)
 	}
+
+	// Replace must preview and save the current binding, not the inherited one.
+	draft[0].Version = fresh[0].Version
+	draft[0].Edits[0].Op = "replace"
+	preview, err = s.Permissions(ctx, project, draft, false)
+	require.NoError(t, err)
+	require.Equal(t, []channel.Member{alice}, preview[0].Accounts[0].Values[key].Members)
+	saved, err = s.Permissions(ctx, project, draft, true)
+	require.NoError(t, err)
+	require.Equal(t, preview[0].Accounts[0].Values[key], saved[0].Accounts[0].Values[key])
 }
 
 func TestChannelPermissionMixedOwnership(t *testing.T) {

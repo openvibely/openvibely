@@ -38,6 +38,9 @@ func TestChannelPermissionsBrowser(t *testing.T) {
 		o, err := db.Resolve(ctx, p.ID, "discord", id)
 		require.NoError(t, err)
 		require.NoError(t, db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: "100", RunAs: actor.UserID}, false))
+		if i != 4 {
+			require.NoError(t, db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: "300", RunAs: actor.UserID}, false))
+		}
 	}
 	// A revoked binding must not prevent edits to other entries in the same list.
 	origin, err := db.Resolve(ctx, p.ID, "discord", "account04")
@@ -157,7 +160,12 @@ const permissionBrowserChecks = `<script>
   await wait(()=>!q('[data-save]').hidden);assert(q('[role=status]').textContent.includes('24 accounts'),'count');
   assert(q('[aria-label=Operation]').value==='','operation did not reset after success');
   let question=''; window.openVibelyConfirm=async text=>{question=text;return false;};
-  pick('Operation','replace');click('Edit list');click('Done');await wait(()=>question.includes('24 accounts'));
+  pick('Operation','replace');click('Edit list');
+  q('.cp-popup input').value='100';click('Add');await checkBinding();
+  q('.cp-popup input').value='300';click('Add');
+  await wait(()=>q('.cp-popup output.text-error')?.value.includes('unverified'));
+  q('.cp-popup [aria-label="Remove 300"]').click();
+  click('Done');await wait(()=>question.includes('24 accounts'));
   q('.cp-popup').hidePopover();click('Clear');
   assert(initial===top(),'clear shift');click('Next');q('.cp-fields').querySelectorAll('button')[1].click();
   await checkBinding();q('.cp-popup').hidePopover();

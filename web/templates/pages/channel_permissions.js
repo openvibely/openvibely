@@ -560,8 +560,7 @@
         multi ? `${label(op)} · ${subset.length} eligible` : `Access list (${v.count})`,
         !multi && a.id && !v.inherits_list ? 'cp-custom' : '',
       );
-      // Only the receiving installation can resolve a new sender. Preview an
-      // ID-only add without staging it or copying one account's user to another.
+      // Add preserves existing bindings. Replace resolves each sender again.
       const bindings = new Map();
       function userLabel(id) {
         return Array.from($('[data-users]').content.querySelectorAll('[data-user]')).find(
@@ -571,7 +570,10 @@
       async function resolveBinding(id) {
         const ids = new Set(subset.map((r) => r.a.id));
         const edits = changes.find((c) => c.provider === p.provider)?.edits || [];
-        const edit = { ids: [...ids], field: key, op: 'add', members: [{ id }] };
+        const edit = { ids: [...ids], field: key, op: op || 'add', members: [{ id }] };
+        // Simulate the confirmed replacement only in this read-only preview.
+        // Done still requires confirmation before staging a destructive edit.
+        if (op === 'replace') edit.confirm = true;
         const [preview] = await request({
           preview: true,
           changes: [{ provider: p.provider, version: p.version, edits: [...edits, edit] }],
