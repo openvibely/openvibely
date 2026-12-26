@@ -105,6 +105,15 @@ func runThreadSendNavigation(t *testing.T, script string) {
 });</script>`, fragment, controller, script)
 	}))
 	defer server.Close()
+	// Keep the performance measurement on its dedicated launch path.
+	if strings.HasPrefix(t.Name(), "TestBrowserFunctional_") {
+		status := runReportedPage(t, chrome, server.URL+"/tasks/a", result, 30*time.Second)
+		if !strings.HasPrefix(status, "pass") {
+			t.Fatal(status)
+		}
+		t.Log(status)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--user-data-dir="+t.TempDir(), "--disable-backgrounding-occluded-windows", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--no-first-run", server.URL+"/tasks/a")
