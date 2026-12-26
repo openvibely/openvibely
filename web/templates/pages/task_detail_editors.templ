@@ -545,9 +545,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      edit.flush = null;
      edit.tail = edit.tail.then(commit);
     };
-    // Tags and priorities are committed board choices. Keep the promise
+    // Tags, priorities and categories are committed board choices. Keep the promise
     // chain so simultaneous choices coalesce and writes stay ordered.
-    if (name === 'priority' || name === 'tag') edit.flush();
+    if (name === 'priority' || name === 'tag' || name === 'category') edit.flush();
     else edit.timer = setTimeout(edit.flush,320);
    }
   }

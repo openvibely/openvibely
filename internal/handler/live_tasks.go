@@ -425,7 +425,7 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 			record(ev)
 			// Publish an isolated classification edit without waiting for a burst.
 			// Still drain queued changes together, including mixed actors.
-			immediate = ev.ClassificationChanged && dirty != nil && time.Since(lastBatch) >= batchWindow
+			immediate = (ev.ClassificationChanged || ev.Type == events.TaskCategoryChanged) && dirty != nil && time.Since(lastBatch) >= batchWindow
 		case <-cmd.changed:
 			dirty = nil
 		}
