@@ -398,6 +398,8 @@ func TestXStreamCapWarning(t *testing.T) {
 		{"exact", 4, 4, ""},
 		{"reconnect", 3, 10, "$0.000004"},
 		{"rejoin", 10, 2, "$0.000003"},
+		{"second-page", 4, 10, "$0.000005"},
+		{"concurrent-join", 3, 10, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := teststores.New(t)
@@ -422,9 +424,19 @@ func TestXStreamCapWarning(t *testing.T) {
 			require.NoError(t, err)
 			defer b.Unsubscribe(sub)
 			r.alerts.broadcaster = b
-			if tc.name == "reconnect" || tc.name == "rejoin" {
+			switch tc.name {
+			case "reconnect", "rejoin", "second-page", "concurrent-join":
 				api.Hook = func(req *http.Request) (int, string) {
 					if req.URL.Path == "/2/activity/subscriptions" {
+						if tc.name == "second-page" && req.URL.Query().Get("pagination_token") == "" {
+							return 200, `{"data":[],"meta":{"next_token":"two"}}`
+						}
+						if tc.name == "concurrent-join" {
+							// Another account opened the stream while our lookup was in flight.
+							r.mu.Lock()
+							r.streams[c.Scope] = &xStream{bearerID: xDigest("app-bearer"), members: map[string]*xRuntime{"other": {}}}
+							r.mu.Unlock()
+						}
 						return 200, `{"data":[{"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-receiver","subscription_id":"11"}]}`
 					}
 					return 503, "{}"
@@ -436,6 +448,11 @@ func TestXStreamCapWarning(t *testing.T) {
 				defer r.leaveStream()
 				rows, err := r.alerts.ListByProject(ctx, project.ID, 10)
 				require.NoError(t, err)
+				if tc.want == "" {
+					require.Empty(t, rows)
+					require.Empty(t, sub)
+					return
+				}
 				require.Len(t, rows, 1)
 				require.Contains(t, rows[0].Message, tc.want)
 				return

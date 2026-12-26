@@ -100,24 +100,29 @@ func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToke
 			return err
 		}
 	}
-	id, err := r.findSubscription(ctx, g, t)
+	id, pages, err := r.findSubscription(ctx, g, t)
 	if err != nil {
 		return err
 	}
-	// The lookup is already charged. Count it, one mention and only the
-	// setup requests this account needs. Compare full caps, not balances.
-	charges := int64(2)
-	if s == nil {
-		charges++
-	}
-	if id == "" {
-		charges++
-	}
+	charges := pages + 1 // Subscription lookups and one mention.
 	if catchUp {
 		charges++ // At least one request to check for missed mentions.
 	}
-	r.warnStreamCap(ctx, g, charges)
+	// Use the stream decision made at join time. If setup fails earlier,
+	// estimate whether opening a stream would still be necessary.
+	joined := false
+	defer func() {
+		if !joined {
+			r.mu.Lock()
+			if r.streams[r.c.Scope] == nil {
+				charges++
+			}
+			r.mu.Unlock()
+		}
+		r.warnStreamCap(ctx, g, charges)
+	}()
 	if id == "" {
+		charges++ // Create the subscription.
 		body := map[string]any{"event_type": "post.mention.create", "filter": map[string]string{"user_id": r.c.Account}, "tag": "ov-" + r.c.ID}
 		var created struct {
 			Data struct{ Subscription xActivity }
@@ -143,12 +148,14 @@ func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToke
 		return errXTransport
 	}
 	if s == nil {
+		charges++ // Open the shared stream.
 		streamCtx, cancel := context.WithCancel(context.Background())
 		s = &xStream{bearerID: r.bearerID, members: map[string]*xRuntime{}, cancel: cancel}
 		r.streams[r.c.Scope] = s
 		go r.XAccounts.listen(streamCtx, s, g, app.Bearer)
 	}
 	s.members[r.c.Account] = r
+	joined = true
 	if s.connected {
 		r.signalConnected()
 	}
@@ -247,10 +254,10 @@ func (a xActivity) matches(c channel.Connection) bool {
 	return a.Event == "post.mention.create" && a.Filter.User == c.Account && a.Tag == "ov-"+c.ID && a.Webhook == ""
 }
 
-func (x *XAccounts) findSubscription(ctx context.Context, g persistence.XGrant, t xToken) (string, error) {
+func (x *XAccounts) findSubscription(ctx context.Context, g persistence.XGrant, t xToken) (string, int64, error) {
 	q := url.Values{"user_id": {g.C.Account}}
 	seen := map[string]bool{}
-	for {
+	for page := int64(1); ; page++ {
 		var list struct {
 			Data   []xActivity
 			Errors []json.RawMessage
@@ -259,25 +266,25 @@ func (x *XAccounts) findSubscription(ctx context.Context, g persistence.XGrant, 
 			}
 		}
 		if err := x.request(ctx, g, t, "GET", "/activity/subscriptions?"+q.Encode(), nil, &list, nil); err != nil {
-			return "", err
+			return "", page, err
 		}
 		if len(list.Errors) > 0 || list.Data == nil {
-			return "", errXTransport
+			return "", page, errXTransport
 		}
 		for _, a := range list.Data {
 			if a.matches(g.C) {
 				if !xNumeric.MatchString(a.ID) {
-					return "", errXTransport
+					return "", page, errXTransport
 				}
-				return a.ID, nil
+				return a.ID, page, nil
 			}
 		}
 		next := list.Meta.Next
 		if next == "" {
-			return "", nil
+			return "", page, nil
 		}
 		if seen[next] {
-			return "", errXTransport
+			return "", page, errXTransport
 		}
 		seen[next] = true
 		q.Set("pagination_token", next)
@@ -301,7 +308,7 @@ func (x *XAccounts) unsubscribe(ctx context.Context, g persistence.XGrant, t xTo
 		probe := g
 		probe.C.Revision = 0 // Cleanup may run after retirement or at the spending cap.
 		probe.Subscription = xSubscriptionPending
-		id, err := x.findSubscription(ctx, probe, t)
+		id, _, err := x.findSubscription(ctx, probe, t)
 		if err == nil && id != g.Subscription {
 			err = x.db.XSubscription(ctx, c, id)
 		}
