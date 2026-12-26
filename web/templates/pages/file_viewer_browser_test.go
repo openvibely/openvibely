@@ -67,6 +67,7 @@ func fileViewerPDFWithPageHeights(pageHeights []int) string {
 }
 
 func TestBrowserFunctional_FileViewers(t *testing.T) {
+	const accessLog = "GET /index HTTP/1.1 200\n<sample> & debug\n"
 	const splitEmoji = `{"label":"A\ud83d","other":"A�"}`
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +93,7 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/fixture/") {
 			name := strings.TrimPrefix(r.URL.Path, "/fixture/")
 			kind := components.FilePreviewKind(name)
-			text := map[string]string{"example.txt": "const sample = 42;", "labels.json": splitEmoji, "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
+			text := map[string]string{"access.LOG": accessLog, "example.txt": "const sample = 42;", "labels.json": splitEmoji, "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
 			if r.URL.Query().Get("view") == "1" {
 				w.Header().Set("Content-Type", "text/html")
 				if name == "document.docx" {
@@ -182,6 +183,12 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		if got := b.evaluate(`String(typeof window.hljs)`); got != "undefined" {
 			t.Fatal("Markdown loaded the file highlighter")
 		}
+		b.evaluate(`window.OVFileViewer.open('/fixture/access.LOG'); 'open'`)
+		b.waitFor("log displayed literally", `document.querySelector('#image-gallery [data-file-code]')?.textContent||''`, accessLog)
+		if got := b.evaluate(`String(typeof window.hljs === 'undefined' && !document.querySelector('#image-gallery [data-file-code] *'))`); got != "true" {
+			t.Fatal("log preview loaded the highlighter or interpreted log text as markup")
+		}
+		b.click("[data-file-close]")
 		b.evaluate(`window.OVFileViewer.open('/fixture/example.txt'); 'open'`)
 		b.waitFor("text file highlighted on demand", `document.querySelector('#image-gallery [data-file-code][data-highlighted]')?.textContent||''`, "const sample = 42;")
 		b.click("[data-file-close]")

@@ -117,7 +117,11 @@
    // Parse off-document so the replacement iframe never starts a second load.
    const template=document.createElement('template');template.innerHTML=html;
    // Keep the loading view visible until detached Markdown/code is formatted.
-   const codeBlocks=Array.from(template.content.querySelectorAll('[data-file-code]')).filter(code=>!code.closest('[data-file-source]'));
+   // Logs are literal text. Guessing a language for thousands of log lines
+   // can misclassify them as source and create tens of thousands of spans.
+   const codeBlocks=Array.from(template.content.querySelectorAll('[data-file-code]')).filter(code=>
+    !code.closest('[data-file-source]')&&!/\.log$/i.test(code.closest('[data-file-viewer]')?.dataset.fileName)
+   );
    if(codeBlocks.length)await window.ensureFileHighlighting();
    if(template.content.querySelector('[data-file-markdown]'))await window.ensureConversationRenderer();
    if(id!==ticket||!dialog.open)return;
