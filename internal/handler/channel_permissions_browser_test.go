@@ -68,6 +68,11 @@ func runChannelPermissionsBrowser(t *testing.T, checks string) channel.Snapshot 
 		if static.ServeAsset(w, r) {
 			return
 		}
+		if r.URL.Path == "/tasks" && r.URL.Query().Get("resume") == "organization" {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<div id="browser-result"></div><script>if(sessionStorage.leave==='confirmed') document.querySelector('#browser-result').dataset.status='pass'</script>`)
+			return
+		}
 		if r.URL.Path != route {
 			http.NotFound(w, r)
 			return
@@ -225,6 +230,28 @@ const permissionBrowserEnd = `
   result.dataset.status='pass';
  }catch(e){result.textContent=String(e.stack);}
 })();</script>`
+
+func TestChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
+	runChannelPermissionsBrowser(t, `
+  sourceFilter('List overridden','All');
+  click('Actions');q('.cp-field').click();click('Allow');await wait(()=>!q('[data-save]').hidden);
+  const originalFetch = window.fetch;
+  window.fetch = (url, opts) => url === '/auth/me'
+    ? Promise.resolve(Response.json({authenticated:true, username:'owner', org_id:'other'}))
+    : originalFetch(url,opts);
+  await window.refreshAccount();
+  const warning=document.getElementById('workspace-draft-dialog');
+  assert(warning.matches(':modal'),'workspace is still interactive');
+  const copy=warning.querySelector('textarea');
+  assert(copy.readOnly && copy.value.includes('Discord') && copy.value.includes('account00') && copy.value.includes('Allow'),'missing changes '+copy.value);
+  assert(!warning.dispatchEvent(new Event('cancel',{cancelable:true})),'dismissed into old workspace');
+  await window.refreshAccount();
+  assert(warning.open && !q('[data-save]').hidden,'lost draft on repeated notification');
+  window.addEventListener('beforeunload',event=>{sessionStorage.leave=event.defaultPrevented?'blocked':'confirmed'});
+  warning.querySelector('button').click();
+  return;
+ `)
+}
 
 func TestChannelPermissionsBrowserFilteredBulk(t *testing.T) {
 	snapshot := runChannelPermissionsBrowser(t, `

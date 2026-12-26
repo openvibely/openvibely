@@ -44,6 +44,7 @@
   let saved = [],
     data = [],
     changes = [],
+    pendingChanges = null,
     busy = false,
     dirty = false;
   function el(tag, text, cls) {
@@ -150,6 +151,7 @@
       }
       change.edits.push(edit);
     }
+    pendingChanges = next;
     try {
       const result = await request({ changes: next, preview: !save });
       data = saved.map((p) => result.find((r) => r.provider === p.provider) || p);
@@ -177,6 +179,7 @@
         window.openVibelyScrollIntoPanel?.(msg, { container: popup });
       } else error.textContent = e.message;
     } finally {
+      pendingChanges = null;
       busy = false;
       root.inert = false;
       if (popup.matches(':popover-open'))
@@ -720,6 +723,19 @@
   };
   $('[data-save]').onclick = () => update([], true);
   const mounted = () => root.isConnected && (dirty || busy);
+  root.permissionDraftForCopy = () => {
+    if (!mounted()) return '';
+    const lines = ['Channel permissions · ' + project.selectedOptions[0].textContent.trim()];
+    if (busy) lines.push('A request is still in progress. Check the saved permissions before reapplying changes.');
+    for (const { provider, edits } of pendingChanges || changes) {
+      for (const { ids, field, op, mode, members } of edits) {
+        const accounts = ids.map((id) => id || 'Defaults').join(', ');
+        const values = members?.map((m) => m.id).join(', ');
+        lines.push([label(provider), accounts, field, label(mode || op), values].filter(Boolean).join(' · '));
+      }
+    }
+    return lines.join('\n');
+  };
   const leave = () => !mounted() || (!busy && window.confirm('Discard unsaved permission changes?'));
   project.onchange = async () => {
     if (!(await root.confirmLeave())) {
@@ -731,6 +747,8 @@
   };
   const controller = new AbortController(),
     options = { capture: true, signal: controller.signal };
+  // The workspace dialog already confirmed leaving this editor.
+  root.discardForWorkspaceChange = () => controller.abort();
   const observer = new MutationObserver(() => {
     if (!root.isConnected) {
       controller.abort();
