@@ -1207,7 +1207,8 @@ func TestInspectorModelSelectionInChrome(t *testing.T) {
   assert(picker.dataset.currentValue===id&&row.dataset.value===id&&picker.form.elements.agent_id.value===id,'model mismatch '+picker.dataset.currentValue+' '+row.dataset.value);
  };
  select(second);select(first);select(second);
- await wait(()=>writes.length);
+ // The final inspector selection should dispatch in this turn, before any timer.
+ await new Promise(resolve=>setTimeout(resolve,0));
  assert(writes.length===1&&writes[0].cmd.model_save.agent_id===second,'coalescing failed');
  writes[0].accept();await wait(()=>!window.ovTaskPropertyEdits.size);
  select(first);await wait(()=>writes.length===2);

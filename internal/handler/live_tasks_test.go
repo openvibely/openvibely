@@ -688,6 +688,7 @@ func TestLiveTasksPriorityBatching(t *testing.T) {
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
 	task := createAutomationLiveBoardTask(t, targetOwnerContext(t), stores.Stores.Tasks, "default", "Priority", models.CategoryBacklog)
+	model := createAgent(t, stores.Stores.LLMConfigs)
 	agent := &models.Agent{Name: "Reviewer", SystemPrompt: "test", Enabled: true, SelectableAsPrimary: true}
 	require.NoError(t, stores.Stores.Agents.Create(targetOwnerContext(t), agent))
 	synctest.Test(t, func(t *testing.T) {
@@ -751,11 +752,18 @@ func TestLiveTasksPriorityBatching(t *testing.T) {
 			case 9:
 				require.Zero(t, time.Since(start))
 				require.Equal(t, "release", patch.Tasks[task.ID].Target)
+				time.Sleep(100 * time.Millisecond)
+				start = time.Now()
+				saver := stores.Stores.Tasks.(persistence.TaskModelSaver)
+				require.NoError(t, saver.SaveTaskModel(ctx, task.ID, model, "", "", model.ID, nil, nil))
+			case 10:
+				require.Zero(t, time.Since(start))
+				require.Equal(t, model.ID, patch.Tasks[task.ID].ModelID)
 				return false
 			}
 			return true
 		})
-		require.Equal(t, 9, frames)
+		require.Equal(t, 10, frames)
 	})
 }
 

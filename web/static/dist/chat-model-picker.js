@@ -702,7 +702,14 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     job.body = body;
     job[kind] = change;
     clearTimeout(scope.timer);
-    scope.timer = setTimeout(() => flushTaskChanges(scope), 320);
+    // A Details click commits a choice. Coalesce same-turn clicks, but keep
+    // the composer debounce if a later edit supersedes this selection.
+    if (change.fromInspector && scope.jobs.size === 1) {
+      scope.timer = null;
+      queueMicrotask(() => {
+        if (scope.timer === null && scope.jobs.get(endpoint) === job && job.model === change) flushTaskChanges(scope);
+      });
+    } else scope.timer = setTimeout(() => flushTaskChanges(scope), 320);
     return job;
   }
 
@@ -1912,7 +1919,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       }
       if (active === btn) render();
     },
-    // Details and the composer share one debounce, including remembered effort and tier.
+    // Details and the composer share one ordered queue, including remembered effort and tier.
     selectFromInspector(btn, value) {
       if (!btn?.hasAttribute('data-remember-task-model') || !settingsEndpoint(btn) ||
           !options(btn).some(model => model.id === value)) return;
