@@ -1,4 +1,22 @@
-importScripts('/static/vendor/xlsx.full.min.js');
+// Only accept rectangular exports whose displayed values are already literal.
+// Quotes, ambiguous separators, dates, padded numbers and workbook formats
+// all need the full SheetJS parser. Keep this smaller than the preview caps.
+function plainSheet(text, separator) {
+  if (!text || text.length > 32768) return null;
+  // SheetJS sniffs SYLK and DIF signatures before delimiter detection.
+  if (text.startsWith('ID') || text.startsWith('TABL')) return null;
+  const lines = text.split(/\r?\n/);
+  if (lines[lines.length - 1] === '') lines.pop();
+  if (lines.length < 2 || lines.length > 1000) return null;
+  const rows = lines.map(line => line.split(separator));
+  const columns = rows[0].length;
+  if (columns < 2 || columns > 100) return null;
+  const literal = /^(?:[A-Za-z]+(?: [A-Za-z]+)*|0|[1-9][0-9]{0,8})$/;
+  for (const row of rows) {
+    if (row.length !== columns || !row.every(value => literal.test(value))) return null;
+  }
+  return {name: 'Sheet1', rows, totalRows: rows.length, totalColumns: columns, truncated: false};
+}
 
 // Compare logical record widths before overriding SheetJS's frequency-based guess.
 function consistentColumns(text, separator) {
@@ -35,6 +53,12 @@ onmessage = event => {
     if (bytes.length && !bytes.includes(0)) {
       try { text = new TextDecoder('utf-8', {fatal: true}).decode(bytes); } catch (_) { text = null; }
     }
+    const plain = (request.csv || request.tsv) && plainSheet(text, request.tsv ? '\t' : ',');
+    if (plain) {
+      postMessage({sheets: [plain]});
+      close();
+      return;
+    }
     // Without an explicit separator SheetJS guesses one, so commas inside TSV values create extra columns.
     // FS applies to every text path, including UTF-16 and NUL-containing TSV that falls through to the array path.
     const options = {bookVBA: false, cellHTML: false};
@@ -45,6 +69,7 @@ onmessage = event => {
       // SheetJS ignores FS for any leading "sep=". Declare the comma so the header stays data.
       if (text.startsWith('sep=')) text = 'sep=,\n' + text;
     }
+    importScripts('/static/vendor/xlsx.full.min.js');
     const workbook = text !== null
       ? XLSX.read(text, {type: 'string', ...options})
       : XLSX.read(request.buffer, {type: 'array', ...options});

@@ -208,3 +208,52 @@ for (const [text, expected] of [
 		t.Fatalf("spreadsheet worker CSV separators: %v\n%s", err, output)
 	}
 }
+
+func TestSpreadsheetWorkerLoadsSheetJSOnlyWhenNeeded(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node required")
+	}
+	script := `
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const XLSX = require('../../assets/file-vendor/xlsx.full.min.js');
+const worker = fs.readFileSync('../../static/dist/file-spreadsheet-worker.js', 'utf8');
+function parse(text, format, expectLibrary) {
+ let output, imports = 0, closed = 0;
+ const context = {
+  TextDecoder,
+  importScripts(path) {
+   assert.equal(path, '/static/vendor/xlsx.full.min.js');
+   imports++;
+   context.XLSX = XLSX;
+  },
+  postMessage(value) { output = value },
+  close() { closed++ }
+ };
+ vm.runInNewContext(worker, context);
+ context.onmessage({data:{buffer:new TextEncoder().encode(text).buffer, [format]:true}});
+ assert.equal(imports, Number(expectLibrary), text.slice(0, 40));
+ assert.equal(closed, 1);
+ assert.equal(output.error, undefined);
+ return JSON.parse(JSON.stringify(output.sheets));
+}
+for (const format of ['csv', 'tsv']) {
+ const separator = format === 'csv' ? ',' : '\t';
+ const text = 'Task,Owner,Count\r\nReview PR,Alex,0\r\nReport,Mary Smith,123456789\r\n'.replaceAll(',', separator);
+ // The original bare request always goes through SheetJS.
+ assert.deepEqual(parse(text, format, false), parse(text, 'unknown', true));
+}
+for (const text of [
+ 'Task,Owner\nReport,"Doe, Jane"', 'Task,Owner\nReport,Zoë', 'Task,Owner\nReport,',
+ 'Task,Owner\nReport', 'Task,Owner\nReport,001', 'Task,Owner\nReport,2026-01-01',
+ 'Task,Owner\nReport,=A1', 'Task;Owner\nReport;Alex', 'ID,Name\n1,Alex',
+ 'TABLE,Value\nReport,Alex', 'Task,Owner\n' + 'Report,Alex\n'.repeat(1000),
+ 'Task,Owner\nReport,' + 'A'.repeat(32768), ('a,'.repeat(100)+'a\n').repeat(2)
+]) parse(text, 'csv', true);
+`
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("spreadsheet worker lazy parsing: %v\n%s", err, output)
+	}
+}
