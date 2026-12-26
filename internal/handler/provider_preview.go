@@ -97,19 +97,20 @@ func (h *Handler) PreviewAPIKeyModels(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if cfg.AuthMethod != models.AuthMethodAPIKey || cfg.PresetSlug == "openvibely" {
-		return echo.NewHTTPError(400, "Choose API key authentication.")
+	if cfg.AuthMethod != models.AuthMethodAPIKey {
+		return echo.NewHTTPError(400, "Connect your account before loading models.")
 	}
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 45*time.Second)
 	defer cancel()
-	catalog, err := h.fetchPreviewCatalog(ctx, *cfg)
+	discovery := providerDiscoveryConfig(*cfg)
+	catalog, err := h.fetchPreviewCatalog(ctx, discovery)
 	if err != nil {
 		return err
 	}
 	actor, _ := models.PrincipalFromContext(h.projectRuntimePrincipalContext(ctx))
 	id := rand.Text()
 	const lifetime = 15 * time.Minute
-	preview := providerKeyPreview{actorID: actor.UserID, fingerprint: cfg.DiscoveryFingerprint(), catalog: catalog, expires: time.Now().Add(lifetime)}
+	preview := providerKeyPreview{actorID: actor.UserID, fingerprint: discovery.DiscoveryFingerprint(), catalog: catalog, expires: time.Now().Add(lifetime)}
 	h.providerRefreshMu.Lock()
 	if h.providerKeyPreviews == nil {
 		h.providerKeyPreviews = make(map[string]providerKeyPreview)
@@ -170,7 +171,7 @@ func (h *Handler) stageProviderModels(c echo.Context, cfg *models.LLMConfig, key
 		h.providerRefreshMu.Lock()
 		preview, ok := h.providerKeyPreviews[id]
 		h.providerRefreshMu.Unlock()
-		if !ok || time.Now().After(preview.expires) || preview.actorID != actor.UserID || preview.fingerprint != cfg.DiscoveryFingerprint() {
+		if !ok || time.Now().After(preview.expires) || preview.actorID != actor.UserID || preview.fingerprint != providerDiscoveryConfig(*cfg).DiscoveryFingerprint() {
 			return echo.NewHTTPError(409, map[string]string{"code": "preview_expired", "message": "The connection changed or the preview expired. Reload models before saving."})
 		}
 		catalog = preview.catalog

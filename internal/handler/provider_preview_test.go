@@ -118,3 +118,62 @@ func TestProviderAPIKeyPreviewCustomEndpoint(t *testing.T) {
 	form.Set("base_url", upstream.URL+"/v1")
 	assertCode(t, postForm(e, "/providers", form), 303)
 }
+
+func TestProviderWorkspacePreviewAndSave(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "true")
+	t.Setenv("OPENVIBELY_HOSTED_CONTROL_URL", "https://workspace.example.org")
+	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "workspace-secret")
+	h, e, repo := setupTestHandler(t)
+	calls := 0
+	h.providerCatalogFetch = func(_ context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
+		calls++
+		require.Equal(t, "workspace-secret", cfg.APIKey)
+		require.Equal(t, "https://workspace.example.org/inference/v1/models", cfg.ModelsURL)
+		return []models.DiscoveredModel{{ID: "workspace-model", Visible: true}}, nil
+	}
+	form := url.Values{"provider": {"openvibely"}, "auth_method": {"api_key"}, "api_key": {"ignored"}, "base_url": {"https://ignored.example.org"}}
+	rec := postForm(e, "/providers/preview", form)
+	assertCode(t, rec, 200)
+	require.NotContains(t, rec.Body.String(), "workspace-secret")
+	var preview struct {
+		ID     string                  `json:"preview_id"`
+		Models []providerSettingsModel `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &preview))
+	require.NotEmpty(t, preview.ID)
+	require.Len(t, preview.Models, 1)
+	require.Equal(t, "workspace-model", preview.Models[0].ID)
+	form.Set("preview_id", preview.ID)
+	form.Set("auth_method", "oauth") // Hidden form selection, resolved by the server.
+	form.Set("default_id", "workspace-model")
+	form.Set("model_settings", `[{"id":"workspace-model","context_window":64000}]`)
+	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "replacement")
+	assertCode(t, postForm(e, "/providers", form), 409)
+	cards, err := repo.ListProviderConnections(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, cards)
+	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "workspace-secret")
+	assertCode(t, postForm(e, "/providers", form), 303)
+	require.Equal(t, 1, calls)
+	configs, err := repo.List(t.Context())
+	require.NoError(t, err)
+	found := false
+	for _, cfg := range configs {
+		if cfg.PresetSlug != "openvibely" {
+			continue
+		}
+		stored, err := repo.GetByID(t.Context(), cfg.ID)
+		require.NoError(t, err)
+		require.Empty(t, stored.APIKey)
+		if stored.Model == "workspace-model" {
+			found = true
+			require.True(t, stored.IsDefault)
+			require.Equal(t, 64000, stored.ContextWindow)
+		}
+	}
+	require.True(t, found)
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	form.Set("auth_method", "api_key")
+	assertCode(t, postForm(e, "/providers/preview", form), 400)
+	require.Equal(t, 1, calls)
+}

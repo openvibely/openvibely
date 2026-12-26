@@ -164,7 +164,7 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 				}
 			}
 		}
-		catalog, err := h.fetchProviderCatalog(work, *cfg)
+		catalog, err := h.fetchProviderCatalog(work, providerDiscoveryConfig(*cfg))
 		if err != nil {
 			if errors.Is(recordFailure(err.Error(), fingerprint), persistence.ErrProviderDiscoveryStale) {
 				h.refreshProviderLater(ctx, p, true)
@@ -185,14 +185,20 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 	return done
 }
 
+// Resolve workspace credentials on a copy for discovery and preview validation.
+// The config passed to persistence must never contain the workspace token.
+func providerDiscoveryConfig(cfg models.LLMConfig) models.LLMConfig {
+	if cfg.Provider == models.ProviderOpenAICompatible && cfg.PresetSlug == "openvibely" && cfg.AuthMethod == models.AuthMethodAPIKey {
+		_, cfg.APIKey = managedinference.WorkspaceCredential()
+	}
+	return cfg
+}
+
 func (h *Handler) fetchProviderCatalog(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
 	private := cfg.Provider == models.ProviderOllama || openAICompatiblePresetUsesPrivateEndpoints(cfg.PresetSlug)
 	auth, parseErr := llmcustomauth.ParseConfig(cfg.CustomAuthConfigJSON)
 	if parseErr == nil {
 		private = private || auth.AllowPrivateEndpoints
-	}
-	if cfg.Provider == models.ProviderOpenAICompatible && cfg.PresetSlug == "openvibely" && cfg.AuthMethod == models.AuthMethodAPIKey {
-		_, cfg.APIKey = managedinference.WorkspaceCredential()
 	}
 	fetch := h.providerCatalogFetch
 	if fetch == nil {

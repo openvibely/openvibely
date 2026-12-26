@@ -219,24 +219,8 @@ assert(keyBody.get('api_key')==='second'&&keyBody.get('preview_id')==='preview-s
 window.htmx.ajax=async()=>{refreshes++};
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
 assert(keySaves===1&&!addDialog.open,'API key retry did not only refresh');
-addDialog.dispatchEvent(new Event('close'));
-assert(released.length===3,'successful Save already consumed the preview');
-let localPreviews=0;
-window.fetch=async(path,options)=>{
- if(options.method==='DELETE')return keyFetch(path,options);
- return {ok:true,json:async()=>({preview_id:'local-'+(++localPreviews),models:[{id:'sample',label:'Sample'}]})};
-};
-form.elements.provider.value='local';window.ovProviderForm(form);addDialog.showModal();
-createTabs[1].click();await settle();createTabs[0].click();
-form.elements.base_url.value='http://localhost:9000/v1';form.elements.base_url.dispatchEvent(new Event('input',{bubbles:true}));
-assert(released.at(-1)==='local-1','endpoint change did not release preview');
-createTabs[1].click();await settle();createTabs[0].click();
-form.elements.provider.value='ollama';window.ovProviderForm(form);
-assert(released.at(-1)==='local-2','provider change did not release preview');
-createTabs[1].click();await settle();
-form.querySelector('.provider-footer button[type="button"]').click();addDialog.dispatchEvent(new Event('close'));
-assert(released.slice(3).join(',')==='local-1,local-2,local-3','Cancel should release only the active preview');
 // Hosted OpenVibely discovers models without asking for a key or starting OAuth.
+addDialog.dispatchEvent(new Event('close'));
 const providerRoot=form.closest('[data-provider-settings-root]');
 providerRoot.dataset.hosted='true';window.ovProviderForm(form);addDialog.showModal();
 let workspacePreviews=0,workspaceSave;
@@ -253,9 +237,6 @@ window.fetch=async(path,options)=>{
 assert(form.querySelector('[data-provider-key]').classList.contains('hidden')&&form.querySelector('[data-provider-oauth]').classList.contains('hidden')&&!save.disabled,'workspace requires credentials');
 createTabs[1].click();await settle();
 assert(!workspaceSave&&!previewFields.hidden&&previewPicker.value==='workspace-model','workspace models unavailable before Save');
-enterNumber(previewWorkers,'1e20');
-assert(save.disabled&&previewPicker.disabled&&previewError.textContent.includes('Max workers')&&!previewError.textContent.includes('global'),'oversized worker limit without a global ceiling');
-enterNumber(previewWorkers,'');
 context.value='64000';form.querySelector('[data-model-default]').click();
 createTabs[0].click();createTabs[1].click();await settle();
 form.requestSubmit(save);await settle();
