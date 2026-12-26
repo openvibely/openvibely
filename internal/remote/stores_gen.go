@@ -75,6 +75,7 @@ var paramNames = map[string]map[string][]string{
 		"AcceptInvitation":         {"tokenHash", "now", "newUser", "existingUserID", "sessionHash"},
 		"BindHostedOwner":          {"subject", "email"},
 		"Bootstrap":                {"username", "hash"},
+		"CanDisableAuthentication": {},
 		"ChangeMember":             {"actorID", "userID", "role", "remove"},
 		"ChangePassword":           {"userID", "oldHash", "newHash", "sessionHash"},
 		"ComparePreferences":       {"userID", "expected", "values", "guards"},
@@ -969,6 +970,13 @@ func (s *OrganizationStore) Bootstrap(ctx context.Context, a1 string, a2 string)
 		return
 	}
 	return s.local.Bootstrap(ctx, a1, a2)
+}
+
+func (s *OrganizationStore) CanDisableAuthentication(ctx context.Context) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Organizations", "CanDisableAuthentication", []any{}, func() []any { r0, r1 = s.local.CanDisableAuthentication(ctx); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.CanDisableAuthentication(ctx)
 }
 
 func (s *OrganizationStore) ChangeMember(ctx context.Context, a1 string, a2 string, a3 string, a4 bool) (r0 error) {

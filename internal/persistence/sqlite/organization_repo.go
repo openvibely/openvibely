@@ -25,6 +25,20 @@ func (r *OrganizationRepo) Bootstrap(ctx context.Context, username, hash string)
 	return err
 }
 
+// CanDisableAuthentication checks the whole installation before startup.
+// The membership primary key allows at most one row per organization and user.
+func (r *OrganizationRepo) CanDisableAuthentication(ctx context.Context) (bool, error) {
+	var allowed bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM organizations WHERE id=?)
+ AND NOT EXISTS (
+   SELECT 1 FROM organizations o
+   LEFT JOIN org_memberships m ON m.org_id=o.id
+   LEFT JOIN users u ON u.id=m.user_id
+   WHERE u.id IS NULL OR u.id<>? OR u.disabled<>0 OR m.role<>'owner'
+ )`, models.DefaultOrgID, models.BootstrapUserID).Scan(&allowed)
+	return allowed, err
+}
+
 // Only trusted principals select an organization. Startup, legacy jobs and
 // unauthenticated sign-in retain the original installation's organization.
 func activeOrg(ctx context.Context) string {

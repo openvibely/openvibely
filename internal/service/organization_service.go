@@ -71,12 +71,12 @@ func (s *OrganizationService) BootstrapAccounts(ctx context.Context, username, p
 		}
 	}
 	if !authEnabled {
-		members, err := s.Store.Members(ctx)
+		allowed, err := s.Store.CanDisableAuthentication(ctx)
 		if err != nil {
 			return err
 		}
-		if len(members) != 1 || members[0].UserID != models.BootstrapUserID || members[0].Role != "owner" || members[0].Disabled {
-			return errors.New("authentication cannot be disabled while the organization has multiple members or a different owner")
+		if !allowed {
+			return errors.New("authentication cannot be disabled unless the active local owner is the only member of every organization. Re-enable authentication to start OpenVibely")
 		}
 	}
 	return nil

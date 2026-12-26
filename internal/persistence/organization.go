@@ -29,6 +29,7 @@ type OrganizationStore interface {
 	ServerAccounts(ctx context.Context, actorID string) ([]models.ServerAccount, error)
 	SetServerAdmin(ctx context.Context, actorID, userID string, enabled bool) error
 	Bootstrap(context.Context, string, string) error
+	CanDisableAuthentication(ctx context.Context) (bool, error)
 	Memberships(context.Context) ([]models.OrganizationMembership, error)
 	SelectOrganization(ctx context.Context, sessionHash, orgID, createName string) error
 	InvitationOrganization(ctx context.Context, hash string, now int64) (*models.Organization, error)

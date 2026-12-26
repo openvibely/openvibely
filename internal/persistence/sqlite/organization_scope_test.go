@@ -13,6 +13,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOrganizationAuthOffStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		allowed      bool
+	}{
+		{"local owner only", `INSERT INTO org_memberships VALUES('second','local-owner','owner')`, true},
+		{"additional member", `INSERT INTO org_memberships VALUES('second','local-owner','owner'),('second','bob','member')`, false},
+		{"different owner", `INSERT INTO org_memberships VALUES('second','bob','owner')`, false},
+		{"missing owner", `INSERT INTO org_memberships VALUES('second','local-owner','member')`, false},
+		{"empty organization", "", false},
+		{"disabled owner", `INSERT INTO org_memberships VALUES('second','local-owner','owner'); UPDATE users SET disabled=1 WHERE id='local-owner'`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('bob','bob'); ` + tc.change)
+			require.NoError(t, err)
+			s := service.NewOrganizationService(NewOrganizationRepo(db), "secret")
+			err = s.Bootstrap(t.Context(), "", "", false)
+			if tc.allowed {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "authentication cannot be disabled")
+			}
+			require.NoError(t, s.BootstrapAccounts(t.Context(), "", "", true))
+		})
+	}
+}
+
 func TestOrganizationMembershipScope(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	r := NewOrganizationRepo(db)
