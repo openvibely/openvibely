@@ -164,6 +164,12 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 		at := day.Add(12 * time.Hour)
 		tasks = append(tasks, persistence.TaskWithSchedule{Task: models.Task{ID: fmt.Sprintf("t%d", i), ProjectID: project.ID, Title: fmt.Sprintf("Task %d", i)}, Schedule: &models.Schedule{ID: fmt.Sprintf("s%d", i), RunAt: at, NextRun: &at, RepeatType: models.RepeatMinutes, RepeatInterval: 10, Enabled: true}})
 	}
+	nine, ten := day.Add(9*time.Hour), day.Add(10*time.Hour)
+	tasks = append(tasks, persistence.TaskWithSchedule{
+		Task: models.Task{ID: "moved", ProjectID: project.ID, Title: "Moved run"},
+		Schedule: &models.Schedule{ID: "moved", RunAt: nine, NextRun: &ten, RepeatType: models.RepeatMinutes,
+			RepeatInterval: 90, Enabled: true, OccurrenceMoves: map[int64]int64{nine.Unix(): ten.Unix()}},
+	})
 	at := day.AddDate(0, 0, -1).Add(8 * time.Hour)
 	tasks = append(tasks, persistence.TaskWithSchedule{Task: models.Task{ID: "unaffected", ProjectID: project.ID, Title: "Unaffected run"}, Schedule: &models.Schedule{ID: "unaffected", RunAt: at, NextRun: &at, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}})
 	hourlyAt := day.AddDate(0, 0, -1).Add(50 * time.Minute)
@@ -175,7 +181,7 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
   function check(value,message) { if(!value) throw new Error(message); }
   function tick() { return new Promise(function(resolve){setTimeout(resolve,30);}); }
   var requests=[];
-  window.fetch=async function(url,opts) { if(url.includes('/schedule/calendar-action')) { var request=JSON.parse(opts.body);requests.push(request);var inverse=request.skips?{action:request.action==='skip'?'restore':'skip',skips:request.skips}:{action:'resume',schedule_ids:['s0','s1']};return new Response(JSON.stringify({undo:inverse}),{status:200,headers:{'Content-Type':'application/json'}}); } if(url.includes('/reschedule')) { requests.push({action:'drag',ids:opts.body.get('schedule_ids')});return new Response('',{status:200}); } return nativeFetch(url,opts); };
+  window.fetch=async function(url,opts) { if(url.includes('/schedule/calendar-action')) { var request=JSON.parse(opts.body);requests.push(request);var inverse=request.skips?{action:request.action==='skip'?'restore':'skip',skips:request.skips}:{action:'resume',schedule_ids:['s0','s1']};return new Response(JSON.stringify({undo:inverse}),{status:200,headers:{'Content-Type':'application/json'}}); } if(url.includes('/reschedule')) { requests.push({action:'drag',undo:opts.body.get('undo'),ids:opts.body.get('schedule_ids'),occurrences:JSON.parse(opts.body.get('occurrences'))});return new Response('',{status:200}); } return nativeFetch(url,opts); };
   var nativeAjax=htmx.ajax;
   htmx.ajax=function(){return Promise.resolve();};
   window.addEventListener('error',function(event){report('fail',event.message);});
@@ -392,11 +398,14 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    function hourCard(id) { return root.querySelector('.drop-zone[data-date="'+days[1].dataset.calendarDay+'"][data-hour="12"] [data-schedule-id="'+id+'"]'); }
    ['s2','s3'].forEach(function(id) {
     var partial=hourCard(id);
-    check(partial.lastElementChild.textContent==='Partially skipped','partial exclusion label '+id);
+    check(partial.lastElementChild.textContent==='Partially skipped · 6 runs','partial exclusion label '+id);
     check(partial.dataset.calendarMuted==='false','partial exclusion stays active '+id);
     check(!getComputedStyle(partial.firstElementChild).textDecorationLine.includes('line-through'),'partial exclusion title stays normal '+id);
    });
-   check(hourCard('s4').lastElementChild.textContent==='Skipped','adjacent exclusions fully cover block');
+   var moved=root.querySelector('.drop-zone[data-date="'+days[1].dataset.calendarDay+'"][data-hour="10"] [data-schedule-id="moved"]');
+   check(moved.lastElementChild.textContent==='Partially skipped · 2 runs','skipped 10 AM move and active 10:30 AM run: '+moved.lastElementChild.textContent);
+   check(moved.dataset.calendarMuted==='false','mixed moved and regular runs stay active');
+   check(hourCard('s4').lastElementChild.textContent==='Skipped · 6 runs','adjacent exclusions fully cover block');
    var a=root.querySelector('[data-schedule-id="s0"]'),b=root.querySelector('[data-schedule-id="s1"]');
    check(a.lastElementChild.textContent==='Skipped','skipped run status');
    check(b.lastElementChild.textContent==='Paused','paused schedule status');
@@ -409,6 +418,13 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    check(visible('skip') && visible('pause') && !visible('restore') && !visible('resume'),'normal run only offers skip and pause');
    check(toolbar.querySelector('[data-calendar-action="skip"]').textContent==='Skip' && toolbar.querySelector('[data-calendar-action="pause"]').textContent==='Pause','single occurrence uses concise action labels');
    check(root.querySelector('#schedule-context-menu [data-schedule-context-action="run"]').textContent==='Run' && root.querySelector('#schedule-context-menu [data-schedule-context-action="edit"]').textContent==='Edit','card menu uses concise Run and Edit labels');
+   var grouped=Array.from(root.querySelectorAll('[data-schedule-id="s2"]')).find(c=>c.dataset.skipStatus==='none');
+   check(grouped.lastElementChild.textContent.trim()==='every 10 minutes · 6 runs','grouped card shows its run count');
+   down(grouped); check(!window._schedulePointerDrag,'a grouped card cannot start a drag'); up();
+   grouped.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
+   check(selectedScheduleCards.has(normal)&&selectedScheduleCards.has(grouped),'mixed selection');
+   down(normal); check(!window._schedulePointerDrag,'mixed selection cannot start a drag'); up();
+   clearScheduleSelection();
    selectScheduleContextCard(hourCard('s2'));
    check(toolbar.querySelector('[data-calendar-action="skip"]').textContent==='Skip','hour block acts on multiple runs');
    clearScheduleSelection();
@@ -458,6 +474,22 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    check(a.classList.contains('dragging')&&b.classList.contains('dragging'),'box-selected group must move together');
    a.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:9,clientX:tr.left+10,clientY:tr.top+10}));await tick();
    check(requests[2].action==='drag'&&requests[2].ids==='s0,s1','group drag must send both IDs');
+   check(requests[2].occurrences.s0[0]===Number(a.dataset.occurrenceFirst)&&requests[2].occurrences.s1[0]===Number(b.dataset.occurrenceFirst),'group drag must identify each occurrence');
+   var pending=window._scheduleCalendarUndo;
+   check(pending.message==='2 runs moved.' && pending.action.action==='move' && pending.expires>Date.now()+5000 && pending.expires<=Date.now()+6000,'drag replaces previous Undo for six seconds');
+   root.querySelector('[data-calendar-action="undo"]').click();await tick();
+   var reverse=requests.pop();
+   check(reverse.action==='drag' && reverse.undo==='true' && reverse.ids==='s0,s1' && JSON.stringify(reverse.occurrences)===JSON.stringify(requests[2].occurrences),'Undo reverses the whole drag');
+   check(!window._scheduleCalendarUndo.action && window._scheduleCalendarUndo.message==='Change undone.','drag undo consumed');
+   var dragFetch=window.fetch, dragAjax=htmx.ajax, dragToast=window.showToast, conflictMessage, conflictRefresh;
+   window.fetch=async()=>new Response('',{status:409});
+   window.showToast=message=>{conflictMessage=message;};
+   htmx.ajax=async(method,url,options)=>{conflictRefresh=method==='GET' && url.startsWith('/schedule?') && options.target==='#schedule-content';};
+   a.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerType:'mouse',button:0,pointerId:10,clientX:ar.left+5,clientY:ar.top+5}));
+   a.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:10,clientX:tr.left+10,clientY:tr.top+10}));
+   a.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:10,clientX:tr.left+10,clientY:tr.top+10}));await tick();
+   check(conflictRefresh && conflictMessage.includes('schedule changed'),'stale drag must explain conflict and reload calendar');
+   window.fetch=dragFetch;htmx.ajax=dragAjax;window.showToast=dragToast;
    selectScheduleContextCard(a);
    root.querySelector('#schedule-context-menu [data-calendar-action="restore"]').click();await tick();
    check(requests[3].action==='restore' && requests[3].skips.length===1 && requests[3].skips[0].schedule_id==='s0','unskip targets only selected skipped runs');
@@ -535,9 +567,10 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 			{StartAt: day.AddDate(0, 0, 5).Add(23 * time.Hour).Unix(), EndAt: day.AddDate(0, 0, 5).Add(23*time.Hour + 30*time.Minute).Unix()},
 			// A partial exclusion without cards must still be restorable from its date header.
 			{StartAt: day.AddDate(0, 0, 5).Add(6 * time.Hour).Unix(), EndAt: day.AddDate(0, 0, 5).Add(7 * time.Hour).Unix()},
+			{ScheduleID: "moved", StartAt: ten.Unix(), EndAt: ten.Unix() + 1},
 			{ScheduleID: "s0", StartAt: day.Add(8 * time.Hour).Unix(), EndAt: day.Add(8*time.Hour).Unix() + 1},
 			{ScheduleID: "s2", StartAt: day.Add(12*time.Hour + 20*time.Minute).Unix(), EndAt: day.Add(12*time.Hour + 30*time.Minute).Unix()},
-			{ScheduleID: "s3", StartAt: day.Add(12 * time.Hour).Unix(), EndAt: day.Add(13 * time.Hour).Unix()},
+			{ScheduleID: "s3", ProjectWide: true, StartAt: day.Add(12 * time.Hour).Unix(), EndAt: day.Add(13 * time.Hour).Unix()},
 			{ScheduleID: "s3", StartAt: day.Add(12*time.Hour + 20*time.Minute).Unix(), EndAt: day.Add(12*time.Hour + 30*time.Minute).Unix(), Restored: true},
 			{ScheduleID: "s4", StartAt: day.Add(12 * time.Hour).Unix(), EndAt: day.Add(12*time.Hour + 30*time.Minute).Unix()},
 			{ScheduleID: "s4", StartAt: day.Add(12*time.Hour + 30*time.Minute).Unix(), EndAt: day.Add(13 * time.Hour).Unix()},
@@ -633,6 +666,7 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 					tasks = append(tasks, persistence.TaskWithSchedule{Task: models.Task{ID: id, ProjectID: id, Title: id}, Schedule: &models.Schedule{ID: id, RunAt: at, NextRun: &at, RepeatType: models.RepeatOnce, Enabled: true}})
 				}
 				skip := interval
+				skip.ProjectWide = true
 				skip.ScheduleID = "first"
 				state.Skips = append(state.Skips, skip)
 				if mode == "exception" {

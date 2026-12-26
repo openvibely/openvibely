@@ -38,6 +38,7 @@ type Stores struct {
 	Attachments          AttachmentStore
 	Automations          AutomationStore
 	ChannelTargets       ChannelTargetStore
+	ChannelConnections   ChannelStore
 	ChatAttachments      ChatAttachmentStore
 	ChatInputRequests    ChatInputRequestStore
 	DiscordAuth          DiscordAuthStore
@@ -75,8 +76,6 @@ type Stores struct {
 	Webhooks             WebhookStore
 	Workers              WorkerStore
 	XAuth                XAuthStore
-	XInboundReceipts     XInboundReceiptStore
 	XTaskContexts        XTaskContextStore
-	XUserProjects        XUserProjectStore
 	PagePlugins          PagePluginStore
 }

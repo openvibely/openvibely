@@ -58,6 +58,7 @@ func fakeGuestHTTPClient(t *testing.T) *http.Client {
 
 func TestStart_RequiresFakeGuestClientInTests(t *testing.T) {
 	t.Setenv("OPENVIBELY_DISABLE_GUEST_SETUP", "false")
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	_, err := Start(context.Background(), &config.Config{})
 	if !errors.Is(err, errGuestTestClientRequired) {
 		t.Fatalf("expected missing test client error, got %v", err)

@@ -720,7 +720,8 @@ func (h *Handler) publishTaskMerge(ctx context.Context, taskID, repoPath, method
 	review := h.savedDiffOutput(ctx, fresh.ID)
 	files, added, removed := diffCounts(review)
 	published := &events.TaskEvent{
-		Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
+		ActorUserID: models.ActorUserID(ctx),
+		Type:        events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
 		Merge: &events.MergeNotification{
 			MergeRevision: revision, ConfirmationKey: confirmation, Method: method, TargetBranch: targetBranch,
 			HasWorktree:    new(fresh.WorktreeBranch != "" || fresh.WorktreePath != ""),
@@ -955,11 +956,15 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 	}
 
 	var eligibilityReason string
-	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, service.OpenTaskPullRequestOptions{
+	opts := service.OpenTaskPullRequestOptions{
 		DiffSummary:   h.pullRequestDiffSummary(ctx, task),
 		TargetRepoURL: a.TargetRepo,
 		Base:          a.Base,
-	}, func() (*models.Project, *models.Task, error) {
+	}
+	if h.llmSvc != nil {
+		opts.GenerateDraft = h.llmSvc.GenerateManualPR
+	}
+	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, opts, func() (*models.Project, *models.Task, error) {
 		currentTask, loadErr := h.taskSvc.GetByID(ctx, a.TaskID)
 		if loadErr != nil || currentTask == nil {
 			eligibilityReason = "Task not found."

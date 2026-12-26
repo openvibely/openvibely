@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
@@ -320,6 +321,64 @@ func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
 	require.Zero(t, reads.lists.Load(), "navigation reloaded the board")
 }
 
+func TestLiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	parent := createTask(t, h, "default", "Release", func(task *models.Task) {
+		task.Status, task.SwarmRole = models.StatusBlocked, models.SwarmRoleParent
+	})
+	worker := createTask(t, h, "default", "Build", func(task *models.Task) {
+		task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRoleWorker
+	})
+	app.POST("/test/add-merger", func(c echo.Context) error {
+		return h.taskSvc.Create(c.Request().Context(), &models.Task{
+			ProjectID: parent.ProjectID, Title: "Merge", Prompt: "Merge", Category: models.CategoryActive,
+			ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleMerger, Status: models.StatusBlocked, SwarmSequence: 1000,
+		})
+	})
+	app.POST("/test/worker/:status", func(c echo.Context) error {
+		return h.taskRepo.UpdateStatus(c.Request().Context(), worker.ID, models.TaskStatus(c.Param("status")))
+	})
+	runner := `<script>window.addEventListener('load',async()=>{
+ const root=()=>document.querySelector('#main-content [data-swarm-workflow]');
+ const wait=async fn=>{for(let i=0;i<240;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn+' '+root()?.innerText)};
+ const change=async status=>{if(!(await fetch('/test/worker/'+status,{method:'POST'})).ok)throw Error('worker update')};
+ try {
+  await wait(()=>window.openVibelyTasks?.sequence && root());
+  if(document.querySelector('#task-details-panel').hidden)document.querySelector('#task-details-opener').click();
+  document.querySelector('#inspector-tab-chaining').click();
+  await wait(()=>root().offsetWidth && root().innerText.includes('Worker · Queued'));
+  const editor=document.querySelector('#task-chain-panel');
+  if(!(await fetch('/test/add-merger',{method:'POST'})).ok)throw Error('creating merger');
+  await wait(()=>root().innerText.includes('Merger · Waiting'));
+  await change('running');
+  await wait(()=>root().innerText.includes('Worker · In progress') && root().innerText.includes('1 running · 1 waiting'));
+  if(editor!==document.querySelector('#task-chain-panel'))throw Error('replaced follow-up editor');
+  const links=root().querySelectorAll('a.inspector-summary');
+  if(links.length!==2 || links[1].querySelector('[data-summary-title]').textContent!=='Merge' || !links[1].querySelector('.inspector-chevron'))throw Error('wrong inspector rows');
+  const heading=root().querySelector('h3').getBoundingClientRect(), title=links[1].querySelector('[data-summary-title]').getBoundingClientRect();
+  if(Math.abs(heading.left-title.left)>1 || root().scrollWidth>root().clientWidth+12)throw Error('inspector alignment');
+  links[1].click();
+  await wait(()=>root()?.innerText.includes('Swarm parent · In progress') && root().offsetWidth);
+  await change('completed');
+  await wait(()=>root().innerText.includes('Swarm parent · Waiting'));
+  root().querySelector('a').click();
+  await wait(()=>root()?.innerText.includes('Worker · Completed') && root().offsetWidth);
+  await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
+});</script>`
+	runLiveProjectBrowser(t, chrome, app, "/tasks/"+parent.ID, parent.ProjectID, runner)
+}
+
 func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
@@ -336,12 +395,19 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
 	project := createProject(t, h, "Swarm")
 	parent := createTask(t, h, project.ID, "Swarm", func(task *models.Task) {
 		task.SwarmRole = models.SwarmRoleParent
+		task.Status = models.StatusBlocked
 		task.Category = models.CategoryBacklog
 	})
 	worker := createTask(t, h, project.ID, "Worker", func(task *models.Task) {
 		task.SwarmRole = models.SwarmRoleWorker
 		task.ParentTaskID = &parent.ID
 		task.Category = models.CategoryBacklog
+	})
+	createTask(t, h, project.ID, "Reviewer", func(task *models.Task) {
+		task.SwarmRole = models.SwarmRoleReviewer
+		task.SwarmSequence = 900
+		task.ParentTaskID = &parent.ID
+		task.Status = models.StatusBlocked
 	})
 	app.POST("/test/worker", func(c echo.Context) error {
 		ctx := c.Request().Context()
@@ -362,7 +428,17 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
    throw Error('missing swarm update: '+text);
  }
  try {
+   function checkIcons(expected) {
+     const selectors=['#kanban-board .card'];
+     // The sidebar loads with the first live snapshot.
+     if(window.openVibelyTasks?.sequence) selectors.push('#task-list-groups .task-list-row');
+     for (const selector of selectors) {
+       const icon=document.querySelector(selector+' [data-task-state-icon]');
+       if(icon?.dataset.taskState!==expected) throw Error(selector+' expected '+expected+', got '+icon?.dataset.taskState);
+     }
+   }
    const initial=details();
+   checkIcons('queued');
    function checkFocus(stage,selector='summary') {
      if(document.activeElement!==details().querySelector(selector)) throw Error(stage+' lost focus on '+selector);
    }
@@ -372,6 +448,7 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
    if(!initial.open || window.openVibelyTasks?.sequence) throw Error('expected expanded server-rendered list');
    await fetch('/test/allow-snapshot',{method:'POST'});
    await waitFor('Worker');
+   checkIcons('queued');
    if(initial.isConnected || !details().open) throw Error('initial snapshot collapsed the list');
    checkFocus('snapshot');
    await fetch('/test/worker?title=Renamed',{method:'POST'});
@@ -379,7 +456,8 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
    if(!details().open) throw Error('worker rename collapsed the list');
    checkFocus('rename');
    await fetch('/test/worker',{method:'POST'});
-   await waitFor('1 running');
+   await waitFor('1 running · 1 blocked');
+   checkIcons('running');
    if(!details().open) throw Error('worker start collapsed the list');
    checkFocus('start');
    details().querySelector('summary').click();
@@ -426,16 +504,7 @@ func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectI
 
 func runLiveProjectBrowser(t *testing.T, chrome string, app http.Handler, path, projectID, runner string) {
 	t.Helper()
-	result := make(chan string, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path == "/browser-result" {
-			body, _ := io.ReadAll(io.LimitReader(r.Body, 8000))
-			result <- string(body)
-			return
-		}
+	runLiveBrowser(t, chrome, path+"?project_id="+projectID, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != path || r.Header.Get("HX-Request") == "true" {
 			app.ServeHTTP(w, signedIn(r))
 			return
@@ -452,8 +521,24 @@ func runLiveProjectBrowser(t *testing.T, chrome string, app http.Handler, path, 
 		}
 		_, _ = io.WriteString(w, strings.Replace(body, "</body>", runner+"</body>", 1))
 	}))
+}
+
+func runLiveBrowser(t *testing.T, chrome, target string, app http.Handler) {
+	t.Helper()
+	result := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/browser-result" {
+			body, _ := io.ReadAll(io.LimitReader(r.Body, 8000))
+			result <- string(body)
+			return
+		}
+		app.ServeHTTP(w, r)
+	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+path+"?project_id="+projectID)
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+target)
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	defer stopHandlerBrowserProcess(t, cmd)
 	select {
@@ -558,6 +643,76 @@ func liveChatWithPendingEdits(t *testing.T) (string, *TestContext, *models.Execu
 	return chrome, tc, first, queued, steering
 }
 
+func TestLiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
+	for _, test := range []struct {
+		enabled        bool
+		source, author string
+	}{
+		{true, "web", "alice"},
+		{false, "web", "alice"},
+		{true, "slack", "alice · Slack (Alice S)"},
+		{false, "slack", "alice · Slack (Alice S)"},
+	} {
+		enabled := test.enabled
+		t.Run(fmt.Sprintf("%s/auth=%t", test.source, enabled), func(t *testing.T) {
+			chrome, tc, first, _, _ := liveChatWithPendingEdits(t)
+			if enabled {
+				cfg := auth.Config{Enabled: true, Username: "viewer", Password: "password", SessionSecret: "chat-author-test"}.Normalized()
+				tc.handler.SetAuthConfig(cfg)
+				token, err := cfg.SignToken(time.Now())
+				require.NoError(t, err)
+				tc.echo.Pre(func(next echo.HandlerFunc) echo.HandlerFunc {
+					return func(c echo.Context) error {
+						c.Request().AddCookie(&http.Cookie{Name: cfg.CookieName, Value: token})
+						return next(c)
+					}
+				})
+			}
+			tc.echo.POST("/teammate-message", func(c echo.Context) error {
+				ctx := c.Request().Context()
+				task := &models.Task{ProjectID: "default", Title: "Teammate", Prompt: "Teammate message", Category: models.CategoryChat, Status: models.StatusRunning}
+				if err := tc.taskRepo.Create(ctx, task); err != nil {
+					return err
+				}
+				x := &models.Execution{TaskID: task.ID, AgentConfigID: first.AgentConfigID, Status: models.ExecRunning, PromptSent: task.Prompt, AuthorUserID: models.BootstrapUserID, AuthorName: test.author}
+				if err := tc.execRepo.Create(ctx, x); err != nil {
+					return err
+				}
+				tc.handler.publishChatEvent(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: x.ID, Source: test.source, Message: x.PromptSent, AuthorName: x.AuthorName})
+				return c.NoContent(http.StatusNoContent)
+			})
+			runner := fmt.Sprintf(`<script>window.addEventListener('load',async()=>{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ let result='pass';
+ try {
+  await wait(()=>window._sidebarSSE?.taskQueue && window._chatLiveEventHandlers);
+  let received=false, bubble, id;
+  window.addEventListener('sse-chat-live-event',({detail})=>{
+   if(detail.type!=='chat_new_message' || detail.message!=='Teammate message') return;
+   // Inspect the live insert before a history refresh can replace it.
+   id='chat-execution-'+detail.exec_id;
+   bubble=document.getElementById(id)?.querySelector('.chat-bubble-user-msg');
+   received=true;
+  });
+  await fetch('/teammate-message',{method:'POST'});
+  await wait(()=>received);
+  if(bubble?.querySelector('.chat-bubble-inner')?.textContent!=='Teammate message') throw Error('missing live message');
+  const enabled=%t, author=%q, source=%q;
+  const label=bubble.querySelector('.chat-message-author');
+  if(enabled){
+   if(label?.textContent!==author || !label.offsetHeight || getComputedStyle(label).opacity!=='0.75') throw Error('incorrect author or styling: '+bubble.outerHTML);
+  }else if(label || bubble.textContent!==(source==='web' ? '' : source)+'Teammate message') throw Error('unexpected user label: '+bubble.outerHTML);
+  const html=await (await fetch(location.href)).text();
+  const saved=new DOMParser().parseFromString(html,'text/html').getElementById(id)?.querySelector('.chat-bubble-user-msg');
+  if(!saved || (enabled ? saved.querySelector('.chat-message-author')?.textContent.trim()!==author : saved.textContent.trim()!=='Teammate message')) throw Error('incorrect saved bubble: '+saved?.outerHTML);
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+ });</script>`, enabled, test.author, test.source)
+			runLiveProjectBrowser(t, chrome, tc.echo, "/chat", "default", runner)
+		})
+	}
+}
+
 func TestLiveWebSocketBrowserChatSteering(t *testing.T) {
 	chrome, tc, _, queued, _ := liveChatWithPendingEdits(t)
 	runner := `<script>window.addEventListener('load',async()=>{` + `const releaseSave=window.releaseUIAck;` + `
@@ -570,7 +725,7 @@ func TestLiveWebSocketBrowserChatSteering(t *testing.T) {
   // The composer ignores submit shortcuts while destination setup is pending.
   const form=find('#chat-form');
   await wait(()=>!['destinationOffline','destinationCatalogPending','destinationModelsPending','destinationAttachmentsPending'].some(key=>form.dataset[key]==='true'));
-  const input=find('#chat-form textarea[name=message]');
+  const input=find('#chat-form [name=message]');
   input.focus();input.value='direct steer';input.dispatchEvent(new Event('input',{bubbles:true}));
   input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,metaKey:true,bubbles:true,cancelable:true}));
   await wait(()=>find('#pending-thread-inputs').textContent.includes('direct steer'));
@@ -608,8 +763,8 @@ func TestLiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
   await wait(()=>window._sidebarSSE?.taskQueue && find('#pending-thread-inputs')?.textContent.includes('queued follow-up'));
   for(const id of ['` + queued.ID + `','` + steering.ID + `']){
    const preview=()=>document.getElementById('thread-input-'+id)?.querySelector('[data-pending-input-content]');
-   await window.editPendingThreadInput(preview());await wait(()=>find('#pending-input-editor textarea'));
-   find('#pending-input-editor textarea').value='FirstEdit';
+   await window.editPendingThreadInput(preview());await wait(()=>find('#pending-input-editor ov-editor'));
+   find('#pending-input-editor ov-editor').value='FirstEdit';
    find('#pending-input-editor [type=submit]').click();
    await wait(()=>preview()?.textContent==='FirstEdit');
    const post=async(action,body)=>{
@@ -748,7 +903,7 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
  const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
  const edit=async(field,value)=>{if(!(await fetch('/remote-edit',{method:'POST',body:new URLSearchParams({field,value})})).ok)throw Error('failed '+field)};
  const prompt=document.querySelector('#task-prompt-panel button');
- const dialog=document.getElementById('task-detail-text-editor'), text=dialog.querySelector('textarea');
+ const dialog=document.getElementById('task-detail-text-editor'), text=dialog.querySelector('ov-editor');
  let result='pass';
  try {
   await wait(()=>window._sidebarSSE?.taskQueue);
@@ -878,15 +1033,15 @@ func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
   ` + releaseLiveSave + `
   goal().click();const first=find('#task-detail-text-editor');
   const invalid='x'.repeat(2001);
-  first.querySelector('textarea').value=invalid;first.querySelector('[type=submit]').click();
+  first.querySelector('ov-editor').value=invalid;first.querySelector('[type=submit]').click();
   await wait(()=>first.querySelector('[data-editor-error]').textContent);
-  if(!first.open||first.querySelector('textarea').value!==invalid)throw Error('rejection lost goal draft');
-  first.querySelector('textarea').value='First goal';first.querySelector('[type=submit]').click();
+  if(!first.open||first.querySelector('ov-editor').value!==invalid)throw Error('rejection lost goal draft');
+  first.querySelector('ov-editor').value='First goal';first.querySelector('[type=submit]').click();
   await wait(()=>goal().dataset.value==='First goal');
   await edit('goal'); await wait(()=>goal().dataset.value==='Verify all tests');
   await releaseSave();await wait(()=>!first.open);
   if(goal().dataset.value!=='Verify all tests')throw Error('late save reverted goal');
-  goal().click();const dialog=find('#task-detail-text-editor'),text=dialog.querySelector('textarea');text.value='draft';
+  goal().click();const dialog=find('#task-detail-text-editor'),text=dialog.querySelector('ov-editor');text.value='draft';
   await edit('pause');await wait(()=>goal().dataset.goalStatus==='paused');
   if(!dialog.open||text.value!=='draft')throw Error('lost draft');dialog.close();
   await edit('clear');await wait(()=>goal().dataset.value==='');

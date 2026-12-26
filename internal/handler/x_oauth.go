@@ -1,0 +1,108 @@
+package handler
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/service"
+)
+
+func (h *Handler) SetXAccounts(x *service.XAccounts) { h.xAccounts = x }
+func (h *Handler) xAccountsAPI(c echo.Context) error {
+	req := c.Request()
+	ctx := h.projectRuntimePrincipalContext(req.Context())
+	c.Response().Header().Set("Cache-Control", "no-store")
+	c.Response().Header().Set("Referrer-Policy", "no-referrer")
+	x := h.xAccounts
+	if x == nil || h.localServicesAllowed != nil && !h.localServicesAllowed() {
+		return echo.NewHTTPError(503, "X OAuth unavailable")
+	}
+	project := c.QueryParam("project_id")
+	decode := func(v any) bool {
+		if !strings.HasPrefix(req.Header.Get("Content-Type"), "application/json") {
+			return false
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(c.Response(), req.Body, 24<<20))
+		dec.DisallowUnknownFields()
+		return dec.Decode(v) == nil && dec.Decode(new(any)) == io.EOF
+	}
+	var result any
+	var err error
+	switch c.Path() {
+	case "/channels/x/oauth/start":
+		if !x.CallbackOrigin(c.Scheme(), req.Host) {
+			return echo.NewHTTPError(403, "X callback origin mismatch")
+		}
+		var in service.XConnect
+		if !decode(&in) {
+			return echo.NewHTTPError(400, "Invalid X configuration")
+		}
+		browser := rand.Text()
+		var redirect string
+		redirect, err = x.Begin(ctx, project, browser, in)
+		if err == nil {
+			u, _ := url.Parse(redirect)
+			q := u.Query()
+			c.SetCookie(&http.Cookie{Name: "ov_x_" + q.Get("state"), Value: browser, HttpOnly: true, Secure: strings.HasPrefix(q.Get("redirect_uri"), "https:"), SameSite: http.SameSiteLaxMode, MaxAge: 600, Path: "/channels/x/oauth/callback"})
+			result = map[string]string{"url": redirect}
+		}
+	case "/channels/x/oauth/callback":
+		if !x.CallbackOrigin(c.Scheme(), req.Host) {
+			return echo.NewHTTPError(403, "X callback origin mismatch")
+		}
+		q := c.QueryParams()
+		cookie, e := c.Cookie("ov_x_" + q.Get("state"))
+		if e != nil || len(q["state"]) != 1 || len(q["code"]) > 1 {
+			return echo.NewHTTPError(400, "Invalid X callback")
+		}
+		code := q.Get("code")
+		if q.Has("error") {
+			code = ""
+		}
+		var id string
+		id, err = x.Callback(ctx, cookie.Value, req.Host, q.Get("state"), code)
+		result = map[string]string{"connection_id": id}
+	case "/channels/x/accounts":
+		if req.Method == http.MethodGet {
+			result, err = x.List(ctx, project)
+		} else {
+			var in service.XManage
+			if !decode(&in) {
+				return echo.NewHTTPError(400, "Invalid X operation")
+			}
+			result, err = x.Manage(ctx, project, in)
+		}
+	case "/channels/x/action":
+		var in service.XAction
+		if !decode(&in) {
+			return echo.NewHTTPError(400, "Invalid X action")
+		}
+		if _, e := x.List(ctx, project); e != nil {
+			return echo.NewHTTPError(403)
+		}
+		out := h.channelMessageRouter.XAction(ctx, project, in)
+		if out.MediaUploadFailed {
+			return echo.NewHTTPError(http.StatusBadGateway, channel.MediaUploadFailureMessage)
+		}
+		if out.Blocked && !out.PendingReview {
+			return echo.NewHTTPError(403, "X action blocked")
+		}
+		result = out
+	default:
+		return echo.NewHTTPError(404)
+	}
+	if errors.Is(err, channel.ErrConflict) {
+		return echo.NewHTTPError(409, "X configuration changed")
+	}
+	if err != nil {
+		return echo.NewHTTPError(403, "X request denied or unavailable")
+	}
+	return c.JSON(200, result)
+}

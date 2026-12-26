@@ -262,6 +262,58 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
 	})
 }
 
+func TestBrowserFunctional_PromptRailPreference(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err := Themes([]models.Project{{ID: "project", Name: "Project"}}, "project", nil).Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"#chat", "prompt-rail-pref", func(b *composerFocusCDP) {
+		b.waitFor("preference ready", `String(!!window.selectOpenVibelyDisplay && document.readyState==='complete')`, "true")
+		b.waitFor("default rail", `openVibelyDisplay.get('promptRail')`, "default")
+		b.evaluate(`var railProbe=document.createElement('div');railProbe.className='ov-prompt-navigation';railProbe.innerHTML='<button class="ov-prompt-marker" data-hovered></button><button class="ov-prompt-marker" style="--prompt-progress:.65"></button><button class="ov-prompt-marker"></button>';document.body.append(railProbe);'ready'`)
+		for _, theme := range []string{"openvibely-indigo", "openvibely-midnight", "openvibely-light", "vscode-default-high-contrast", "vscode-default-high-contrast-light"} {
+			b.evaluate(`applyOpenVibelyTheme('` + theme + `', false); 'applied'`)
+			b.waitFor("rail styles match independent previews", `(()=>{
+                const cards=[...document.querySelectorAll('[data-display-pref="promptRail"]')];
+                const gradient=el=>getComputedStyle(el.querySelector('.ov-prompt-marker:nth-child(2)'),'::before').backgroundImage;
+                const idle=el=>getComputedStyle(el.querySelector('.ov-prompt-marker:last-child'),'::before').opacity;
+                if(cards.some(card=>idle(card)!==idle(railProbe)))return 'idle opacity mismatch';
+                const previews=cards.map(gradient);
+                if(cards.length!==3 || new Set(previews).size!==3)return JSON.stringify(previews);
+                if(!cards.every(card=>card.offsetWidth>0))return 'hidden cards';
+                railProbe.style.color='var(--ov-primary,var(--ov-primary-action-color))';
+                const accent=getComputedStyle(railProbe).color;
+                railProbe.style.color='';
+                if(!previews[1].includes(accent) || !previews[2].includes(accent))return 'missing accent '+accent;
+                const solid=(el,style)=>{
+                    const mark=getComputedStyle(el.querySelector('[data-hovered]'),'::before');
+                    return mark.backgroundImage==='none' && mark.opacity==='1' && mark.backgroundColor===(style==='accent-end'?accent:mark.color);
+                };
+                for(const [i,card] of cards.entries()) {
+                    card.click();
+                    if(card.getAttribute('aria-pressed')!=='true' || cards.filter(c=>c.matches('[aria-pressed=true]')).length!==1)return 'selection';
+                    if(!solid(railProbe,card.dataset.displayOption) || cards.some(c=>!solid(c,c.dataset.displayOption)))return 'incorrect hover color';
+                    if(gradient(railProbe)!==previews[i])return gradient(railProbe)+' expected '+previews[i];
+                    if(cards.some((c,j)=>gradient(c)!==previews[j]))return 'preview changed';
+                }
+                return 'true';
+            })()`, "true")
+		}
+		b.call("Page.navigate", map[string]any{"url": server.URL + "?reload=1#chat"}, nil)
+		b.waitFor("rail style survives reload", `String(location.search.includes('reload=1') && document.readyState==='complete' && openVibelyDisplay.get('promptRail')==='accent-end' && !!document.querySelector('[data-display-pref="promptRail"][data-display-option="accent-end"][aria-pressed=true]'))`, "true")
+	})
+}
+
 func TestBrowserFunctional_ToolOutputPreference(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -608,6 +608,8 @@ func TestHandler_SwarmParentStopRejectsDelayedReviewerFollowup(t *testing.T) {
 	parent := &models.Task{ProjectID: project.ID, Title: "Parent", Prompt: "parent", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1}`}
 	require.NoError(t, h.taskRepo.Create(ctx, parent))
 	parentID := parent.ID
+	worker := &models.Task{ProjectID: parent.ProjectID, Title: "Worker", Prompt: "work", Category: models.CategoryCompleted, Status: models.StatusCompleted, ParentTaskID: &parentID, SwarmRole: models.SwarmRoleWorker, SwarmConfig: `{"required":true,"rerun_generation":1,"completed_generation":1}`}
+	require.NoError(t, h.taskRepo.Create(ctx, worker))
 	reviewer := &models.Task{ProjectID: project.ID, Title: "Reviewer", Prompt: "review", Category: models.CategoryCompleted, Status: models.StatusCompleted, ParentTaskID: &parentID, SwarmRole: models.SwarmRoleReviewer, SwarmConfig: `{"rerun_generation":1}`}
 	require.NoError(t, h.taskRepo.Create(ctx, reviewer))
 	button := htmxGet(e, "/tasks/"+parent.ID+"/thread/composer-action")
@@ -1394,11 +1396,34 @@ func TestHandler_SwarmChildDetailLoadsOnlySameProjectParentSummary(t *testing.T)
 
 	response := htmxGet(e, "/tasks/"+child.ID+"?project_id="+project.ID)
 	assertCode(t, response, http.StatusOK)
-	assertContains(t, response, ">Release Planning</a>")
-	assertContains(t, response, "Planning")
+	assertContains(t, response, ">Release Planning</span>")
+	assertContains(t, response, "Swarm parent · Queued")
 
 	crossResponse := htmxGet(e, "/tasks/"+crossChild.ID+"?project_id="+project.ID)
 	assertCode(t, crossResponse, http.StatusOK)
 	require.NotContains(t, crossResponse.Body.String(), "Foreign Secret Title")
-	assertContains(t, crossResponse, ">"+foreignParent.ID+"</a>")
+	assertContains(t, crossResponse, ">"+foreignParent.ID+"</span>")
+}
+
+func TestHandler_SwarmWorkflowInitialWorkerCapacity(t *testing.T) {
+	h, e, _, _ := setupTestHandlerWithStores(t)
+	parent := createTask(t, h, "default", "Release", func(task *models.Task) {
+		task.SwarmRole, task.Status = models.SwarmRoleParent, models.StatusBlocked
+	})
+	for _, status := range []models.ExecutionStatus{models.ExecQueued, models.ExecRunning} {
+		worker := createTask(t, h, parent.ProjectID, string(status), func(task *models.Task) {
+			task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRoleWorker
+			task.Category, task.Status = models.CategoryActive, models.StatusRunning
+		})
+		require.NoError(t, h.execRepo.Create(t.Context(), &models.Execution{TaskID: worker.ID, Status: status}))
+		if status == models.ExecQueued {
+			child := htmxGet(e, "/tasks/"+worker.ID+"?project_id=default&tab=chaining")
+			assertContains(t, child, "Swarm parent · Queued")
+		}
+	}
+	response := htmxGet(e, "/tasks/"+parent.ID+"?project_id=default&tab=chaining")
+	assertCode(t, response, http.StatusOK)
+	assertContains(t, response, "2 workers · 0/2 done · 1 running · 1 waiting")
+	assertContains(t, response, "Worker · Queued")
+	assertContains(t, response, "Worker · In progress")
 }

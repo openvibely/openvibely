@@ -484,6 +484,24 @@ func TestDoStreamTurnConnectionRetryBoundedWhenNotOptedIn(t *testing.T) {
 	}
 }
 
+func TestDoStreamTurnPlainRateLimitOverridesNetworkWording(t *testing.T) {
+	for _, message := range []string{
+		"API error 429: retry after the timeout",
+		"rate limit exceeded: connection reset",
+	} {
+		want := errors.New(message)
+		attempts := 0
+		policy := StreamTurnPolicy{After: instantPolicy().After}
+		_, err := DoStreamTurn(context.Background(), policy, func(context.Context) (string, error) {
+			attempts++
+			return "", want
+		})
+		if err != want || attempts != 1 {
+			t.Errorf("%q: got error %v after %d attempts, want original error after one attempt", message, err, attempts)
+		}
+	}
+}
+
 func TestDoStreamTurnDoesNotRetry429(t *testing.T) {
 	attempts := 0
 	policy := StreamTurnPolicy{
@@ -658,5 +676,64 @@ func TestRetryTimerContext(t *testing.T) {
 	}
 	if policyCalls != 1 || overrideCalls != 1 {
 		t.Fatalf("policy calls=%d override calls=%d", policyCalls, overrideCalls)
+	}
+}
+
+func TestUnlimitedRetryPolicy(t *testing.T) {
+	policy := instantPolicy()
+	policy.UnlimitedRetries = true
+	policy.LocalBackoffCap = 45 * time.Second
+	policy.AllowReplay = false
+	attempts := 0
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		status := http.StatusServiceUnavailable
+		if attempts > DefaultMaxRetries+2 {
+			status = http.StatusOK
+		}
+		return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+	})}
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		attempts = 0
+		resp, err := Do(t.Context(), client, func() (*http.Request, error) {
+			return http.NewRequestWithContext(t.Context(), method, "https://example.test", nil)
+		}, policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if method == http.MethodGet && (attempts != DefaultMaxRetries+3 || resp.StatusCode != http.StatusOK) {
+			t.Fatalf("GET attempts/status = %d/%d", attempts, resp.StatusCode)
+		}
+		if method == http.MethodPost && attempts != 1 {
+			t.Fatalf("replayed POST %d times", attempts)
+		}
+	}
+	if delay, retry := policy.RetryDelay(20, io.EOF); !retry || delay < 40500*time.Millisecond || delay > 49500*time.Millisecond {
+		t.Fatalf("custom cap delay = %v, retry = %t", delay, retry)
+	}
+	if _, retry := DefaultPolicy().RetryDelay(DefaultMaxRetries, io.EOF); retry {
+		t.Fatal("default retry budget changed")
+	}
+	if _, retry := policy.RetryDelay(0, NewResponseError(&http.Response{StatusCode: 400}, io.EOF)); retry {
+		t.Fatal("retried permanent response")
+	}
+}
+
+func TestUnlimitedStreamStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	policy := instantPolicy()
+	policy.UnlimitedRetries = true
+	calls := 0
+	_, err := DoStream(ctx, policy, func(context.Context) (int, bool, error) {
+		calls++
+		if calls == DefaultMaxRetries+2 {
+			cancel()
+		}
+		return 0, false, io.EOF
+	})
+	if !errors.Is(err, context.Canceled) || calls != DefaultMaxRetries+2 {
+		t.Fatalf("calls = %d, err = %v", calls, err)
 	}
 }

@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"github.com/openvibely/openvibely/internal/pageplugins"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -11,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/openvibely/openvibely/internal/pageplugins"
 
 	"github.com/labstack/echo/v4"
 	desktopicons "github.com/openvibely/openvibely/assets/desktop/icons"
@@ -24,11 +25,13 @@ import (
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/update"
+	"github.com/openvibely/openvibely/pkg/filecontent"
 	"github.com/openvibely/openvibely/web/static"
 	echoSwagger "github.com/swaggo/echo-swagger"
 )
 
 type Handler struct {
+	alertVideoThumbnails       filecontent.VideoThumbnails
 	taskPreferences            taskPreferenceHub
 	remoteCatalogs             taskPreferenceHub
 	recentMerges               mergeConfirmations
@@ -94,9 +97,7 @@ type Handler struct {
 	liveSubscriptionCount      atomic.Int64
 	liveLimits                 livelimits.Limits
 	telegramService            *service.TelegramService
-	xService                   *service.XService
-	xServiceMu                 sync.RWMutex
-	xConfigMu                  sync.Mutex
+	xAccounts                  *service.XAccounts
 	emailService               EmailServiceProvider
 	telegramAuthRepo           persistence.TelegramAuthStore
 	telegramUserProjectRepo    persistence.TelegramUserProjectStore
@@ -104,9 +105,7 @@ type Handler struct {
 	emailAuthRepo              persistence.EmailAuthStore
 	discordAuthRepo            persistence.DiscordAuthStore
 	xAuthRepo                  persistence.XAuthStore
-	xUserProjectRepo           persistence.XUserProjectStore
 	xTaskContextRepo           persistence.XTaskContextStore
-	xInboundReceiptRepo        persistence.XInboundReceiptStore
 	emailTaskContextRepo       persistence.EmailTaskContextStore
 	slackTaskContextRepo       persistence.SlackTaskContextStore
 	discordTaskContextRepo     persistence.DiscordTaskContextStore
@@ -125,6 +124,7 @@ type Handler struct {
 	githubAuthRepo             persistence.GitHubAuthStore
 	githubSvc                  GitHubServiceProvider
 	personalGitHub             *service.GitHubService
+	channelCredentialTransport http.RoundTripper
 	slackSvc                   SlackServiceProvider
 	discordSvc                 DiscordServiceProvider
 	channelMessageRouter       *service.ChannelMessageRouter
@@ -185,7 +185,7 @@ type GitHubServiceProvider interface {
 	HandleInstallCallback(ctx context.Context, installationID string) error
 	Disconnect(ctx context.Context) error
 	CloneProjectRepo(ctx context.Context, projectID, repoURL string) (string, string, error)
-	RecloneProjectRepo(ctx context.Context, projectID, currentRepoPath, repoURL string) (string, string, error)
+	RecloneProjectRepoAndSave(ctx context.Context, projectID, currentRepoPath, repoURL string, save func(string, string) error) error
 	RecoverProjectRepo(ctx context.Context, projectID, currentRepoPath, repoURL string) error
 	ResolveRepo(ctx context.Context, repoURL, repoPath string) (*service.GitHubRepoRef, error)
 	DefaultBranch(ctx context.Context, repo *service.GitHubRepoRef) (string, error)
@@ -403,6 +403,9 @@ func New(
 		llmSvc.SetMentionRenderer(h.mentionRenderer)
 	}
 
+	if swarmSvc != nil && threadInputRepo != nil {
+		swarmSvc.SetQueuedTaskThreadPromoter(h.PromoteQueuedTaskThreadInput)
+	}
 	return h
 }
 
@@ -602,52 +605,9 @@ func (h *Handler) SetDiscordService(svc DiscordServiceProvider) {
 	h.wireChannelIntegrationSummaryDeps(svc)
 }
 
-func (h *Handler) SetXRepositories(auth persistence.XAuthStore, selections persistence.XUserProjectStore, contexts persistence.XTaskContextStore, receipts persistence.XInboundReceiptStore) {
+func (h *Handler) SetXRepositories(auth persistence.XAuthStore, contexts persistence.XTaskContextStore) {
 	h.xAuthRepo = auth
-	h.xUserProjectRepo = selections
 	h.xTaskContextRepo = contexts
-	h.xInboundReceiptRepo = receipts
-}
-
-func (h *Handler) SetXService(svc *service.XService) {
-	h.xServiceMu.Lock()
-	h.xService = svc
-	h.xServiceMu.Unlock()
-	if h.llmSvc != nil {
-		h.llmSvc.SetXService(svc)
-	}
-}
-
-func (h *Handler) getXService() *service.XService {
-	h.xServiceMu.RLock()
-	defer h.xServiceMu.RUnlock()
-	return h.xService
-}
-
-func (h *Handler) swapXService(svc *service.XService) *service.XService {
-	h.xServiceMu.Lock()
-	old := h.xService
-	h.xService = svc
-	h.xServiceMu.Unlock()
-	if h.llmSvc != nil {
-		h.llmSvc.SetXService(svc)
-	}
-	return old
-}
-
-// StopXService stops whichever dynamically configured X service is currently
-// active. Server shutdown must not retain only the startup instance because the
-// Channels settings flow can replace it at runtime.
-func (h *Handler) StopXService() {
-	h.xConfigMu.Lock()
-	defer h.xConfigMu.Unlock()
-	old := h.swapXService(nil)
-	if h.channelMessageRouter != nil {
-		h.channelMessageRouter.SetXService(nil)
-	}
-	if old != nil {
-		old.Stop()
-	}
 }
 
 func (h *Handler) SetChannelMessageRouter(router *service.ChannelMessageRouter) {
@@ -677,6 +637,9 @@ func (h *Handler) SetRemote(hub *remote.Hub, executor *remote.Executor) {
 		hub.OnProjectionChange = h.remoteSessions.serverChanged
 		hub.OnProjects = h.remoteSessions.projectsChanged
 		hub.OnProjectChanges = h.remoteSessions.projectDelta
+	}
+	if executor != nil {
+		executor.RequireServerAdmin = h.requireServerAdmin
 	}
 	h.remoteExecutor = executor
 }
@@ -878,6 +841,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/login", h.AuthLogin)
 	e.POST("/logout", h.AuthLogout)
 	e.GET("/auth/me", h.AuthMe)
+	e.GET("/settings/account", h.AccountSettings)
+	e.POST("/settings/account", h.AccountSettings)
 	e.GET("/organization", h.OrganizationPage)
 	e.POST("/organization", h.RenameOrganization)
 	e.POST("/organization/invitations", h.CreateOrgInvitation)
@@ -916,6 +881,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.PUT("/projects/:id", h.UpdateProject)
 	e.DELETE("/projects/:id", h.DeleteProject)
 	e.GET("/projects/:id/edit", h.EditProjectDialog)
+	e.GET("/projects/:id/repository-sync", h.RepositorySync)
+	e.POST("/projects/:id/repository-sync", h.RepositorySync)
 	e.GET("/projects/:id/sharing", h.ProjectSharing)
 	e.POST("/projects/:id/sharing", h.UpdateProjectSharing)
 	e.GET("/computer", h.ProjectComputerSelectedPage)
@@ -977,6 +944,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.PATCH("/tasks/batch-category", h.BatchUpdateTaskCategory)
 
 	// Tasks (task-specific, no project in URL)
+	e.POST("/tasks/:taskId/subscription", h.SetTaskSubscription)
 	e.GET("/tasks/:taskId/executions", h.GetTaskExecutions)
 	e.GET("/tasks/:taskId/detail-status", h.GetTaskDetailStatus)
 	e.GET("/tasks/:taskId/detail-actions", h.GetTaskDetailActions)
@@ -1126,6 +1094,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/models/oauth/callback", h.OAuthCallback) // Legacy/fallback
 	e.GET("/models/:id/oauth/status", h.OAuthStatus)
 
+	e.GET("/settings/server", h.ServerAdministration)
+	e.POST("/settings/server", h.ServerAdministration)
 	e.GET("/settings/updates", h.UpdateSettings)
 	e.POST("/settings/updates", h.UpdateSettings)
 	e.GET("/settings/computer", h.ProjectComputerSettings)
@@ -1138,9 +1108,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/workers", h.UpdateWorkerSettings)
 	e.POST("/workers/projects/:projectId/limit", h.UpdateProjectWorkerLimit)
 	// Worker stats polling endpoints
-	e.GET("/workers/stats/global", h.GlobalWorkerStats)
-	e.GET("/workers/stats/projects", h.ProjectWorkerStats)
-	e.GET("/workers/stats/models", h.ModelWorkerStats)
 
 	// Capacity API endpoints
 	e.POST("/api/schedules/:id/toggle", h.APIToggleScheduleEnabled)
@@ -1174,14 +1141,19 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/channels/discord/configure", h.handleDiscordConfigure)
 	e.POST("/channels/discord/remove", h.handleDiscordRemove)
 	e.POST("/channels/discord/test", h.handleDiscordTest)
-	e.POST("/channels/x/configure", h.handleXConfigure)
-	e.POST("/channels/x/test", h.handleXTest)
+	e.POST("/channels/x/oauth/start", h.xAccountsAPI)
+	e.GET("/channels/x/oauth/callback", h.xAccountsAPI)
+	e.GET("/channels/x/accounts", h.xAccountsAPI)
+	e.POST("/channels/x/accounts", h.xAccountsAPI)
+	e.POST("/channels/x/action", h.xAccountsAPI)
 	e.POST("/channels/x/remove", h.handleXRemove)
 	e.POST("/channels/x/authorized-users", h.AddXAuthorizedUser)
 	e.DELETE("/channels/x/authorized-users/:id", h.RemoveXAuthorizedUser)
 	e.POST("/channels/email/configure", h.handleEmailConfigure)
 	e.POST("/channels/email/remove", h.handleEmailRemove)
 	e.POST("/channels/email/test", h.handleEmailTest)
+	e.GET("/channels/permissions", h.channelPermissions)
+	e.POST("/channels/permissions", h.channelPermissions)
 	e.GET("/channels/outbound-targets", h.handleOutboundTargetsFragment)
 	e.GET("/channels/outbound-targets/card", h.handleOutboundTargetsCardFragment)
 	e.POST("/channels/outbound-targets/test-draft", h.handleOutboundTargetDraftTest)
@@ -1289,6 +1261,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/chat/input-requests/:id/open", h.OpenChatInputRequest)
 	e.GET("/alerts", h.ListAlerts)
 	e.GET("/alerts/:id/details", h.GetAlertDetail)
+	e.GET("/alerts/:id/attachment", h.DownloadAlertAttachment)
+	e.POST("/alerts/:id/attachment", h.saveDesktopFile(h.DownloadAlertAttachment))
 	e.POST("/alerts/:id/read", h.MarkAlertRead)
 	e.POST("/alerts/:id/approve", h.ApproveAlert)
 	e.POST("/alerts/:id/reject", h.RejectAlert)

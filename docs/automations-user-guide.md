@@ -11,8 +11,11 @@ Open `/automations`, select `New Automation`, and choose a starting point.
 | `Template` | Starts from Native SDLC or GitHub SDLC. |
 | `Describe` | Generates a browser-local design from a natural-language description for you to review. |
 | `Custom` | Opens the builder with an empty custom graph. |
+| `Import` | Opens a `.yaml` or `.yml` file as a new draft. |
 
-All three paths use the same builder and validation rules. Nothing becomes active until Save succeeds. Refreshing or navigating away discards unsaved edits.
+For Import, choose the destination project and check its server. The YAML (up to 64 KiB) stays in your browser until you click `Import`. That sends the text through the current OpenVibely instance to the selected project for preview. Complete any missing settings in Graph. If parsing fails, correct the text in YAML view.
+
+All four paths use the same builder and validation rules. Nothing becomes active until Save succeeds. Refreshing or navigating away discards unsaved edits.
 
 To reuse an eligible saved design, open its card or Live actions menu and select `Duplicate`. Internal Vision Driver Automations remain editable but are not eligible for duplication. Duplicate opens the same builder with the complete saved graph, an editable `Copy of <name>` default name, and no saved Automation identity. Opening, refreshing, or abandoning this draft creates nothing. Save validates and atomically creates a new Automation with independently owned Tasks and Schedules while leaving the source Automation and its lifecycle, resources, and history unchanged.
 
@@ -79,7 +82,7 @@ Publishing tasks restrict registered application tools that could bypass review.
 ### Check delivery and recover
 
 - **Oversized X posts** must fit the 280 weighted character limit before approval. Choose **Edit draft**, shorten the message, and save it for fresh review. This also works for previously failed oversized posts when delivery never started and the original destination and account are still current.
-- **Unclaimed** on an approved publication means it is queued. Check the inbox recurrence and whether the automation is enabled. Replacing or deleting the graph invalidates outstanding reviews. Changes to the saved target or account configuration can require a new review even if only a credential was rotated.
+- **Unclaimed** on an approved publication means it is queued. Check the inbox recurrence and whether the automation is enabled. Changing the inbox schedule preserves pending drafts and queued approvals. Removing the publishing path, switching its destination or deleting the automation invalidates outstanding reviews. Changes to the saved target or account configuration can require a new review even if only a credential was rotated.
 - **Claimed** means the attempt has started. An interrupted attempt stays protected against resending across restarts. After the 30-minute lease expires, startup or periodic maintenance marks the delivery unconfirmed, even if the automation was deleted or replaced. You can then delete the alert. Retry stays blocked because the provider may have accepted the message.
 - **Completed** records the destination, attempt time and any message ID returned by Channels. A provider URL appears as a link when available. Some providers return only success. Provider formatting, length and account restrictions still apply.
 - **Failed** includes a delivery explanation. If delivery definitely did not start, restore access to the reviewed account and choose **Retry on next inbox run** when offered. For changed content or destination, create a fresh proposal. If acceptance is uncertain, check the provider directly before considering any new proposal. The inbox never automatically repeats an uncertain send.

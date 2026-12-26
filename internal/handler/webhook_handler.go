@@ -127,15 +127,16 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		if userID == "" && h.authMode == auth.AuthModeDisabled {
 			userID = models.BootstrapUserID
 		}
-		if userID == "" {
-			return nil, authz.ErrDenied
-		}
-		ctx = models.WithPrincipal(ctx, models.Principal{UserID: userID})
-		if err := h.projectAccessSvc.Require(ctx, endpoint.ProjectID, authz.Manage); err != nil {
+		var err error
+		ctx, err = h.projectAccessSvc.WebhookRunAs(ctx, endpoint.ProjectID, userID)
+		if err != nil {
 			return nil, err
 		}
 	}
 
+	if !h.channelMessageRouter.WebhookAllowed(ctx, endpoint.ProjectID, endpoint.ID) {
+		return nil, authz.ErrDenied
+	}
 	defaults := endpoint.TaskDefaults
 	if err := h.validateWebhookModel(ctx, defaults.AgentID); err != nil {
 		return nil, err
@@ -481,7 +482,10 @@ func (h *Handler) HandleWebhookUpdate(c echo.Context) error {
 	if projectErr != nil {
 		return projectErr
 	}
-	w, err := actWebhookUpdate(h, c.Request().Context(), webhookMutationArgs{ProjectID: projectID, WebhookID: id, Form: parseWebhookEndpointForm(c)})
+	w, err := actWebhookUpdate(h, c.Request().Context(), webhookMutationArgs{
+		ProjectID: projectID, WebhookID: id, Form: parseWebhookEndpointForm(c),
+		Secret: c.Request().PostFormValue("replacement_secret"),
+	})
 	if err != nil {
 		return err
 	}

@@ -47,6 +47,7 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 		HasGitHubChannel: true,
 		HasSlackChannel:  true,
 		HasXChannel:      true,
+		XAccounts:        channelSortXAccounts(),
 		HasEmailChannel:  true,
 		Sort:             "name_desc",
 		WebhooksHasMore:  true,
@@ -133,8 +134,8 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 				}
 				return leftPoints.length < rightPoints.length ? -1 : (leftPoints.length > rightPoints.length ? 1 : 0);
 			}
-			var sorted = names.every(function(name, index) {
-				if (!index) return true;
+			var sorted = names[0] === 'Outbound Message Targets' && names.every(function(name, index) {
+				if (index < 2) return true;
 				return compareCodePoints(foldASCII(names[index - 1]), foldASCII(name)) >= 0;
 			});
 			var fixedGitHub = root.querySelector('[data-channel-type="github"]');
@@ -147,7 +148,7 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 			var lowerAccent = root.querySelector('[data-webhook-id="lower-accent-hook"]');
 			var nonASCIIOrder = !!(upperAccent && lowerAccent &&
 				(lowerAccent.compareDocumentPosition(upperAccent) & Node.DOCUMENT_POSITION_FOLLOWING));
-			var complete = names.length === 28 && names.indexOf('mix webhook') !== -1 && names.indexOf('X (formerly Twitter)') !== -1 && names.indexOf('Outbound Message Targets') !== -1;
+			var complete = names.length === 29 && names.indexOf('mix webhook') !== -1 && names.indexOf('X @company') !== -1 && names.indexOf('X @support') !== -1 && names.indexOf('Outbound Message Targets') !== -1;
 			finish(sorted && equalNameOrder && nonASCIIOrder && complete ? 'pass' : 'fail', names.join('|') + '; equalNameOrder=' + equalNameOrder + '; nonASCIIOrder=' + nonASCIIOrder);
 		}
 		setTimeout(run, 50);

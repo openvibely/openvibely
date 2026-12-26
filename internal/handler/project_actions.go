@@ -50,11 +50,40 @@ var actDeleteProject = defineAction("project.delete", func(h *Handler, ctx conte
 	return cleanupWarning, nil
 })
 
+type projectInfrastructure struct {
+	CanManage        bool
+	GlobalMaxWorkers int
+	ComputerEnabled  bool
+}
+
+// The connected account can have different privileges on the project's server.
+var actProjectInfrastructure = defineAction("project.infrastructure", func(h *Handler, ctx context.Context, a projectPathArgs) (string, authz.Permission, error) {
+	return a.ProjectID, authz.Manage, nil
+}, func(h *Handler, ctx context.Context, a projectPathArgs) (projectInfrastructure, error) {
+	var settings projectInfrastructure
+	if err := h.requireServerAdmin(ctx); err != nil {
+		if errors.Is(err, authz.ErrDenied) {
+			return settings, nil
+		}
+		return settings, err
+	}
+	settings.CanManage = true
+	limit, err := h.configuredGlobalWorkerLimit(ctx)
+	if err != nil {
+		return settings, err
+	}
+	settings.GlobalMaxWorkers = limit
+	settings.ComputerEnabled, err = actComputerEnabled(h, ctx, ComputerArgs{ProjectID: a.ProjectID})
+	return settings, err
+})
+
 type projectEditArgs struct {
 	ProjectID, AgentID string
 	Values             map[string]string `remote:"raw"`
 	Knowledge          *models.SkillMemoryPermissions
 	Computer           *bool
+	Sync               *models.RepositorySync
+	ConfirmMirror      bool
 }
 
 func (a projectEditArgs) value(key string) string {
@@ -65,15 +94,22 @@ func (a projectEditArgs) value(key string) string {
 }
 
 type projectUpdateResult struct {
-	Code       int
-	Message    string
-	CloneError bool
+	Code                 int
+	Message              string
+	CloneError           bool
+	ComputerUpdateFailed bool
 }
 
 var actUpdateProject = defineAction("project.update", func(h *Handler, ctx context.Context, a projectEditArgs) (string, authz.Permission, error) {
 	return a.ProjectID, authz.Manage, nil
 }, func(h *Handler, ctx context.Context, a projectEditArgs) (projectUpdateResult, error) {
 	projectID := a.ProjectID
+	_, limitSubmitted := a.Values["max_workers"]
+	if a.Computer != nil || limitSubmitted {
+		if err := h.requireServerAdmin(ctx); err != nil {
+			return projectUpdateResult{}, err
+		}
+	}
 	p, err := h.projectSvc.GetByID(ctx, projectID)
 	if err != nil {
 		applog.Infof("[handler] UpdateProject fetch error: %v", err)
@@ -113,21 +149,47 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 		}
 	}
 
+	// A destructive policy must never carry over to a different checkout.
+	changingRepo := recloneGitHubRepo || (settings.RepoSource != "github" && !settings.PreserveLegacyLocalProject && (settings.RepoPath != currentRepoPath || p.RepoURL != ""))
+	if changingRepo {
+		p.RepositorySync = models.RepositorySync{}
+	}
+	if a.Sync != nil {
+		if changingRepo {
+			return projectUpdateResult{Code: http.StatusBadRequest, Message: "Save the repository change before configuring sync."}, nil
+		}
+		if a.Sync.Mode == models.SyncMirror && a.Sync.Trigger == models.SyncBeforeTask && !a.ConfirmMirror {
+			return projectUpdateResult{Code: http.StatusBadRequest, Message: "Confirm automatic hard resets before saving."}, nil
+		}
+		manual := p.RepositorySync
+		manual.Trigger = models.SyncManual
+		if p.RepositorySync.Trigger != models.SyncBeforeTask || *a.Sync != manual {
+			if err := service.ValidateRepositorySync(ctx, p, *a.Sync); err != nil {
+				return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
+			}
+		}
+		p.RepositorySync = *a.Sync
+	}
 	p.Name = settings.Name
 	p.Description = settings.Description
+	defaultChanged := optionalString(p.DefaultAgentConfigID) != optionalString(settings.DefaultAgentConfigID)
 	p.DefaultAgentConfigID = settings.DefaultAgentConfigID
-	p.MaxWorkers = settings.MaxWorkers
+	if limitSubmitted {
+		p.MaxWorkers = settings.MaxWorkers
+	}
 	if a.Knowledge != nil {
 		p.SkillMemoryPermissions = a.Knowledge
 	}
 
+	save := h.projectSvc.UpdateSettings
+	if limitSubmitted {
+		save = h.projectSvc.Update
+	}
 	if recloneGitHubRepo {
-		reclonedPath, normalizedURL, err := h.githubSvc.RecloneProjectRepo(ctx, p.ID, currentRepoPath, settings.RepoURL)
-		if err != nil {
-			return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error(), CloneError: true}, nil
-		}
-		p.RepoPath = reclonedPath
-		p.RepoURL = normalizedURL
+		err = h.githubSvc.RecloneProjectRepoAndSave(ctx, p.ID, currentRepoPath, settings.RepoURL, func(path, normalizedURL string) error {
+			p.RepoPath, p.RepoURL = path, normalizedURL
+			return save(ctx, p)
+		})
 	} else if settings.RepoSource == "github" {
 		p.RepoPath = currentRepoPath
 	} else if settings.PreserveLegacyLocalProject {
@@ -141,17 +203,25 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 	}
 	applog.Infof("[handler] UpdateProject id=%s name=%q repo_source=%q repo_path=%q repo_url=%q default_agent=%v max_workers=%v local_repo_path_enabled=%v legacy_local_project=%v", projectID, p.Name, settings.RepoSource, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, p.MaxWorkers, localRepoPathEnabled, settings.PreserveLegacyLocalProject)
 
+	if !recloneGitHubRepo {
+		err = save(ctx, p)
+	}
+	if err != nil {
+		applog.Infof("[handler] UpdateProject error: %v", err)
+		return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error(), CloneError: recloneGitHubRepo}, nil
+	}
+	// Disabling a computer may stop it, so commit the project before touching it.
+	var result projectUpdateResult
 	if a.Computer != nil {
+		const partialSave = "Project settings saved, but Project Computer could not be updated."
 		if h.computerSvc == nil {
-			return projectUpdateResult{}, statusErr(http.StatusServiceUnavailable, "Project computers unavailable")
-		}
-		if err := h.computerSvc.SetEnabled(ctx, p.ID, *a.Computer); err != nil {
-			return projectUpdateResult{}, statusErr(http.StatusBadRequest, err.Error())
+			result = projectUpdateResult{Code: http.StatusServiceUnavailable, ComputerUpdateFailed: true, Message: partialSave + " The service is unavailable."}
+		} else if err := h.computerSvc.SetEnabled(ctx, p.ID, *a.Computer); err != nil {
+			result = projectUpdateResult{Code: http.StatusBadRequest, ComputerUpdateFailed: true, Message: partialSave + " " + err.Error()}
 		}
 	}
-	if err := h.projectSvc.Update(ctx, p); err != nil {
-		applog.Infof("[handler] UpdateProject error: %v", err)
-		return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
+	if defaultChanged {
+		h.broadcastProviderCatalog()
 	}
 	applog.Infof("[handler] UpdateProject success id=%s", projectID)
 	if h.workerSvc != nil {
@@ -159,7 +229,7 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 		h.workerSvc.DispatchNext()
 	}
 
-	return projectUpdateResult{}, nil
+	return result, nil
 })
 
 var actRecoverProject = defineAction("project.reclone", func(h *Handler, ctx context.Context, projectID string) (string, authz.Permission, error) {
@@ -190,7 +260,7 @@ type projectWorkerLimitArgs struct {
 	Limit     int
 }
 type workerLimitResult struct {
-	Max, Running, Total, Queue         int
+	Max, Total, Queue                  int
 	Projects                           []pages.ProjectWorkerStats
 	Models                             []pages.ModelWorkerStats
 	ProjectsAvailable, ModelsAvailable bool
@@ -198,7 +268,7 @@ type workerLimitResult struct {
 }
 
 var actProjectWorkerLimit = defineAction("project.worker_limit", func(h *Handler, ctx context.Context, a projectWorkerLimitArgs) (string, authz.Permission, error) {
-	return a.ProjectID, authz.Manage, nil
+	return a.ProjectID, authz.Manage, h.requireServerAdmin(ctx)
 }, func(h *Handler, ctx context.Context, a projectWorkerLimitArgs) (workerLimitResult, error) {
 	projectID, maxWorkers := a.ProjectID, a.Limit
 	if maxWorkers < 0 {
@@ -232,7 +302,7 @@ var actProjectWorkerLimit = defineAction("project.worker_limit", func(h *Handler
 		project.MaxWorkers = &maxWorkers
 	}
 
-	if err := h.projectSvc.Update(ctx, project); err != nil {
+	if err := h.projectSvc.UpdateWorkerLimit(ctx, project); err != nil {
 		applog.Infof("[handler] UpdateProjectWorkerLimit error updating project: %v", err)
 		return workerLimitResult{}, err
 	}
@@ -248,7 +318,6 @@ var actProjectWorkerLimit = defineAction("project.worker_limit", func(h *Handler
 	// Return the updated worker settings content for HTMX
 	maxGlobalWorkers, _ := h.workerRepo.GetMaxWorkers(ctx)
 	queueSize := h.workerSvc.QueueSize()
-	runningWorkers := h.workerSvc.NumWorkers()
 	totalRunning := h.workerSvc.TotalRunning()
 
 	projectStats, projectStatsAvailable := h.buildProjectWorkerStats(ctx)
@@ -263,5 +332,5 @@ var actProjectWorkerLimit = defineAction("project.worker_limit", func(h *Handler
 		}
 		projectStats = visible
 	}
-	return workerLimitResult{Max: maxGlobalWorkers, Running: runningWorkers, Total: totalRunning, Queue: queueSize, Projects: projectStats, Models: modelStats, ProjectsAvailable: projectStatsAvailable, ModelsAvailable: modelStatsAvailable}, nil
+	return workerLimitResult{Max: maxGlobalWorkers, Total: totalRunning, Queue: queueSize, Projects: projectStats, Models: modelStats, ProjectsAvailable: projectStatsAvailable, ModelsAvailable: modelStatsAvailable}, nil
 })

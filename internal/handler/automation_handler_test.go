@@ -1468,6 +1468,7 @@ func TestAutomationBuilderRejectsEmptyYAMLWithoutSideEffects(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		require.Empty(t, response.Header().Get("HX-Redirect"))
 		require.Contains(t, response.Body.String(), "YAML did not parse")
+		require.Contains(t, response.Body.String(), `name="initial_view" value="yaml"`)
 		require.Regexp(t, `(?s)<textarea[^>]*name="automation_yaml"[^>]*>\s*</textarea>`, response.Body.String())
 		require.Zero(t, automationHandlerState(t, tc).Automations)
 		require.Zero(t, automationHandlerState(t, tc).Tasks)
@@ -1496,6 +1497,7 @@ func TestAutomationBuilderRejectsEmptyYAMLWithoutSideEffects(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		require.Empty(t, response.Header().Get("HX-Redirect"))
 		require.Contains(t, response.Body.String(), "YAML did not parse")
+		require.Contains(t, response.Body.String(), `name="initial_view" value="yaml"`)
 		require.Regexp(t, `(?s)<textarea[^>]*name="automation_yaml"[^>]*>\s*</textarea>`, response.Body.String())
 		require.Equal(t, &versionID, storedAutomationHandler(t, tc, project.ID, automationID).PublishedVersionID)
 		after, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
@@ -1518,6 +1520,7 @@ func TestAutomationBuilderRejectsMalformedYAMLWithoutSideEffects(t *testing.T) {
 	}).Execute()
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), "YAML did not parse")
+	require.Contains(t, response.Body.String(), `name="initial_view" value="yaml"`)
 	require.Contains(t, response.Body.String(), `name="automation_yaml"`)
 	require.Contains(t, response.Body.String(), "name: duplicate")
 	require.Zero(t, automationHandlerState(t, tc).Automations)
@@ -2162,7 +2165,8 @@ func TestAutomationBuilderWebSaveIsBrowserLocalUntilAtomicSaveAndProjectScoped(t
 	body := portfolio.Body.String()
 	for _, marker := range []string{
 		`<button type="button" tabindex="0" class="sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square" aria-label="New Automation" data-tooltip-disabled onclick="handleDropdownToggle(event)">`,
-		`Create one from Template, Describe, or Custom.`,
+		`Choose Template, Describe, Custom, or Import from the New Automation menu.`,
+		`data-automation-new-import`,
 		`data-automation-new-menu`,
 		`data-automation-new-template`,
 		`data-automation-new-describe`,
@@ -4162,18 +4166,51 @@ func TestAutomationSendToTaskPersistsCausalBindingsWithQueuedInput(t *testing.T)
 	active := models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: task.Prompt}
 	require.NoError(t, tc.execRepo.Create(ctx, &active))
 	causalCtx := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: project.ID, Bindings: []models.AutomationBinding{binding}})
-	output, err := tc.handler.executeSendToTaskTool(causalCtx, streamingResponseParams{ProjectID: project.ID, TaskID: task.ID, IsTaskFollowup: true},
-		json.RawMessage(fmt.Sprintf(`{"task_id":%q,"message":"continue causal work"}`, task.ID)))
+	params := streamingResponseParams{ProjectID: project.ID, TaskID: task.ID, IsTaskFollowup: true}
+	invalid := binding
+	invalid.AutomationID = "wrong-automation"
+	deniedCtx := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: project.ID, Bindings: []models.AutomationBinding{invalid}})
+	_, err = tc.handler.executeSendToTaskTool(deniedCtx, params, json.RawMessage(`{"task_id":"current","message":"unauthorized","mode":"steer"}`))
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	pending, err := tc.handler.threadInputRepo.ListPendingForTask(ctx, task.ID)
 	require.NoError(t, err)
-	var result struct {
-		QueuedMessageID string `json:"queued_message_id"`
+	require.Empty(t, pending)
+
+	send := func(mode service.TaskDeliveryMode, expectedStatus string) string {
+		t.Helper()
+		payload, err := json.Marshal(service.SendToTaskRequest{TaskID: task.ID, Message: "continue causal work", Mode: mode})
+		require.NoError(t, err)
+		output, err := tc.handler.executeSendToTaskTool(causalCtx, params, payload)
+		require.NoError(t, err)
+		var result struct {
+			MessageID       string `json:"message_id"`
+			QueuedMessageID string `json:"queued_message_id"`
+			Status          string `json:"status"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(output), &result))
+		require.Equal(t, expectedStatus, result.Status)
+		require.NotEmpty(t, result.MessageID)
+		if expectedStatus == "queued" {
+			require.Equal(t, result.MessageID, result.QueuedMessageID)
+		}
+		return result.MessageID
 	}
-	require.NoError(t, json.Unmarshal([]byte(output), &result))
-	require.NotEmpty(t, result.QueuedMessageID)
-	loaded, err := automationRepo.ContextForThreadInput(ctx, project.ID, result.QueuedMessageID)
+	checkBinding := func(id string) {
+		t.Helper()
+		loaded, err := automationRepo.ContextForThreadInput(ctx, project.ID, id)
+		require.NoError(t, err)
+		require.Len(t, loaded.Bindings, 1)
+		require.Equal(t, item.ID, loaded.Bindings[0].WorkItemID)
+	}
+	checkBinding(send("", "queued"))
+	id := send(service.DeliverySteer, "steered")
+	checkBinding(id)
+	recovered, err := tc.handler.threadInputRepo.CloseWorkerSteering(ctx, active.ID)
 	require.NoError(t, err)
-	require.Len(t, loaded.Bindings, 1)
-	require.Equal(t, item.ID, loaded.Bindings[0].WorkItemID)
+	require.Len(t, recovered, 1)
+	require.Equal(t, id, recovered[0].ID)
+	checkBinding(id)
+	checkBinding(send(service.DeliverySteer, "queued"))
 }
 
 type handlerAutomationExternalProvider struct {
@@ -4352,6 +4389,14 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	opened := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{"project_id": {project.ID}, "source": {"blank"}, "automation_yaml": {doc}}).Execute()
 	require.Equal(t, http.StatusOK, opened.Code)
 	require.Contains(t, opened.Body.String(), target.TargetID)
+	if change == "unchanged" {
+		require.Contains(t, opened.Body.String(), `data-node-key="publish"`)
+		require.NotContains(t, opened.Body.String(), "Save did not apply")
+		blocked := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{"project_id": {project.ID}, "builder_source": {"blank"}, "automation_yaml": {doc}, "save_changes": {"true"}}).Execute()
+		require.Contains(t, blocked.Body.String(), "Save did not apply")
+		require.Contains(t, blocked.Body.String(), "Select a saved outbound destination.")
+		require.Zero(t, automationHandlerState(t, tc).Automations)
+	}
 	for _, node := range candidate.Nodes {
 		if node.Role == "publish_to_channel" {
 			if change == "removed-match" {
@@ -4400,6 +4445,14 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		rec := tc.HTMX().Get("/alerts/" + a.ID + "/details?project_id=" + project.ID).Execute()
 		require.Equal(t, http.StatusOK, rec.Code)
 		return rec.Body.String()
+	}
+	if change == "unchanged" {
+		const label = "Email · newsletter · newsletter@example.org"
+		require.Contains(t, opened.Body.String(), label)
+		require.Contains(t, reviewHTML(), label)
+		live := tc.HTMX().Get("/automations/" + d.Automation.ID + "?project_id=" + project.ID).Execute()
+		require.Equal(t, http.StatusOK, live.Code)
+		require.Contains(t, live.Body.String(), label)
 	}
 	checkRejectOnly := func() {
 		t.Helper()

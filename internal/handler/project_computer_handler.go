@@ -21,6 +21,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
@@ -197,6 +198,11 @@ func (h *Handler) ProjectComputerLifecycle(c echo.Context) error {
 			return err
 		}
 		return c.JSON(200, map[string]bool{"ok": true})
+	}
+	if computerLifecyclePermission(c.Param("action")) == authz.Manage {
+		if err := h.requireServerAdmin(ctx); err != nil {
+			return err
+		}
 	}
 	var err error
 	switch c.Param("action") {

@@ -14,8 +14,9 @@ import (
 )
 
 type AlertService struct {
-	alertRepo   persistence.AlertStore
-	broadcaster *events.Broadcaster
+	channelRouter *ChannelMessageRouter
+	alertRepo     persistence.AlertStore
+	broadcaster   *events.Broadcaster
 }
 
 func NewAlertService(alertRepo persistence.AlertStore, broadcaster *events.Broadcaster) *AlertService {
@@ -36,6 +37,9 @@ func (s *AlertService) publishProjectAlert(projectID, alertID string) {
 func (s *AlertService) Create(ctx context.Context, a *models.Alert) error {
 	if err := s.alertRepo.Create(ctx, a); err != nil {
 		return fmt.Errorf("creating alert: %w", err)
+	}
+	if a.ID == "" { // No eligible followers.
+		return nil
 	}
 	applog.Infof("[alert-svc] created alert id=%s project=%s type=%s", a.ID, a.ProjectID, a.Type)
 	s.publish(a)
@@ -79,14 +83,14 @@ func (s *AlertService) GetByIDAdmin(ctx context.Context, id string) (*models.Ale
 func (s *AlertService) CreateTaskFailedAlert(ctx context.Context, projectID, taskID, executionID, taskTitle, errMsg string) error {
 	a := &models.Alert{ProjectID: projectID, TaskID: &taskID, ExecutionID: &executionID, SourceTaskID: &taskID,
 		Type: models.AlertTaskFailed, Severity: models.SeverityError, Title: fmt.Sprintf("Task failed: %s", taskTitle),
-		Message: errMsg, Body: errMsg, Source: "task_execution"}
+		Message: errMsg, Body: errMsg, Source: "task_execution", IdempotencyKey: "task-event:failed:" + executionID}
 	return s.Create(ctx, a)
 }
 
 func (s *AlertService) CreateTaskNeedsFollowupAlert(ctx context.Context, projectID, taskID, executionID, taskTitle, reason string) error {
 	a := &models.Alert{ProjectID: projectID, TaskID: &taskID, ExecutionID: &executionID, SourceTaskID: &taskID,
 		Type: models.AlertTaskNeedsFollowup, Severity: models.SeverityWarning, Title: fmt.Sprintf("Follow-up needed: %s", taskTitle),
-		Message: reason, Body: reason, Source: "task_execution"}
+		Message: reason, Body: reason, Source: "task_execution", IdempotencyKey: "task-event:needs-followup:" + executionID}
 	return s.Create(ctx, a)
 }
 
@@ -387,6 +391,10 @@ func (s *AlertService) MarkProcessing(ctx context.Context, projectID, id, claima
 // CreateAccountUsageAlert emits an operational notification once, including on
 // retries after a monitor restart. Monitoring serializes writers with its lease.
 func (s *AlertService) CreateAccountUsageAlert(ctx context.Context, a *models.Alert, link string) error {
+	return s.createOperationalAlert(ctx, a, "account_usage", link)
+}
+
+func (s *AlertService) createOperationalAlert(ctx context.Context, a *models.Alert, source, link string) error {
 	existing, err := s.alertRepo.GetByIdempotencyKey(ctx, a.ProjectID, a.IdempotencyKey)
 	if err != nil && !errors.Is(err, persistence.ErrAlertNotFound) {
 		return err
@@ -398,7 +406,7 @@ func (s *AlertService) CreateAccountUsageAlert(ctx context.Context, a *models.Al
 		return err
 	}
 	if s.broadcaster != nil {
-		s.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: a.ProjectID, AlertID: a.ID, AlertSource: "account_usage", AlertTitle: a.Title, AlertSeverity: string(a.Severity), AlertURL: link})
+		s.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: a.ProjectID, AlertID: a.ID, AlertSource: source, AlertTitle: a.Title, AlertSeverity: string(a.Severity), AlertURL: link})
 	}
 	return nil
 }
@@ -409,4 +417,19 @@ func (s *AlertService) alertChangeOwners(ctx context.Context, projectID string, 
 		return []string{projectID}, nil
 	}
 	return s.alertRepo.ListOwnerProjectIDs(ctx, projectID, ids)
+}
+
+func (s *AlertService) FirstUnavailableMention(ctx context.Context, projectID string, people []models.MentionPerson) (string, error) {
+	return s.alertRepo.FirstUnavailableMention(ctx, projectID, people)
+}
+
+func (s *AlertService) ListMentionPeople(ctx context.Context, projectID, search string) ([]models.MentionPerson, error) {
+	return s.alertRepo.ListMentionPeople(ctx, projectID, search)
+}
+
+func (s *AlertService) TaskSubscribed(ctx context.Context, taskID string) (bool, error) {
+	return s.alertRepo.TaskSubscribed(ctx, taskID)
+}
+func (s *AlertService) SetTaskSubscribed(ctx context.Context, taskID string, subscribed bool) error {
+	return s.alertRepo.SetTaskSubscribed(ctx, taskID, subscribed)
 }

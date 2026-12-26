@@ -19,7 +19,6 @@ import (
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
-	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
 
@@ -111,18 +110,10 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 	require.NoError(t, err)
 	approval, err := owners[1].chatInputRequests.create(projects[1].ID, executions[1].ID, []chatInputRequestQuestion{{ID: "approval", Question: "Install dependencies?"}}, &persistence.ChatInstallationRequest{Manifest: []byte(`{"platform":"test","dependencies":[{"name":"sample"}]}`)})
 	require.NoError(t, err)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// The WebSocket feeds and debounce timers need to share the browser's real clock.
+	runLiveBrowser(t, chrome, "/tasks?project_id="+projects[0].ID, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Preference writes verify the authenticated browser user, just as in the app.
 		r = r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}))
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path == "/test/live-tick" {
-			// The browser advances virtual timers faster than the task feed's real debounce.
-			time.Sleep(15 * time.Millisecond)
-			w.WriteHeader(204)
-			return
-		}
 		if r.URL.Path == "/test/timing" {
 			i := 0
 			if r.URL.Query().Get("side") == "1" {
@@ -289,8 +280,6 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 		w.WriteHeader(rec.Code)
 		fmt.Fprint(w, body)
 	}))
-	defer server.Close()
-	runHandlerChromeFixture(t, chrome, server.URL+"/tasks?project_id="+projects[0].ID, "cross-project task tabs and actual sends/uploads/streams", 20000, 40*time.Second)
 	for i, task := range tasks {
 		inputs, err := owners[i].threadInputRepo.ListPendingForTask(context.Background(), task.ID)
 		require.NoError(t, err)
@@ -312,10 +301,10 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 const workspaceTabsRealBrowserScript = `
 (async()=>{
  const refs=TASK_REFS;
- const wait=async(fn,label)=>{for(let n=0;n<500;n++){if(await fn())return;if(n%10===9)await fetch('/test/live-tick');await new Promise(r=>setTimeout(r,20));}throw Error(label);};
+ const wait=async(fn,label)=>{for(let n=0;n<500;n++){if(await fn())return;await new Promise(r=>setTimeout(r,20));}throw Error(label);};
  const root=i=>Array.from(document.querySelectorAll('[data-task-pane]')).find(el=>el.dataset.taskId===refs[i].task_id);
  const form=i=>root(i)?.querySelector('form[id^="task-thread-form"]');
- const input=i=>form(i)?.querySelector('textarea');
+ const input=i=>form(i)?.querySelector('ov-editor');
  await wait(()=>window.openVibelyTaskTabs,'tab controller');
  const subscriptions=[], nativeLive=window.openVibelyLive.live;
  window.openVibelyLive.live=function(project,task,handlers){
@@ -368,8 +357,7 @@ const workspaceTabsRealBrowserScript = `
  for(const type of ['question','resolved','approval']){
   const result=await fetch('/test/background-input?type='+type);
   if(!result.ok)throw Error(await result.text());
-  await wait(async()=>{
-   await fetch('/test/live-tick');
+  await wait(()=>{
    return type==='resolved'?!exec.querySelector('[data-chat-input-request-id]'):exec.querySelector('[data-chat-input-question-id="'+type+'"]');
   },'inactive '+type+' '+exec.dataset.execId+' '+refs[1].project_id);
   if(root(0).querySelector('[data-chat-input-request-id]'))throw Error('input crossed task owners');
@@ -529,8 +517,7 @@ const workspaceTabsRealBrowserScript = `
   if(saved.elements.chain_child_model.value!==model)throw Error('follow-up model did not persist '+model);
  }
  await wait(async()=>Number(await (await fetch('/test/notifications-count')).text())===2,'both pane subscriptions restored');
- for(const i of [0,1])await wait(async()=>{
-  await fetch('/test/live-tick');
+ for(const i of [0,1])await wait(()=>{
   return root(i).querySelector('.ov-list-toggle')?.textContent==='unique-live-output-'+i;
  },'restored checklist '+i);
  // Save independently of the composer to exercise live updates from another client.
@@ -539,7 +526,7 @@ const workspaceTabsRealBrowserScript = `
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:rightList.items,revision:rightList.revision,mutation:'other-client',collapsed:true})
  });
  if(!update.ok)throw Error('external checklist save '+update.status);
- await wait(async()=>{await fetch('/test/live-tick');return root(1).querySelector('.ov-list-items')?.hidden;},'right checklist live update');
+ await wait(()=>root(1).querySelector('.ov-list-items')?.hidden,'right checklist live update');
  if(root(0).querySelector('.ov-list-items').hidden)throw Error('checklist update crossed panes');
  // Tab layout changes do not create visits. Navigate between actual views.
  window.taskWorkspaceFor(root(0)).openChanges();
@@ -646,7 +633,7 @@ const workspaceTabsRealBrowserScript = `
    const response=await fetch('/tasks/'+encodeURIComponent(refs[1].task_id)+'/details/property?project_id='+encodeURIComponent(refs[1].project_id),{method:'PATCH',body:new URLSearchParams({field,value})});
    if(!response.ok)throw Error(field+': '+await response.text());
   }
-  await wait(async()=>{await fetch("/test/live-tick");return property(1,field).dataset.value===value&&property(1,field).querySelector('[data-property-label]').textContent===label;},'cross-project inspector '+field);
+  await wait(()=>{return property(1,field).dataset.value===value&&property(1,field).querySelector('[data-property-label]').textContent===label;},'cross-project inspector '+field);
   if(property(0,field).dataset.value!==other||openVibelyTasks.tasks.has(refs[1].task_id))throw Error('inspector crossed owners');
  }
  document.querySelector('[data-close-workspace-task="'+refs[0].task_id+'"]').click();
@@ -681,6 +668,6 @@ const workspaceTabsRealBrowserScript = `
  RECOVER_MISSED_DELETE
  await wait(()=>!openVibelyTaskTabs.snapshot().tabs.some(tab=>tab.tasks?.some(ref=>ref.task_id===MISSED_TASK_ID)),'reconnect removes task deleted without an event');
  await wait(()=>subscriptions.filter(s=>s.project===refs[1].project_id).every(s=>s.closed),'last task closes retained project subscription');
- document.body.setAttribute('data-test-result','pass');
-})().catch(error=>{document.body.setAttribute('data-test-result','fail');const output=document.createElement('pre');output.textContent=String(error.stack||error);document.body.append(output);});
+ await fetch('/browser-result',{method:'POST',body:'pass'});
+})().catch(error=>fetch('/browser-result',{method:'POST',body:String(error.stack||error)}));
 `

@@ -304,6 +304,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
         defaultEffort: li.dataset.pickerDefault || "",
         fast: li.dataset.pickerFast === "true",
         defaultTier: li.dataset.pickerTier || "",
+        globalDefault: li.dataset.pickerGlobal === "true",
         effectiveID: li.dataset.pickerEffectiveId || "",
         detail: li.dataset.pickerDetail || "",
       }),
@@ -526,13 +527,19 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     return [draft?.querySelector('[data-chain-draft="chain_child_agent_id"]')?.value,
       draft?.querySelector('#task-chain-editor[open] select[name="chain_child_agent_id"]')?.value];
   }
-  async function taskCatalogOptions(btn, project, selected, server = taskServer(project)) {
+  async function taskCatalogOptions(btn, project, selected, server) {
+    return (await taskCatalogSnapshot(btn, project, selected, server)).html;
+  }
+  async function taskCatalogSnapshot(btn, project, selected, server = taskServer(project)) {
     const scope = serverScope(server);
     const pane = btn.closest('[data-task-pane]');
     const owner = (pane || btn.closest('#task-detail-content'))?.dataset.projectId;
     const localProject = project.replace(/^r-[a-f0-9]{16}-/, '');
     const request = {server};
-    if (owner === project || (btn.form.dataset.handoffDestination === 'false' && !btn.closest('#task-detail-content[data-task-id=""]'))) request.defaultID = btn._ovProjectDefault;
+    if (btn.dataset.savedAgent === 'default' && btn.form.dataset.conversationTaskId && btn.form.dataset.handoffDestination !== 'true') {
+      request.project = new URL(settingsEndpoint(btn), location.href).searchParams.get('project_id') || project;
+      request.task = btn.form.dataset.conversationTaskId;
+    } else if (owner === project || (btn.form.dataset.handoffDestination === 'false' && !btn.closest('#task-detail-content[data-task-id=""]'))) request.defaultID = btn._ovProjectDefault;
     else if (localProject && !localProject.startsWith('__')) request.project = project;
     if (selected && !['auto','default'].includes(selected) && !scope.visible?.has(selected)) request.current = selected;
     const draft = btn.closest('#task-detail-content[data-task-id=""]');
@@ -546,7 +553,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     // The first socket event may have preceded this script. Later events update
     // the shared scope synchronously, including while a picker is disabled.
     if (!scope.html) acceptCatalog(snapshot);
-    return snapshot.html;
+    return snapshot;
   }
 
   function remembered(scope, m) {
@@ -563,6 +570,14 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     const overrides = draft?._modelOverrides?.[id];
     s.efforts[id] = overrides?.effort ?? saved.effort;
     s.tiers[id] = overrides?.tier ?? saved.tier;
+  }
+
+  // Existing tasks inherit only a configured default. Drafts can also pick
+  // the first available model. Keep the saved choice for conflict checks.
+  function inheritedTaskID(btn) {
+    const all = options(btn);
+    return all.find(m => m.id === btn._ovProjectDefault && m.provider)?.id ||
+      all.find(m => m.globalDefault)?.id || 'default';
   }
 
   // Keep the shared catalog's Default row as resolution metadata only.
@@ -613,9 +628,11 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     const change = model || effort || tier;
     if (!job.endpoint && !change) return;
     const params = job.endpoint && new URL(job.endpoint, location.href).searchParams;
+    // Editing effort or Fast mode alone must not pin the inherited model.
+    job.inherited = !job.model && job.confirmed?.previous_agent_id === 'default';
     const save = {
       user: scope.user, model_key: job.key,
-      agent_id: job.body?.get('agent_id') ?? change.agent_id,
+      agent_id: job.inherited ? 'default' : job.body?.get('agent_id') ?? change.agent_id,
       reasoning_effort: job.body?.get('reasoning_effort') ?? effort?.reasoning_effort ?? '',
       service_tier: job.body?.get('service_tier') ?? tier?.service_tier ?? '',
       remember_model: !!model, remember_effort: !!effort, remember_tier: !!tier,
@@ -747,6 +764,13 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     });
     const request = () => writeSettings(endpoint, {body}, "Could not save model settings. Try again.");
     const job = change && scheduleTaskChange(change, endpoint, body);
+    // A control edit can follow a failed model switch or overlap its save.
+    // Carry the task choice forward without replaying a personal preference.
+    if (job && !job.model) {
+      const prior = s.failedSave ? s.failedJob : change.scope.saving.get(endpoint);
+      if (prior?.endpoint === endpoint && prior.key === job.key && !prior.model?.fromInspector)
+        job.model = prior.model;
+    }
     s.pending = job ? job.promise : s.pending.catch(() => {}).then(request);
     if (s.flushOnReady && change) flushTaskChanges(change.scope);
     s.flushOnReady = false;
@@ -767,8 +791,9 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       () => {
         // Advance the recovery baseline even when a newer edit owns the UI.
         // Coalesced edits share one promise, so read the final request body.
-        if (job) {
-          const id = job.body.get('agent_id');
+        // An inherited edit can finish after a different default took over.
+        if (job && !(job.inherited && job.body.get('agent_id') !== btn.dataset.currentValue)) {
+          const id = job.inherited ? 'default' : job.body.get('agent_id');
           job.confirmed.previous_agent_id = id;
           job.confirmed.previous_effort = job.body.get('reasoning_effort');
           job.confirmed.previous_tier = job.body.get('service_tier');
@@ -829,10 +854,14 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       if (initial && btn.hasAttribute('data-remember-task-model') && btn.hasAttribute('data-saved-agent')) {
         const job = queued || scope?.saving.get(endpoint);
         const body = job?.body;
-        const id = body?.get('agent_id') ?? (btn.dataset.savedAgent || 'auto');
+        const saved = body?.get('agent_id') ?? (btn.dataset.savedAgent || 'auto');
+        const id = saved === 'default' ? inheritedTaskID(btn) : saved;
         const selected = options(btn).find(item => item.id === id);
         if (selected) {
-          window._setChatCustomSelectValue(btn, id);
+          if (id === 'default') {
+            btn.dataset.currentValue = id;
+            requireReplacement(btn);
+          } else window._setChatCustomSelectValue(btn, id);
           btn.form.elements.agent_id.value = id;
           s.efforts[key(selected)] = body?.get('reasoning_effort') ?? btn.dataset.savedEffort;
           s.tiers[key(selected)] = body?.get('service_tier') ?? btn.dataset.savedTier;
@@ -1528,7 +1557,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
         refreshModelCatalog(btn, project, true);
         return;
       }
-      refreshModelCatalog(btn, project, true, template.content);
+      refreshModelCatalog(btn, project, true, template.content, detail.inherited);
     });
   });
   function refreshComposerModels(event) {
@@ -1640,7 +1669,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       throw Error(errorMessage);
     }
   }
-  async function refreshModelCatalog(btn, project, background = false, snapshot = null) {
+  async function refreshModelCatalog(btn, project, background = false, snapshot = null, controls = null) {
     const s = state(btn);
     btn._ovCatalogController?.abort();
     const controller = new AbortController();
@@ -1656,7 +1685,9 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       let incoming = snapshot;
       if (!incoming && btn.hasAttribute('data-remember-task-model')) {
         const template = document.createElement('template');
-        template.innerHTML = await taskCatalogOptions(btn, project, requested);
+        const catalog = await taskCatalogSnapshot(btn, project, requested);
+        template.innerHTML = catalog.html;
+        controls = catalog.inherited;
         incoming = template.content;
       }
       if (!incoming) incoming = await fetchModelOptions(params, "Could not refresh models. Reopen the picker to retry.", controller.signal);
@@ -1670,7 +1701,20 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       // A selection made during the fetch may need a retained, retired option.
       if (background && selected !== requested) return refreshModelCatalog(btn, project, true);
       const previousModel = current(btn);
+      const inherited = btn.dataset.savedAgent === 'default' && btn.form.dataset.handoffDestination !== 'true' &&
+        !s.selectionPending && !s.failedSave && selected === inheritedTaskID(btn);
       container.replaceChildren(incoming);
+      if (inherited) {
+        if (controls) btn._ovProjectDefault = container.querySelector('li[data-value="default"]')?.dataset.projectDefault;
+        selected = inheritedTaskID(btn);
+        btn.dataset.currentValue = selected;
+        if (controls?.agent_id === selected && selected !== previousModel?.id) {
+          const id = key(current(btn));
+          s.efforts[id] = btn.dataset.savedEffort = controls.reasoning_effort;
+          s.tiers[id] = btn.dataset.savedTier = controls.service_tier;
+        }
+        btn.form.elements.agent_id.value = selected;
+      }
       if (snapshot && s.catalogError) {
         s.catalogError = '';
         updateCatalogSendLock(btn, false);
@@ -1835,6 +1879,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
         btn.dataset.savedEffort = effort;
         btn.dataset.savedTier = tier;
       }
+      if (value === 'default' && btn.dataset.savedAgent === 'default') value = inheritedTaskID(btn);
       // An earlier settings response must not restore the old model.
       s.loadToken++;
       s.initialLoad = false;
@@ -2163,6 +2208,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
                 failed.body.get('reasoning_effort') === payload.reasoningEffort &&
                 failed.body.get('service_tier') === payload.serviceTier) {
               Object.assign(payload.parameters, failed.confirmed);
+              if (failed.inherited) payload.parameters.preserve_default = '1';
               payload.recoverModelSave = pending;
             }
           });

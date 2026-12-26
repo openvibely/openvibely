@@ -22,6 +22,9 @@ type FileSystem interface {
 
 type localFileSystem struct{}
 
+func (localFileSystem) ReadFileContext(ctx context.Context, path string) ([]byte, error) {
+	return ReadRegularFile(ctx, path)
+}
 func (localFileSystem) ReadFile(p string) ([]byte, error) { return os.ReadFile(p) }
 func (localFileSystem) WriteFile(p string, b []byte, m fs.FileMode) error {
 	return os.WriteFile(p, b, m)
@@ -31,7 +34,9 @@ func (localFileSystem) ReadDir(p string) ([]os.DirEntry, error)  { return os.Rea
 func (localFileSystem) WalkDir(p string, f fs.WalkDirFunc) error { return filepath.WalkDir(p, f) }
 func (localFileSystem) Open(p string) (*os.File, error)          { return os.Open(p) }
 
-// ExecuteFiles is the common file-tool implementation for local and isolated execution.
+// ExecuteFiles runs file tools through a supplied backend. Backends can provide
+// ReadFileContext to check cancellation during a read. Either read method must
+// reject special files within the backend's own filesystem namespace.
 func ExecuteFiles(ctx context.Context, workDir, name string, input json.RawMessage, filesystem FileSystem) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -41,7 +46,15 @@ func ExecuteFiles(ctx context.Context, workDir, name string, input json.RawMessa
 	}
 	switch name {
 	case "read_file":
-		return readFile(filesystem, workDir, input)
+		return RunFileRead(ctx, func(ctx context.Context) (string, error) {
+			read := filesystem.ReadFile
+			if fs, ok := filesystem.(interface {
+				ReadFileContext(context.Context, string) ([]byte, error)
+			}); ok {
+				read = func(path string) ([]byte, error) { return fs.ReadFileContext(ctx, path) }
+			}
+			return readFile(read, workDir, input)
+		})
 	case "write_file":
 		return writeFile(filesystem, workDir, input)
 	case "edit_file":

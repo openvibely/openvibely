@@ -581,8 +581,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 
 						events <- event
 						b.waitFor("new worktree merged", `document.querySelector('#worktree-info-panel [data-worktree-badge]')?.textContent.trim()`, "Merged")
-					} else if got := b.evaluate(`String(!!document.querySelector('#worktree-info-panel'))`); got != "false" {
-						t.Error("stale panel after cleanup")
+					} else if got := b.evaluate(`(() => {const panel=document.querySelector('#worktree-info-panel');return panel?.querySelector('[data-worktree-badge]')?.textContent.trim()+'|'+panel?.querySelectorAll('button').length})()`); got != "Merged|0" {
+						t.Errorf("panel after cleanup = %q, want only the Merged badge", got)
 					}
 					if extra := panelGets.Load() - before; extra != 0 {
 						t.Errorf("reconnect made %d extra panel requests", extra)
@@ -663,8 +663,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					merged.Store(true)
 					events <- event
 					b.waitFor("automatic merge toast", `mergeToasts.join('|')`, want)
-					if got := b.evaluate(`String(!!document.querySelector('#worktree-info-panel'))`); got != "false" {
-						t.Error("deleted worktree panel still present after automatic merge")
+					if got := b.evaluate(`(() => {const panel=document.querySelector('#worktree-info-panel');return panel?.querySelector('[data-worktree-badge]')?.textContent.trim()+'|'+panel?.querySelectorAll('button').length})()`); got != "Merged|0" {
+						t.Errorf("panel after automatic cleanup = %q, want only the Merged badge", got)
 					}
 					if panelGets.Load() != before {
 						t.Error("automatic cleanup fetched Worktree HTML")
@@ -787,13 +787,17 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
 					const ff = `document.querySelector('#composer-changes-action [data-changes-primary]')`
 					for _, status := range []string{"409", "204"} {
-						b.waitFor("composer merge available", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled'))`, "true")
-						b.evaluate(ff + `.click();'ok'`)
+						b.waitFor("composer merge available", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-disabled="false"]'))`, "true")
+						b.evaluate(`window.clickedMerge = ` + ff + `; window.clickedMerge.click(); 'ok'`)
 
 						if status == "409" {
 							checkPendingMerge()
 						}
 						b.waitFor("worktree merge response", `String(window.mergeHTTP)`, status)
+						if status == "409" {
+							// The 409 unlocks the old button before the composer refresh replaces it.
+							b.waitFor("composer action replaced after conflict", `String(!window.clickedMerge.isConnected)`, "true")
+						}
 					}
 					checkComposerLocked()
 

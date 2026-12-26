@@ -1,0 +1,318 @@
+package sqlite
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+func readRules(ctx context.Context, q sqlExecutor, project, provider string) (channel.Document, int64, error) {
+	d := channel.Document{}
+	var rev int64
+	var raw string
+	err := q.QueryRowContext(ctx, `SELECT revision,rules FROM channel_permissions WHERE project_id=? AND provider=?`, project, provider).Scan(&rev, &raw)
+	if err == sql.ErrNoRows {
+		return d, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	err = json.Unmarshal([]byte(raw), &d)
+	return d, rev, err
+}
+
+func validXSender(ctx context.Context, q sqlExecutor, o channel.Origin, sender, principal string) bool {
+	var valid bool
+	if err := q.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=?) OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND verified_by<>'' AND application_user_id=?)`, o.ConnectionID, o.Project, sender, principal).Scan(&valid); err != nil || !valid {
+		return false
+	}
+	return true
+}
+
+// RecordMember is internal to trusted adapters. Never pass browser data here.
+// A changed binding must first be explicitly revoked by the identity service.
+func (s *ChannelStore) RecordMember(ctx context.Context, o channel.Origin, key string, m channel.Member, revoke bool) error {
+	if !channel.Fields(o.Provider)[key].List || m.ID == "" || (key == "inbound.sender") != (m.RunAs != "") {
+		return channel.ErrInvalidPolicy
+	}
+	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
+		live, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
+		if err != nil || o.Assignment == 0 || !live.Matches(o) {
+			return channel.ErrUnavailable
+		}
+		if revoke {
+			if err := channelChange(q.ExecContext(ctx, `DELETE FROM channel_verified_members WHERE project_id=? AND connection_id=? AND field=? AND native_id=? AND run_as=?`, o.Project, o.ConnectionID, key, m.ID, m.RunAs)); err != nil {
+				return err
+			}
+			if o.Provider == "x" {
+				return files.recheckX(ctx, q, o.Project, o.ConnectionID, 0, 0)
+			}
+			return nil
+		}
+		// A sender lookup can finish after the project binding was revoked or replaced.
+		if o.Provider == "x" && key == "inbound.sender" && !validXSender(ctx, q, o, m.ID, m.RunAs) {
+			return channel.ErrUnavailable
+		}
+		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET revision=excluded.revision,grant_revision=excluded.grant_revision WHERE run_as=excluded.run_as`, o.Project, o.ConnectionID, key, m.ID, m.RunAs, o.Revision, o.Assignment))
+	})
+}
+func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string, m channel.Member) (channel.Member, error) {
+	var run string
+	err := q.QueryRowContext(ctx, `SELECT v.run_as FROM channel_verified_members v JOIN channel_connections c ON c.id=v.connection_id JOIN channel_assignments a USING(project_id,connection_id) WHERE v.project_id=? AND v.connection_id=? AND v.field=? AND v.native_id=? AND v.revision=c.revision AND v.grant_revision=a.grant_revision AND a.active=1`, project, id, key, m.ID).Scan(&run)
+	if err != nil || m.RunAs != "" && run != m.RunAs {
+		return m, channel.ErrInvalidPolicy
+	}
+	if run != "" && !canChannelAct(ctx, q, project, run, false) {
+		return m, channel.ErrInvalidPolicy
+	}
+	m.RunAs = run
+	return m, nil
+}
+func canChannelAct(ctx context.Context, q sqlExecutor, project, user string, manage bool) bool {
+	role, err := projectRole(ctx, q, user, project)
+	return err == nil && (role == "owner" || role == "maintainer" || !manage && role == "editor")
+}
+
+func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0 ORDER BY c.id`, project, provider)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var accounts []channel.AccountPolicy
+	owners := map[[2]string][]string{}
+	for rows.Next() {
+		var a channel.AccountPolicy
+		var owner [2]string
+		if err := rows.Scan(&a.ID, &a.Name, &a.Enabled, &a.Revision, &a.Assignment, &owner[0], &owner[1]); err != nil {
+			return nil, nil, err
+		}
+		accounts = append(accounts, a)
+		owners[owner] = append(owners[owner], a.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	denied := map[string]bool{}
+	for owner, ids := range owners {
+		if err := authorizeChannelOwner(ctx, q, owner[0], owner[1], project); err == persistence.ErrProjectDenied {
+			for _, id := range ids {
+				denied[id] = true
+			}
+		} else if err != nil {
+			return nil, nil, err
+		}
+	}
+	if len(accounts) == 0 {
+		return nil, nil, channel.ErrUnavailable
+	}
+	if len(denied) == len(accounts) {
+		return nil, nil, persistence.ErrProjectDenied
+	}
+	return accounts, denied, nil
+}
+func policyVersion(project string, s channel.Snapshot, all []channel.AccountPolicy, bindings string) string {
+	dependencies := []any{project, s.Provider, s.Revision, bindings}
+	for _, a := range all {
+		dependencies = append(dependencies, a.ID, a.Revision, a.Assignment)
+	}
+	b, _ := json.Marshal(dependencies)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Snapshot, d channel.Document, e channel.Edit) error {
+	f := s.Fields[e.Field]
+	if len(e.IDs) == 0 || len(f.Modes) == 0 {
+		return channel.ErrInvalidPolicy
+	}
+	seen := map[string]bool{}
+	for _, id := range e.IDs {
+		if seen[id] || id == "" && len(e.IDs) != 1 {
+			return channel.ErrInvalidPolicy
+		}
+		seen[id] = true
+		targets := s.Accounts
+		if id != "" {
+			i := slices.IndexFunc(targets, func(a channel.AccountPolicy) bool { return a.ID == id })
+			if i < 0 {
+				return channel.ErrInvalidPolicy
+			}
+			targets = targets[i : i+1]
+			// Rejoining the default list can introduce members never verified here.
+			if (e.Op == "reset_list" || e.Op == "defaults") && d[id][e.Field].Members != nil {
+				for _, m := range d[""][e.Field].Members {
+					if _, err := verifiedMember(ctx, q, project, id, e.Field, m); err != nil {
+						return err
+					}
+				}
+			}
+		} else if len(e.Members) > 0 && e.Op != "remove" {
+			targets = nil
+			for _, a := range s.Accounts {
+				if d[a.ID][e.Field].Members == nil {
+					targets = append(targets, a)
+				}
+			}
+		}
+		var existing map[string]string
+		if e.Op == "add" {
+			existing = make(map[string]string)
+			for _, member := range d.Resolve(id, e.Field, f).Members {
+				existing[member.ID] = member.RunAs
+			}
+		}
+		edit := e
+		edit.Members = slices.Clone(e.Members)
+		for i, m := range edit.Members {
+			if e.Op == "remove" {
+				if m.RunAs != "" {
+					return channel.ErrInvalidPolicy
+				}
+				continue
+			}
+			if runAs, found := existing[m.ID]; found {
+				if m.RunAs != "" && m.RunAs != runAs {
+					return channel.ErrInvalidPolicy
+				}
+				continue
+			}
+			// New entries require a receiving installation to verify them.
+			if len(targets) == 0 {
+				return channel.ErrInvalidPolicy
+			}
+			for _, a := range targets {
+				var err error
+				m, err = verifiedMember(ctx, q, project, a.ID, e.Field, m)
+				if err != nil {
+					return err
+				}
+			}
+			edit.Members[i] = m
+		}
+		if err := d.Apply(id, edit, f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Permissions supplies read, preview and save from the same transaction snapshot.
+// Version covers inherited dependencies and the complete assignment selection.
+func (s *ChannelStore) Permissions(ctx context.Context, project string, changes []channel.Changes, save bool) ([]channel.Snapshot, error) {
+	p, _ := models.PrincipalFromContext(ctx)
+	var out []channel.Snapshot
+	err := s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
+		out = nil
+		if !canChannelAct(ctx, q, project, p.UserID, true) {
+			return persistence.ErrProjectDenied
+		}
+		seen := map[string]bool{}
+		for _, change := range changes {
+			provider := change.Provider
+			if seen[provider] || len(channel.Fields(provider)) == 0 {
+				return channel.ErrInvalidPolicy
+			}
+			seen[provider] = true
+			all, denied, err := policyAccounts(ctx, q, project, provider)
+			if err != nil {
+				return err
+			}
+			d, rev, err := readRules(ctx, q, project, provider)
+			if err != nil {
+				return err
+			}
+			// Keep every assignment in the version, but expose only editable rows.
+			var accounts []channel.AccountPolicy
+			for _, a := range all {
+				if !denied[a.ID] {
+					accounts = append(accounts, a)
+				}
+			}
+			snap := channel.Snapshot{Provider: provider, CanEditDefaults: len(denied) == 0, Accounts: accounts, Revision: rev, Fields: channel.Fields(provider), Changed: []string{}}
+			// ID-only edits resolve Run as at save time. Fence changes to the
+			// verified mappings even when the connection revision is unchanged.
+			var bindings string
+			err = q.QueryRowContext(ctx, `SELECT json_group_array(json_array(v.connection_id,v.native_id,v.run_as) ORDER BY v.connection_id,v.native_id)
+                FROM channel_verified_members v
+                JOIN channel_connections c ON c.id=v.connection_id AND c.revision=v.revision
+                JOIN channel_assignments a USING(project_id,connection_id,grant_revision)
+                WHERE v.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0 AND v.field='inbound.sender'`, project, provider).Scan(&bindings)
+			if err != nil {
+				return err
+			}
+			snap.Version = policyVersion(project, snap, all, bindings)
+			if (save || len(change.Edits) > 0) && change.Version != snap.Version {
+				return fmt.Errorf("%w: %s", channel.ErrConflict, provider)
+			}
+			before := channel.Document{}
+			for id, rules := range d {
+				before[id] = maps.Clone(rules)
+			}
+			for _, e := range change.Edits {
+				for _, id := range e.IDs {
+					if denied[id] || (id == "" && !snap.CanEditDefaults) {
+						return persistence.ErrProjectDenied
+					}
+				}
+				if err := applyEdit(ctx, q, project, snap, d, e); err != nil {
+					return err
+				}
+			}
+			audit := map[string][]string{}
+			values := func(id string) map[string]channel.Effective {
+				result := map[string]channel.Effective{}
+				for k, f := range snap.Fields {
+					result[k] = d.Resolve(id, k, f)
+					if !reflect.DeepEqual(before[id][k], d[id][k]) {
+						audit[id] = append(audit[id], k)
+					}
+				}
+				if len(audit[id]) > 0 {
+					snap.Changed = append(snap.Changed, id)
+				}
+				return result
+			}
+			snap.Defaults = values("")
+			for i := range accounts {
+				a := &accounts[i]
+				a.Values = values(a.ID)
+				a.Custom = len(d[a.ID]) > 0
+				if a.Custom {
+					snap.Custom++
+				}
+			}
+			snap.Index()
+			if save && len(audit) > 0 {
+				snap.Revision++
+				snap.Version = policyVersion(project, snap, all, bindings)
+				raw, _ := json.Marshal(d)
+				delta, _ := json.Marshal(audit)
+				if _, err := q.ExecContext(ctx, `INSERT INTO channel_permissions VALUES(?,?,?,?) ON CONFLICT(project_id,provider) DO UPDATE SET revision=excluded.revision,rules=excluded.rules`, project, provider, rev+1, string(raw)); err != nil {
+					return err
+				}
+				if _, err := q.ExecContext(ctx, `INSERT INTO channel_permission_audit(project_id,provider,revision,actor,changes) VALUES(?,?,?,?,?)`, project, provider, rev+1, p.UserID, string(delta)); err != nil {
+					return err
+				}
+				if provider == "x" {
+					if err := files.recheckX(ctx, q, project, "", 0, rev+1); err != nil {
+						return err
+					}
+				}
+			}
+			out = append(out, snap)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}

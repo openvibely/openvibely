@@ -1,0 +1,72 @@
+package persistence
+
+import (
+	"context"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/oauthrefresh"
+)
+
+const XCleanupRejected = "X rejected subscription removal"
+
+// Only ciphertext crosses the storage boundary. Amounts are micro-USD.
+type XGrant struct {
+	C                                                      channel.Connection
+	App, Token                                             []byte `json:"-"`
+	Version, AppCap, Cap, Estimate, Used, AppUsed, LastGap int64
+	Problem, Subscription                                  string
+}
+
+// XWrite identifies one outbound attempt.
+type XWrite struct {
+	ID, Fingerprint, Project, Operation string
+	PublicPost                          bool
+	Thread                              []channel.PostOutcome // Current progress for a reviewed multi-post write.
+}
+
+type XUnconfirmed struct {
+	Attempt, Operation, Fingerprint string
+	At                              int64
+}
+
+type XMention struct {
+	Seq, Assignment int64
+	ID, Project     string
+	Sealed          []byte
+}
+
+type XStore interface {
+	XBindLocalSenders(context.Context) error
+	XSavePoll(context.Context, channel.Connection, string, string, string) error
+	XAdvanceCheckpoint(context.Context, channel.Connection, string, string) error
+	XStagePoll(context.Context, channel.Connection, string, string, []XMention) error
+	XPollMention(context.Context, string, string, string) (XMention, error)
+	XStageMention(context.Context, channel.Connection, string, XMention) (bool, error)
+	XNextMention(context.Context, string, string) (XMention, error)
+	XDiscardMention(context.Context, string, string, int64) error
+	XUnconfirmedWrites(context.Context, string, channel.Connection) ([]XUnconfirmed, error)
+	XReconcile(context.Context, string, channel.Connection, string, string) error
+	ChannelStore
+	oauthrefresh.LeaseStore
+	XAdmin(context.Context, string, string) (string, error)
+	XApp(context.Context, string, string) ([]byte, int64, error)
+	XSetAppCap(context.Context, string, XGrant, int64) error
+	XRotateApp(context.Context, string, XGrant, []byte) error
+	XLoad(context.Context, string) (XGrant, error)
+	XCommit(context.Context, string, XGrant, bool, bool) error
+	XSwitch(context.Context, string, string, int64, string) error
+	XRotate(context.Context, XGrant, []byte) error
+	XReserve(context.Context, XGrant, int64) error
+	XResumeAt(context.Context, XGrant) (int64, error)
+	XPendingRemovals(context.Context) ([]channel.Origin, error)
+	XSubscription(context.Context, channel.Connection, string) error
+	XGap(context.Context, channel.Connection) error
+	XLimit(context.Context, string, string, string, int64) error
+	XLimits(context.Context, string, string) (map[string]int64, error)
+	XAssignedProjects(context.Context, string) ([]string, error)
+	XProblem(context.Context, XGrant, string) error
+	XReserveWrite(context.Context, channel.Connection, XWrite) error
+	XFinishWrite(context.Context, string, XWrite, string) error
+	XCheck(context.Context, channel.Action) error
+	XListening(context.Context, string) (bool, error)
+}

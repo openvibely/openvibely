@@ -648,7 +648,7 @@ func (h *Handler) CreateTask(c echo.Context) error {
 			return scheduleFormHTTPError(err)
 		}
 	}
-	if scheduledDraft {
+	if scheduledDraft || (category == models.CategoryScheduled && c.QueryParam("from") == "schedule") {
 		if err := validatePanelScheduleStart(scheduledFormValues.runAt); err != nil {
 			return err
 		}
@@ -697,6 +697,8 @@ func (h *Handler) CreateTask(c echo.Context) error {
 	args.Swarm = parseSwarmOptions(c)
 	if category == models.CategoryScheduled || scheduledDraft {
 		args.Schedule = &createScheduleForm{
+			Timezone:            scheduledFormValues.timezone,
+			LocalTime:           scheduledFormValues.localTime,
 			RunAt:               scheduledFormValues.runAt,
 			RepeatType:          scheduledFormValues.repeatType,
 			RepeatInterval:      scheduledFormValues.repeatInterval,
@@ -797,6 +799,8 @@ type threadDraftForm struct {
 }
 
 type createScheduleForm struct {
+	LocalTime           string
+	Timezone            string
 	RunAt               time.Time
 	RepeatType          models.RepeatType
 	RepeatInterval      int
@@ -1035,6 +1039,8 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		clearContext := sc.ClearContextOnStart
 		sched, err := service.NewScheduleActionService(h.taskRepo, h.scheduleRepo).CreateForTask(ctx, service.CreateScheduleForTaskRequest{
 			TaskID:              t.ID,
+			Timezone:            sc.Timezone,
+			LocalTime:           sc.LocalTime,
 			RunAt:               sc.RunAt,
 			RepeatType:          sc.RepeatType,
 			RepeatInterval:      sc.RepeatInterval,
@@ -1074,13 +1080,18 @@ func (h *Handler) loadTaskDetailContentData(ctx context.Context, taskID string) 
 		return nil, echo.NewHTTPError(http.StatusNotFound, "task not found")
 	}
 	if task.SwarmRole == models.SwarmRoleParent {
-		if children, childErr := h.taskRepo.ListSwarmChildren(ctx, task.ID); childErr == nil {
+		if children, childErr := h.taskRepo.ListSwarmChildrenForInspection(ctx, task.ProjectID, task.ID); childErr == nil {
 			task.SwarmChildren = children
 		}
 	}
 	if models.IsSwarmChildRole(task.SwarmRole) && task.ParentTaskID != nil {
 		// Compact, project-scoped summary; a missing or cross-project parent leaves SwarmParent nil.
 		if parent, parentErr := h.taskRepo.GetTaskForSwarmInspection(ctx, task.ProjectID, *task.ParentTaskID, ""); parentErr == nil && parent != nil {
+			// The parent may remain blocked while a sibling runs. Use the same
+			// activity data as the board for the initial Workflow link.
+			if !models.IsTerminalStatus(parent.Status) {
+				parent.SwarmChildren, _ = h.taskRepo.ListSwarmChildrenForInspection(ctx, task.ProjectID, parent.ID)
+			}
 			task.SwarmParent = parent
 		}
 	}
@@ -2115,6 +2126,7 @@ func (h *Handler) applyGoalEdit(ctx context.Context, taskID string, g goalEdit) 
 
 type updateTaskArgs struct {
 	TaskRef
+	SettingsHash            string
 	Title                   string
 	Prompt                  string
 	Tag                     models.TaskTag
@@ -2142,6 +2154,7 @@ func (h *Handler) UpdateTask(c echo.Context) error {
 		return err
 	}
 	args := updateTaskArgs{
+		SettingsHash:      c.FormValue("settings_hash"),
 		TaskRef:           TaskRef{TaskID: taskID},
 		Title:             c.FormValue("title"),
 		Prompt:            c.FormValue("prompt"),
@@ -2181,7 +2194,17 @@ func (h *Handler) UpdateTask(c echo.Context) error {
 			return actionHTTPError(err)
 		}
 	}
-	if _, err := actUpdateTask(h, c.Request().Context(), args); err != nil {
+	update := actUpdateTask
+	if args.SettingsHash != "" {
+		update = actUpdateTaskChecked
+	}
+	if _, err := update(h, c.Request().Context(), args); err != nil {
+		var conflict *echo.HTTPError
+		if errors.As(err, &conflict) && conflict.Code == http.StatusConflict && conflict.Message == persistence.ErrTaskEditConflict.Error() {
+			c.Response().Header().Set("HX-Reswap", "none")
+			c.Response().Header().Set("X-Task-Edit-Conflict", "true")
+			setHTMXToast(c, persistence.ErrTaskEditConflict.Error(), "failed")
+		}
 		if ok, resp := noModelsResponse(c, err); ok {
 			return resp
 		}
@@ -2193,7 +2216,12 @@ func (h *Handler) UpdateTask(c echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, "/tasks/"+taskID)
 }
 
-var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func(h *Handler, ctx context.Context, a updateTaskArgs) (struct{}, error) {
+// Distinct actions prevent older peers silently ignoring edit preconditions.
+var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], updateTaskSettings)
+var actUpdateTaskChecked = defineAction("task.update.checked", ownTaskRef[updateTaskArgs], updateTaskSettings)
+
+func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (struct{}, error) {
+	defer persistence.LockTaskSettings(a.TaskID)()
 	taskID := a.TaskID
 	defer removeStagedUploads(taskID, a.Files)
 	task, err := h.loadTask(ctx, taskID)
@@ -2272,7 +2300,14 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 		}
 	}
 	applog.Infof("[handler] UpdateTask id=%s title=%q category=%s->%s tag=%s", taskID, task.Title, oldCategory, newCategory, task.Tag)
-	if err := h.taskSvc.Update(ctx, task); err != nil {
+	saveCtx := ctx
+	if a.SettingsHash != "" {
+		saveCtx = persistence.WithTaskEditBase(ctx, taskID, a.SettingsHash)
+	}
+	if err := h.taskSvc.Update(saveCtx, task); err != nil {
+		if errors.Is(err, persistence.ErrTaskEditConflict) {
+			return struct{}{}, statusErr(http.StatusConflict, err.Error())
+		}
 		if errors.Is(err, service.ErrDuplicateTask) {
 			return struct{}{}, statusErr(http.StatusConflict, "A task with this name already exists in this project")
 		}
@@ -2308,7 +2343,7 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 		return struct{}{}, h.taskRepo.UpdateCategory(ctx, taskID, newCategory)
 	}
 	return struct{}{}, nil
-})
+}
 
 func liveTaskListRequest(c echo.Context) bool {
 	header := c.Request().Header
@@ -2338,7 +2373,7 @@ func (h *Handler) DeleteTask(c echo.Context) error {
 
 	// Keep the deletion trigger for other listeners, including project previews.
 	if isHTMX(c) {
-		trigger, err := json.Marshal(map[string]events.TaskEvent{"taskDeleted": {Type: events.TaskDeleted, TaskID: taskID, ProjectID: projectID}})
+		trigger, err := json.Marshal(map[string]events.TaskEvent{"taskDeleted": {ActorUserID: models.ActorUserID(c.Request().Context()), Type: events.TaskDeleted, TaskID: taskID, ProjectID: projectID}})
 		if err != nil {
 			return err
 		}
@@ -3060,9 +3095,9 @@ func (f chainForm) config(task *models.Task) (*models.ChainConfiguration, error)
 	return config, nil
 }
 
-func (h *Handler) publishTaskChainChanged(task *models.Task) {
+func (h *Handler) publishTaskChainChanged(ctx context.Context, task *models.Task) {
 	if h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskChainChanged, ProjectID: task.ProjectID, TaskID: task.ID})
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskChainChanged, ProjectID: task.ProjectID, TaskID: task.ID})
 	}
 }
 
@@ -3117,7 +3152,7 @@ var actTaskChain = defineAction("task.chain", ownTaskRef[taskChainArgs], func(h 
 		return nil, err
 	}
 
-	h.publishTaskChainChanged(task)
+	h.publishTaskChainChanged(ctx, task)
 
 	// Keep a blocked child visible on the board while the chain is enabled.
 	if enabled {
@@ -3295,9 +3330,11 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 		}
 	}
 	out, err := actThreadSend(h, ctx, threadSendArgs{
-		TaskRef: TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"),
+		ScheduleTimezone: c.FormValue("schedule_timezone"),
+		TaskRef:          TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"),
 		Checklist: checklistSelection(c), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c),
 		ManagedModelSelection: c.FormValue("model_selection_managed") == "1", Previous: previousTaskModel(c),
+		PreserveDefault: c.FormValue("preserve_default") == "1",
 	})
 	if err != nil {
 		if _, remoteTask := remoteid.ServerOf(taskID); !remoteTask && isActionNotFound(err) {
@@ -3357,6 +3394,7 @@ func (h *Handler) selectThreadActionAgent(ctx context.Context, projectID, agentI
 }
 
 type threadSendArgs struct {
+	ScheduleTimezone string
 	TaskRef
 	Checklist             checklistSendFiles `remote:"raw"`
 	Message               string             `remote:"raw"`
@@ -3364,6 +3402,7 @@ type threadSendArgs struct {
 	SessionID             string
 	Effort                effortForm
 	ManagedModelSelection bool
+	PreserveDefault       bool
 	Previous              *models.TaskModelSnapshot
 }
 
@@ -3530,6 +3569,9 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 			if choice == models.TaskModelDefault {
 				choice = agent.ID
 			}
+			if a.PreserveDefault && a.Previous.AgentID == models.TaskModelDefault {
+				choice = models.TaskModelDefault
+			}
 			if agentID == "auto" {
 				selection = nil // The resolved model is only for this message.
 			}
@@ -3555,6 +3597,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	}
 
 	admission, err := h.admitTaskFollowup(ctx, taskFollowupAdmissionRequest{
+		ScheduleTimezone:    a.ScheduleTimezone,
 		Task:                task,
 		Agent:               agent,
 		Message:             message,
@@ -3579,6 +3622,12 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 					if cleanupErr := h.cleanupUnpublishedPendingAttachmentSession(ctx, sessionID); cleanupErr != nil {
 						applog.Infof("[handler] TaskThreadSend error cleaning unpublished attachment session %s: %v", sessionID, cleanupErr)
 					}
+				}
+				if errors.Is(err, persistence.ErrSwarmMergerRunning) {
+					return threadSendResult{}, echo.NewHTTPError(http.StatusConflict, reviewerMessageConflict)
+				}
+				if errors.Is(err, persistence.ErrSwarmNotReady) {
+					return threadSendResult{}, echo.NewHTTPError(http.StatusConflict, swarmNotReadyMessage(task.SwarmRole, err))
 				}
 				if admissionErr.Op == taskFollowupAdmissionOpQueueCreate {
 					return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to queue follow-up")
@@ -3632,7 +3681,8 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	// loading, system/goal context building, and worktree resolution out of the
 	// HTTP handler and into the background goroutine, eliminating the per-execution O(N) block
 	// that caused visible UI hangs on tasks with many prior executions.
-	if err := h.startDirectTaskFollowup(task, streamingResponseParams{
+	if err := h.startDirectTaskFollowup(ctx, task, streamingResponseParams{
+		ScheduleTimezone:  a.ScheduleTimezone,
 		updateWorkDone:    updateWorkDone,
 		PrincipalID:       principalIDFromContext(ctx),
 		ExecID:            exec.ID,
@@ -3757,8 +3807,10 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 			kind = events.TaskThreadInputQueued
 		}
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    models.ActorUserID(ctx),
 			Type:           kind,
 			ProjectID:      input.ProjectID,
+			AuthorName:     h.taskInputAuthor(input.AuthorName),
 			TaskID:         input.TaskID,
 			ExecID:         input.RunExecutionID,
 			Message:        input.Content,
@@ -3984,30 +4036,29 @@ func (h *Handler) taskThreadRenderTaskWithEffectiveAgent(ctx context.Context, ta
 	if task == nil || task.AgentID != nil || task.ModelSelection == models.TaskModelAuto {
 		return task
 	}
-	resolvedID := ""
+	var projectDefault *string
 	if h.projectRepo != nil && strings.TrimSpace(task.ProjectID) != "" {
-		defaultAgentConfigID, err := h.projectRepo.GetDefaultAgentConfigID(ctx, task.ProjectID)
-		if err == nil && defaultAgentConfigID != nil {
-			candidateID := strings.TrimSpace(*defaultAgentConfigID)
-			if taskThreadAgentIDInBadgeOptions(agents, candidateID) {
-				resolvedID = candidateID
-			}
-		}
+		projectDefault, _ = h.projectRepo.GetDefaultAgentConfigID(ctx, task.ProjectID)
 	}
-	if resolvedID == "" {
-		for _, agent := range agents {
-			if agent.IsDefault && strings.TrimSpace(agent.ID) != "" {
-				resolvedID = agent.ID
-				break
-			}
-		}
-	}
+	resolvedID := taskThreadDefaultID(agents, optionalString(projectDefault))
 	if resolvedID == "" {
 		return task
 	}
 	renderTask := *task
 	renderTask.AgentID = &resolvedID
 	return &renderTask
+}
+
+func taskThreadDefaultID(agents []models.LLMConfig, projectDefault string) string {
+	if id := strings.TrimSpace(projectDefault); taskThreadAgentIDInBadgeOptions(agents, id) {
+		return id
+	}
+	for _, agent := range agents {
+		if agent.IsDefault && strings.TrimSpace(agent.ID) != "" {
+			return agent.ID
+		}
+	}
+	return ""
 }
 
 func taskThreadAgentIDInBadgeOptions(agents []models.LLMConfig, id string) bool {
@@ -4169,6 +4220,7 @@ func (h *Handler) TaskListPanel(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	tasks = service.AttachSwarmChildren(tasks)
 	menus := make(map[string]templ.Component, len(tasks))
 	for _, task := range tasks {
 		menus[task.ID] = components.TaskListMenuItems(task)

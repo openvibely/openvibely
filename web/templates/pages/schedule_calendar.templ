@@ -6,7 +6,7 @@ import (
  "github.com/openvibely/openvibely/internal/models"
 )
 
-// scheduleHourInterval follows server-local wall time, including repeated or missing DST hours.
+// scheduleHourInterval follows viewer-local wall time, including repeated or missing DST hours.
 func scheduleHourInterval(day time.Time, hour int) models.ScheduleSkip {
  result := models.ScheduleSkip{}
  end := day.AddDate(0, 0, 1)
@@ -29,6 +29,62 @@ func scheduleCardInterval(occurrence TaskOccurrence) models.ScheduleSkip {
   for sameHour(end) { end = end.Add(time.Minute) }
  }
  return models.ScheduleSkip{ScheduleID: getScheduleID(occurrence.Task), StartAt: start.Unix(), EndAt: end.Unix()}
+}
+
+// Count scheduled slots, including any moved into or out of this local hour.
+// Avoid enumerating thousands of runs for a per-second schedule.
+func scheduleCardRunCount(occurrence TaskOccurrence, window models.ScheduleSkip) int64 {
+ step := scheduleOccurrenceStep(occurrence)
+ if step <= 0 { return 1 }
+ regular := *occurrence.Task.Schedule
+ regular.OccurrenceMoves = nil
+ first := regular.ComputeNextRun(time.Unix(window.StartAt, -1))
+ var count int64
+ if first != nil && first.Unix() < window.EndAt {
+  count = 1 + (window.EndAt-1-first.Unix())/step
+ }
+ moves := occurrence.Task.Schedule.OccurrenceMoves
+ added := make(map[int64]bool)
+ regularSlot := func(at int64) bool {
+  return first != nil && at >= first.Unix() && at < window.EndAt && (at-first.Unix())%step == 0
+ }
+ for from, to := range moves {
+  if regularSlot(from) { count-- }
+  if to < window.StartAt || to >= window.EndAt || added[to] { continue }
+  // A move adds a run only if the regular slot is absent or moved away.
+  if _, vacated := moves[to]; regularSlot(to) && !vacated { continue }
+  added[to] = true
+  count++
+ }
+ return count
+}
+
+// Skip coverage can only change at a skip boundary. Check the first actual
+// run after each change, including moved runs that fall between regular slots.
+func scheduleCardSkipStatus(occurrence TaskOccurrence, window models.ScheduleSkip, states []models.ScheduleCalendarState) string {
+ if len(states) == 0 { return "none" }
+ var active, skipped bool
+ for at := occurrence.OccurrenceTime.Unix(); at < window.EndAt; {
+  boundary := window.EndAt
+  var excluded, restored, individualSkip bool
+  for _, skip := range states[0].Skips {
+   if skip.ScheduleID != "" && skip.ScheduleID != window.ScheduleID { continue }
+   if skip.StartAt > at {
+    if skip.StartAt < boundary { boundary = skip.StartAt }
+   } else if skip.EndAt > at {
+    if skip.EndAt < boundary { boundary = skip.EndAt }
+    if skip.Restored { restored = true } else if skip.ScheduleID == "" || skip.ProjectWide { excluded = true } else { individualSkip = true }
+   }
+  }
+  if individualSkip || (excluded && !restored) { skipped = true } else { active = true }
+  if active && skipped { return "partial" }
+  if boundary == window.EndAt { break }
+  next := occurrence.Task.Schedule.ComputeNextRun(time.Unix(boundary, -1))
+  if next == nil { break }
+  at = next.Unix()
+ }
+ if skipped { return "full" }
+ return "none"
 }
 
 func scheduleOccurrenceStep(occurrence TaskOccurrence) int64 {
@@ -124,20 +180,6 @@ templ ScheduleCalendarScript() {
    return selectedCards().map(interval);
   }
   function intersects(a, b) { return a.start_at < b.end_at && b.start_at < a.end_at; }
-  function skipStatus(card) {
-   var run = interval(card);
-   var relevant = skips.filter(function(skip) { return (!skip.schedule_id || skip.schedule_id === run.schedule_id) && intersects(skip, run); });
-   if (!relevant.length) return 'none';
-   var first = Number(card.dataset.occurrenceFirst), step = Number(card.dataset.occurrenceStep);
-   var excluded = 0, total = 0;
-   for (var at = first; at < run.end_at; at += step) {
-    total++;
-    var restored = relevant.some(function(skip) { return skip.restored && skip.schedule_id === run.schedule_id && skip.start_at <= at && skip.end_at > at; });
-    if (!restored && relevant.some(function(skip) { return !skip.restored && skip.start_at <= at && skip.end_at > at; })) excluded++;
-    if (!(step > 0)) break;
-   }
-   return excluded === 0 ? 'none' : excluded === total ? 'full' : 'partial';
-  }
   function projectPaused(card) {
    var started = (state.project_pauses || {})[card.dataset.scheduleId];
    return state.paused || (started !== undefined && Number(card.dataset.occurrenceEnd) > started);
@@ -145,18 +187,18 @@ templ ScheduleCalendarScript() {
   var selectionModifier = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 'Command' : 'Ctrl';
   cards().forEach(function(card) {
    var paused = projectPaused(card) || card.dataset.scheduleEnabled === 'false';
-   var status = skipStatus(card);
+   var status = card.dataset.skipStatus;
    var excluded = status === 'full';
    card.dataset.calendarMuted = String(paused || excluded);
    card.dataset.skipped = String(excluded);
-   card.dataset.skipStatus = status;
    if (paused || status !== 'none') {
     var label = paused ? 'Paused' : excluded ? 'Skipped' : 'Partially skipped';
-    card.lastElementChild.textContent = label;
+    card.lastElementChild.textContent = label + (card.dataset.runCount ? ' · ' + card.dataset.runCount + ' runs' : '');
     card.title = card.dataset.scheduleTitle + ' (' + label.toLowerCase() + ')' + (paused && status !== 'none' ? ' · This run is also ' + (excluded ? 'skipped' : 'partially skipped') : '');
     card.setAttribute('aria-label', card.title);
    }
    var hint = 'Select schedules (' + selectionModifier + '+click)\nMore actions (Right-click)';
+   if (card.dataset.runCount) hint = card.dataset.runCount + ' runs in this hour. Grouped runs cannot be dragged.\n' + hint;
    card.title = hint;
    card.setAttribute('aria-description', hint);
   });
@@ -259,28 +301,50 @@ templ ScheduleCalendarScript() {
    paintDates(); window.updateScheduleSelection();
   }
   function closeMenus() { if(window.closeScheduleContextMenu)window.closeScheduleContextMenu(false); }
+  root.moveScheduleRuns = function(url, form, count) {
+   return apply({action:'move', url:url, form:form, count:count}, false);
+  };
   async function apply(request, isUndo) {
    if (busy) return;
    busy = true; root.dataset.calendarBusy = 'true'; closeMenus();
    root.querySelectorAll('[data-calendar-action]').forEach(function(button) { button.disabled = true; });
    try {
-    var response = await fetch('/schedule/calendar-action?project_id=' + encodeURIComponent(project), {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(request)});
+    var moving = request.action === 'move';
+    var response, message, inverse;
+    if (moving) {
+     if (isUndo) request.form.set('undo', 'true');
+     response = await fetch(request.url, {method:'PATCH', headers:{'HX-Request':'true'}, body:request.form});
+    } else {
+     response = await fetch('/schedule/calendar-action?project_id=' + encodeURIComponent(project), {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(request)});
+    }
     if (await window.openVibelyPermissionErrors?.fetch(response)) return;
-    if (!response.ok) { var error = await response.json().catch(function() { return {}; }); throw new Error(error.message || 'Could not update schedules'); }
-    var result = await response.json();
-    var inverse = result.undo;
-    if (!inverse || !inverse.action || (inverse.action === 'undo_projects' && !Object.keys(inverse.project_actions || {}).length) || (inverse.action === 'undo_skips' && !(inverse.changes || []).length) || (['skip','restore'].includes(inverse.action) && !(inverse.skips || []).length) || (['pause','resume'].includes(inverse.action) && !(inverse.schedule_ids || []).length)) inverse = null;
-    if (request.action === 'restore' && !inverse) throw new Error('No skipped runs to restore.');
-    var size = (request.schedule_ids || request.skips || []).length;
-    var noun = request.schedule_ids ? 'schedule(s)' : request.skips && request.skips.every(function(skip) { return !skip.schedule_id; }) ? (hours.size ? 'time window(s)' : 'day(s)') : 'run(s)';
-    var verbs = {skip:'skipped',restore:'unskipped',pause:'paused',resume:'resumed'};
-    var message = isUndo ? 'Change undone.' : verbs[request.action] ? size + ' ' + noun + ' ' + verbs[request.action] + '.' : request.action === 'pause_all' ? 'Schedules paused.' : 'Schedules resumed.';
-    undo = window._scheduleCalendarUndo = {project: project, action: isUndo ? null : inverse, message: message, expires: Date.now()+6000};
+    if (moving && response.status === 409) {
+     if (window.showToast) window.showToast('This schedule changed. Refreshing the calendar.', 'failed');
+    } else {
+     if (!response.ok) { var error = await response.json().catch(function() { return {}; }); throw new Error(error.message || 'Could not update schedules'); }
+     if (moving) {
+      message = isUndo ? 'Change undone.' : request.count === 1 ? 'Run moved.' : request.count + ' runs moved.';
+      inverse = request;
+     } else {
+      var result = await response.json();
+      inverse = result.undo;
+      if (!inverse || !inverse.action || (inverse.action === 'undo_projects' && !Object.keys(inverse.project_actions || {}).length) || (inverse.action === 'undo_skips' && !(inverse.changes || []).length) || (['skip','restore'].includes(inverse.action) && !(inverse.skips || []).length) || (['pause','resume'].includes(inverse.action) && !(inverse.schedule_ids || []).length)) inverse = null;
+      if (request.action === 'restore' && !inverse) throw new Error('No skipped runs to restore.');
+      var size = (request.schedule_ids || request.skips || []).length;
+      var noun = request.schedule_ids ? 'schedule(s)' : request.skips && request.skips.every(function(skip) { return !skip.schedule_id; }) ? (hours.size ? 'time window(s)' : 'day(s)') : 'run(s)';
+      var verbs = {skip:'skipped',restore:'unskipped',pause:'paused',resume:'resumed'};
+      message = isUndo ? 'Change undone.' : verbs[request.action] ? size + ' ' + noun + ' ' + verbs[request.action] + '.' : request.action === 'pause_all' ? 'Schedules paused.' : 'Schedules resumed.';
+     }
+     undo = window._scheduleCalendarUndo = {project: project, action: isUndo ? null : inverse, message: message, expires: Date.now()+6000};
+     if (root.isConnected) feedback(message, undo.action, undo.expires);
+    }
     if (!root.isConnected) return;
     var timeline = root.querySelector('#schedule-timeline-container');
     window._scheduleCalendarScroll = {project: project, week: new URLSearchParams(location.search).get('week') || '0', top: timeline.scrollTop, left: timeline.scrollLeft};
     var url = new URL('/schedule', window.location.origin);
     url.searchParams.set('project_id', project);
+    url.searchParams.set('calendar_timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
+    url.searchParams.set('calendar_today', root.dataset.calendarToday);
     url.searchParams.set('week', new URLSearchParams(window.location.search).get('week') || '0');
     await htmx.ajax('GET', url.pathname + url.search, {target: '#schedule-content', swap: 'outerHTML show:none'});
    } catch (error) {
@@ -297,7 +361,7 @@ templ ScheduleCalendarScript() {
    if (!button || busy || button.hidden || button.disabled) return;
    var action = button.dataset.calendarAction;
    if (action === 'clear') { window.clearScheduleDates(); clearScheduleSelection(); return; }
-   if (action === 'undo') { if (undo && undo.action) apply(undo.action, true); return; }
+   if (action === 'undo') { if (undo && undo.action && undo.expires > Date.now()) apply(undo.action, true); return; }
    var request = {action: action};
    if (action === 'pause' || action === 'resume') request.schedule_ids = Array.from(new Set(eligibleCards(action).map(function(card) { return card.dataset.scheduleId; })));
    if (action === 'skip' || action === 'restore') request.skips = dates.size || hours.size ? selectedIntervals().filter(function(run) { return dateIntervalEligible(run, action); }) : eligibleCards(action).map(interval);
@@ -337,6 +401,7 @@ templ ScheduleCalendarScript() {
     }
     gesture = {x: event.clientX, y: event.clientY, pointer: event.pointerId, previous: new Set(selectedScheduleCards)};
    } else return;
+   root.dataset.selectingDates = 'true';
    event.preventDefault();
   }, {signal: signal});
   window.addEventListener('pointermove', function(event) {
@@ -368,7 +433,7 @@ templ ScheduleCalendarScript() {
    });
    window.updateScheduleSelection();
   }, {signal:signal,passive:false});
-  function cancelGesture() { if (gesture && gesture.box) gesture.box.remove(); gesture = null; }
+  function cancelGesture() { if (gesture && gesture.box) gesture.box.remove(); gesture = null; delete root.dataset.selectingDates; }
   window.addEventListener('pointerup',cancelGesture,{signal:signal});
   window.addEventListener('pointercancel',cancelGesture,{signal:signal});
   signal.addEventListener('abort',cancelGesture);

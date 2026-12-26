@@ -141,6 +141,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						if (automationsBtn) automationsBtn.hidden = true;
 						if (automationsSeparator) automationsSeparator.hidden = true;
 						if (!btn) return;
+						btn.toggleAttribute('data-swarm-diff-return', from === 'swarm-diff' && params.get('tab') === 'changes');
 						var url = btn.dataset.tasksUrl;
 						var text = 'Tasks';
 						if (from === 'schedule') {
@@ -192,7 +193,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
  <!-- View Mode -->
 						<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-view") } class="flex-1 overflow-y-auto min-h-0 pr-1">
 								@TaskDetailMetricsWithGoal(task, taskExecutionMetricsValue(metrics), agents, taskAgentLabelFromDefinitions(task, agentDefs),goal)
-							@SwarmContextPanel(task)
 						<div class="task-git-group">
                         @TaskAutoMergePanel(task)
 						{{ hasWorktree := task.WorktreeBranch != "" || task.WorktreePath != "" }}
@@ -206,7 +206,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							}
 							hx-swap="innerHTML"
 						>
-							if hasWorktree {
+							if hasWorktree || mergeStatusOutlivesWorktree(task.MergeStatus) {
 								@WorktreeInfoPanel(task)
 							}
 						</div>
@@ -264,6 +264,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							hx-swap="outerHTML"
 							hx-encoding="multipart/form-data"
 						>
+							<input type="hidden" name="settings_hash" value={ persistence.TaskSettingsFingerprint(task, goal) }/>
 							<div class="form-control mb-4">
 								<label class="label">
 									<span class="label-text">Title</span>
@@ -343,12 +344,13 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								<label class="label">
 									<span class="label-text">Prompt</span>
 								</label>
-								<textarea
+								<ov-editor
 									name="prompt"
 									data-mention-project={ task.ProjectID }
+									data-mention-people="true"
 									class="textarea textarea-bordered font-mono"
-									rows="8"
-								>{ task.Prompt }</textarea>
+									aria-label="Prompt"
+								>{ task.Prompt }</ov-editor>
 							</div>
 							<div class="form-control mb-4">
 								<label class="label">
@@ -498,7 +500,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									if (elt && elt.id && elt.id.indexOf('edit-task-form-') === 0) {
 										var taskId = elt.id.slice('edit-task-form-'.length);
 										var xhr = event.detail.xhr;
-										if (xhr.status === 409) {
+										if (xhr.status === 409 && !xhr.getResponseHeader('X-Task-Edit-Conflict')) {
 											event.preventDefault();
 											var titleInput = document.getElementById('edit-task-title-' + taskId);
 											var titleError = document.getElementById('edit-title-error-' + taskId);
@@ -521,11 +523,12 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
         <div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-schedules") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "schedules") }>
             @TaskSchedulePanel(task, schedules)
         </div>
-		<!-- Tab: Chaining -->
+		<!-- Tab: Workflow -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-chaining") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "chaining") }>
+            @SwarmWorkflowSection(task)
             @TaskChainPanel(task, agents)
 		</div>
-		<!-- End Tab: Chaining -->
+		<!-- End Tab: Workflow -->
 		<!-- Tab: Attachments -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-attachments") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "attachments") }>
 			<div class="flex flex-col min-w-0">
@@ -1826,13 +1829,13 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				if (taskId) {
                     var refresh = ++state.started;
                     var requestedMerge = changesContent._lastMerge;
-					// Fetch new HTML in the background WITHOUT touching the live DOM.
-					// Only swap if content actually changed — this prevents the viewport
-					// jumps caused by the old htmx.ajax() path which replaced innerHTML
-					// before the fingerprint check could run.
-					fetch(changesContent.getAttribute('hx-get'), {signal:pageRequests.signal,
-						headers: { 'HX-Request': 'true' }
-					}).then(function(resp) {
+					// Compare fingerprints before swapping to avoid viewport jumps.
+					// Native fetch doesn't inherit hx-headers. Keep action targets
+					// scoped to this pane when replacing the Changes controls.
+					var headers = { 'HX-Request': 'true' };
+					if (taskPageRoot.hasAttribute('data-task-pane')) headers['X-Task-Pane'] = '1';
+					fetch(changesContent.getAttribute('hx-get'), {signal:pageRequests.signal, headers:headers})
+					.then(function(resp) {
 						if (!resp.ok) throw new Error('HTTP ' + resp.status);
 						return resp.text();
 					}).then(function(html) {
@@ -2223,63 +2226,6 @@ templ TaskDetailMetricsWithGoal(task *models.Task, metrics models.TaskExecutionM
 			@TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag), task.ID)
 		</section>
 	</div>
-}
-
-templ SwarmContextPanel(task *models.Task) {
-	if task.SwarmRole == models.SwarmRoleParent {
-		<div class="card bg-base-200/50 border border-base-300 mb-4">
-			<div class="card-body p-4">
-				<h3 class="font-semibold mb-2">Swarm Overview</h3>
-					<div class="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-						<div><span class="opacity-60">Status:</span> { components.SwarmStatusDisplayName(task.SwarmStatus) }</div>
-						<div><span class="opacity-60">Children:</span> { fmt.Sprintf("%d", len(task.SwarmChildren)) }</div>
-						if task.WorktreeBranch != "" {
-							<div class="sm:col-span-2 min-w-0"><span class="opacity-60">Merge worktree:</span> <span class="break-all">{ task.WorktreeBranch }</span></div>
-						}
-					</div>
-				if len(task.SwarmChildren) > 0 {
-					<div class="mt-3 space-y-1">
-						for _, child := range task.SwarmChildren {
-							<div class="flex flex-wrap items-center gap-2 text-sm">
-								<span class={ "badge badge-sm", components.StatusBadgeClass(child.Status) }>{ components.StatusLabelForTask(child.Status, child.Category) }</span>
-								<a class="link link-primary" href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID))) } hx-get={ fmt.Sprintf("/tasks/%s?project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID)) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true">{ child.Title }</a>
-									<span class="opacity-60">{ components.SwarmRoleDisplayName(child.SwarmRole) }</span>
-								if child.WorktreeBranch != "" {
-									<a class="link" href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID))) } hx-get={ fmt.Sprintf("/tasks/%s?tab=changes&project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID)) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true">diff</a>
-								}
-							</div>
-						}
-					</div>
-				}
-			</div>
-		</div>
-	} else if models.IsSwarmChildRole(task.SwarmRole) {
-		<div class="card bg-base-200/50 border border-base-300 mb-4">
-			<div class="card-body p-4">
-				<h3 class="font-semibold mb-2">Swarm Context</h3>
-				<div class="space-y-1 text-sm">
-					if task.ParentTaskID != nil {
-						if task.SwarmParent != nil {
-							<div class="flex flex-wrap items-center gap-2">
-								<span>Part of swarm:</span>
-								<a class="link link-primary" href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID))) } hx-get={ fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID)) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true">{ task.SwarmParent.Title }</a>
-								<span class="opacity-60">{ components.StatusLabelForTask(task.SwarmParent.Status, task.SwarmParent.Category) }</span>
-								if task.SwarmParent.SwarmStatus != "" {
-									<span class="opacity-60">{ components.SwarmStatusDisplayName(task.SwarmParent.SwarmStatus) }</span>
-								}
-							</div>
-						} else {
-							<div>Part of swarm: <a class="link link-primary" href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID))) } hx-get={ fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID)) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true">{ *task.ParentTaskID }</a></div>
-						}
-					}
-					<div>Role: { components.SwarmRoleDisplayName(task.SwarmRole) }</div>
-					if task.WorktreeBranch != "" {
-						<div class="break-all">Worktree: { task.WorktreeBranch }</div>
-					}
-				</div>
-			</div>
-		</div>
-	}
 }
 
 func taskDetailTagLabel(tag models.TaskTag) string {

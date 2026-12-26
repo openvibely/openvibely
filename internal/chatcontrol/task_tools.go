@@ -6,13 +6,14 @@ import "strings"
 // Return a fresh map so per-request restrictions cannot mutate the defaults.
 func TaskToolNames(createdVia string) map[string]bool {
 	allowed := map[string]bool{
-		"get_custom_page_status":                 true,
-		"get_custom_page_guide":                  true,
-		"publish_custom_page":                    true,
-		"list_tasks":                             true,
-		"view_swarm":                             true,
-		"view_task_thread":                       true,
-		"send_to_task":                           true,
+		"get_custom_page_status": true,
+		"get_custom_page_guide":  true,
+		"publish_custom_page":    true,
+		"list_tasks":             true,
+		"view_swarm":             true,
+		"view_task_thread":       true,
+		"send_to_task":           true,
+		"x_read":                 true, "x_search": true, "x_relationship": true, "x_post_action": true,
 		"send_message":                           true,
 		"create_task":                            true,
 		"edit_task":                              true,

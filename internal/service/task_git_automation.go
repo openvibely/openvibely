@@ -146,13 +146,22 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 		if err != nil || p == nil || p.RepoPath == "" {
 			return errors.New("Check the project repository path.")
 		}
-		return WithRepositoryMutation(p.RepoPath, func() error {
+		// Prepare the range under the writer lock, release it for the model call,
+		// then repeat publication checks before using the generated content.
+		var draft prDraft
+		publish := func() error {
 			fresh, err := ws.taskRepo.GetByID(ctx, id)
 			if err != nil || fresh == nil || fresh.Status != models.StatusRunning || fresh.GitAutoRun != e.ID || fresh.ProjectID != t.ProjectID || fresh.WorktreeBranch != t.WorktreeBranch || fresh.WorktreePath != t.WorktreePath || fresh.MergeTargetBranch != t.MergeTargetBranch || issue == nil && (fresh.GitAutoAction != t.GitAutoAction || fresh.GitAutoTrigger != t.GitAutoTrigger) {
 				return errors.New("Task or publication settings changed.")
 			}
-			return ws.publishTaskBranch(ctx, p, t, issue)
-		})
+			publication := *t // workflow resolution may override the base and worktree path
+			return ws.publishTaskBranch(ctx, p, &publication, issue, &draft)
+		}
+		if err := WithRepositoryMutation(p.RepoPath, publish); err != nil || draft.base == "" {
+			return err
+		}
+		ws.llmSvc.generatePRContent(ctx, t, e, &draft)
+		return WithRepositoryMutation(p.RepoPath, publish)
 	}()
 	if err != nil {
 		if errors.Is(err, ErrMergeInProgress) {
@@ -256,7 +265,7 @@ func (ws *WorktreeService) RecoverGitActions(ctx context.Context) error {
 	return nil
 }
 
-func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Project, t *models.Task, issue *persistence.AutomationGitHubIssueTaskProvenance) error {
+func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Project, t *models.Task, issue *persistence.AutomationGitHubIssueTaskProvenance, draft *prDraft) error {
 	s := ws.llmSvc
 	if s == nil || s.taskPullRequestRepo == nil || (issue != nil && s.githubIssueRuntime == nil) {
 		return errors.New("Connect GitHub to create a pull request.")
@@ -315,14 +324,10 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		t.MergeTargetBranch = req.Base
 	}
 	if existing != nil {
-		if !IsOpenPullRequestState(existing.PRState) || (opts.Base != "" && existing.BaseBranch != "" && opts.Base != existing.BaseBranch) {
+		if existing.PRNumber <= 0 || (opts.Base != "" && existing.BaseBranch != "" && opts.Base != existing.BaseBranch) {
 			return errors.New("Check the linked PR state and target branch.")
 		}
-		opts.RequireExistingOpenPR = existing.PRNumber
-		opts.expectedHeadSHA = strings.TrimSpace(existing.PublishedHeadSHA)
-		if opts.expectedHeadSHA == "" {
-			return errors.New("Cannot verify the last published PR commit. Review the remote branch before publishing.")
-		}
+		opts.followupPR = existing.PRNumber
 		if opts.Base == "" {
 			opts.Base = existing.BaseBranch
 		}
@@ -341,20 +346,25 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if err != nil {
 		return errors.New("Check that the target branch exists locally.")
 	}
-	if existing == nil {
-		if len(strings.TrimSpace(string(stat))) == 0 {
+	hasChanges := strings.TrimSpace(string(stat)) != ""
+	prepareDraft := func() error {
+		if !hasChanges {
 			if issue != nil {
 				return errors.New("No changes to publish for the linked GitHub issue.")
 			}
 			return nil
 		}
-		validation := "Task completed with a clean worktree."
-		if _, err := defaultRunGit(ctx, dir, nil, "diff", "--check", "refs/heads/"+opts.Base+"...HEAD", "--"); err == nil {
-			validation += " `git diff --check` passed."
-		} else {
-			validation += " `git diff --check` did not pass."
+		if s.githubIssueRuntime == nil {
+			return errors.New("Connect GitHub to create a pull request.")
 		}
-		opts.Body = fmt.Sprintf("## Summary\n%s\n\n%s\n\n## Validation\n%s", t.Title, strings.TrimSpace(string(stat)), validation)
+		*draft = prepareAutomaticPR(ctx, t, opts.Base, string(stat), issue != nil)
+		return nil
+	}
+	if (existing == nil && draft.base == "") || (draft.base != "" && !hasChanges) {
+		return prepareDraft()
+	}
+	if draft.base != "" {
+		opts.Title, opts.Body = draft.Title, draft.Body
 		if issue != nil {
 			opts.Body += fmt.Sprintf("\n\nCloses #%d", req.IssueNumber)
 			if err := validateGitHubSDLCReviewPRBody(opts.Body, req.IssueNumber); err != nil {
@@ -376,6 +386,12 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		return errors.New("Task or publication settings changed.")
 	}
 	result, err := NewTaskPullRequestService(runtime.GitHub, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
+	if errors.Is(err, errPublicationUnchanged) {
+		return nil
+	}
+	if errors.Is(err, errReplacementDraftNeeded) {
+		return prepareDraft()
+	}
 	if errors.Is(err, errRemoteBranchExists) {
 		return errRemoteBranchExists
 	}

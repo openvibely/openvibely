@@ -84,6 +84,7 @@ type NativeAlertProjection struct {
 }
 type NativeMailboxKeys struct{ Producer, Action, Gate, Mailbox string }
 type Fixtures interface {
+	SeedOrganizationOwner(ctx context.Context, orgID, userID string) error
 	ExpireComputerChromeGrant(context.Context, string) error
 	SeedDiscardedIssueDiscovery(context.Context, DiscardedIssueDiscovery) error
 	IssueDiscovery(context.Context, string, string, string) (IssueDiscoveryState, error)
@@ -219,6 +220,7 @@ type Fixtures interface {
 	SetProjectDeletionFailure(context.Context, string, bool) error
 	SeedAutomationIssueTaskOrigin(context.Context, AutomationIssueTaskOrigin) error
 	SetProjectDefault(context.Context, string, bool) error
+	ExpireXCosts(context.Context, string) error
 	FailXTaskOriginWrites(context.Context) error
 	FailXTaskContextWrites(context.Context) error
 	SeedTelegramAuthorizedUsers(context.Context, []models.TelegramAuthorizedUser) error
@@ -296,6 +298,9 @@ type Fixtures interface {
 	LinkModelOAuthConnection(context.Context, string, string) error
 	SkillEvents(context.Context, SkillEventFilter) ([]models.SkillAnalyticsEvent, error)
 	ProducedCommitStats(context.Context, string, time.Time) ([]models.TaskCommitStat, error)
+	AgeChannelDelivery(ctx context.Context, id string, seconds int) error
+	ChannelDeliveryState(ctx context.Context, id string) (string, error)
+	SeedMigratedChannelConnection(ctx context.Context, provider, scope, account string) error
 	SeedChannelTarget(context.Context, models.ChannelTarget) error
 	ChannelMessageSends(context.Context, string) ([]models.ChannelMessageSend, error)
 

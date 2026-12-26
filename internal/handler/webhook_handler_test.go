@@ -1737,8 +1737,8 @@ func TestChannelsUI_WebhookCardsRender(t *testing.T) {
 	if strings.Contains(activeVisibleCard, "/webhooks/inbound/") || strings.Contains(disabledVisibleCard, "/webhooks/inbound/") {
 		t.Error("did not expect raw webhook endpoint URL text rendered on webhook cards")
 	}
-	if !strings.Contains(activeCard, ">Copy URL<") || !strings.Contains(disabledCard, ">Copy URL<") {
-		t.Error("expected Copy URL button on webhook cards")
+	if strings.Contains(activeCard, ">Copy URL<") || strings.Contains(disabledCard, ">Copy URL<") {
+		t.Error("unexpected Copy URL button on webhook cards")
 	}
 	if !strings.Contains(activeCard, "badge badge-sm badge-success\">Active") {
 		t.Error("expected webhook active badge to match shared channel badge style")
@@ -1762,7 +1762,7 @@ func TestChannelsUI_WebhookCardsRender(t *testing.T) {
 	if !strings.Contains(body, `data-webhook-section-tab="config"`) {
 		t.Error("expected webhook config tab")
 	}
-	for _, want := range []string{`data-webhook-section-tab="task"`, `data-webhook-section-tab="git"`, `data-webhook-section-panel="config"`, `data-webhook-section-panel="task"`, `data-webhook-section-panel="git"`, `id="webhook-picker"`, `id="webhook_agent_definition_id"`, `name="swarm_mode"`, `name="goal"`, `copyWebhookEndpointUrl`} {
+	for _, want := range []string{`data-webhook-section-tab="task"`, `data-webhook-section-tab="git"`, `data-webhook-section-panel="config"`, `data-webhook-section-panel="task"`, `data-webhook-section-panel="git"`, `id="webhook-picker"`, `id="webhook_agent_definition_id"`, `name="swarm_mode"`, `name="goal"`, `data-copy-field="url"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing webhook control %s", want)
 		}
@@ -2078,5 +2078,37 @@ func TestWebhookSubmissionFailureAfterCommit(t *testing.T) {
 				t.Fatalf("late failure overwrote retry: %v, %v", changed, err)
 			}
 		})
+	}
+}
+
+func TestWebhookSaveReplacementSecret(t *testing.T) {
+	tc := newWebhookTestContext(t)
+	project := tc.CreateProject().WithName("Save rotation").Build()
+	w := tc.createEndpoint(t, project.ID, "Original", true)
+	replacement := strings.Repeat("ab", 32)
+	for _, test := range []struct {
+		name, secret         string
+		code                 int
+		wantName, wantSecret string
+	}{
+		{"Rejected", "bad", 400, "Original", w.Secret},
+		{"Saved", replacement, 200, "Saved", replacement},
+		{"Edited", "", 200, "Edited", replacement},
+	} {
+		form := url.Values{"name": {test.name}, "default_priority": {"2"}}
+		if test.secret != "" {
+			form.Set("replacement_secret", test.secret)
+		}
+		req := httptest.NewRequest("PUT", "/channels/webhooks/"+w.ID+"?project_id="+project.ID, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		tc.echo.ServeHTTP(rec, req)
+		if rec.Code != test.code {
+			t.Fatalf("%s: status %d", test.name, rec.Code)
+		}
+		got, err := tc.webhookRepo.GetByID(t.Context(), w.ID)
+		if err != nil || got == nil || got.Name != test.wantName || got.Secret != test.wantSecret || got.PathToken != w.PathToken {
+			t.Fatalf("%s: unexpected saved webhook: %v", test.name, err)
+		}
 	}
 }

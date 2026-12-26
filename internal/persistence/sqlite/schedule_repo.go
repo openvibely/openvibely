@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -24,7 +25,7 @@ func (r *ScheduleRepo) notifyTask(ctx context.Context, taskID string) {
 	}
 	var project string
 	if err := r.db.QueryRowContext(context.WithoutCancel(ctx), `SELECT project_id FROM tasks WHERE id=? AND category NOT IN ('chat','page_chat')`, taskID).Scan(&project); err == nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskScheduleChanged, ProjectID: project, TaskID: taskID})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskScheduleChanged, ProjectID: project, TaskID: taskID})
 	}
 }
 
@@ -34,12 +35,12 @@ func (r *ScheduleRepo) notifySchedule(ctx context.Context, id string) {
 	}
 	var project, taskID string
 	if err := r.db.QueryRowContext(context.WithoutCancel(ctx), `SELECT t.project_id,t.id FROM tasks t JOIN schedules s ON s.task_id=t.id WHERE s.id=? AND t.category NOT IN ('chat','page_chat')`, id).Scan(&project, &taskID); err == nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskScheduleChanged, ProjectID: project, TaskID: taskID})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskScheduleChanged, ProjectID: project, TaskID: taskID})
 	}
 }
 
 const (
-	scheduleDiscoverySelectColumns = `s.id, s.task_id, s.run_at, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start,
+	scheduleDiscoverySelectColumns = `s.id, s.task_id, s.run_at, s.timezone, s.local_time, s.monthly_day, s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start,
 			 s.next_run, s.last_run, s.created_at, s.updated_at, t.title`
 	scheduleDiscoveryOrderBy = `ORDER BY (s.next_run IS NULL), s.next_run ASC, s.created_at DESC, s.id ASC`
 	// Matches the runtime list_schedules page cap. Larger, filtered, empty, or
@@ -66,7 +67,7 @@ func normalizeScheduleNextRun(nextRun *time.Time) *time.Time {
 
 func (r *ScheduleRepo) ListByTask(ctx context.Context, taskID string) ([]models.Schedule, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, task_id, run_at, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run, last_run, created_at, updated_at
+		`SELECT id, task_id, run_at, timezone, local_time, monthly_day, occurrence_moves, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run, last_run, created_at, updated_at
 		 FROM schedules WHERE task_id = ? ORDER BY created_at DESC`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("listing schedules: %w", err)
@@ -78,7 +79,7 @@ func (r *ScheduleRepo) ListByTask(ctx context.Context, taskID string) ([]models.
 func (r *ScheduleRepo) ListDue(ctx context.Context, now time.Time) ([]models.Schedule, error) {
 	now = normalizeScheduleTime(now).UTC()
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, task_id, run_at, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run, last_run, created_at, updated_at
+		`SELECT id, task_id, run_at, timezone, local_time, monthly_day, occurrence_moves, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run, last_run, created_at, updated_at
 		 FROM schedules WHERE enabled = 1 AND next_run IS NOT NULL AND next_run <= ?
 		 ORDER BY next_run ASC`, now)
 	if err != nil {
@@ -90,7 +91,7 @@ func (r *ScheduleRepo) ListDue(ctx context.Context, now time.Time) ([]models.Sch
 
 func (r *ScheduleRepo) ListByProject(ctx context.Context, projectID string) ([]models.Schedule, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT s.id, s.task_id, s.run_at, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start,
+		`SELECT s.id, s.task_id, s.run_at, s.timezone, s.local_time, s.monthly_day, s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start,
 		 s.next_run, s.last_run, s.created_at, s.updated_at
 		 FROM schedules s
 		 JOIN tasks t ON t.id = s.task_id
@@ -117,7 +118,7 @@ func (r *ScheduleRepo) ListByTaskIDs(ctx context.Context, taskIDs []string) (map
 		args[i] = id
 	}
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, task_id, run_at, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run, last_run, created_at, updated_at
+		`SELECT id, task_id, run_at, timezone, local_time, monthly_day, occurrence_moves, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run, last_run, created_at, updated_at
 		 FROM schedules WHERE task_id IN (`+string(placeholders)+`) ORDER BY created_at DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("batch listing schedules: %w", err)
@@ -224,7 +225,7 @@ func scheduleDiscoverySelectSQL(where string, orderedScan bool) string {
 func (r *ScheduleRepo) GetByID(ctx context.Context, id string) (*models.Schedule, error) {
 	var s models.Schedule
 	err := scanSchedule(r.db.QueryRowContext(ctx,
-		`SELECT id, task_id, run_at, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run, last_run, created_at, updated_at
+		`SELECT id, task_id, run_at, timezone, local_time, monthly_day, occurrence_moves, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run, last_run, created_at, updated_at
 		 FROM schedules WHERE id = ?`, id), &s)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -251,13 +252,16 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 			return err
 		}
 		err := exec.QueryRowContext(ctx,
-			`INSERT INTO schedules (id, task_id, run_at, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run)
-		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO schedules (id, task_id, run_at, timezone, local_time, monthly_day, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run)
+		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 RETURNING id, created_at, updated_at`,
-			s.TaskID, s.RunAt, s.RepeatType, s.RepeatInterval, s.Enabled, s.ClearContextOnStart, s.NextRun).
+			s.TaskID, s.RunAt, s.Timezone, s.LocalTime, s.MonthlyDay, s.RepeatType, s.RepeatInterval, s.Enabled, s.ClearContextOnStart, s.NextRun).
 			Scan(&s.ID, &s.CreatedAt, &s.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("creating schedule: %w", err)
+		}
+		if err := copyChannelOrigin(ctx, exec, "task", s.TaskID, "schedule", s.ID); err != nil {
+			return err
 		}
 		if err := snapshotDiscordSchedule(ctx, exec, s.ID); err != nil {
 			return err
@@ -296,11 +300,16 @@ func (r *ScheduleRepo) Update(ctx context.Context, s *models.Schedule) error {
 	}
 	s.RunAt = normalizeScheduleTime(s.RunAt)
 	s.NextRun = normalizeScheduleNextRun(s.NextRun)
-	_, err := execBoundSQLite(ctx, r.db,
-		`UPDATE schedules SET run_at = ?, repeat_type = ?, repeat_interval = ?,
+	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		if err := updateScheduleSkips(ctx, exec, *s); err != nil {
+			return err
+		}
+		_, err := exec.ExecContext(ctx, `UPDATE schedules SET run_at = ?, timezone = ?, local_time = ?, monthly_day = ?, repeat_type = ?, repeat_interval = ?,
 			enabled = ?, clear_context_on_start = ?, next_run = ?, updated_at = datetime('now')
 		 WHERE id = ?`,
-		s.RunAt, s.RepeatType, s.RepeatInterval, s.Enabled, s.ClearContextOnStart, s.NextRun, s.ID)
+			s.RunAt, s.Timezone, s.LocalTime, s.MonthlyDay, s.RepeatType, s.RepeatInterval, s.Enabled, s.ClearContextOnStart, s.NextRun, s.ID)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("updating schedule: %w", err)
 	}
@@ -308,8 +317,8 @@ func (r *ScheduleRepo) Update(ctx context.Context, s *models.Schedule) error {
 	return nil
 }
 
-// UpdateBatchForProject atomically reloads and updates schedules owned by one
-// project. Reloading after the immediate transaction acquires the writer lock
+// UpdateBatchForProject atomically reloads and updates schedules in the
+// selected scope. Reloading after the immediate transaction acquires the writer lock
 // prevents stale caller snapshots from overwriting scheduler or policy changes.
 // Only movement-owned fields are written, preserving each schedule's enabled state.
 func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID string, scheduleIDs []string, move func(*models.Schedule) error) error {
@@ -320,11 +329,12 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		for _, scheduleID := range scheduleIDs {
 			var schedule models.Schedule
+			var ownerProjectID string
 			err := scanSchedule(exec.QueryRowContext(ctx,
-				`SELECT s.id, s.task_id, s.run_at, s.repeat_type, s.repeat_interval, s.enabled,
-				        s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at
+				`SELECT s.id, s.task_id, s.run_at, s.timezone, s.local_time, s.monthly_day, s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled,
+				        s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at, t.project_id
 				 FROM schedules s JOIN tasks t ON t.id = s.task_id
-				 WHERE s.id = ? AND `+editableProjectPredicate(ctx, "t.project_id", projectID)+``, scheduleID, projectID), &schedule)
+				 WHERE s.id = ? AND `+editableProjectPredicate(ctx, "t.project_id", projectID)+``, scheduleID, projectID), &schedule, &ownerProjectID)
 			if err == sql.ErrNoRows {
 				return fmt.Errorf("updating schedule %s in batch: schedule not owned by project", scheduleID)
 			}
@@ -332,16 +342,28 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 				return fmt.Errorf("loading schedule %s in batch: %w", scheduleID, err)
 			}
 			changed[schedule.TaskID] = true
+			before := schedule
 			if err := move(&schedule); err != nil {
 				return fmt.Errorf("moving schedule %s in batch: %w", scheduleID, err)
 			}
+			if err := moveScheduleSkips(ctx, exec, ownerProjectID, before, schedule); err != nil {
+				return fmt.Errorf("moving schedule skips: %w", err)
+			}
 			schedule.RunAt = normalizeScheduleTime(schedule.RunAt)
 			schedule.NextRun = normalizeScheduleNextRun(schedule.NextRun)
+			moves := "{}"
+			if len(schedule.OccurrenceMoves) > 0 {
+				encoded, err := json.Marshal(schedule.OccurrenceMoves)
+				if err != nil {
+					return err
+				}
+				moves = string(encoded)
+			}
 			result, err := exec.ExecContext(ctx,
-				`UPDATE schedules SET run_at = ?, next_run = ?, updated_at = datetime('now')
+				`UPDATE schedules SET run_at = ?, next_run = ?, occurrence_moves = ?, updated_at = datetime('now')
 				 WHERE id = ? AND EXISTS (
 				  SELECT 1 FROM tasks WHERE tasks.id = schedules.task_id AND `+editableProjectPredicate(ctx, "tasks.project_id", projectID)+`
-				 )`, schedule.RunAt, schedule.NextRun, schedule.ID, projectID)
+				 )`, schedule.RunAt, schedule.NextRun, moves, schedule.ID, projectID)
 			if err != nil {
 				return fmt.Errorf("updating schedule %s in batch: %w", schedule.ID, err)
 			}
@@ -363,6 +385,30 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 	return err
 }
 
+// The timing update triggers clear exceptions for the old series. Restore
+// compatible moves in the same transaction as the new rule.
+func restoreScheduleMoves(ctx context.Context, exec sqlExecutor, id string, start time.Time, moves map[int64]int64) error {
+	if moves == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(moves)
+	if err != nil {
+		return err
+	}
+	// Selecting the original start of a moved run can leave every rule field
+	// unchanged. The trigger then leaves the old map intact. Remove the start
+	// exception and pending moves before the start without replacing later drags.
+	_, moved := moves[start.Unix()]
+	_, err = exec.ExecContext(ctx, `UPDATE schedules SET occurrence_moves = CASE
+		WHEN occurrence_moves = '{}' THEN ? ELSE json_patch(occurrence_moves, (
+			SELECT json_group_object(key, NULL) FROM json_each(occurrence_moves)
+			WHERE key = CAST(? AS TEXT) OR (value > unixepoch() AND value < ?)
+		)) END
+		WHERE id = ? AND (occurrence_moves = '{}' OR (next_run = run_at AND NOT ?))`,
+		string(encoded), start.Unix(), start.Unix(), id, moved)
+	return err
+}
+
 // UpdateForTask updates timing and schedule-owned policy only while the row is
 // still owned by the supplied task. It deliberately leaves enabled unchanged:
 // stale timing snapshots must not restore a pause that won the race.
@@ -373,11 +419,14 @@ func (r *ScheduleRepo) UpdateForTask(ctx context.Context, s *models.Schedule, ta
 		}
 		s.RunAt = normalizeScheduleTime(s.RunAt)
 		s.NextRun = normalizeScheduleNextRun(s.NextRun)
+		if err := updateScheduleSkips(ctx, exec, *s); err != nil {
+			return err
+		}
 		result, err := exec.ExecContext(ctx,
-			`UPDATE schedules SET run_at = ?, repeat_type = ?, repeat_interval = ?,
+			`UPDATE schedules SET run_at = ?, timezone = ?, local_time = ?, monthly_day = ?, repeat_type = ?, repeat_interval = ?,
 			clear_context_on_start = ?, next_run = ?, updated_at = datetime('now')
 		 WHERE id = ? AND task_id = ?`,
-			s.RunAt, s.RepeatType, s.RepeatInterval, s.ClearContextOnStart, s.NextRun, s.ID, taskID)
+			s.RunAt, s.Timezone, s.LocalTime, s.MonthlyDay, s.RepeatType, s.RepeatInterval, s.ClearContextOnStart, s.NextRun, s.ID, taskID)
 		if err != nil {
 			return fmt.Errorf("updating schedule: %w", err)
 		}
@@ -388,7 +437,7 @@ func (r *ScheduleRepo) UpdateForTask(ctx context.Context, s *models.Schedule, ta
 		if rowsAffected == 0 {
 			return persistence.ErrNotFound
 		}
-		return nil
+		return restoreScheduleMoves(ctx, exec, s.ID, s.RunAt, s.OccurrenceMoves)
 	})
 	if err == nil {
 		r.notifyTask(ctx, taskID)
@@ -428,6 +477,19 @@ func (r *ScheduleRepo) MarkRan(ctx context.Context, id string, lastRun time.Time
 // next-run value are unchanged since the caller read it. This prevents a stale
 // resume from overwriting a scheduler advancement or another schedule edit.
 func (r *ScheduleRepo) UpdateNextRunIfCurrent(ctx context.Context, id, taskID string, expected, nextRun *time.Time) (bool, error) {
+	var changed bool
+	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		var err error
+		changed, err = updateNextRunIfCurrent(ctx, exec, id, taskID, expected, nextRun)
+		return err
+	})
+	if changed && err == nil {
+		r.notifyTask(ctx, taskID)
+	}
+	return changed && err == nil, err
+}
+
+func updateNextRunIfCurrent(ctx context.Context, exec sqlExecutor, id, taskID string, expected, nextRun *time.Time) (bool, error) {
 	where := `id = ? AND task_id = ? AND enabled = 1`
 	var nextRunValue *time.Time
 	if nextRun != nil {
@@ -443,7 +505,7 @@ func (r *ScheduleRepo) UpdateNextRunIfCurrent(ctx context.Context, id, taskID st
 		legacyPrefix := expected.Round(0).Format("2006-01-02 15:04:05.999999999 -0700 MST") + "%"
 		args = append(args, normalized, legacyPrefix)
 	}
-	result, err := execBoundSQLite(ctx, r.db,
+	result, err := exec.ExecContext(ctx,
 		`UPDATE schedules SET next_run = ?, updated_at = datetime('now') WHERE `+where,
 		args...)
 	if err != nil {
@@ -452,9 +514,6 @@ func (r *ScheduleRepo) UpdateNextRunIfCurrent(ctx context.Context, id, taskID st
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("checking schedule next-run update: %w", err)
-	}
-	if rowsAffected > 0 {
-		r.notifyTask(ctx, taskID)
 	}
 	return rowsAffected > 0, nil
 }
@@ -502,7 +561,7 @@ func (r *ScheduleRepo) SetEnabledForTask(ctx context.Context, id, taskID string,
 	err := r.withScheduleAction(ctx, id, taskID, "slack.schedule_enabled", func(exec sqlExecutor) error {
 		return scanSchedule(exec.QueryRowContext(ctx,
 			`UPDATE schedules SET enabled = ?, updated_at = datetime('now') WHERE `+where+`
-		 RETURNING id, task_id, run_at, repeat_type, repeat_interval, enabled, clear_context_on_start,
+		 RETURNING id, task_id, run_at, timezone, local_time, monthly_day, occurrence_moves, repeat_type, repeat_interval, enabled, clear_context_on_start,
 		           next_run, last_run, created_at, updated_at`,
 			args...), &s)
 	})
@@ -526,7 +585,7 @@ func (r *ScheduleRepo) ToggleEnabledForTask(ctx context.Context, id, taskID stri
 		 SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END, updated_at = datetime('now')
 		 WHERE id = ? AND task_id = ?
 		   AND (enabled = 1 OR repeat_type <> ? OR next_run IS NOT NULL)
-		 RETURNING id, task_id, run_at, repeat_type, repeat_interval, enabled, clear_context_on_start,
+		 RETURNING id, task_id, run_at, timezone, local_time, monthly_day, occurrence_moves, repeat_type, repeat_interval, enabled, clear_context_on_start,
 		           next_run, last_run, created_at, updated_at`,
 		id, taskID, models.RepeatOnce), &s)
 	if err == sql.ErrNoRows {
@@ -565,8 +624,22 @@ func (r *ScheduleRepo) scanRows(rows *sql.Rows) ([]models.Schedule, error) {
 // scanSchedule decodes a full schedule projection, optionally followed by joined fields.
 func scanSchedule(row rowScanner, s *models.Schedule, trailing ...any) error {
 	destinations := []any{
-		&s.ID, &s.TaskID, &s.RunAt, &s.RepeatType, &s.RepeatInterval,
+		&s.ID, &s.TaskID, &s.RunAt, &s.Timezone, &s.LocalTime, &s.MonthlyDay, (*occurrenceMoves)(&s.OccurrenceMoves), &s.RepeatType, &s.RepeatInterval,
 		&s.Enabled, &s.ClearContextOnStart, &s.NextRun, &s.LastRun, &s.CreatedAt, &s.UpdatedAt,
 	}
 	return row.Scan(append(destinations, trailing...)...)
+}
+
+type occurrenceMoves map[int64]int64
+
+func (m *occurrenceMoves) Scan(src any) error {
+	*m = nil
+	if src == nil || src == "{}" {
+		return nil
+	}
+	text, ok := src.(string)
+	if !ok {
+		return fmt.Errorf("invalid schedule moves type %T", src)
+	}
+	return json.Unmarshal([]byte(text), m)
 }

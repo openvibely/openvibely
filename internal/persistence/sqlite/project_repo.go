@@ -11,6 +11,21 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
+type syncScanner struct{ target *models.RepositorySync }
+
+func (s syncScanner) Scan(src any) error {
+	var text sql.NullString
+	if err := text.Scan(src); err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(text.String), s.target)
+}
+
+func syncJSON(p *models.Project) string {
+	data, _ := json.Marshal(p.RepositorySync)
+	return string(data)
+}
+
 type ProjectRepo struct {
 	db         *sql.DB
 	identities *repokey.Cache
@@ -25,7 +40,7 @@ func NewProjectRepo(db *sql.DB) *ProjectRepo {
 
 func (r *ProjectRepo) List(ctx context.Context) ([]models.Project, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, created_at, updated_at
+		`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, repository_sync, created_at, updated_at
 			 FROM projects WHERE id != '__all_projects__' ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing projects: %w", err)
@@ -35,7 +50,7 @@ func (r *ProjectRepo) List(ctx context.Context) ([]models.Project, error) {
 	var projects []models.Project
 	for rows.Next() {
 		var p models.Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.RepoPath, &p.RepoURL, &p.IsDefault, &p.DefaultAgentConfigID, &p.MaxWorkers, projectPermissionScanner{&p}, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.RepoPath, &p.RepoURL, &p.IsDefault, &p.DefaultAgentConfigID, &p.MaxWorkers, projectPermissionScanner{&p}, syncScanner{&p.RepositorySync}, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scanning project: %w", err)
 		}
 		projects = append(projects, p)
@@ -205,9 +220,9 @@ func (r *ProjectRepo) GetIdentityByID(ctx context.Context, id string) (*models.P
 func (r *ProjectRepo) GetByID(ctx context.Context, id string) (*models.Project, error) {
 	var p models.Project
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, created_at, updated_at
+		`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, repository_sync, created_at, updated_at
 			 FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Description, &p.RepoPath, &p.RepoURL, &p.IsDefault, &p.DefaultAgentConfigID, &p.MaxWorkers, projectPermissionScanner{&p}, &p.CreatedAt, &p.UpdatedAt)
+		Scan(&p.ID, &p.Name, &p.Description, &p.RepoPath, &p.RepoURL, &p.IsDefault, &p.DefaultAgentConfigID, &p.MaxWorkers, projectPermissionScanner{&p}, syncScanner{&p.RepositorySync}, &p.CreatedAt, &p.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -257,11 +272,16 @@ func (r *ProjectRepo) Create(ctx context.Context, p *models.Project) error {
 		return err
 	}
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if principal, ok := models.PrincipalFromContext(ctx); ok && p.MaxWorkers != nil {
+			if err := requireProjectWorkerAdmin(ctx, tx, principal.UserID); err != nil {
+				return err
+			}
+		}
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO projects (id, name, description, repo_path, repo_url, default_agent_config_id, max_workers, skill_memory_permissions)
-			 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, COALESCE(?, '{"read_skills":true,"write_skills":false,"read_memories":true,"write_memories":true}'))
+			`INSERT INTO projects (id, name, description, repo_path, repo_url, default_agent_config_id, max_workers, repository_sync, skill_memory_permissions)
+			 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '{"read_skills":true,"write_skills":false,"read_memories":true,"write_memories":true}'))
 			 RETURNING id, repo_path, repo_url, created_at, updated_at`,
-			p.Name, p.Description, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, p.MaxWorkers, projectPermissionJSON(p)).
+			p.Name, p.Description, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, p.MaxWorkers, syncJSON(p), projectPermissionJSON(p)).
 			Scan(&p.ID, &p.RepoPath, &p.RepoURL, &p.CreatedAt, &p.UpdatedAt)
 		if err != nil {
 			return err
@@ -288,45 +308,31 @@ func (r *ProjectRepo) Create(ctx context.Context, p *models.Project) error {
 }
 
 func (r *ProjectRepo) Update(ctx context.Context, p *models.Project) error {
-	if err := models.ValidateProjectWorkerLimit(p.MaxWorkers, 0); err != nil {
-		return err
-	}
+	return r.update(ctx, p, true)
+}
+
+func (r *ProjectRepo) UpdateSettings(ctx context.Context, p *models.Project) error {
+	return r.update(ctx, p, false)
+}
+
+func (r *ProjectRepo) update(ctx context.Context, p *models.Project, includeLimit bool) error {
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		if err := requireProjectMutation(ctx, tx, p.ID, false); err != nil {
 			return err
 		}
-		principal, identified := models.PrincipalFromContext(ctx)
-		var previousLimit *int
-		if identified {
-			if err := tx.QueryRowContext(ctx, `SELECT max_workers FROM projects WHERE id = ?`, p.ID).Scan(&previousLimit); err != nil {
+		if includeLimit {
+			if err := writeProjectWorkerLimit(ctx, tx, p.ID, p.MaxWorkers); err != nil {
 				return err
 			}
 		}
-
 		_, err := tx.ExecContext(ctx,
-			`UPDATE projects SET name = ?, description = ?, repo_path = ?, repo_url = ?, default_agent_config_id = ?, max_workers = ?, skill_memory_permissions = COALESCE(?, skill_memory_permissions), updated_at = datetime('now')
+			`UPDATE projects SET name = ?, description = ?, repo_path = ?, repo_url = ?, default_agent_config_id = ?, repository_sync = ?, skill_memory_permissions = COALESCE(?, skill_memory_permissions), updated_at = datetime('now')
 			 WHERE id = ?`,
-			p.Name, p.Description, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, p.MaxWorkers, projectPermissionJSON(p), p.ID)
+			p.Name, p.Description, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, syncJSON(p), projectPermissionJSON(p), p.ID)
 		if err != nil {
 			return fmt.Errorf("updating project: %w", err)
 		}
-		if identified {
-			changed := (previousLimit == nil) != (p.MaxWorkers == nil)
-			if previousLimit != nil && p.MaxWorkers != nil {
-				changed = *previousLimit != *p.MaxWorkers
-			}
-			if changed {
-				details, err := json.Marshal(struct {
-					Before *int `json:"before"`
-					After  *int `json:"after"`
-				}{previousLimit, p.MaxWorkers})
-				if err != nil {
-					return err
-				}
-				if err := projectAudit(ctx, tx, p.ID, principal.UserID, "project.worker_limit", p.ID, string(details)); err != nil {
-					return err
-				}
-			}
+		if principal, ok := models.PrincipalFromContext(ctx); ok {
 			return projectAudit(ctx, tx, p.ID, principal.UserID, "project.settings", p.ID, "")
 		}
 		return nil
@@ -335,6 +341,59 @@ func (r *ProjectRepo) Update(ctx context.Context, p *models.Project) error {
 		r.identities.Updated(p.ID, p.RepoURL, p.RepoPath)
 	}
 	return err
+}
+
+func (r *ProjectRepo) UpdateWorkerLimit(ctx context.Context, id string, limit *int) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireProjectMutation(ctx, tx, id, false); err != nil {
+			return err
+		}
+		return writeProjectWorkerLimit(ctx, tx, id, limit)
+	})
+}
+
+func requireProjectWorkerAdmin(ctx context.Context, tx sqlExecutor, userID string) error {
+	var admin bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND disabled=0 AND is_server_admin=1)`, userID).Scan(&admin); err != nil {
+		return err
+	}
+	if !admin {
+		return persistence.ErrProjectDenied
+	}
+	return nil
+}
+
+func writeProjectWorkerLimit(ctx context.Context, tx sqlExecutor, id string, limit *int) error {
+	if err := models.ValidateProjectWorkerLimit(limit, 0); err != nil {
+		return err
+	}
+	var previous *int
+	if err := tx.QueryRowContext(ctx, `SELECT max_workers FROM projects WHERE id = ?`, id).Scan(&previous); err != nil {
+		return err
+	}
+	if models.ProjectWorkerLimitsEqual(previous, limit) {
+		return nil
+	}
+	principal, identified := models.PrincipalFromContext(ctx)
+	if identified {
+		if err := requireProjectWorkerAdmin(ctx, tx, principal.UserID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET max_workers=?, updated_at=datetime('now') WHERE id=?`, limit, id); err != nil {
+		return err
+	}
+	if !identified {
+		return nil
+	}
+	details, err := json.Marshal(struct {
+		Before *int `json:"before"`
+		After  *int `json:"after"`
+	}{previous, limit})
+	if err != nil {
+		return err
+	}
+	return projectAudit(ctx, tx, id, principal.UserID, "project.worker_limit", id, string(details))
 }
 
 func (r *ProjectRepo) Delete(ctx context.Context, id string) error {

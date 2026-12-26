@@ -17,14 +17,19 @@ import (
 // This scope is internal to action registration; clients cannot use it as a project.
 const instanceActionProject = "__instance_action__"
 
+func (h *Handler) actionOrganizationStore() persistence.OrganizationStore {
+	if h.organizationSvc != nil {
+		return h.organizationSvc.Store
+	}
+	if h.remoteExecutor != nil {
+		return h.remoteExecutor.Stores.Organizations
+	}
+	return nil
+}
+
 func (h *Handler) requireActionAdmin(ctx context.Context) error {
 	ctx = h.projectRuntimePrincipalContext(ctx)
-	var store persistence.OrganizationStore
-	if h.organizationSvc != nil {
-		store = h.organizationSvc.Store
-	} else if h.remoteExecutor != nil {
-		store = h.remoteExecutor.Stores.Organizations
-	}
+	store := h.actionOrganizationStore()
 	if store == nil {
 		if h.projectAccessSvc == nil && h.remoteExecutor == nil {
 			return nil
@@ -84,6 +89,10 @@ func (h *Handler) cardBulk(ctx context.Context, kind, operation, project string,
 		if server != "" {
 			if !h.remoteSignedIn(ctx, server) {
 				return reconnectError{server}
+			}
+			if _, scoped := models.ScopeProjects(ctx); scoped && models.IsSharedProjectID(project) {
+				// Shared IDs only resolve here; membership was verified above.
+				a.ProjectID = models.AllProjectsID
 			}
 			var out struct{}
 			return actionHTTPError(h.remoteHub().Act(ctx, server, "cards.bulk", a, &out))
@@ -167,6 +176,10 @@ func (h *Handler) cardBulkProjects(ctx context.Context, a cardBulkArgs) ([]strin
 }
 
 var actCardBulk = defineAction("cards.bulk", func(h *Handler, ctx context.Context, a cardBulkArgs) (string, authz.Permission, error) {
+	permission := authz.Edit
+	if a.Kind == "alerts" && a.Operation == "read" {
+		permission = authz.View
+	}
 	if len(a.IDs) == 0 || len(a.IDs) > bulkDeleteMaxItems {
 		return "", authz.Edit, statusErr(http.StatusBadRequest, "invalid selection size")
 	}
@@ -179,11 +192,11 @@ var actCardBulk = defineAction("cards.bulk", func(h *Handler, ctx context.Contex
 		return "", authz.Edit, err
 	}
 	for _, p := range projects {
-		if err := h.requireActionProject(h.projectRuntimePrincipalContext(ctx), p, authz.Edit); err != nil {
+		if err := h.requireActionProject(h.projectRuntimePrincipalContext(ctx), p, permission); err != nil {
 			return "", authz.Edit, err
 		}
 	}
-	return projects[0], authz.Edit, nil
+	return projects[0], permission, nil
 }, func(h *Handler, ctx context.Context, a cardBulkArgs) (struct{}, error) {
 	var err error
 	switch a.Kind {
@@ -277,8 +290,12 @@ func (h *Handler) mutateAllAlerts(ctx context.Context, scope, operation string) 
 		return err
 	}
 	// Preflight the same owner permissions used by each server's mutation.
+	check := "check"
+	if operation == "read_all" {
+		check = "check_read"
+	}
 	for _, p := range projects {
-		if _, err := actAlertMutation(h, ctx, alertMutationArgs{ProjectID: p, Operation: "check"}); err != nil {
+		if _, err := actAlertMutation(h, ctx, alertMutationArgs{ProjectID: p, Operation: check}); err != nil {
 			return actionHTTPError(err)
 		}
 	}

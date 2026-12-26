@@ -54,7 +54,7 @@ int main(void) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if output, err := exec.CommandContext(ctx, "clang", "-fblocks", "-framework", "Cocoa", "-framework", "WebKit", file, "-o", binary).CombinedOutput(); err != nil {
+	if output, err := exec.CommandContext(ctx, "clang", "-mmacosx-version-min=12.0", "-fblocks", "-framework", "Cocoa", "-framework", "WebKit", file, "-o", binary).CombinedOutput(); err != nil {
 		t.Fatalf("compile WebKit test: %v\n%s", err, output)
 	}
 	if output, err := exec.CommandContext(ctx, binary).CombinedOutput(); err != nil {

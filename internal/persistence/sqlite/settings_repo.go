@@ -237,21 +237,27 @@ func (r *SettingsRepo) CompareAndSetMany(ctx context.Context, expected, values, 
 				return err
 			}
 		}
+		// In-place edits keep migrated targets on the same verified connection.
+		// A fresh setup after removal must not inherit the previous bot's destinations.
+		if botID := values["discord_bot_user_id"]; botID != "" && values["discord_bot_token"] != "" && expected["discord_bot_token"] != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE channel_connections SET account=?, revision=revision+1
+				WHERE id='legacy:discord' AND legacy=1 AND provider='discord' AND account<>'' AND account=? AND account<>?`,
+				botID, expected["discord_bot_user_id"], botID); err != nil {
+				return err
+			}
+		}
+		if values["slack_bot_user_id"] != "" && values["slack_team_id"] != "" && values["slack_bot_token_source"] != "" &&
+			(expected["slack_bot_token"] != "" || expected["slack_bot_token_override"] != "") {
+			if _, err := tx.ExecContext(ctx, `UPDATE channel_connections SET account=?, scope=?, revision=revision+1
+				WHERE id='legacy:slack' AND legacy=1 AND provider='slack' AND account<>'' AND account=? AND scope=? AND (account<>? OR scope<>?)`,
+				values["slack_bot_user_id"], values["slack_team_id"], expected["slack_bot_user_id"], expected["slack_team_id"], values["slack_bot_user_id"], values["slack_team_id"]); err != nil {
+				return err
+			}
+		}
 		updated = true
 		return nil
 	})
 	return updated && err == nil, err
-}
-
-// MatchesInTx checks an expected settings snapshot using the caller's store
-// transaction. It lets durable channel handoffs assert configuration authority
-// in the same commit that creates work.
-func (r *SettingsRepo) MatchesInTx(ctx context.Context, tx persistence.Tx, expected map[string]string) (bool, error) {
-	exec, err := executorFromTx(tx)
-	if err != nil {
-		return false, err
-	}
-	return matchesSettingsWithExecutor(ctx, exec, expected)
 }
 
 func matchesSettingsWithExecutor(ctx context.Context, exec sqlExecutor, expected map[string]string) (bool, error) {

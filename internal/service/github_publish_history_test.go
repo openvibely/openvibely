@@ -109,6 +109,7 @@ func TestPublishForkHistoryWithoutRemoteBaseBranch(t *testing.T) {
 	defer server.Close()
 	repo.APIBaseURL = server.URL
 	req.ExpectedHeadSHA = head
+	req.AllowMissingBranch = true
 	if _, err := svc.PublishBranch(ctx, &repo, req); !errors.Is(err, errRemotePRChanged) || pushes != 3 {
 		t.Fatalf("expected changed fork head to block push, got %v and %d pushes", err, pushes)
 	}
@@ -158,5 +159,15 @@ func TestPublishForkHistoryRequiresNewBranch(t *testing.T) {
 	}
 	if gitRevParseTest(t, fork, "refs/heads/task/first") != first.HeadSHA {
 		t.Fatal("updated existing fork branch")
+	}
+	req.RequireNewBranch = false
+	req.AllowMissingBranch = true
+	req.ExpectedHeadSHA = first.HeadSHA
+	if _, err = svc.PublishBranch(ctx, &repo, req); !errors.Is(err, errRemoteBranchExists) {
+		t.Fatalf("concurrent branch creation: %v", err)
+	}
+	runGitTest(t, fork, "update-ref", "-d", "refs/heads/task/first")
+	if _, err = svc.PublishBranch(ctx, &repo, req); err != nil {
+		t.Fatalf("recreate deleted branch: %v", err)
 	}
 }

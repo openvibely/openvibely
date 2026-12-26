@@ -32,6 +32,7 @@ type ListSchedulesRequest struct {
 // schedule. It carries just enough identity for existing schedule mutation actions
 // (schedule_id, task_id) plus recurrence and state fields for informed follow-ups.
 type scheduleDiscoverySummary struct {
+	Timezone            string  `json:"timezone,omitempty"`
 	ScheduleID          string  `json:"schedule_id"`
 	TaskID              string  `json:"task_id"`
 	TaskTitle           string  `json:"task_title"`
@@ -118,6 +119,7 @@ func ExecuteListSchedulesTool(ctx context.Context, scheduleRepo persistence.Sche
 func buildScheduleDiscoverySummary(row persistence.ScheduleDiscoveryRow) scheduleDiscoverySummary {
 	s := row.Schedule
 	summary := scheduleDiscoverySummary{
+		Timezone:            s.Timezone,
 		ScheduleID:          s.ID,
 		TaskID:              s.TaskID,
 		TaskTitle:           row.TaskTitle,
@@ -128,7 +130,7 @@ func buildScheduleDiscoverySummary(row persistence.ScheduleDiscoveryRow) schedul
 		ClearContextOnStart: s.ClearContextOnStart,
 	}
 	if s.RepeatType == models.RepeatWeekly {
-		summary.Days = strings.ToLower(s.RunAt.Local().Weekday().String()[:3])
+		summary.Days = strings.ToLower(s.RunAt.In(s.Location()).Weekday().String()[:3])
 	}
 	if s.NextRun != nil {
 		nextRun := s.NextRun.UTC().Format("2006-01-02T15:04:05Z")

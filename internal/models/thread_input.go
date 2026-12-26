@@ -24,7 +24,20 @@ const (
 	ThreadInputScopeTask ThreadInputScope = "task_thread"
 )
 
+// ActorUserID preserves the original author when a queued message is applied.
+func (i ThreadInput) ActorUserID() string {
+	if i.Source == TaskOriginSystemAgent || i.OriginAgent != "" {
+		return ""
+	}
+	return i.AuthorUserID
+}
+
 type ThreadInput struct {
+	// Server-derived, insert-only context for steers that may become follow-ups.
+	SteeringAutomation *AutomationContext `json:"-"`
+	// Transient. Only the human approval handler sets this in-process.
+	ApprovedAlertID string `json:"-"`
+	ConnectionID    string `json:"connection_id,omitempty"`
 	// BindActiveTurn is an insert-only option for new messages. Explicitly
 	// guarded inputs (such as steering retries) retain their original turn.
 	BindActiveTurn         bool              `json:"bind_active_turn,omitempty"`
@@ -32,6 +45,7 @@ type ThreadInput struct {
 	AuthorUserID           string            `json:"author_user_id,omitempty"`
 	AuthorName             string            `json:"author_name,omitempty"`
 	ReasoningEffort        string            `json:"reasoning_effort,omitempty"`
+	ScheduleTimezone       string            `json:"schedule_timezone,omitempty"`
 	ServiceTier            string            `json:"service_tier,omitempty"`
 	ID                     string            `json:"id"`
 	Scope                  ThreadInputScope  `json:"scope"`

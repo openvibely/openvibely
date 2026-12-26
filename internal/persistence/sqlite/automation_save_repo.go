@@ -443,9 +443,9 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 		if scheduleID == "" {
 			nextRun := write.RunAt
 			if err := conn.QueryRowContext(ctx, `INSERT INTO schedules
-				(id, task_id, run_at, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run)
-				VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?)
-				RETURNING id`, taskID, write.RunAt, write.RepeatType, write.RepeatInterval, enabled, write.ClearContextOnStart, nextRun).Scan(&scheduleID); err != nil {
+				(id, task_id, run_at, timezone, local_time, monthly_day, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run)
+				VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				RETURNING id`, taskID, write.RunAt, write.Timezone, write.LocalTime, write.MonthlyDay, write.RepeatType, write.RepeatInterval, enabled, write.ClearContextOnStart, nextRun).Scan(&scheduleID); err != nil {
 				return nil, nil, fmt.Errorf("creating schedule for node %q: %w", write.NodeKey, err)
 			}
 			if identified {
@@ -473,14 +473,26 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 					return nil, nil, fmt.Errorf("schedule for node %q no longer targets the task bound to that same node", write.NodeKey)
 				}
 			} else {
-				result, err := conn.ExecContext(ctx, `UPDATE schedules SET task_id = ?, run_at = ?, repeat_type = ?, repeat_interval = ?, enabled = ?,
-					clear_context_on_start = CASE WHEN ? THEN clear_context_on_start ELSE ? END, next_run = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND task_id = ?`, taskID, write.RunAt, write.RepeatType,
-					write.RepeatInterval, enabled, write.PreserveContext, write.ClearContextOnStart, write.RunAt, scheduleID, taskID)
+				updated := models.Schedule{ID: scheduleID, Timezone: write.Timezone, LocalTime: write.LocalTime, MonthlyDay: write.MonthlyDay, RunAt: write.RunAt,
+					RepeatType: write.RepeatType, RepeatInterval: write.RepeatInterval, OccurrenceMoves: write.OccurrenceMoves}
+				if err := updateScheduleSkips(ctx, conn, updated); err != nil {
+					return nil, nil, err
+				}
+				next := write.RunAt
+				if write.NextRun != nil {
+					next = *write.NextRun
+				}
+				result, err := conn.ExecContext(ctx, `UPDATE schedules SET task_id = ?, run_at = ?, timezone = ?, local_time = ?, monthly_day = ?, repeat_type = ?, repeat_interval = ?, enabled = ?,
+					clear_context_on_start = CASE WHEN ? THEN clear_context_on_start ELSE ? END, next_run = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND task_id = ?`, taskID, write.RunAt, write.Timezone, write.LocalTime, write.MonthlyDay, write.RepeatType,
+					write.RepeatInterval, enabled, write.PreserveContext, write.ClearContextOnStart, next, scheduleID, taskID)
 				if err != nil {
 					return nil, nil, fmt.Errorf("updating schedule for node %q: %w", write.NodeKey, err)
 				}
 				if affected, _ := result.RowsAffected(); affected != 1 {
 					return nil, nil, fmt.Errorf("schedule for node %q no longer targets the task bound to that same node", write.NodeKey)
+				}
+				if err := restoreScheduleMoves(ctx, conn, scheduleID, write.RunAt, write.OccurrenceMoves); err != nil {
+					return nil, nil, err
 				}
 			}
 		}
@@ -525,9 +537,27 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 		if err := archiveAutomationLaunchAuthority(ctx, conn, in.ProjectID, in.AutomationID, in.GraphID); err != nil {
 			return nil, nil, err
 		}
+		reviews, err := carryPublicationReviews(ctx, conn, in, nodeIDs, taskIDs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("carrying publication reviews: %w", err)
+		}
 		if _, err := conn.ExecContext(ctx, `DELETE FROM automation_versions WHERE id <> ? AND automation_id = ? AND project_id = ?`,
 			in.GraphID, in.AutomationID, in.ProjectID); err != nil {
 			return nil, nil, err
+		}
+		// Old work items cascade on graph deletion. Restore their live positions
+		// without claiming the alert or starting a new execution.
+		for _, review := range reviews {
+			a := review.alert
+			ac := models.AutomationContext{ProjectID: in.ProjectID, Bindings: []models.AutomationBinding{review.producer}}
+			if err := recordAlertCreatedProjection(ctx, conn, a, ac); err != nil {
+				return nil, nil, err
+			}
+			if a.DecisionState == models.AlertDecisionApproved {
+				if err := recordAlertDecisionProjection(ctx, conn, in.ProjectID, a.ID, a.DecisionState, a.Publication.Revision); err != nil {
+					return nil, nil, err
+				}
+			}
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE automation_versions SET version = 1 WHERE id = ? AND automation_id = ? AND project_id = ?`,
 			in.GraphID, in.AutomationID, in.ProjectID); err != nil {

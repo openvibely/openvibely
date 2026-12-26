@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -22,7 +21,7 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/httpretry"
-	"golang.org/x/sync/singleflight"
+	"github.com/openvibely/openvibely/internal/oauthrefresh"
 )
 
 type Config struct {
@@ -90,14 +89,11 @@ type RefreshOptions struct {
 	ClientSecret string
 }
 
-type RefreshLeaseStore interface {
-	TryAcquireOAuthRefreshLease(ctx context.Context, configID, ownerToken string, now time.Time, leaseDuration time.Duration) (bool, error)
-	ReleaseOAuthRefreshLease(ctx context.Context, configID, ownerToken string) error
-}
+type RefreshLeaseStore = oauthrefresh.LeaseStore
 
 type RefreshObserver func() (tokens TokenSet, completed bool, err error)
 
-var refreshGroup singleflight.Group
+var refreshGroup oauthrefresh.Manager[TokenSet]
 
 const MaxMetadataResponseBytes int64 = 1 << 20
 
@@ -446,22 +442,6 @@ func DecodeMetadataJSON(body io.Reader, target any, label string) error {
 	return nil
 }
 
-// CoordinatedRefresh serializes refresh-token use across custom-provider
-// inference and discovery paths within this process.
-func CoordinatedRefresh(key string, refresh func() (TokenSet, error)) (TokenSet, error) {
-	value, err, _ := refreshGroup.Do(strings.TrimSpace(key), func() (any, error) {
-		return refresh()
-	})
-	if err != nil {
-		return TokenSet{}, err
-	}
-	tokens, ok := value.(TokenSet)
-	if !ok {
-		return TokenSet{}, fmt.Errorf("custom OAuth refresh returned an invalid result")
-	}
-	return tokens, nil
-}
-
 // CoordinatedRefreshDistributed combines in-process singleflight with a
 // database-backed lease so separate OpenVibely processes cannot rotate the same
 // refresh token concurrently.
@@ -473,54 +453,7 @@ func CoordinatedRefreshDistributed(
 	observe RefreshObserver,
 	refresh func() (TokenSet, error),
 ) (TokenSet, error) {
-	return CoordinatedRefresh(key, func() (TokenSet, error) {
-		if store == nil {
-			return refresh()
-		}
-		owner, err := newRefreshLeaseOwner()
-		if err != nil {
-			return TokenSet{}, err
-		}
-		const leaseDuration = 45 * time.Second
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			if observe != nil {
-				tokens, completed, err := observe()
-				if err != nil {
-					return TokenSet{}, err
-				}
-				if completed {
-					return tokens, nil
-				}
-			}
-			acquired, err := store.TryAcquireOAuthRefreshLease(ctx, configID, owner, time.Now(), leaseDuration)
-			if err != nil {
-				return TokenSet{}, err
-			}
-			if acquired {
-				defer func() {
-					releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					defer cancel()
-					_ = store.ReleaseOAuthRefreshLease(releaseCtx, configID, owner)
-				}()
-				return refresh()
-			}
-			select {
-			case <-ctx.Done():
-				return TokenSet{}, ctx.Err()
-			case <-ticker.C:
-			}
-		}
-	})
-}
-
-func newRefreshLeaseOwner() (string, error) {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("generate OAuth refresh lease owner: %w", err)
-	}
-	return hex.EncodeToString(raw[:]), nil
+	return refreshGroup.Refresh(ctx, strings.TrimSpace(key), oauthrefresh.Grant[TokenSet]{Store: store, ID: configID, Observe: observe, Rotate: refresh})
 }
 
 // ValidateEndpoint enforces the trust boundary for server-side custom-provider

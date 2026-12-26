@@ -52,12 +52,13 @@ func (h *Handler) CancelThreadInput(c echo.Context) error {
 	return render(c, http.StatusOK, components.ChatInputCancelledRow(id))
 }
 
-func (h *Handler) publishThreadInputCancelledEvent(input *models.ThreadInput) {
+func (h *Handler) publishThreadInputCancelledEvent(input *models.ThreadInput, actorID string) {
 	if input == nil {
 		return
 	}
 	if h.broadcaster != nil && input.TaskID != "" {
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    actorID,
 			Type:           events.TaskThreadInputCancelled,
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
@@ -67,6 +68,7 @@ func (h *Handler) publishThreadInputCancelledEvent(input *models.ThreadInput) {
 	}
 	if h.chatBroadcaster != nil && input.Scope == models.ThreadInputScopeChat {
 		h.publishChatEvent(events.ChatEvent{
+			ActorUserID:    actorID,
 			Type:           events.ChatThreadInputCancelled,
 			ProjectID:      input.ProjectID,
 			ExecID:         input.RunExecutionID,
@@ -74,6 +76,19 @@ func (h *Handler) publishThreadInputCancelledEvent(input *models.ThreadInput) {
 			PendingInputID: input.ID,
 		})
 	}
+}
+
+func queuedSwarmConflict(role models.SwarmRole, err error) error {
+	if errors.Is(err, persistence.ErrSwarmRoleStopped) {
+		return echo.NewHTTPError(http.StatusConflict, "Message remains queued. "+swarmNotReadyMessage(role, err))
+	}
+	if errors.Is(err, persistence.ErrSwarmMergerRunning) {
+		return echo.NewHTTPError(http.StatusConflict, "Message remains queued until the merger finishes.")
+	}
+	if role == models.SwarmRoleReviewer {
+		return echo.NewHTTPError(http.StatusConflict, "Message remains queued until workers finish.")
+	}
+	return echo.NewHTTPError(http.StatusConflict, "Message remains queued until workers and the reviewer finish.")
 }
 
 // A click may race automatic promotion. Only the durable queue claim may
@@ -327,8 +342,10 @@ var actQueuedTaskSteer = defineAction("thread.input.steer", ownQueuedSteer, func
 	}
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    models.ActorUserID(ctx),
 			Type:           events.TaskThreadInputSteered,
 			ProjectID:      steering.ProjectID,
+			AuthorName:     h.taskInputAuthor(steering.AuthorName),
 			TaskID:         steering.TaskID,
 			ExecID:         steering.RunExecutionID,
 			Message:        steering.Content,

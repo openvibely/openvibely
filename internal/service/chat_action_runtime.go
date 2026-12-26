@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/lifecycle"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	llmmixture "github.com/openvibely/openvibely/internal/llm/mixture"
 	"github.com/openvibely/openvibely/internal/models"
@@ -166,6 +167,7 @@ type CreateGitHubProjectRuntimeInput struct {
 }
 
 type CreateGitHubProjectRuntimeOptions struct {
+	RequireServerAdmin         func(context.Context) error
 	ProjectSvc                 *ProjectService
 	GitHubSvc                  GitHubProjectCloneProvider
 	WorkerSvc                  *WorkerService
@@ -197,6 +199,7 @@ type UpdateProjectSettingsRuntimeInput struct {
 }
 
 type UpdateProjectSettingsRuntimeOptions struct {
+	RequireServerAdmin func(context.Context) error
 	ProjectID          string
 	Input              json.RawMessage
 	ProjectSvc         *ProjectService
@@ -386,8 +389,7 @@ type channelUtilityActionHandlerOptions struct {
 	TelegramAuthRepo          telegramAuthCountByProjectStore
 	DiscordStatus             func(context.Context) (DiscordConnectionStatus, error)
 	DiscordAuthRepo           persistence.DiscordAuthStore
-	XStatus                   func() XConnectionStatus
-	XAuthRepo                 persistence.XAuthStore
+	XAccounts                 *XAccounts
 	EmailStatus               func(context.Context) EmailConnectionStatus
 	EmailAuthRepo             persistence.EmailAuthStore
 	WebhookRepo               persistence.WebhookStore
@@ -660,7 +662,10 @@ func buildChannelThreadActionHandlers(opts channelThreadActionHandlerOptions) ma
 			if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 				return "", err
 			}
-			result := runChannelSendToTaskAction(ctx, opts, req)
+			result, err := runChannelSendToTaskAction(ctx, opts, req)
+			if err != nil {
+				return "", err
+			}
 			if opts.ResultAdapter != nil {
 				return opts.ResultAdapter(result)
 			}
@@ -714,15 +719,42 @@ func runChannelViewTaskThread(ctx context.Context, taskRepo persistence.TaskStor
 	return strings.TrimSpace(formatThreadTranscriptWithTotal(task, executions, total, offset)), nil
 }
 
-func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHandlerOptions, req SendToTaskRequest) string {
-	if strings.TrimSpace(req.TaskID) == "" && strings.TrimSpace(req.Title) == "" {
-		return "send_to_task requires task_id or title."
+func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHandlerOptions, req SendToTaskRequest) (string, error) {
+	if req.Mode != DeliverySteer && strings.TrimSpace(req.TaskID) == "" && strings.TrimSpace(req.Title) == "" {
+		return "send_to_task requires task_id or title.", nil
 	}
 	task, err := resolveChannelTaskReference(ctx, opts.TaskRepo, opts.ProjectID, req.TaskID, req.Title)
 	if err != nil {
-		return fmt.Sprintf("Error resolving task: %v", err)
+		if req.Mode == DeliverySteer {
+			return "", err
+		}
+		return fmt.Sprintf("Error resolving task: %v", err), nil
+	}
+	if req.Mode == DeliverySteer {
+		admission, err := opts.ChannelMessageRouter.FollowupContext(ctx, opts.ReplyContext)
+		if err != nil {
+			return "", err
+		}
+		input, err := SteerTaskInput(admission, opts.ExecRepo, opts.ThreadInputRepo, task, req.Message, opts.Source, opts.NewQueuedInput)
+		if err != nil {
+			return "", err
+		}
+		if input != nil {
+			if opts.OnTaskInputQueued != nil {
+				opts.OnTaskInputQueued(*input)
+			}
+			if input.InputMode == models.ThreadInputModeQueued {
+				if promote, _ := shouldPromoteChannelTaskInput(ctx, opts.ExecRepo, task, input); promote && opts.QueuedTaskThreadPromoter != nil {
+					go opts.QueuedTaskThreadPromoter(task.ID)
+				}
+				return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. mode=queue message_id=%s", task.Title, task.ID, input.ID), nil
+			}
+			return fmt.Sprintf("Steering accepted [TASK_ID:%s] mode=steer message_id=%s", task.ID, input.ID), nil
+		}
 	}
 	sendOpts := channelTaskThreadSendOptions{
+		Mode:                     req.Mode,
+		Router:                   opts.ChannelMessageRouter,
 		Platform:                 opts.Platform,
 		ProjectID:                opts.ProjectID,
 		Message:                  req.Message,
@@ -744,7 +776,7 @@ func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHan
 	if opts.ConfigureSendOptions != nil {
 		opts.ConfigureSendOptions(&sendOpts)
 	}
-	return runChannelTaskThreadSend(ctx, task, sendOpts)
+	return runChannelTaskThreadSend(ctx, task, sendOpts), nil
 }
 
 func buildChannelContextModeActionHandlers(opts channelContextModeActionHandlerOptions) map[string]chatcontrol.RuntimeActionHandler {
@@ -1059,6 +1091,13 @@ type channelTargetStatusActionSummary struct {
 	MessagingAvailable            bool `json:"messaging_available"`
 }
 
+func xAccountsFromRouter(router *ChannelMessageRouter) *XAccounts {
+	if router == nil {
+		return nil
+	}
+	return router.xAccounts
+}
+
 func channelTargetsFromRouter(router *ChannelMessageRouter) channelTargetStore {
 	if router == nil {
 		return nil
@@ -1106,9 +1145,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 				input.Discord = status
 			}
 		}
-		if opts.XStatus != nil {
-			input.X = opts.XStatus()
-		}
+		input.X = opts.XAccounts.ProjectStatus(ctx, projectID)
 		if opts.EmailStatus != nil {
 			input.Email = opts.EmailStatus(ctx)
 			input.EmailStatusProvided = true
@@ -1129,8 +1166,8 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 				input.AuthorizationCounts.DiscordUsers = count
 			}
 		}
-		if opts.XAuthRepo != nil {
-			if count, err := opts.XAuthRepo.CountByProject(ctx, projectID); err == nil {
+		if opts.XAccounts != nil && opts.XAccounts.base.authRepo != nil {
+			if count, err := opts.XAccounts.base.authRepo.CountByProject(ctx, projectID); err == nil {
 				input.AuthorizationCounts.XUsers = count
 			}
 		}
@@ -1505,6 +1542,23 @@ func matchesChannelProjectTarget(project models.Project, target string) bool {
 	return strings.EqualFold(project.Name, target) || project.ID == target
 }
 
+// Web Chat uses the installation's access check. Channels resolve the current
+// grant from their worker's account store before validating a requested limit.
+func canSetProjectWorkerLimit(ctx context.Context, check func(context.Context) error, workers *WorkerService) bool {
+	actor, ok := models.PrincipalFromContext(ctx)
+	if !ok || actor.UserID == "" {
+		return false
+	}
+	if check != nil {
+		return check(ctx) == nil
+	}
+	if workers == nil || workers.runOrganizations == nil {
+		return false
+	}
+	user, err := workers.runOrganizations.UserByID(ctx, actor.UserID)
+	return err == nil && user != nil && !user.Disabled && user.Role != "" && user.IsServerAdmin
+}
+
 func runtimeGlobalWorkerLimit(workerSvc *WorkerService) int {
 	if workerSvc == nil {
 		return 0
@@ -1557,6 +1611,9 @@ func ExecuteUpdateProjectSettingsRuntime(ctx context.Context, opts UpdateProject
 		return fail(fmt.Sprintf("project_name %q does not match the current project", assertion))
 	}
 
+	if (req.MaxWorkers != nil || req.ClearMaxWorkers) && !canSetProjectWorkerLimit(ctx, opts.RequireServerAdmin, opts.WorkerSvc) {
+		return fail("Server admin access is required to set max_workers")
+	}
 	updated := *project
 	updatedFields := []string{}
 	if req.NewName != nil {
@@ -1594,7 +1651,14 @@ func ExecuteUpdateProjectSettingsRuntime(ctx context.Context, opts UpdateProject
 	shouldDispatch := modelChanged || projectLimitIncrease
 
 	if len(updatedFields) > 0 {
-		if err := opts.ProjectSvc.Update(ctx, &updated); err != nil {
+		save := opts.ProjectSvc.UpdateSettings
+		if workerChanged {
+			save = opts.ProjectSvc.Update
+			if len(updatedFields) == 1 {
+				save = opts.ProjectSvc.UpdateWorkerLimit
+			}
+		}
+		if err := save(ctx, &updated); err != nil {
 			return fail(err.Error())
 		}
 		project = &updated
@@ -1797,6 +1861,9 @@ func ExecuteCreateGitHubProjectRuntime(ctx context.Context, input json.RawMessag
 		return fail("repo_url must be a GitHub repository URL; local filesystem paths and bare local paths are not supported")
 	}
 	if req.MaxWorkers != nil {
+		if !canSetProjectWorkerLimit(ctx, opts.RequireServerAdmin, opts.WorkerSvc) {
+			return fail("Server admin access is required to set max_workers")
+		}
 		if *req.MaxWorkers <= 0 {
 			return fail("max_workers must be a positive integer")
 		}
@@ -1817,6 +1884,9 @@ func ExecuteCreateGitHubProjectRuntime(ctx context.Context, input json.RawMessag
 		MaxWorkers:           req.MaxWorkers,
 	}
 	if err := opts.ProjectSvc.Create(ctx, p); err != nil {
+		if req.MaxWorkers != nil && errors.Is(err, persistence.ErrProjectDenied) {
+			return fail("Server admin access is required to set max_workers")
+		}
 		return fail(err.Error())
 	}
 
@@ -1827,7 +1897,7 @@ func ExecuteCreateGitHubProjectRuntime(ctx context.Context, input json.RawMessag
 	}
 	p.RepoPath = clonedPath
 	p.RepoURL = normalizedURL
-	if err := opts.ProjectSvc.Update(ctx, p); err != nil {
+	if err := opts.ProjectSvc.UpdateSettings(ctx, p); err != nil {
 		_ = opts.ProjectSvc.Delete(ctx, p.ID)
 		return fail("failed to save cloned repository settings")
 	}
@@ -2546,6 +2616,9 @@ func runChannelScheduleTask(ctx context.Context, opts channelUtilityActionHandle
 		case actionErr != nil && actionErr.Kind == ScheduleActionReferenceError:
 			return fmt.Sprintf("Could not find task: %v", err)
 		case actionErr != nil && actionErr.Kind == ScheduleActionTimeError:
+			if actionErr.Value == "" {
+				return err.Error()
+			}
 			return fmt.Sprintf("Invalid time %q (expected HH:MM).", req.Time)
 		case actionErr != nil && actionErr.Kind == ScheduleActionRepeatError:
 			return fmt.Sprintf("Unknown repeat type %q.", req.Repeat)
@@ -2561,7 +2634,7 @@ func runChannelScheduleTask(ctx context.Context, opts channelUtilityActionHandle
 			return fmt.Sprintf("Error scheduling task %q: %v", title, err)
 		}
 	}
-	return fmt.Sprintf("Scheduled task %q [TASK_ID:%s] at %s (%s).", result.Task.Title, result.Task.ID, req.Time, channelScheduleRepeatDescription(result.Schedule.RepeatType, result.Schedule.RepeatInterval, req.Days))
+	return result.CreationMessage(req.Days)
 }
 
 func runChannelDeleteSchedule(ctx context.Context, opts channelUtilityActionHandlerOptions, input json.RawMessage) string {
@@ -2612,6 +2685,9 @@ func runChannelModifySchedule(ctx context.Context, opts channelUtilityActionHand
 		case actionErr != nil && actionErr.Kind == ScheduleActionReferenceError:
 			return fmt.Sprintf("Could not find schedule: %v", err)
 		case actionErr != nil && actionErr.Kind == ScheduleActionTimeError:
+			if actionErr.Value == "" {
+				return err.Error()
+			}
 			return fmt.Sprintf("Invalid time %q.", req.Time)
 		case actionErr != nil && actionErr.Kind == ScheduleActionRepeatError:
 			return fmt.Sprintf("Unknown repeat type %q.", req.Repeat)
@@ -2627,13 +2703,6 @@ func runChannelModifySchedule(ctx context.Context, opts channelUtilityActionHand
 		return fmt.Sprintf("No changes specified for schedule on task %q.", result.Task.Title)
 	}
 	return fmt.Sprintf("Updated schedule for task %q [TASK_ID:%s]: %s.", result.Task.Title, result.Task.ID, strings.Join(result.Changes, ", "))
-}
-
-func channelScheduleRepeatDescription(repeatType models.RepeatType, interval int, days []string) string {
-	if repeatType == models.RepeatWeekly && len(days) > 0 {
-		return fmt.Sprintf("%s on %s", FormatRepeatPattern(repeatType, interval), strings.Join(days, ", "))
-	}
-	return FormatRepeatPattern(repeatType, interval)
 }
 
 func channelListModelsResult(ctx context.Context, repo persistence.LLMConfigStore) string {
@@ -2868,6 +2937,7 @@ func BuildAlertRuntimeActionHandlers(opts AlertRuntimeOptions) map[string]chatco
 		},
 		"create_notification": func(ctx context.Context, input json.RawMessage) (string, error) {
 			var req struct {
+				Action    string         `json:"action"`
 				ProjectID string         `json:"project_id"`
 				Type      string         `json:"type"`
 				Title     string         `json:"title"`
@@ -2922,6 +2992,33 @@ func BuildAlertRuntimeActionHandlers(opts AlertRuntimeOptions) map[string]chatco
 			if opts.CallerTaskID != "" {
 				sourceTaskID := opts.CallerTaskID
 				a.SourceTaskID = &sourceTaskID
+			}
+			switch req.Action {
+			case "", "create_task":
+			case "follow_up":
+				if err := requireCaller(); err != nil {
+					return "", err
+				}
+				if _, automation := AutomationContextFromContext(ctx); automation {
+					return "", errors.New("automation notifications use their configured approval workflow")
+				}
+				a.Body = strings.TrimSpace(a.Body)
+				if a.Body == "" {
+					return "", errors.New("follow_up requires instructions in body")
+				}
+				execID := llmcontracts.ArtifactExecutionIDFromContext(ctx)
+				if lifecycle.IsInsideHook(ctx) {
+					execID = lifecycleTurnFromContext(ctx).TaskExecutionID
+					if execID == "" {
+						return "", errors.New("follow_up requires a source task execution")
+					}
+				}
+				if execID != "" {
+					a.ExecutionID = &execID
+				}
+				a.IdempotencyKey = models.AlertFollowupPrefix
+			default:
+				return "", errors.New("invalid notification action")
 			}
 			created, err := opts.AlertSvc.CreateActionable(ctx, a)
 			if err != nil {

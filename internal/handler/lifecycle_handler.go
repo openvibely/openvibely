@@ -171,6 +171,9 @@ func (h *Handler) reconcileAgentLifecycleHooks(ctx context.Context, agentID stri
 		if p.OutputContract != "" && !isValidLifecycleOutputContract(p.OutputContract) {
 			return echo.NewHTTPError(http.StatusBadRequest, "invalid output_contract: "+p.OutputContract)
 		}
+		if _, err := models.ParseHookPolicy(p.RunPolicyJSON, models.LifecycleWhen(when)); err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		}
 		p.ScheduleJSON = strings.TrimSpace(p.ScheduleJSON)
 		if p.ScheduleJSON != "" && !json.Valid([]byte(p.ScheduleJSON)) {
 			return echo.NewHTTPError(http.StatusBadRequest, "invalid schedule_json for "+skill)
@@ -209,7 +212,9 @@ func (h *Handler) reconcileAgentLifecycleHooks(ctx context.Context, agentID stri
 			OutputContract: models.LifecycleOutputContract(p.OutputContract),
 		}
 		if hook.ID != "" {
-			if _, ok := existingByID[hook.ID]; ok {
+			if old, ok := existingByID[hook.ID]; ok {
+				hook.PayloadJSON = old.PayloadJSON
+				hook.PermissionsJSON = old.PermissionsJSON
 				if err := h.lifecycleRepo.UpdateHook(ctx, hook); err != nil {
 					return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 				}

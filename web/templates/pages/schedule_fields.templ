@@ -1,0 +1,148 @@
+package pages
+
+import (
+ "fmt"
+ "github.com/openvibely/openvibely/internal/models"
+ "github.com/openvibely/openvibely/web/templates/components"
+)
+
+var scheduleFieldsOnce = templ.NewOnceHandle()
+
+templ scheduleFields(s models.Schedule, id string, detectZone bool) {
+ @scheduleFieldsOnce.Once() {
+ <style>
+[data-schedule-editor] .modal-box{width:min(548px,calc(100vw - 24px));max-width:none;padding:20px 26px}
+.schedule-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin-bottom:12px}
+.schedule-fields>.form-control{min-width:0;margin:0}
+.schedule-fields>[data-schedule-interval][hidden]{display:flex!important;visibility:hidden}
+.schedule-fields .label-text{opacity:.6;font-size:13px;line-height:20px;font-weight:500;display:block;margin-bottom:6px}
+.schedule-fields :is(.select,.input){height:40px;min-height:0;font-size:14px;display:block;min-width:0}
+[data-zone-name]{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.schedule-fields :is(.input,.select){padding-left:12px}
+.schedule-fields [data-run-at-picker]{padding-right:36px}
+
+[data-schedule-editor] :is([data-schedule-cancel],[data-schedule-save],[data-schedule-delete],[data-draft-schedule-remove]){height:38px;min-height:0;padding-inline:16px}
+@media(max-width:767px){.schedule-fields{grid-template-columns:1fr}[data-schedule-editor] .modal-box{padding:16px 24px}}
+
+.schedule-fields [data-schedule-interval] > .flex{position:relative;width:100%}
+.schedule-fields .schedule-interval-input{width:100%;padding-right:96px;appearance:textfield}
+.schedule-fields .schedule-interval-input::-webkit-inner-spin-button,.schedule-fields .schedule-interval-input::-webkit-outer-spin-button{appearance:none}
+.schedule-fields [data-schedule-unit]{position:absolute;right:13px;pointer-events:none}
+
+ </style>
+ }
+ {{ start := "" }}
+ {{ if s.ID!="" {start=components.GetScheduleEditTime(s)} }}
+ <div class="schedule-fields" data-detect-zone={ fmt.Sprint(detectZone) }>
+  <div class="form-control">
+   <label class="label-text" for={ id+"-zone" }>Timezone</label>
+   <input type="text" hidden name="timezone" value={s.Timezone}/>
+   <button type="button" id={ id+"-zone" } data-zone-picker data-picker-match-width data-picker-align="auto" class="select select-bordered w-full text-left" aria-haspopup="dialog" aria-controls={id+"-zones"}><span data-zone-name></span></button>
+   @components.InspectorPicker(id+"-zones") { <div data-options></div> }
+  </div>
+  <div class="form-control"><span class="label-text">Run at</span>@components.ScheduleDateTime(start)</div>
+  <div class="form-control">
+   <label class="label-text" for={ id+"-repeat-type-select" }>Repeat</label>
+   <select name="repeat_type" hidden>
+    for _, choice := range []struct{Value, Label string}{{"once","Once"},{"seconds","Every N Seconds"},{"minutes","Every N Minutes"},{"hours","Every N Hours"},{"daily","Daily"},{"weekly","Weekly"},{"monthly","Monthly"}} {
+     <option value={ choice.Value } selected?={ string(s.RepeatType)==choice.Value }>{choice.Label}</option>
+    }
+   </select>
+   <button type="button" id={ id+"-repeat-type-select" } class="select select-bordered w-full text-left" data-repeat-picker aria-haspopup="menu" aria-expanded="false" aria-controls={id+"-repeat-menu"}></button>
+   <div id={id+"-repeat-menu"} data-repeat-menu class="ov-menu p-0" popover="manual" role="menu" aria-label="Repeat" style="position:fixed;inset:auto;margin:0"><div class="ov-menu-list ov-menu-scroll" data-options></div></div>
+  </div>
+  <label id={id+"-repeat-interval-container"} class="form-control" data-schedule-interval><span class="label-text">Repeat every</span><span class="flex items-center"><input type="number" id={id+"-repeat-interval-input"} name="repeat_interval" value={fmt.Sprint(s.RepeatInterval)} min="1" max="365" step="1" class="input input-bordered schedule-interval-input"/><span class="text-sm opacity-60" data-schedule-unit></span></span></label>
+  <script>
+  (function(){
+   const root=document.currentScript.parentElement, form=root.closest('form'), dialog=form.closest('dialog');
+   const {timezone, repeat_type:repeat, repeat_interval:interval}=form.elements;
+   const zoneButton=root.querySelector('[data-zone-picker]'), zones=root.querySelector('.inspector-picker');
+   const localZone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+   const trigger=root.querySelector('[data-repeat-picker]'), popup=root.querySelector('[data-repeat-menu]');
+   const intervalBox=root.querySelector('[data-schedule-interval]');
+   const units={seconds:'second(s)',minutes:'minute(s)',hours:'hour(s)',daily:'day(s)',weekly:'week(s)',monthly:'month(s)'};
+   function option(menu,value,label){
+    const button=document.createElement('button');
+    button.type='button'; button.className='ov-menu-option ov-menu-choice w-full';
+    button.dataset.value=value; button.textContent=label;
+    menu.querySelector('[data-options]').append(button);
+    return button;
+   }
+   function syncZone(){
+    zoneButton.dataset.value=timezone.value;
+    zoneButton.firstElementChild.textContent=timezone.value||'Server local';
+   }
+   zones.setAttribute('aria-label','Choose timezone');
+   zones.querySelector('input').placeholder='Search timezones…';
+   const search=zones.querySelector('input');
+   // Accept spaces in city names while retaining the IANA identifier for submission.
+   search.addEventListener('input',()=>{search.value=search.value.replace(/ /g,'_')});
+   const picker=window.createInspectorPicker(root,zones);
+   zoneButton.onclick=()=>{
+    if(!zones.querySelector('[data-value]')){
+     const local=localZone();
+     const names=new Set([local,'UTC',...Intl.supportedValuesOf('timeZone')]);
+     for(const name of names)option(zones,name,name===local?name+' · Local':name);
+    }
+    if(!Array.from(zones.querySelectorAll('[data-value]')).some(row=>row.dataset.value===timezone.value))option(zones,timezone.value,timezone.value||'Server local');
+    picker.open(zoneButton);
+   };
+   zones.onclick=event=>{
+    const row=event.target.closest('[data-value]'); if(!row)return;
+    timezone.value=row.dataset.value; syncZone(); picker.close(); zoneButton.focus();
+    root.querySelector('[data-run-at-picker]').setCustomValidity('');
+    timezone.dispatchEvent(new Event('change',{bubbles:true}));
+   };
+   const rows=Array.from(repeat.options,o=>option(popup,o.value,o.text));
+   function validateInterval(){
+    const valid=/^\d+$/.test(interval.value)&&Number(interval.value)>=1&&Number(interval.value)<=365;
+    interval.setCustomValidity(interval.disabled||valid?'':'Repeat interval must be a whole number between 1 and 365');
+   }
+   interval.oninput=validateInterval;
+   function syncRepeat(){
+    trigger.textContent=repeat.selectedOptions[0].text;
+    rows.forEach(row=>{
+     row.setAttribute('role','menuitemradio');
+     row.setAttribute('aria-checked',row.dataset.value===repeat.value);
+     row.setAttribute('aria-pressed',row.dataset.value===repeat.value);
+    });
+    intervalBox.hidden=interval.disabled=repeat.value==='once';
+    interval.required=!interval.disabled;
+    validateInterval();
+    root.querySelector('[data-schedule-unit]').textContent=units[repeat.value]||'';
+   }
+   function place(){
+    const r=trigger.getBoundingClientRect(), below=innerHeight-r.bottom-12, above=r.top-12, up=below<250&&above>below;
+    popup.style.width=r.width+'px'; popup.style.left=r.left+'px';
+    popup.firstElementChild.style.maxHeight=(up?above:below)+'px';
+    popup.style.top=(up?r.top-popup.offsetHeight-4:r.bottom+4)+'px';
+   }
+   const menu=window.ovMenuController.create({trigger,panels:[popup],isOpen:()=>popup.matches(':popover-open'),
+    open(){popup.showPopover();place();trigger.setAttribute('aria-expanded','true');popup.querySelector('[aria-checked=true]').focus();window.addEventListener('resize',place)},
+    close(){popup.hidePopover();trigger.setAttribute('aria-expanded','false');window.removeEventListener('resize',place)}
+   });
+   trigger.onclick=()=>menu.toggle();
+   trigger.onkeydown=e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();menu.open()}};
+   rows.forEach(row=>row.onclick=()=>{
+    menu.close(false);trigger.focus();repeat.value=row.dataset.value;
+    repeat.dispatchEvent(new Event('change',{bubbles:true}));
+   });
+   popup.onkeydown=e=>{
+    const i=rows.indexOf(document.activeElement);
+    const next={ArrowDown:(i+1)%rows.length,ArrowUp:(i+rows.length-1)%rows.length,Home:0,End:rows.length-1}[e.key];
+    if(next!==undefined){e.preventDefault();rows[next].focus()}
+   };
+   repeat.onchange=()=>{
+    const hidden=intervalBox.hidden; syncRepeat();
+    if(hidden&&!interval.disabled){interval.focus();interval.select()}
+   };
+   dialog.addEventListener('close',()=>{picker.close();menu.close(false)});
+   form.refreshScheduleFields=()=>{
+    if(!timezone.value && root.dataset.detectZone==='true')timezone.value=localZone();
+    syncZone();syncRepeat();
+   };
+   form.refreshScheduleFields();
+  })();
+  </script>
+ </div>
+}

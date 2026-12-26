@@ -17,6 +17,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/httpclient"
@@ -257,7 +258,7 @@ func (s *DiscordService) Start() error {
 		return wrapped
 	}
 	if session.State != nil && session.State.User != nil && strings.TrimSpace(session.State.User.ID) != "" {
-		_ = s.setSetting(context.Background(), DiscordSettingBotUserID, session.State.User.ID)
+		_ = s.saveBotIdentity(context.Background(), botToken, session.State.User.ID)
 	}
 	s.running = true
 	s.lastStartError = ""
@@ -342,7 +343,7 @@ func (s *DiscordService) TestConnection(ctx context.Context) error {
 		return fmt.Errorf("auth test failed: %w", err)
 	}
 	if user != nil && strings.TrimSpace(user.ID) != "" {
-		if err := s.setSetting(ctx, DiscordSettingBotUserID, user.ID); err != nil {
+		if err := s.saveBotIdentity(ctx, botToken, user.ID); err != nil {
 			return fmt.Errorf("save discord bot identity: %w", err)
 		}
 	}
@@ -451,7 +452,9 @@ func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
 		return
 	}
 	discordAckID := ""
+	ctx = models.WithChannelSenderName(ctx, models.TaskOriginDiscord, msg.Username)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		Router:          s.channelMessageRouter,
 		PromoteQueued:   s.queuedTurnPromoter,
 		Platform:        "discord",
 		ProjectID:       projectID,
@@ -569,7 +572,7 @@ func (m discordIncomingMessage) replyChannelID() string {
 func (s *DiscordService) recordQueuedAttachmentFailure(ctx context.Context, projectID, agentID string, msg discordIncomingMessage, msgText string) {
 	if s.taskRepo == nil || s.execRepo == nil {
 		if s.chatBroadcaster != nil {
-			s.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
+			s.chatBroadcaster.Publish(events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
 		}
 		return
 	}
@@ -585,7 +588,7 @@ func (s *DiscordService) recordQueuedAttachmentFailure(ctx context.Context, proj
 	if err := s.taskRepo.Create(ctx, task); err != nil {
 		applog.Infof("[discord] create queued attachment failure task failed: %v", err)
 		if s.chatBroadcaster != nil {
-			s.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
+			s.chatBroadcaster.Publish(events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
 		}
 		return
 	}
@@ -605,13 +608,13 @@ func (s *DiscordService) recordQueuedAttachmentFailure(ctx context.Context, proj
 		applog.Infof("[discord] create queued attachment failure execution failed task=%s: %v", task.ID, err)
 		_ = s.taskRepo.Delete(ctx, task.ID)
 		if s.chatBroadcaster != nil {
-			s.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
+			s.chatBroadcaster.Publish(events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
 		}
 		return
 	}
 	channelCompletionFunc("discord", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter)(ctx, exec.ID, task.ID, "", msgText, 0, 0)
 	if s.chatBroadcaster != nil {
-		s.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: projectID, ExecID: exec.ID, TaskID: task.ID, Message: msg.Text, Source: msg.Source, AgentName: "", HasAttachments: len(msg.Attachments) > 0})
+		s.chatBroadcaster.Publish(events.ChatEvent{ActorUserID: exec.AuthorUserID, Type: events.ChatNewMessage, ProjectID: projectID, ExecID: exec.ID, AuthorName: channelEventAuthor(s.taskSvc, exec.AuthorName), TaskID: task.ID, Message: msg.Text, Source: msg.Source, AgentName: "", HasAttachments: len(msg.Attachments) > 0})
 	}
 }
 
@@ -626,6 +629,9 @@ func (s *DiscordService) SendTaskCompletionToThread(ctx context.Context, channel
 }
 
 func (s *DiscordService) SendTaskCompletionNotification(ctx context.Context, task models.Task, output string, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "discord") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginDiscord && task.ID != "" && s.taskRepo != nil {
 		loaded, err := s.taskRepo.GetByID(ctx, task.ID)
 		if err == nil && loaded != nil {
@@ -645,6 +651,9 @@ func (s *DiscordService) SendTaskCompletionNotification(ctx context.Context, tas
 }
 
 func (s *DiscordService) SendChatResponse(ctx context.Context, task models.Task, output string, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "discord") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginDiscord || task.Category != models.CategoryChat || s.discordTaskContextRepo == nil || !s.IsSendResponsesEnabled(ctx) {
 		return
 	}
@@ -667,6 +676,9 @@ func (s *DiscordService) SendChatResponse(ctx context.Context, task models.Task,
 }
 
 func (s *DiscordService) checkAuthorization(ctx context.Context, projectID, discordUserID string) bool {
+	if projectID != "" && !s.channelMessageRouter.LegacyAllowed(ctx, projectID, "discord") {
+		return false
+	}
 	if s.requiresVerifiedDiscordIdentity() {
 		_, err := s.authorizeSenderAction(ctx, projectID, discordUserID)
 		return err == nil
@@ -832,6 +844,7 @@ func (s *DiscordService) discordActionHandlersForTask(projectID, callerTaskID st
 		FilterHistory: filterDiscordChatHistory,
 	}))
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
+		XAccounts:          xAccountsFromRouter(s.channelMessageRouter),
 		OnAgentSaved:       s.taskSvc.notifyAgentSaved,
 		GitHubConnection:   s.githubProjectSvc,
 		ProjectID:          projectID,
@@ -919,10 +932,49 @@ func (s *DiscordService) setActiveProject(ctx context.Context, userID, projectID
 	return nil
 }
 
+var errDiscordThread = errors.New("could not verify Discord thread belongs to the target channel")
+
+// DiscordThreadLookup can be embedded by a managed runtime with its own session.
+type DiscordThreadLookup struct{ Session *discordgo.Session }
+
+func (l DiscordThreadLookup) DiscordDMRecipient(ctx context.Context, id string) (string, error) {
+	if l.Session == nil || !discordSnowflakePattern.MatchString(id) {
+		return "", channel.ErrUnavailable
+	}
+	ch, err := l.Session.Channel(id, discordgo.WithContext(ctx), discordgo.WithRestRetries(0))
+	if err != nil || ch == nil || ch.ID != id {
+		return "", channel.ErrUnavailable
+	}
+	switch ch.Type {
+	case discordgo.ChannelTypeDM:
+		if len(ch.Recipients) == 1 && ch.Recipients[0] != nil && discordSnowflakePattern.MatchString(ch.Recipients[0].ID) {
+			return ch.Recipients[0].ID, nil
+		}
+	case discordgo.ChannelTypeGuildText, discordgo.ChannelTypeGuildNews, discordgo.ChannelTypeGuildVoice, discordgo.ChannelTypeGuildStageVoice:
+		if ch.GuildID != "" {
+			return "", nil
+		}
+	}
+	return "", channel.ErrUnavailable
+}
+
+func (l DiscordThreadLookup) DiscordThreadParent(ctx context.Context, id string) (string, error) {
+	if l.Session == nil || !discordSnowflakePattern.MatchString(id) {
+		return "", errDiscordThread
+	}
+	thread, err := l.Session.Channel(id, discordgo.WithContext(ctx), discordgo.WithRestRetries(0))
+	if err != nil || thread == nil || thread.ID != id || !thread.IsThread() || thread.ParentID == "" {
+		return "", errDiscordThread
+	}
+	return thread.ParentID, nil
+}
+
 var errDiscordBotTokenMissing = errors.New("discord bot token is not configured")
 
 func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, threadID, text string) SendMessageResult {
-	_ = ctx
+	if !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+		return beforeSendError("channel authorization required")
+	}
 	channelID = strings.TrimSpace(channelID)
 	threadID = strings.TrimSpace(threadID)
 	if channelID == "" {
@@ -931,15 +983,17 @@ func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, thr
 	if strings.TrimSpace(text) == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: "message is required"}
 	}
-	messageID, err := s.sendDiscordOutboundMessageWithID(channelID, threadID, text)
+	messageID, err := s.sendDiscordMessageToTarget(ctx, channelID, threadID, "", text)
 	if err != nil {
-		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing), Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: err.Error()}
+		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing) || errors.Is(err, errDiscordThread), Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: err.Error()}
 	}
 	return SendMessageResult{OK: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), MessageID: messageID}
 }
 
 func (s *DiscordService) SendOutboundDirectMessage(ctx context.Context, userID, text string) SendMessageResult {
-	_ = ctx
+	if !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+		return beforeSendError("channel authorization required")
+	}
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "discord", Error: "discord user id is required"}
@@ -996,26 +1050,19 @@ func (s *DiscordService) sendDiscordMessage(channelID, messageID, text string) e
 	return err
 }
 
-func (s *DiscordService) sendDiscordOutboundMessageWithID(channelID, threadID, text string) (string, error) {
-	destinationID := strings.TrimSpace(channelID)
-	if strings.TrimSpace(threadID) != "" {
-		destinationID = strings.TrimSpace(threadID)
-	}
-	return s.sendDiscordMessageWithID(destinationID, "", text)
+func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text string) (string, error) {
+	return s.sendDiscordMessageToTarget(context.Background(), channelID, "", messageID, text)
 }
 
-func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text string) (string, error) {
+func (s *DiscordService) sendDiscordMessageToTarget(ctx context.Context, channelID, threadID, messageID, text string) (string, error) {
 	if strings.TrimSpace(channelID) == "" || strings.TrimSpace(text) == "" {
 		return "", nil
-	}
-	if s.sendMessageFunc != nil {
-		return s.sendMessageFunc(channelID, messageID, text)
 	}
 	s.mu.RLock()
 	session := s.session
 	s.mu.RUnlock()
-	if session == nil {
-		botToken := strings.TrimSpace(s.getSetting(context.Background(), DiscordSettingBotToken))
+	if session == nil && (threadID != "" || s.sendMessageFunc == nil) {
+		botToken := strings.TrimSpace(s.getSetting(ctx, DiscordSettingBotToken))
 		if botToken == "" {
 			return "", errDiscordBotTokenMissing
 		}
@@ -1024,6 +1071,16 @@ func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text str
 		if err != nil {
 			return "", err
 		}
+	}
+	if threadID != "" {
+		parent, err := (DiscordThreadLookup{Session: session}).DiscordThreadParent(ctx, threadID)
+		if err != nil || parent != channelID || !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+			return "", errDiscordThread
+		}
+		channelID = threadID
+	}
+	if s.sendMessageFunc != nil {
+		return s.sendMessageFunc(channelID, messageID, text)
 	}
 	// A timeout or gateway error can follow a successful POST. Disable the
 	// SDK's 502 replay and fall back only for an explicitly missing reference.
@@ -1452,11 +1509,16 @@ func (s *DiscordService) getSetting(ctx context.Context, key string) string {
 	val, _ := s.settingsRepo.Get(ctx, key)
 	return val
 }
-func (s *DiscordService) setSetting(ctx context.Context, key, value string) error {
+func (s *DiscordService) saveBotIdentity(ctx context.Context, token, botID string) error {
 	if s.settingsRepo == nil {
 		return nil
 	}
-	return s.settingsRepo.Set(ctx, key, value)
+	// A gateway start or connection test can finish after a token edit.
+	updated, err := s.settingsRepo.CompareAndSetMany(ctx, map[string]string{DiscordSettingBotToken: token}, map[string]string{DiscordSettingBotUserID: botID}, nil)
+	if err == nil && !updated {
+		return fmt.Errorf("Discord credentials changed during verification")
+	}
+	return err
 }
 
 // Discord's installation-wide allowlist is not application identity. In
@@ -1503,7 +1565,7 @@ func (s *DiscordService) senderPrincipalContext(ctx context.Context, externalID 
 		if user == nil || user.Disabled {
 			return ctx, authz.ErrDenied
 		}
-		return models.WithPrincipal(ctx, user.Principal), nil
+		return models.WithUserAction(models.WithPrincipal(ctx, user.Principal)), nil
 	}
 	if s.discordAuthRepo == nil || strings.TrimSpace(externalID) == "" {
 		return ctx, authz.ErrDenied
@@ -1540,7 +1602,7 @@ func (s *DiscordService) authorizeSenderAction(ctx context.Context, projectID, e
 		if user == nil || user.Disabled {
 			return ctx, authz.ErrDenied
 		}
-		return models.WithPrincipal(ctx, user.Principal), nil
+		return models.WithUserAction(models.WithPrincipal(ctx, user.Principal)), nil
 	}
 	if s.discordAuthRepo == nil || strings.TrimSpace(externalID) == "" {
 		return ctx, authz.ErrDenied
@@ -1566,7 +1628,7 @@ func (s *DiscordService) discordPrincipal(ctx context.Context, projectID, extern
 	if user == nil || user.Disabled {
 		return ctx, authz.ErrDenied
 	}
-	ctx = models.WithPrincipal(ctx, user.Principal)
+	ctx = models.WithUserAction(models.WithPrincipal(ctx, user.Principal))
 	if err := (&authz.Authorizer{Store: s.workerSvc.runAccess}).Require(ctx, projectID, authz.Edit); err != nil {
 		return ctx, err
 	}

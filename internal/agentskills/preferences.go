@@ -1,26 +1,39 @@
 package agentskills
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/openvibely/openvibely/pkg/agenttools"
 )
 
 // SkillEnabledPreference reads a user preference stored outside the skill package.
 // Missing or invalid preferences leave the declaration's default in effect.
 func SkillEnabledPreference(skillPath string) *bool {
+	enabled, _ := agenttools.RunFileRead(context.Background(), func(ctx context.Context) (*bool, error) {
+		return skillPreference(ctx, skillPath)
+	})
+	return enabled
+}
+
+func skillPreference(ctx context.Context, skillPath string) (*bool, error) {
 	path := filepath.Join(filepath.Dir(filepath.Dir(skillPath)), ".preferences", strings.ToLower(filepath.Base(filepath.Dir(skillPath)))+".enabled")
-	data, err := os.ReadFile(path)
+	data, err := agenttools.ReadRegularFile(ctx, path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	enabled, err := strconv.ParseBool(strings.TrimSpace(string(data)))
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return &enabled
+	return &enabled, nil
 }
 
 // SetSkillEnabledPreference persists a standalone skill preference without

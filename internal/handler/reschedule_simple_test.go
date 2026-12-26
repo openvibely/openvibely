@@ -26,7 +26,7 @@ func TestHandler_RescheduleTask_Simple1AMto2AM(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Create a task scheduled for 1:30 AM on March 14, 2026
+	// Create a task scheduled for 1:30 AM next January
 	task := &models.Task{
 		Title:     "1 AM Task",
 		Prompt:    "Test task at 1 AM",
@@ -39,7 +39,7 @@ func TestHandler_RescheduleTask_Simple1AMto2AM(t *testing.T) {
 	}
 
 	// Create schedule for 1:30 AM
-	scheduleTime := time.Date(2026, 3, 14, 1, 30, 0, 0, time.Local).UTC()
+	scheduleTime := time.Date(time.Now().Year()+1, 1, 14, 1, 30, 0, 0, time.Local).UTC()
 	schedule := &models.Schedule{
 		TaskID:         task.ID,
 		RunAt:          scheduleTime,
@@ -57,7 +57,7 @@ func TestHandler_RescheduleTask_Simple1AMto2AM(t *testing.T) {
 
 	// Now drag it to 2 AM on the same day
 	form := url.Values{}
-	form.Set("new_date", "2026-03-14")
+	form.Set("new_date", scheduleTime.Local().Format(time.DateOnly))
 	form.Set("hour", "2")
 
 	req := httptest.NewRequest(http.MethodPatch, "/schedules/"+schedule.ID+"/reschedule", strings.NewReader(form.Encode()))
@@ -98,9 +98,8 @@ func TestHandler_RescheduleTask_Simple1AMto2AM(t *testing.T) {
 	if actualLocal.Minute() != 30 {
 		t.Errorf("expected minute 30, got %d", actualLocal.Minute())
 	}
-	if actualLocal.Year() != 2026 || actualLocal.Month() != 3 || actualLocal.Day() != 14 {
-		t.Errorf("expected date 2026-03-14, got %04d-%02d-%02d",
-			actualLocal.Year(), actualLocal.Month(), actualLocal.Day())
+	if actualLocal.Format(time.DateOnly) != form.Get("new_date") {
+		t.Errorf("expected date %s, got %s", form.Get("new_date"), actualLocal.Format(time.DateOnly))
 	}
 
 	fmt.Printf("✓ Successfully rescheduled from 1:30 AM to 2:30 AM\n")

@@ -11,7 +11,7 @@ import (
 )
 
 type storedFile struct {
-	path, name, media, task, execution string
+	path, name, media, task, execution, alert, project string
 }
 
 func (f storedFile) video() bool {
@@ -22,11 +22,21 @@ type thumbnailResult struct {
 	JPEG []byte `remote:"raw"`
 }
 
-// Resolve the task on the owning machine. A client cannot select its own
+// Resolve the owner on the owning machine. A client cannot select its own
 // concurrency bucket or pass a local path to the decoder.
 func (h *Handler) videoThumbnail(ctx context.Context, f storedFile) (thumbnailResult, error) {
 	if !f.video() {
 		return thumbnailResult{}, statusErr(http.StatusUnsupportedMediaType, "not a video")
+	}
+	if f.alert != "" {
+		data, err := h.alertVideoThumbnails.Get(ctx, "alert/"+f.alert, f.path, func(work context.Context) error {
+			_, err := h.storedFile(work, fileReadArgs{Kind: fileKindAlertAttachment, ID: f.alert, ProjectID: f.project})
+			return err
+		})
+		if err != nil {
+			return thumbnailResult{}, statusErr(http.StatusUnsupportedMediaType, "video preview unavailable")
+		}
+		return thumbnailResult{JPEG: data}, nil
 	}
 	if f.task == "" {
 		task, err := h.execRepo.GetExecutionTaskID(ctx, f.execution)
@@ -74,7 +84,9 @@ func (h *Handler) serveStoredFile(c echo.Context, a fileReadArgs, f storedFile) 
 	}
 	// Keep private previews separate across browser sessions.
 	c.Response().Header().Add("Vary", "Cookie, Authorization")
-	c.Response().Header().Set("Cache-Control", "private, max-age=3600")
+	if f.alert == "" {
+		c.Response().Header().Set("Cache-Control", "private, max-age=3600")
+	}
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	return c.Blob(http.StatusOK, "image/jpeg", result.JPEG)
 }

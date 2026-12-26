@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/automationfixture"
 	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
@@ -42,6 +43,10 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		if r.URL.Path == "/preview" {
 			config, _ := json.Marshal(candidate.Nodes[0].Config)
 			graph := models.AutomationLiveGraph{Automation: models.Automation{ID: "panel-live", Name: candidate.Name}, Nodes: []models.AutomationLiveNode{{AutomationNode: models.AutomationNode{ID: "live-first", NodeKey: "first", Name: "Review", NodeType: models.AutomationNodeAgentTask, ConfigJSON: string(config)}, DisplayState: "idle"}}}
+			graph.ScheduleBaseline = map[string]models.AutomationScheduleBaseline{"first": {NextRun: "2026-12-22T19:28", RepeatType: models.RepeatDaily, RepeatInterval: 2}}
+			if r.URL.Query().Has("finished") {
+				graph.ScheduleBaseline["first"] = models.AutomationScheduleBaseline{RunAt: "2020-01-02T09:00", RepeatType: models.RepeatOnce, RepeatInterval: 1}
+			}
 			if r.Header.Get("HX-Request") == "true" {
 				if err := AutomationLiveContent(graph, project.ID, false).Render(r.Context(), w); err != nil {
 					t.Error(err)
@@ -101,6 +106,16 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/edit?project_id="+project.ID, "automation-node-panel", func(b *composerFocusCDP) {
 		// htmx binds forms on DOMContentLoaded; earlier Graph clicks fall back to a native navigating POST.
 		b.waitFor("builder ready", `String(document.readyState==='complete'&&typeof document.getElementById('automation-builder')?.hasUnsavedAutomationChanges==='function')`, "true")
+		zone := b.evaluate(`Intl.DateTimeFormat().resolvedOptions().timeZone`)
+		b.click("[data-automation-builder-save]")
+		select {
+		case draft := <-saved:
+			if got := draft.Nodes[0].Config["timezone"]; got != zone {
+				t.Fatalf("saving without opening the schedule editor sent timezone %v, want %q", got, zone)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("initial Save request did not reach server")
+		}
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1500, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("footer layout", `String((function(){var f=document.querySelector('[data-automation-footer]').getBoundingClientRect(),add=document.querySelector('[data-automation-add-node-open]').getBoundingClientRect(),zoom=document.querySelector('[data-automation-graph-tool]').getBoundingClientRect(),save=document.querySelector('[data-automation-builder-save]').getBoundingClientRect();return Math.abs((add.left+add.right)/2-(f.left+f.right)/2)<2&&zoom.right<add.left&&save.left>add.right&&Math.abs((zoom.top+zoom.bottom)/2-(save.top+save.bottom)/2)<2&&!document.querySelector('[data-automation-builder-toolbar]');})())`, "true")
 
@@ -142,7 +157,26 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='Urgent';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
 		b.waitFor("searchable picker updates priority", `document.querySelector('[name="node_first_priority"]').value`, "4")
 		b.click(`#automation-inspector-tab-schedule`)
-		b.waitFor("schedule summary replaces inline form", `String(document.querySelector('[data-automation-node-detail="first"] [data-summary-title]').textContent==='Every 1 days' && document.querySelector('[name="node_first_run_at"]').getClientRects().length===0)`, "true")
+		b.waitFor("schedule summary replaces inline form", `String(document.querySelector('[data-automation-node-detail="first"] [data-summary-title]').textContent==='Every day' && document.querySelector('[name="node_first_run_at"]').getClientRects().length===0)`, "true")
+		b.waitFor("clock-only start time", `document.querySelector('[data-automation-node-detail="first"] [data-summary-timing]').textContent`, "Starts: 9:00 AM")
+		b.waitFor("single-digit hour matches padded time", `(() => {
+			const card = document.querySelector('[data-automation-node-detail="first"] [data-inspector-schedule]').cloneNode(true);
+			window.renderScheduleSummary(card, 'daily', 1, '9:00', '', false);
+			return card.querySelector('[data-summary-timing]').textContent;
+		})()`, "Starts: 9:00 AM")
+		b.call("Emulation.setTimezoneOverride", map[string]any{"timezoneId": "America/New_York"}, nil)
+		b.evaluate(`window.realNow=Date.now;Date.now=()=>Date.parse('2040-01-02T15:00:00Z');document.querySelector('[name=node_first_timezone]').value='America/Los_Angeles';'ready'`)
+		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.waitFor("9 AM is still upcoming in Los Angeles", `document.querySelector('#automation-schedule-editor [name=run_at]').value`, "2040-01-02T09:00")
+		b.evaluate(`var zoneField=document.querySelector('#automation-schedule-editor [name=timezone]');zoneField.value='America/New_York';zoneField.dispatchEvent(new Event('change',{bubbles:true}));'changed'`)
+		b.waitFor("9 AM has passed in New York", `document.querySelector('#automation-schedule-editor [name=run_at]').value`, "2040-01-03T09:00")
+		b.evaluate(`Date.now=()=>Date.parse('2040-01-03T02:00:00Z');zoneField.value='Asia/Tokyo';zoneField.dispatchEvent(new Event('change',{bubbles:true}));'changed'`)
+		b.waitFor("Tokyo has already passed 9 AM on the next calendar day", `document.querySelector('#automation-schedule-editor [name=run_at]').value`, "2040-01-04T09:00")
+		b.evaluate(`document.querySelector('#automation-schedule-editor [name=run_at]').value='2040-01-08T09:00';zoneField.value='America/Los_Angeles';zoneField.dispatchEvent(new Event('change',{bubbles:true}));'changed'`)
+		b.waitFor("explicit date survives a timezone change", `document.querySelector('#automation-schedule-editor [name=run_at]').value`, "2040-01-08T09:00")
+		b.click(`[data-schedule-cancel]`)
+		b.evaluate(`Date.now=window.realNow;document.querySelector('[name=node_first_timezone]').value=` + fmt.Sprintf("%q", zone) + `; 'reset'`)
+		b.call("Emulation.setTimezoneOverride", map[string]any{"timezoneId": ""}, nil)
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
 		b.waitFor("legacy time opens in shared date picker", `String(document.querySelector('[data-schedule-editor][open] [data-run-at-picker]').value.endsWith('09:00 AM') && !!document.querySelector('[data-schedule-editor] option[value=seconds]'))`, "true")
 		b.click(`[data-schedule-editor] [data-run-at-picker]`)
@@ -157,9 +191,11 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click(`[data-schedule-save]`)
 		b.waitFor("unchanged Apply preserves clock-only value", `document.querySelector('[name="node_first_run_at"]').value`, "09:00")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.evaluate(`document.querySelector('[data-schedule-editor] [name="timezone"]').value='Asia/Tokyo';'selected'`)
 		b.evaluate(`document.querySelector('[data-schedule-editor] [name="run_at"]').value='2040-03-04T10:30';window.refreshScheduleDateTimes(document.querySelector('#automation-schedule-editor'));document.querySelector('[data-schedule-editor] input[type=checkbox]').checked=false;'edited'`)
 		b.click(`[data-schedule-save]`)
 		b.waitFor("schedule draft updated", `String(document.querySelector('[name="node_first_run_at"]').value==='2040-03-04T10:30' && !document.querySelector('[name="node_first_clear_context_on_start"]').checked)`, "true")
+		b.waitFor("Starts: Mar 4, 2040 at 10:30 AM", `document.querySelector('[data-automation-node-detail="first"] [data-summary-timing]').textContent`, "Starts: Mar 4, 2040 at 10:30 AM")
 
 		b.click(`[data-node-key="second"] rect`)
 		b.waitFor("task falls back to Details", `String(document.querySelector('#automation-inspector-tab-schedule').hidden && document.querySelector('#automation-inspector-tab-details').getAttribute('aria-selected')==='true')`, "true")
@@ -211,6 +247,9 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click("[data-automation-builder-save]")
 		select {
 		case result := <-saved:
+			if got := result.Nodes[0].Config["timezone"]; got != "Asia/Tokyo" {
+				t.Fatalf("draft reload lost explicitly selected timezone: %v", got)
+			}
 			if len(result.Nodes) != 3 || result.Nodes[0].Config["prompt"] != "Preserve this edited prompt" || fmt.Sprint(result.Nodes[0].Config["priority"]) != "4" || result.Nodes[0].Config["run_at"] != "2040-03-04T10:30" || result.Nodes[0].Config["clear_context_on_start"] != false || result.Edges[0].Label != "Reviewed" {
 				t.Fatalf("save lost edits: %#v", result)
 			}
@@ -234,6 +273,8 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.waitFor("preview is read-only", `String(!document.getElementById('automation-node-panel').hidden && !document.getElementById('automation-node-panel').querySelector('input,textarea,select') && document.getElementById('automation-node-panel').textContent.includes('Review the code'))`, "true")
 		b.click("#automation-inspector-tab-schedule")
 		b.waitFor("preview schedule summary read only", `String(document.querySelector('[data-automation-live-node-detail="first"] [data-inspector-schedule-open]').disabled && !document.getElementById('automation-node-panel').querySelector('input,textarea,select'))`, "true")
+		b.waitFor("Every 2 days", `document.querySelector('[data-automation-live-node-detail="first"] [data-summary-title]').textContent`, "Every 2 days")
+		b.waitFor("Next: Dec 22, 2026 at 7:28 PM", `document.querySelector('[data-automation-live-node-detail="first"] [data-summary-timing]').textContent`, "Next: Dec 22, 2026 at 7:28 PM")
 		b.click("#automation-inspector-tab-details")
 		b.evaluate(`window.rejectedPreview=document.getElementById('automation-live');window.rejectedRefreshDone=false;htmx.ajax('GET','/preview',{target:'#automation-live',swap:'outerHTML'}).finally(function(){window.rejectedRefreshDone=true;});'requested'`)
 		b.waitFor("stale refresh rejected", `String(window.rejectedRefreshDone && document.getElementById('automation-live')===window.rejectedPreview)`, "true")
@@ -243,12 +284,20 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.evaluate(`window.previousPreview = document.getElementById('automation-live'); window.openVibelyAutomationLiveRefresh('GET', '/preview?project_id=panel-project'); 'refreshing'`)
 		b.waitFor("preview refresh preserves selected node", `String(document.getElementById('automation-live') !== window.previousPreview && !document.getElementById('automation-node-panel').hidden && document.querySelector('[data-automation-live-node-detail="first"]').hidden === false)`, "true")
 
+		b.call("Page.navigate", map[string]any{"url": server.URL + "/preview?finished=true&project_id=" + project.ID}, nil)
+		b.waitFor("finished schedule loaded", `String(document.readyState==='complete' && !!document.querySelector('[data-automation-live-node-detail="first"][data-next-run=""]'))`, "true")
+		b.evaluate(`document.querySelector('[data-automation-live-node]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
+		b.click("#automation-inspector-tab-schedule")
+		b.waitFor("finished one-time schedule", `document.querySelector('[data-automation-live-node-detail="first"] [data-summary-timing]').textContent`, "No upcoming run")
+
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/edit?linked=true&project_id=" + project.ID}, nil)
 		b.waitFor("linked schedule loaded", `String(document.readyState==='complete' && !!document.querySelector('[data-next-run="2040-04-05T12:00"]'))`, "true")
+		b.waitFor("linked server-local schedule retains its timezone", `document.querySelector('[name="node_first_timezone"]').value`, "")
 		b.evaluate(`document.querySelector('[data-node-key="first"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.click("#automation-inspector-tab-schedule")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
 		b.waitFor("linked picker shows next run and current context", `String(document.querySelector('#automation-schedule-editor [name=run_at]').value==='2040-04-05T12:00' && !document.querySelector('#automation-schedule-editor input[type=checkbox]').checked)`, "true")
+		b.waitFor("Next: Apr 5, 2040 at 12:00 PM", `document.querySelector('[data-automation-node-detail="first"] [data-summary-timing]').textContent`, "Next: Apr 5, 2040 at 12:00 PM")
 		b.click(`[data-schedule-save]`)
 		b.waitFor("unchanged Apply preserves recurring start", `document.querySelector('[name="node_first_run_at"]').value`, "2020-01-02T09:00")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
@@ -261,6 +310,11 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click(`[data-schedule-save]`)
 		b.evaluate(`Date.now=window.realNow; 'restored'`)
 		b.waitFor("elapsed run allows interval edit without changing start", `String(!document.querySelector('#automation-schedule-editor').open && document.querySelector('[name="node_first_repeat_interval"]').value==='5' && document.querySelector('[name="node_first_run_at"]').value==='2020-01-02T09:00')`, "true")
+		b.waitFor("repeat edit leaves the start untouched", `String(!JSON.parse(document.querySelector('[name=schedule_baseline]').value).first.StartEdited)`, "true")
+		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.evaluate(`document.querySelector('#automation-schedule-editor [name=run_at]').value='2040-04-05T09:00';'edited'`)
+		b.click(`[data-schedule-save]`)
+		b.waitFor("explicit time choice recorded for save", `String(Array.from(document.querySelectorAll('[name=schedule_baseline]')).every(el=>JSON.parse(el.value).first.StartEdited))`, "true")
 
 	})
 }
@@ -343,4 +397,173 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();'yaml'`)
 		b.waitFor("matching replaces fixed target in YAML", `String((v=>v.includes('matching')&&!v.includes('saved-id'))(document.querySelector('[data-automation-yaml-editor]').value))`, "true")
 	})
+}
+
+func TestBrowserFunctional_AutomationIncompleteYAMLPreview(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "test-project", Name: "Test"}
+	drafts := service.NewAutomationDraftService(nil, nil)
+	raw, err := service.EncodeAutomationDraftYAML(automationfixture.Publication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pasted, _ := json.Marshal(raw)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/automations/builder" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		ctx := layout.WithWorkspaceProject(r.Context(), models.AllProjectsID)
+		page := models.AutomationBuilderPage{Source: "blank", Projects: []models.Project{project}, InitialView: r.FormValue("initial_view")}
+		owner := models.AllProjectsID
+		c, err := drafts.BlankCandidate("")
+		if r.Method == http.MethodPost {
+			owner = r.FormValue("destination_project")
+			c, err = service.DecodeAutomationDraftYAML([]byte(r.FormValue("automation_yaml")))
+			if err == nil {
+				c, err = drafts.NormalizeCandidate(c)
+			}
+			page.Result.ValidationErrors = drafts.ValidateCandidate(c)
+			if r.FormValue("save_changes") == "true" {
+				t.Error("preview attempted to save")
+			}
+		}
+		if err != nil {
+			t.Error(err)
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		page.Result.Candidate = c
+		page.YAML, _ = service.EncodeAutomationDraftYAML(c)
+		if r.Header.Get("HX-Request") == "true" {
+			err = AutomationBuilderContent(page, owner).Render(ctx, w)
+		} else {
+			err = AutomationBuilder([]models.Project{project}, owner, page).Render(ctx, w)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/automations/builder?project_id="+models.AllProjectsID, "incomplete-yaml", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.readyState==='complete' && !!document.querySelector('#automation-builder')?.hasUnsavedAutomationChanges)`, "true")
+		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();
+ var y=document.querySelector('[data-automation-yaml-editor]');
+ y.value=` + string(pasted) + `;
+ y.dispatchEvent(new Event('input',{bubbles:true}));
+ var p=document.querySelector('#automation-destination-project');
+ p.value='test-project';
+ p.dispatchEvent(new Event('change',{bubbles:true}));'ok'`)
+		b.waitFor("project change retains YAML", `String(!document.querySelector(".htmx-settling") && !!document.querySelector('[data-node-key="publish"]') && !document.querySelector('[data-automation-yaml-panel]').hidden)`, "true")
+		b.evaluate(`document.querySelector('[data-automation-view-graph]').click();'graph'`)
+		b.waitFor("graph despite missing destination", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-node-key="publish"]') && !document.querySelector('[data-automation-graph-panel]').hidden)`, "true")
+		b.evaluate(`document.querySelector('[data-node-key="draft"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));'opened'`)
+		b.click(`[data-automation-node-detail="draft"] [data-inspector-text="prompt"]`)
+		b.evaluate(`document.querySelector('[data-inspector-editor-field="prompt"]').value='Keep this draft edit';'typed'`)
+		b.click(`[data-inspector-editor-form] button[type="submit"]`)
+		b.evaluate(`document.querySelector('[data-node-key="publish"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));'opened'`)
+		b.waitFor("switch nodes while incomplete", `String(!document.querySelector('[data-automation-node-detail="publish"]').hidden)`, "true")
+		b.click("#automation-details-opener")
+		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();'yaml'`)
+		b.waitFor("node edit in YAML", `String(document.querySelector('[data-automation-yaml-editor]').value.includes('Keep this draft edit'))`, "true")
+		b.evaluate(`document.querySelector('[data-automation-view-graph]').click();'graph'`)
+		b.waitFor("node edit after returning to graph", `String(!document.querySelector('[data-automation-graph-panel]').hidden && document.querySelector('[name="node_draft_prompt"]').value==='Keep this draft edit')`, "true")
+	})
+}
+
+func TestBrowserFunctional_AutomationImport(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	raw, err := service.EncodeAutomationDraftYAML(automationfixture.Publication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := json.Marshal(raw)
+	const remote = "r-0123456789abcdef-project"
+	for _, tc := range []struct {
+		name, destination string
+		desktop           bool
+	}{
+		{"desktop", "project", true}, {"hosted", "project", false}, {"connected", remote, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				if r.URL.Path == "/ui/preferences" {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				if r.URL.Path == "/automations/yaml/parse" && posts.Load() == 1 {
+					if r.URL.Query().Get("project_id") != tc.destination {
+						t.Errorf("wrong parse destination %s", r.URL)
+					}
+					fmt.Fprint(w, `{"valid":true}`)
+					return
+				}
+				if r.Method == http.MethodPost {
+					posts.Add(1)
+					if r.URL.Path != "/automations/builder" || r.URL.Query().Get("project_id") != tc.destination || r.FormValue("project_id") != tc.destination || r.FormValue("automation_yaml") != raw || r.FormValue("save_changes") != "" || r.MultipartForm != nil {
+						t.Errorf("unexpected preview %s %v", r.URL, r.PostForm)
+					}
+					candidate, err := service.DecodeAutomationDraftYAML([]byte(r.FormValue("automation_yaml")))
+					if err == nil {
+						candidate, err = service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
+					}
+					if err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					page := models.AutomationBuilderPage{Source: "blank", YAML: raw, UnsavedChanges: true, Result: models.AutomationDraftResult{Candidate: candidate}}
+					if err := AutomationBuilderContent(page, tc.destination).Render(r.Context(), w); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				if r.URL.Path != "/automations" {
+					w.WriteHeader(204)
+					return
+				}
+				ctx := layout.WithDesktopMode(r.Context(), tc.desktop)
+				ctx = layout.WithRemoteServers(ctx, []layout.RemoteServer{{ID: "0123456789abcdef", Name: "Office", Projects: []layout.RemoteProject{{ID: remote, Name: "Demo"}}}})
+				if err := Automations([]models.Project{{ID: "project", Name: "Demo"}}, "project", nil).Render(ctx, w); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			runComposerFocusCDP(t, chrome, server.URL+"/automations?project_id=project", "import-"+tc.name, func(b *composerFocusCDP) {
+				b.waitFor("portfolio", `String(document.readyState==='complete' && !!document.querySelector('[data-automation-new-import]'))`, "true")
+				b.evaluate(`document.querySelector('[data-automation-new-import]').click(); var modal=document.querySelector('#automation-import-modal'), f=modal.querySelector('form'), p=f.elements.project_id, file=f.querySelector('input[type=file]');'open'`)
+				b.waitFor("current project", `String(modal.open && p.value==='project' && p.selectedOptions[0].text.includes(location.host))`, "true")
+				b.waitFor("file only", `String(!f.querySelector('textarea') && file.required && f.querySelector('[type=submit]').disabled)`, "true")
+				b.evaluate(`function choose(name,text){var transfer=new DataTransfer();transfer.items.add(new File([text],name));file.files=transfer.files;file.dispatchEvent(new Event('change'));} 'ready'`)
+				if tc.name == "hosted" {
+					b.evaluate(`choose('large.yaml','é'.repeat(32769));'oversized'`)
+					b.waitFor("byte limit", `String(!f.querySelector('[role=alert]').hidden && f.querySelector('[type=submit]').disabled)`, "true")
+					b.click(`#automation-import-modal .modal-action button[type=button]`)
+					b.waitFor("cancel clears file", `String(!modal.open && !file.files.length)`, "true")
+					b.evaluate(`document.querySelector('[data-automation-new-import]').click();'reopened'`)
+				}
+				if tc.destination == remote {
+					b.evaluate(`p.value='` + remote + `';'selected'`)
+					b.waitFor("server name", `p.selectedOptions[0].text`, "Demo · Office")
+				}
+				b.evaluate(`choose('private.yml',` + string(text) + `);'loaded'`)
+				b.waitFor("file ready", `String(!f.querySelector('[type=submit]').disabled)`, "true")
+				if posts.Load() != 0 {
+					t.Fatal("sent before Import")
+				}
+				b.click(`#automation-import-modal button[type=submit]`)
+				b.waitFor("builder preview", `String(!!document.querySelector('[data-node-key="publish"]') && !document.querySelector('[data-automation-graph-panel]').hidden)`, "true")
+				if posts.Load() != 1 {
+					t.Fatalf("got %d POSTs", posts.Load())
+				}
+			})
+		})
+	}
 }

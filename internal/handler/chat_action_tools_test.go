@@ -159,7 +159,10 @@ func TestHandlerSupportsChatActionToolsResolvesMixtureAggregator(t *testing.T) {
 
 func TestUpdateProjectSettingsCapabilityAndInheritedDefaultModel(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
+	org := service.NewOrganizationService(db.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.workerSvc = service.NewWorkerService(nil, 5, db.Projects)
 	project := &models.Project{Name: "Chat Project Settings"}
 	require.NoError(t, h.projectRepo.Create(ctx, project))
 	model := &models.LLMConfig{Name: "Chat Project Model", Provider: models.ProviderTest, Model: "test-project-default"}
@@ -204,6 +207,13 @@ func TestUpdateProjectSettingsCapabilityAndInheritedDefaultModel(t *testing.T) {
 	require.True(t, handled)
 	require.True(t, isErr)
 	require.Contains(t, blockedOut, "not available in plan mode")
+
+	denied, handled, _, err := orchestrateRT.Executor(ctx, "update_project_settings", json.RawMessage(`{"max_workers":100}`))
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Contains(t, denied, "Server admin access is required")
+	require.NotContains(t, denied, "global worker limit")
+	require.NoError(t, org.Bootstrap(ctx, "", "", false))
 
 	out, handled, isErr, err := orchestrateRT.Executor(ctx, "update_project_settings", json.RawMessage(`{"default_model":"chat project model","max_workers":2}`))
 	require.NoError(t, err)
@@ -1457,6 +1467,33 @@ func TestScheduleTaskRuntimeToolExecutesTypedRequest(t *testing.T) {
 	}
 }
 
+func TestChatModifyScheduleOneTimeTimezone(t *testing.T) {
+	h, _, _, _ := setupTestHandlerWithStores(t)
+	ctx := context.Background()
+	project := createProject(t, h, "Timezone edits")
+	task := createTask(t, h, project.ID, "One-time task")
+	runAt := time.Now().UTC().Add(time.Hour).Truncate(time.Minute)
+	schedule := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: runAt, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, h.scheduleRepo.Create(ctx, schedule))
+	modify := func(zone string) string {
+		return h.executeChatModifyScheduleRequests(ctx, project.ID, []service.ModifyScheduleRequest{{ScheduleID: schedule.ID, Timezone: zone}})
+	}
+	// The same date and clock time in Tokyo is already eight hours overdue.
+	require.Contains(t, modify("Asia/Tokyo"), "Run at must be in the future.")
+	stored, err := h.scheduleRepo.GetByID(ctx, schedule.ID)
+	require.NoError(t, err)
+	require.Equal(t, "UTC", stored.Timezone)
+	require.True(t, stored.RunAt.Equal(runAt))
+	require.True(t, stored.NextRun.Equal(runAt))
+
+	require.Contains(t, modify("Pacific/Honolulu"), "Updated schedule")
+	stored, err = h.scheduleRepo.GetByID(ctx, schedule.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Pacific/Honolulu", stored.Timezone)
+	require.True(t, stored.RunAt.Equal(runAt.Add(10*time.Hour)))
+	require.True(t, stored.NextRun.Equal(stored.RunAt))
+}
+
 func TestExecuteChatScheduleRequestsWeeklyLabels(t *testing.T) {
 	for _, tc := range []struct {
 		interval int
@@ -1487,7 +1524,7 @@ func TestScheduleTaskRuntimeToolDefaultsScheduleFields(t *testing.T) {
 	project := createProject(t, h, "Runtime Schedule Defaults Project")
 	task := createTask(t, h, project.ID, "Schedule defaults")
 	handlers := h.chatActionHandlers(
-		streamingResponseParams{ExecID: "schedule-defaults-exec", ProjectID: project.ID},
+		streamingResponseParams{ExecID: "schedule-defaults-exec", ScheduleTimezone: "America/New_York", ProjectID: project.ID},
 		nil,
 		models.ChatModeOrchestrate,
 		chatcontrol.SurfaceWeb,
@@ -1500,12 +1537,26 @@ func TestScheduleTaskRuntimeToolDefaultsScheduleFields(t *testing.T) {
 	schedules, err := h.scheduleRepo.ListByTask(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, schedules, 1)
-	require.Equal(t, models.RepeatDaily, schedules[0].RepeatType)
+	require.Equal(t, models.RepeatOnce, schedules[0].RepeatType)
+	require.Equal(t, "America/New_York", schedules[0].Timezone)
+	require.Contains(t, out, "First run "+schedules[0].RunAt.In(schedules[0].Location()).Format("2006-01-02 15:04:05 MST")+" (America/New_York)")
 	require.Equal(t, 1, schedules[0].RepeatInterval)
 	require.True(t, schedules[0].Enabled)
 	require.True(t, schedules[0].ClearContextOnStart)
 	require.NotNil(t, schedules[0].NextRun)
 	require.WithinDuration(t, schedules[0].RunAt, *schedules[0].NextRun, time.Second)
+
+	other := createTask(t, h, project.ID, "Timezone override")
+	out, err = handlers["schedule_task"](ctx, json.RawMessage(`{"task_id":"`+other.ID+`","time":"09:30","date":"yesterday","timezone":"Asia/Tokyo"}`))
+	require.NoError(t, err)
+	require.Contains(t, out, "Run at must be in the future")
+	out, err = handlers["schedule_task"](ctx, json.RawMessage(`{"task_id":"`+other.ID+`","time":"09:30","date":"tomorrow","timezone":"Asia/Tokyo"}`))
+	require.NoError(t, err)
+	schedules, err = h.scheduleRepo.ListByTask(ctx, other.ID)
+	require.NoError(t, err)
+	require.Len(t, schedules, 1)
+	require.Equal(t, "Asia/Tokyo", schedules[0].Timezone)
+	require.Contains(t, out, "09:30:00 JST (Asia/Tokyo)")
 }
 
 func TestScheduleRuntimeToolValidationErrorsAndNoChange(t *testing.T) {
@@ -1527,6 +1578,12 @@ func TestScheduleRuntimeToolValidationErrorsAndNoChange(t *testing.T) {
 		body string
 		want string
 	}{
+		{
+			name: "create invalid timezone",
+			tool: "schedule_task",
+			body: `{"task_id":"` + task.ID + `","time":"09:30","timezone":"America/NewYork"}`,
+			want: `Invalid timezone "America/NewYork"`,
+		},
 		{
 			name: "create invalid time",
 			tool: "schedule_task",
@@ -1550,6 +1607,12 @@ func TestScheduleRuntimeToolValidationErrorsAndNoChange(t *testing.T) {
 			tool: "schedule_task",
 			body: `{"task_id":"` + task.ID + `","time":"09:30","interval":366}`,
 			want: `Invalid interval 366 for task "Schedule validation target"`,
+		},
+		{
+			name: "modify invalid timezone",
+			tool: "modify_schedule",
+			body: `{"schedule_id":"` + baseline.ID + `","timezone":"America/NewYork"}`,
+			want: `Invalid timezone "America/NewYork"`,
 		},
 		{
 			name: "modify invalid time",

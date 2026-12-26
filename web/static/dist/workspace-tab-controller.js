@@ -49,18 +49,21 @@
             queueMicrotask(() => window.openVibelySyncProjectLiveTabs?.());
         }
         function selected() { const state = model.snapshot(); return state.tabs.find(tab => tab.id === state.selected); }
+        function tabStructure(tabs) {
+            return JSON.stringify(tabs.map(tab => [tab.id, tab.kind, tab.project_id, tab.tasks?.map(ref => ref.task_id)]));
+        }
         function changed(state) {
             if (parkedTabs) retainPanes(state);
             persist(state);
             queueMicrotask(() => window.dispatchEvent(new Event('openvibely-task-tab-selection')));
-            const nextStructure = JSON.stringify(state.tabs.map(tab => [tab.id, tab.kind, tab.project_id, tab.tasks?.map(ref => ref.task_id)]));
+            const nextStructure = tabStructure(state.tabs);
             if (nextStructure !== structure) { structure = nextStructure; if (!rendering) decorate(); }
             else sync();
         }
         const seed = withoutDeleted(initial());
         if (!seed.tabs.some(tab => tab.id === seed.selected)) seed.selected = seed.tabs[0].id;
         model = window.openVibelyWorkspaceTabs.create(seed, changed);
-        structure = JSON.stringify(seed.tabs.map(tab => [tab.id, tab.kind, tab.project_id, tab.tasks?.map(ref => ref.task_id)]));
+        structure = tabStructure(seed.tabs);
         function label(ref) { return ref.title || 'Task'; }
         function decorate() {
             if (rendering || options.deferRender?.()) return;
@@ -118,7 +121,10 @@
                 page = new URL(back);
                 if (page.origin !== location.origin || page.searchParams.get('project_id') !== select.value) return;
             }
-            if (!page.searchParams.has('workspace_tab')) projectPages.set(options.project(), page.pathname + page.search + page.hash);
+            if (page.searchParams.has('workspace_tab')) return;
+            // The selector may already point to a project that is still loading.
+            const project = window.openVibelyProjectTab(page.searchParams.get('project_id') || select.value);
+            projectPages.set(project, page.pathname + page.search + page.hash);
         }
         const paneViews = new Map();
         const viewNames = new Set(['chat', 'changes', 'details', 'schedules', 'chaining', 'attachments', 'lifecycle', 'computer']);
@@ -147,6 +153,11 @@
         document.addEventListener('task-pane-history', event => {
             const entry = selected(), root = event.detail.root;
             if (!hostElement?.contains(root) || !viewNames.has(event.detail.tab)) return;
+            // Pinned tabs persist the return destination separately from the URL.
+            const origin = host.origin(root.dataset.taskId);
+            if (origin?.get('from') === 'swarm-diff' && !root.querySelector('[data-swarm-diff-return]')) {
+                origin.delete('from');
+            }
             if (rememberSidebarView(root, event.detail.tab)) return;
             if (!entry.tasks?.some(ref => ref.task_id === root.dataset.taskId)) return;
             event.preventDefault();
@@ -296,12 +307,12 @@
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
             return show(push, {followTask: true, linkView, origin});
         }
-        function projectPath(id) {
-            const path = projectPages.get(id);
+        function projectReturnPath(path) {
             // A promoted sidebar task already has an owner in the tab strip.
             // Do not open a second, standalone editor under its project tab.
             const task = path && /^\/tasks\/([^/]+)$/.exec(new URL(path, location.href).pathname);
-            if (path && !(task && model.owner(decodeURIComponent(task[1])))) return path;
+            const id = task && decodeURIComponent(task[1]);
+            if (path && !(id && (model.owner(id) || deletedTasks.has(id)))) return path;
             return '/tasks?project_id=' + encodeURIComponent(select.value);
         }
         function projectSelected(id) {
@@ -310,7 +321,7 @@
             // its host. Cancelled and failed switches never reach afterSwap.
             if (!wasTask || !hostElement?.isConnected) model.openProject(id);
             else if (options.project() === id) {
-                const path = projectPath(id);
+                const path = projectReturnPath(projectPages.get(id));
                 if (!restoreSidebarPage(path, true)) window.openVibelyNavigate(path);
                 return true;
             }
@@ -343,7 +354,7 @@
                 model.openProject(projectID);
             }
             if (hostElement?.isConnected) {
-                const path = projectPath(projectID);
+                const path = projectReturnPath(projectPages.get(projectID));
                 if (!window.workspaceNavigation?.updateRetainedURL?.(hostElement, path)) returnToPage(path);
             }
         }
@@ -451,10 +462,9 @@
         });
         function currentConversation() {
             const controller = window.openVibelyTaskWorkspaces.current();
-            const root = document.querySelector('[data-task-pane-group] [data-task-workspace-root]:not([hidden])');
-            const candidates = Array.from(document.querySelectorAll('#main-content [data-task-id][data-project-id]'));
-            const active = candidates.find(node => window.openVibelyTaskWorkspaces.get(node) === controller) || root || candidates.find(node => node.matches('#task-detail-content'));
-            if (!active?.dataset.taskId || active.closest('[hidden], [inert]') || active.querySelector('[id^="tab-chat"]')?.classList.contains('hidden')) return null;
+            const roots = Array.from(document.querySelectorAll('#main-content :is([data-task-workspace-root], #task-detail-content)'));
+            const active = controller ? roots.find(root => window.openVibelyTaskWorkspaces.get(root) === controller) : roots.find(root => !root.closest('[hidden], [inert]'));
+            if (!active?.dataset.taskId || !active.dataset.projectId || active.closest('[hidden], [inert]') || !active.querySelector('[id^="tab-chat"]')?.getClientRects().length) return null;
             return {task_id: active.dataset.taskId, project_id: active.dataset.projectId};
         }
         let dropPreview = null;
@@ -504,7 +514,9 @@
                 target = destination === undefined ? currentConversation() : destination;
                 if (target && staleDragRef(target)) return false;
             }
-            const side = target ? splitPlacement(target, x)?.side : undefined;
+            return openTabOrSplit(task, target, target ? splitPlacement(target, x)?.side : undefined);
+        }
+        function openTabOrSplit(task, target, side) {
             return confirmNavigation(() => {
                 // A task may have moved or been deleted while the dialog was open.
                 if (staleDragRef(task) || (target && staleDragRef(target))) return false;
@@ -548,7 +560,9 @@
             const project = ref?.project_id || document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]')?.dataset.taskOwnerProject;
             if (!project) return false;
             const scope = url.searchParams.get('project_id');
-            if (scope && (scope !== select.value || !window.openVibelyProjectInScope(project, scope))) return false;
+            // Mentions name the task's own project even when the sidebar shows a shared project or All Projects.
+            if (scope && !window.openVibelyProjectInScope(project, scope)) return false;
+            if (scope && scope !== select.value && !(scope === project && model.owner(id))) return false;
             url.searchParams.set('project_id', window.openVibelyProjectInScope(project, select.value) ? select.value : project);
             return confirmNavigation(() => selectSidebar(id, project, url.href, true));
         }
@@ -562,8 +576,8 @@
             if (selected().kind !== 'project' || selected().project_id !== options.project()) model.openProject(options.project());
             const ref = {task_id:id, project_id:project};
             const shown = show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href}});
-            const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) textarea[name=message]');
-            (input?.mentionEditor || input)?.focus({preventScroll:true});
+            const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) [name=message]');
+            input?.focus({preventScroll:true});
             return shown;
         }
         // Pinned and ordinary rows select the same pane. Only explicit tabs own strip entries.
@@ -765,6 +779,39 @@
             open:point=>{ menu.hidden=false; menu.setAttribute('data-menu-open',''); menu.showPopover?.(); menu.style.left=Math.max(0,Math.min(point.x,innerWidth-menu.offsetWidth))+'px';menu.style.top=Math.max(0,Math.min(point.y,innerHeight-menu.offsetHeight))+'px';menu.querySelector('button')?.focus(); },
             close:()=>{ menu.hidePopover?.();menu.removeAttribute('data-menu-open');menu.hidden=true; }
         });
+        function changeSplit(entry, change) {
+            confirmNavigation(() => {
+                // Either task may have closed while the discard dialog was open.
+                const pair = model.owner(entry.tasks[0].task_id);
+                if (pair?.id !== entry.id || pair.kind !== 'split' || !pair.tasks.some(task => task.task_id === entry.tasks[1].task_id)) return;
+                model.select(entry.id);
+                change(entry.id);
+                show(false);
+            });
+        }
+        function prepareTaskMenu(dropdown) {
+            const marker = dropdown.querySelector('template[data-tab-task]');
+            if (!marker) return;
+            const menu = marker.parentElement;
+            menu.querySelectorAll(':scope > [data-tab-group]').forEach(item => item.remove());
+            const {tabTask, tabProject, tabTitle} = marker.dataset;
+            const task = {task_id: tabTask, project_id: tabProject, title: tabTitle};
+            const entry = model.owner(tabTask);
+            if (!list.offsetWidth || !tabProject || staleDragRef(task) || entry?.kind === 'task') return;
+            const target = currentConversation();
+            const canSplit = !entry && target && target.task_id !== tabTask && !staleDragRef(target) && model.owner(target.task_id)?.kind !== 'split';
+            const items = document.getElementById('task-tab-actions').content.cloneNode(true);
+            items.querySelectorAll(entry ? '[data-tab-group="open"]' : '[data-tab-group="pair"]').forEach(item => item.remove());
+            if (!canSplit) items.querySelector('[data-tab-group="split"]').remove();
+            menu.prepend(items);
+            dropdown.__runTaskTabAction = action => {
+                if (entry) return changeSplit(entry, action === 'swap' ? model.swap : model.separate);
+                if (model.owner(tabTask) || staleDragRef(task)) return;
+                if (action === 'background') return model.openTask(task, undefined, true);
+                if (action === 'open') return openTabOrSplit(task);
+                if (canSplit && currentConversation()?.task_id === target.task_id) openTabOrSplit(task, target, action);
+            };
+        }
         function openMenu(button,x,y) {
             const entry=model.snapshot().tabs.find(tab=>tab.id===button.dataset.workspaceTab);
             if (!entry) return;
@@ -782,19 +829,9 @@
                 menu.append(item);
             }
             if (entry.kind === 'split') {
-                function changeSplit(change) {
-                    confirmNavigation(() => {
-                        // Either task may have closed while the discard dialog was open.
-                        const pair = model.owner(entry.tasks[0].task_id);
-                        if (pair?.id !== entry.id || pair.kind !== 'split' || !pair.tasks.some(task => task.task_id === entry.tasks[1].task_id)) return;
-                        model.select(entry.id);
-                        change(entry.id);
-                        show(false);
-                    });
-                }
                 // The first item receives keyboard focus. Keep the pair intact by default.
-                action('Swap sides', () => changeSplit(model.swap));
-                action('Separate tabs', () => changeSplit(model.separate));
+                action('Swap sides', () => changeSplit(entry, model.swap));
+                action('Separate tabs', () => changeSplit(entry, model.separate));
             }
             action('Close tab',()=>closeTask(entry.id));
             menuController.open({x,y});
@@ -841,7 +878,7 @@
             const pickers = Array.from(document.querySelectorAll('[data-task-server-switch]'));
             if (pickers.some(node => node.dataset.taskId === taskID)) return;
             const destination = pickers.find(node => node.dataset.taskId === targetID)?.closest('form');
-            const input = destination?.querySelector('textarea[name="message"]');
+            const input = destination?.querySelector('[name="message"]');
             const drafts = window._taskThreadDrafts;
             const from = 'task-thread-draft-' + taskID, to = 'task-thread-draft-' + targetID;
             if (drafts?.[from] && !(input?.value || drafts[to])) {
@@ -915,7 +952,7 @@
             return true;
         }
         const api = {
-            confirmAutomationDiscard,
+            confirmAutomationDiscard, prepareTaskMenu,
             activateTab(tab) {
                 const {workspaceTab, projectTab} = tab.dataset;
                 const selectTab = () => workspaceTab ? activate(workspaceTab) : options.switchProject(projectTab);
@@ -937,11 +974,11 @@
                 }
                 if (!activate(owner.id, taskID)) return false;
                 const slot = Array.from(hostElement.querySelectorAll('[data-task-pane-slot]')).find(el => el.dataset.taskPaneSlot === taskID);
-                const input = slot?.querySelector('textarea[name="message"]');
+                const input = slot?.querySelector('[name="message"]');
                 if (input?.offsetWidth) input.focus({preventScroll:true});
                 return true;
             },
-            decorate, sync, activate, projectSelected, currentConversation, drop, previewDrop, clearDropPreview, openMenu, deleteTask, revalidateProject,
+            decorate, sync, activate, projectSelected, projectReturnPath, currentConversation, drop, previewDrop, clearDropPreview, openMenu, deleteTask, revalidateProject,
             snapshot: () => model.snapshot(),
             task: id => model.snapshot().tabs.find(tab => tab.id === id && tab.kind === 'task')?.tasks[0],
             reconcileProjects(ids) {

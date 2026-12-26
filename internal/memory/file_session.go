@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/openvibely/openvibely/pkg/knowledgecache"
+	"golang.org/x/sync/semaphore"
 )
 
 var storeLocks sync.Map
@@ -17,6 +18,12 @@ var storeLocks sync.Map
 // LockStore serializes managed memory transactions, including scoped maintenance
 // operations. Resolve directory aliases so both tool surfaces use the same lock.
 func LockStore(dir string) func() {
+	lock := storeLock(dir)
+	_ = lock.Acquire(context.Background(), 1)
+	return func() { lock.Release(1) }
+}
+
+func storeLock(dir string) *semaphore.Weighted {
 	dir, _ = filepath.Abs(dir)
 	// Resolve the existing ancestor even before the first save creates the store.
 	for parent := dir; ; parent = filepath.Dir(parent) {
@@ -29,10 +36,8 @@ func LockStore(dir string) func() {
 			break
 		}
 	}
-	lock, _ := storeLocks.LoadOrStore(dir, &sync.Mutex{})
-	mu := lock.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	lock, _ := storeLocks.LoadOrStore(dir, semaphore.NewWeighted(1))
+	return lock.(*semaphore.Weighted)
 }
 
 type fileVersion struct {
@@ -64,26 +69,88 @@ func version(path string) (fileVersion, error) {
 // FileSession remembers what a maintenance model has actually read. A lock alone
 // cannot protect a model's read/think/write interval from a concurrent task save.
 type FileSession struct {
-	mu   sync.Mutex
+	once sync.Once
+	mu   *semaphore.Weighted
 	seen map[string]fileVersion
 }
 
-// Do leaves unrelated scoped files unchanged. Existing managed memory files must
-// be read in this session before mutation; stale writes require a fresh read.
-func (s *FileSession) Do(ctx context.Context, path string, write bool, operation func() error) error {
-	root := filepath.Dir(path)
-	for root != filepath.Dir(root) {
-		if filepath.Base(root) == "memories" && filepath.Base(filepath.Dir(root)) == ".openvibely" {
-			break
-		}
-		root = filepath.Dir(root)
+// Both waits share the caller's deadline. A cancelled store wait must also
+// release the session so other operations can proceed.
+func (s *FileSession) lock(ctx context.Context, root string) (func(), error) {
+	s.once.Do(func() { s.mu = semaphore.NewWeighted(1) })
+	if err := s.mu.Acquire(ctx, 1); err != nil {
+		return nil, err
 	}
-	if root == filepath.Dir(root) {
+	store := storeLock(root)
+	if err := store.Acquire(ctx, 1); err != nil {
+		s.mu.Release(1)
+		return nil, err
+	}
+	return func() {
+		store.Release(1)
+		s.mu.Release(1)
+	}, nil
+}
+
+// Read records the bytes actually read, even if an external editor replaces the
+// file before the next mutation. Unmanaged files need no version tracking.
+func (s *FileSession) Read(ctx context.Context, path string, read func() ([]byte, error)) ([]byte, error) {
+	root, err := managedMemoryRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	if root == "" {
+		return read()
+	}
+	unlock, err := s.lock(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	data, err := read()
+	if stopped := ctx.Err(); stopped != nil {
+		return nil, stopped
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	var current fileVersion
+	if err == nil {
+		current.Exists = true
+		hash := sha256.New()
+		for offset := 0; offset < len(data); {
+			end := offset + min(len(data)-offset, 256<<10)
+			hash.Write(data[offset:end])
+			if stopped := ctx.Err(); stopped != nil {
+				return nil, stopped
+			}
+			offset = end
+		}
+		hash.Sum(current.Hash[:0])
+	}
+	if s.seen == nil {
+		s.seen = make(map[string]fileVersion)
+	}
+	s.seen[path] = current
+	return data, err
+}
+
+// Mutate requires a fresh read before changing an existing managed memory file.
+func (s *FileSession) Mutate(ctx context.Context, path string, operation func() error) error {
+	root, err := managedMemoryRoot(path)
+	if err != nil {
+		return err
+	}
+	if root == "" {
 		return operation()
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	unlock := LockStore(root)
+	unlock, err := s.lock(ctx, root)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -96,13 +163,10 @@ func (s *FileSession) Do(ctx context.Context, path string, write bool, operation
 		s.seen = make(map[string]fileVersion)
 	}
 	previous, read := s.seen[path]
-	if write && ((read && previous != current) || (!read && current.Exists)) {
+	if (read && previous != current) || (!read && current.Exists) {
 		return fmt.Errorf("memory file changed or has not been read in this session: read_file %s, then retry using its current contents", path)
 	}
 	if err := operation(); err != nil {
-		if !write && !current.Exists {
-			s.seen[path] = current
-		}
 		return err
 	}
 	next, err := version(path)
@@ -110,8 +174,35 @@ func (s *FileSession) Do(ctx context.Context, path string, write bool, operation
 		return err
 	}
 	s.seen[path] = next
-	if write {
-		knowledgecache.Invalidate(root)
-	}
+	knowledgecache.Invalidate(root)
 	return nil
+}
+
+func memoryAncestor(dir string) string {
+	for ; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if filepath.Base(dir) == MemoryDirName && filepath.Base(filepath.Dir(dir)) == ".openvibely" {
+			return dir
+		}
+	}
+	return ""
+}
+
+// managedMemoryRoot recognizes both the configured memory path and directory
+// aliases into it. Atomic writes replace the leaf, so resolve only its parent.
+func managedMemoryRoot(path string) (string, error) {
+	dir := filepath.Dir(path)
+	if root := memoryAncestor(dir); root != "" {
+		return root, nil
+	}
+	resolved, err := evalSymlinksLenient(dir)
+	if err != nil {
+		return "", err
+	}
+	return memoryAncestor(resolved), nil
+}
+
+// IsManagedMemoryPath reports whether a scoped file requires memory redaction.
+func IsManagedMemoryPath(path string) (bool, error) {
+	root, err := managedMemoryRoot(path)
+	return root != "", err
 }

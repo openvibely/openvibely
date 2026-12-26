@@ -99,7 +99,7 @@ func (h *Handler) requestSkillInstallation(ctx context.Context, req contracts.Ag
 		h.broadcaster.Publish(events.TaskEvent{Type: events.SkillDependencyApproval, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: req.ExecID, PendingInputID: pending.ID, Status: "pending", Message: "Install missing skill dependencies?"})
 	}
 	if h.alertSvc != nil {
-		_ = h.alertSvc.Create(ctx, &models.Alert{ProjectID: task.ProjectID, TaskID: &task.ID, ExecutionID: &req.ExecID, Title: "Skill needs dependency installation", Message: "Answer the question in the requesting thread.", Type: models.AlertCustom, Source: "skill_dependency_approval", IdempotencyKey: "skill-dependency:" + pending.ID, DecisionState: models.AlertDecisionNotRequired})
+		_ = h.alertSvc.Create(ctx, &models.Alert{ProjectID: task.ProjectID, TaskID: &task.ID, ExecutionID: &req.ExecID, Title: "Skill needs dependency installation", Message: "Answer the question in the requesting thread.", Type: models.AlertCustom, Source: "skill_dependency_approval", IdempotencyKey: "task-question:" + pending.ID, DecisionState: models.AlertDecisionNotRequired})
 	}
 	var draining <-chan struct{}
 	if h.drainManager != nil {
@@ -185,13 +185,13 @@ func (h *Handler) answerSkillInstallationLocal(ctx context.Context, record *pers
 
 	}
 	if h.chatBroadcaster != nil {
-		h.publishChatEvent(events.ChatEvent{Type: events.ChatUserInputResolved, ProjectID: req.ProjectID, ExecID: req.ExecID, InputRequest: chatInputRequestForEvent(req)})
+		h.publishChatEvent(events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatUserInputResolved, ProjectID: req.ProjectID, ExecID: req.ExecID, InputRequest: chatInputRequestForEvent(req)})
 	}
 	execution, e := h.execRepo.GetByID(persistence.WithExecutionMetadata(ctx), req.ExecID)
 	if e == nil && execution != nil {
 		if task, e := h.taskRepo.GetByID(ctx, execution.TaskID); e == nil && task != nil {
 			if h.broadcaster != nil {
-				h.broadcaster.Publish(events.TaskEvent{Type: events.SkillDependencyApproval, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: req.ExecID, PendingInputID: req.ID, Status: "resolved"})
+				h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.SkillDependencyApproval, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: req.ExecID, PendingInputID: req.ID, Status: "resolved"})
 			}
 			if task.Category == models.CategoryChat {
 				// Reuse Chat's recovered-question handling only for a question
@@ -543,9 +543,9 @@ func (h *Handler) startInstallationContinuation(ctx context.Context, record pers
 		h.workerSvc.ClearCancellationRequested(task.ID)
 	}
 	if params.IsTaskFollowup && h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionStarted, ProjectID: task.ProjectID, TaskID: task.ID, TaskName: task.Title, ExecID: exec.ID})
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskThreadExecutionStarted, ProjectID: task.ProjectID, TaskID: task.ID, TaskName: task.Title, ExecID: exec.ID})
 	} else if !params.IsTaskFollowup && h.chatBroadcaster != nil {
-		h.publishChatEvent(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, AgentName: agent.Name})
+		h.publishChatEvent(events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatNewMessage, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, AgentName: agent.Name})
 	}
 	params.updateWorkDone = updateDone
 	if err = h.startStreamingResponse(params); err != nil {

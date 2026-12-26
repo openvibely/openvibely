@@ -37,6 +37,9 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 	automations := NewAutomationRepo(db)
 	automations.SetBroadcaster(broadcaster)
 	executions := NewExecutionRepo(db)
+	executions.broadcaster = broadcaster
+	inputs := NewThreadInputRepo(db)
+	inputs.broadcaster = broadcaster
 	executions.SetAutomationRepo(automations)
 	configs := NewLLMConfigRepo(db)
 	configs.broadcaster = broadcaster
@@ -46,6 +49,8 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 	pullRequests.SetBroadcaster(broadcaster)
 	reviews := NewReviewCommentRepo(db)
 	reviews.broadcaster = broadcaster
+	channels := NewChannelStore(db)
+	channels.broadcaster = broadcaster
 	schedules := NewScheduleRepo(db)
 	schedules.broadcaster = broadcaster
 	alerts := NewAlertRepo(db)
@@ -61,6 +66,7 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 		Attachments:          NewAttachmentRepo(db),
 		Automations:          automations,
 		ChannelTargets:       NewChannelTargetRepo(db),
+		ChannelConnections:   channels,
 		ChatAttachments:      NewChatAttachmentRepo(db),
 		ChatInputRequests:    NewChatInputRequestRepo(db),
 		DiscordAuth:          NewDiscordAuthRepo(db),
@@ -92,15 +98,13 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 		Tasks:                tasks,
 		TelegramAuth:         NewTelegramAuthRepo(db),
 		TelegramUserProjects: NewTelegramUserProjectRepo(db),
-		ThreadInputs:         NewThreadInputRepo(db),
+		ThreadInputs:         inputs,
 		Upcoming:             NewUpcomingRepo(db),
 		Usage:                NewUsageRepo(db),
 		Webhooks:             NewWebhookRepo(db),
 		Workers:              NewWorkerRepo(db),
-		XAuth:                NewXAuthRepo(db),
-		XInboundReceipts:     NewXInboundReceiptRepo(db),
+		XAuth:                &XAuthRepo{db: db, channels: channels},
 		XTaskContexts:        NewXTaskContextRepo(db),
-		XUserProjects:        NewXUserProjectRepo(db),
 		PagePlugins:          NewPagePluginRepo(db),
 		PageConversations:    NewPageConversationRepo(db),
 	}

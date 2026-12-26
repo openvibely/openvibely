@@ -13,6 +13,17 @@ import (
 
 // ---- Capability matrix tests by surface, mode, transport ----
 
+func TestRegistry_SendToTaskOptionalMode(t *testing.T) {
+	schema := Get("send_to_task").Schema
+	if !reflect.DeepEqual(schema.Required, []string{"message"}) {
+		t.Fatalf("unexpected required fields: %v", schema.Required)
+	}
+	mode := schema.Properties["mode"]
+	if mode == nil || mode.Type != "string" || !reflect.DeepEqual(mode.Enum, []any{"queue", "steer"}) {
+		t.Fatalf("unexpected mode: %+v", mode)
+	}
+}
+
 func TestRegistry_AllActionsHaveValidJSON(t *testing.T) {
 	for _, a := range Registry() {
 		var m map[string]interface{}
@@ -872,7 +883,7 @@ func TestRegistry_SwitchProjectChannelSurfaces(t *testing.T) {
 		t.Fatal("missing switch_project")
 	}
 	for _, s := range AllSurfaces {
-		want := s != SurfaceWeb && s != SurfaceAPI
+		want := s != SurfaceWeb && s != SurfaceAPI && s != SurfaceX
 		if surfaceAllowed(*def, s) != want {
 			t.Errorf("switch_project availability for %s, want %v", s, want)
 		}

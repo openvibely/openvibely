@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 
@@ -34,18 +35,12 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 		inspector = newAgentInspector(s.agentRepo, s.lifecycleRepo, nil)
 	}
 	turn := lifecycleTurnFromContext(ctx)
-	buildReaders := func(callCtx context.Context) *llmcontracts.RuntimeTools {
-		// Rebuild the authorized scopes together so project overrides and newly
-		// created skills take effect before the next read in this execution.
-		catalog, err := agentskills.BuildAgentCatalog(task.ID, s.globalSkillRoot, projectRoot, agent.Key)
-		if err != nil {
-			catalog = agentskills.NewCatalog(task.ID, nil)
-		}
+	library := agentExplicitlyAllowsAnyTool(agent, "skills_list", "agent_list", "agent_view")
+	buildReaders := func(catalog *agentskills.Catalog) *llmcontracts.RuntimeTools {
 		// Scheduled curation inspects skill instructions; it does not activate
 		// their dependencies or wait for permission to install document tools.
 		var readers *llmcontracts.RuntimeTools
-		if agentExplicitlyAllowsAnyTool(agent, "skills_list", "agent_list", "agent_view") {
-			catalog = mergeSkillCatalogs(task.ID+":skill-tools", s.standaloneSkillCatalog(task, projectRoot), catalog)
+		if library {
 			readers = agentskills.FilteredSkillRuntimeTools(catalog, s.globalSkillRoot, projectRoot, inspector, func(path string) bool {
 				return curatorMayInspectSkill(s.globalSkillRoot, path)
 			})
@@ -54,7 +49,22 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 		}
 		return s.instrumentSkillRuntimeTools(readers, catalog, skillAnalyticsContext{ProjectID: task.ProjectID, TaskID: task.ID, ThreadID: turnThreadID(task.ID, turn), AgentID: agent.ID, Source: models.SkillEventSourceManual, Surface: skillAnalyticsSurface(task, turn)})
 	}
-	readers := refreshingSkillReaders(buildReaders(ctx), buildReaders)
+	// Register definitions even if the first catalog lookup fails. Each call
+	// reloads both authorized scopes so retries see the current overrides.
+	readers := refreshingSkillReaders(buildReaders(agentskills.NewCatalog(task.ID, nil)), func(callCtx context.Context) (*llmcontracts.RuntimeTools, error) {
+		catalog, err := agentskills.BuildAgentCatalogContext(callCtx, task.ID, s.globalSkillRoot, projectRoot, agent.Key)
+		if err != nil {
+			return nil, err
+		}
+		if library {
+			standalone, err := agentskills.BuildCatalogContext(callCtx, task.ID+":standalone-skills", s.globalSkillRoot, projectRoot)
+			if err != nil {
+				return nil, err
+			}
+			catalog = mergeSkillCatalogs(task.ID+":skill-tools", standalone, catalog)
+		}
+		return buildReaders(catalog), nil
+	})
 	var writers []*llmcontracts.RuntimeTools
 	if agentExplicitlyAllowsTool(agent, "skill_manage") || agentExplicitlyAllowsTool(agent, "skill_import") || agentExplicitlyAllowsTool(agent, "agent_skill_manage") {
 		importer := s.agentSkillImporter(task)
@@ -92,17 +102,6 @@ func curatorMayInspectSkill(globalRoot, skillPath string) bool {
 	return !builtinskills.IsBundledFileFold(rel)
 }
 
-func (s *LLMService) standaloneSkillCatalog(task models.Task, projectRoot string) *agentskills.Catalog {
-	if s == nil {
-		return nil
-	}
-	catalog, err := agentskills.BuildCatalog(task.ID+":standalone-skills", s.globalSkillRoot, projectRoot)
-	if err != nil {
-		return nil
-	}
-	return catalog
-}
-
 func mergeSkillCatalogs(turnID string, catalogs ...*agentskills.Catalog) *agentskills.Catalog {
 	var entries []agentskills.Entry
 	for _, catalog := range catalogs {
@@ -110,9 +109,6 @@ func mergeSkillCatalogs(turnID string, catalogs ...*agentskills.Catalog) *agents
 			continue
 		}
 		entries = append(entries, catalog.Entries()...)
-	}
-	if len(entries) == 0 {
-		return nil
 	}
 	return agentskills.NewCatalog(turnID, entries)
 }
@@ -154,7 +150,7 @@ func agentExplicitlyAllowsTool(agent *models.Agent, name string) bool {
 // refreshingSkillReaders shares per-call catalog refresh across main turns and
 // maintenance. The factory owns scope and analytics; the outer runtime retains
 // its definitions and permission filters.
-func refreshingSkillReaders(initial *llmcontracts.RuntimeTools, build func(context.Context) *llmcontracts.RuntimeTools) *llmcontracts.RuntimeTools {
+func refreshingSkillReaders(initial *llmcontracts.RuntimeTools, build func(context.Context) (*llmcontracts.RuntimeTools, error)) *llmcontracts.RuntimeTools {
 	if initial == nil {
 		return nil
 	}
@@ -166,7 +162,21 @@ func refreshingSkillReaders(initial *llmcontracts.RuntimeTools, build func(conte
 		if err := ctx.Err(); err != nil {
 			return "", true, true, err
 		}
-		current := build(ctx)
+		// Only skill_view resolves a handle through the catalog. The list and
+		// agent tools inspect their own sources directly.
+		if !strings.EqualFold(strings.TrimSpace(name), "skill_view") {
+			return initial.Executor(ctx, name, input)
+		}
+		current, err := build(ctx)
+		if ctx.Err() != nil {
+			return "", true, true, ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "Skill catalog refresh timed out. Retry the request.", true, true, nil
+		}
+		if err != nil {
+			return "Skill catalog refresh failed. Retry the request.", true, true, nil
+		}
 		if current == nil || current.Executor == nil {
 			return "Skill reader unavailable", true, true, nil
 		}

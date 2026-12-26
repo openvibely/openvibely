@@ -534,6 +534,11 @@ func (r *AutomationRepo) ClaimScheduledOccurrence(ctx context.Context, schedule 
 		return nil, nil, persistence.ErrAutomationScheduleChanged
 	}
 
+	nextRun, err = currentScheduleNextRun(ctx, conn, schedule, now)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	if existing, dispatch, err := loadInvocationForOccurrence(ctx, conn, schedule.ID, occurrenceKey); err != nil {
 		return nil, nil, err
 	} else if existing != nil {
@@ -645,9 +650,17 @@ func (r *AutomationRepo) ClaimScheduledOccurrence(ctx context.Context, schedule 
 	if changed != 1 {
 		return nil, nil, persistence.ErrAutomationScheduleChanged
 	}
+	var reactivated *models.TaskGoal
+	if dispatch != nil {
+		reactivated, err = reactivateRecurringGoal(ctx, conn, schedule.ID, taskID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return nil, nil, err
 	}
+	publishRecurringGoal(ctx, r.broadcaster, owner.ProjectID, reactivated)
 	automationobs.Event("automation.invocation.created",
 		automationobs.String("project_id", owner.ProjectID), automationobs.String("automation_id", owner.AutomationID),
 		automationobs.String("version_id", owner.VersionID), automationobs.String("invocation_id", invocation.ID),
@@ -2774,30 +2787,35 @@ func (r *AutomationRepo) AcquireGitHubIssueDedupLease(ctx context.Context, proje
 }
 
 func (r *AutomationRepo) MarkGitHubIssueDedupDispatched(ctx context.Context, projectID, repositoryFullName, titleFingerprint, ownerToken string) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		return markGitHubIssueDedupDispatched(ctx, tx, projectID, repositoryFullName, titleFingerprint, ownerToken)
+	})
+}
+
+func markGitHubIssueDedupDispatched(ctx context.Context, tx sqlExecutor, projectID, repositoryFullName, titleFingerprint, ownerToken string) error {
 	projectID = strings.TrimSpace(projectID)
 	repositoryFullName = strings.ToLower(strings.TrimSpace(repositoryFullName))
 	titleFingerprint = strings.TrimSpace(titleFingerprint)
 	ownerToken = strings.TrimSpace(ownerToken)
-	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		var encoded string
-		if err := tx.QueryRowContext(ctx, `SELECT projection_source_json FROM automation_github_issue_dedup_leases WHERE project_id=? AND repository_full_name=? AND title_fingerprint=? AND owner_token=? AND mutation_state='reserved' AND created_issue_number IS NULL`, projectID, repositoryFullName, titleFingerprint, ownerToken).Scan(&encoded); err != nil {
-			return err
-		}
-		var source persistence.AutomationGitHubIssueDedupSource
-		if err := json.Unmarshal([]byte(encoded), &source); err != nil {
-			return err
-		}
-		if err := authorizeGitHubIssueDedupSource(ctx, tx, projectID, source); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE automation_github_issue_dedup_leases SET mutation_state='dispatched',updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND repository_full_name=? AND title_fingerprint=? AND owner_token=?`, projectID, repositoryFullName, titleFingerprint, ownerToken); err != nil {
-			return err
-		}
-		if actor, ok := models.PrincipalFromContext(ctx); ok {
-			return projectAudit(ctx, tx, projectID, actor.UserID, "automation.github_issue_dispatched", source.ExecutionID, `{}`)
-		}
-		return nil
-	})
+
+	var encoded string
+	if err := tx.QueryRowContext(ctx, `SELECT projection_source_json FROM automation_github_issue_dedup_leases WHERE project_id=? AND repository_full_name=? AND title_fingerprint=? AND owner_token=? AND mutation_state='reserved' AND created_issue_number IS NULL`, projectID, repositoryFullName, titleFingerprint, ownerToken).Scan(&encoded); err != nil {
+		return err
+	}
+	var source persistence.AutomationGitHubIssueDedupSource
+	if err := json.Unmarshal([]byte(encoded), &source); err != nil {
+		return err
+	}
+	if err := authorizeGitHubIssueDedupSource(ctx, tx, projectID, source); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE automation_github_issue_dedup_leases SET mutation_state='dispatched',updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND repository_full_name=? AND title_fingerprint=? AND owner_token=?`, projectID, repositoryFullName, titleFingerprint, ownerToken); err != nil {
+		return err
+	}
+	if actor, ok := models.PrincipalFromContext(ctx); ok {
+		return projectAudit(ctx, tx, projectID, actor.UserID, "automation.github_issue_dispatched", source.ExecutionID, `{}`)
+	}
+	return nil
 }
 
 func (r *AutomationRepo) CompleteGitHubIssueDedupLease(ctx context.Context, projectID, repositoryFullName, titleFingerprint, ownerToken string, issueNumber int) error {
@@ -2853,11 +2871,18 @@ func (r *AutomationRepo) ReleaseGitHubIssueDedupLease(ctx context.Context, proje
 	repositoryFullName = strings.ToLower(strings.TrimSpace(repositoryFullName))
 	titleFingerprint = strings.TrimSpace(titleFingerprint)
 	ownerToken = strings.TrimSpace(ownerToken)
+	// Ordinary releases must never clear a dispatched or completed issue.
+	state := "reserved"
+	if d := persistence.IssueDispatch(ctx); d != nil && d.Dispatched && d.ConfirmedUnsent &&
+		d.Project == projectID && strings.EqualFold(d.Repository, repositoryFullName) &&
+		d.Fingerprint == titleFingerprint && d.Claim.OwnerToken == ownerToken {
+		state = "dispatched"
+	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var encoded string
 		err := tx.QueryRowContext(ctx, `SELECT projection_source_json FROM automation_github_issue_dedup_leases
    WHERE project_id=? AND repository_full_name=? AND title_fingerprint=? AND owner_token=?
-   AND mutation_state='reserved' AND created_issue_number IS NULL`, projectID, repositoryFullName, titleFingerprint, ownerToken).Scan(&encoded)
+   AND mutation_state=? AND created_issue_number IS NULL`, projectID, repositoryFullName, titleFingerprint, ownerToken, state).Scan(&encoded)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("GitHub issue duplicate lease is not releasable by this owner")
 		}

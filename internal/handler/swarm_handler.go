@@ -7,6 +7,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 // GetSwarm returns a swarm parent and its child task summary.
@@ -102,6 +103,21 @@ var actSwarmFollowup = defineAction("swarm.followup", ownTaskRef[swarmFollowupAr
 	return nil, statusErr(http.StatusBadRequest, "task is not part of a swarm")
 })
 
+const reviewerMessageConflict = "Wait for the merger to finish before messaging the reviewer."
+
+func swarmNotReadyMessage(role models.SwarmRole, err error) string {
+	if errors.Is(err, persistence.ErrSwarmRoleStopped) {
+		if role == models.SwarmRoleReviewer {
+			return "Rerun the reviewer before sending follow-ups."
+		}
+		return "Rerun the merger before sending follow-ups."
+	}
+	if role == models.SwarmRoleReviewer {
+		return "Cannot start reviewer. Workers still have unfinished or queued work."
+	}
+	return "Cannot start merger. Workers or the reviewer still have unfinished or queued work."
+}
+
 func (h *Handler) acceptSwarmChildFollowup(ctx context.Context, task *models.Task, message, agentID string) (map[string]string, error) {
 	agent, err := h.selectAgent(ctx, agentID, message, false)
 	if err != nil {
@@ -121,6 +137,12 @@ func (h *Handler) acceptSwarmChildFollowup(ctx context.Context, task *models.Tas
 		FatalQueueCareError: true,
 	})
 	if err != nil {
+		if errors.Is(err, persistence.ErrSwarmMergerRunning) {
+			return nil, statusErr(http.StatusConflict, reviewerMessageConflict)
+		}
+		if errors.Is(err, persistence.ErrSwarmNotReady) {
+			return nil, statusErr(http.StatusConflict, swarmNotReadyMessage(task.SwarmRole, err))
+		}
 		if admissionErr, ok := err.(*taskFollowupAdmissionError); ok {
 			switch admissionErr.Op {
 			case taskFollowupAdmissionOpActiveCheck:
@@ -148,7 +170,7 @@ func (h *Handler) acceptSwarmChildFollowup(ctx context.Context, task *models.Tas
 	}
 	exec := admission.Execution
 	task = admission.Task
-	if err := h.startDirectTaskFollowup(task, streamingResponseParams{
+	if err := h.startDirectTaskFollowup(ctx, task, streamingResponseParams{
 		PrincipalID:      principalIDFromContext(ctx),
 		ExecID:           exec.ID,
 		TaskID:           task.ID,

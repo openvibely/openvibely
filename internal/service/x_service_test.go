@@ -4,13 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/openvibely/openvibely/internal/testutil/storefixture"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -20,41 +16,11 @@ import (
 	"golang.org/x/net/idna"
 )
 
-type fakeXAPI struct {
-	mu           sync.Mutex
-	me           XUser
-	mentions     xMentionsResponse
-	mentionsErr  error
-	mentionsFunc func(context.Context, string, string, string) (xMentionsResponse, error)
-	posted       []string
-	postErr      error
-}
-
-func (f *fakeXAPI) Me(context.Context) (XUser, error) { return f.me, nil }
-func (f *fakeXAPI) Mentions(ctx context.Context, userID, sinceID, pagination string) (xMentionsResponse, error) {
-	if f.mentionsFunc != nil {
-		return f.mentionsFunc(ctx, userID, sinceID, pagination)
-	}
-	return f.mentions, f.mentionsErr
-}
-func (f *fakeXAPI) Post(_ context.Context, text, reply string) (string, error) {
-	f.mu.Lock()
-	f.posted = append(f.posted, reply+"|"+text)
-	f.mu.Unlock()
-	return "posted", f.postErr
-}
-
-func (f *fakeXAPI) Posts() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.posted...)
-}
-
-func setupXServiceTest(t testing.TB) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, persistence.XUserProjectStore, *models.Project, *models.Project) {
+func setupXServiceTest(t testing.TB) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, *models.Project, *models.Project) {
 	return setupXServiceTestWithStores(t, teststores.New(t))
 }
 
-func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, persistence.XUserProjectStore, *models.Project, *models.Project) {
+func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, *models.Project, *models.Project) {
 	ctx := context.Background()
 	projects := db.Projects
 	p1 := &models.Project{Name: "One"}
@@ -62,11 +28,8 @@ func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Cont
 	require.NoError(t, projects.Create(ctx, p1))
 	require.NoError(t, projects.Create(ctx, p2))
 	settings := db.Settings
-	require.NoError(t, settings.SetMany(ctx, map[string]string{XSettingAccountID: "bot", XSettingSinceID: ""}))
 	auth := db.XAuth
-	selections := db.XUserProjects
 	svc := NewXService(
-		XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"},
 		settings,
 		projects,
 		db.LLMConfigs,
@@ -75,689 +38,8 @@ func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Cont
 		db.Schedules,
 		nil,
 	)
-	svc.SetRepositories(auth, selections, db.XTaskContexts, db.XInboundReceipts, db.ThreadInputs)
-	return ctx, svc, settings, auth, selections, p1, p2
-}
-
-func setupXBatchService(t testing.TB, db *teststores.Env, counter storefixture.IOCounter, mentionsPerPage, pages int) (context.Context, *XService, persistence.SettingsStore) {
-	ctx, svc, settings, auth, selections, project, _ := setupXServiceTestWithStores(t, db)
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "author"}))
-	require.NoError(t, selections.SetUserProject(ctx, "author", project.ID))
-	require.NoError(t, settings.Set(ctx, XSettingConfigurationID, "generation"))
-	svc.SetConfigurationID("generation")
-	api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-	api.mentionsFunc = xMentionBatchFunc(mentionsPerPage, pages)
-	svc.SetAPI(api)
-	svc.me = api.me
-	counter.Reset()
-	return ctx, svc, settings
-}
-
-func xMentionBatchFunc(mentionsPerPage, pages int) func(context.Context, string, string, string) (xMentionsResponse, error) {
-	return func(_ context.Context, _, _, pagination string) (xMentionsResponse, error) {
-		pageIndex := 0
-		if pagination != "" {
-			if _, err := fmt.Sscanf(pagination, "page-%d", &pageIndex); err != nil {
-				return xMentionsResponse{}, fmt.Errorf("parse X test pagination token %q: %w", pagination, err)
-			}
-		}
-		if pageIndex < 0 || pageIndex >= pages {
-			return xMentionsResponse{}, fmt.Errorf("unexpected X test page index %d", pageIndex)
-		}
-		response := xMentionsResponse{}
-		response.Meta.NewestID = fmt.Sprintf("%d", mentionsPerPage*pages)
-		if pageIndex+1 < pages {
-			response.Meta.NextToken = fmt.Sprintf("page-%d", pageIndex+1)
-		}
-		start := pageIndex*mentionsPerPage + 1
-		response.Data = make([]XTweet, 0, mentionsPerPage)
-		for i := 0; i < mentionsPerPage; i++ {
-			id := fmt.Sprintf("%d", start+i)
-			response.Data = append(response.Data, XTweet{ID: id, Text: "@openvibely", AuthorID: "author", ConversationID: "conversation-" + id})
-		}
-		return response, nil
-	}
-}
-
-func xPollBatchProfileList() []xPollBatchProfile {
-	return []xPollBatchProfile{
-		{name: "1", mentionsPerPage: 1, pages: 1},
-		{name: "10", mentionsPerPage: 10, pages: 1},
-		{name: "100", mentionsPerPage: 100, pages: 1},
-		{name: "paginated-1000", mentionsPerPage: 100, pages: 10},
-	}
-}
-
-type xPollBatchProfile struct {
-	name            string
-	mentionsPerPage int
-	pages           int
-}
-
-func xPollBatchStatements(t testing.TB, profile xPollBatchProfile) (storefixture.IOStats, string) {
-	t.Helper()
-	db := teststores.New(t, teststores.WithIOCounting())
-	counter := db.IO
-	ctx, svc, settings := setupXBatchService(t, db, counter, profile.mentionsPerPage, profile.pages)
-	counter.SetEnabled(true)
-	err := svc.pollOnce(ctx)
-	counter.SetEnabled(false)
-	require.NoError(t, err)
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	return counter.Snapshot(), cursor
-}
-
-func TestXPollUsesOneConfigurationSnapshotPerBatch(t *testing.T) {
-	for _, profile := range xPollBatchProfileList() {
-		t.Run(profile.name, func(t *testing.T) {
-			statements, cursor := xPollBatchStatements(t, profile)
-			mentions := profile.mentionsPerPage * profile.pages
-			wantCursor := fmt.Sprintf("%d", mentions)
-
-			require.Equal(t, 1, statements.SettingsSnapshotReads, "X polling should load one settings snapshot per batch")
-			if mentions == 100 {
-				require.Equal(t, 1110, statements.Requests, "the 100-mention batch should use the bounded SQL operation count")
-			}
-			require.Equal(t, wantCursor, cursor)
-		})
-	}
-}
-
-type xPollBatchFixture struct {
-	ctx      context.Context
-	svc      *XService
-	settings persistence.SettingsStore
-	counter  storefixture.IOCounter
-}
-
-func newXPollBatchFixture(t testing.TB, profile xPollBatchProfile) *xPollBatchFixture {
-	t.Helper()
-	db := teststores.New(t, teststores.WithIOCounting())
-	counter := db.IO
-	ctx, svc, settings := setupXBatchService(t, db, counter, profile.mentionsPerPage, profile.pages)
-	return &xPollBatchFixture{ctx: ctx, svc: svc, settings: settings, counter: counter}
-}
-
-func resetXPollBatchFixture(t testing.TB, fixture *xPollBatchFixture) {
-	t.Helper()
-	fixture.counter.SetEnabled(false)
-	require.NoError(t, fixture.settings.Set(fixture.ctx, XSettingSinceID, ""))
-	fixture.counter.Reset()
-}
-
-func warmXPollBatchFixture(t testing.TB, fixture *xPollBatchFixture) {
-	t.Helper()
-	require.NoError(t, fixture.svc.pollOnce(fixture.ctx))
-	resetXPollBatchFixture(t, fixture)
-}
-
-func BenchmarkXPollBatch(b *testing.B) {
-	for _, profile := range xPollBatchProfileList() {
-		b.Run(profile.name, func(b *testing.B) {
-			fixture := newXPollBatchFixture(b, profile)
-			warmXPollBatchFixture(b, fixture)
-			resetXPollBatchFixture(b, fixture)
-			fixture.counter.SetEnabled(true)
-			err := fixture.svc.pollOnce(fixture.ctx)
-			fixture.counter.SetEnabled(false)
-			require.NoError(b, err)
-			statements := fixture.counter.Snapshot()
-			require.Equal(b, 1, statements.SettingsSnapshotReads)
-
-			b.ReportAllocs()
-			b.ResetTimer()
-			b.ReportMetric(float64(statements.Requests), "backend-requests/op")
-			b.ReportMetric(float64(statements.SettingsSnapshotReads), "settings-snapshots/op")
-			for i := 0; i < b.N; i++ {
-				if err := fixture.svc.pollOnce(fixture.ctx); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-	}
-}
-
-type xProjectResolutionFixture struct {
-	ctx       context.Context
-	counter   storefixture.IOCounter
-	svc       *XService
-	projectID string
-}
-
-func newXProjectResolutionFixture(tb testing.TB, projectCount int) xProjectResolutionFixture {
-	tb.Helper()
-	db := teststores.New(tb, teststores.WithIOCounting())
-	counter := db.IO
-	ctx := context.Background()
-	projectRepo := db.Projects
-	existingProjects, err := projectRepo.List(ctx)
-	require.NoError(tb, err)
-	existingProjectCount := len(existingProjects)
-	if existingProjectCount >= projectCount {
-		tb.Fatalf("fixture already has %d projects, cannot create exact %d-project fixture", existingProjectCount, projectCount)
-	}
-	var lastProject *models.Project
-	for i := existingProjectCount; i < projectCount; i++ {
-		project := &models.Project{Name: fmt.Sprintf("X benchmark project %04d", i)}
-		if err := projectRepo.Create(ctx, project); err != nil {
-			tb.Fatalf("create benchmark project %d: %v", i, err)
-		}
-		lastProject = project
-	}
-	authRepo := db.XAuth
-	if err := authRepo.Create(ctx, &models.XAuthorizedUser{ProjectID: lastProject.ID, XUserID: "benchmark-author"}); err != nil {
-		tb.Fatalf("authorize benchmark user: %v", err)
-	}
-	selectionRepo := db.XUserProjects
-	svc := NewXService(XCredentials{}, db.Settings, projectRepo, nil, nil, nil, nil, nil)
-	svc.SetRepositories(authRepo, selectionRepo, nil, nil, nil)
-	return xProjectResolutionFixture{
-		ctx:       ctx,
-		counter:   counter,
-		svc:       svc,
-		projectID: lastProject.ID,
-	}
-}
-
-func TestXProjectForUserUsesBoundedUserKeyedAuthorizationLookup(t *testing.T) {
-	fixture := newXProjectResolutionFixture(t, 100)
-	counter := fixture.counter
-
-	counter.Reset()
-	counter.SetEnabled(true)
-	for i := 0; i < 2; i++ {
-		projectID, err := fixture.svc.projectForUser(fixture.ctx, "benchmark-author")
-		require.NoError(t, err)
-		require.Equal(t, fixture.projectID, projectID)
-	}
-	counter.SetEnabled(false)
-
-	statements := counter.Snapshot()
-	require.Equal(t, 4, statements.Requests)
-	require.Zero(t, statements.ProjectCatalogReads)
-}
-
-func TestXProjectForUserPreservesExplicitSelectionAndOrderedFallback(t *testing.T) {
-	db := teststores.New(t)
-	ctx := context.Background()
-	projects := db.Projects
-	defaultProject := &models.Project{Name: "Zulu"}
-	nameOrderedProject := &models.Project{Name: "Alpha"}
-	otherProject := &models.Project{Name: "Bravo"}
-	for _, project := range []*models.Project{defaultProject, nameOrderedProject, otherProject} {
-		require.NoError(t, projects.Create(ctx, project))
-	}
-	require.NoError(t, db.Fixtures.SetProjectDefault(ctx, defaultProject.ID, true))
-
-	auth := db.XAuth
-	selections := db.XUserProjects
-	svc := NewXService(XCredentials{}, db.Settings, projects, nil, nil, nil, nil, nil)
-	svc.SetRepositories(auth, selections, nil, nil, nil)
-
-	nameOrderedAuth := &models.XAuthorizedUser{ProjectID: nameOrderedProject.ID, XUserID: "author"}
-	otherAuth := &models.XAuthorizedUser{ProjectID: otherProject.ID, XUserID: "author"}
-	for _, user := range []*models.XAuthorizedUser{nameOrderedAuth, otherAuth} {
-		require.NoError(t, auth.Create(ctx, user))
-	}
-	projectID, err := svc.projectForUser(ctx, "author")
-	require.NoError(t, err)
-	require.Equal(t, nameOrderedProject.ID, projectID)
-
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: defaultProject.ID, XUserID: "author"}))
-	projectID, err = svc.projectForUser(ctx, "author")
-	require.NoError(t, err)
-	require.Equal(t, defaultProject.ID, projectID)
-
-	require.NoError(t, selections.SetUserProject(ctx, "author", otherProject.ID))
-	projectID, err = svc.projectForUser(ctx, "author")
-	require.NoError(t, err)
-	require.Equal(t, otherProject.ID, projectID)
-
-	require.NoError(t, auth.Delete(ctx, otherProject.ID, otherAuth.ID))
-	projectID, err = svc.projectForUser(ctx, "author")
-	require.NoError(t, err)
-	require.Equal(t, defaultProject.ID, projectID)
-
-	projectID, err = svc.projectForUser(ctx, "unauthorized")
-	require.NoError(t, err)
-	require.Empty(t, projectID)
-}
-
-func BenchmarkXProjectForUserResolution(b *testing.B) {
-	for _, projectCount := range []int{100, 1000} {
-		b.Run(fmt.Sprintf("%d_projects", projectCount), func(b *testing.B) {
-			fixture := newXProjectResolutionFixture(b, projectCount)
-			benchmarkXProjectResolution(b, fixture.counter, fixture.projectID, func() (string, error) {
-				return fixture.svc.projectForUser(fixture.ctx, "benchmark-author")
-			})
-		})
-	}
-}
-
-func benchmarkXProjectResolution(b *testing.B, counter storefixture.IOCounter, want string, resolve func() (string, error)) {
-	b.Helper()
-	counter.Reset()
-	counter.SetEnabled(true)
-	got, err := resolve()
-	counter.SetEnabled(false)
-	if err != nil {
-		b.Fatalf("warm resolution: %v", err)
-	}
-	if got != want {
-		b.Fatalf("warm resolution project = %q, want %q", got, want)
-	}
-	statementCount := counter.Snapshot().Requests
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		got, err := resolve()
-		if err != nil {
-			b.Fatalf("resolve project: %v", err)
-		}
-		if got != want {
-			b.Fatalf("resolved project = %q, want %q", got, want)
-		}
-	}
-	b.ReportMetric(float64(statementCount), "sql_statements/op")
-}
-func TestXRuntimeProjectSwitchRequiresTargetAuthorizationAndPersists(t *testing.T) {
-	ctx, svc, _, auth, selections, p1, p2 := setupXServiceTest(t)
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123"}))
-	runtime := svc.runtimeTools("caller-task", p1.ID, "bot", "123", "conv", "tweet", "alice")
-
-	output, handled, isError, err := runtime.Executor(ctx, "switch_project", []byte(`{"project":"Two"}`))
-	require.True(t, handled)
-	require.True(t, isError)
-	require.Error(t, err)
-	require.Contains(t, output+err.Error(), "authorized")
-	selected, err := selections.GetUserProject(ctx, "123")
-	require.NoError(t, err)
-	require.Empty(t, selected)
-
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: p2.ID, XUserID: "123"}))
-	output, handled, isError, err = runtime.Executor(ctx, "switch_project", []byte(`{"project":"Two"}`))
-	require.True(t, handled)
-	require.False(t, isError)
-	require.NoError(t, err)
-	require.Contains(t, output, "Two")
-	selected, err = selections.GetUserProject(ctx, "123")
-	require.NoError(t, err)
-	require.Equal(t, p2.ID, selected)
-}
-
-func TestXPollPersistsContinuationWithoutAdvancingCursor(t *testing.T) {
-	ctx, svc, settings, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{me: XUser{ID: "bot"}}
-	api.mentions.Meta.NewestID = "100"
-	api.mentions.Meta.NextToken = "more"
-	svc.SetAPI(api)
-	svc.me = api.me
-
-	require.NoError(t, svc.pollOnce(ctx))
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Empty(t, cursor)
-	stateJSON, err := settings.Get(ctx, XSettingPaginationState)
-	require.NoError(t, err)
-	var state xMentionPaginationState
-	require.NoError(t, json.Unmarshal([]byte(stateJSON), &state))
-	require.Equal(t, "bot", state.AccountID)
-	require.Equal(t, "", state.ConfigurationID)
-	require.Empty(t, state.SinceID)
-	require.Equal(t, "100", state.TargetID)
-	require.Equal(t, "more", state.NextToken)
-}
-
-func TestXPollResumesLargeBacklogAcrossRestartAndFetchesNewMentions(t *testing.T) {
-	ctx, svc, settings, auth, selections, project, _ := setupXServiceTest(t)
-	require.NoError(t, settings.Set(ctx, XSettingConfigurationID, "generation"))
-	svc.SetConfigurationID("generation")
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "author"}))
-
-	var requests []struct {
-		sinceID    string
-		pagination string
-	}
-	api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-	api.mentionsFunc = func(_ context.Context, _, sinceID, pagination string) (xMentionsResponse, error) {
-		requests = append(requests, struct {
-			sinceID    string
-			pagination string
-		}{sinceID: sinceID, pagination: pagination})
-		response := xMentionsResponse{}
-		switch sinceID {
-		case "":
-			pageIndex := 0
-			if pagination != "" {
-				if _, err := fmt.Sscanf(pagination, "page-%d", &pageIndex); err != nil {
-					return xMentionsResponse{}, fmt.Errorf("parse pagination token %q: %w", pagination, err)
-				}
-			}
-			if pageIndex < 0 || pageIndex >= 12 {
-				return xMentionsResponse{}, fmt.Errorf("unexpected backlog page %d", pageIndex)
-			}
-			response.Meta.NewestID = "12"
-			if pageIndex+1 < 12 {
-				response.Meta.NextToken = fmt.Sprintf("page-%d", pageIndex+1)
-			}
-			id := fmt.Sprintf("%d", pageIndex+1)
-			response.Data = []XTweet{{ID: id, Text: "@openvibely", AuthorID: "author", ConversationID: "conversation-" + id}}
-		case "12":
-			// A new mention arrived while the saved continuation was being drained.
-			response.Meta.NewestID = "13"
-			response.Data = []XTweet{{ID: "13", Text: "@openvibely", AuthorID: "author", ConversationID: "conversation-13"}}
-		case "13":
-			// No additional mentions remain.
-		default:
-			return xMentionsResponse{}, fmt.Errorf("unexpected X since_id %q", sinceID)
-		}
-		return response, nil
-	}
-	svc.SetAPI(api)
-	svc.me = api.me
-
-	require.NoError(t, svc.pollOnce(ctx))
-	require.Len(t, requests, xMaxMentionPages)
-	for i, request := range requests {
-		require.Empty(t, request.sinceID)
-		wantToken := ""
-		if i > 0 {
-			wantToken = fmt.Sprintf("page-%d", i)
-		}
-		require.Equal(t, wantToken, request.pagination)
-	}
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Empty(t, cursor, "the cursor must remain at the old position while pages are outstanding")
-	stateJSON, err := settings.Get(ctx, XSettingPaginationState)
-	require.NoError(t, err)
-	var state xMentionPaginationState
-	require.NoError(t, json.Unmarshal([]byte(stateJSON), &state))
-	require.Equal(t, "page-10", state.NextToken)
-	require.Equal(t, "12", state.TargetID)
-
-	// Rebuild the service over the same repositories to model a process restart.
-	restarted := NewXService(svc.credentials, settings, svc.projectRepo, svc.llmConfigRepo, svc.taskRepo, svc.execRepo, svc.scheduleRepo, svc.taskSvc)
-	restarted.SetRepositories(auth, selections, svc.taskContextRepo, svc.receiptRepo, svc.threadInputRepo)
-	restarted.SetConfigurationID("generation")
-	restarted.me = api.me
-	restarted.SetAPI(api)
-	require.NoError(t, restarted.pollOnce(ctx))
-	require.Len(t, requests, 12)
-	require.Equal(t, "page-10", requests[10].pagination, "restart must resume at the first unprocessed page")
-	require.Equal(t, "page-11", requests[11].pagination)
-	cursor, err = settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Equal(t, "12", cursor)
-	stateJSON, err = settings.Get(ctx, XSettingPaginationState)
-	require.NoError(t, err)
-	require.Empty(t, stateJSON)
-
-	// The next since_id query finds the mention that arrived during recovery.
-	require.NoError(t, restarted.pollOnce(ctx))
-	require.Len(t, requests, 13)
-	require.Equal(t, "12", requests[12].sinceID)
-	require.Empty(t, requests[12].pagination)
-	cursor, err = settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Equal(t, "13", cursor)
-	for id := 1; id <= 13; id++ {
-		claim, err := svc.receiptRepo.Claim(ctx, fmt.Sprintf("%d", id), project.ID, svc.now(), xReceiptLease)
-		require.NoError(t, err)
-		require.Equal(t, persistence.XReceiptCompleted, claim.Result)
-	}
-}
-
-func TestXPollIgnoresContinuationFromReplacedConfiguration(t *testing.T) {
-	ctx, svc, settings, _, _, _, _ := setupXServiceTest(t)
-	require.NoError(t, settings.SetMany(ctx, map[string]string{
-		XSettingConfigurationID: "new-generation",
-		XSettingSinceID:         "50",
-		XSettingPaginationState: `{"account_id":"bot","configuration_id":"old-generation","since_id":"50","target_id":"99","next_token":"stale-token"}`,
-	}))
-	svc.SetConfigurationID("new-generation")
-	svc.me = XUser{ID: "bot"}
-	var gotPagination string
-	api := &fakeXAPI{me: svc.me, mentionsFunc: func(_ context.Context, _, sinceID, pagination string) (xMentionsResponse, error) {
-		require.Equal(t, "50", sinceID)
-		gotPagination = pagination
-		var response xMentionsResponse
-		response.Meta.NewestID = "60"
-		return response, nil
-	}}
-	svc.SetAPI(api)
-
-	require.NoError(t, svc.pollOnce(ctx))
-	require.Empty(t, gotPagination)
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Equal(t, "60", cursor)
-	state, err := settings.Get(ctx, XSettingPaginationState)
-	require.NoError(t, err)
-	require.Empty(t, state)
-}
-
-func TestXPollCannotOverwriteCursorAfterAccountReplacement(t *testing.T) {
-	ctx, svc, settings, _, _, _, _ := setupXServiceTest(t)
-	require.NoError(t, settings.SetMany(ctx, map[string]string{XSettingAccountID: "new-account", XSettingSinceID: "50"}))
-	api := &fakeXAPI{me: XUser{ID: "old-account"}}
-	api.mentions.Meta.NewestID = "99"
-	svc.SetAPI(api)
-	svc.me = api.me
-	require.ErrorContains(t, svc.pollOnce(ctx), "configuration changed")
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Equal(t, "50", cursor)
-}
-
-func TestXTestConnectionRequiresMentionReadAccess(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{me: XUser{ID: "bot"}, mentionsErr: errors.New("mention access revoked")}
-	svc.SetAPI(api)
-	_, err := svc.TestConnection(ctx)
-	require.ErrorContains(t, err, "mention access")
-}
-
-func TestXPollProviderFailureDoesNotAdvanceCursor(t *testing.T) {
-	ctx, svc, settings, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{me: XUser{ID: "bot"}, mentionsErr: errors.New("provider down")}
-	svc.SetAPI(api)
-	svc.me = api.me
-	require.Error(t, svc.pollOnce(ctx))
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Empty(t, cursor)
-}
-
-func TestXPollCursorReadFailureDoesNotCallProvider(t *testing.T) {
-	db := teststores.New(t)
-	settings := db.Settings
-	svc := NewXService(
-		XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"},
-		settings,
-		db.Projects,
-		db.LLMConfigs,
-		db.Tasks,
-		db.Executions,
-		db.Schedules,
-		nil,
-	)
-	svc.SetRepositories(db.XAuth, db.XUserProjects, db.XTaskContexts, db.XInboundReceipts, db.ThreadInputs)
-	called := false
-	svc.SetAPI(&fakeXAPI{mentionsFunc: func(context.Context, string, string, string) (xMentionsResponse, error) {
-		called = true
-		return xMentionsResponse{}, nil
-	}})
-	svc.me = XUser{ID: "bot"}
-	require.NoError(t, db.Close())
-
-	require.ErrorContains(t, svc.pollOnce(context.Background()), "load X polling settings")
-	require.False(t, called)
-}
-
-func TestXReplySettingReadFailureDoesNotPost(t *testing.T) {
-	db := teststores.New(t)
-	settings := db.Settings
-	svc := NewXService(
-		XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"},
-		settings, nil, nil, nil, nil, nil, nil,
-	)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
-	require.NoError(t, db.Close())
-
-	svc.SendReply(context.Background(), "tweet", "must not post", "")
-	require.Empty(t, api.posted)
-}
-
-func TestXPollConfigurationRemovalDuringProviderRequestCreatesNoWork(t *testing.T) {
-	ctx, svc, settings, auth, _, project, _ := setupXServiceTest(t)
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "author"}))
-	require.NoError(t, svc.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
-	api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-	api.mentionsFunc = func(context.Context, string, string, string) (xMentionsResponse, error) {
-		require.NoError(t, settings.SetMany(ctx, map[string]string{XSettingAccountID: "", XSettingSinceID: ""}))
-		var page xMentionsResponse
-		page.Meta.NewestID = "22"
-		page.Data = []XTweet{{ID: "22", Text: "@openvibely stale", AuthorID: "author", ConversationID: "conversation"}}
-		return page, nil
-	}
-	svc.SetAPI(api)
-	svc.me = api.me
-
-	require.ErrorContains(t, svc.pollOnce(ctx), "configuration changed")
-	tasks, err := svc.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryChat))
-	require.NoError(t, err)
-	require.Empty(t, tasks)
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Empty(t, cursor)
-}
-
-func TestXPollSameAccountReplacementGenerationCreatesNoWork(t *testing.T) {
-	ctx, svc, settings, auth, _, project, _ := setupXServiceTest(t)
-	require.NoError(t, settings.Set(ctx, XSettingConfigurationID, "old-generation"))
-	svc.SetConfigurationID("old-generation")
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "author"}))
-	require.NoError(t, svc.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
-	api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-	api.mentionsFunc = func(context.Context, string, string, string) (xMentionsResponse, error) {
-		require.NoError(t, settings.Set(ctx, XSettingConfigurationID, "replacement-generation"))
-		var page xMentionsResponse
-		page.Meta.NewestID = "23"
-		page.Data = []XTweet{{ID: "23", Text: "@openvibely stale", AuthorID: "author", ConversationID: "conversation"}}
-		return page, nil
-	}
-	svc.SetAPI(api)
-	svc.me = api.me
-
-	require.ErrorContains(t, svc.pollOnce(ctx), "configuration changed")
-	tasks, err := svc.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryChat))
-	require.NoError(t, err)
-	require.Empty(t, tasks)
-}
-
-func TestXPollReplacementBetweenMentionHandoffsCreatesNoStaleWork(t *testing.T) {
-	for _, tt := range []struct {
-		name              string
-		initialGeneration string
-		replaceSettings   func(context.Context, persistence.SettingsStore) error
-	}{
-		{
-			name: "account",
-			replaceSettings: func(ctx context.Context, settings persistence.SettingsStore) error {
-				return settings.Set(ctx, XSettingAccountID, "replacement-account")
-			},
-		},
-		{
-			name:              "generation",
-			initialGeneration: "old-generation",
-			replaceSettings: func(ctx context.Context, settings persistence.SettingsStore) error {
-				return settings.Set(ctx, XSettingConfigurationID, "replacement-generation")
-			},
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx, svc, settings, auth, _, project, _ := setupXServiceTest(t)
-			if tt.initialGeneration != "" {
-				require.NoError(t, settings.Set(ctx, XSettingConfigurationID, tt.initialGeneration))
-				svc.SetConfigurationID(tt.initialGeneration)
-			}
-			require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "author"}))
-			require.NoError(t, svc.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
-
-			handoffs := 0
-			var replacementErr error
-			svc.SetRuntime(nil, nil, nil, func(_ context.Context, _ ChannelChatRunRequest) {
-				handoffs++
-				if handoffs == 1 {
-					replacementErr = tt.replaceSettings(ctx, settings)
-				}
-			}, nil, nil, nil, nil)
-			api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-			api.mentions.Meta.NewestID = "2"
-			api.mentions.Data = []XTweet{
-				{ID: "2", Text: "@openvibely second", AuthorID: "author", ConversationID: "conversation-2"},
-				{ID: "1", Text: "@openvibely first", AuthorID: "author", ConversationID: "conversation-1"},
-			}
-			svc.SetAPI(api)
-			svc.me = api.me
-
-			err := svc.pollOnce(ctx)
-			require.NoError(t, replacementErr)
-			require.ErrorContains(t, err, "configuration changed")
-			require.Equal(t, 1, handoffs)
-
-			tasks, err := svc.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryChat))
-			require.NoError(t, err)
-			require.Len(t, tasks, 1)
-			require.Equal(t, "first", tasks[0].Prompt)
-			pending, err := svc.threadInputRepo.ListPendingForChat(ctx, project.ID)
-			require.NoError(t, err)
-			require.Empty(t, pending)
-			cursor, err := settings.Get(ctx, XSettingSinceID)
-			require.NoError(t, err)
-			require.Empty(t, cursor)
-		})
-	}
-}
-
-func TestXAuthorizedMentionUsesSharedIngressAndAdvancesCursorAfterDurableHandoff(t *testing.T) {
-	ctx, svc, settings, auth, _, project, _ := setupXServiceTest(t)
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "author"}))
-	require.NoError(t, svc.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
-	var run ChannelChatRunRequest
-	svc.SetRuntime(nil, nil, nil, func(_ context.Context, req ChannelChatRunRequest) { run = req }, nil, nil, nil, nil)
-	api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-	api.mentions.Meta.NewestID = "20"
-	api.mentions.Data = []XTweet{{ID: "20", Text: "@openvibely ship it", AuthorID: "author", ConversationID: "conversation"}}
-	api.mentions.Includes.Users = []XUser{{ID: "author", Username: "alice"}}
-	svc.SetAPI(api)
-	svc.me = api.me
-
-	require.NoError(t, svc.pollOnce(ctx))
-	require.Equal(t, "20", run.ReplyContext.XReplyToTweetID)
-	require.NotNil(t, run.RuntimeTools)
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Equal(t, "20", cursor)
-	tasks, err := svc.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryChat))
-	require.NoError(t, err)
-	require.Len(t, tasks, 1)
-	require.Equal(t, models.TaskOriginX, tasks[0].CreatedVia)
-	meta, err := svc.taskContextRepo.GetByTaskID(ctx, tasks[0].ID)
-	require.NoError(t, err)
-	require.Equal(t, "20", meta.ReplyToTweetID)
-	require.Equal(t, "bot", meta.AccountID)
-
-	// Provider redelivery after the durable transaction must observe the completed
-	// receipt and never create duplicate work.
-	require.NoError(t, svc.pollOnce(ctx))
-	tasks, err = svc.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryChat))
-	require.NoError(t, err)
-	require.Len(t, tasks, 1)
+	svc.SetRepositories(auth, db.XTaskContexts, db.ThreadInputs)
+	return ctx, svc, settings, auth, p1, p2
 }
 
 func TestXAuthorizedMentionTextPreservesHandlesAndPunctuation(t *testing.T) {
@@ -776,161 +58,21 @@ func TestXAuthorizedMentionTextPreservesHandlesAndPunctuation(t *testing.T) {
 		{name: "empty username", username: "", text: "Keep email@example.com and @someone and @openvibely unchanged", want: "Keep email@example.com and @someone and @openvibely unchanged"},
 	}
 
-	for i, tt := range tests {
+	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, svc, settings, auth, _, project, _ := setupXServiceTest(t)
-			require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "author"}))
-			require.NoError(t, svc.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
-			var run ChannelChatRunRequest
-			svc.SetRuntime(nil, nil, nil, func(_ context.Context, req ChannelChatRunRequest) { run = req }, nil, nil, nil, nil)
-			api := &fakeXAPI{me: XUser{ID: "bot", Username: tt.username}}
-			api.mentions.Meta.NewestID = fmt.Sprintf("%d", 100+i)
-			api.mentions.Data = []XTweet{{ID: api.mentions.Meta.NewestID, Text: tt.text, AuthorID: "author", ConversationID: "conversation"}}
-			svc.SetAPI(api)
-			svc.me = api.me
-
-			require.NoError(t, svc.pollOnce(ctx))
-			require.Equal(t, tt.want, run.Message)
-			cursor, err := settings.Get(ctx, XSettingSinceID)
-			require.NoError(t, err)
-			require.Equal(t, api.mentions.Meta.NewestID, cursor)
-			tasks, err := svc.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryChat))
-			require.NoError(t, err)
-			require.Len(t, tasks, 1)
-			require.Equal(t, models.TaskOriginX, tasks[0].CreatedVia)
-			receipt, err := svc.receiptRepo.Claim(ctx, api.mentions.Meta.NewestID, project.ID, svc.now(), xReceiptLease)
-			require.NoError(t, err)
-			require.Equal(t, persistence.XReceiptCompleted, receipt.Result)
-
-			// A provider redelivery observes the completed durable receipt and does
-			// not create a second task.
-			require.NoError(t, svc.pollOnce(ctx))
-			tasks, err = svc.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryChat))
-			require.NoError(t, err)
-			require.Len(t, tasks, 1)
+			require.Equal(t, tt.want, strings.TrimSpace(stripXSelfMentions(tt.text, tt.username)))
 		})
 	}
 }
-
-func TestXAuthorizedMentionUsesAuthorIDWhenExpansionIsMissing(t *testing.T) {
-	ctx, svc, settings, auth, _, project, _ := setupXServiceTest(t)
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "author"}))
-	require.NoError(t, svc.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
-	var run ChannelChatRunRequest
-	svc.SetRuntime(nil, nil, nil, func(_ context.Context, req ChannelChatRunRequest) { run = req }, nil, nil, nil, nil)
-	api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-	api.mentions.Meta.NewestID = "21"
-	api.mentions.Data = []XTweet{{ID: "21", Text: "@openvibely ship it", AuthorID: "author", ConversationID: "conversation"}}
-	svc.SetAPI(api)
-	svc.me = api.me
-
-	require.NoError(t, svc.pollOnce(ctx))
-	require.Equal(t, "author", run.ReplyContext.XUserID)
-	require.Equal(t, "bot", run.ReplyContext.XAccountID)
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Equal(t, "21", cursor)
-}
-
-func TestXMissingAuthorIDFailsClosedWithoutAdvancingCursor(t *testing.T) {
-	ctx, svc, settings, _, _, project, otherProject := setupXServiceTest(t)
-	api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-	api.mentions.Meta.NewestID = "22"
-	api.mentions.Data = []XTweet{{ID: "22", Text: "@openvibely ship it", ConversationID: "conversation"}}
-	svc.SetAPI(api)
-	svc.me = api.me
-
-	require.ErrorContains(t, svc.pollOnce(ctx), "author_id")
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Empty(t, cursor)
-	for _, projectID := range []string{project.ID, otherProject.ID} {
-		tasks, err := svc.taskRepo.ListByProject(ctx, projectID, string(models.CategoryChat))
-		require.NoError(t, err)
-		require.Empty(t, tasks)
-	}
-}
-
-func TestXSameAccountCursorRaceIsBenign(t *testing.T) {
-	ctx, svc, settings, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-	api.mentionsFunc = func(context.Context, string, string, string) (xMentionsResponse, error) {
-		require.NoError(t, settings.Set(ctx, XSettingSinceID, "20"))
-		var page xMentionsResponse
-		page.Meta.NewestID = "20"
-		return page, nil
-	}
-	svc.SetAPI(api)
-	svc.me = api.me
-	svc.running = true
-	svc.connected = true
-
-	err := svc.pollOnce(ctx)
-	require.NoError(t, err)
-	svc.recordPollResult(err)
-	require.True(t, svc.Status().Connected)
-	require.Empty(t, svc.Status().LastError)
-}
-
-func TestXReplyRequiresOriginatingAccount(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
-	svc.me = XUser{ID: "new-account", Username: "new"}
-
-	require.False(t, svc.SendReplyForAccount(ctx, "old-account", "tweet", "response", ""))
-	require.Empty(t, api.posted)
-	require.True(t, svc.SendReplyForAccount(ctx, "new-account", "tweet", "response", ""))
-	require.Equal(t, []string{"tweet|response"}, api.posted)
-}
-
-func TestXPollActiveReceiptLeaseDoesNotAdvanceCursorOrDegradeReplacementHealth(t *testing.T) {
-	ctx, old, settings, auth, selections, project, _ := setupXServiceTest(t)
-	require.NoError(t, settings.Set(ctx, XSettingConfigurationID, "generation"))
-	old.SetConfigurationID("generation")
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "author"}))
-	api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-	api.mentions.Meta.NewestID = "10"
-	api.mentions.Data = []XTweet{{ID: "10", Text: "@openvibely hello", AuthorID: "author", ConversationID: "conversation"}}
-	api.mentions.Includes.Users = []XUser{{ID: "author", Username: "alice"}}
-	claim, err := old.receiptRepo.Claim(ctx, "10", project.ID, old.now(), xReceiptLease)
-	require.NoError(t, err)
-	require.Equal(t, persistence.XReceiptClaimed, claim.Result)
-
-	replacement := NewXService(old.credentials, settings, old.projectRepo, old.llmConfigRepo, old.taskRepo, old.execRepo, old.scheduleRepo, old.taskSvc)
-	replacement.SetRepositories(auth, selections, old.taskContextRepo, old.receiptRepo, old.threadInputRepo)
-	replacement.SetAPI(api)
-	replacement.me = api.me
-	replacement.SetConfigurationID("generation")
-	replacement.running = true
-	replacement.connected = true
-	err = replacement.pollOnce(ctx)
-	require.ErrorIs(t, err, errXReceiptActive)
-	replacement.recordPollResult(err)
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Empty(t, cursor)
-	require.True(t, replacement.Status().Connected)
-	require.Empty(t, replacement.Status().LastError)
-
-	// An active receipt is retryable only for the same configuration generation.
-	require.NoError(t, settings.Set(ctx, XSettingConfigurationID, "replacement-generation"))
-	err = replacement.pollOnce(ctx)
-	require.ErrorContains(t, err, "configuration changed")
-	cursor, err = settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Empty(t, cursor)
-}
-
 func TestXRuntimeOwnsOnlyIdentitySensitiveOverrides(t *testing.T) {
-	ctx, svc, _, auth, _, project, _ := setupXServiceTest(t)
+	ctx, svc, _, auth, project, _ := setupXServiceTest(t)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
 	runtime := svc.RuntimeTools("caller", project.ID, "bot", "123", "conversation", "tweet", "alice")
 	names := map[string]bool{}
 	for _, def := range runtime.Definitions {
 		names[def.Name] = true
 	}
-	require.True(t, names["switch_project"])
+	require.False(t, names["switch_project"])
 	require.True(t, names["create_task"])
 	require.True(t, names["send_to_task"])
 	require.False(t, names["list_channels"], "generic handler must retain complete cross-channel status dependencies")
@@ -938,9 +80,8 @@ func TestXRuntimeOwnsOnlyIdentitySensitiveOverrides(t *testing.T) {
 }
 
 func TestXImmediateTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T) {
-	ctx, svc, _, auth, selections, project, targetProject := setupXServiceTest(t)
+	ctx, svc, _, auth, project, _ := setupXServiceTest(t)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: targetProject.ID, XUserID: "123"}))
 	agent := &models.LLMConfig{Name: "X Task Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}
 	require.NoError(t, svc.llmConfigRepo.Create(ctx, agent))
 	task := &models.Task{ProjectID: project.ID, Title: "X follow-up target", Prompt: "initial", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2, AgentID: &agent.ID}
@@ -958,29 +99,8 @@ func TestXImmediateTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T) {
 	require.Contains(t, output, "started processing")
 	require.NotNil(t, run.RuntimeTools)
 
-	output, handled, isError, err = run.RuntimeTools.Executor(ctx, "switch_project", json.RawMessage(`{"project":"Two"}`))
-	require.True(t, handled)
-	require.False(t, isError)
-	require.NoError(t, err)
-	require.Contains(t, output, "Two")
-	selected, err := selections.GetUserProject(ctx, "123")
-	require.NoError(t, err)
-	require.Equal(t, targetProject.ID, selected)
-}
-
-func TestXPollAcknowledgesUnauthorizedMentionsWithoutCreatingWork(t *testing.T) {
-	ctx, svc, settings, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{me: XUser{ID: "bot", Username: "openvibely"}}
-	api.mentions.Meta.NewestID = "10"
-	api.mentions.Data = []XTweet{{ID: "10", Text: "@openvibely hello", AuthorID: "intruder", ConversationID: "conversation"}}
-	api.mentions.Includes.Users = []XUser{{ID: "intruder", Username: "intruder"}}
-	svc.SetAPI(api)
-	svc.me = api.me
-
-	require.NoError(t, svc.pollOnce(ctx))
-	cursor, err := settings.Get(ctx, XSettingSinceID)
-	require.NoError(t, err)
-	require.Equal(t, "10", cursor)
+	require.True(t, run.RuntimeTools.HasDefinition("create_task"))
+	require.False(t, run.RuntimeTools.HasDefinition("switch_project"))
 }
 
 func TestXTweetIDsSortNumerically(t *testing.T) {
@@ -989,41 +109,7 @@ func TestXTweetIDsSortNumerically(t *testing.T) {
 	require.False(t, xTweetIDLess("10", "9"))
 }
 
-func TestXDisconnectedAndResponsesDisabledFailClosed(t *testing.T) {
-	_, incomplete, _, _, _, _, _ := setupXServiceTest(t)
-	incomplete.credentials = XCredentials{}
-	require.Error(t, incomplete.Start())
-	require.False(t, incomplete.Status().Running)
-
-	ctx, svc, settings, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
-	require.NoError(t, settings.Set(ctx, XSettingSendResponses, "false"))
-	svc.SendReply(ctx, "tweet", "response", "")
-	require.Empty(t, api.posted)
-}
-
-func TestXReadinessTracksPollingFailureAndRecovery(t *testing.T) {
-	_, svc, _, _, _, _, _ := setupXServiceTest(t)
-	svc.running = true
-	svc.connected = true
-	svc.me = XUser{ID: "bot", Username: "openvibely"}
-	svc.recordPollResult(errors.New("mention access revoked"))
-	status := svc.Status()
-	require.True(t, status.Running, "poller liveness remains distinct from provider readiness")
-	require.False(t, status.Connected)
-	require.Contains(t, status.LastError, "revoked")
-
-	svc.recordPollResult(nil)
-	status = svc.Status()
-	require.True(t, status.Connected)
-	require.Empty(t, status.LastError)
-}
-
 func TestXOutboundUsesWeightedPostLimit(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	maxURL := "https://example.com/" + strings.Repeat("a", xMaxURLLength-len("https://example.com/"))
 	overlongURL := maxURL + "a"
@@ -1073,23 +159,12 @@ func TestXOutboundUsesWeightedPostLimit(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			api.posted = nil
-			result := svc.SendOutboundMessage(ctx, "me", "", tt.text)
-			if tt.shouldPost {
-				require.True(t, result.OK)
-				require.Len(t, api.posted, 1)
-			} else {
-				require.False(t, result.OK)
-				require.Empty(t, api.posted)
-			}
+			require.Equal(t, tt.shouldPost, outboundContentError("x", "account", tt.text) == "")
 		})
 	}
 }
 
 func TestXIDNAPunycodeExpansionRejectsURLEntityAndTruncatesReply(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	domain := strings.Repeat("界.", 500) + "com"
 	url := "https://" + domain
@@ -1100,35 +175,20 @@ func TestXIDNAPunycodeExpansionRejectsURLEntityAndTruncatesReply(t *testing.T) {
 	require.Greater(t, xUTF16Length(url)+xUTF16Length(encodedDomain)-xUTF16Length(domain), xMaxURLLength)
 
 	require.Empty(t, xURLRanges(url))
-	result := svc.SendOutboundMessage(ctx, "me", "", url)
-	require.False(t, result.OK)
-	require.Empty(t, api.posted)
-
-	svc.SendReply(ctx, "tweet", url, "")
-	require.Len(t, api.posted, 1)
-	posted := strings.TrimPrefix(api.posted[0], "tweet|")
+	require.False(t, xValidPost(url))
+	posted := truncateXPost(url)
 	require.NotEqual(t, url, posted)
 	require.Contains(t, posted, "…")
 	require.LessOrEqual(t, xWeightedPostLength(posted), xMaxWeightedPostLength)
 }
 
-func TestXReplyTruncatesToWeightedPostLimit(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
+func TestXPrefixTruncatesToWeightedPostLimit(t *testing.T) {
+	require.Equal(t, strings.Repeat("😀", 139)+"…", truncateXPost(strings.Repeat("😀", 141)))
 
-	svc.SendReply(ctx, "tweet", strings.Repeat("😀", 141), "")
-	require.Equal(t, []string{"tweet|" + strings.Repeat("😀", 139) + "…"}, api.posted)
-
-	api.posted = nil
-	svc.SendReply(ctx, "tweet", strings.Repeat("x", 281), "")
-	require.Equal(t, []string{"tweet|" + strings.Repeat("x", 278) + "…"}, api.posted)
+	require.Equal(t, strings.Repeat("x", 278)+"…", truncateXPost(strings.Repeat("x", 281)))
 }
 
 func TestXWeightedLengthConformanceRegressions(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	directCases := []struct {
 		name       string
@@ -1149,15 +209,7 @@ func TestXWeightedLengthConformanceRegressions(t *testing.T) {
 	}
 	for _, tt := range directCases {
 		t.Run(tt.name, func(t *testing.T) {
-			api.posted = nil
-			result := svc.SendOutboundMessage(ctx, "me", "", tt.text)
-			if tt.shouldPost {
-				require.True(t, result.OK)
-				require.Equal(t, []string{"|" + tt.text}, api.posted)
-				return
-			}
-			require.False(t, result.OK)
-			require.Empty(t, api.posted)
+			require.Equal(t, tt.shouldPost, outboundContentError("x", "account", tt.text) == "")
 		})
 	}
 }
@@ -1171,9 +223,6 @@ func TestXEmojiRangesRespectVariationSelectorPresentation(t *testing.T) {
 }
 
 func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	for _, tt := range []struct {
 		name      string
@@ -1192,10 +241,7 @@ func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
 			require.Equal(t, url, url[ranges[0].start:ranges[0].end])
 
 			text := strings.Repeat("x", 256) + " " + url
-			api.posted = nil
-			result := svc.SendOutboundMessage(ctx, "me", "", text)
-			require.True(t, result.OK)
-			require.Equal(t, []string{"|" + text}, api.posted)
+			require.True(t, xValidPost(text))
 		})
 
 		t.Run(tt.name+" preserves inner ACE-looking label", func(t *testing.T) {
@@ -1207,10 +253,7 @@ func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
 			require.Equal(t, url, url[ranges[0].start:ranges[0].end])
 
 			text := strings.Repeat("x", 256) + " " + url
-			api.posted = nil
-			result := svc.SendOutboundMessage(ctx, "me", "", text)
-			require.True(t, result.OK)
-			require.Equal(t, []string{"|" + text}, api.posted)
+			require.True(t, xValidPost(text))
 		})
 
 		t.Run(tt.name+" overlong outer label", func(t *testing.T) {
@@ -1220,15 +263,8 @@ func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
 			require.Empty(t, xURLRanges(url))
 
 			text := strings.Repeat("x", 256) + " " + url
-			api.posted = nil
-			result := svc.SendOutboundMessage(ctx, "me", "", text)
-			require.False(t, result.OK)
-			require.Empty(t, api.posted)
-
-			api.posted = nil
-			svc.SendReply(ctx, "tweet", text, "")
-			require.Len(t, api.posted, 1)
-			posted := strings.TrimPrefix(api.posted[0], "tweet|")
+			require.False(t, xValidPost(text))
+			posted := truncateXPost(text)
 			require.NotEqual(t, text, posted)
 			require.Contains(t, posted, "…")
 			require.LessOrEqual(t, xWeightedPostLength(posted), xMaxWeightedPostLength)
@@ -1237,9 +273,6 @@ func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
 }
 
 func TestXIDNASeparatorsPreserveEmptyInnerSegments(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	for _, tt := range []struct {
 		name      string
@@ -1265,14 +298,8 @@ func TestXIDNASeparatorsPreserveEmptyInnerSegments(t *testing.T) {
 				require.Equal(t, url, url[ranges[0].start:ranges[0].end])
 
 				text := strings.Repeat("x", 254) + " " + url + "!!!"
-				api.posted = nil
-				result := svc.SendOutboundMessage(ctx, "me", "", text)
-				require.False(t, result.OK)
-				require.Empty(t, api.posted)
-
-				api.posted = nil
-				svc.SendReply(ctx, "tweet", text, "")
-				require.Equal(t, []string{"tweet|" + strings.Repeat("x", 254) + " " + url + "…"}, api.posted)
+				require.False(t, xValidPost(text))
+				require.Equal(t, strings.Repeat("x", 254)+" "+url+"…", truncateXPost(text))
 				require.Equal(t, xMaxWeightedPostLength, xWeightedPostLength(strings.Repeat("x", 254)+" "+url+"…"))
 			})
 		}
@@ -1335,9 +362,6 @@ func TestXURLRangesFollowTwitterTextEntityBoundaries(t *testing.T) {
 }
 
 func TestXReplyConformanceTruncatesEntitiesWithoutProviderRejection(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 	multiSuffixURL := strings.Repeat("x", 241) + " example.com.例.foo.org"
 
 	tests := []struct {
@@ -1356,18 +380,13 @@ func TestXReplyConformanceTruncatesEntitiesWithoutProviderRejection(t *testing.T
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			api.posted = nil
-			svc.SendReply(ctx, "tweet", tt.text, "")
-			require.Equal(t, []string{"tweet|" + tt.expected}, api.posted)
+			require.Equal(t, tt.expected, truncateXPost(tt.text))
 			require.LessOrEqual(t, xWeightedPostLength(tt.expected), xMaxWeightedPostLength)
 		})
 	}
 }
 
 func TestXReplyRejectsOversizedURLEntitiesBeforeProviderPost(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	maxURL := "https://example.com/" + strings.Repeat("a", xMaxURLLength-len("https://example.com/"))
 	overlongURL := maxURL + "a"
@@ -1382,47 +401,14 @@ func TestXReplyRejectsOversizedURLEntitiesBeforeProviderPost(t *testing.T) {
 		strings.Repeat("x", 251) + " example.com:12345",
 		strings.Repeat("x", 249) + " example.com?foo=bar",
 	} {
-		api.posted = nil
-		svc.SendReply(ctx, "tweet", text, "")
-		require.Len(t, api.posted, 1)
-		posted := strings.TrimPrefix(api.posted[0], "tweet|")
+		posted := truncateXPost(text)
 		require.NotEqual(t, text, posted)
 		require.LessOrEqual(t, xWeightedPostLength(posted), xMaxWeightedPostLength)
 	}
 }
 
-func TestXReplyDisabledOrEmptyDoesNotPost(t *testing.T) {
-	ctx, svc, settings, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
-
-	require.NoError(t, settings.Set(ctx, XSettingSendResponses, "false"))
-	svc.SendReply(ctx, "tweet", "disabled", "")
-	require.Empty(t, api.posted)
-
-	require.NoError(t, settings.Set(ctx, XSettingSendResponses, "true"))
-	svc.SendReply(ctx, "tweet", "  \t\n", "")
-	require.Empty(t, api.posted)
-}
-
-func TestXOutboundRejectsUnsupportedTargetAndOversizeAndPropagatesProviderFailure(t *testing.T) {
-	_, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{postErr: errors.New("write access unavailable")}
-	svc.SetAPI(api)
-
-	result := svc.SendOutboundMessage(context.Background(), "123", "", "hello")
-	require.False(t, result.OK)
-	require.Empty(t, api.posted)
-	result = svc.SendOutboundMessage(context.Background(), "me", "", strings.Repeat("x", 281))
-	require.False(t, result.OK)
-	require.Empty(t, api.posted)
-	result = svc.SendOutboundMessage(context.Background(), "me", "", "short")
-	require.False(t, result.OK)
-	require.Contains(t, result.Error, "write access unavailable")
-}
-
 func TestXRuntimeCreateSwarmTaskPreservesReplyContext(t *testing.T) {
-	ctx, svc, _, _, _, project, _ := setupXServiceTest(t)
+	ctx, svc, _, _, project, _ := setupXServiceTest(t)
 	taskSvc := NewTaskService(svc.taskRepo, nil, nil)
 	swarmSvc := NewSwarmService(taskSvc, svc.taskRepo, nil, nil)
 	taskSvc.SetSwarmService(swarmSvc)
@@ -1457,7 +443,6 @@ func TestXRuntimeCreateTaskPersistsReplyContextBeforeWorkerSubmission(t *testing
 	project := &models.Project{Name: "X runtime project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
 	settingsRepo := db.Settings
-	require.NoError(t, settingsRepo.Set(ctx, XSettingSendResponses, "true"))
 	llmConfigRepo := db.LLMConfigs
 	agent := &models.LLMConfig{
 		Name:           "X auto-start test model",
@@ -1476,7 +461,6 @@ func TestXRuntimeCreateTaskPersistsReplyContextBeforeWorkerSubmission(t *testing
 	taskSvc := NewTaskService(taskRepo, db.Attachments, worker)
 	xTaskContextRepo := db.XTaskContexts
 	xSvc := NewXService(
-		XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"},
 		settingsRepo,
 		projectRepo,
 		llmConfigRepo,
@@ -1485,9 +469,8 @@ func TestXRuntimeCreateTaskPersistsReplyContextBeforeWorkerSubmission(t *testing
 		db.Schedules,
 		taskSvc,
 	)
-	xSvc.SetRepositories(db.XAuth, db.XUserProjects, xTaskContextRepo, db.XInboundReceipts, db.ThreadInputs)
+	xSvc.SetRepositories(db.XAuth, xTaskContextRepo, db.ThreadInputs)
 	xSvc.me = XUser{ID: "bot", Username: "openvibely"}
-	xSvc.SetAPI(&fakeXAPI{me: xSvc.me})
 
 	runtime := xSvc.RuntimeTools("parent-task", project.ID, "bot", "author", "conversation", "source-tweet", "alice")
 	type actionResult struct {
@@ -1540,7 +523,6 @@ type xRuntimeWorkerFixture struct {
 	xTaskContextRepo persistence.XTaskContextStore
 	worker           *WorkerService
 	xSvc             *XService
-	api              *fakeXAPI
 	mockLLM          *testutil.MockLLMCaller
 }
 
@@ -1553,7 +535,6 @@ func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 	require.NoError(t, projectRepo.Create(ctx, project))
 
 	settingsRepo := db.Settings
-	require.NoError(t, settingsRepo.Set(ctx, XSettingSendResponses, "true"))
 	llmConfigRepo := db.LLMConfigs
 	agent := &models.LLMConfig{
 		Name:           "X auto-start worker model",
@@ -1583,7 +564,6 @@ func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 
 	xTaskContextRepo := db.XTaskContexts
 	xSvc := NewXService(
-		XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"},
 		settingsRepo,
 		projectRepo,
 		llmConfigRepo,
@@ -1592,11 +572,8 @@ func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 		scheduleRepo,
 		taskSvc,
 	)
-	xSvc.SetRepositories(db.XAuth, db.XUserProjects, xTaskContextRepo, db.XInboundReceipts, db.ThreadInputs)
+	xSvc.SetRepositories(db.XAuth, xTaskContextRepo, db.ThreadInputs)
 	xSvc.me = XUser{ID: "bot", Username: "openvibely"}
-	api := &fakeXAPI{me: xSvc.me}
-	xSvc.SetAPI(api)
-	llmSvc.SetXService(xSvc)
 
 	worker.Start(ctx)
 	t.Cleanup(worker.Stop)
@@ -1608,7 +585,6 @@ func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 		xTaskContextRepo: xTaskContextRepo,
 		worker:           worker,
 		xSvc:             xSvc,
-		api:              api,
 		mockLLM:          mockLLM,
 	}
 }
@@ -1620,7 +596,7 @@ type xRuntimeTaskAdmissionObservation struct {
 	err    error
 }
 
-func TestXRuntimeCreateTaskCompletesWithExactlyOneReply(t *testing.T) {
+func TestXRuntimeCreateTaskCompletesWithSavedContext(t *testing.T) {
 	fixture := newXRuntimeWorkerFixture(t)
 	admissionCh := make(chan xRuntimeTaskAdmissionObservation, 1)
 	fixture.worker.beforeOrdinaryTaskClaim = func(task models.Task) {
@@ -1690,23 +666,12 @@ func TestXRuntimeCreateTaskCompletesWithExactlyOneReply(t *testing.T) {
 		XUserID:        meta.XUserID,
 		Username:       meta.Username,
 	})
-	require.Eventually(t, func() bool {
-		return len(fixture.api.Posts()) == 1
-	}, time.Second, 10*time.Millisecond)
-	require.Equal(t, []string{"source-tweet|child completed"}, fixture.api.Posts())
 	require.Equal(t, 1, fixture.mockLLM.CallCount())
 }
 
-func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndRepliesOnce(t *testing.T) {
+func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndKeepsManagedOrigin(t *testing.T) {
 	fixture := newXRuntimeWorkerFixture(t)
 	ctx := fixture.ctx
-	require.NoError(t, fixture.xSvc.settingsRepo.SetMany(ctx, map[string]string{
-		XSettingAccountID:       "bot",
-		XSettingConfigurationID: "generation",
-	}))
-	fixture.xSvc.SetConfigurationID("generation")
-	require.NoError(t, fixture.xSvc.authRepo.Create(ctx, &models.XAuthorizedUser{ProjectID: fixture.project.ID, XUserID: "author"}))
-
 	admissionCh := make(chan xRuntimeTaskAdmissionObservation, 1)
 	claimRelease := make(chan struct{})
 	claimReleased := false
@@ -1741,11 +706,8 @@ func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndRepliesOnce(t *t
 		}
 		runnerResultCh <- result
 	}, nil, nil, nil, nil)
-	fixture.api.mentions.Meta.NewestID = "20"
-	fixture.api.mentions.Data = []XTweet{{ID: "20", Text: "@openvibely create a child", AuthorID: "author", ConversationID: "conversation"}}
-	fixture.api.mentions.Includes.Users = []XUser{{ID: "author", Username: "alice"}}
-
-	require.NoError(t, fixture.xSvc.pollOnce(ctx))
+	owner, r, _, _ := setupXReceiver(t, fixture.db, fixture.xSvc, fixture.project.ID, models.BootstrapUserID)
+	require.NoError(t, r.acceptMention(owner, "poll", XTweet{ID: "20", AuthorID: "77", ConversationID: "99", Text: "create a child"}, persistence.XMention{}))
 	select {
 	case result := <-runnerResultCh:
 		require.True(t, result.handled)
@@ -1763,11 +725,11 @@ func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndRepliesOnce(t *t
 		require.Equal(t, models.TaskOriginX, observation.stored.CreatedVia)
 		require.NotNil(t, observation.meta, "X reply context must exist before worker claim")
 		require.Equal(t, fixture.project.ID, observation.meta.ProjectID)
-		require.Equal(t, "bot", observation.meta.AccountID)
-		require.Equal(t, "conversation", observation.meta.ConversationID)
+		require.Equal(t, "11", observation.meta.AccountID)
+		require.Equal(t, "99", observation.meta.ConversationID)
 		require.Equal(t, "20", observation.meta.ReplyToTweetID)
-		require.Equal(t, "author", observation.meta.XUserID)
-		require.Equal(t, "alice", observation.meta.Username)
+		require.Equal(t, "77", observation.meta.XUserID)
+		require.Equal(t, r.c.ID, observation.meta.ConnectionID)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for worker claim admission")
 	}
@@ -1790,11 +752,6 @@ func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndRepliesOnce(t *t
 	}, 2*time.Second, 10*time.Millisecond)
 	require.NotNil(t, child)
 	require.Equal(t, models.TaskOriginX, child.CreatedVia)
-	require.Eventually(t, func() bool {
-		posts := fixture.api.Posts()
-		return len(posts) == 1 && posts[0] == "20|child completed"
-	}, time.Second, 10*time.Millisecond)
-	require.Equal(t, []string{"20|child completed"}, fixture.api.Posts())
 	require.Equal(t, 1, fixture.mockLLM.CallCount())
 }
 
@@ -1828,7 +785,6 @@ func TestXRuntimeCreateTaskMetadataFailureDoesNotAdmitTask(t *testing.T) {
 			require.Empty(t, tasks)
 			require.Equal(t, 0, fixture.worker.QueueSize())
 			require.Equal(t, 0, fixture.worker.TotalRunning())
-			require.Empty(t, fixture.api.Posts())
 			require.Equal(t, 0, fixture.mockLLM.CallCount())
 			select {
 			case submitted := <-fixture.worker.Submitted():
@@ -1860,7 +816,6 @@ func TestXRuntimeCreateTaskExplicitBacklogDoesNotAutoStart(t *testing.T) {
 	require.Equal(t, "source-tweet", meta.ReplyToTweetID)
 	require.Equal(t, 0, fixture.worker.QueueSize())
 	require.Equal(t, 0, fixture.worker.TotalRunning())
-	require.Empty(t, fixture.api.Posts())
 	require.Equal(t, 0, fixture.mockLLM.CallCount())
 	select {
 	case submitted := <-fixture.worker.Submitted():
@@ -1939,7 +894,6 @@ func TestXRuntimeCreateTaskRejectsInvalidReplyContextBeforeAdmission(t *testing.
 			require.Empty(t, tasks)
 			require.Equal(t, 0, fixture.worker.QueueSize())
 			require.Equal(t, 0, fixture.worker.TotalRunning())
-			require.Empty(t, fixture.api.Posts())
 			require.Equal(t, 0, fixture.mockLLM.CallCount())
 		})
 	}

@@ -211,7 +211,7 @@
     .ov-spark.btn {position:fixed;z-index:101;width:24px;height:24px;min-height:0;padding:0;transition:none;animation:none}
     ::highlight(ov-passage) {background-color:color-mix(in srgb,var(--ov-primary,var(--ov-primary-action-color)) 26%, transparent)}
     .ov-mini {position:fixed;z-index:102;width:min(360px,calc(100vw - 16px));padding:12px 16px;border-radius:18px;box-shadow:0 8px 32px #0004,0 0 0 1px #8883;font-size:14px;background:var(--shell-card,var(--ov-input-bg,oklch(var(--b1))))}
-    .ov-mini textarea {display:block;width:100%;background:none;border:none;resize:none;outline:none;margin:0 0 8px;padding:0;line-height:1.5}
+    .ov-mini ov-editor {min-height:3em;max-height:8em;display:block;width:100%;background:none;border:none;resize:none;outline:none;margin:0 0 8px;padding:0;line-height:1.5}
     .ov-mini .ov-menu {position:absolute;left:10px;width:172px;z-index:1;padding:5px;display:grid;background:var(--ov-input-bg,oklch(var(--b1)));box-shadow:0 4px 20px #0003;border-radius:12px}
     .ov-mini .ov-menu button {text-align:left;padding:6px 10px;border-radius:6px;font-size:13px}
     .ov-mini .ov-menu button:hover,.ov-mini .ov-menu [aria-pressed=true]{background:var(--ov-hover-bg,oklch(var(--bc)/.08))}
@@ -342,6 +342,8 @@
         if (event.detail.elt === form && moving(form)) close();
     });
     function passageBlock(el) {
+        const row = el.closest('tr');
+        if (row) return row.closest('thead') ? row.closest('table') : row;
         return el.closest('li') || el.closest(blockSelector);
     }
     function reveal(node, range, selectedText) {
@@ -429,12 +431,14 @@
         if (!mini && e.target !== spark && e.target.closest(messagesSelector)) selection();
     });
     function dismissOutside(e) {
+        if (mini && e.target.closest?.('#task-mention-picker')) return;
         if (hovered && e.target !== spark && !mini?.box.contains(e.target)) close();
     }
     document.addEventListener('pointerdown', dismissOutside, true);
     // External drags skip pointerdown. Let the drop target handle the files.
     document.addEventListener('drop', dismissOutside, true);
     document.addEventListener('keydown', e => {
+        if (mini && e.target.closest?.('#task-mention-picker')) return;
         if (e.key === 'Escape' && hovered) { close(); return; }
         if (e.altKey && e.key === 'Enter' && !mini && (selection() || hovered)) {
             e.preventDefault(); spark.click();
@@ -457,10 +461,13 @@
         const range = selected || document.createRange();
         let nodes = [node];
         let heading = '';
+        const wholeTable = !selected && node.matches('table');
         if (!selected) {
             range.selectNodeContents(node);
             const list = node.matches('ol,ul') ? node : node.matches('p,h1,h2,h3,h4,h5,h6') && node.nextElementSibling;
-            if (list && list.matches('ol,ul')) {
+            if (wholeTable) {
+                nodes = [...node.querySelectorAll(':scope > tbody > tr')];
+            } else if (list && list.matches('ol,ul')) {
                 if (list !== node) heading = node.innerText.trim();
                 nodes = [...list.children].filter(el => el.matches('li'));
                 range.setEndAfter(list);
@@ -471,7 +478,7 @@
             const title = content.split('\n', 1)[0].trim();
             return {id:uid(), title:title.slice(0,200), content};
         }).filter(item => item.content);
-        const text = [heading,...items.map(item => item.content)].filter(Boolean).join('\n');
+        const text = wholeTable ? node.innerText.trim() : [heading,...items.map(item => item.content)].filter(Boolean).join('\n');
         return {range,items,text};
     }
     const prompts = {
@@ -492,7 +499,7 @@
         m.busy = busy;
         const saving = m.action.textContent === 'Add to checklist';
         m.send.disabled = m.action.disabled = busy || m.pending || (saving
-            ? m.form.dataset.destinationOffline === 'true' : m.form._composerSendBlocked());
+            ? !m.items.length || m.form.dataset.destinationOffline === 'true' : m.form._composerSendBlocked());
     }
     function openMini() {
         const {host} = hovered;
@@ -502,15 +509,24 @@
         box.className = 'ov-mini';
         box.setAttribute('role','dialog');
         box.setAttribute('aria-label','Work with this text');
-        box.innerHTML = `<textarea rows="2" aria-label="Instruction or checklist note" placeholder="Add a note or instruction…"></textarea><output></output>
+        box.innerHTML = `<ov-editor aria-label="Instruction or checklist note" placeholder="Add a note or instruction…"></ov-editor><output></output>
             <div class="flex items-center justify-between" data-composer-action="true">
             <div class="join ov-changes-split"><button class="${button}" type="button">${lastAction}</button><button type="button" class="${button}" data-changes-settings-toggle aria-label="Choose action" aria-expanded="false">${arrow}</button></div>
             <div class="ov-menu" hidden></div><div class="flex items-center gap-2 flex-shrink-0"></div></div>`;
-        const input = box.querySelector('textarea'), status = box.querySelector('output');
+        const input = box.querySelector('ov-editor'), status = box.querySelector('output');
+        // A nameless editor can use the thread's project without contributing
+        // a second message to FormData when the main draft is sent.
+        const main = form.querySelector('ov-editor[data-mention-project]');
+        if (main) {
+            input.setAttribute('form', form.id);
+            input.dataset.mentionProject = main.dataset.mentionProject;
+        }
         const [action, toggle] = box.querySelectorAll('button');
         const menu = box.querySelector('.ov-menu');
         const controls = box.lastElementChild.lastElementChild;
         const cluster = form.querySelector('[id="' + CSS.escape(form.id + '-action-cluster') + '"]');
+        const mention = cluster.querySelector('[data-mention-trigger]');
+        if (main && mention) controls.append(mention.cloneNode(true));
         const attach = cluster.querySelector('label').cloneNode(true);
         const files = cluster.querySelector('input[type=file]').cloneNode();
         attach.htmlFor = files.id = 'ov-mini-files';
@@ -631,6 +647,7 @@
         };
         action.onclick = send.onclick = () => perform(m,action.textContent);
         input.onkeydown = e => {
+            if (e.target !== input) return;
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send.click(); }
         };
         input.focus({preventScroll:true});
@@ -664,7 +681,7 @@
         const save = label === 'Add to checklist';
         const note = input.value.trim();
         if (label === 'Custom' && !note) return input.focus();
-        if (!m.items.length || !form.isConnected || moving(form)) return close();
+        if (!m.text || !form.isConnected || moving(form)) return close();
         if (form.dataset.destinationOffline === 'true') { m.status.textContent = 'Server unavailable'; return; }
         if (m.busy || m.pending || (!save && form._composerSendBlocked())) return;
         const names = m.names || [];

@@ -1,0 +1,229 @@
+// Package channel defines native channel contracts. Only trusted provider adapters
+// may supply verified accounts and authenticated external events.
+package channel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+var ErrUnavailable = errors.New("channel connection unavailable or ambiguous")
+var ErrConflict = errors.New("channel revision or ownership changed")
+var ErrConfigChanged = errors.New("channel configuration changed before dispatch")
+var ErrRefreshPending = errors.New("temporary OAuth refresh failure")
+var ErrTerminal = errors.New("channel credentials revoked or configuration invalid")
+
+type Connection struct {
+	ID, Provider, Scope, Account, DisplayName string
+	OwnerKind, OwnerID                        string `json:"-"`
+	CredentialRef, Config                     string `json:"-"`
+	Enabled, Legacy                           bool
+	Revision                                  int64
+}
+
+// Assignment is an editable project setting. Revision guards edits, while
+// Origin.Assignment tracks the access grant used by ongoing work.
+type Assignment struct {
+	Active, Default bool
+	Revision        int64
+}
+
+type Origin struct {
+	AdmissionTarget                                     string `json:",omitempty"` // Native route can differ from the reply conversation.
+	Project, Provider, ConnectionID, Account, Scope     string
+	TargetKind, Sender, Principal, Conversation, Parent string
+	Revision, Assignment                                int64
+}
+type Action struct {
+	// DeliveryReview is populated only by the queue, never by an action payload.
+	DeliveryReview string `json:"-"`
+	// ReviewedMedia is an in-memory snapshot only. Media carries its immutable digest.
+	ReviewedMedia                                  []byte `json:"-"`
+	OperationID                                    string `json:",omitempty"`
+	DiscordConversation                            string `json:",omitempty"` // Original channel ID when resolved to a DM recipient.
+	Origin                                         Origin
+	Operation, Kind, Target, Thread, Subject, Body string
+	Media                                          []string `json:",omitempty"`
+}
+
+// For Discord thread replies the conversation is the thread and Parent is
+// the message being answered. AdmissionTarget holds the parent channel.
+func (a Action) discordThreadReply() bool {
+	o := a.Origin
+	return o.Provider == "discord" && a.Kind == "channel" && (a.Operation == "reply" || a.Operation == "ack") &&
+		o.AdmissionTarget != "" && o.AdmissionTarget != o.Conversation
+}
+
+const MediaUploadFailureMessage = "Media upload failed. Post was not sent."
+
+type PostOutcome string
+
+const (
+	PostPublished PostOutcome = "Published"
+	PostRejected  PostOutcome = "Rejected by X"
+	PostUnknown   PostOutcome = "Delivery unknown"
+	PostSkipped   PostOutcome = "Not attempted"
+)
+
+type Result struct {
+	Thread            []PostOutcome `json:",omitempty"`
+	OK, SafeToRetry   bool
+	PendingReview     bool
+	MediaUploadFailed bool   `json:",omitempty"`
+	PendingFollow     bool   `json:",omitempty"`
+	Blocked           bool   // Confirmed rejection before a provider write.
+	Data              []byte // Typed JSON response from a managed request.
+	MessageID         string
+	RetryAfter        time.Duration // Provider delay for confirmed retryable failures.
+}
+
+// ThreadReport keeps confirmed progress visible even when a later response is lost.
+func (r Result) ThreadReport() (state, message string) {
+	published := 0
+	uncertain := false
+	var lines strings.Builder
+	for i, outcome := range r.Thread {
+		switch outcome {
+		case PostPublished:
+			published++
+		case PostUnknown:
+			uncertain = true
+		}
+		fmt.Fprintf(&lines, "\nTweet %d — %s", i+1, outcome)
+	}
+	state = "blocked"
+	switch {
+	case uncertain:
+		state = "unknown"
+	case published == len(r.Thread):
+		state = "sent"
+	case published > 0:
+		state = "partial"
+	}
+	summary := fmt.Sprintf("X thread — %d of %d tweets published", published, len(r.Thread))
+	if uncertain {
+		summary = fmt.Sprintf("X thread — %d of %d tweets confirmed", published, len(r.Thread))
+	}
+	return state, summary + lines.String()
+}
+
+type Policy func(context.Context, Action) error
+
+type Capability struct {
+	Operation  string   `json:"operation"`
+	Permission string   `json:"permission"`
+	Targets    []string `json:"targets"`
+}
+
+func Capabilities(provider string) []Capability {
+	var kinds []string
+	switch provider {
+	case "slack", "discord":
+		kinds = []string{"channel", "user"}
+	case "telegram":
+		kinds = []string{"chat"}
+	case "email":
+		kinds = []string{"email"}
+	case "x":
+		out := []Capability{{"ingest", "inbound", []string{"account"}}, {"send", "outbound", []string{"account", "user"}}, {"reply", "responses", []string{"account"}}, {"ack", "system", []string{"account"}}}
+		for _, op := range []string{"timeline", "search", "bookmarks", "thread", "media"} {
+			out = append(out, Capability{op, op, []string{"account"}})
+		}
+		for _, op := range []string{"bookmark", "unbookmark", "repost", "quote", "follow", "unfollow"} {
+			out = append(out, Capability{op, op, []string{"public"}})
+		}
+		return out
+	case "webhook":
+		return []Capability{{"ingest", "endpoint", []string{"endpoint"}}}
+	case "github":
+		var out []Capability
+		for _, op := range []string{"read", "create_issue", "comment", "labels", "close", "publish_pr", "replace_branch", "forward_feedback"} {
+			out = append(out, Capability{op, op, []string{"repository"}})
+		}
+		return out
+	default:
+		return nil
+	}
+	return []Capability{{"ingest", "inbound", kinds}, {"send", "outbound", kinds}, {"reply", "responses", kinds}, {"ack", "system", kinds}}
+}
+func Supports(provider, op, kind string) bool {
+	for _, c := range Capabilities(provider) {
+		if c.Operation == op {
+			for _, k := range c.Targets {
+				if k == kind {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Open verifies identity without sending. Run must stop on cancellation and
+// heartbeat after a successful poll, including an empty poll. Never retry writes here.
+type Runtime interface {
+	Identity() (scope, account string)
+	Run(context.Context, Generation) error
+	Send(context.Context, Action) Result
+	Close()
+}
+
+// DiscordDestinationResolver returns the recipient of a one-to-one DM, or an
+// empty ID for a verified guild channel. Unverified destinations return an error.
+type DiscordDestinationResolver interface {
+	DiscordDMRecipient(context.Context, string) (string, error)
+}
+
+// DiscordThreadResolver looks up a thread using the sending runtime's credentials.
+type DiscordThreadResolver interface {
+	DiscordThreadParent(context.Context, string) (string, error)
+}
+
+type Factory func(context.Context, Connection) (Runtime, error)
+type RetryAfter struct{ Delay time.Duration }
+
+func (RetryAfter) Error() string { return "provider throttled" }
+
+type Ownership interface {
+	Acquire(context.Context, Connection, string) error
+	Renew(context.Context, Connection, string) error
+	Release(context.Context, string, string) error
+}
+type Event struct {
+	Origin                                                               Origin
+	TargetKind, Route, Lease, Kind, ID, Checkpoint, Pagination, WorkKind string
+}
+
+func (o Origin) Matches(other Origin) bool {
+	return o.ConnectionID == other.ConnectionID && o.Provider == other.Provider && o.Project == other.Project && o.Account == other.Account && o.Scope == other.Scope && o.Revision == other.Revision && o.Assignment == other.Assignment
+}
+
+// Only the configuration revision may advance. Keep the original conversation,
+// sender and principal, and require the exact same account and project grant.
+func (saved Origin) WithCurrentRevision(live Origin) (Origin, bool) {
+	if saved.Assignment != 0 && saved.Revision > 0 && saved.Revision < live.Revision {
+		saved.Revision = live.Revision
+	}
+	return saved, saved.Matches(live)
+}
+
+type filterKey struct{}
+
+func WithTargetFilter(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, filterKey{}, id)
+}
+func TargetFilter(ctx context.Context) string { id, _ := ctx.Value(filterKey{}).(string); return id }
+func SendDestinations() string {
+	var parts []string
+	for _, p := range []string{"slack", "discord", "email", "telegram", "x"} {
+		for _, c := range Capabilities(p) {
+			if c.Operation == "send" {
+				parts = append(parts, p+" ("+strings.Join(c.Targets, ", ")+")")
+			}
+		}
+	}
+	return strings.Join(parts, ", ")
+}

@@ -246,11 +246,13 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 				t.Error(err)
 			}
 		case "/test-board", "/tasks":
-			tasks := []models.Task{task}
+			other := task
+			other.ID, other.Title = "other", "Other task"
+			tasks := []models.Task{task, other}
 			if deleted.Load() {
 				tasks = nil
 			}
-			if err := TasksContent(&models.Project{ID: models.AllProjectsID}, tasks, nil, nil, "", "").Render(r.Context(), w); err != nil {
+			if err := TasksContent(&models.Project{ID: models.AllProjectsID}, tasks, nil, nil, "", "", map[string]components.TaskCardMergeMenuState{task.ID: {}}).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 		case "/tasks/menu-task/card/merge-options":
@@ -354,7 +356,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.waitFor("card response does not replace sidebar or workspace", `String(!document.getElementById('unexpected-card') && !!document.querySelector('[data-task-list-row="menu-task"]'))`, "true")
 		b.evaluate(`var row=document.querySelector('[data-task-list-row="menu-task"]');row.focus();row.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true})); 'opened'`)
 		b.waitFor("keyboard opens menu", `String(document.querySelector('[data-task-list-context-menu]').hasAttribute('data-kanban-menu-open'))`, "true")
-		b.waitFor("keyboard focus settled before Escape", `String(document.activeElement.matches('[data-task-list-context-menu] button[hx-post]'))`, "true")
+		b.waitFor("keyboard focus settled before Escape", `String(document.activeElement.matches('[data-task-list-context-menu] button[data-tab-action=open]'))`, "true")
 		b.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})); 'closed'`)
 		b.waitFor("Escape closes and restores row focus", `String(!document.querySelector('[data-task-list-context-menu]').hasAttribute('data-kanban-menu-open') && document.activeElement.matches('[data-task-list-row="menu-task"]'))`, "true")
 		b.waitFor("task highlight cleared", rowBackground, idleBackground)
@@ -370,7 +372,11 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.evaluate(open)
 		b.waitFor("pointer opens without selecting an action", `String(document.activeElement.matches('[data-task-list-context-menu] > ul') && getComputedStyle(document.activeElement).outlineStyle==='none')`, "true")
 		key("ArrowDown")
-		b.waitFor("first action focused", `document.activeElement.textContent.trim().slice(0,100)`, "Run")
+		b.waitFor("first action focused", `document.activeElement.textContent.trim().slice(0,100)`, "Open in new tab")
+		key("ArrowDown")
+		b.waitFor("background reachable", `document.activeElement.dataset.tabAction`, "background")
+		key("ArrowDown")
+		b.waitFor("Run reachable", `document.activeElement.textContent.trim()`, "Run")
 		b.waitFor("Git actions loaded for keyboard", `String(!!document.querySelector('[data-task-list-context-menu] [data-task-card-local-submenu]'))`, "true")
 		key("ArrowDown")
 		b.waitFor("Edit reachable", `document.activeElement.textContent.trim().slice(0,100)`, "Edit")
@@ -393,7 +399,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.waitFor("GitHub submenu entered", `document.activeElement.textContent.trim().slice(0,100)`, "Create PR")
 		key("ArrowLeft")
 		key("Home")
-		b.waitFor("Home returns to first", `document.activeElement.textContent.trim().slice(0,100)`, "Run")
+		b.waitFor("Home returns to first", `document.activeElement.textContent.trim().slice(0,100)`, "Open in new tab")
 		key("Tab")
 		b.waitFor("Tab stays inside menu", `String(document.querySelector('[data-task-list-context-menu]').hasAttribute('data-kanban-menu-open') && !!document.activeElement.closest('[data-task-list-context-menu]'))`, "true")
 		key("Escape")
@@ -409,6 +415,21 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 			key("Escape")
 			b.waitFor("submenu Escape restores task row", `String(!document.querySelector('[data-task-list-context-menu]').hasAttribute('data-kanban-menu-open') && document.activeElement.matches('[data-task-list-row="menu-task"]') && !document.querySelector('[data-menu-submenu-portaled="true"]'))`, "true")
 		}
+
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 800, "deviceScaleFactor": 1, "mobile": false}, nil)
+		// The sidebar dismisses its context menu on resize.
+		settleResize := `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve('ready'))))`
+		b.evaluateAwait(settleResize)
+		b.evaluate(open)
+		b.waitFor("narrow menu ready", `String(!!document.querySelector('[data-task-list-context-menu] [data-task-card-local-submenu]') && document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
+		b.click(`[data-task-list-context-menu] [data-task-card-local-submenu] > button`)
+		parentState := `(()=>{const style=getComputedStyle(document.querySelector('[data-task-list-context-menu] > ul'));return style.visibility + '/' + style.pointerEvents})()`
+		b.waitFor("submenu hides parent and disables its actions", parentState, "hidden/none")
+		b.click(`[data-menu-submenu-portaled] [data-submenu-back] > button`)
+		b.waitFor("Back restores parent actions", parentState, "visible/auto")
+		key("Escape")
+		b.call("Emulation.clearDeviceMetricsOverride", map[string]any{}, nil)
+		b.evaluateAwait(settleResize)
 
 		// A shared close must release a refresh deferred while the menu was open.
 		b.evaluate(open)
@@ -426,7 +447,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.evaluate(`htmx.trigger(document.getElementById('task-list-groups'),'taskListRefresh'); 'refresh'`)
 		b.waitFor("running state loaded", `String(!!document.querySelector('[data-task-list-menu]').content.querySelector('[hx-post$="/cancel"]'))`, "true")
 		b.evaluate(open)
-		b.waitFor("Cancel ready", `String(!!document.querySelector('[data-task-list-context-menu] [hx-post$="/cancel"]') && document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
+		b.waitFor("Cancel immediately before Delete", `String(!!document.querySelector('[data-task-list-context-menu] .ov-menu-rule + li:has(> [hx-post$="/cancel"]) + li > [hx-delete]') && document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
 		b.click(`[data-task-list-context-menu] [hx-post$="/cancel"]`)
 		b.waitFor("Cancel confirmation", `String(document.getElementById("app_confirm_modal").open)`, "true")
 		b.click(`#app_confirm_modal [data-confirm-accept]`)
@@ -434,9 +455,24 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 
 		b.evaluate(`htmx.ajax('GET','/test-board',{target:'#main-content',swap:'innerHTML'}); 'board'`)
 		b.waitFor("board card loaded", `String(!!document.getElementById('task-menu-task'))`, "true")
+		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
+		b.waitFor("Git actions present on board", `String(!!document.querySelector('#task-menu-task [data-task-card-merge-action]'))`, "true")
+		key("Escape")
+		b.click(`#task-other [data-task-card-menu-trigger]`)
+		if b.evaluate(`String(!!window.openVibelyTaskTabs.currentConversation() || !!document.querySelector('#task-other [data-tab-group=split]'))`) != "false" {
+			t.Error("hidden Git actions offered a split on the Tasks board")
+		}
+		key("Escape")
+		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
+		b.waitFor("card groups", `Array.from(document.querySelectorAll('#task-menu-task [data-kanban-menu-content] > li'),li=>li.role==='separator'?'|':li.firstElementChild.textContent.trim()).join(',')`, "Open in new tab,Open in background tab,|,Run,Edit,Local merge,GitHub,|,Delete")
+		b.click(`#task-menu-task [data-tab-action=background]`)
+		b.waitFor("background tab preserves board and uses actual owner", `String(window.openVibelyTaskTabs.task('task:menu-task')?.project_id==='owner' && document.querySelector('[data-project-tab][aria-selected=true]') && !!document.getElementById('task-menu-task'))`, "true")
+		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
+		b.waitFor("standalone tab has no extra actions or divider", `String(!!document.querySelector('#task-menu-task [data-kanban-menu-open=true]') && !document.querySelector('#task-menu-task [data-tab-group]'))`, "true")
+		key("Escape")
 		rejectDelete.Store(true)
 		b.evaluate(`window.deleteRejected=false;document.body.addEventListener('htmx:responseError',e=>{if(e.detail.xhr.status===409)window.deleteRejected=true}); 'watch'`)
-		b.click(`#task-menu-task [hx-delete]`)
+		b.click(`#task-menu-task > [aria-label="Delete task"]`)
 		b.waitFor("delete rejected", `String(window.deleteRejected)`, "true")
 		b.waitFor("failed delete keeps both entries", `String(!!document.getElementById('task-menu-task') && !!document.querySelector('[data-task-list-row="menu-task"]'))`, "true")
 		rejectDelete.Store(false)
@@ -452,7 +488,8 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.evaluate(`htmx.trigger(document.getElementById('task-list-groups'),'taskListRefresh'); htmx.ajax('GET','/test-board',{target:'#main-content',swap:'innerHTML'}); 'restore for card'`)
 		b.waitFor("card deletion row ready", `String(!!document.querySelector('[data-task-list-row="menu-task"]'))`, "true")
 		b.waitFor("card deletion card ready", `String(!!document.getElementById('task-menu-task'))`, "true")
-		b.click(`#task-menu-task [hx-delete]`)
+		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
+		b.click(`[data-kanban-menu-content] button[hx-delete="/tasks/menu-task"][hx-target="#kanban-board"]`)
 		b.waitFor("card delete removes both entries", `String(!document.querySelector('[data-task-list-row="menu-task"]') && !document.getElementById('task-menu-task') && !!document.getElementById('kanban-board'))`, "true")
 		// Restore the fixture, then exercise a deletion arriving from another session.
 		deleted.Store(false)
@@ -465,6 +502,36 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.evaluate(`htmx.swap('#main-content','<div id="task-detail-content" data-task-id="menu-task">Deleted thread</div>',{swapStyle:'innerHTML'}); window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_deleted',task_id:'menu-task',project_id:'owner'}})); 'detail deleted'`)
 		b.waitFor("deleted detail navigates to scoped tasks", `String(location.pathname==='/tasks' && new URLSearchParams(location.search).get('project_id')==='__all_projects__' && !document.getElementById('task-detail-content') && !!document.getElementById('kanban-board'))`, "true")
 		b.waitFor("Delete preserves workspace", `String(!!document.getElementById('main-content') && !document.getElementById('unexpected-delete-board'))`, "true")
+
+		// Live updates rebuild both menus from the pending-task templates.
+		b.evaluate(`window.openVibelyTasks.begin('__all_projects__',true);
+			window.updateMenuTask=(sequence,status)=>window.openVibelyTasks.accept({scope:'__all_projects__',sequence,snapshot:sequence===1,
+				tasks:{live:{project_id:'owner',title:'Live task',category:'active',status,icon:status}}});
+			updateMenuTask(1,'pending'); 'ready'`)
+		const liveMenus = `(()=>{
+			const row=document.querySelector('[data-task-list-menu="live"]')?.content;
+			const card=document.querySelector('#task-live [data-kanban-menu-content]');
+			return [row,card].map(menu=>{
+				if (!menu?.querySelector('[data-tab-task="live"][data-tab-title="Live task"]')) return 'missing';
+				const edit = menu.querySelector('a[hx-get*="tab=details"]');
+				if (edit && menu.querySelector('.ov-menu-rule + li > [hx-delete]')) return 'edit';
+				if (!edit && menu.querySelector('.ov-menu-rule + li:has(> [hx-post$="/cancel"]) + li > [hx-delete]')) return 'cancel';
+				return 'wrong order';
+			}).join(',');
+		})()`
+		b.waitFor("pending menus", liveMenus, "edit,edit")
+		b.evaluate(`document.querySelector('[data-task-list-row="live"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:110,clientY:180})); 'opened'`)
+		const visibleTabActions = `(()=>{
+			const menu=document.querySelector('[data-task-list-context-menu][data-kanban-menu-open]');
+			return String(!!menu?.querySelector('[data-tab-action=open]')?.offsetWidth && !!menu.querySelector('[data-tab-action=background]')?.offsetWidth);
+		})()`
+		b.waitFor("open pending task menu shows tab actions", visibleTabActions, "true")
+		b.evaluate(`updateMenuTask(2,'running'); 'running'`)
+		b.waitFor("live Cancel between divider and Delete", liveMenus, "cancel,cancel")
+		b.waitFor("sidebar menu keeps tab actions when running", visibleTabActions, "true")
+		b.evaluate(`updateMenuTask(3,'pending'); 'pending'`)
+		b.waitFor("Edit restored after running", liveMenus, "edit,edit")
+		b.waitFor("sidebar menu keeps tab actions when pending", visibleTabActions, "true")
 	})
 }
 

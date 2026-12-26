@@ -187,7 +187,7 @@ func worktreeInfoPanel(task *models.Task, prototype bool) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if prototype || task.WorktreeBranch != "" {
+		if prototype || task.WorktreeBranch != "" || mergeStatusOutlivesWorktree(task.MergeStatus) {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "<div class=\"worktree-header-slot flex items-center justify-between gap-2\" data-worktree-header><div class=\"flex items-center min-w-0\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -631,6 +631,10 @@ func changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, lo
 }
 
 // Helper functions for worktree templates
+
+func mergeStatusOutlivesWorktree(status models.MergeStatus) bool {
+	return status == models.MergeStatusMerged || status == models.MergeStatusFailed || status == models.MergeStatusConflict
+}
 
 func mergeStatusBadgeClass(status models.MergeStatus) string {
 	switch status {

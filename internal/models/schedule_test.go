@@ -426,3 +426,162 @@ func TestRepeatType_IsSubDaily(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleTimezoneRecurrence(t *testing.T) {
+	// 9 AM New York on the day before the spring clock change.
+	anchor := time.Date(2026, 3, 7, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		repeat   RepeatType
+		interval int
+		want     string
+	}{
+		{RepeatDaily, 1, "2026-03-08T13:00:00Z"},
+		{RepeatWeekly, 1, "2026-03-14T13:00:00Z"},
+		{RepeatMonthly, 1, "2026-04-07T13:00:00Z"},
+		{RepeatHours, 24, "2026-03-08T14:00:00Z"},
+	} {
+		s := Schedule{Timezone: "America/New_York", RunAt: anchor, RepeatType: tc.repeat, RepeatInterval: tc.interval}
+		if got := s.ComputeNextRun(anchor); got == nil || got.UTC().Format(time.RFC3339) != tc.want {
+			t.Errorf("%s got %v, want %s", tc.repeat, got, tc.want)
+		}
+	}
+	if (Schedule{}).Location() != time.Local {
+		t.Fatal("legacy schedules must retain server local time")
+	}
+}
+
+func TestScheduleExplicitStartFiltersOnlyPendingEarlyMoves(t *testing.T) {
+	start := time.Date(2040, 1, 9, 9, 0, 0, 0, time.UTC)
+	now := start.AddDate(0, 0, -7)
+	next := start.AddDate(0, 0, 7)
+	completed := start.AddDate(0, 0, 14)
+	later := start.AddDate(0, 0, 21)
+	previous := Schedule{RunAt: now, Timezone: "UTC", RepeatType: RepeatDaily, RepeatInterval: 1, OccurrenceMoves: map[int64]int64{
+		next.Unix():      start.Add(-time.Minute).Unix(),
+		completed.Unix(): now.Add(-time.Hour).Unix(),
+		later.Unix():     later.Add(time.Hour).Unix(),
+	}}
+	rule := Schedule{RunAt: start, Timezone: "UTC", RepeatType: RepeatWeekly, RepeatInterval: 1}
+	saved := rule.WithExplicitStart(previous, now)
+	if saved.NextRun == nil || !saved.NextRun.Equal(start) {
+		t.Fatalf("first run %v, want %v", saved.NextRun, start)
+	}
+	if got := saved.ComputeNextRun(start); got == nil || !got.Equal(next) {
+		t.Fatalf("original slot not restored: %v", got)
+	}
+	if got := saved.ComputeNextRun(next); got == nil || !got.Equal(later.Add(time.Hour)) {
+		t.Fatalf("completed run repeated or later move lost: %v", got)
+	}
+}
+
+func TestScheduleWithCadenceSkipsOnlyMovedOrElapsedRuns(t *testing.T) {
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	ten, eleven := nine.Add(time.Hour), nine.Add(2*time.Hour)
+	s := Schedule{RunAt: nine, Timezone: "UTC", RepeatType: RepeatDaily, RepeatInterval: 1,
+		NextRun: &eleven, OccurrenceMoves: map[int64]int64{nine.Unix(): eleven.Unix()}}
+	for _, tc := range []struct{ now, want time.Time }{
+		{nine.Add(-time.Hour), ten},
+		{nine.Add(30 * time.Minute), ten},
+		{ten.Add(30 * time.Minute), eleven},
+	} {
+		updated := s.WithCadence(RepeatHours, 1, tc.now)
+		if updated.NextRun == nil || !updated.NextRun.Equal(tc.want) {
+			t.Errorf("switching to hourly at %v: next run %v, want %v", tc.now, updated.NextRun, tc.want)
+		}
+	}
+}
+
+func TestScheduleWithCadenceKeepsDelayedRunAfterOriginalSlot(t *testing.T) {
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	three, five := nine.Add(6*time.Hour), nine.Add(8*time.Hour)
+	s := Schedule{RunAt: nine.AddDate(0, 0, -1), Timezone: "UTC", RepeatType: RepeatHours, RepeatInterval: 6,
+		NextRun: &three, OccurrenceMoves: map[int64]int64{nine.Unix(): five.Unix()}}
+	updated := s.WithCadence(RepeatHours, 3, nine.Add(time.Hour))
+	noon := nine.Add(3 * time.Hour)
+	if updated.NextRun == nil || !updated.NextRun.Equal(noon) {
+		t.Fatalf("next run = %v, want noon", updated.NextRun)
+	}
+	if next := updated.ComputeNextRun(three); next == nil || !next.Equal(five) {
+		t.Fatalf("after 3 PM = %v, want delayed 5 PM run", next)
+	}
+}
+
+func TestScheduleTimezoneMoveDoesNotReplayCompletedRun(t *testing.T) {
+	// Today's 9 AM already ran in New York, but it's only 7 AM in LA.
+	today := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
+	tomorrow := today.AddDate(0, 0, 1)
+	moved := tomorrow.Add(2 * time.Hour)
+	s := Schedule{Timezone: "America/New_York", RepeatType: RepeatDaily, RepeatInterval: 1, RunAt: today, NextRun: &moved, OccurrenceMoves: map[int64]int64{tomorrow.Unix(): moved.Unix()}}
+	updated := s.WithCalendarTimezone("America/Los_Angeles", today.Add(time.Hour))
+	if updated.NextRun == nil || !updated.NextRun.Equal(moved.Add(3*time.Hour)) {
+		t.Fatalf("expected tomorrow at 11 AM Pacific, got %v", updated.NextRun)
+	}
+}
+
+func TestScheduleIntervalTimezonePreservesMoves(t *testing.T) {
+	// Today's 3 AM ran in New York. Switching at 4 AM must not replay it in LA.
+	three := time.Date(2040, 1, 2, 8, 0, 0, 0, time.UTC)
+	nine := three.Add(6 * time.Hour)
+	eleven := nine.Add(2 * time.Hour)
+	s := Schedule{Timezone: "America/New_York", RepeatType: RepeatHours, RepeatInterval: 6, RunAt: three, NextRun: &eleven, OccurrenceMoves: map[int64]int64{nine.Unix(): eleven.Unix()}}
+	changed := s.WithRecurringTimezone("America/Los_Angeles", three.Add(time.Hour))
+	next := changed.NextRun
+	for _, want := range []string{"02 11:00", "02 15:00", "02 21:00", "03 03:00"} {
+		if next == nil || next.In(changed.Location()).Format("02 15:04") != want {
+			t.Fatalf("got %v, want Pacific day and time %s", next, want)
+		}
+		next = changed.ComputeNextRun(*next)
+	}
+}
+
+func TestScheduleIntervalTimezoneMovesAcrossDST(t *testing.T) {
+	// Six hours after midnight is 7 AM on spring-forward Sunday in New York.
+	start := time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC)
+	s := Schedule{Timezone: "UTC", RepeatType: RepeatHours, RepeatInterval: 6, RunAt: start, NextRun: &start, OccurrenceMoves: map[int64]int64{start.Add(6 * time.Hour).Unix(): start.Add(8 * time.Hour).Unix()}}
+	changed := s.WithRecurringTimezone("America/New_York", start.Add(-time.Hour))
+	next := changed.NextRun
+	for _, want := range []string{"00:00", "08:00", "13:00"} {
+		if next == nil || next.In(changed.Location()).Format("15:04") != want {
+			t.Fatalf("got %v, want New York time %s", next, want)
+		}
+		next = changed.ComputeNextRun(*next)
+	}
+}
+
+func TestScheduleSkipTimezoneShiftAcrossSpringForward(t *testing.T) {
+	// New York's Sunday 2:30 run shifts to 3:30. UTC has no gap.
+	start := time.Date(2040, 3, 10, 7, 30, 0, 0, time.UTC)
+	now := start.Add(-time.Hour)
+	s := Schedule{RunAt: start, Timezone: "America/New_York", RepeatType: RepeatDaily, RepeatInterval: 1}
+	sunday := start.Add(24 * time.Hour)
+	skip := ScheduleSkip{StartAt: sunday.Unix(), EndAt: sunday.Unix() + 1}
+	if got := s.SkipTimezoneShift(skip, time.UTC, now); got != -5*3600 {
+		t.Fatalf("daily skip shift = %d, want -5 hours", got)
+	}
+	// A six-hour schedule follows the same fixed spacing across the gap.
+	s.RepeatType, s.RepeatInterval = RepeatHours, 6
+	if got := s.SkipTimezoneShift(skip, time.UTC, now); got != -5*3600 {
+		t.Fatalf("interval skip shift = %d, want -5 hours", got)
+	}
+}
+
+func TestScheduleWithCadencePreservesMonthlyDayAfterFebruary(t *testing.T) {
+	for _, tc := range []struct{ year, febDay int }{{2027, 28}, {2028, 29}} {
+		start := time.Date(tc.year-1, time.December, 31, 9, 0, 0, 0, time.UTC)
+		now := time.Date(tc.year, time.January, 10, 0, 0, 0, 0, time.UTC)
+		s := Schedule{RunAt: start, Timezone: "UTC", RepeatType: RepeatMonthly, RepeatInterval: 2}
+		s.NextRun = s.ComputeNextRun(now)
+		updated := s.WithCadence(RepeatMonthly, 1, now)
+		got := updated.NextRun
+		for _, want := range []time.Time{
+			time.Date(tc.year, time.February, tc.febDay, 9, 0, 0, 0, time.UTC),
+			time.Date(tc.year, time.March, 31, 9, 0, 0, 0, time.UTC),
+			time.Date(tc.year, time.April, 30, 9, 0, 0, 0, time.UTC),
+		} {
+			if got == nil || !got.Equal(want) {
+				t.Errorf("next run = %v, want %v", got, want)
+			}
+			got = updated.ComputeNextRun(want)
+		}
+	}
+}

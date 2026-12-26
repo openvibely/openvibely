@@ -13,6 +13,7 @@ func DoRequest(client Doer, req *http.Request) (*http.Response, error) {
 
 func doRequest(client Doer, req *http.Request, policy Policy) (*http.Response, error) {
 	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
+		policy.UnlimitedRetries = false
 		policy.MaxRetries = 0
 	}
 	first := true

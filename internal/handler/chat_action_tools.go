@@ -418,11 +418,23 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 		"merge_task": func(ctx context.Context, input json.RawMessage) (string, error) {
 			return h.executeMergeTaskTool(ctx, params, input)
 		},
+		"x_read": func(ctx context.Context, input json.RawMessage) (string, error) {
+			return service.ExecuteXTool(ctx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID), params.ProjectID, "x_read", input)
+		},
+		"x_search": func(ctx context.Context, input json.RawMessage) (string, error) {
+			return service.ExecuteXTool(ctx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID), params.ProjectID, "x_search", input)
+		},
+		"x_relationship": func(ctx context.Context, input json.RawMessage) (string, error) {
+			return service.ExecuteXTool(ctx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID), params.ProjectID, "x_relationship", input)
+		},
+		"x_post_action": func(ctx context.Context, input json.RawMessage) (string, error) {
+			return service.ExecuteXTool(ctx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID), params.ProjectID, "x_post_action", input)
+		},
 		"send_message": func(ctx context.Context, input json.RawMessage) (string, error) {
 			if h.channelMessageRouter == nil {
 				return "", fmt.Errorf("channel message router unavailable")
 			}
-			return service.ExecuteSendMessageTool(ctx, h.channelMessageRouter.WithAuditContext(string(surface), params.RuntimeOriginAgent), params.ProjectID, input)
+			return service.ExecuteSendMessageTool(ctx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID).WithAuditContext(string(surface), params.RuntimeOriginAgent), params.ProjectID, input)
 		},
 		"github_create_issue": func(ctx context.Context, input json.RawMessage) (string, error) {
 			return h.executeGitHubCreateIssueTool(ctx, params.ProjectID, input)
@@ -473,6 +485,9 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 			}
 			if err := h.normalizeScheduleToolTaskReference(ctx, params, &req.TaskID, &req.Title, true); err != nil {
 				return "", err
+			}
+			if req.Timezone == "" {
+				req.Timezone = params.ScheduleTimezone
 			}
 			return strings.TrimSpace(h.executeChatScheduleRequests(ctx, params.ProjectID, []service.ScheduleTaskRequest{req})), nil
 		},
@@ -576,7 +591,8 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 			return strings.TrimSpace(h.executeListProjects(ctx, params.ProjectID)), nil
 		},
 		"create_project": func(ctx context.Context, input json.RawMessage) (string, error) {
-			return service.ExecuteCreateGitHubProjectRuntime(ctx, input, service.CreateGitHubProjectRuntimeOptions{
+			return service.ExecuteCreateGitHubProjectRuntime(h.projectRuntimePrincipalContext(ctx), input, service.CreateGitHubProjectRuntimeOptions{
+				RequireServerAdmin:         h.requireServerAdmin,
 				ProjectSvc:                 h.projectSvc,
 				GitHubSvc:                  h.githubSvc,
 				WorkerSvc:                  h.workerSvc,
@@ -592,7 +608,8 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 					h.workerSvc.DispatchNext()
 				}
 			}
-			return service.ExecuteUpdateProjectSettingsRuntime(ctx, service.UpdateProjectSettingsRuntimeOptions{ProjectID: params.ProjectID,
+			return service.ExecuteUpdateProjectSettingsRuntime(h.projectRuntimePrincipalContext(ctx), service.UpdateProjectSettingsRuntimeOptions{ProjectID: params.ProjectID,
+				RequireServerAdmin: h.requireServerAdmin,
 				Input:              input,
 				ProjectSvc:         h.projectSvc,
 				ProjectRepo:        h.projectRepo,
@@ -1016,14 +1033,6 @@ func (h *Handler) buildLifecycleChatActionToolRuntimeFromDefs(params streamingRe
 	}
 }
 
-type sendToTaskToolInput struct {
-	TaskID      string `json:"task_id"`
-	Title       string `json:"title"`
-	Message     string `json:"message"`
-	Origin      string `json:"origin"`
-	OriginAgent string `json:"origin_agent"`
-}
-
 type cancelTaskToolInput struct {
 	TaskID string `json:"task_id"`
 	Title  string `json:"title"`
@@ -1165,7 +1174,7 @@ func requireGoalStatusToolGrant(ctx context.Context, params streamingResponsePar
 }
 
 func (h *Handler) executeSendToTaskTool(ctx context.Context, params streamingResponseParams, input json.RawMessage) (string, error) {
-	var req sendToTaskToolInput
+	var req service.SendToTaskRequest
 	if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 		return "", err
 	}
@@ -1193,12 +1202,81 @@ func (h *Handler) executeSendToTaskTool(ctx context.Context, params streamingRes
 			return "", fmt.Errorf("task goal is unavailable; continuation was not queued")
 		}
 	}
-	queued, err := h.enqueueTaskThreadInput(ctx, taskID, req.Message, origin, originAgent, params.ChannelReply)
+	ctx, err = h.channelMessageRouter.ForWork(params.TaskID, params.ExecID).FollowupContext(ctx, params.ChannelReply)
 	if err != nil {
 		return "", err
 	}
-	b, err := json.Marshal(map[string]any{"ok": true, "task_id": taskID, "queued_message_id": queued.ID})
+	sent, err := h.deliverTaskMessage(ctx, taskID, req, origin, originAgent, params.ChannelReply)
+	if err != nil {
+		return "", err
+	}
+	return taskDeliveryResult(taskID, h.taskMessageReceipt(ctx, sent))
+}
+
+func (h *Handler) taskMessageReceipt(ctx context.Context, sent *models.ThreadInput) peerTaskResult {
+	if sent.InputMode == models.ThreadInputModeSteering {
+		return peerTaskResult{SteeringID: sent.ID}
+	}
+	result := peerTaskResult{QueuedID: sent.ID}
+	if sent.InputStatus == taskInputStartupUnknown {
+		result.StartupStatus = "unknown"
+	} else if sent.InputStatus == models.ThreadInputApplied {
+		result.StartedExecutionID = sent.RunExecutionID
+		result.StartupStatus, result.StartupError = service.FollowupStartupStatus(ctx, h.execRepo, sent.RunExecutionID)
+	}
+	return result
+}
+
+func taskDeliveryResult(taskID string, receipt peerTaskResult) (string, error) {
+	result := map[string]any{"ok": true, "task_id": taskID}
+	switch {
+	case receipt.SteeringID != "":
+		result["mode"], result["status"], result["message_id"] = service.DeliverySteer, "steered", receipt.SteeringID
+	case receipt.StartupStatus == "unknown" && receipt.StartedExecutionID == "":
+		result["mode"], result["status"], result["message_id"] = service.DeliveryQueue, receipt.StartupStatus, receipt.QueuedID
+		result["message"] = "Message accepted, startup status unknown. Do not resend."
+	case receipt.StartedExecutionID != "":
+		result["mode"], result["status"], result["message_id"] = service.DeliveryQueue, receipt.StartupStatus, receipt.QueuedID
+		if receipt.StartupStatus != "started" && receipt.StartupStatus != "completed" {
+			result["ok"] = false
+			result["error"] = receipt.StartupError
+		}
+		result["execution_id"] = receipt.StartedExecutionID
+	default:
+		result["mode"], result["status"], result["message_id"] = service.DeliveryQueue, "queued", receipt.QueuedID
+		result["queued_message_id"] = receipt.QueuedID
+	}
+	b, err := json.Marshal(result)
 	return string(b), err
+}
+
+func (h *Handler) deliverTaskMessage(ctx context.Context, taskID string, req service.SendToTaskRequest, origin, agent string, reply service.ChannelReplyContext) (*models.ThreadInput, error) {
+	if req.Mode != service.DeliverySteer || isGoalContinuation(origin, agent) {
+		return h.enqueueTaskThreadInput(ctx, taskID, req.Message, origin, agent, reply)
+	}
+	task, err := h.taskRepo.GetByID(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	input, err := service.SteerTaskInput(ctx, h.execRepo, h.threadInputRepo, task, req.Message, origin, func(*models.Task, string, string) *models.ThreadInput {
+		in := &models.ThreadInput{OriginAgent: agent, ConnectionID: reply.ConnectionID}
+		setTaskInputEmailContext(in, origin, reply)
+		return in
+	})
+	if err != nil {
+		return nil, err
+	}
+	if input == nil {
+		return h.enqueueTaskMessage(ctx, taskID, req.Message, origin, agent, nil, true, reply)
+	}
+	h.publishTaskInputQueued(*input)
+	// The store may have queued this message atomically as the turn closed.
+	if input.InputMode == models.ThreadInputModeQueued {
+		if promote, _ := h.shouldPromoteQueuedInput(ctx, task, input); promote {
+			go h.PromoteQueuedTaskThreadInput(taskID)
+		}
+	}
+	return input, nil
 }
 
 func isGoalLifecycleHookAgent(ctx context.Context) bool {
@@ -1375,8 +1453,8 @@ func explicitlyGrantedTaskThreadRuntimeTools(agentDef *models.Agent) []string {
 	granted := []string{}
 	for _, tool := range agentDef.Tools {
 		switch strings.ToLower(strings.TrimSpace(tool)) {
-		case "send_message":
-			granted = append(granted, "send_message")
+		case "send_message", "x_read", "x_search", "x_relationship", "x_post_action":
+			granted = append(granted, strings.ToLower(strings.TrimSpace(tool)))
 		}
 	}
 	granted = append(granted, explicitlyGrantedGoalStatusTools(agentDef)...)
@@ -1431,4 +1509,36 @@ func (h *Handler) initialTaskRuntimeTools(ctx context.Context, task models.Task,
 	}
 	defs := filterRuntimeToolDefs(chatcontrol.ToolDefsForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, true), missing)
 	return &llmcontracts.RuntimeTools{Definitions: defs, Executor: h.authorizeProjectRuntimeExecutor(params.ProjectID, chatcontrol.BuildRuntimeToolExecutorForActions(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, h.chatActionHandlers(params, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb), missing))}
+}
+
+// Custom hooks may inspect task data and raise alerts. Keep decisions, external
+// publication and task mutations behind their existing interactive boundaries.
+func (h *Handler) CustomHookRuntimeTools(ctx context.Context, task models.Task, agent *models.Agent, when models.LifecycleWhen) *llmcontracts.RuntimeTools {
+	if agent == nil || agent.SystemKind != "" || agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
+		return nil
+	}
+	allowed := chatcontrol.TaskToolNames(task.CreatedVia)
+	defs := chatcontrol.LifecycleToolDefsForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, true)
+	selected := defs[:0]
+	for _, d := range defs {
+		if !allowed[d.Name] || !hasToolGrant(agent.Tools, d.Name) {
+			continue
+		}
+		if d.Access == llmcontracts.RuntimeToolAccessRead || d.Name == "create_notification" || d.Name == "create_alert" || (when == models.LifecycleAfterComplete && d.Name == "send_to_task") {
+			selected = append(selected, d)
+		}
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+	params := streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, IsTaskFollowup: true, Surface: chatcontrol.SurfaceWeb, AgentDefinition: agent}
+	rt := h.buildLifecycleChatActionToolRuntimeFromDefs(params, nil, selected, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
+	execute := rt.Executor
+	rt.Executor = func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
+		if !rt.HasDefinition(name) {
+			return "", false, false, nil
+		}
+		return execute(ctx, name, input)
+	}
+	return rt
 }

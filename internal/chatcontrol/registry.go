@@ -43,6 +43,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/channel"
+
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/pkg/toolschema"
@@ -400,7 +402,7 @@ var createProjectParams = &toolschema.Schema{
 		"max_workers": {
 			Type:        "integer",
 			Minimum:     toolschema.Number("1"),
-			Description: "Optional positive per-project worker limit. It must not exceed the configured finite global worker limit.",
+			Description: "Optional positive per-project worker limit for server admins only. It must not exceed the configured finite global worker limit.",
 		},
 		"switch_after_create": {
 			Type:        "boolean",
@@ -444,11 +446,11 @@ var updateProjectSettingsParams = &toolschema.Schema{
 		"max_workers": {
 			Type:        "integer",
 			Minimum:     toolschema.Number("0"),
-			Description: "Optional project worker limit. Use 0 to clear the project-specific limit; a finite value must not exceed the configured finite global worker limit.",
+			Description: "Server admins can set a project worker limit up to the global limit or use 0 to clear it.",
 		},
 		"clear_max_workers": {
 			Type:        "boolean",
-			Description: "Clear the project-specific worker limit, equivalent to max_workers=0.",
+			Description: "Server admins can clear the project-specific worker limit, equivalent to max_workers=0.",
 		},
 	},
 	AdditionalProperties: toolschema.Pointer(false),
@@ -626,6 +628,12 @@ var editTaskParams = &toolschema.Schema{
 	AdditionalProperties: toolschema.Pointer(false),
 }
 
+func xActionParams(ops ...any) *toolschema.Schema {
+	return &toolschema.Schema{Type: "object", Required: []string{"operation"}, Properties: map[string]*toolschema.Schema{
+		"operation": {Type: "string", Enum: ops}, "connection_id": {Type: "string", Description: "Assigned X connection"}, "user_id": {Type: "string", Description: "Numeric recipient or actual post author"}, "post_id": {Type: "string"}, "text": {Type: "string", Description: "Search query or quote text"}, "parts": {Type: "array", Items: &toolschema.Schema{Type: "string"}},
+	}}
+}
+
 var sendMessageParams = &toolschema.Schema{
 	Type: "object",
 	Properties: map[string]*toolschema.Schema{
@@ -634,9 +642,10 @@ var sendMessageParams = &toolschema.Schema{
 			Enum:        []any{"send", "list"},
 			Description: "send delivers a message. list returns a bounded page of configured outbound targets including their target_kind.",
 		},
+		"connection_id": {Type: "string", Description: "Exact assigned sending account from action=list. A saved target must match. Supported destinations: " + channel.SendDestinations()},
 		"target": {
 			Type:        "string",
-			Description: "Delivery target. Format: platform, platform:#target-name, platform:target_id, or platform:target_id:thread_id. Saved outbound targets and home targets are preferred first. Authorized channel users/senders can be used as direct recipients, including email:person@example.com for an authorized Email sender, telegram:123456789 for an authorized Telegram numeric user ID, and slack:user:U123... or discord:user:1518288288572641398 for direct messages. Arbitrary unsaved explicit targets require the project policy. For Discord channel sends use discord:channel:<channel_id> or discord:channel:<channel_id>:<thread_id>. Prefer saved/named targets; call action=list to see configured targets.",
+			Description: "Delivery target. Format: platform, platform:#target-name, platform:target_id, or platform:target_id:thread_id. Saved outbound targets and home targets are preferred first. Authorized channel users/senders can be used as direct recipients, including email:person@example.com for an authorized Email sender, telegram:123456789 for an authorized Telegram numeric user ID, and slack:user:U123... or discord:user:1518288288572641398 for direct messages. Arbitrary unsaved explicit targets require the project policy. For X use x:me, x:user:<numeric_id> or x:reply:<origin_post_id>. For Discord channel sends use discord:channel:<channel_id> or discord:channel:<channel_id>:<thread_id>. Prefer saved/named targets; call action=list to see configured targets.",
 		},
 		"message": {
 			Type:        "string",
@@ -1169,7 +1178,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:               "send_to_task",
-		Description:        "Send a follow-up message to a task thread.",
+		Description:        "Send a task message. Use mode=steer when asked to steer or correct the running turn. If the turn cannot take steering, the message becomes a normal follow-up. Check the returned delivery status. Omit mode or use queue for a normal follow-up.",
 		Domain:             DomainTasks,
 		Access:             AccessWrite,
 		Sensitivity:        SensitivityNormal,
@@ -1189,6 +1198,7 @@ var registry = []ActionDef{
 					Type: "string"},
 				"origin_agent": {
 					Type: "string"},
+				"mode": {Type: "string", Enum: []any{"queue", "steer"}, Description: "Defaults to queue. Steer targets the active turn. Undelivered messages carry over as follow-ups."},
 			},
 			Required:             []string{"message"},
 			AdditionalProperties: toolschema.Pointer(false),
@@ -1415,6 +1425,10 @@ var registry = []ActionDef{
 		Surfaces:     allSurfaces(),
 		Schema:       sendMessageParams,
 	},
+	{Name: "x_read", Description: "Read the connected X timeline or private bookmarks.", Domain: DomainMessaging, Access: AccessRead, Sensitivity: SensitivityNormal, AllowedModes: []models.ChatMode{models.ChatModeOrchestrate}, Surfaces: webAPISurfaces(), Schema: xActionParams("timeline", "bookmarks")},
+	{Name: "x_search", Description: "Search recent X posts using text.", Domain: DomainMessaging, Access: AccessRead, Sensitivity: SensitivityNormal, AllowedModes: []models.ChatMode{models.ChatModeOrchestrate}, Surfaces: webAPISurfaces(), Schema: xActionParams("search")},
+	{Name: "x_relationship", Description: "Review a single X relationship change by numeric user_id.", Domain: DomainMessaging, Access: AccessWrite, Sensitivity: SensitivityNormal, AllowedModes: []models.ChatMode{models.ChatModeOrchestrate}, Surfaces: webAPISurfaces(), Schema: xActionParams("follow", "unfollow")},
+	{Name: "x_post_action", Description: "Publish a thread using parts, or interact with a post using post_id and verified author user_id.", Domain: DomainMessaging, Access: AccessWrite, Sensitivity: SensitivityNormal, AllowedModes: []models.ChatMode{models.ChatModeOrchestrate}, Surfaces: webAPISurfaces(), Schema: xActionParams("thread", "bookmark", "unbookmark", "quote", "repost")},
 	// --- GitHub domain ---
 	{
 		Name:         "github_create_issue",
@@ -1613,7 +1627,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:         "schedule_task",
-		Description:  "Create a schedule for a task.",
+		Description:  "Create a schedule for a task. Report the returned first run date, time and timezone. Omit repeat for one-time runs.",
 		Domain:       DomainSchedules,
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,
@@ -1626,6 +1640,8 @@ var registry = []ActionDef{
 					Type: "string"},
 				"title": {
 					Type: "string"},
+				"date":     {Type: "string", Description: "Only for an explicit start date. Pass today, tomorrow or yesterday literally, or YYYY-MM-DD. Omit for the next occurrence. The server calculates dates."},
+				"timezone": {Type: "string", Description: "Only if requested, an IANA timezone such as America/New_York. Otherwise uses the browser timezone when available, then server local time."},
 				"time": {
 					Type:        "string",
 					Pattern:     "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1696,6 +1712,7 @@ var registry = []ActionDef{
 					Type: "string"},
 				"title": {
 					Type: "string"},
+				"timezone": {Type: "string", Description: "Optional IANA timezone such as America/New_York. Defaults to the existing schedule zone or server local time."},
 				"time": {
 					Type:        "string",
 					Pattern:     "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1858,7 +1875,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:         "create_notification",
-		Description:  "Create a project-scoped actionable notification for human review. Approval authorizes task creation only unless a configured Publish to Channel workflow requires separate human review of the exact message and destination. Never authorizes merge, release, or deployment.",
+		Description:  "Create a project-scoped actionable notification for human review. Default approval authorizes task creation. For action follow_up, body must contain the exact instructions to queue on the originating task upon human approval. Publish to Channel requires separate human review of the exact message and destination. Never authorizes merge, release, or deployment.",
 		Domain:       DomainAlerts,
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,
@@ -1869,10 +1886,8 @@ var registry = []ActionDef{
 			Properties: map[string]*toolschema.Schema{
 				"project_id": {
 					Type: "string"},
-				"type": {
-					Type:      "string",
-					MaxLength: toolschema.Pointer(100),
-				},
+				"action": {Type: "string", Enum: []any{"create_task", "follow_up"}},
+				"type":   {Type: "string", MaxLength: toolschema.Pointer(100)},
 				"title": {
 					Type:      "string",
 					MaxLength: toolschema.Pointer(200),
@@ -2304,7 +2319,7 @@ var registry = []ActionDef{
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,
 		AllowedModes: []models.ChatMode{models.ChatModeOrchestrate},
-		Surfaces:     []Surface{SurfaceTelegram, SurfaceSlack, SurfaceEmail, SurfaceDiscord, SurfaceX},
+		Surfaces:     []Surface{SurfaceTelegram, SurfaceSlack, SurfaceEmail, SurfaceDiscord},
 		Schema: &toolschema.Schema{
 			Type: "object",
 			Properties: map[string]*toolschema.Schema{
@@ -2332,7 +2347,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:         "list_channels",
-		Description:  "Summarize prompt-safe channel and integration readiness for the current project, including GitHub, Slack, Telegram, Discord, Email, inbound webhooks, and outbound message target counts. Does not expose tokens, passwords, webhook secrets, private keys, or raw target credentials.",
+		Description:  "Summarize prompt-safe channel and integration readiness for the current project, including GitHub, Slack, Telegram, Discord, X, Email, inbound webhooks, and outbound message target counts. Does not expose tokens, passwords, webhook secrets, private keys, or raw target credentials.",
 		Domain:       DomainSettings,
 		Access:       AccessRead,
 		Sensitivity:  SensitivityNormal,

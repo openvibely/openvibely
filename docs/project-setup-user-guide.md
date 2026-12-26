@@ -35,8 +35,8 @@ Why this matters:
 Project computers provide Linux desktops and Chromium for browser and desktop work. They are optional and disabled by default. Existing projects without a saved computer setting also remain disabled.
 
 1. Make the `docker` command available to OpenVibely and start the Docker daemon.
-2. Open **Settings → Project Computer**, select the project, enable its computer, and save. This permits computer use; it does not enable every task.
-3. Open a task's **Computer** tab and enable **Use computer for this task**. See [task computer controls](tasks-user-guide.md#using-a-task-computer).
+2. As a server admin with project management access, open **Settings → Project Computer**, select the project, enable its computer, and save. This permits computer use; it does not enable every task.
+3. With editor access or higher, open a task's **Computer** tab and enable **Use computer for this task**. See [task computer controls](tasks-user-guide.md#using-a-task-computer).
 
 The local provisioner creates one container per project, with separate task desktops, files, and browser profiles. The first use builds a missing image from source bundled with the app; this can take several minutes and requires network access. Startup and settings reconciliation check the expected image and replace outdated containers while preserving their volumes. Set `OPENVIBELY_COMPUTER_IMAGE` to use a prebuilt image instead; see [configuration](environment.md#project-computers).
 
@@ -172,6 +172,17 @@ To update an existing project:
 2. Open the tab's context menu and choose `Project Settings`, or use the selector's settings control.
 3. Update fields and save.
 
+## Sync a repository
+
+Open **Project Settings → Repository Sync** (**Sync** on mobile). You need permission to manage the project. Choose a remote and an existing local branch. OpenVibely fetches the branch of the same name from that remote. The defaults are `origin` when available, the repository's default branch, **Fast-forward only**, and **Manual only**.
+
+Use the refresh icon to sync the displayed selection immediately. Choose **Save** to keep your settings. To update the branch before new tasks start, including webhook tasks, select **Before every task** and save. A failed automatic sync stops task startup. Switch back to **Manual only** to disable it.
+
+- **Fast-forward only** stops if the local branch has commits missing from the remote or the selected checkout has tracked edits.
+- **Mirror upstream** resets the selected branch to the remote commit. It can discard local commits, including unpushed merges. If checked out, it also discards tracked edits and can remove untracked files in the way. Automatic mirror asks for confirmation when you save and runs without further prompts.
+
+Existing task worktrees keep their own commits. Explicit task targets still take precedence when creating a worktree.
+
 ## Switch Projects
 
 Project tabs can be dragged to reorder them. Open tabs, their order, and each project's last page are restored across restarts. Use Command/Ctrl+Shift+Left or Right to switch tabs and Command/Ctrl+Shift+K to open the project menu.
@@ -191,7 +202,7 @@ Important:
 - Add a repository path or URL before expecting worktree diffs and review flows.
 - Choose a default model if most tasks should use the same provider.
 - Let project-scoped memory and skills capture repository conventions as work completes.
-- Set a worker limit if the project should not consume unlimited execution slots.
+- Server admins with project management access can set a worker limit to cap execution slots.
 - Add channels only after the project is stable enough for team use.
 
 ## Troubleshooting

@@ -238,6 +238,8 @@ type Task struct {
 	ParentTaskID             *string      `json:"parent_task_id,omitempty"` // Optional: references parent task for chaining or swarm grouping
 	ChainConfig              string       `json:"chain_config"`             // JSON configuration for task chaining
 	SwarmRole                SwarmRole    `json:"swarm_role"`
+	SwarmExecutionActive     bool         `json:"swarm_execution_active,omitempty"`
+	SwarmInputPending        bool         `json:"swarm_input_pending,omitempty"`
 	SwarmStatus              string       `json:"swarm_status"`
 	SwarmConfig              string       `json:"swarm_config"`
 	SwarmSequence            int          `json:"swarm_sequence"`
@@ -263,6 +265,7 @@ type Task struct {
 	GoalMet                  bool         `json:"goal_met,omitempty"`              // Derived: task's persisted goal is achieved
 	WorkerCapacityQueued     bool         `json:"-"`                               // Board projection: reserved execution waiting for worker admission.
 	AutomationCapacityQueued bool         `json:"-"`                               // Runtime-only board projection: an unfinished Automation dispatch is waiting for worker admission
+	ScheduledRun             bool         `json:"-"`                               // Runtime-only: claimed from a calendar occurrence
 	StartsNewContext         bool         `json:"-"`                               // Runtime-only: this dispatch starts a new model replay context
 	CreatedAt                time.Time    `json:"created_at"`
 	UpdatedAt                time.Time    `json:"updated_at"`

@@ -28,7 +28,7 @@ func TestEveryToolOptionalArgumentContract(t *testing.T) {
 		"list_task_servers": "", "execute_tasks": "", "cancel_task": "", "list_tasks": "", "view_swarm": "", "view_task_thread": "", "send_to_task": "message", "merge_task": "",
 		"set_task_goal": "goal", "clear_task_goal": "", "get_task_goal": "", "pause_task_goal": "", "resume_task_goal": "",
 		"mark_task_goal_achieved": "goal_id reason", "report_task_goal_blocked": "goal_id blocker_key reason",
-		"send_message": "", "github_create_issue": "title", "github_get_issue": "issue_number", "github_get_project_inbox": "",
+		"x_read": "operation", "x_search": "operation", "x_relationship": "operation", "x_post_action": "operation", "send_message": "", "github_create_issue": "title", "github_get_issue": "issue_number", "github_get_project_inbox": "",
 		"github_is_actor_authorized": "github_login", "github_list_my_assigned_issues": "", "github_list_existing_automation_issues": "",
 		"github_list_assigned_issues": "assignee", "github_list_assigned_issues_with_prs": "assignee", "github_comment_on_issue": "issue_number body",
 		"github_add_issue_labels": "issue_number labels", "github_close_issue": "issue_number", "github_open_pull_request": "",
@@ -283,7 +283,7 @@ func TestToolSchemasMatchDecodedRequestFields(t *testing.T) {
 	inputs := map[string]any{
 		"create_task": TaskCreationRequest{}, "create_swarm_task": SwarmTaskRuntimeInput{}, "edit_task": TaskEditRequest{}, "execute_tasks": TaskExecutionRequest{},
 		"cancel_task": cancelTaskRuntimeInput{}, "list_tasks": ListTasksRequest{}, "view_swarm": ViewSwarmRequest{}, "view_task_thread": ViewThreadRequest{},
-		"send_message": SendMessageRequest{}, "github_create_issue": githubCreateIssueRuntimeInput{},
+		"x_read": XAction{}, "x_search": XAction{}, "x_relationship": XAction{}, "x_post_action": XAction{}, "send_message": SendMessageRequest{}, "github_create_issue": githubCreateIssueRuntimeInput{},
 		"schedule_task": ScheduleTaskRequest{}, "modify_schedule": ModifyScheduleRequest{}, "delete_schedule": DeleteScheduleRequest{}, "list_schedules": ListSchedulesRequest{},
 		"create_alert": CreateAlertRequest{}, "delete_alert": DeleteAlertRequest{}, "toggle_alert": ToggleAlertRequest{},
 		"view_usage_analytics": usageAnalyticsActionInput{},

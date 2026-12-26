@@ -61,6 +61,9 @@ templ TaskWorkspaceScript() {
 		function historyView(tab) {
 			var url = displayedURL();
 			url.searchParams.set('tab', tab);
+			if (url.searchParams.get('from') === 'swarm-diff' && !root.querySelector('[data-swarm-diff-return]')) {
+				url.searchParams.delete('from');
+			}
             var paneHistory = new CustomEvent('task-pane-history', {bubbles:true, cancelable:true, detail:{root:root, tab:tab}});
             root.dispatchEvent(paneHistory);
 			if (!paneHistory.defaultPrevented && !(window.updateCachedThreadNavigationURL && window.updateCachedThreadNavigationURL(url.href)) && url.href !== window.location.href) window.workspaceNavigation.commit(url.href);
@@ -73,6 +76,11 @@ templ TaskWorkspaceScript() {
 			panel.querySelectorAll('[role="tab"]').forEach(function(tab) {
 				tab.tabIndex = !panel.hidden && tab.dataset.tab === target ? 0 : -1;
 			});
+		}
+		function syncSwarmWorkflow() {
+			if (selected !== 'chaining' || panel.hidden || paneHidden()) return;
+			const section = panel.querySelector('[data-swarm-workflow]');
+			if (section) window.openVibelyTasks?.renderSwarmWorkflow(section, taskID);
 		}
 		function selectTab(name, push) {
 			if (tabNames.indexOf(name) < 0) name = tabNames.includes(selected) ? selected : 'details';
@@ -90,6 +98,7 @@ templ TaskWorkspaceScript() {
 				section.setAttribute('aria-labelledby', tab.id);
 			});
 			syncTabStop();
+			syncSwarmWorkflow();
 			if (!panel.hidden && name === 'lifecycle' && window.refreshLifecycleActivity) {
 				var list = root.querySelector(':is(#lifecycle-activity-list,[id^=lifecycle-activity-list--])');
 				if (list) window.refreshLifecycleActivity(taskID, list.dataset.projectId || '');
@@ -124,6 +133,8 @@ templ TaskWorkspaceScript() {
 			var wasDiff = !changes.classList.contains('hidden');
 			var messages = root.querySelector(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])');
 			if (diff && !wasDiff) {
+				// Opening Changes from the thread starts a new return path.
+				if (push !== false) root.querySelector('[data-swarm-diff-return]')?.removeAttribute('data-swarm-diff-return');
 				if (messages && window.compensateChatEarlierLayout) window.compensateChatEarlierLayout(messages);
 				var tracker = messages && window.resolveScrollTracker ? window.resolveScrollTracker('scrollTracker_task-thread-messages', messages) : null;
 				scrollState = messages ? {
@@ -423,13 +434,15 @@ templ TaskWorkspaceScript() {
             if (value.has_worktree === false) {
                 // A delayed panel response must not restore a deleted worktree.
                 worktreeVersion++;
-                wrapper.replaceChildren();
-                return;
+                if (!['merged', 'failed', 'conflict'].includes(value.merge_status)) {
+                    wrapper.replaceChildren();
+                    return;
+                }
             }
-            const branch = value.worktree_branch, path = value.worktree_path;
+            const branch = value.worktree_branch || '', path = value.worktree_path || '';
             const status = value.merge_status;
-            if (value.has_worktree === true && (info?.dataset.mergeStatus !== status ||
-                info?.querySelector('[data-worktree-branch]')?.textContent !== branch ||
+            if (typeof value.has_worktree === 'boolean' && (info?.dataset.mergeStatus !== status ||
+                (info?.querySelector('[data-worktree-branch]')?.textContent || '') !== branch ||
                 (info?.querySelector('[data-worktree-path]')?.textContent || '') !== path)) {
                 worktreeVersion++;
                 const panel = root.querySelector('template[data-worktree-template]').content.firstElementChild.cloneNode(true);
@@ -438,7 +451,9 @@ templ TaskWorkspaceScript() {
                 panel.querySelectorAll('[data-worktree-badge]').forEach(badge => {
                     if (badge.dataset.worktreeBadge !== status) badge.remove();
                 });
-                panel.querySelector('[data-worktree-branch]').textContent = branch;
+                const branchLabel = panel.querySelector('[data-worktree-branch]');
+                if (branch) branchLabel.textContent = branch;
+                else branchLabel.parentElement.remove();
                 const location = panel.querySelector('[data-worktree-path]');
                 const cleanup = panel.querySelector('[data-worktree-cleanup]');
                 if (path) {
@@ -651,7 +666,10 @@ templ TaskWorkspaceScript() {
             if (changed && !merges?.some(m => m.task_id === taskID)) scheduleSummary();
         }
         on(root, 'task-pane-inspector', event => applyInspectorState(event.detail));
-        on(window, 'live-task-state', event => applyLiveTask(event.detail.tasks[taskID], event.detail.merges));
+        on(window, 'live-task-state', event => {
+            applyLiveTask(event.detail.tasks[taskID], event.detail.merges);
+            syncSwarmWorkflow();
+        });
         applyLiveTask(window.openVibelyTasks?.tasks.get(taskID));
         // Fetch only the changed panel. Keep its editor mounted until the user
         // closes it, then read the latest state, including any intervening edits.
@@ -744,6 +762,7 @@ templ TaskWorkspaceScript() {
             if (paneHidden()) return;
             // A parked pane discards late HTMX responses. Recover an empty Changes view even without a live reconnect.
             if (!changes.classList.contains('hidden') && !changesContent.querySelector('[data-changes-metadata]')) loadInitialChanges();
+            syncSwarmWorkflow();
             // Hidden panes skip live-task-state. The board replaces changed task records.
             const task = window.openVibelyTasks?.tasks.get(taskID);
             if (task && task.project_id === root.dataset.projectId && task !== previousTask) applyLiveTask(task);
@@ -791,6 +810,7 @@ templ TaskWorkspaceScript() {
                     (!url.searchParams.has('project_id') || url.searchParams.get('project_id') === root.dataset.projectId);
             },
             show: function(url) {
+                root.updateTaskBreadcrumb?.(url.searchParams);
                 const tab = applyURL(url);
                 // Back and Forward apply the view without pushing another history entry.
                 window.openVibelyTaskTabs?.rememberSidebarView?.(root, tab);

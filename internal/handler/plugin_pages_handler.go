@@ -185,6 +185,7 @@ func (h *Handler) PluginPage(c echo.Context) error {
 		return err
 	}
 	v := pluginView(r, hd)
+	v.OpenChat = c.QueryParam("chat") == "open"
 	v.ChatAgents, err = h.llmConfigRepo.ListPickerOptions(ctx)
 	if err != nil {
 		return err
@@ -602,7 +603,8 @@ func (h *Handler) PluginEvents(c echo.Context) error {
 		projectChanges = projectWatch.C()
 	}
 	if h.organizationSvc != nil {
-		userWatch = h.organizationSvc.Watch(userID)
+		p, _ := models.PrincipalFromContext(c.Request().Context())
+		userWatch = h.organizationSvc.WatchMembership(userID, p.OrgID)
 		defer userWatch.Close()
 		userChanges = userWatch.C()
 	}

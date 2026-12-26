@@ -189,6 +189,10 @@ func TestOrganizationMemberRemovalClosesWebSocket(t *testing.T) {
 	var frame liveFrame
 	require.NoError(t, wsjson.Read(ctx, conn, &frame))
 	require.Equal(t, "ready", frame.Event)
+	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "organization", ID: "joins"}))
+	require.NoError(t, wsjson.Read(ctx, conn, &frame))
+	require.Equal(t, "error", frame.Event)
+	require.Equal(t, "subscription denied", frame.Data)
 	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "live", ID: "project", ProjectID: "default"}))
 	require.NoError(t, wsjson.Read(ctx, conn, &frame))
 	require.Equal(t, "subscribed", frame.Event)
@@ -216,6 +220,13 @@ func TestOrganizationHostedLogoutRevokesSignedCookie(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, cookie).Code)
 	require.NoError(t, h.organizationSvc.RegisterHostedSession(t.Context(), token, models.BootstrapUserID, claims.ExpiresAt))
 	require.Equal(t, http.StatusOK, orgRequest(e, http.MethodGet, "/auth/me", nil, cookie).Code)
+	// This fixture switched from local to hosted with a persisted local grant.
+	page := orgRequest(e, "GET", "/settings/account", nil, cookie)
+	require.Equal(t, http.StatusOK, page.Code)
+	for _, path := range []string{"/settings/server", "/settings/computer", "/settings/updates", "/workers"} {
+		require.NotContains(t, page.Body.String(), `data-nav-base="`+path+`"`)
+		require.Equal(t, http.StatusNotFound, orgRequest(e, "POST", path, nil, cookie).Code, path)
+	}
 	require.Equal(t, http.StatusFound, orgRequest(e, http.MethodPost, "/logout", nil, cookie).Code)
 	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, cookie).Code)
 }
@@ -371,7 +382,8 @@ func TestOrganizationProtectsLastOwnerControlsAndKeepsServerGuard(t *testing.T) 
 	form := formPattern.FindString(page.Body.String())
 	require.NotEmpty(t, form)
 	require.Regexp(t, `<select[^>]*disabled`, form)
-	require.Regexp(t, `<button[^>]*value="role"[^>]*disabled`, form)
+	require.NotContains(t, form, `value="role"`)
+	require.Contains(t, page.Body.String(), `form="organization-settings" disabled>Save changes`)
 	require.Regexp(t, `<button[^>]*value="remove"[^>]*disabled`, form)
 	require.Contains(t, page.Body.String(), "Promote another owner")
 	require.Contains(t, page.Body.String(), `id="organization-error" role="alert"`)
@@ -386,7 +398,7 @@ func TestOrganizationProtectsLastOwnerControlsAndKeepsServerGuard(t *testing.T) 
 	require.NoError(t, tc.stores.Organizations.ChangeMember(t.Context(), models.BootstrapUserID, other.UserID, "owner", false))
 	page = orgRequest(e, http.MethodGet, "/organization", nil, cookie)
 	form = formPattern.FindString(page.Body.String())
-	require.NotContains(t, form, "disabled")
+	require.NotRegexp(t, `<(?:button|select)[^>]*disabled`, form)
 }
 
 func TestOrganizationHostedIdentityReplacesPlaceholder(t *testing.T) {
@@ -607,7 +619,7 @@ func TestOrganizationInvitationStatus(t *testing.T) {
 				Org: &models.Organization{Name: "Test"}, Admin: true, Local: true, Now: now,
 				Principal: models.Principal{Role: "owner"}, Invitations: []models.OrgInvitation{tt.invitation},
 			}))
-			require.Contains(t, body.String(), "<td> "+tt.status+"</td>")
+			require.Contains(t, body.String(), `<span class="muted">`+tt.status+`</span>`)
 			require.Equal(t, tt.canRevoke, strings.Contains(body.String(), "/organization/invitations/test-invite/revoke"))
 		})
 	}
@@ -710,4 +722,82 @@ func TestOrganizationIgnoresSelectedRemoteProject(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOrganizationPublicRequestsCannotSelectOrganization(t *testing.T) {
+	tc, e := organizationTestApp(t, true)
+	ctx := t.Context()
+	require.NoError(t, tc.stores.Fixtures.SeedOrganizationOwner(ctx, "other", models.BootstrapUserID))
+	other := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: "other"})
+	svc := tc.handler.organizationSvc
+	token, err := svc.NewSession(other, models.BootstrapUserID, time.Hour)
+	require.NoError(t, err)
+	session, err := svc.Session(ctx, token)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.Equal(t, "other", session.OrgID)
+	require.Equal(t, models.BootstrapUserID, session.UserID)
+
+	// A valid internal session must not authenticate public HTTP requests.
+	secondary := &http.Cookie{Name: auth.DefaultCookieName, Value: token}
+	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, secondary).Code)
+	require.Equal(t, http.StatusFound, orgRequest(e, http.MethodGet, "/organization", nil, secondary).Code)
+
+	login := orgRequest(e, http.MethodPost, "/login?org_id=other", url.Values{"username": {"alice"}, "password": {"alice-password-long"}, "org_id": {"other"}}, nil)
+	cookie := orgCookie(t, login)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/auth/me?org_id=other", nil)
+	req.AddCookie(cookie)
+	req.Header.Set("X-Organization-ID", "other")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var identity struct {
+		OrgID string           `json:"org_id"`
+		Menu  organizationMenu `json:"org_menu"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &identity))
+	require.Equal(t, models.DefaultOrgID, identity.OrgID)
+	require.Empty(t, identity.Menu.CreatePath)
+	require.Len(t, identity.Menu.Memberships, 1)
+	require.Equal(t, models.DefaultOrgID, identity.Menu.Memberships[0].ID)
+	for _, path := range []string{"/organizations", "/organization/switch", "/api/organizations", "/api/organizations/switch"} {
+		require.Equal(t, http.StatusNotFound, orgRequest(e, http.MethodPost, path, url.Values{"org_id": {"other"}}, cookie).Code, path)
+	}
+}
+
+func TestOrganizationInvitationRechecksSignedInSession(t *testing.T) {
+	tc, e := organizationTestApp(t, true)
+	svc := tc.handler.organizationSvc
+	ctx := t.Context()
+	const owner = models.BootstrapUserID
+	invite, err := svc.Invite(ctx, owner, "member")
+	require.NoError(t, err)
+	bob, err := svc.Accept(ctx, invite, "bob", "bob-password-long", "")
+	require.NoError(t, err)
+	token, err := svc.NewSession(ctx, bob.UserID, time.Hour)
+	require.NoError(t, err)
+	invite, err = svc.Invite(ctx, owner, "admin")
+	require.NoError(t, err)
+	form := url.Values{"token": {invite}}
+	// Pause after middleware authentication and revoke just this session.
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/invite", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "http://example.com")
+	req.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: token})
+	c := e.NewContext(req, httptest.NewRecorder())
+	err = tc.handler.organizationAuth(c, func(c echo.Context) error {
+		require.NoError(t, svc.Logout(ctx, token))
+		return tc.handler.AcceptOrgInvitation(c)
+	})
+	var denied *echo.HTTPError
+	require.ErrorAs(t, err, &denied)
+	require.Equal(t, http.StatusUnauthorized, denied.Code)
+	// The same invitation remains usable with a fresh session.
+	fresh, err := svc.NewSession(ctx, bob.UserID, time.Hour)
+	require.NoError(t, err)
+	result := orgRequest(e, http.MethodPost, "/invite", form, &http.Cookie{Name: auth.DefaultCookieName, Value: fresh})
+	require.Equal(t, http.StatusSeeOther, result.Code, result.Body.String())
+	current, err := svc.Session(ctx, fresh)
+	require.NoError(t, err)
+	require.Equal(t, "member", current.Role)
 }

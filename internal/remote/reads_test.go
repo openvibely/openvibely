@@ -15,7 +15,7 @@ var writeMethods = map[string][]string{
 	"Alerts": {
 		"ClaimApproved", "Create", "CreateIdempotent", "CreateImplementationTask", "Delete", "DeleteAll",
 		"DeleteBulk", "LinkImplementationTask", "MarkAllRead", "MarkProcessing", "MarkRead", "MarkReadBulk",
-		"RebindAlertToAutomationInbox", "ReleaseClaim", "SetDecision",
+		"RebindAlertToAutomationInbox", "ReleaseClaim", "SetDecision", "SetTaskSubscribed",
 	},
 	"Attachments": {
 		"CleanupOrphanedFiles", "Create", "CreateGeneratedFile", "CreateInTx", "Delete", "DeleteByIDForProject",
@@ -75,14 +75,14 @@ var writeMethods = map[string][]string{
 		"Update",
 	},
 	"Projects": {
-		"Computers", "Create", "DeleteWithCleanupManifest", "ForEachRepoRoot", "Update",
+		"Computers", "Create", "DeleteWithCleanupManifest", "ForEachRepoRoot", "Update", "UpdateSettings", "UpdateWorkerLimit",
 	},
 	"ReviewComments": {
 		"DeleteSubmitted",
 		"Create", "Delete", "DeleteByTask", "DeleteForProject", "UpdateText", "UpdateTextForProject",
 	},
 	"Schedules": {
-		"AdvanceSuppressedOccurrence", "ApplyCalendarAction", "CalendarState", "Create", "Delete", "DeleteOrphan",
+		"AdvanceRecurringIfCurrent", "AdvanceSuppressedOccurrence", "ApplyCalendarAction", "CalendarState", "Create", "Delete", "DeleteOrphan",
 		"SetEnabledForTask", "ToggleEnabledForTask", "Update", "UpdateBatchForProject", "UpdateClearContextOnStart",
 		"UpdateForTask", "UpdateNextRunIfCurrent",
 	},
@@ -129,7 +129,7 @@ var writeMethods = map[string][]string{
 		"ConvertQueuedToSteering", "CreateQueued", "CreateQueuedInTx", "CreateQueuedWithAutomationContext",
 		"CreateSteeringForActiveExecution", "EditPending", "MarkApplied", "MarkProviderSteeringAmbiguous",
 		"PreparePendingSteering", "PreparePendingTextSteering", "ReleaseExpiredEditHolds", "RenewEditHold",
-		"CloseWorkerSteering", "RequeuePendingSteering", "RequeuePendingSteeringForExecution", "RestorePreparedSteering",
+		"CloseWorkerSteering", "RequeuePendingSteering", "RestorePreparedSteering",
 		"RetireAttachmentSessionIfUnowned", "SetEditHold", "SubscribeSteeringWakeups",
 	},
 	"Usage": {

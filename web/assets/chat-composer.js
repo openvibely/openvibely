@@ -1,15 +1,15 @@
 			// Shared, swap-safe composer focus lifecycle for Chat and task Threads.
 			if (!window._openVibelyComposerFocusReady) {
 				window._openVibelyComposerFocusReady = true;
-				window._openVibelyComposerFocusState = { token: 0, timer: 0, historyTimer: 0, interaction: 0, navigationTrigger: null, pendingTextarea: null };
+				window._openVibelyComposerFocusState = { token: 0, timer: 0, historyTimer: 0, interaction: 0, navigationTrigger: null, pendingEditor: null };
 				var _composerFocusState = window._openVibelyComposerFocusState;
 
 				function _cancelComposerFocus(consume) {
 					// Retain a live pending composer across swap cancellation so an
 					// intervening user action can consume the attempt before settling.
-					var pending = _composerFocusState.pendingTextarea;
+					var pending = _composerFocusState.pendingEditor;
 					if (consume === true && pending) pending.dataset.composerFocusInitialized = 'true';
-					if (consume === true || (pending && !pending.isConnected)) _composerFocusState.pendingTextarea = null;
+					if (consume === true || (pending && !pending.isConnected)) _composerFocusState.pendingEditor = null;
 					_composerFocusState.token++;
 					if (_composerFocusState.timer) window.clearTimeout(_composerFocusState.timer);
 					if (_composerFocusState.historyTimer) window.clearTimeout(_composerFocusState.historyTimer);
@@ -48,12 +48,12 @@
 				function _cancelComposerFocusForSwap(event) {
 					var target = event.detail && (event.detail.target || event.detail.elt);
 					var composer = target && target.closest && target.closest('form[data-composer-auto-focus="true"]');
-					var textarea = composer && composer.querySelector('textarea[name="message"]');
-					var replacesTextarea = textarea && target.contains(textarea);
+					var editor = composer && composer.querySelector('[name="message"]');
+					var replacesEditor = editor && target.contains(editor);
 					var containsComposer = target && target.querySelector && target.querySelector('form[data-composer-auto-focus="true"]');
-					// Control-only refreshes leave the pending textarea intact, and
+					// Control-only refreshes leave the pending editor intact, and
 					// their settle target cannot restart the form's focus request.
-					if (!target || target.id === 'main-content' || replacesTextarea || containsComposer) {
+					if (!target || target.id === 'main-content' || replacesEditor || containsComposer) {
 						_cancelComposerFocus();
 					}
 				}
@@ -94,12 +94,12 @@
 						? root
 						: root.querySelector && root.querySelector('form[data-composer-auto-focus="true"]');
 					if (!form || !_composerFocusVisible(form) || !_composerOwnsSelection(form)) return false;
-					var textarea = form.querySelector('textarea[name="message"]');
-					if (!textarea || !_composerFocusVisible(textarea.mentionEditor || textarea)) return false;
-					if (!options.force && textarea.dataset.composerFocusInitialized === 'true') return false;
+					var editor = form.querySelector('[name="message"]');
+					if (!editor || !_composerFocusVisible(editor)) return false;
+					if (!options.force && editor.dataset.composerFocusInitialized === 'true') return false;
 
 					_cancelComposerFocus();
-					_composerFocusState.pendingTextarea = textarea;
+					_composerFocusState.pendingEditor = editor;
 					var token = _composerFocusState.token;
 					var interaction = _composerFocusState.interaction;
 					var trigger = options.trigger || null;
@@ -108,16 +108,16 @@
 							_composerFocusState.timer = 0;
 							if (token !== _composerFocusState.token || interaction !== _composerFocusState.interaction) return;
 							var liveForm = document.getElementById(form.id);
-							var liveTextarea = liveForm && liveForm.querySelector('textarea[name="message"]');
-							if (liveForm !== form || liveTextarea !== textarea || !_composerFocusVisible(liveTextarea.mentionEditor || liveTextarea)) return;
-							_composerFocusState.pendingTextarea = null;
-							textarea.dataset.composerFocusInitialized = 'true';
+							var liveEditor = liveForm && liveForm.querySelector('[name="message"]');
+							if (liveForm !== form || liveEditor !== editor || !_composerFocusVisible(liveEditor)) return;
+							_composerFocusState.pendingEditor = null;
+							editor.dataset.composerFocusInitialized = 'true';
 							if (!_composerOwnsSelection(liveForm) || _composerFocusOverlayActive()) return;
 							var active = document.activeElement;
 							var allowedTrigger = trigger || _composerFocusState.navigationTrigger;
 							_composerFocusState.navigationTrigger = null;
-							if (_composerFocusMeaningful(active) && active !== liveTextarea && active !== allowedTrigger) return;
-							(liveTextarea.mentionEditor || liveTextarea).focus({ preventScroll: true });
+							if (_composerFocusMeaningful(active) && active !== liveEditor && active !== allowedTrigger) return;
+							liveEditor.focus({ preventScroll: true });
 						}, 0);
 					}, 0);
 					return true;
@@ -126,12 +126,12 @@
 				document.addEventListener('pointerdown', _composerFocusInteraction, true);
 				document.addEventListener('keydown', _composerFocusInteraction, true);
 				document.addEventListener('focusin', function(event) {
-					if (event.target && event.target.matches && event.target.matches('textarea[data-composer-focus-initialized="true"]')) return;
+					if (event.target && event.target.matches && event.target.matches('ov-editor[data-composer-focus-initialized="true"]')) return;
 					// HTMX can restore the breadcrumb's focus after the composer
 					// script runs. This is part of the swap, not user interaction.
 					var restoredBreadcrumb = event.target && event.target.closest && event.target.closest(':is(#task-detail-content,[id^=task-detail-content--]) [data-breadcrumb-selector-button]');
 					var swappingPage = restoredBreadcrumb && restoredBreadcrumb.closest('#main-content.htmx-swapping, #main-content.htmx-settling');
-					if (swappingPage && _composerFocusState.pendingTextarea) {
+					if (swappingPage && _composerFocusState.pendingEditor) {
 						_composerFocusState.navigationTrigger = restoredBreadcrumb;
 						return;
 					}
@@ -384,44 +384,26 @@
 			if (form._chatInputInitialized) return;
 			form._chatInputInitialized = true;
 			var formId = form.id;
-			var inputId = form.querySelector('textarea[name="message"]').id;
-			var messageInput = document.getElementById(inputId);
-            window.ovTaskMentions?.sync(messageInput);
+			var messageInput = form.querySelector('ov-editor[name="message"]');
+            // Polling returns an empty editor. Keep the live DOM, including its
+            // selection and undo history, only for the same conversation.
+            if (window.Idiomorph && !window._ovEditorMorphBound) {
+                window._ovEditorMorphBound = true;
+                const callbacks = Idiomorph.defaults.callbacks;
+                const before = callbacks.beforeNodeMorphed;
+                callbacks.beforeNodeMorphed = (current, incoming) => {
+                    if (current.matches?.('ov-editor[name=message]') && current.id === incoming.id &&
+                        current.form?.dataset.attachmentStateKey === incoming.closest('form')?.dataset.attachmentStateKey &&
+                        current.dataset.mentionProject === incoming.dataset.mentionProject) return false;
+                    return before?.(current, incoming);
+                };
+            }
 			if (!window.syncChatComposerHeight) {
 				window.syncChatComposerHeight = function(el) {
 					if (!el || !el.isConnected) return;
-                    window.ovTaskMentions?.sync(el);
-					if (!el.value) {
-						if (el.style.height) el.style.height = '';
-						if (el.style.overflowY && el.style.overflowY !== 'hidden') el.style.overflowY = 'hidden';
-						return;
-					}
-					if (el.clientWidth === 0) return;
-					var wrap = el.parentElement;
-					var prevWrapMin = wrap ? wrap.style.minHeight : '';
-					if (wrap) wrap.style.minHeight = wrap.getBoundingClientRect().height + 'px';
-					var prevScrollTop = el.scrollTop;
-					var prevMin = el.style.minHeight;
-					el.style.minHeight = '0px';
-					el.style.height = '0px';
-					var scrollH = el.scrollHeight;
-					el.style.minHeight = prevMin;
-					var style = getComputedStyle(el);
-					var minH = parseFloat(style.minHeight) || 0;
-					var maxH = parseFloat(style.maxHeight) || Infinity;
-					if (scrollH <= minH + 0.5) {
-						el.style.height = '';
-						el.style.overflowY = 'hidden';
-					} else {
-						var nextH = Math.min(scrollH, maxH);
-						el.style.height = nextH + 'px';
-						el.style.overflowY = scrollH > maxH + 1 ? 'auto' : 'hidden';
-						if (scrollH > maxH + 1) {
-							var atEnd = el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
-							el.scrollTop = atEnd ? el.scrollHeight : prevScrollTop;
-						}
-					}
-					if (wrap) wrap.style.minHeight = prevWrapMin;
+                    if (el.scrollHeight > el.clientHeight && el.selectionEnd === el.value.length) {
+                        el.scrollTop = el.scrollHeight;
+                    }
 				};
 			}
 			// Pasted text is draft content, kept separate from uploaded files.
@@ -497,9 +479,8 @@
 						messageInput.value += (messageInput.value ? '\n\n' : '') + item.text;
 						pastedTexts = pastedTexts.filter(function(value) { return value.id !== item.id; });
 						pastesChanged();
-						(messageInput.mentionEditor || messageInput).focus();
+						messageInput.focus();
 						messageInput.setSelectionRange(messageInput.value.length, messageInput.value.length);
-						if (messageInput.mentionEditor) window.ovTaskMentions.focus(messageInput, messageInput.value.length);
 						messageInput.scrollTop = messageInput.scrollHeight;
 					};
 					var remove = document.createElement('button');
@@ -511,7 +492,7 @@
 					remove.onclick = function() {
 						pastedTexts = pastedTexts.filter(function(value) { return value.id !== item.id; });
 						pastesChanged();
-						(messageInput.mentionEditor || messageInput).focus();
+						messageInput.focus();
 					};
 					content.append(edit, show);
 					card.append(icon, content, remove);
@@ -562,7 +543,7 @@
 					lifecycle.abort();
 					dialog.close(); dialog.remove();
 					if (restoreFocus !== false && form.isConnected) {
-						if (trigger.isConnected) trigger.focus(); else if (messageInput.isConnected) (messageInput.mentionEditor || messageInput).focus();
+						if (trigger.isConnected) trigger.focus(); else if (messageInput.isConnected) messageInput.focus();
 					}
 				}
 				action('Cancel', closePasteEditor);
@@ -609,7 +590,7 @@
 				return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
 			}
 			messageInput.addEventListener('paste', function(event) {
-				if (!event.clipboardData || messageInput.disabled || messageInput.readOnly) return;
+				if (!event.clipboardData || messageInput.disabled) return;
 				if (event.clipboardData.files.length) return;
 				var text = event.clipboardData.getData('text/plain');
 				if (text.length < 5000) return;
@@ -619,11 +600,11 @@
 					if (!id) return;
 					nextPastes = pastedTexts.concat({ id: id, text: text });
 				} catch (_) {
-					// Leave the selection and default paste intact if preparation fails.
+					// The editor falls back to plain-text paste.
 					return;
 				}
 				event.preventDefault();
-				messageInput.setRangeText('', messageInput.selectionStart, messageInput.selectionEnd, 'end');
+				messageInput.setRangeText('', messageInput.selectionStart, messageInput.selectionEnd);
 				pastedTexts = nextPastes;
 				pastesChanged();
 			});
@@ -683,9 +664,9 @@
 								? '⏎ sends or queues, ⌘+⏎ steers'
 								: 'Enter sends or queues, Ctrl+Enter steers';
 						}
-						window.refreshChatComposerShortcutHint = function(textarea) {
-							if (!textarea) return;
-							textarea.setAttribute('placeholder', shortcutHint());
+						window.refreshChatComposerShortcutHint = function(editor) {
+							if (!editor) return;
+							editor.setAttribute('placeholder', shortcutHint());
 						};
 						window.refreshChatComposerShortcutHint(messageInput);
 								function currentSubmitButton() {
@@ -802,7 +783,8 @@
 						};
 						form.addEventListener('submit', function(event) {
 							if (event.target !== form) return;
-							if (checklistUploadPending(event._chatSubmissionPayload || form._chatNextSubmissionPayload)) {
+							const pending = event._chatSubmissionPayload || form._chatNextSubmissionPayload;
+							if (checklistUploadPending(pending) || !(pending?.message ?? composerMessage()).trim()) {
 								event.preventDefault();
 								event.stopImmediatePropagation();
 								return;
@@ -812,6 +794,7 @@
 						}, true);
 						form.addEventListener('htmx:configRequest', function(event) {
 							if (event.detail.elt !== form) return;
+							event.detail.parameters.schedule_timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
 							var sourceEvent = event.detail.triggeringEvent;
 							var payload = sourceEvent && sourceEvent._chatSubmissionPayload;
 							if (!payload) return;
@@ -878,11 +861,9 @@
 									}
 									steerRequestSignature = signature;
 								}
-								var visibleMessageBeforePayload = messageInput ? messageInput.value : '';
 								var visibleSessionBeforePayload = sessionInput ? sessionInput.value : '';
 								var restorePayloadValues = !!payload;
 								if (restorePayloadValues) {
-									if (messageInput && typeof payload.message === 'string') messageInput.value = payload.message;
 									if (sessionInput && typeof payload.attachmentSessionID === 'string') sessionInput.value = payload.attachmentSessionID;
 								}
 								form.setAttribute('data-submit-intent', intent || 'normal');
@@ -918,7 +899,6 @@
 									} finally {
 										if (form._chatNextSubmissionPayload === payload) form._chatNextSubmissionPayload = null;
 										if (restorePayloadValues) {
-											if (messageInput) messageInput.value = visibleMessageBeforePayload;
 											if (sessionInput) sessionInput.value = visibleSessionBeforePayload;
 										}
 									}
@@ -929,7 +909,6 @@
 								safeSubmit();
 							} finally {
 								if (restorePayloadValues) {
-									if (messageInput) messageInput.value = visibleMessageBeforePayload;
 									if (sessionInput) sessionInput.value = visibleSessionBeforePayload;
 								}
 							}
@@ -1011,7 +990,9 @@
 							setExpectedTurnID(turnID);
 							submitComposer(steerEndpoint, 'steer', payload);
 						}
-									function handleComposerStateMutation() {
+									function handleComposerStateMutation(records) {
+                                        // Draft edits already update controls through the input event.
+                                        if (records.every(record => messageInput.contains(record.target))) return;
 										// Polling keeps the form's listeners but resets server-rendered
 										// children. Restore the client-owned draft preview in its stable slot.
 										if (pasteCards.children.length !== pastedTexts.length || pasteCards.hidden !== (pastedTexts.length === 0)) renderPastes();
@@ -1024,7 +1005,7 @@
 										var changeActivity = form.querySelector('#task-change-activity, [data-task-change-activity]');
 										if (changeActivity) {
 											var changeActivityObserver = new MutationObserver(function() {
-												if (messageInput && (messageInput.value || messageInput.style.height) && window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
+												if (messageInput && messageInput.value && window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
 											});
 											changeActivityObserver.observe(changeActivity, { attributes: true, attributeFilter: ['hidden'] });
 											modifierAbort.signal.addEventListener('abort', function() { changeActivityObserver.disconnect(); }, { once: true });
@@ -1169,16 +1150,15 @@
 					suppressMessageHistoryInputReset = false;
 					if (typeof messageInput.setSelectionRange === 'function') {
 						messageInput.setSelectionRange(0, 0);
-						if (messageInput.mentionEditor) window.ovTaskMentions.focus(messageInput, 0);
 					}
 				}
 
-				function isAtMessageHistoryBoundary(textarea, key) {
-					if (!textarea) return false;
-					var start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : 0;
-					var end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : start;
+				function isAtMessageHistoryBoundary(editor, key) {
+					if (!editor) return false;
+					var start = typeof editor.selectionStart === 'number' ? editor.selectionStart : 0;
+					var end = typeof editor.selectionEnd === 'number' ? editor.selectionEnd : start;
 					if (start !== end) return false;
-					return key === 'ArrowUp' ? textarea.value.slice(0, start).indexOf('\n') === -1 : textarea.value.slice(end).indexOf('\n') === -1;
+					return key === 'ArrowUp' ? editor.value.slice(0, start).indexOf('\n') === -1 : editor.value.slice(end).indexOf('\n') === -1;
 				}
 
 				function handleMessageHistoryKeydown(e) {
@@ -1546,7 +1526,7 @@
 						// Keyboard submission and message history navigation
 						if (messageInput) {
 						messageInput.addEventListener('keydown', function(e) {
-							if (handleMessageHistoryKeydown(e)) return;
+							if (e.target !== messageInput || handleMessageHistoryKeydown(e)) return;
 							if (e.isComposing || e.keyCode === 229) return;
 							if (e.key === 'Enter' && !e.shiftKey) {
 								e.preventDefault();
@@ -2283,7 +2263,7 @@
 				if (files.length > 0) handleFiles(files);
 			});
 
-			// Speech-to-text via Web Speech API with audio level detection
+			// Speech-to-text via macOS Speech or the Web Speech API
 			(function() {
 				var micBtn = form.querySelector('.stt-btn');
 				if (!micBtn || !messageInput) return;
@@ -2308,13 +2288,14 @@
 				var finalTranscript = '';
 				var startPos = 0;
 				var existingText = '';
-				var initialValue = '';
+				var voiceSession = null;
 				var prefix = '';
 				var suffix = '';
 
 				// Check browser support
 				var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-				if (!SpeechRecognition) {
+				function nativeDictation() { return window.webkit?.messageHandlers?.ovDictation; }
+				if (!SpeechRecognition && !nativeDictation() && location.protocol !== 'wails:') {
 					micBtn.title = 'Speech-to-text not supported in this browser';
 					micBtn.classList.add('opacity-20', 'cursor-not-allowed');
 					micBtn.classList.remove('hover:opacity-100', 'hover:bg-base-300');
@@ -2327,7 +2308,14 @@
 
 				function reportSpeechError(code) {
 					var message = 'Dictation failed. Please try again.';
-					if (code === 'not-allowed' || code === 'NotAllowedError' || code === 'service-not-allowed') {
+					if (code === 'microphone-denied' || code === 'speech-denied') {
+						var permission = code === 'microphone-denied' ? 'Microphone' : 'Speech Recognition';
+						message = 'Allow OpenVibely in System Settings → Privacy & Security → ' + permission + '.';
+					} else if (code === 'missing-bundle') {
+						message = 'This build is missing macOS privacy descriptions for dictation. Rebuild or update OpenVibely and restart it.';
+					} else if (code === 'speech-unavailable') {
+						message = 'macOS speech recognition is unavailable. Check your dictation language and connection.';
+					} else if (code === 'not-allowed' || code === 'NotAllowedError' || code === 'service-not-allowed') {
 						message = 'Dictation was denied. Check microphone and speech recognition permissions in your system or browser settings.';
 					} else if (code === 'audio-capture') {
 						message = 'Cannot access the microphone. Check your audio input device and permissions.';
@@ -2337,8 +2325,79 @@
 					window.showToast(message, 'error');
 				}
 
+				function macRecognition(bridge) {
+					var id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+					// Inactive workspace tabs keep their composers mounted.
+					function activeComposer() {
+						return form.isConnected && micBtn.isConnected && !micBtn.closest('[hidden], [inert]');
+					}
+					var observer = new MutationObserver(function() {
+						if (!activeComposer()) stopListening();
+					});
+					var hasText = false;
+					var finishing = null;
+					var pendingDraft = messageInput.value;
+					var finalReady = false;
+					function complete() {
+						var send = !manualStop && messageInput.value === pendingDraft && activeComposer();
+						stopListening();
+						if (send) safeSubmit();
+					}
+					function receive(event) {
+						var detail = event.detail;
+						if (detail?.id !== id || recognition !== adapter || finalReady) return;
+						if (!activeComposer() || messageInput.value !== pendingDraft) return stopListening();
+						if (detail.kind === 'error') return adapter.onerror({error: detail.value});
+						if (detail.kind === 'partial' || detail.kind === 'final') {
+							// Apple revises the entire utterance on each update.
+							if (detail.kind === 'final' && !detail.value.trim()) return stopListening();
+							hasText = !!detail.value.trim();
+							adapter.onresult({resultIndex: 0, results: [[{transcript: detail.value}]]});
+							pendingDraft = messageInput.value;
+						}
+						if (detail.kind === 'final') {
+							finalReady = true;
+							if (finishing) return complete();
+							// Speech ended early. Keep the existing silence deadline, or
+							// start one if macOS delivered no partial results.
+							messageInput.addEventListener('input', stopListening);
+							startSilenceTimer();
+							return;
+						}
+						clearSilenceTimer();
+						clearCountdown();
+						if (hasText && !finishing) startSilenceTimer();
+					}
+					var adapter = {
+						start: function() {
+							window.addEventListener('ov-dictation', receive);
+							window.addEventListener('pagehide', stopListening);
+							observer.observe(document.body, {childList: true, subtree: true, attributeFilter: ['hidden', 'inert']});
+							bridge.postMessage({action: 'start', id: id, language: adapter.lang});
+						},
+						finish: function() {
+							if (finalReady) return complete();
+							if (!activeComposer() || messageInput.value !== pendingDraft) return stopListening();
+							// Stop capture once, even if Stop is clicked during silence finalization.
+							if (finishing) return;
+							finishing = setTimeout(stopListening, 5000);
+							bridge.postMessage({action: 'finish', id: id});
+						},
+						stop: function() {
+							clearTimeout(finishing);
+							messageInput.removeEventListener('input', stopListening);
+							observer.disconnect();
+							window.removeEventListener('ov-dictation', receive);
+							window.removeEventListener('pagehide', stopListening);
+							bridge.postMessage({action: 'stop', id: id});
+						}
+					};
+					return adapter;
+				}
+
 				function startRecording() {
-					recognition = new SpeechRecognition();
+					var bridge = nativeDictation();
+					recognition = bridge ? macRecognition(bridge) : new SpeechRecognition();
 					recognition.continuous = true;
 					recognition.interimResults = true;
 					recognition.lang = navigator.language || 'en-US';
@@ -2346,7 +2405,8 @@
 					finalTranscript = '';
 					startPos = messageInput.selectionStart ?? messageInput.value.length;
 					existingText = messageInput.value;
-					initialValue = messageInput.value;
+					var session = { draft: null };
+					voiceSession = session;
 					manualStop = false;
 
 					// Insert at cursor position or append
@@ -2357,12 +2417,15 @@
 					}
 
 					recognition.onstart = function() {
+						if (voiceSession !== session) return;
 						console.log('[STT] Recognition started');
 						// Start audio analysis for silence detection
 						startAudioAnalysis();
 					};
 
 					recognition.onresult = function(event) {
+						if (voiceSession !== session) return;
+						if (!isRecording && messageInput.value !== (session.draft ?? existingText)) return;
 						var interimTranscript = '';
 						for (var i = event.resultIndex; i < event.results.length; i++) {
 							var transcript = event.results[i][0].transcript;
@@ -2372,13 +2435,23 @@
 								interimTranscript += transcript;
 							}
 						}
-						// Show interim + final results in the textarea
-						messageInput.value = prefix + finalTranscript + interimTranscript + suffix;
+						var speech = finalTranscript + interimTranscript;
+						if (!speech.trim()) {
+							if (session.draft !== null && messageInput.value === session.draft) {
+								messageInput.value = existingText;
+								messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+							}
+							session.draft = null;
+							return;
+						}
+						messageInput.value = prefix + speech + suffix;
+						session.draft = messageInput.value;
 						// Trigger input event for draft persistence
 						messageInput.dispatchEvent(new Event('input', { bubbles: true }));
 					};
 
 					recognition.onerror = function(event) {
+						if (voiceSession !== session) return;
 						if (event.error !== 'no-speech' && event.error !== 'aborted') {
 							console.error('Speech recognition error:', event.error);
 							reportSpeechError(event.error);
@@ -2387,6 +2460,7 @@
 					};
 
 					recognition.onend = function() {
+						if (voiceSession !== session) return;
 						console.log('[STT] Recognition ended, manualStop=' + manualStop);
 						// If continuous mode, restart unless manually stopped
 						if (isRecording && !manualStop) {
@@ -2474,12 +2548,11 @@
 					console.log('[STT] Silence detected, starting timer...');
 
 					// Start countdown visual feedback
-					countdownSeconds = Math.ceil(silenceThreshold / 1000);
 					startCountdown();
 
 					silenceTimer = setTimeout(function() {
-						console.log('[STT] Silence threshold reached, auto-submitting...');
-						autoSubmitVoiceFeedback();
+						if (recognition?.finish) recognition.finish();
+						else autoSubmitVoiceFeedback();
 					}, silenceThreshold);
 				}
 
@@ -2492,7 +2565,7 @@
 
 				function startCountdown() {
 					clearCountdown();
-
+					countdownSeconds = Math.ceil(silenceThreshold / 1000);
 					updateCountdownDisplay();
 
 					countdownInterval = setInterval(function() {
@@ -2538,27 +2611,24 @@
 				}
 
 				function autoSubmitVoiceFeedback() {
-					// Stop listening first
-					stopListening();
+					var session = voiceSession;
+					stopListening(true);
 
-					// Wait a moment for final transcript to be processed
+					// Only send an unchanged draft with speech from this recording.
 					setTimeout(function() {
-						// Submit the feedback if there's text
-							if (messageInput.value.trim()) {
-								safeSubmit();
-							}					}, 500);
+						if (!session || voiceSession !== session) return;
+						voiceSession = null;
+						if (session.draft === messageInput.value && messageInput.value.trim()) {
+							safeSubmit();
+						}
+					}, 500);
 				}
 
-				function stopListening() {
+				function resetRecordingUI() {
 					isRecording = false;
 					clearSilenceTimer();
 					clearCountdown();
 					stopAudioAnalysis();
-
-					if (recognition) {
-						try { recognition.stop(); } catch (e) { /* ignore */ }
-						recognition = null;
-					}
 
 					micBtn.classList.remove('stt-recording');
 					micBtn.classList.add('opacity-50');
@@ -2568,12 +2638,25 @@
 					if (stopIcon) stopIcon.classList.add('hidden');
 				}
 
+				function stopListening(allowFinalResult) {
+					if (allowFinalResult !== true) voiceSession = null;
+					resetRecordingUI();
+					if (recognition) {
+						try { recognition.stop(); } catch (e) { /* ignore */ }
+						recognition = null;
+					}
+				}
+
 				micBtn.addEventListener('click', function(e) {
 					e.preventDefault();
 					if (isRecording) {
 						manualStop = true;
-						stopListening();
+						if (recognition?.finish) {
+							resetRecordingUI();
+							recognition.finish();
+						} else stopListening(true);
 					} else {
+						if (recognition) stopListening();
 						try {
 							startRecording();
 						} catch (err) {
@@ -2584,9 +2667,10 @@
 					}
 				});
 
-				// Stop recording on form submit
+				// Discard pending results when the draft is submitted.
 				form.addEventListener('submit', function() {
-					if (isRecording) {
+					voiceSession = null;
+					if (recognition) {
 						manualStop = true;
 						stopListening();
 					}

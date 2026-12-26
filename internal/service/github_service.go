@@ -69,6 +69,7 @@ type GitHubConnectionStatus struct {
 }
 
 type GitHubRepoRef struct {
+	ProjectID  string `json:"-"`
 	Owner      string
 	Name       string
 	FullName   string
@@ -175,9 +176,11 @@ var errRemotePRChanged = errors.New("Remote PR branch changed. Review and incorp
 var errRemoteBranchExists = errors.New("This branch already exists on GitHub. Review its changes before publishing manually.")
 
 type GitHubPublishBranchRequest struct {
+	AllowMissingBranch   bool   // A closed PR may have had its branch deleted after merge.
 	RequireNewBranch     bool   // First automatic publication without a recorded remote head.
 	ExpectedHeadSHA      string // When set, never rebuild a publication on a different remote head.
 	PreserveLocalHistory bool   // Publish the actual task commits rather than rebuilding a remote tree.
+	AllowSnapshot        bool   // Same-repository dirty edits and legacy API-created branches.
 	LocalBaseBranch      string // Local diff baseline, independent of the remote PR target.
 	RepoPath             string
 	WorktreePath         string
@@ -216,10 +219,11 @@ type githubBranchChange struct {
 }
 
 type GitHubCreateIssueRequest struct {
-	Title     string
-	Body      string
-	Labels    []string
-	Assignees []string
+	EnsureLabels bool `json:",omitempty"`
+	Title        string
+	Body         string
+	Labels       []string
+	Assignees    []string
 }
 
 type runGitFunc func(ctx context.Context, dir string, extraEnv []string, args ...string) ([]byte, error)
@@ -232,6 +236,7 @@ type githubAppConfig struct {
 }
 
 type GitHubService struct {
+	channelRouter           *ChannelMessageRouter
 	gitRuntime              *gitidentity.Runtime
 	gitRunIdentities        persistence.RunIdentityStore
 	personalConnections     persistence.GitHubConnectionStore
@@ -616,37 +621,36 @@ func (s *GitHubService) RecoverProjectRepo(ctx context.Context, projectID, curre
 	return nil
 }
 
-func (s *GitHubService) RecloneProjectRepo(ctx context.Context, projectID, currentRepoPath, repoURL string) (string, string, error) {
-	return s.RecloneProjectRepoWithEndpoint(ctx, projectID, currentRepoPath, repoURL, s.GlobalAPIEndpoint(ctx))
-}
-
-func (s *GitHubService) RecloneProjectRepoWithEndpoint(ctx context.Context, projectID, currentRepoPath, repoURL, apiEndpoint string) (string, string, error) {
+// RecloneProjectRepoAndSave keeps sync out until the replacement and its
+// project settings agree. A failed save restores the previous checkout.
+func (s *GitHubService) RecloneProjectRepoAndSave(ctx context.Context, projectID, currentRepoPath, repoURL string, save func(string, string) error) error {
+	apiEndpoint := s.GlobalAPIEndpoint(ctx)
 	unlock, err := s.lockProjectClone(ctx, projectID)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	defer unlock()
 
 	repo, err := ParseGitHubRepoURL(repoURL)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	if err := ConfigureGitHubRepoEndpoint(&repo, apiEndpoint); err != nil {
-		return "", "", err
+		return err
 	}
 	root, err := s.ensureRepoRoot(ctx)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 
 	tmpRoot := filepath.Join(root, ".tmp")
 	if err := os.MkdirAll(tmpRoot, 0755); err != nil {
-		return "", "", err
+		return err
 	}
 	tmpDest := filepath.Join(tmpRoot, fmt.Sprintf("%s-%d", projectID, s.nowFn().UnixNano()))
 	if err := s.cloneProjectRepo(ctx, repo.CloneURL, localGitCloneURL(repoURL, repo.CloneURL), tmpDest, githubAPIBaseURLForRepo(&repo, s.apiBaseURL)); err != nil {
 		_ = os.RemoveAll(tmpDest)
-		return "", "", err
+		return err
 	}
 
 	dest := filepath.Join(root, projectID)
@@ -655,7 +659,7 @@ func (s *GitHubService) RecloneProjectRepoWithEndpoint(ctx context.Context, proj
 		backup = fmt.Sprintf("%s.bak.%d", dest, s.nowFn().UnixNano())
 		if err := os.Rename(dest, backup); err != nil {
 			_ = os.RemoveAll(tmpDest)
-			return "", "", err
+			return err
 		}
 	}
 	if err := os.Rename(tmpDest, dest); err != nil {
@@ -663,9 +667,21 @@ func (s *GitHubService) RecloneProjectRepoWithEndpoint(ctx context.Context, proj
 			_ = os.Rename(backup, dest)
 		}
 		_ = os.RemoveAll(tmpDest)
-		return "", "", err
+		return err
 	}
 
+	if err := save(dest, repo.HTMLURL); err != nil {
+		if moveErr := os.Rename(dest, tmpDest); moveErr != nil {
+			return errors.Join(err, fmt.Errorf("moving failed replacement: %w", moveErr))
+		}
+		if backup != "" {
+			if restoreErr := os.Rename(backup, dest); restoreErr != nil {
+				return errors.Join(err, fmt.Errorf("restoring checkout from %s: %w", backup, restoreErr))
+			}
+		}
+		_ = os.RemoveAll(tmpDest)
+		return err
+	}
 	if backup != "" {
 		_ = os.RemoveAll(backup)
 	}
@@ -678,7 +694,7 @@ func (s *GitHubService) RecloneProjectRepoWithEndpoint(ctx context.Context, proj
 		}
 	}
 
-	return dest, repo.HTMLURL, nil
+	return nil
 }
 
 func (s *GitHubService) ResolveRepo(ctx context.Context, repoURL, repoPath string) (*GitHubRepoRef, error) {
@@ -705,9 +721,17 @@ func (s *GitHubService) ResolveRepo(ctx context.Context, repoURL, repoPath strin
 }
 
 func (s *GitHubService) resolveRepoFromGitRemotes(ctx context.Context, repoPath string) (*GitHubRepoRef, string, error) {
-	remotesOut, err := s.runGit(ctx, repoPath, nil, "remote")
+	ordered, err := repositoryRemotes(ctx, repoPath, s.runGit)
 	if err != nil {
-		return nil, "", fmt.Errorf("listing git remotes: %w", err)
+		return nil, "", err
+	}
+	return s.resolveNamedRemotes(ctx, repoPath, ordered)
+}
+
+func repositoryRemotes(ctx context.Context, repoPath string, run runGitFunc) ([]string, error) {
+	remotesOut, err := run(ctx, repoPath, nil, "remote")
+	if err != nil {
+		return nil, fmt.Errorf("listing git remotes: %w", err)
 	}
 	seen := map[string]bool{}
 	remoteNames := []string{}
@@ -720,7 +744,7 @@ func (s *GitHubService) resolveRepoFromGitRemotes(ctx context.Context, repoPath 
 		remoteNames = append(remoteNames, name)
 	}
 	if len(remoteNames) == 0 {
-		return nil, "", fmt.Errorf("project repository has no git remotes")
+		return nil, fmt.Errorf("project repository has no git remotes")
 	}
 
 	preferred := []string{"origin", "upstream"}
@@ -736,6 +760,9 @@ func (s *GitHubService) resolveRepoFromGitRemotes(ctx context.Context, repoPath 
 		}
 	}
 
+	return ordered, nil
+}
+func (s *GitHubService) resolveNamedRemotes(ctx context.Context, repoPath string, ordered []string) (*GitHubRepoRef, string, error) {
 	var lastErr error
 	for _, name := range ordered {
 		out, err := s.runGit(ctx, repoPath, nil, "remote", "get-url", name)
@@ -764,6 +791,10 @@ func (s *GitHubService) resolveRepoFromGitRemotes(ctx context.Context, repoPath 
 func (s *GitHubService) DefaultBranch(ctx context.Context, repo *GitHubRepoRef) (string, error) {
 	if repo == nil {
 		return "", fmt.Errorf("repository reference is required")
+	}
+	var response string
+	if managed, err := s.managedOperation(ctx, repo, "read", "DefaultBranch", []any{}, &response); managed {
+		return response, err
 	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
@@ -829,6 +860,10 @@ func (s *GitHubService) ReplaceBranchHead(ctx context.Context, repo *GitHubRepoR
 		return "", fmt.Errorf("replacement worktree HEAD is not a GitHub commit SHA")
 	}
 
+	var response string
+	if managed, err := s.managedOperation(ctx, repo, "replace_branch", "ReplaceBranchHead", req, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return "", err
@@ -860,10 +895,31 @@ func isGitHubCommitSHA(value string) bool {
 	return true
 }
 
+// Keep the provider's error intact for retry checks and manual callers. Only
+// the operation and branch are suitable for the automatic publication message.
+type githubPublishStepError struct {
+	operation, branch string
+	cause             error
+}
+
+func (e *githubPublishStepError) Error() string { return e.cause.Error() }
+func (e *githubPublishStepError) Unwrap() error { return e.cause }
+
+func publishStepError(operation, branch string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &githubPublishStepError{operation: operation, branch: branch, cause: err}
+}
+
 func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, publishReq GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 	if publishReq.PreserveLocalHistory {
 		return s.publishTaskHistory(ctx, repo, publishReq)
 	}
+	return s.publishBranchSnapshot(ctx, repo, publishReq)
+}
+
+func (s *GitHubService) publishBranchSnapshot(ctx context.Context, repo *GitHubRepoRef, publishReq GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 	if repo == nil {
 		return nil, fmt.Errorf("repository reference is required")
 	}
@@ -875,7 +931,7 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	if baseBranch == "" {
 		defaultBranch, err := s.DefaultBranch(ctx, repo)
 		if err != nil {
-			return nil, fmt.Errorf("resolving default branch: %w", err)
+			return nil, publishStepError("resolve the default branch while publishing", branch, fmt.Errorf("resolving default branch: %w", err))
 		}
 		baseBranch = defaultBranch
 	}
@@ -898,16 +954,20 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	}
 	changes, err := s.collectGitHubBranchChanges(ctx, dir, localBase)
 	if err != nil {
-		return nil, err
+		return nil, publishStepError("collect local changes for branch", branch, err)
 	}
 
+	var response *GitHubPublishBranchResult
+	if managed, err := s.managedOperation(ctx, repo, "publish_pr", "PublishBranch", publishReq, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
-		return nil, err
+		return nil, publishStepError("authenticate with GitHub to publish branch", branch, err)
 	}
 	remoteBaseSHA, err := s.githubBranchCommitSHA(ctx, token, repo, baseBranch)
 	if err != nil {
-		return nil, fmt.Errorf("resolving remote base branch %q: %w", baseBranch, err)
+		return nil, publishStepError("look up base branch", baseBranch, fmt.Errorf("resolving remote base branch %q: %w", baseBranch, err))
 	}
 	parentSHA := remoteBaseSHA
 	remoteBranchSHA := ""
@@ -915,7 +975,11 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 		remoteBranchSHA = sha
 		parentSHA = sha
 	} else if !isGitHubRefMissingError(err) {
-		return nil, fmt.Errorf("resolving remote publish branch %q: %w", branch, err)
+		return nil, publishStepError("look up task branch", branch, fmt.Errorf("resolving remote publish branch %q: %w", branch, err))
+	}
+	if publishReq.AllowMissingBranch && remoteBranchSHA == "" {
+		publishReq.RequireNewBranch = true
+		publishReq.ExpectedHeadSHA = ""
 	}
 	if publishReq.RequireNewBranch && remoteBranchSHA != "" {
 		return nil, errRemoteBranchExists
@@ -927,11 +991,11 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	if hasGitHubBranchDeletions(changes) {
 		baseTreeSHA, err = s.githubCommitTreeSHA(ctx, token, repo, remoteBaseSHA)
 		if err != nil {
-			return nil, err
+			return nil, publishStepError("read the remote commit for base branch", baseBranch, err)
 		}
 		changes, err = s.filterNoOpGitHubTreeDeletions(ctx, token, repo, baseTreeSHA, changes)
 		if err != nil {
-			return nil, err
+			return nil, publishStepError("read the Git tree for base branch", baseBranch, err)
 		}
 	}
 	// On first publication only POST a new ref. A concurrent creator must
@@ -960,7 +1024,7 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 				}
 				concurrentSHA, refErr := s.githubBranchCommitSHA(ctx, token, repo, branch)
 				if refErr != nil {
-					return nil, fmt.Errorf("confirming concurrently created remote publish branch %q: %w", branch, refErr)
+					return nil, publishStepError("confirm creation of branch", branch, fmt.Errorf("confirming concurrently created remote publish branch %q: %w", branch, refErr))
 				}
 				remoteBranchSHA = concurrentSHA
 				parentSHA = concurrentSHA
@@ -975,7 +1039,7 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	if baseTreeSHA == "" {
 		baseTreeSHA, err = s.githubCommitTreeSHA(ctx, token, repo, remoteBaseSHA)
 		if err != nil {
-			return nil, err
+			return nil, publishStepError("read the remote commit for base branch", baseBranch, err)
 		}
 	}
 	treeSHA := baseTreeSHA
@@ -989,12 +1053,12 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	if remoteBranchSHA != "" {
 		remoteBranchTreeSHA, treeErr := s.githubCommitTreeSHA(ctx, token, repo, remoteBranchSHA)
 		if treeErr != nil {
-			return nil, fmt.Errorf("resolving remote publish branch tree %q: %w", branch, treeErr)
+			return nil, publishStepError("read the remote commit for branch", branch, fmt.Errorf("resolving remote publish branch tree %q: %w", branch, treeErr))
 		}
 		if remoteBranchSHA != remoteBaseSHA {
 			comparisonStatus, err = s.githubCommitComparison(ctx, token, repo, remoteBaseSHA, remoteBranchSHA)
 			if err != nil {
-				return nil, fmt.Errorf("checking remote publish branch ancestry %q: %w", branch, err)
+				return nil, publishStepError("compare the history of branch", branch, fmt.Errorf("checking remote publish branch ancestry %q: %w", branch, err))
 			}
 		}
 		if remoteBranchTreeSHA == treeSHA {
@@ -1006,7 +1070,7 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	commitParents := githubPublishCommitParents(parentSHA, remoteBaseSHA, comparisonStatus)
 	commitSHA, err := s.createGitHubCommit(ctx, token, repo, message, treeSHA, commitParents, publishReq.CommitterName, publishReq.CommitterEmail)
 	if err != nil {
-		return nil, err
+		return nil, publishStepError("create the Git commit for branch", branch, err)
 	}
 	if err := publish(commitSHA); err != nil {
 		if publishReq.RequireNewBranch {
@@ -1018,7 +1082,7 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 		}
 		latestBranchSHA, refErr := s.githubBranchCommitSHA(ctx, token, repo, branch)
 		if refErr != nil {
-			return nil, fmt.Errorf("refreshing remote publish branch %q after update rejection: %w", branch, refErr)
+			return nil, publishStepError("refresh branch", branch, fmt.Errorf("refreshing remote publish branch %q after update rejection: %w", branch, refErr))
 		}
 		if publishReq.ExpectedHeadSHA != "" && !strings.EqualFold(publishReq.ExpectedHeadSHA, latestBranchSHA) {
 			return nil, errRemotePRChanged
@@ -1028,13 +1092,13 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 		}
 		latestBranchTreeSHA, treeErr := s.githubCommitTreeSHA(ctx, token, repo, latestBranchSHA)
 		if treeErr != nil {
-			return nil, fmt.Errorf("resolving refreshed remote publish branch tree %q: %w", branch, treeErr)
+			return nil, publishStepError("read the refreshed commit for branch", branch, fmt.Errorf("resolving refreshed remote publish branch tree %q: %w", branch, treeErr))
 		}
 		latestComparisonStatus := githubComparisonIdentical
 		if latestBranchSHA != remoteBaseSHA {
 			latestComparisonStatus, refErr = s.githubCommitComparison(ctx, token, repo, remoteBaseSHA, latestBranchSHA)
 			if refErr != nil {
-				return nil, fmt.Errorf("checking refreshed remote publish branch ancestry %q: %w", branch, refErr)
+				return nil, publishStepError("compare the refreshed history of branch", branch, fmt.Errorf("checking refreshed remote publish branch ancestry %q: %w", branch, refErr))
 			}
 		}
 		if latestBranchTreeSHA == treeSHA {
@@ -1045,7 +1109,7 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 		retryCommitParents := githubPublishCommitParents(latestBranchSHA, remoteBaseSHA, latestComparisonStatus)
 		retryCommitSHA, retryErr := s.createGitHubCommit(ctx, token, repo, message, treeSHA, retryCommitParents, publishReq.CommitterName, publishReq.CommitterEmail)
 		if retryErr != nil {
-			return nil, retryErr
+			return nil, publishStepError("create the Git commit for branch", branch, retryErr)
 		}
 		if err := s.publishExistingLocalCommitWithToken(ctx, token, repo, branch, retryCommitSHA, false); err != nil {
 			return nil, err
@@ -1117,14 +1181,14 @@ func (s *GitHubService) publishExistingLocalCommitWithToken(ctx context.Context,
 	updateEndpoint := fmt.Sprintf("%s/repos/%s/%s/git/refs/heads/%s", githubAPIBaseURLForRepo(repo, s.apiBaseURL), url.PathEscape(repo.Owner), url.PathEscape(repo.Name), pathEscapeGitRef(branch))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, updateEndpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return publishStepError("update branch", branch, err)
 	}
 	s.applyGitHubHeaders(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	if err := s.doGitHubJSON(req, nil); err == nil {
 		return nil
 	} else if !isGitHubRefMissingError(err) {
-		return err
+		return publishStepError("update branch", branch, err)
 	}
 
 	return s.createGitHubBranchRef(ctx, token, repo, branch, sha)
@@ -1136,11 +1200,11 @@ func (s *GitHubService) createGitHubBranchRef(ctx context.Context, token string,
 	createEndpoint := fmt.Sprintf("%s/repos/%s/%s/git/refs", githubAPIBaseURLForRepo(repo, s.apiBaseURL), url.PathEscape(repo.Owner), url.PathEscape(repo.Name))
 	createReq, err := http.NewRequestWithContext(ctx, http.MethodPost, createEndpoint, bytes.NewReader(createBody))
 	if err != nil {
-		return err
+		return publishStepError("create branch", branch, err)
 	}
 	s.applyGitHubHeaders(createReq, token)
 	createReq.Header.Set("Content-Type", "application/json")
-	return s.doGitHubJSON(createReq, nil)
+	return publishStepError("create branch", branch, s.doGitHubJSON(createReq, nil))
 }
 
 func (s *GitHubService) githubBranchCommitSHA(ctx context.Context, token string, repo *GitHubRepoRef, branch string) (string, error) {
@@ -1409,7 +1473,7 @@ func (s *GitHubService) createGitHubTree(ctx context.Context, token string, repo
 			})
 		}
 		if err := group.Wait(); err != nil {
-			return "", err
+			return "", publishStepError("upload file contents for branch", "", err)
 		}
 	}
 
@@ -1418,7 +1482,7 @@ func (s *GitHubService) createGitHubTree(ctx context.Context, token string, repo
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/git/trees", githubAPIBaseURLForRepo(repo, s.apiBaseURL), url.PathEscape(repo.Owner), url.PathEscape(repo.Name))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", publishStepError("create the Git tree for branch", "", err)
 	}
 	s.applyGitHubHeaders(req, token)
 	req.Header.Set("Content-Type", "application/json")
@@ -1426,10 +1490,10 @@ func (s *GitHubService) createGitHubTree(ctx context.Context, token string, repo
 		SHA string `json:"sha"`
 	}
 	if err := s.doGitHubJSON(req, &created); err != nil {
-		return "", err
+		return "", publishStepError("create the Git tree for branch", "", err)
 	}
 	if strings.TrimSpace(created.SHA) == "" {
-		return "", fmt.Errorf("created tree sha is empty")
+		return "", publishStepError("create the Git tree for branch", "", fmt.Errorf("created tree sha is empty"))
 	}
 	return strings.TrimSpace(created.SHA), nil
 }
@@ -1874,6 +1938,10 @@ func (s *GitHubService) GetPullRequest(ctx context.Context, repo *GitHubRepoRef,
 		return nil, fmt.Errorf("pull request number must be positive")
 	}
 
+	var response *GitHubPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "read", "GetPullRequest", []any{number}, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return nil, err
@@ -1920,6 +1988,9 @@ func (s *GitHubService) UpdatePullRequestBody(ctx context.Context, repo *GitHubR
 		return fmt.Errorf("pull request body is required")
 	}
 
+	if managed, err := s.managedOperation(ctx, repo, "publish_pr", "UpdatePullRequestBody", []any{number, body}, nil); managed {
+		return err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return err
@@ -1933,10 +2004,20 @@ func (s *GitHubService) UpdatePullRequestBody(ctx context.Context, repo *GitHubR
 }
 
 func (s *GitHubService) FindPullRequestByBranch(ctx context.Context, repo *GitHubRepoRef, branch string) (*GitHubPullRequest, error) {
+	var response *GitHubPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "read", "FindPullRequestByBranch", []any{branch}, &response); managed {
+		return response, err
+	}
+
 	return s.findPullRequest(ctx, repo, branch, "", "")
 }
 
 func (s *GitHubService) FindPullRequestForTarget(ctx context.Context, repo *GitHubRepoRef, head, headRepo, base string) (*GitHubPullRequest, error) {
+	var response *GitHubPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "read", "FindPullRequestForTarget", []any{head, headRepo, base}, &response); managed {
+		return response, err
+	}
+
 	return s.findPullRequest(ctx, repo, head, headRepo, base)
 }
 func (s *GitHubService) findPullRequest(ctx context.Context, repo *GitHubRepoRef, branch, headRepo, base string) (*GitHubPullRequest, error) {
@@ -2016,6 +2097,10 @@ func (s *GitHubService) CreatePullRequest(ctx context.Context, repo *GitHubRepoR
 		return nil, fmt.Errorf("pull request title/head/base are required")
 	}
 
+	var response *GitHubPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "publish_pr", "CreatePullRequest", createReq, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return nil, err
@@ -2075,10 +2160,17 @@ func (s *GitHubService) EnsureIssueLabels(ctx context.Context, repo *GitHubRepoR
 	if len(labels) == 0 {
 		return nil
 	}
+	if managed, err := s.managedOperation(ctx, repo, "labels", "EnsureIssueLabels", labels, nil); managed {
+		return err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return err
 	}
+	return s.ensureIssueLabels(ctx, repo, token, labels)
+}
+
+func (s *GitHubService) ensureIssueLabels(ctx context.Context, repo *GitHubRepoRef, token string, labels []string) error {
 	for _, label := range labels {
 		endpoint := fmt.Sprintf("%s/repos/%s/%s/labels/%s", githubAPIBaseURLForRepo(repo, s.apiBaseURL), url.PathEscape(repo.Owner), url.PathEscape(repo.Name), url.PathEscape(label))
 		req, err := s.newGitHubJSONRequest(ctx, http.MethodGet, endpoint, token, nil)
@@ -2121,18 +2213,29 @@ func (s *GitHubService) CreateIssue(ctx context.Context, repo *GitHubRepoRef, cr
 		return nil, fmt.Errorf("issue title is required")
 	}
 
+	labels, err := cleanGitHubIssueLabels(createReq.Labels)
+	if err != nil {
+		return nil, err
+	}
+	createReq.Labels = labels
+	createReq.Assignees = cleanGitHubStringList(createReq.Assignees)
+	var response *GitHubIssue
+	if managed, err := s.managedOperation(ctx, repo, "create_issue", "CreateIssue", createReq, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return nil, err
 	}
 
+	if createReq.EnsureLabels {
+		if err := s.ensureIssueLabels(ctx, repo, token, labels); err != nil {
+			return nil, fmt.Errorf("ensuring GitHub issue labels: %w", err)
+		}
+	}
 	payload := map[string]any{"title": createReq.Title}
 	if strings.TrimSpace(createReq.Body) != "" {
 		payload["body"] = createReq.Body
-	}
-	labels, err := cleanGitHubIssueLabels(createReq.Labels)
-	if err != nil {
-		return nil, err
 	}
 	if len(labels) > 0 {
 		payload["labels"] = labels
@@ -2146,6 +2249,9 @@ func (s *GitHubService) CreateIssue(ctx context.Context, repo *GitHubRepoRef, cr
 		return nil, err
 	}
 
+	if err := markIssueDispatch(ctx); err != nil {
+		return nil, err
+	}
 	var raw githubIssueAPI
 	if err := s.doGitHubJSON(req, &raw); err != nil {
 		return nil, err
@@ -2162,6 +2268,10 @@ func (s *GitHubService) GetIssue(ctx context.Context, repo *GitHubRepoRef, issue
 		return nil, fmt.Errorf("issue number is required")
 	}
 
+	var response *GitHubIssue
+	if managed, err := s.managedOperation(ctx, repo, "read", "GetIssue", []any{issueNumber}, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return nil, err
@@ -2193,6 +2303,9 @@ func (s *GitHubService) CommentOnIssue(ctx context.Context, repo *GitHubRepoRef,
 		return fmt.Errorf("comment body is required")
 	}
 
+	if managed, err := s.managedOperation(ctx, repo, "comment", "CommentOnIssue", []any{issueNumber, bodyText}, nil); managed {
+		return err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return err
@@ -2212,6 +2325,10 @@ func (s *GitHubService) ListPullRequestFeedback(ctx context.Context, repo *GitHu
 	}
 	if prNumber <= 0 {
 		return nil, fmt.Errorf("pull request number is required")
+	}
+	var response []GitHubPullRequestFeedback
+	if managed, err := s.managedOperation(ctx, repo, "forward_feedback", "ListPullRequestFeedback", prNumber, &response); managed {
+		return response, err
 	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
@@ -2320,6 +2437,9 @@ func (s *GitHubService) AddLabelsToIssue(ctx context.Context, repo *GitHubRepoRe
 		return fmt.Errorf("at least one label is required")
 	}
 
+	if managed, err := s.managedOperation(ctx, repo, "labels", "AddLabelsToIssue", []any{issueNumber, cleaned}, nil); managed {
+		return err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return err
@@ -2341,6 +2461,9 @@ func (s *GitHubService) CloseIssue(ctx context.Context, repo *GitHubRepoRef, iss
 		return fmt.Errorf("issue number is required")
 	}
 
+	if managed, err := s.managedOperation(ctx, repo, "close", "CloseIssue", issueNumber, nil); managed {
+		return err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return err
@@ -2359,6 +2482,11 @@ func (s *GitHubService) GetAuthenticatedUser(ctx context.Context) (*GitHubAuthen
 }
 
 func (s *GitHubService) GetAuthenticatedUserForRepo(ctx context.Context, repo *GitHubRepoRef) (*GitHubAuthenticatedUser, error) {
+	var response *GitHubAuthenticatedUser
+	if managed, err := s.managedOperation(ctx, repo, "read", "GetAuthenticatedUserForRepo", []any{}, &response); managed {
+		return response, err
+	}
+
 	if repo == nil {
 		return nil, fmt.Errorf("repository reference is required")
 	}
@@ -2493,6 +2621,11 @@ func (s *GitHubService) getPATAuthenticatedUserForRepo(ctx context.Context, repo
 }
 
 func (s *GitHubService) ListAssignedIssues(ctx context.Context, repo *GitHubRepoRef, assignee string) ([]GitHubIssue, error) {
+	var response []GitHubIssue
+	if managed, err := s.managedOperation(ctx, repo, "read", "ListAssignedIssues", []any{assignee}, &response); managed {
+		return response, err
+	}
+
 	if repo == nil {
 		return nil, fmt.Errorf("repository reference is required")
 	}
@@ -2509,6 +2642,14 @@ func (s *GitHubService) ListAssignedIssues(ctx context.Context, repo *GitHubRepo
 }
 
 func (s *GitHubService) ListAuthenticatedAssignedIssues(ctx context.Context, repo *GitHubRepoRef) (*GitHubAuthenticatedUser, []GitHubIssue, error) {
+	var response struct {
+		First  *GitHubAuthenticatedUser
+		Second []GitHubIssue
+	}
+	if managed, err := s.managedOperation(ctx, repo, "read", "ListAuthenticatedAssignedIssues", []any{}, &response); managed {
+		return response.First, response.Second, err
+	}
+
 	user, token, err := s.authenticatedPATUserAndToken(ctx, repo, "github_list_my_assigned_issues")
 	if err != nil {
 		return nil, nil, err
@@ -2521,6 +2662,14 @@ func (s *GitHubService) ListAuthenticatedAssignedIssues(ctx context.Context, rep
 }
 
 func (s *GitHubService) ListAuthenticatedCreatedIssues(ctx context.Context, repo *GitHubRepoRef) (*GitHubAuthenticatedUser, []GitHubIssue, error) {
+	var response struct {
+		First  *GitHubAuthenticatedUser
+		Second []GitHubIssue
+	}
+	if managed, err := s.managedOperation(ctx, repo, "read", "ListAuthenticatedCreatedIssues", []any{}, &response); managed {
+		return response.First, response.Second, err
+	}
+
 	user, token, err := s.authenticatedPATUserAndToken(ctx, repo, "github_list_existing_automation_issues")
 	if err != nil {
 		return nil, nil, err
@@ -2606,6 +2755,11 @@ func (s *GitHubService) listIssuesWithToken(ctx context.Context, repo *GitHubRep
 }
 
 func (s *GitHubService) FindPullRequestForIssue(ctx context.Context, repo *GitHubRepoRef, issueNumber int) (*GitHubPullRequest, error) {
+	var response *GitHubPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "read", "FindPullRequestForIssue", []any{issueNumber}, &response); managed {
+		return response, err
+	}
+
 	if repo == nil {
 		return nil, fmt.Errorf("repository reference is required")
 	}
@@ -2638,6 +2792,11 @@ func (s *GitHubService) FindPullRequestForIssue(ctx context.Context, repo *GitHu
 }
 
 func (s *GitHubService) ListAssignedIssuesWithPullRequests(ctx context.Context, repo *GitHubRepoRef, assignee string) ([]GitHubIssueWithPullRequest, error) {
+	var response []GitHubIssueWithPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "read", "ListAssignedIssuesWithPullRequests", []any{assignee}, &response); managed {
+		return response, err
+	}
+
 	issues, err := s.ListAssignedIssues(ctx, repo, assignee)
 	if err != nil {
 		return nil, err
@@ -3230,10 +3389,20 @@ func shouldIncludeGitHubAuthUnavailableContext(err error) bool {
 // GitAuthEnvForRepo returns git CLI environment variables needed to authenticate
 // remote git operations for a GitHub-backed repo. Returns nil when repo/auth is unavailable.
 func (s *GitHubService) GitAuthEnvForRepo(ctx context.Context, repoPath string) []string {
+	return s.gitAuthEnvForRemote(ctx, repoPath, "")
+}
+
+func (s *GitHubService) gitAuthEnvForRemote(ctx context.Context, repoPath, remote string) []string {
 	if strings.TrimSpace(repoPath) == "" {
 		return nil
 	}
-	repo, err := s.ResolveRepo(ctx, "", repoPath)
+	var repo *GitHubRepoRef
+	var err error
+	if remote == "" {
+		repo, err = s.ResolveRepo(ctx, "", repoPath)
+	} else {
+		repo, _, err = s.resolveNamedRemotes(ctx, repoPath, []string{remote})
+	}
 	if err != nil {
 		return nil
 	}

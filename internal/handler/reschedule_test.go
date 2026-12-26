@@ -143,7 +143,8 @@ func TestHandler_RescheduleTask_OneTimeTask(t *testing.T) {
 	}
 
 	// Create a one-time schedule
-	originalTime := time.Date(2026, 2, 20, 15, 0, 0, 0, time.UTC)
+	year := time.Now().Year() + 1
+	originalTime := time.Date(year, 2, 20, 15, 0, 0, 0, time.Local).UTC()
 	schedule := &models.Schedule{
 		TaskID:         task.ID,
 		RunAt:          originalTime,
@@ -156,7 +157,8 @@ func TestHandler_RescheduleTask_OneTimeTask(t *testing.T) {
 	}
 
 	// Reschedule to 5:00 PM on Feb 22
-	newDate := "2026-02-22"
+	expected := time.Date(year, 2, 22, 17, 0, 0, 0, time.Local)
+	newDate := expected.Format(time.DateOnly)
 	newHour := "17"
 
 	formData := url.Values{}
@@ -181,7 +183,6 @@ func TestHandler_RescheduleTask_OneTimeTask(t *testing.T) {
 	}
 
 	// Verify RunAt was updated (hour from form is local time)
-	expected := time.Date(2026, 2, 22, 17, 0, 0, 0, time.Local)
 	if !updatedSchedule.RunAt.Equal(expected) {
 		t.Errorf("after reschedule, RunAt = %v (local: %v), want %v", updatedSchedule.RunAt, updatedSchedule.RunAt.Local(), expected)
 	}

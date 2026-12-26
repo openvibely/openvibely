@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"github.com/openvibely/openvibely/internal/models"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
@@ -120,6 +121,7 @@ templ automationsContent(cards []models.AutomationCard, currentProjectID string,
 					<li><button type="button" data-automation-new-template onclick="openAutomationNewModal(event, 'automation-template-modal')">Template</button></li>
 					<li><button type="button" data-automation-new-describe onclick="openAutomationNewModal(event, 'automation-describe-modal')">Describe</button></li>
 					<li><button type="button" data-automation-new-custom onclick="submitAutomationCustom(event)">Custom</button></li>
+					<li><button type="button" data-automation-new-import onclick="openAutomationNewModal(event, 'automation-import-modal')">Import</button></li>
 				</ul>
 			</div>
 			<form id="automation-custom-form" class="hidden" method="post" action={ templ.SafeURL(fmt.Sprintf("/automations/builder?project_id=%s", currentProjectID)) } hx-post={ fmt.Sprintf("/automations/builder?project_id=%s", currentProjectID) } hx-target="#main-content">
@@ -132,7 +134,7 @@ templ automationsContent(cards []models.AutomationCard, currentProjectID string,
 			if len(cards) == 0 {
 				<div class="rounded-box bg-base-200/60 p-8 text-center" data-search-empty-state>
 				<h3 class="font-semibold">No saved automations</h3>
-				<p class="mt-2 text-sm text-base-content/65">Create one from Template, Describe, or Custom. Maintained Native and GitHub setup can also register newly created resources. Existing tasks and schedules are never inferred or backfilled.</p>
+				<p class="mt-2 text-sm text-base-content/65">Choose Template, Describe, Custom, or Import from the New Automation menu. Maintained Native and GitHub setup can also register newly created resources. Existing tasks and schedules are never inferred or backfilled.</p>
 			</div>
 		} else {
 			<div class="grid grid-cols-1 gap-4 min-w-0 max-w-full">
@@ -256,6 +258,7 @@ templ automationsContent(cards []models.AutomationCard, currentProjectID string,
 			</div>
 			<form method="dialog" class="modal-backdrop"><button>Cancel</button></form>
 		</dialog>
+		@automationImportModal(currentProjectID)
 		<dialog id="automation-describe-modal" class="modal" open?={ errorMessage != "" }>
 			<div id="automation-describe-modal-content" class="modal-box">
 				@ModalCloseButton("document.getElementById('automation-describe-modal')", "Close Automation description")
@@ -306,7 +309,9 @@ templ automationsContent(cards []models.AutomationCard, currentProjectID string,
 				var toggle = menu ? menu.querySelector('[tabindex="0"]') : null;
 				if (toggle) toggle.blur();
 				var modal = document.getElementById(modalID);
-				if (modal) modal.showModal();
+				if (!modal) return;
+				if (modalID === 'automation-import-modal') modal.refreshProjects();
+				modal.showModal();
 			};
 
 			window.submitAutomationCustom = function(event) {
@@ -952,12 +957,27 @@ func automationStateTextClass(state string) string { return "automation-node-sta
 func automationNodeCountLabel(c models.AutomationNodeCounts) string { values := []string{}; if c.Running > 0 { values = append(values, fmt.Sprintf("%d running", c.Running)) }; if c.Waiting > 0 { values = append(values, fmt.Sprintf("%d waiting", c.Waiting)) }; if c.Blocked > 0 { values = append(values, fmt.Sprintf("%d blocked", c.Blocked)) }; if c.Failed > 0 { values = append(values, fmt.Sprintf("%d failed", c.Failed)) }; if c.CompletedRecently > 0 { values = append(values, fmt.Sprintf("%d recent", c.CompletedRecently)) }; if len(values) == 0 { return "No active work" }; return strings.Join(values, " · ") }
 func automationLiveNodeAria(node models.AutomationLiveNode) string { return node.Name + ", " + automationStateLabel(node.DisplayState) + ", " + automationNodeCountLabel(node.Counts) }
 
+func publicationDestinationLabel(t models.ChannelTarget) string {
+	parts := []string{strings.Title(t.Platform)}
+	if name := strings.TrimSpace(t.Name); name != "" && name != t.TargetID {
+		parts = append(parts, name)
+	}
+	address := t.TargetID
+	if t.TargetKind != "" && t.TargetKind != t.Platform && !strings.HasPrefix(address, "#") && !strings.HasPrefix(address, "@") {
+		address = strings.TrimSpace(strings.Title(t.TargetKind) + " " + address)
+	}
+	if address != "" { parts = append(parts, address) }
+	if t.ThreadID != "" { parts = append(parts, "Thread " + t.ThreadID) }
+	return strings.Join(parts, " · ")
+}
+
 type automationLiveCardField struct { Key string; Label string; Value string }
 func automationLiveCardFields(graph models.AutomationLiveGraph, node models.AutomationLiveNode) []automationLiveCardField {
 	var config map[string]any
 	if json.Unmarshal([]byte(node.ConfigJSON), &config) != nil || len(config) == 0 { return nil }
 	if base, ok := graph.ScheduleBaseline[node.NodeKey]; ok {
-		config["run_at"] = base.RunAt
+		if base.Timezone!="" {config["timezone"]=base.Timezone}
+ config["run_at"] = base.RunAt
 		if base.NextRun != "" { config["run_at"] = base.NextRun }
 		config["repeat_type"] = string(base.RepeatType)
 		config["repeat_interval"] = base.RepeatInterval
@@ -981,6 +1001,17 @@ func automationLiveCardFields(graph models.AutomationLiveGraph, node models.Auto
 		default: encoded, err := json.Marshal(configured); if err == nil { value = string(encoded) }
 		}
 		label := strings.Title(strings.ReplaceAll(key, "_", " "))
+		if node.Role == "publish_to_channel" && key == "destination" {
+			if config["destination_mode"] == "matching" { continue }
+			id := value
+			value = "Unavailable destination"
+			for _, target := range graph.OutboundTargets {
+				if target.ID == id {
+					value = publicationDestinationLabel(target)
+					break
+				}
+			}
+		}
 		if key == "model_config_id" {
 			if livePublicationInboxNode(graph, node) { continue }
 			label = "Model"
@@ -1005,7 +1036,11 @@ templ automationLiveDetailsPanel(graph models.AutomationLiveGraph, currentProjec
 	<div data-automation-live-details-panel class="inspector-body" aria-label="Saved automation details">
 		<div data-automation-live-node-details>
 			for _, node := range graph.Nodes {
-				<section data-automation-live-node-detail={ node.NodeKey } data-automation-node-type={ string(node.NodeType) } hidden>
+				<section data-automation-live-node-detail={ node.NodeKey }
+                    if base, ok := graph.ScheduleBaseline[node.NodeKey]; ok {
+                        data-next-run={ base.NextRun }
+                    }
+                    data-schedule-paused?={ graph.Automation.LifecycleState == models.AutomationPaused } data-automation-node-type={ string(node.NodeType) } hidden>
                     <h3 class="text-sm font-semibold mb-3" data-inspector-type-heading>{ automationNodeDetailsHeading(node.NodeType) }</h3>
 
                     if taskURL := automationLiveNodeTaskURL(node, graph.Resources, layout.WorkspaceProjectID(ctx, currentProjectID), graph.Automation.ID, graph.Automation.Name); taskURL != "" {
@@ -1059,7 +1094,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 			<input type="hidden" name="candidate_json" value={ automationDraftCandidateJSON(page.Result.Candidate) }/>
 			<div data-automation-node-details>
 				for _, node := range page.Result.Candidate.Nodes {
-					<section data-automation-node-detail={ node.Key } data-automation-node-type={ string(node.Type) } hidden>
+					<section data-automation-node-detail={ node.Key } data-schedule-paused?={ page.LifecycleState == models.AutomationPaused } data-automation-node-type={ string(node.Type) } hidden>
                         <h3 class="text-sm font-semibold mb-3" data-inspector-type-heading>{ automationNodeDetailsHeading(node.Type) }</h3>
                         if notice := maintainedVisionSourceNotice(page.Result, node.Key); notice != "" {
                             <p class="mb-3 text-xs text-base-content/70" data-automation-vision-source={ node.Key }>{ notice }</p>
@@ -1104,13 +1139,17 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 							}
 							if node.Type == models.AutomationNodeTrigger && automationDraftHasConfig(node, "run_at") {
 								<div data-automation-schedule-fields hidden
+									if _, linked := page.Result.Candidate.ScheduleBaseline[node.Key]; !linked {
+										data-new-schedule
+									}
 									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.NextRunExact != "" {
 										data-next-run-exact={ base.NextRunExact }
 									}
-									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.RunAt == automationDraftStringConfig(node, "run_at") {
+									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && !base.StartEdited && base.RunAt == automationDraftStringConfig(node, "run_at") {
 										data-next-run={ base.NextRun }
 									}
 								>
+									<input type="hidden" name={ "node_" + node.Key + "_timezone" } value={ automationDraftStringConfig(node, "timezone") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_run_at" } value={ automationDraftStringConfig(node, "run_at") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_repeat_type" } value={ automationDraftStringConfig(node, "repeat_type") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_repeat_interval" } value={ fmt.Sprint(automationDraftIntConfig(node, "repeat_interval")) }/>
@@ -1130,7 +1169,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 									<select class="select select-bordered w-full" name={ "node_" + node.Key + "_destination" }>
 										<option value="">Choose a saved target</option>
 										for _, t := range page.OutboundTargets {
-											<option value={ t.ID } selected?={ node.Config["destination"] == t.ID }>{ t.Platform + " · " + t.Name + " · " + t.TargetKind + " " + t.TargetID + " " + t.ThreadID }</option>
+											<option value={ t.ID } selected?={ node.Config["destination"] == t.ID }>{ publicationDestinationLabel(t) }</option>
 										}
 									</select>
 								</label>
@@ -2379,6 +2418,8 @@ yamlViewport.scrollTop = 0;
 						}
 						function previewYAMLThenSelect(view) {
 							var form = document.getElementById('automation-design-form');
+							// A project change can restore YAML. An explicit Graph preview supersedes it.
+							if (form) form.elements.initial_view.value = '';
 							if (yamlEditor && form && automationYAMLValue() !== visualCandidateYAML()) {
 								form.requestSubmit();
 								return;
@@ -2388,12 +2429,25 @@ yamlViewport.scrollTop = 0;
 						graphButton && graphButton.addEventListener('click', function() { previewYAMLThenSelect('graph'); });
 						yamlButton && yamlButton.addEventListener('click', function() { selectAutomationBuilderView('yaml'); });
 
-							renderEdges(); syncCandidate(false);
+							// Initialize both save paths before the first draft snapshot, even if the picker never opens.
+							var defaultedTimezone = false;
+							builder.querySelectorAll('[data-new-schedule] input[name$="_timezone"]').forEach(function(field) {
+								var node = nodeCandidate(field.closest('[data-automation-node-detail]').dataset.automationNodeDetail);
+								if (!node || !node.config || node.config.timezone || field.value) return;
+								var zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+								if (zone) {
+									node.config.timezone = field.value = zone;
+									defaultedTimezone = true;
+								}
+							});
+							var initialView = builder.querySelector('[data-automation-initial-view]');
+							renderEdges();
+							// Refresh the serialized draft without overwriting a restored YAML edit.
+							syncCandidate(defaultedTimezone && initialView?.value !== 'yaml');
 							if (builder.dataset.selectedNode) {
                                 nodePanel.open(builder.dataset.selectedNode, false);
                                 if (builder.dataset.focusNode === 'true') requestAnimationFrame(function() { if (builder.isConnected) { nodePanel.open(builder.dataset.selectedNode, true); } });
                             }
-							var initialView = builder.querySelector('[data-automation-initial-view]');
 							if (initialView && ['details', 'yaml'].includes(initialView.value)) selectAutomationBuilderView(initialView.value);
                             // Compare the editable data, not focus or input events: graph edits
                             // and programmatic field updates must also protect shortcut navigation.
@@ -2833,4 +2887,92 @@ func livePublicationInboxNode(graph models.AutomationLiveGraph, node models.Auto
         }
     }
     return false
+}
+
+templ automationImportModal(currentProjectID string) {
+	<dialog id="automation-import-modal" class="modal" aria-labelledby="automation-import-title">
+		<div class="modal-box">
+			@ModalCloseButton("document.getElementById('automation-import-modal')", "Close automation import")
+			<h3 id="automation-import-title" class="pr-10 text-lg font-bold">Import automation</h3>
+			<form hx-post="/automations/builder" hx-target="#main-content" hx-disabled-elt="button[type=submit]" method="post" class="mt-4 space-y-4">
+				<input type="hidden" name="source" value="blank"/>
+				<label class="form-control">
+					<span class="label-text mb-1 font-medium">Destination project</span>
+					<select name="project_id" required class="select select-bordered w-full" data-current={ currentProjectID } data-shared={ fmt.Sprint(models.IsSharedProjectID(currentProjectID)) }>
+						<option value="">Choose project</option>
+						if models.IsSharedProjectID(currentProjectID) {
+							for _, project := range templateui.ProjectOptions(ctx) {
+								<option value={ project.ID }>{ project.Name }</option>
+							}
+						}
+					</select>
+				</label>
+				<label class="form-control">
+					<span class="label-text mb-1 font-medium">YAML file (up to 64 KiB)</span>
+					<input type="file" accept=".yaml,.yml" required class="file-input file-input-bordered w-full"/>
+				</label>
+				<p class="text-sm text-base-content/70">Import sends the YAML through <strong data-import-host></strong> to the selected project for preview. Choose Save in the builder to create the automation.</p>
+				<p class="text-sm text-error" role="alert" hidden></p>
+				<div class="modal-action">
+					<button class="btn" type="button" onclick="document.getElementById('automation-import-modal').close()">Cancel</button>
+					<button class="btn btn-primary" type="submit" disabled>Import</button>
+				</div>
+			</form>
+		</div>
+		<form method="dialog" class="modal-backdrop"><button>Cancel</button></form>
+	</dialog>
+	<script>
+		(function() {
+			const dialog = document.getElementById('automation-import-modal');
+			const form = dialog.querySelector('form');
+			const project = form.elements.project_id;
+			let yaml = '';
+			const file = form.querySelector('input[type=file]'), error = form.querySelector('[role=alert]');
+			const submit = form.querySelector('button[type=submit]');
+			form.querySelector('[data-import-host]').textContent = location.host;
+			// Reuse the shell's concrete project copies, including their server-qualified IDs.
+			// Shared workspaces already contain just their member copies.
+			dialog.refreshProjects = function() {
+				if (project.dataset.shared === 'true') return;
+				project.options.length = 1;
+				document.querySelectorAll('#project-selector option').forEach(function(option) {
+					if (!option.value || option.value === '__all_projects__' || option.value.startsWith('__repo_')) return;
+					const label = option.textContent + ' · ' + (option.dataset.serverName || location.host);
+					const current = option.value === project.dataset.current;
+					project.add(new Option(label, option.value, current, current));
+				});
+			};
+			function showError(message) {
+				error.textContent = message;
+				error.hidden = !message;
+			}
+			function clearSelection() {
+				yaml = '';
+				submit.disabled = true;
+				showError('');
+			}
+			file.addEventListener('change', async function() {
+				clearSelection();
+				const selected = file.files[0];
+				if (!selected) return;
+				if (!/\.ya?ml$/i.test(selected.name)) return showError('Choose a .yaml or .yml file.');
+				if (selected.size > 65536) return showError('YAML must be 64 KiB or smaller.');
+				try {
+					const text = await selected.text();
+					if (file.files[0] !== selected) return;
+					if (!text.trim()) return showError('The file is empty.');
+					yaml = text;
+					submit.disabled = false;
+				} catch (_) {
+					if (file.files[0] === selected) showError('Could not read the file. Choose another YAML file.');
+				}
+			});
+			dialog.addEventListener('close', function() { form.reset(); clearSelection(); });
+			form.addEventListener('htmx:configRequest', function(event) {
+				if (!yaml) return event.preventDefault();
+				event.detail.parameters.automation_yaml = yaml;
+				event.detail.path = '/automations/builder?project_id=' + encodeURIComponent(project.value);
+			});
+		})();
+	</script>
 }

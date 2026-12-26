@@ -257,7 +257,7 @@ var actRetireTaskMove = defineAction("task.move.retire", taskMoveOwner, func(h *
 	if err == nil && task != nil && h.broadcaster != nil {
 		// A handoff removes the source row, not the conversation. TaskDeleted
 		// would close the open thread before Send navigates to its destination.
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, ProjectID: task.ProjectID, TaskMoved: true})
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: task.ID, ProjectID: task.ProjectID, TaskMoved: true})
 	}
 	return struct{}{}, err
 })
@@ -279,7 +279,7 @@ var actImportTaskMove = defineAction("task.move.import", importMoveOwner, func(h
 		return result, statusErr(http.StatusBadRequest, err.Error())
 	}
 	if h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: result.TaskID, ProjectID: a.ProjectID, TaskMoved: true})
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: result.TaskID, ProjectID: a.ProjectID, TaskMoved: true})
 	}
 	applog.Infof("[task-handoff] stage=destination-import task=%s transfer=%s completed=true", result.TaskID, a.TransferID)
 	return result, nil
@@ -769,7 +769,7 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
 }
 
-var errMoveMentions = errors.New("Check task mentions before switching computers. Remove any task unavailable on the destination. Your draft is unchanged.")
+var errMoveMentions = errors.New("Check task mentions and people before switching computers. Remove any unavailable references on the destination. Your draft is unchanged.")
 
 // Only MessageSession is submitted. UnsentSession belongs to a separate composer draft.
 type moveDraft struct{ MessageSession, UnsentSession, Text string }
@@ -907,12 +907,10 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft m
 	if malformed {
 		return taskMoveResult{}, errMoveMentions
 	}
-	action, resolve := "project.clone_copy", h.cloneRemoteProject
-	for _, part := range parts {
-		if part.ID != "" && part.ID != localID {
-			action, resolve = "project.lookup_copy", h.lookupRemoteProjectCopy
-			break
-		}
+	action := source.copyAction(parts, localID)
+	resolve := h.cloneRemoteProject
+	if action == "project.lookup_copy" {
+		resolve = h.lookupRemoteProjectCopy
 	}
 	var copied remoteProjectCopyResult
 	// Clone before freezing the source so missing Git credentials do not leave

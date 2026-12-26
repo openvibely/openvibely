@@ -1104,7 +1104,7 @@ func TestPublicationAndImplementationInboxIsolation(t *testing.T) {
 	require.Equal(t, work.ID, items[0].ID)
 }
 
-func TestPublicationXAccountChanges(t *testing.T) {
+func TestPublicationXRequiresManagedAccount(t *testing.T) {
 	ctx := t.Context()
 	h := newAutomationSaveStoreHarness(t, "X approvals")
 	project := h.project.ID
@@ -1126,15 +1126,14 @@ func TestPublicationXAccountChanges(t *testing.T) {
 	t.Run("oversized draft and previously approved post", func(t *testing.T) {
 		a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: strings.Repeat("x", 281)})
 		require.NoError(t, err)
+		require.Equal(t, "X OAuth 2.0 connection required", a.Publication.Account)
 		rev := a.Publication.Revision
 		require.ErrorContains(t, svc.ReviewPublication(human, project, a.ID, rev, "approve", "", ""), "280 weighted characters")
 		// Simulate an approval saved before the service checked post length.
 		store, err := svc.publications()
 		require.NoError(t, err)
-		require.NoError(t, store.ReviewPublication(human, project, a.ID, rev, "approve", "", "", nil))
+		require.NoError(t, store.ReviewPublication(human, project, a.ID, rev, "approve", "", "", "", nil))
 		router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
-		mock := &publicationMock{}
-		router.SetXService(mock)
 		run := func() { require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox"))) }
 		run()
 		failed, err := svc.GetByID(ctx, project, a.ID)
@@ -1153,33 +1152,12 @@ func TestPublicationXAccountChanges(t *testing.T) {
 		require.Equal(t, failed.Publication.Attempts, edited.Publication.Attempts)
 		require.Error(t, svc.ReviewPublication(human, project, a.ID, rev, "approve", "", ""))
 		run()
-		require.Empty(t, mock.calls)
 		require.NoError(t, svc.ReviewPublication(human, project, a.ID, edited.Publication.Revision, "approve", "", ""))
 		run()
-		require.Equal(t, []string{"me||" + valid}, mock.calls)
+		blocked, err := svc.GetByID(ctx, project, a.ID)
+		require.NoError(t, err)
+		require.Contains(t, blocked.ProcessingError, "Nothing was sent")
 	})
-	for _, key := range []string{XSettingConfigurationID, XSettingAccountID, XSettingAccessToken, XSettingAccessTokenSecret, XSettingConsumerKey, XSettingConsumerSecret} {
-		t.Run(key, func(t *testing.T) {
-			require.NoError(t, h.stores.Settings.SetMany(ctx, map[string]string{XSettingAccountID: "account", XSettingConfigurationID: "generation", XSettingAccessToken: "token", XSettingAccessTokenSecret: "secret", XSettingConsumerKey: "key", XSettingConsumerSecret: "consumer-secret"}))
-			a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: "Reviewed text"})
-			require.NoError(t, err)
-			require.NoError(t, svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, "approve", "", ""))
-			require.NoError(t, h.stores.Settings.Set(ctx, key, "changed"))
-			router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
-			mock := &publicationMock{}
-			router.SetXService(mock)
-			require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox")))
-			current, err := svc.GetByID(ctx, project, a.ID)
-			require.NoError(t, err)
-			if key == XSettingConfigurationID {
-				require.Equal(t, []string{"me||Reviewed text"}, mock.calls)
-				require.Equal(t, models.AlertProcessingCompleted, current.ProcessingState)
-			} else {
-				require.Empty(t, mock.calls)
-				require.Contains(t, current.ProcessingError, "Review invalidated")
-			}
-		})
-	}
 }
 
 func TestPublicationChainedDraftDispatch(t *testing.T) {
@@ -1434,4 +1412,141 @@ func TestPublicationDispatchWithBusyModel(t *testing.T) {
 	mock.mu.Lock()
 	defer mock.mu.Unlock()
 	require.Equal(t, []string{"team@example.org|Reviewed|Approved message"}, mock.calls)
+}
+
+func TestPublicationInboxScheduleEdit(t *testing.T) {
+	t.Run("fixed", func(t *testing.T) { testPublicationInboxScheduleEdit(t, false) })
+	t.Run("matching", func(t *testing.T) { testPublicationInboxScheduleEdit(t, true) })
+}
+
+func testPublicationInboxScheduleEdit(t *testing.T, matching bool) {
+	ctx := t.Context()
+	h := newAutomationSaveStoreHarness(t, "Publish edit")
+	project := h.project.ID
+	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
+	other := target
+	other.ID, other.Name, other.TargetID = "other", "other", "other@example.org"
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target, other}))
+	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+	c := scheduledPublication()
+	publish, _ := findDraftNode(c, "publish")
+	publish.Config["destination"] = target.ID
+	if matching {
+		publish.Config["destination_mode"] = "matching"
+		publish.Config["destination"] = ""
+	}
+	req := AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c}
+	save := func() *models.AutomationDefinition {
+		saved, err := h.compiler.Save(ctx, req)
+		require.NoError(t, err)
+		req.AutomationID = saved.Definition.Automation.ID
+		return saved.Definition
+	}
+	d := save()
+	binding := func(key string) models.AutomationBinding {
+		return models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, key).ID}
+	}
+	src := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding("schedule")}})
+	task := automationResourceID(t, d, "schedule", "task")
+	svc := NewAlertService(h.stores.Alerts, nil)
+	draft := func(body string) *models.Alert {
+		a, err := svc.CreateActionable(src, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Test", Body: body,
+			Metadata: map[string]any{"platform": target.Platform, "target_kind": target.TargetKind, "target_id": target.TargetID, "thread_id": ""}})
+		require.NoError(t, err)
+		return a
+	}
+	get := func(a *models.Alert) *models.Alert {
+		v, err := svc.GetByID(ctx, project, a.ID)
+		require.NoError(t, err)
+		return v
+	}
+	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	approve := func(a *models.Alert) error {
+		return svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, "approve", "", "")
+	}
+	approved, pending := draft("queued"), draft("pending")
+	require.NoError(t, approve(approved))
+	old := binding("inbox")
+	if matching {
+		// The graph builder omits the empty fixed destination from imported YAML.
+		delete(publish.Config, "destination")
+	}
+	inbox, _ := findDraftNode(c, "inbox")
+	inbox.Config["repeat_type"], inbox.Config["repeat_interval"], inbox.Config["run_at"] = "minutes", 10, "13:00"
+	d = save()
+	require.Equal(t, models.AlertDecisionApproved, get(approved).DecisionState)
+	require.Equal(t, models.AlertDecisionPending, get(pending).DecisionState)
+	require.NoError(t, h.lifecycle.Pause(ctx, project, d.Automation.ID))
+	inbox.Config["repeat_interval"] = 5
+	d = save()
+	require.NoError(t, h.lifecycle.Resume(ctx, project, d.Automation.ID))
+	require.Error(t, approve(pending))
+	router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+	mock := &publicationMock{}
+	router.SetEmailService(mock)
+	require.NoError(t, svc.deliverPublications(ctx, router, project, old))
+	require.Empty(t, mock.calls)
+	for range 2 {
+		require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox")))
+	}
+	require.Equal(t, []string{"team@example.org|Test|queued"}, mock.calls)
+	require.NoError(t, approve(get(pending)))
+	publish.Config["destination_mode"] = "fixed"
+	publish.Config["destination"] = other.ID
+	d = save()
+	require.Equal(t, models.AlertDecisionDismissed, get(pending).DecisionState)
+	require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox")))
+	require.Len(t, mock.calls, 1)
+}
+
+func TestPublicationSchedulePauseResume(t *testing.T) {
+	for _, mode := range []string{"manual", "scheduled"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			h := newAutomationSaveStoreHarness(t, "Resume publication")
+			project := h.project.ID
+			c := scheduledPublication()
+			publish, _ := findDraftNode(c, "publish")
+			publish.Config["destination_mode"] = "matching"
+			saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c})
+			require.NoError(t, err)
+			id := saved.Definition.Automation.ID
+			draft := automationResourceID(t, saved.Definition, "schedule", "task")
+			inbox := automationResourceID(t, saved.Definition, "inbox", "task")
+			check := func(taskID string, enabled bool) models.Schedule {
+				t.Helper()
+				task, err := h.taskRepo.GetByID(ctx, taskID)
+				require.NoError(t, err)
+				require.Equal(t, models.CategoryScheduled, task.Category)
+				require.Equal(t, models.StatusPending, task.Status)
+				schedules, err := h.scheduleRepo.ListByTask(ctx, taskID)
+				require.NoError(t, err)
+				require.Len(t, schedules, 1)
+				require.Equal(t, enabled, schedules[0].Enabled)
+				return schedules[0]
+			}
+			before := check(draft, true)
+			require.NoError(t, h.lifecycle.Pause(ctx, project, id))
+			check(inbox, false)
+			check(draft, false)
+			if mode == "manual" {
+				// Older versions moved pending trigger tasks to Backlog on pause.
+				require.NoError(t, h.taskRepo.UpdateCategory(ctx, draft, models.CategoryBacklog))
+			}
+			require.NoError(t, h.lifecycle.Resume(ctx, project, id))
+			check(inbox, true)
+			after := check(draft, true)
+			require.Equal(t, before.NextRun, after.NextRun)
+			if mode == "manual" {
+				_, dispatches, err := h.lifecycle.RunNow(ctx, project, id)
+				require.NoError(t, err)
+				require.Len(t, dispatches, 2)
+			} else {
+				due := *after.NextRun
+				_, dispatch, err := h.automationRepo.ClaimScheduledOccurrence(ctx, after, due, after.ComputeNextRun(due))
+				require.NoError(t, err)
+				require.NotNil(t, dispatch)
+			}
+		})
+	}
 }

@@ -64,6 +64,7 @@ func TestBrowserFunctional_ChatComposerShortcutsInChrome(t *testing.T) {
 		case "/":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = fmt.Fprintf(w, `<!doctype html><html><body data-test-result="pending">
+<style>ov-editor::selection { background-color: rgb(12, 34, 56); }</style>
 <script src="/htmx.js"></script>
 <div id="chat-messages" data-chat-transcript></div>%s
 <div id="task-thread-messages" data-chat-transcript><div data-execution-pair="true" data-exec-status="running" data-exec-id="active-turn"></div></div>%s
@@ -87,6 +88,13 @@ func TestBrowserFunctional_ChatComposerShortcutsInChrome(t *testing.T) {
   if (idleInput.placeholder.includes('click') || idleInput.placeholder.includes('Shift+Enter')) fail('shortcut copy advertised extra shortcuts');
   if (idleInput.getAttribute('title') !== null || activeInput.getAttribute('title') !== null) fail('composer shortcut tooltip is redundant and should be absent');
   if (idleInput.getAttribute('aria-label') !== 'Message' || activeInput.getAttribute('aria-label') !== 'Message') fail('composer accessible name is missing');
+
+  for (var input of [idleInput, activeInput]) {
+    if (getComputedStyle(input, '::selection').backgroundColor !== 'rgba(0, 0, 0, 0)') fail('empty composer can highlight the shortcut hint');
+    input.value = 'draft';
+    if (getComputedStyle(input, '::selection').backgroundColor !== 'rgb(12, 34, 56)') fail('draft selection highlight was suppressed');
+    input.value = '';
+  }
 
   idleInput.value = 'composing'; key(idleInput, {isComposing:true});
   activeInput.value = 'newline'; key(activeInput, {shiftKey:true});
@@ -165,6 +173,7 @@ func TestBrowserFunctional_ChatComposerShortcutsInChrome(t *testing.T) {
   if (records[5].Form.message[0] !== 'idle modifier click fallback') fail('idle modifier-click fallback lost or changed its draft');
   if (records[6].Form.expected_turn_id[0] !== 'active-turn') fail('keyboard steer omitted expected-turn guard');
   if (records[7].Form.expected_turn_id[0] !== 'active-turn') fail('click steer omitted expected-turn guard');
+  if (records[0].Form.schedule_timezone?.[0] !== Intl.DateTimeFormat().resolvedOptions().timeZone) fail('send omitted browser timezone');
   if (records[7].Form.attachment_session_id[0] !== 'session-1') fail('steer omitted attachment session');
   if (records[9].Form.message[0] !== 'transition idle enter fallback') fail('active-to-idle Enter fallback lost or changed its draft');
   if (records[10].Form.message[0] !== 'transition idle click fallback') fail('active-to-idle click fallback lost or changed its draft');

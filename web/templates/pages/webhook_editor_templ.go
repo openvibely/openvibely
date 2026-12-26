@@ -174,43 +174,57 @@ func webhookCredential(label, field string) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if field == "secret" {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "<button type=\"button\" id=\"webhook_rotate_secret\" class=\"btn btn-ghost btn-sm btn-square\" title=\"Rotate secret\" aria-label=\"Rotate secret\" hidden><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 0 1 15.36-6.36L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.36 6.36L3 16m5 0H3v5\"></path></svg></button>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
 			templ_7745c5c3_Err = components.SecretInput(components.SecretInputConfig{ID: "webhook_secret_display", Class: "input input-bordered w-full font-mono", AutoComplete: "off", AriaLabel: "Toggle secret visibility", ReadOnly: true}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "<input class=\"input input-bordered w-full font-mono\" id=\"webhook_url_display\" readonly> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<input class=\"input input-bordered w-full font-mono\" id=\"webhook_url_display\" readonly> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<button type=\"button\" class=\"btn btn-ghost btn-sm btn-square\" data-copy-field=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<button type=\"button\" class=\"btn btn-ghost btn-sm btn-square\" data-copy-field=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var11 string
 		templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression(field).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 25, Col: 88}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 28, Col: 88}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\" aria-label=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" aria-label=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var12 string
 		templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Copy " + label).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 25, Col: 119}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 28, Col: 119}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\"></button></div></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "\"></button></div>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		if field == "secret" {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "<p id=\"webhook_rotation_status\" class=\"text-xs\" role=\"status\"></p>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -235,33 +249,33 @@ func webhookTemplateLabel(label, id, help string) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "<div class=\"webhook-template-label\"><label class=\"label-text\" for=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "<div class=\"webhook-template-label\"><label class=\"label-text\" for=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var14 string
 		templ_7745c5c3_Var14, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 33, Col: 36}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 39, Col: 36}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var14)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var15 string
 		templ_7745c5c3_Var15, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 33, Col: 46}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 39, Col: 46}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var15))
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "</label>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "</label>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -269,7 +283,7 @@ func webhookTemplateLabel(label, id, help string) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -294,224 +308,224 @@ func webhookEditor(view ChannelsSettingsView) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "<dialog id=\"webhook_modal\" class=\"modal\" data-webhook-base-url=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "<dialog id=\"webhook_modal\" class=\"modal\" data-webhook-base-url=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var17 string
 		templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(view.WebhookBaseURL).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 39, Col: 85}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 45, Col: 85}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var17)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "\" aria-labelledby=\"webhook_modal_title\"><div class=\"modal-box p-0 overflow-hidden\"><button data-tooltip-disabled type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" onclick=\"closeWebhookModal()\" aria-label=\"Close webhook configuration\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M6 18L18 6M6 6l12 12\"></path></svg></button><h3 id=\"webhook_modal_title\" class=\"font-bold text-lg\">Add Webhook</h3><form id=\"webhook_form\" hx-post=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "\" aria-labelledby=\"webhook_modal_title\"><div class=\"modal-box p-0 overflow-hidden\"><button data-tooltip-disabled type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" onclick=\"closeWebhookModal()\" aria-label=\"Close webhook configuration\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M6 18L18 6M6 6l12 12\"></path></svg></button><h3 id=\"webhook_modal_title\" class=\"font-bold text-lg\">Add Webhook</h3><form id=\"webhook_form\" hx-disabled-elt=\"find #webhook_rotate_secret\" hx-post=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var18 string
 		templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/channels/webhooks?project_id=" + view.CurrentProjectID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 45, Col: 91}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 51, Col: 137}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var18)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "\" hx-swap=\"none\" data-project-id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "\" hx-swap=\"none\" data-project-id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var19 string
 		templ_7745c5c3_Var19, templ_7745c5c3_Err = templruntime.NewAttributeExpression(view.CurrentProjectID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 45, Col: 148}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 51, Col: 194}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var19)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "\" data-webhook-detail-ready=\"true\"><input type=\"hidden\" name=\"project_id\" value=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "\" data-webhook-detail-ready=\"true\"><input type=\"hidden\" name=\"project_id\" value=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var20 string
 		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(view.CurrentProjectID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 46, Col: 72}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 52, Col: 72}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "\"><div role=\"tablist\" class=\"tabs tabs-bordered tabs-sm overflow-x-auto flex-nowrap\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "\"><div role=\"tablist\" class=\"tabs tabs-bordered tabs-sm overflow-x-auto flex-nowrap\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, tab := range []struct{ key, title string }{{"config", "Webhook"}, {"task", "Task"}, {"git", "Git"}} {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "<button type=\"button\" role=\"tab\" class=\"tab\" data-webhook-section-tab=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "<button type=\"button\" role=\"tab\" class=\"tab\" data-webhook-section-tab=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var21 string
 			templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(tab.key).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 49, Col: 85}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 55, Col: 85}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "\" aria-controls=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "\" aria-controls=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var22 string
 			templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression("webhook-" + tab.key).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 49, Col: 122}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 55, Col: 122}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var23 string
 			templ_7745c5c3_Var23, templ_7745c5c3_Err = templ.JoinStringErrs(tab.title)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 49, Col: 136}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 55, Col: 136}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var23))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "</button>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "</button>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "</div><div id=\"webhook-config\" role=\"tabpanel\" data-webhook-section-panel=\"config\"><div class=\"webhook-identity\"><label><span class=\"label-text\">Name</span><input id=\"webhook_name\" name=\"name\" class=\"input input-bordered w-full\" placeholder=\"e.g. PagerDuty Alerts\" required></label> <label><span class=\"label-text\">Project</span> <select id=\"webhook_project_owner\" class=\"select select-bordered w-full\" required")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "</div><div id=\"webhook-config\" role=\"tabpanel\" data-webhook-section-panel=\"config\"><div class=\"webhook-identity\"><label><span class=\"label-text\">Name</span><input id=\"webhook_name\" name=\"name\" class=\"input input-bordered w-full\" placeholder=\"e.g. PagerDuty Alerts\" required></label> <label><span class=\"label-text\">Project</span> <select id=\"webhook_project_owner\" class=\"select select-bordered w-full\" required")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if !models.IsAggregateProject(view.CurrentProjectID) {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, " disabled")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, " disabled")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, ">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, ">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if models.IsAggregateProject(view.CurrentProjectID) {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "<option value=\"\">Choose project</option> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "<option value=\"\">Choose project</option> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			for _, project := range templateui.ProjectOptions(ctx) {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "<option value=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "<option value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var24 string
 				templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(project.ID).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 60, Col: 36}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 66, Col: 36}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "\" data-webhook-base=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "\" data-webhook-base=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var25 string
-				templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(view.WebhookProjectURLs[project.ID]).Resolve(ctx)
+				templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(view.webhookProjectBase(project.ID)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 60, Col: 94}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 66, Col: 94}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				if view.webhookURLUnavailable(project.ID) {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, " data-url-unavailable")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, " data-url-unavailable")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, ">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, ">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var26 string
 				templ_7745c5c3_Var26, templ_7745c5c3_Err = templ.JoinStringErrs(project.Name)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 60, Col: 176}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 66, Col: 176}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var26))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "</option>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "</option>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "<option value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<option value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var27 string
 			templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(view.CurrentProjectID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 63, Col: 46}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 69, Col: 46}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if view.webhookURLUnavailable(view.CurrentProjectID) {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, " data-url-unavailable")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, " data-url-unavailable")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var28 string
 			templ_7745c5c3_Var28, templ_7745c5c3_Err = templ.JoinStringErrs(view.CurrentProjectName)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 63, Col: 150}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/webhook_editor.templ`, Line: 69, Col: 150}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var28))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "</option>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "</option>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</select></label></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "</select></label></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -523,7 +537,7 @@ func webhookEditor(view ChannelsSettingsView) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<section id=\"webhook-curl\" hidden><div class=\"flex items-center justify-between flex-wrap gap-1\"><strong class=\"text-sm\">cURL examples</strong><div class=\"flex bg-base-300 rounded-lg p-1\" role=\"group\" aria-label=\"Authentication\"><button type=\"button\" class=\"btn btn-ghost btn-xs\" data-auth=\"direct\" aria-pressed=\"true\">Direct secret</button> <button type=\"button\" class=\"btn btn-ghost btn-xs\" data-auth=\"hmac\" aria-pressed=\"false\">HMAC-SHA256</button></div></div><p class=\"text-xs opacity-70 mt-1\">Run in Bash or Zsh. A live webhook creates a task.</p><pre class=\"relative bg-base-300 rounded-lg mt-2\"><code></code></pre></section></div><div id=\"webhook-task\" role=\"tabpanel\" data-webhook-section-panel=\"task\" hidden><div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<section id=\"webhook-curl\" hidden><div class=\"flex items-center justify-between flex-wrap gap-1\"><strong class=\"text-sm\">cURL examples</strong><div class=\"flex bg-base-300 rounded-lg p-1\" role=\"group\" aria-label=\"Authentication\"><button type=\"button\" class=\"btn btn-ghost btn-xs\" data-auth=\"direct\" aria-pressed=\"true\">Direct secret</button> <button type=\"button\" class=\"btn btn-ghost btn-xs\" data-auth=\"hmac\" aria-pressed=\"false\">HMAC-SHA256</button></div></div><p class=\"text-xs opacity-70 mt-1\">Run in Bash or Zsh. A live webhook creates a task.</p><pre class=\"relative bg-base-300 rounded-lg mt-2\"><code></code></pre></section></div><div id=\"webhook-task\" role=\"tabpanel\" data-webhook-section-panel=\"task\" hidden><div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -531,7 +545,7 @@ func webhookEditor(view ChannelsSettingsView) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "<input id=\"webhook_title_template\" name=\"title_template\" class=\"input input-bordered w-full\" placeholder=\"Enter a task name\"></div><div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "<input id=\"webhook_title_template\" name=\"title_template\" class=\"input input-bordered w-full\" placeholder=\"Enter a task name\"></div><div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -539,7 +553,7 @@ func webhookEditor(view ChannelsSettingsView) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "<textarea id=\"webhook_prompt_template\" name=\"prompt_template\" class=\"textarea textarea-bordered w-full\" placeholder=\"Describe the task\"></textarea></div><label><span class=\"label-text\">Goal</span><textarea id=\"webhook_goal\" name=\"goal\" class=\"textarea textarea-bordered w-full\" placeholder=\"Describe what each task must achieve\"></textarea></label><div class=\"inspector-section\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "<textarea id=\"webhook_prompt_template\" name=\"prompt_template\" class=\"textarea textarea-bordered w-full\" placeholder=\"Describe the task\"></textarea></div><label><span class=\"label-text\">Goal</span><textarea id=\"webhook_goal\" name=\"goal\" class=\"textarea textarea-bordered w-full\" placeholder=\"Describe what each task must achieve\"></textarea></label><div class=\"inspector-section\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -563,7 +577,7 @@ func webhookEditor(view ChannelsSettingsView) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "</div><details><summary class=\"text-sm cursor-pointer\">Advanced options</summary>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "</div><details><summary class=\"text-sm cursor-pointer\">Advanced options</summary>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -571,7 +585,7 @@ func webhookEditor(view ChannelsSettingsView) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "</details></div><div id=\"webhook-git\" role=\"tabpanel\" data-webhook-section-panel=\"git\" hidden><div class=\"inspector-section\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "</details></div><div id=\"webhook-git\" role=\"tabpanel\" data-webhook-section-panel=\"git\" hidden><div class=\"inspector-section\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -587,7 +601,7 @@ func webhookEditor(view ChannelsSettingsView) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "</div></div><div class=\"modal-action mt-0 border-t border-base-300\"><input id=\"webhook_enabled\" name=\"enabled\" type=\"checkbox\" class=\"toggle toggle-sm toggle-primary mr-auto\" checked aria-label=\"Webhook enabled\" title=\"Enable or disable webhook\"> <button type=\"button\" class=\"btn\" onclick=\"closeWebhookModal()\">Cancel</button> <button type=\"submit\" id=\"webhook_submit_button\" class=\"btn btn-primary\">Save Webhook</button></div></form></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "</div></div><div class=\"modal-action mt-0 border-t border-base-300\"><input id=\"webhook_enabled\" name=\"enabled\" type=\"checkbox\" class=\"toggle toggle-sm toggle-primary mr-auto\" checked aria-label=\"Webhook enabled\" title=\"Enable or disable webhook\"> <button type=\"button\" class=\"btn\" onclick=\"closeWebhookModal()\">Cancel</button> <button type=\"submit\" id=\"webhook_submit_button\" class=\"btn btn-primary\">Save Webhook</button></div></form></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -611,7 +625,7 @@ func webhookEditor(view ChannelsSettingsView) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "<div data-options=\"agent_id\"></div><div data-options=\"agent_definition_id\" id=\"webhook_agent_list\"></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "<div data-options=\"agent_id\"></div><div data-options=\"agent_definition_id\" id=\"webhook_agent_list\"></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -621,7 +635,7 @@ func webhookEditor(view ChannelsSettingsView) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "<form method=\"dialog\" class=\"modal-backdrop\"><button aria-label=\"Dismiss webhook editor\">close</button></form></dialog><style>\n #webhook_modal { --wh-pad:26px; --inspector-label-width:84px; --inspector-col-gap:8px; }\n #webhook_modal .modal-box {width:min(548px,calc(100vw - 24px));max-width:none;height:min(716px,calc(100dvh - 32px));max-height:none;display:flex;flex-direction:column}\n #webhook_modal_title {padding:19px var(--wh-pad)}\n #webhook_modal .ov-modal-close {top:21px;right:23px}\n #webhook_form {display:flex;flex-direction:column;min-height:0;flex:1}\n #webhook_form .tabs {margin:0 var(--wh-pad);flex:none}\n #webhook_form [hidden] {display:none!important}\n #webhook_form [role=tabpanel] {flex:1;min-height:0;overflow:auto;padding:15px var(--wh-pad);overscroll-behavior:contain}\n #webhook_form #webhook-git {padding-top:10px}\n #webhook_form .webhook-identity {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}\n #webhook_form label {display:block;min-width:0}\n #webhook_form details label.label {display:flex}\n #webhook_form [role=tabpanel]>:not(:first-child) {margin-top:10px}\n #webhook_form :is(.label-text,summary) {opacity:.6;font-size:13px;line-height:20px;font-weight:500}\n #webhook_form .label-text {display:block;margin-bottom:6px}\n #webhook_form :is(.input,.select,.textarea){height:40px;min-height:0;font-size:14px;display:block}\n #webhook_form #webhook_project_owner:disabled {color:inherit;opacity:1;background:transparent;border-color:color-mix(in srgb,currentColor 20%,transparent);cursor:default}\n #webhook_form #webhook_prompt_template {height:78px}\n #webhook_form #webhook_goal {height:60px}\n #webhook_form .font-mono {padding-right:42px;font-size:12px;text-overflow:ellipsis}\n #webhook_form #webhook_secret_display {padding-right:76px}\n #webhook_form .password-toggle-btn {right:36px}\n #webhook_form [data-copy-field] {position:absolute;right:4px;top:4px;width:32px;height:32px;min-height:0}\n #webhook_form .webhook-template-label {display:flex;align-items:center;height:20px;margin-bottom:6px}\n #webhook_form .webhook-template-label label {margin:0}\n #webhook_form #webhook-curl {margin-top:20px;border-top:1px solid oklch(var(--bc)/.12);padding-top:12px}\n #webhook-curl [aria-pressed=true] {background:oklch(var(--bc)/.12)}\n #webhook-curl pre {padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.42 ui-monospace,monospace}\n #webhook-curl .code-copy-btn {position:absolute;right:6px;top:6px}\n #webhook_form .inspector-property-row:active:hover {transform:none}\n #webhook_form .modal-action {padding:0 var(--wh-pad);height:66px;align-items:center;flex:none}\n #webhook_form .modal-action .btn {height:38px;min-height:0}\n @media(max-width:767px){#webhook_modal{--wh-pad:24px}#webhook_form .webhook-identity{grid-template-columns:1fr}#webhook_modal_title{padding-block:14px}#webhook_modal .ov-modal-close{top:16px;right:14px}}\n </style>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "<form method=\"dialog\" class=\"modal-backdrop\"><button aria-label=\"Dismiss webhook editor\">close</button></form></dialog><style>\n #webhook_modal { --wh-pad:26px; --inspector-label-width:84px; --inspector-col-gap:8px; }\n #webhook_modal .modal-box {width:min(548px,calc(100vw - 24px));max-width:none;height:min(716px,calc(100dvh - 32px));max-height:none;display:flex;flex-direction:column}\n #webhook_modal_title {padding:19px var(--wh-pad)}\n #webhook_modal .ov-modal-close {top:21px;right:23px}\n #webhook_form {display:flex;flex-direction:column;min-height:0;flex:1}\n #webhook_form .tabs {margin:0 var(--wh-pad);flex:none}\n #webhook_form [hidden] {display:none!important}\n #webhook_form [role=tabpanel] {flex:1;min-height:0;overflow:auto;padding:15px var(--wh-pad);overscroll-behavior:contain}\n #webhook_form #webhook-git {padding-top:10px}\n #webhook_form .webhook-identity {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}\n #webhook_form label {display:block;min-width:0}\n #webhook_form details label.label {display:flex}\n #webhook_form [role=tabpanel]>:not(:first-child) {margin-top:10px}\n #webhook_form :is(.label-text,summary) {opacity:.6;font-size:13px;line-height:20px;font-weight:500}\n #webhook_form .label-text {display:block;margin-bottom:6px}\n #webhook_form :is(.input,.select,.textarea){height:40px;min-height:0;font-size:14px;display:block}\n #webhook_form #webhook_project_owner:disabled {color:inherit;opacity:1;background:transparent;border-color:color-mix(in srgb,currentColor 20%,transparent);cursor:default}\n #webhook_form #webhook_prompt_template {height:78px}\n #webhook_form #webhook_goal {height:60px}\n #webhook_form .font-mono {padding-right:42px;font-size:12px;text-overflow:ellipsis}\n #webhook_form #webhook_secret_row:has(#webhook_rotate_secret:not([hidden])) #webhook_secret_display {padding-right:110px}\n #webhook_form #webhook_rotate_secret {position:absolute;right:72px;top:4px;width:32px;height:32px;z-index:1}\n #webhook_form #webhook_secret_display {padding-right:76px}\n #webhook_form .password-toggle-btn {right:36px}\n #webhook_form [data-copy-field] {position:absolute;right:4px;top:4px;width:32px;height:32px;min-height:0}\n #webhook_form .webhook-template-label {display:flex;align-items:center;height:20px;margin-bottom:6px}\n #webhook_form .webhook-template-label label {margin:0}\n #webhook_form #webhook-curl {margin-top:20px;border-top:1px solid oklch(var(--bc)/.12);padding-top:12px}\n #webhook-curl [aria-pressed=true] {background:oklch(var(--bc)/.12)}\n #webhook-curl pre {padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.42 ui-monospace,monospace}\n #webhook-curl .code-copy-btn {position:absolute;right:6px;top:6px}\n #webhook_form {--inspector-press-scale:1}\n #webhook_form .modal-action {padding:0 var(--wh-pad);height:66px;align-items:center;flex:none}\n #webhook_form .modal-action .btn {height:38px;min-height:0}\n @media(max-width:767px){#webhook_modal{--wh-pad:24px}#webhook_form .webhook-identity{grid-template-columns:1fr}#webhook_modal_title{padding-block:14px}#webhook_modal .ov-modal-close{top:16px;right:14px}}\n </style>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -650,7 +664,7 @@ func webhookEditorScript() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "<script>\n (function() {\n  const modal = document.getElementById('webhook_modal');\n  const form = modal.querySelector('#webhook_form');\n  const owner = form.querySelector('#webhook_project_owner');\n  const chooseProject = !owner.disabled;\n  const picker = modal.querySelector('#webhook-picker');\n  const search = picker.querySelector('input');\n  const createTag = picker.querySelector('[data-custom-tag]');\n  const field = name => form.elements.namedItem(name);\n  const group = name => picker.querySelector('[data-options=\"'+name+'\"]:not(.ov-menu-create-row)');\n  const row = name => form.querySelector('[data-detail-property=\"'+name+'\"]');\n  const checkbox = name => form.querySelector('input[type=checkbox][name=\"'+name+'\"]');\n  const error = message => window.showToast?.(message,'failed');\n  const groups = {default_priority:'priority'};\n  let current, requests, legacyPrompt, draft, menuRequest = 0;\n  function randomHex(bytes) {\n   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');\n  }\n  const curl=form.querySelector('#webhook-curl');\n  const authButtons=curl.querySelectorAll('[data-auth]');\n  function renderCurl() {\n   const url=form.querySelector('#webhook_url_display').value;\n   const code=curl.querySelector('code');\n   curl.hidden=!url;\n   if(!url){code.textContent='';return;}\n   const signed=curl.querySelector('[aria-pressed=true]').dataset.auth==='hmac';\n   const lines=['( printf \"Webhook secret: \"', '  read -rs secret || exit 1; echo', `  body='{\"summary\":\"Test from curl\"}'`];\n   if(signed) lines.push('  sig=$(printf %s \"$body\" | openssl dgst -sha256 \\\\',`    -hmac \"$secret\" | awk '{print $NF}')`);\n   const header=signed?'X-Hub-Signature-256: sha256=$sig':'X-Webhook-Secret: $secret';\n   lines.push(`  printf '%s\\\\n' \"${header}\" |`, '  curl -i \\\\', `    -H @- -H 'Content-Type: application/json' \\\\`,\n    '    --data-raw \"$body\" \\\\', `    '${url.replaceAll(\"'\", \"'\\\\''\")}' )`);\n   code.textContent=lines.join('\\n');\n  }\n  authButtons.forEach(button=>button.onclick=()=>{\n   authButtons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));\n   renderCurl();\n  });\n  function showURL(token) {\n   const url=webhookInboundURL(owner.value,token);\n   const display=form.querySelector('#webhook_url_display');\n   display.value=url;\n   renderCurl();\n   display.placeholder=owner.value?'Webhook URL unavailable':'Select a project to see the URL';\n   form.querySelector('[data-copy-field=\"url\"]').disabled=!url;\n  }\n  function option(value, label) {\n   const b = document.createElement('button');\n   b.type='button'; b.dataset.value=value; b.className='ov-menu-option w-full'; b.textContent=label;\n   return b;\n  }\n  function lookup(key,value) {\n   return Array.from(group(groups[key] || key).children).find(b=>b.dataset.value===value);\n  }\n  function set(key,value) {\n   const trigger = row(key);\n   field(key).value=value;\n   trigger.dataset.value=value;\n   const selected = lookup(key,trigger.dataset.value);\n   if(key==='agent_definition_id') trigger.dataset.scope=selected?.dataset.scope || '';\n   const label = selected?.textContent || trigger.dataset.value;\n   trigger.querySelector('[data-property-label]').textContent=key==='category' ? label.charAt(0).toUpperCase()+label.slice(1) : label;\n   if(key==='git_auto_action') {\n    if(value==='off') set('merge_target_branch','');\n    row('git_auto_trigger').hidden=value==='off';\n    row('merge_target_branch').hidden=value==='off';\n   }\n  }\n  const ui = window.createInspectorPicker(modal,picker,null,b=>{\n   if(b!==createTag) return true;\n   const value=search.value.trim();\n   return current==='tag' && !!value && !Array.from(group('tag').children).some(t=>ui.searchPattern(value,true).test(t.dataset.value));\n  });\n  search.addEventListener('input',()=>{\n   createTag.dataset.value=search.value.trim();\n   createTag.querySelector('span').textContent='Add tag “'+createTag.dataset.value+'”';\n  },true);\n  async function loadList(key,request) {\n   const isTag=key==='tag';\n   if(!isTag) ui.setOptionsState('loading');\n   const url='/api/tasks/'+(isTag?'tags':'git-branches')+'?project_id='+encodeURIComponent(field('project_id').value);\n   try {\n    const response=await fetch(url,{signal:requests.signal});\n    if(!response.ok) throw Error();\n    const values=await response.json();\n    if(request!==menuRequest || !ui.isOpen()) return;\n    for(const value of values || []) {\n     if(lookup(key,value)) continue;\n     const item=option(value,value);\n     item.dataset.loaded=''; item.setAttribute('aria-pressed',String(value===field(key).value));\n     group(key).append(item);\n    }\n    search.dispatchEvent(new Event('input'));\n    if(!isTag) ui.setOptionsState('ready');\n   } catch(e) {\n    if(e.name==='AbortError' || request!==menuRequest || !ui.isOpen()) return;\n    if(!isTag) ui.setOptionsState('failed');\n    picker.querySelector('[data-property-error]').textContent=isTag?'Could not load tags.':'Could not load branches.';\n   }\n  }\n  group('tag').prepend(option('','No tag'));\n  form.querySelectorAll('[data-detail-property]').forEach(button=>button.addEventListener('click',()=>{\n   current=button.dataset.detailProperty;\n   const request=++menuRequest;\n   picker.querySelectorAll('[data-options]').forEach(g=>g.hidden=g.dataset.options!==(groups[current]||current));\n   picker.querySelectorAll('[data-loaded]').forEach(b=>b.remove());\n   if(current==='tag' && !lookup('tag',button.dataset.value)) {\n    const selected=option(button.dataset.value,button.dataset.value); selected.dataset.loaded=''; group('tag').append(selected);\n   }\n   search.placeholder=current==='tag'?'Search or create tag':'Search…';\n   ui.open(button);\n   if(catalogPickerOpen()) ui.setOptionsState(catalogState);\n   if(field('project_id').value && (current==='merge_target_branch'||current==='tag')) loadList(current,request);\n  }));\n  picker.addEventListener('click',event=>{\n   const choice=event.target.closest('button[data-value]');\n   if(!choice || !current) return;\n   set(current,choice.dataset.value);\n   ui.close(); ui.returnFocus(row(current));\n  });\n  form.querySelectorAll('[role=tabpanel]').forEach(panel=>panel.addEventListener('scroll',()=>ui.close()));\n  function section(key) {\n   ui.close();\n   resetSecretInputVisibility('webhook_secret_display');\n   form.querySelectorAll('[data-webhook-section-tab]').forEach(b=>{\n    const active=b.dataset.webhookSectionTab===key;\n    b.classList.toggle('tab-active',active); b.setAttribute('aria-selected',String(active));\n   });\n   form.querySelectorAll('[data-webhook-section-panel]').forEach(panel=>panel.hidden=panel.dataset.webhookSectionPanel!==key);\n  }\n  form.querySelectorAll('[data-webhook-section-tab]').forEach(b=>b.onclick=()=>section(b.dataset.webhookSectionTab));\n  function initCopy() {\n   form.querySelectorAll('[data-copy-field]').forEach(button=>{\n    window.bindCodeCopyButton(button,()=>form.querySelector('#webhook_'+button.dataset.copyField+'_display').value);\n   });\n   window.addCodeCopyButtons(curl);\n   curl.querySelector('.code-copy-btn').setAttribute('aria-label','Copy cURL command');\n  }\n  if(window.bindCodeCopyButton) initCopy();\n  else window.ensureCodeCopyButtons().then(initCopy).catch(()=>error('Could not load copy controls'));\n  function setWebhookEditorState(enabled,label) {\n   form.dataset.webhookDetailReady=String(enabled);\n   for(const section of form.querySelectorAll('[role=tablist], [role=tabpanel]')) section.inert=!enabled;\n   field('enabled').disabled=!enabled;\n   const save=form.querySelector('#webhook_submit_button');\n   save.disabled=!enabled; save.textContent=label;\n  }\n  field('swarm_mode').addEventListener('change',()=>{field('swarm_max_workers').disabled=!field('swarm_mode').checked});\n  function validate() {\n   if(form.dataset.webhookDetailReady!=='true') return false;\n   if(field('git_auto_action').value==='off') return true;\n   if(field('git_auto_trigger').value==='goal_achieved' && !field('goal').value.trim()) {\n    section('task'); field('goal').focus(); error('Set a task goal for the Goal achieved trigger.'); return false;\n   }\n   if(field('swarm_mode').checked && !checkbox('swarm_merger_enabled').checked) {\n    section('task'); form.querySelector('details').open=true; checkbox('swarm_merger_enabled').focus();\n    error(field('swarm_mode').dataset.mergerRequired); return false;\n   }\n   return true;\n  }\n  form.addEventListener('invalid',event=>{\n   const panel=event.target.closest('[data-webhook-section-panel]');\n   if(panel) section(panel.dataset.webhookSectionPanel);\n   const details=event.target.closest('details'); if(details) details.open=true;\n  },true);\n  // Keep legacy literal instructions and the default prompt intact on unrelated edits.\n  // Editing the combined prompt moves both parts into the single template.\n  form.addEventListener('htmx:configRequest',event=>{\n   if(draft) {\n    event.detail.parameters.path_token=draft.path_token;\n    event.detail.parameters.secret=draft.secret;\n   }\n   if(!legacyPrompt) return;\n   if(field('prompt_template').value===legacyPrompt.combined) event.detail.parameters.prompt_template=legacyPrompt.template;\n   else event.detail.parameters.system_instructions='';\n  });\n  form.addEventListener('htmx:beforeRequest',event=>{if(!validate())event.preventDefault()});\n  form.addEventListener('submit',event=>{if(!validate()){event.preventDefault();event.stopImmediatePropagation()}},true);\n  let catalogState;\n  const catalogPickerOpen=()=>ui.isOpen() && (current==='agent_definition_id'||current==='agent_id');\n  function resetCatalog(pid) {\n   catalogState=pid?'loading':'ready';\n   group('agent_definition_id').replaceChildren(option('','No agent'));\n   group('agent_id').replaceChildren(option('default','Default'),option('auto','Auto'));\n  }\n  async function loadCatalog(pid,signal) {\n   if(!pid) return;\n   const query='&project_id='+encodeURIComponent(pid);\n   async function fetchOptions(key) {\n    const selected=key==='model'?'&current_id='+encodeURIComponent(field('agent_id').value):'';\n    const response=await fetch('/tasks/new?'+key+'_options=1'+query+selected,{signal});\n    if(!response.ok) throw Error();\n    return key==='agent'?response.json():response.text();\n   }\n   try {\n    const [agents,html]=await Promise.all([fetchOptions('agent'),fetchOptions('model')]);\n    if(signal.aborted) return;\n    for(const a of agents) {\n     const item=option(a.id,a.name); item.dataset.scope=a.scope; group('agent_definition_id').append(item);\n    }\n    const fragment=document.createElement('template'); fragment.innerHTML=html;\n    for(const item of fragment.content.querySelectorAll('li[data-value]')) {\n     const id=item.dataset.value;\n     if(!lookup('agent_id',id) && (item.dataset.pickerHidden!=='true'||field('agent_id').value===id)) group('agent_id').append(option(id,item.textContent));\n    }\n    for(const key of ['agent_definition_id','agent_id']) set(key,field(key).value);\n    catalogState='ready';\n    if(catalogPickerOpen()) {\n     for(const item of group(current).children) item.setAttribute('aria-pressed',String(item.dataset.value===field(current).value));\n     search.dispatchEvent(new Event('input'));\n    }\n   } catch(e) {\n    if(signal.aborted) return;\n    catalogState='failed';\n    error('Could not load models and agents.');\n   }\n   if(catalogPickerOpen()) ui.setOptionsState(catalogState);\n  }\n  function hydrate(detail) {\n   const defaults=detail.task_defaults || {};\n   field('name').value=detail.name||'';\n   field('enabled').checked=detail.enabled!==false;\n   field('title_template').value=detail.title_template||'';\n   const prompt=field('prompt_template');\n   prompt.value=[detail.system_instructions,detail.prompt_template].filter(Boolean).join('\\n\\n');\n   legacyPrompt=detail.system_instructions ? {combined:prompt.value,template:detail.prompt_template||''} : null;\n   field('goal').value=defaults.goal||'';\n   set('category',defaults.category||'active');\n   set('default_priority',String(detail.default_priority||2));\n   set('tag',defaults.tag||'');\n   set('agent_id',defaults.agent_id||'default');\n   set('agent_definition_id',detail.agent_definition_id||'');\n   set('merge_target_branch',detail.merge_target_branch||'');\n   set('git_auto_action',detail.git_auto_action||'off');\n   set('git_auto_trigger',defaults.git_auto_trigger||'completion');\n   const swarm=defaults.swarm;\n   field('swarm_mode').checked=!!swarm;\n   field('swarm_mode').dispatchEvent(new Event('change'));\n   field('swarm_max_workers').value=swarm?.MaxWorkers||3;\n   field('swarm_worker_isolation').value=swarm?.WorkerIsolation||'worktree';\n   checkbox('swarm_reviewer_enabled').checked=swarm?.ReviewerEnabled!==false;\n   checkbox('swarm_merger_enabled').checked=swarm?.MergerEnabled!==false;\n   showURL(detail.path_token);\n   form.querySelector('#webhook_secret_display').value=detail.secret||'';\n   form.querySelector('#webhook_url_row').hidden=!detail.path_token;\n   form.querySelector('#webhook_secret_row').hidden=!detail.secret;\n  }\n  function configure(pid,id) {\n   requests?.abort(); requests=new AbortController();\n   resetCatalog(pid);\n   field('project_id').value=pid;\n   const path='/channels/webhooks'+(id?'/'+encodeURIComponent(id):'')+'?project_id='+encodeURIComponent(pid);\n   form.removeAttribute(id?'hx-post':'hx-put'); form.setAttribute(id?'hx-put':'hx-post',path);\n   htmx.process(form);\n   if(!id) loadCatalog(pid,requests.signal);\n   return path;\n  }\n  owner.onchange=()=>{\n   if(row('agent_definition_id').dataset.scope!=='global') set('agent_definition_id','');\n   configure(owner.value,'');\n   if(draft) showURL(draft.path_token);\n   set('agent_id','default'); set('merge_target_branch','');\n  };\n  async function open(id) {\n   closeAllDropdownMenus();\n   const card=id && document.querySelector('[data-webhook-id=\"'+CSS.escape(id)+'\"]');\n   const pid=card?.dataset.webhookProject || (chooseProject?'':form.dataset.projectId);\n   form.reset(); form.querySelector('details').open=false;\n   form.querySelectorAll('[role=tabpanel]').forEach(el=>el.scrollTop=0);\n   owner.disabled=!!id||!chooseProject; owner.value=pid;\n   modal.querySelector('#webhook_modal_title').textContent=id?'Edit Webhook':'Add Webhook';\n   setWebhookEditorState(!id,id?'Loading Webhook…':'Save Webhook');\n   const path=configure(pid,id);\n   const signal=requests.signal;\n   draft=id?null:{path_token:randomHex(16),secret:randomHex(32)};\n   hydrate(draft || {}); section('config'); modal.showModal();\n   if(!id) return;\n   try {\n    const response=await fetch(path,{signal,headers:{Accept:'application/json'}});\n    if(await window.openVibelyPermissionErrors?.fetch(response)){if(!signal.aborted) modal.close();return}\n    if(!response.ok) throw Error();\n    const detail=await response.json();\n    if(signal.aborted || detail.id!==id) return;\n    hydrate(detail);\n    loadCatalog(pid,signal);\n    setWebhookEditorState(true,'Save Webhook');\n   } catch(e) {\n    if(signal.aborted) return;\n    setWebhookEditorState(false,'Load failed'); error('Failed to load webhook details');\n   }\n  }\n  modal.addEventListener('close',()=>{\n   if(modal.open) return;\n   requests?.abort(); ui.close(); resetSecretInputVisibility('webhook_secret_display');\n   draft=null;\n   showURL('');\n   form.querySelector('#webhook_secret_display').value='';\n  });\n  window.openWebhookCreateModal=event=>{event?.stopPropagation();open()};\n  window.openWebhookEditModal=open;\n  window.closeWebhookModal=()=>modal.close();\n })();\n </script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "<script>\n (function() {\n  const modal = document.getElementById('webhook_modal');\n  const form = modal.querySelector('#webhook_form');\n  const owner = form.querySelector('#webhook_project_owner');\n  const chooseProject = !owner.disabled;\n  const picker = modal.querySelector('#webhook-picker');\n  const search = picker.querySelector('input');\n  const createTag = picker.querySelector('[data-custom-tag]');\n  const field = name => form.elements.namedItem(name);\n  const group = name => picker.querySelector('[data-options=\"'+name+'\"]:not(.ov-menu-create-row)');\n  const row = name => form.querySelector('[data-detail-property=\"'+name+'\"]');\n  const checkbox = name => form.querySelector('input[type=checkbox][name=\"'+name+'\"]');\n  const error = message => window.showToast?.(message,'failed');\n  const groups = {default_priority:'priority'};\n  let current, requests, legacyPrompt, draft, menuRequest = 0;\n  function randomHex(bytes) {\n   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');\n  }\n  const curl=form.querySelector('#webhook-curl');\n  const authButtons=curl.querySelectorAll('[data-auth]');\n  function renderCurl() {\n   const url=form.querySelector('#webhook_url_display').value;\n   const code=curl.querySelector('code');\n   curl.hidden=!url;\n   if(!url){code.textContent='';return;}\n   const signed=curl.querySelector('[aria-pressed=true]').dataset.auth==='hmac';\n   const lines=['( printf \"Webhook secret: \"', '  read -rs secret || exit 1; echo', `  body='{\"summary\":\"Test from curl\"}'`];\n   if(signed) lines.push('  sig=$(printf %s \"$body\" | openssl dgst -sha256 \\\\',`    -hmac \"$secret\" | awk '{print $NF}')`);\n   const header=signed?'X-Hub-Signature-256: sha256=$sig':'X-Webhook-Secret: $secret';\n   lines.push(`  printf '%s\\\\n' \"${header}\" |`, '  curl -i \\\\', `    -H @- -H 'Content-Type: application/json' \\\\`,\n    '    --data-raw \"$body\" \\\\', `    '${url.replaceAll(\"'\", \"'\\\\''\")}' )`);\n   code.textContent=lines.join('\\n');\n  }\n  authButtons.forEach(button=>button.onclick=()=>{\n   authButtons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));\n   renderCurl();\n  });\n  function showURL(token) {\n   const url=webhookInboundURL(owner.value,token);\n   const display=form.querySelector('#webhook_url_display');\n   display.value=url;\n   renderCurl();\n   display.placeholder=owner.value?'Webhook URL unavailable':'Select a project to see the URL';\n   form.querySelector('[data-copy-field=\"url\"]').disabled=!url;\n  }\n  function option(value, label) {\n   const b = document.createElement('button');\n   b.type='button'; b.dataset.value=value; b.className='ov-menu-option w-full'; b.textContent=label;\n   return b;\n  }\n  function lookup(key,value) {\n   return Array.from(group(groups[key] || key).children).find(b=>b.dataset.value===value);\n  }\n  function set(key,value) {\n   const trigger = row(key);\n   field(key).value=value;\n   trigger.dataset.value=value;\n   const selected = lookup(key,trigger.dataset.value);\n   if(key==='agent_definition_id') trigger.dataset.scope=selected?.dataset.scope || '';\n   const label = selected?.textContent || trigger.dataset.value;\n   trigger.querySelector('[data-property-label]').textContent=key==='category' ? label.charAt(0).toUpperCase()+label.slice(1) : label;\n   if(key==='git_auto_action') {\n    if(value==='off') set('merge_target_branch','');\n    row('git_auto_trigger').hidden=value==='off';\n    row('merge_target_branch').hidden=value==='off';\n   }\n  }\n  const ui = window.createInspectorPicker(modal,picker,null,b=>{\n   if(b!==createTag) return true;\n   const value=search.value.trim();\n   return current==='tag' && !!value && !Array.from(group('tag').children).some(t=>ui.searchPattern(value,true).test(t.dataset.value));\n  });\n  search.addEventListener('input',()=>{\n   if(current!=='tag') return;\n   createTag.dataset.value=search.value.trim();\n   createTag.querySelector('span').textContent='Add tag “'+createTag.dataset.value+'”';\n  },true);\n  async function loadList(key,request) {\n   const isTag=key==='tag';\n   if(!isTag) ui.setOptionsState('loading');\n   const url='/api/tasks/'+(isTag?'tags':'git-branches')+'?project_id='+encodeURIComponent(field('project_id').value);\n   try {\n    const response=await fetch(url,{signal:requests.signal});\n    if(!response.ok) throw Error();\n    const values=await response.json();\n    if(request!==menuRequest || !ui.isOpen()) return;\n    for(const value of values || []) {\n     if(lookup(key,value)) continue;\n     const item=option(value,value);\n     item.dataset.loaded=''; item.setAttribute('aria-pressed',String(value===field(key).value));\n     group(key).append(item);\n    }\n    search.dispatchEvent(new Event('input'));\n    if(!isTag) ui.setOptionsState('ready');\n   } catch(e) {\n    if(e.name==='AbortError' || request!==menuRequest || !ui.isOpen()) return;\n    if(!isTag) ui.setOptionsState('failed');\n    picker.querySelector('[data-property-error]').textContent=isTag?'Could not load tags.':'Could not load branches.';\n   }\n  }\n  group('tag').prepend(option('','No tag'));\n  form.querySelectorAll('[data-detail-property]').forEach(button=>button.addEventListener('click',()=>{\n   current=button.dataset.detailProperty;\n   const request=++menuRequest;\n   picker.querySelectorAll('[data-options]').forEach(g=>g.hidden=g.dataset.options!==(groups[current]||current));\n   picker.querySelectorAll('[data-loaded]').forEach(b=>b.remove());\n   if(current==='tag' && !lookup('tag',button.dataset.value)) {\n    const selected=option(button.dataset.value,button.dataset.value); selected.dataset.loaded=''; group('tag').append(selected);\n   }\n   search.placeholder=current==='tag'?'Search or create tag':'Search…';\n   ui.open(button);\n   if(catalogPickerOpen()) ui.setOptionsState(catalogState);\n   if(field('project_id').value && (current==='merge_target_branch'||current==='tag')) loadList(current,request);\n  }));\n  picker.addEventListener('click',event=>{\n   const choice=event.target.closest('button[data-value]');\n   if(!choice || !current) return;\n   set(current,choice.dataset.value);\n   ui.close(); ui.returnFocus(row(current));\n  });\n  form.querySelectorAll('[role=tabpanel]').forEach(panel=>panel.addEventListener('scroll',()=>ui.close()));\n  function section(key) {\n   ui.close();\n   resetSecretInputVisibility('webhook_secret_display');\n   form.querySelectorAll('[data-webhook-section-tab]').forEach(b=>{\n    const active=b.dataset.webhookSectionTab===key;\n    b.classList.toggle('tab-active',active); b.setAttribute('aria-selected',String(active));\n   });\n   form.querySelectorAll('[data-webhook-section-panel]').forEach(panel=>panel.hidden=panel.dataset.webhookSectionPanel!==key);\n  }\n  form.querySelectorAll('[data-webhook-section-tab]').forEach(b=>b.onclick=()=>section(b.dataset.webhookSectionTab));\n  function initCopy() {\n   form.querySelectorAll('[data-copy-field]').forEach(button=>{\n    window.bindCodeCopyButton(button,()=>form.querySelector('#webhook_'+button.dataset.copyField+'_display').value);\n   });\n   window.addCodeCopyButtons(curl);\n   curl.querySelector('.code-copy-btn').setAttribute('aria-label','Copy cURL command');\n  }\n  if(window.bindCodeCopyButton) initCopy();\n  else window.ensureCodeCopyButtons().then(initCopy).catch(()=>error('Could not load copy controls'));\n  function setWebhookEditorState(enabled,label) {\n   form.dataset.webhookDetailReady=String(enabled);\n   for(const section of form.querySelectorAll('[role=tablist], [role=tabpanel]')) section.inert=!enabled;\n   field('enabled').disabled=!enabled;\n   const save=form.querySelector('#webhook_submit_button');\n   save.disabled=!enabled; save.textContent=label;\n  }\n  field('swarm_mode').addEventListener('change',()=>{field('swarm_max_workers').disabled=!field('swarm_mode').checked});\n  function validate() {\n   if(form.dataset.webhookDetailReady!=='true') return false;\n   if(field('git_auto_action').value==='off') return true;\n   if(field('git_auto_trigger').value==='goal_achieved' && !field('goal').value.trim()) {\n    section('task'); field('goal').focus(); error('Set a task goal for the Goal achieved trigger.'); return false;\n   }\n   if(field('swarm_mode').checked && !checkbox('swarm_merger_enabled').checked) {\n    section('task'); form.querySelector('details').open=true; checkbox('swarm_merger_enabled').focus();\n    error(field('swarm_mode').dataset.mergerRequired); return false;\n   }\n   return true;\n  }\n  form.addEventListener('invalid',event=>{\n   const panel=event.target.closest('[data-webhook-section-panel]');\n   if(panel) section(panel.dataset.webhookSectionPanel);\n   const details=event.target.closest('details'); if(details) details.open=true;\n  },true);\n  // Keep legacy literal instructions and the default prompt intact on unrelated edits.\n  // Editing the combined prompt moves both parts into the single template.\n  form.addEventListener('htmx:configRequest',event=>{\n   if(draft) {\n    event.detail.parameters.path_token=draft.path_token;\n    event.detail.parameters.secret=draft.secret;\n   } else if(pendingSecret) {\n    event.detail.parameters.replacement_secret=pendingSecret;\n   }\n   if(!legacyPrompt) return;\n   if(field('prompt_template').value===legacyPrompt.combined) event.detail.parameters.prompt_template=legacyPrompt.template;\n   else event.detail.parameters.system_instructions='';\n  });\n  form.addEventListener('htmx:beforeRequest',event=>{if(!validate())event.preventDefault()});\n  form.addEventListener('submit',event=>{if(!validate()){event.preventDefault();event.stopImmediatePropagation()}},true);\n  let catalogState;\n  const catalogPickerOpen=()=>ui.isOpen() && (current==='agent_definition_id'||current==='agent_id');\n  function resetCatalog(pid) {\n   catalogState=pid?'loading':'ready';\n   group('agent_definition_id').replaceChildren(option('','No agent'));\n   group('agent_id').replaceChildren(option('default','Default'),option('auto','Auto'));\n  }\n  async function loadCatalog(pid,signal) {\n   if(!pid) return;\n   const query='&project_id='+encodeURIComponent(pid);\n   async function fetchOptions(key) {\n    const selected=key==='model'?'&current_id='+encodeURIComponent(field('agent_id').value):'';\n    const response=await fetch('/tasks/new?'+key+'_options=1'+query+selected,{signal});\n    if(!response.ok) throw Error();\n    return key==='agent'?response.json():response.text();\n   }\n   try {\n    const [agents,html]=await Promise.all([fetchOptions('agent'),fetchOptions('model')]);\n    if(signal.aborted) return;\n    for(const a of agents) {\n     const item=option(a.id,a.name); item.dataset.scope=a.scope; group('agent_definition_id').append(item);\n    }\n    const fragment=document.createElement('template'); fragment.innerHTML=html;\n    for(const item of fragment.content.querySelectorAll('li[data-value]')) {\n     const id=item.dataset.value;\n     if(!lookup('agent_id',id) && (item.dataset.pickerHidden!=='true'||field('agent_id').value===id)) group('agent_id').append(option(id,item.textContent));\n    }\n    for(const key of ['agent_definition_id','agent_id']) set(key,field(key).value);\n    catalogState='ready';\n    if(catalogPickerOpen()) {\n     for(const item of group(current).children) item.setAttribute('aria-pressed',String(item.dataset.value===field(current).value));\n     search.dispatchEvent(new Event('input'));\n    }\n   } catch(e) {\n    if(signal.aborted) return;\n    catalogState='failed';\n    error('Could not load models and agents.');\n   }\n   if(catalogPickerOpen()) ui.setOptionsState(catalogState);\n  }\n  function hydrate(detail) {\n   const defaults=detail.task_defaults || {};\n   field('name').value=detail.name||'';\n   field('enabled').checked=detail.enabled!==false;\n   field('title_template').value=detail.title_template||'';\n   const prompt=field('prompt_template');\n   prompt.value=[detail.system_instructions,detail.prompt_template].filter(Boolean).join('\\n\\n');\n   legacyPrompt=detail.system_instructions ? {combined:prompt.value,template:detail.prompt_template||''} : null;\n   field('goal').value=defaults.goal||'';\n   set('category',defaults.category||'active');\n   set('default_priority',String(detail.default_priority||2));\n   set('tag',defaults.tag||'');\n   set('agent_id',defaults.agent_id||'default');\n   set('agent_definition_id',detail.agent_definition_id||'');\n   set('merge_target_branch',detail.merge_target_branch||'');\n   set('git_auto_action',detail.git_auto_action||'off');\n   set('git_auto_trigger',defaults.git_auto_trigger||'completion');\n   const swarm=defaults.swarm;\n   field('swarm_mode').checked=!!swarm;\n   field('swarm_mode').dispatchEvent(new Event('change'));\n   field('swarm_max_workers').value=swarm?.MaxWorkers||3;\n   field('swarm_worker_isolation').value=swarm?.WorkerIsolation||'worktree';\n   checkbox('swarm_reviewer_enabled').checked=swarm?.ReviewerEnabled!==false;\n   checkbox('swarm_merger_enabled').checked=swarm?.MergerEnabled!==false;\n   showURL(detail.path_token);\n   form.querySelector('#webhook_secret_display').value=detail.secret||'';\n   form.querySelector('#webhook_url_row').hidden=!detail.path_token;\n   form.querySelector('#webhook_secret_row').hidden=!detail.secret;\n  }\n  function configure(pid,id) {\n   requests?.abort(); requests=new AbortController();\n   resetCatalog(pid);\n   field('project_id').value=pid;\n   const path='/channels/webhooks'+(id?'/'+encodeURIComponent(id):'')+'?project_id='+encodeURIComponent(pid);\n   form.removeAttribute(id?'hx-post':'hx-put'); form.setAttribute(id?'hx-put':'hx-post',path);\n   htmx.process(form);\n   if(!id) loadCatalog(pid,requests.signal);\n   return path;\n  }\n  owner.onchange=()=>{\n   if(row('agent_definition_id').dataset.scope!=='global') set('agent_definition_id','');\n   configure(owner.value,'');\n   if(draft) showURL(draft.path_token);\n   set('agent_id','default'); set('merge_target_branch','');\n  };\n  const rotate=form.querySelector('#webhook_rotate_secret');\n  const rotationStatus=form.querySelector('#webhook_rotation_status');\n  let pendingSecret='';\n  rotate.onclick=()=>{\n   if(!window.confirm('Generate a new secret? Saving this webhook will invalidate the current secret.')) return;\n   pendingSecret=randomHex(32);\n   resetSecretInputVisibility('webhook_secret_display');\n   form.querySelector('#webhook_secret_display').value=pendingSecret;\n   rotationStatus.textContent='New secret pending. The current secret stays active until you save.';\n  };\n  async function open(id) {\n   rotate.hidden=true;\n   pendingSecret='';\n   rotationStatus.textContent='';\n   closeAllDropdownMenus();\n   const card=id && document.querySelector('[data-webhook-id=\"'+CSS.escape(id)+'\"]');\n   const pid=card?.dataset.webhookProject || (chooseProject?'':form.dataset.projectId);\n   form.reset(); form.querySelector('details').open=false;\n   form.querySelectorAll('[role=tabpanel]').forEach(el=>el.scrollTop=0);\n   owner.disabled=!!id||!chooseProject; owner.value=pid;\n   modal.querySelector('#webhook_modal_title').textContent=id?'Edit Webhook':'Add Webhook';\n   setWebhookEditorState(!id,id?'Loading Webhook…':'Save Webhook');\n   const path=configure(pid,id);\n   const signal=requests.signal;\n   draft=id?null:{path_token:randomHex(16),secret:randomHex(32)};\n   hydrate(draft || {}); section('config'); modal.showModal();\n   if(!id) return;\n   try {\n    const response=await fetch(path,{signal,headers:{Accept:'application/json'}});\n    if(await window.openVibelyPermissionErrors?.fetch(response)){if(!signal.aborted) modal.close();return}\n    if(!response.ok) throw Error();\n    const detail=await response.json();\n    if(signal.aborted || detail.id!==id) return;\n    hydrate(detail);\n    rotate.hidden=false;\n    loadCatalog(pid,signal);\n    setWebhookEditorState(true,'Save Webhook');\n   } catch(e) {\n    if(signal.aborted) return;\n    setWebhookEditorState(false,'Load failed'); error('Failed to load webhook details');\n   }\n  }\n  modal.addEventListener('close',()=>{\n   if(modal.open) return;\n   requests?.abort(); ui.close(); resetSecretInputVisibility('webhook_secret_display');\n   draft=null; pendingSecret='';\n   showURL('');\n   form.querySelector('#webhook_secret_display').value='';\n  });\n  window.openWebhookCreateModal=event=>{event?.stopPropagation();open()};\n  window.openWebhookEditModal=open;\n  window.closeWebhookModal=()=>modal.close();\n })();\n </script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

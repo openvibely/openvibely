@@ -14,14 +14,18 @@ templ InspectorStyles() {
  [data-ov-theme-layer="custom"] .inspector-tabs { box-shadow:inset 0 -1px var(--ov-subtle-border); }
  [data-ov-theme-layer="custom"] .inspector-tabs > [role=tab] { color:var(--ov-text-muted) !important; opacity:1; }
  [data-ov-theme-layer="custom"] .inspector-tabs > [aria-selected=true] { color:var(--ov-text) !important; }
- .inspector-property-row { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) 1rem; align-items:center; gap:var(--inspector-col-gap, 12px); text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:5px 12px; border-radius:6px; font-size:14px; line-height:1.35; transition:background-color .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }
+ .inspector-property-row { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) 1rem; align-items:center; gap:var(--inspector-col-gap, 12px); text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:5px 12px; border-radius:6px; font-size:14px; line-height:1.35; transition:background-color .2s cubic-bezier(0,0,.2,1); }
  .inspector-property-row > span { min-width:0; overflow-wrap:anywhere; }
  @supports not (selector(:has(*)) and (background:color-mix(in srgb,currentColor 5%,transparent))) {
   .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]), .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) { background:var(--ov-hover-subtle); }
  }
  .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]):not(:has([aria-expanded="true"])), .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, color-mix(in srgb,currentColor 5%,transparent)); }
- button.inspector-property-row:not(:disabled):active:hover, .task-tag-row:not(:has([data-remove-tag]:active)):active:hover { transform:scale(.97); }
- .inspector-chevron { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; justify-self:end; opacity:.35; transition:opacity .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }
+ @media (prefers-reduced-motion:no-preference) {
+  .inspector-property-row > span:not(.inspector-chevron, [data-tag-badge]) { transition:scale .2s cubic-bezier(0,0,.2,1); }
+  button.inspector-property-row:not(:disabled):active:hover > span,
+  .task-tag-row:not(:has([data-remove-tag]:active)):active:hover > span:not([data-tag-badge]) { scale:var(--inspector-press-scale, .97); }
+ }
+ .inspector-chevron { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; justify-self:end; opacity:.35; transition:scale .2s cubic-bezier(0,0,.2,1), opacity .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }
  .inspector-chevron-icon { width:14px; height:14px; flex-shrink:0; }
  .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]):not(:has([aria-expanded="true"])) .inspector-chevron, .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) .inspector-chevron { opacity:.9; transform:translateX(1px); }
  .inspector-property-row:is([aria-expanded="true"], :has([aria-expanded="true"])) .inspector-chevron { opacity:.9; transform:rotate(90deg); }
@@ -75,11 +79,28 @@ templ InspectorPropertyContent(label, text string) {
 
 templ InspectorSummary(title, timing, context string, attrs templ.Attributes, readOnly bool) {
  <button type="button" class="inspector-summary" disabled?={ readOnly } { attrs... }>
-  <span><span class="block text-sm font-semibold" data-summary-title>{ title }</span><span class="block text-sm opacity-60 mt-1" data-summary-timing>{ timing }</span><span class="block text-sm opacity-60 mt-1" data-summary-context>{ context }</span></span>
-  if !readOnly {
-   <span class="inspector-chevron" aria-hidden="true">@InspectorChevron()</span>
-  }
+  @inspectorSummaryContent(title, timing, &context, readOnly)
  </button>
+}
+
+// Links share the summary layout without the schedule editor's third line.
+templ InspectorSummaryLink(title, subtitle, href string) {
+ <a class="inspector-summary" href={ templ.SafeURL(href) } hx-get={ href } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" title={ title }>
+  @inspectorSummaryContent(title, subtitle, nil, false)
+ </a>
+}
+
+templ inspectorSummaryContent(title, timing string, context *string, readOnly bool) {
+ <span class="min-w-0">
+  <span class={ "block text-sm font-semibold", templ.KV("truncate", context == nil) } data-summary-title>{ title }</span>
+  <span class="block text-sm opacity-60 mt-1" data-summary-timing>{ timing }</span>
+  if context != nil {
+   <span class="block text-sm opacity-60 mt-1" data-summary-context>{ *context }</span>
+  }
+ </span>
+ if !readOnly {
+  <span class="inspector-chevron" aria-hidden="true">@InspectorChevron()</span>
+ }
 }
 
 templ InspectorDialog(id, title string, attributes ...templ.Attributes) {
@@ -121,7 +142,12 @@ templ InspectorPickerScript() {
   function hide(){if(nativePopover && isOpen())picker.hidePopover();picker.removeAttribute('data-openvibely-picker-open');}
   function returnFocus(row){if(!row||!row.isConnected)return;row.setAttribute('data-picker-return-focus','');row.focus({preventScroll:true});row.addEventListener('blur',function(){row.removeAttribute('data-picker-return-focus');},{once:true});}
   function options(){return Array.from(picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]:not([hidden])')).filter(function(b){return !b.disabled;});}
-  function highlight(option){if(active===option&&(!option||option.hasAttribute('data-active')))return;active=option;picker.querySelectorAll('button[data-value]').forEach(function(b){b.toggleAttribute('data-active',b===option);});}
+  function highlight(option){
+   if(active===option && (!option || option.hasAttribute('data-active'))) return;
+   if(active) active.removeAttribute('data-active');
+   active=option;
+   if(active) active.setAttribute('data-active','');
+  }
   if(!nativePopover)picker.removeAttribute('popover');
   // Own vertical wheel scrolling for top-layer pickers, including WebKit.
   var list=picker.querySelector('.ov-menu-scroll');
@@ -135,7 +161,7 @@ templ InspectorPickerScript() {
   function menu(row){var controller=menus.get(row);if(!controller){controller=window.ovMenuController.create({trigger:row,panels:[picker],contains:function(target){var tagRow=row.closest('.task-tag-row');return !!(tagRow&&tagRow.contains(target)&&!target.closest('[data-remove-tag]'));},isOpen:function(){return current===row&&isOpen();},open:function(){show(row);},close:hide,restoreFocus:returnFocus});menus.set(row,controller);}return controller;}
   function open(row){menu(row).toggle();}
   function close(){if(current)menu(current).close(false);}
-  function place(row){var anchor=row.closest('.inspector-property-row')||row,isRow=anchor.classList.contains('inspector-property-row'),r=anchor.getBoundingClientRect();if(isRow&&getComputedStyle(anchor).transform!=='none'){var w=anchor.offsetWidth,h=anchor.offsetHeight,cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;r={left:cx-w/2,right:cx+w/2,top:cy-h/2,bottom:cy+h/2,width:w,height:h};}picker.style.width=isRow?Math.max(280,Math.round(r.width))+'px':'';var end=row.dataset.pickerAlign==='end',auto=row.dataset.pickerAlign==='auto',gap=end||auto?6:isRow?4:0;var left=end?r.right-picker.offsetWidth:r.left;var top=(end||auto||isRow)&&r.bottom+gap+picker.offsetHeight>innerHeight-12&&r.top-gap-picker.offsetHeight>=12?r.top-gap-picker.offsetHeight:r.bottom+gap;picker.style.left=Math.max(12,Math.min(left,innerWidth-picker.offsetWidth-12))+'px';picker.style.top=Math.max(12,Math.min(top,innerHeight-picker.offsetHeight-12))+'px';}
+  function place(row){var anchor=row.closest('.inspector-property-row')||row,isRow=anchor.classList.contains('inspector-property-row'),r=anchor.getBoundingClientRect();picker.style.width=row.hasAttribute('data-picker-match-width')?r.width+'px':isRow?Math.max(280,Math.round(r.width))+'px':'';var end=row.dataset.pickerAlign==='end',auto=row.dataset.pickerAlign==='auto',gap=end||auto?6:isRow?4:0;var left=end?r.right-picker.offsetWidth:r.left;var top=(end||auto||isRow)&&r.bottom+gap+picker.offsetHeight>innerHeight-12&&r.top-gap-picker.offsetHeight>=12?r.top-gap-picker.offsetHeight:r.bottom+gap;picker.style.left=Math.max(12,Math.min(left,innerWidth-picker.offsetWidth-12))+'px';picker.style.top=Math.max(12,Math.min(top,innerHeight-picker.offsetHeight-12))+'px';}
   var sizeObserver=new ResizeObserver(function(){if(isOpen()&&current)place(current);});
   sizeObserver.observe(picker);
   abort.signal.addEventListener('abort',function(){sizeObserver.disconnect();},{once:true});
@@ -160,10 +186,16 @@ templ InspectorPickerScript() {
   on(search,'input',function(){
    var query = search.value.trim();
    var contains = searchPattern(query);
-   picker.querySelectorAll('button[data-value]').forEach(function(option) {
-    option.hidden = (!!available && !available(option)) || !contains.test(option.textContent);
+   // A picker shares its DOM across properties. Only filter the open groups,
+   // including options hidden by a previous query and newly loaded results.
+   var items = [];
+   picker.querySelectorAll('[data-options]:not([hidden])').forEach(function(group) {
+    group.querySelectorAll('button[data-value]').forEach(function(option) {
+     var hidden = (!!available && !available(option)) || !contains.test(option.textContent);
+     if (option.hidden !== hidden) option.hidden = hidden;
+     if (!hidden && !option.disabled) items.push(option);
+    });
    });
-   var items = options();
    var exact = document.activeElement === search && window.ovMenuController.exactOption(items, query);
    if (optionsState==='missing') highlight(null);
    else if (exact) highlight(exact);
@@ -177,7 +209,7 @@ templ InspectorPickerScript() {
    if(e.key==='Enter' && (optionsState==='loading' || (optionsState!=='ready' && e.target===search))){e.preventDefault();return;}
    if((isBusy&&isBusy())||e.altKey||e.ctrlKey||e.metaKey||!['ArrowDown','ArrowUp','Enter'].includes(e.key))return;var items=options();if(!items.length)return;e.preventDefault();var focused=items.includes(document.activeElement)?document.activeElement:active;var i=items.indexOf(focused);if(e.key==='Enter'){if(i<0&&picker.hasAttribute('data-picker-no-default-highlight'))return;(items[i]||items[0]).click();return;}i=i<0?(e.key==='ArrowDown'?0:items.length-1):(i+(e.key==='ArrowDown'?1:items.length-1))%items.length;items[i].focus({preventScroll:true});window.openVibelyScrollIntoPanel(items[i]);
   });
-  function dispose(){hide();abort.abort();}
+  function dispose(){hide();highlight(null);abort.abort();}
   on(root,'htmx:beforeCleanupElement',function(e){if(e.target===root)dispose();});
   return {open:open,close:close,isOpen:isOpen,setOptionsState:setOptionsState,returnFocus:returnFocus,searchPattern:searchPattern,dispose:dispose};
  };

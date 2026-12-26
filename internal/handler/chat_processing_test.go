@@ -3079,13 +3079,13 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 		w.Header().Set("Content-Type", "text/event-stream")
 		if requestNumber == 1 {
 			_, _ = w.Write([]byte(
-				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"switch_project\",\"arguments\":\"{\\\"project\\\":\\\"Queued X Runtime Target\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"create_task\",\"arguments\":\"{\\\"title\\\":\\\"X followup\\\",\\\"prompt\\\":\\\"check status\\\",\\\"category\\\":\\\"backlog\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
 					"data: [DONE]\n\n",
 			))
 			return
 		}
 		_, _ = w.Write([]byte(
-			"data: {\"choices\":[{\"delta\":{\"content\":\"switched\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"content\":\"created\"}}]}\n\n" +
 				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
 				"data: [DONE]\n\n",
 		))
@@ -3102,17 +3102,14 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 		config.PresetSlug = "vllm"
 	})
 	project := createProject(t, h, "Queued X Runtime Project")
-	targetProject := createProject(t, h, "Queued X Runtime Target")
 	task := createTask(t, h, project.ID, "Queued X Runtime Task", func(tk *models.Task) {
 		tk.Category = models.CategoryCompleted
 		tk.Status = models.StatusCompleted
 		tk.AgentID = &agent.ID
 	})
 	auth := db.XAuth
-	selections := db.XUserProjects
-	h.SetXRepositories(auth, selections, db.XTaskContexts, db.XInboundReceipts)
+	h.SetXRepositories(auth, db.XTaskContexts)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: targetProject.ID, XUserID: "123"}))
 	input := &models.ThreadInput{
 		Scope:           models.ThreadInputScopeTask,
 		ProjectID:       project.ID,
@@ -3120,7 +3117,7 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 		AgentConfigID:   agent.ID,
 		InputMode:       models.ThreadInputModeQueued,
 		InputStatus:     models.ThreadInputPending,
-		Content:         "switch if needed",
+		Content:         "create a followup",
 		Source:          models.TaskOriginX,
 		XAccountID:      "bot-account",
 		XConversationID: "conversation",
@@ -3132,11 +3129,13 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 
 	require.NoError(t, h.startQueuedTaskThreadInput(ctx, *input))
 	require.Eventually(t, func() bool {
-		selected, err := selections.GetUserProject(ctx, "123")
-		return err == nil && selected == targetProject.ID
+		tasks, err := h.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryBacklog))
+		if err != nil || len(tasks) != 1 || tasks[0].Title != "X followup" {
+			return false
+		}
+		meta, err := db.XTaskContexts.GetByTaskID(ctx, tasks[0].ID)
+		return err == nil && meta != nil && meta.ProjectID == project.ID && meta.AccountID == input.XAccountID && meta.ReplyToTweetID == input.XReplyToTweetID
 	}, 2*time.Second, 25*time.Millisecond)
-	// The project switch is visible before the model receives the tool result.
-	// Wait for that second request without holding the mutex across a fatal assertion.
 	require.Eventually(t, func() bool {
 		providerMu.Lock()
 		defer providerMu.Unlock()
@@ -3162,13 +3161,13 @@ func TestStartImmediateXTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T)
 		w.Header().Set("Content-Type", "text/event-stream")
 		if requestNumber == 1 {
 			_, _ = w.Write([]byte(
-				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"switch_project\",\"arguments\":\"{\\\"project\\\":\\\"Immediate X Runtime Target\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"create_task\",\"arguments\":\"{\\\"title\\\":\\\"X followup\\\",\\\"prompt\\\":\\\"check status\\\",\\\"category\\\":\\\"backlog\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
 					"data: [DONE]\n\n",
 			))
 			return
 		}
 		_, _ = w.Write([]byte(
-			"data: {\"choices\":[{\"delta\":{\"content\":\"switched\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"content\":\"created\"}}]}\n\n" +
 				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
 				"data: [DONE]\n\n",
 		))
@@ -3185,7 +3184,6 @@ func TestStartImmediateXTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T)
 		config.PresetSlug = "vllm"
 	})
 	project := createProject(t, h, "Immediate X Runtime Project")
-	targetProject := createProject(t, h, "Immediate X Runtime Target")
 	task := createTask(t, h, project.ID, "Immediate X Runtime Task", func(tk *models.Task) {
 		tk.Category = models.CategoryActive
 		tk.Status = models.StatusQueued
@@ -3193,26 +3191,26 @@ func TestStartImmediateXTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T)
 	})
 	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecQueued
-		ex.PromptSent = "switch if needed"
+		ex.PromptSent = "create a followup"
 		ex.IsFollowup = true
 	})
 	auth := db.XAuth
-	selections := db.XUserProjects
-	h.SetXRepositories(auth, selections, db.XTaskContexts, db.XInboundReceipts)
+	h.SetXRepositories(auth, db.XTaskContexts)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: targetProject.ID, XUserID: "123"}))
 	input := models.ThreadInput{Source: models.TaskOriginX, ProjectID: project.ID, XAccountID: "bot-account", XUserID: "123", XConversationID: "conversation", XReplyToTweetID: "tweet", XUsername: "alice"}
 
 	h.StartChannelTaskRun(ctx, service.ChannelTaskRunRequest{
-		ExecID: exec.ID, TaskID: task.ID, ProjectID: project.ID, Message: "switch if needed", Agent: *agent,
+		ExecID: exec.ID, TaskID: task.ID, ProjectID: project.ID, Message: "create a followup", Agent: *agent,
 		Surface: chatcontrol.SurfaceX, ReplyContext: channelReplyFromThreadInput(input), RuntimeTools: h.xRuntimeToolsForThreadInput(task.ID, input),
 	})
 	require.Eventually(t, func() bool {
-		selected, err := selections.GetUserProject(ctx, "123")
-		return err == nil && selected == targetProject.ID
+		tasks, err := h.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryBacklog))
+		if err != nil || len(tasks) != 1 || tasks[0].Title != "X followup" {
+			return false
+		}
+		meta, err := db.XTaskContexts.GetByTaskID(ctx, tasks[0].ID)
+		return err == nil && meta != nil && meta.ProjectID == project.ID && meta.AccountID == input.XAccountID && meta.ReplyToTweetID == input.XReplyToTweetID
 	}, 2*time.Second, 25*time.Millisecond)
-	// The project switch is visible before the model receives the tool result.
-	// Wait for that second request without holding the mutex across a fatal assertion.
 	require.Eventually(t, func() bool {
 		providerMu.Lock()
 		defer providerMu.Unlock()
@@ -6388,7 +6386,8 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 		Category: models.CategoryActive, Priority: 2, Prompt: "Test",
 		Status: models.StatusRunning,
 	}
-	if err := h.taskSvc.Create(ctx, task); err != nil {
+	creator := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	if err := h.taskSvc.Create(creator, task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -6426,7 +6425,7 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 	}
 
 	// Verify failure alert was created
-	alerts, err := h.alertSvc.ListByProject(ctx, project.ID, 100)
+	alerts, err := h.alertSvc.ListByProject(creator, project.ID, 100)
 	if err != nil {
 		t.Fatalf("failed to list alerts: %v", err)
 	}
@@ -6518,7 +6517,8 @@ func TestCompleteWithFailure_WorksWithExpiredContext(t *testing.T) {
 		Category: models.CategoryActive, Priority: 2, Prompt: "Test",
 		Status: models.StatusRunning,
 	}
-	if err := h.taskSvc.Create(ctx, task); err != nil {
+	creator := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	if err := h.taskSvc.Create(creator, task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -6557,7 +6557,7 @@ func TestCompleteWithFailure_WorksWithExpiredContext(t *testing.T) {
 	}
 
 	// Verify alert was created even with expired caller context
-	alerts, err := h.alertSvc.ListByProject(ctx, project.ID, 100)
+	alerts, err := h.alertSvc.ListByProject(creator, project.ID, 100)
 	if err != nil {
 		t.Fatalf("failed to list alerts: %v", err)
 	}
@@ -9204,4 +9204,159 @@ func TestCompleteWithSuccessFollowupGitActionFailure(t *testing.T) {
 			require.Contains(t, failed.ErrorMessage, current.GitAutoError)
 		})
 	}
+}
+
+func TestSendToTaskDeliveryModes(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Delivery modes")
+	task := createTask(t, h, project.ID, "Destination", func(task *models.Task) {
+		task.Category = models.CategoryActive
+		task.Status = models.StatusRunning
+		task.AgentID = &agent.ID
+	})
+	params := streamingResponseParams{ProjectID: project.ID}
+	send := func(mode string) (string, error) {
+		return h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+task.ID+`","message":"correction"`+mode+`}`))
+	}
+	active := createExec(t, h, task.ID, agent.ID, func(e *models.Execution) { e.Status = models.ExecRunning })
+	for _, invalid := range []string{"auto", "", "STEER"} {
+		_, err := send(`,"mode":"` + invalid + `"`)
+		require.ErrorContains(t, err, "queue or steer")
+	}
+	pending, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	out, err := send(`,"mode":"steer"`)
+	require.NoError(t, err)
+	steers, err := h.threadInputRepo.PreparePendingSteering(ctx, active.ID, active.ID)
+	require.NoError(t, err)
+	require.Len(t, steers, 1)
+	require.Contains(t, out, `"status":"steered"`)
+	require.Contains(t, out, `"message_id":"`+steers[0].ID+`"`)
+	require.Contains(t, out, `"mode":"steer"`)
+	require.NotContains(t, out, "queued_message_id")
+	for _, mode := range []string{"", `,"mode":"queue"`} {
+		out, err = send(mode)
+		require.NoError(t, err)
+		require.Contains(t, out, `"mode":"queue"`)
+		require.Contains(t, out, `"queued_message_id"`)
+	}
+	h.requeuePendingSteeringForExecution(ctx, active.ID)
+	out, err = send(`,"mode":"steer"`)
+	require.NoError(t, err)
+	require.Contains(t, out, `"status":"queued"`)
+	pending, err = h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 4)
+	for _, input := range pending {
+		require.Equal(t, models.ThreadInputModeQueued, input.InputMode)
+	}
+	for _, status := range []models.TaskStatus{models.StatusPending, models.StatusCompleted, models.StatusFailed, models.StatusCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			idle := createTask(t, h, project.ID, "Idle "+string(status), func(task *models.Task) {
+				task.Category = models.CategoryBacklog
+				if status == models.StatusCompleted {
+					task.Category = models.CategoryCompleted
+				}
+				task.Status = status
+				task.AgentID = &agent.ID
+			})
+			var started []string
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				started = append(started, params.ExecID)
+				require.Equal(t, idle.ID, params.TaskID)
+				require.Equal(t, "correction", params.Message)
+				if params.updateWorkDone != nil {
+					params.updateWorkDone()
+				}
+				return nil
+			}
+			out, err := h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+idle.ID+`","message":"correction","mode":"steer"}`))
+			require.NoError(t, err)
+			require.Len(t, started, 1)
+			require.Contains(t, out, `"status":"started"`)
+			require.Contains(t, out, `"execution_id":"`+started[0]+`"`)
+		})
+	}
+}
+
+func TestSendToTaskReportsImmediateFollowupFailure(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Follow-up startup")
+	for _, status := range []models.ExecutionStatus{models.ExecFailed, models.ExecCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			task := createTask(t, h, project.ID, string(status), func(task *models.Task) {
+				task.Category = models.CategoryCompleted
+				task.Status = models.StatusCompleted
+				task.AgentID = &agent.ID
+			})
+			var execID string
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				if params.updateWorkDone != nil {
+					defer params.updateWorkDone()
+				}
+				execID = params.ExecID
+				require.NoError(t, h.execRepo.Complete(ctx, execID, status, "", "stopped during setup", 0, 0))
+				return nil
+			}
+			out, err := h.executeSendToTaskTool(ctx, streamingResponseParams{ProjectID: project.ID}, []byte(`{"task_id":"`+task.ID+`","message":"correction","mode":"steer"}`))
+			require.NoError(t, err)
+			var result map[string]any
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			require.Equal(t, false, result["ok"])
+			require.Equal(t, string(status), result["status"])
+			require.Equal(t, "stopped during setup", result["error"])
+			require.Equal(t, execID, result["execution_id"])
+		})
+	}
+}
+
+type failingInputRefreshStore struct {
+	persistence.ThreadInputStore
+	started int
+}
+
+func (s *failingInputRefreshStore) GetByID(ctx context.Context, id string) (*models.ThreadInput, error) {
+	if s.started > 0 {
+		return nil, errors.New("input lookup failed")
+	}
+	return s.ThreadInputStore.GetByID(ctx, id)
+}
+
+func TestSendToTaskReportsUnknownWhenStartupRefreshFails(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Startup refresh")
+	task := createTask(t, h, project.ID, "Idle", func(task *models.Task) {
+		task.Category = models.CategoryCompleted
+		task.Status = models.StatusCompleted
+		task.AgentID = &agent.ID
+	})
+	store := &failingInputRefreshStore{ThreadInputStore: h.threadInputRepo}
+	h.threadInputRepo = store
+	h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+		store.started++
+		if params.updateWorkDone != nil {
+			params.updateWorkDone()
+		}
+		return nil
+	}
+	out, err := h.executeSendToTaskTool(ctx, streamingResponseParams{ProjectID: project.ID}, []byte(`{"task_id":"`+task.ID+`","message":"correction","mode":"steer"}`))
+	require.NoError(t, err)
+	var result map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Equal(t, true, result["ok"])
+	require.Equal(t, "unknown", result["status"])
+	require.Contains(t, result["message"], "Message accepted")
+	require.NotContains(t, result, "queued_message_id")
+	require.Equal(t, 1, store.started)
+	saved, err := store.ThreadInputStore.GetByID(ctx, result["message_id"].(string))
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	require.Equal(t, models.ThreadInputApplied, saved.InputStatus)
 }

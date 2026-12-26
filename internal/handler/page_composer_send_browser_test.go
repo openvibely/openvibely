@@ -36,9 +36,14 @@ func testPageComposerSingleSendBrowser(t *testing.T, liveFirst bool) {
  const wait=async(fn,label)=>{const until=Date.now()+6000;while(Date.now()<until){if(fn())return;await new Promise(r=>setTimeout(r,30));}throw Error(label);};
  try{
  if(document.readyState==='loading')await new Promise(r=>document.addEventListener('DOMContentLoaded',r,{once:true}));
- document.querySelector('[data-page-chat-toggle]').click();
+ if(location.search.includes('chat=open')){
+  await wait(()=>!document.getElementById('page-side-chat').hidden,'linked chat did not open');
+ }else document.querySelector('[data-page-chat-toggle]').click();
  const form=document.getElementById('task-thread-form');
- const input=form.querySelector('textarea');
+ const input=form.querySelector('ov-editor');
+ form.querySelector('[data-mention-trigger]').click();
+ await wait(()=>document.querySelector('#task-mention-dialog[open] [data-searchable-selector-search]')?.placeholder==='Search people and tasks','missing page people picker');
+ window.openVibelySearchableSelector.close(document.querySelector('#task-mention-picker'),false);
  input.value='analyze the data for me';input.dispatchEvent(new Event('input',{bubbles:true}));
  form.addEventListener('htmx:beforeRequest',async event=>{
   if(event.detail.elt!==form)return;
@@ -118,7 +123,11 @@ func testPageComposerSingleSendBrowser(t *testing.T, liveFirst bool) {
 		_, _ = io.WriteString(w, body)
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--user-data-dir="+t.TempDir(), server.URL+"/p/"+env.inA.ID+"?project_id="+env.projA.ID)
+	target := server.URL + "/p/" + env.inA.ID + "?project_id=" + env.projA.ID
+	if liveFirst {
+		target += "&chat=open"
+	}
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--user-data-dir="+t.TempDir(), target)
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	defer stopHandlerBrowserProcess(t, cmd)
 	select {

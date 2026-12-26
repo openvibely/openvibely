@@ -31,7 +31,20 @@ templ SidePanelScript() {
 		function on(el, name, fn) { el.addEventListener(name, fn, {signal:abort.signal}); }
 		function read(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
 		function store(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
+        function releaseGroupLayout() {
+            if (group && group._inspectorLayoutOwner === root) {
+                clearGroupBlocks();
+                group._inspectorLayoutOwner = null;
+                group.style.setProperty('--task-group-inspector-width', '0px');
+                Array.from(group.children).forEach(function(slot) { slot.inert = false; });
+            }
+        }
 		function resize(value, userResize) {
+            // Parked tasks still observe the shared workspace, but only visible panes can reserve space.
+            if (group && root.closest('[data-task-pane-slot][hidden], [data-retained-thread]')) {
+                releaseGroupLayout();
+                return;
+            }
 			var currentTitlebar = document.getElementById('desktop-project-titlebar');
 			if (currentTitlebar !== titlebar) {
 				if (titlebar) observer.unobserve(titlebar);
@@ -102,7 +115,10 @@ templ SidePanelScript() {
 		on(window, 'blur', endResize);
 		var observer = new ResizeObserver(function() { resize(width); });
 		observer.observe(root);
-        if (group) observer.observe(group);
+        if (group) {
+            observer.observe(group);
+            on(root, 'task-pane-visibility', function() { resize(width); });
+        }
 
 		function controls() {
 			return Array.from(panel.querySelectorAll('button, a[href], input, select, textarea, [tabindex="0"]')).filter(function(el) { return !el.disabled && el.tabIndex >= 0 && el.getClientRects().length; });
@@ -138,12 +154,7 @@ templ SidePanelScript() {
 		}
 		function destroy() {
 			abort.abort(); observer.disconnect();
-            if (group && group._inspectorLayoutOwner === root) {
-                clearGroupBlocks();
-                group._inspectorLayoutOwner = null;
-                group.style.setProperty('--task-group-inspector-width', '0px');
-                Array.from(group.children).forEach(function(slot) { slot.inert = false; });
-            }
+            releaseGroupLayout();
 			(options.background || []).forEach(function(element) { element.inert = false; });
 		}
 		// Failed requests and rejected refreshes leave the current panel alive.

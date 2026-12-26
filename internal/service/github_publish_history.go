@@ -25,19 +25,45 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 	if err != nil || strings.TrimSpace(string(current)) != branch {
 		return nil, fmt.Errorf("worktree must be checked out on task branch %q", branch)
 	}
+	status, err := s.runGit(ctx, dir, nil, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return nil, fmt.Errorf("checking task changes: %w", err)
+	}
+	created := strings.TrimSpace(string(status)) != ""
+	if req.AllowSnapshot {
+		// Manual same-repository publication leaves edits uncommitted. Older
+		// API-created heads may have no fast-forward path to the local commits.
+		legacy := false
+		if !created && req.ExpectedHeadSHA != "" && isGitHubCommitSHA(req.ExpectedHeadSHA) {
+			_, err := s.runGit(ctx, dir, nil, "merge-base", "--is-ancestor", req.ExpectedHeadSHA, "HEAD")
+			legacy = err != nil
+		}
+		if created || legacy {
+			req.PreserveLocalHistory = false
+			return s.publishBranchSnapshot(ctx, repo, req)
+		}
+	}
 	// Use the canonical source URL, not a locally configured push remote.
 	remote := strings.TrimRight(repo.HTMLURL, "/") + ".git"
 	if strings.TrimSpace(repo.HTMLURL) == "" {
 		return nil, fmt.Errorf("source repository URL is required")
 	}
+	var response *GitHubPublishBranchResult
+	if managed, err := s.managedOperation(ctx, repo, "publish_pr", "PublishBranch", req, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
-		return nil, err
+		return nil, publishStepError("authenticate with GitHub to publish branch", branch, err)
 	}
 	if req.RequireNewBranch || req.ExpectedHeadSHA != "" {
 		remoteHead, err := s.githubBranchCommitSHA(ctx, token, repo, branch)
 		if err != nil && !isGitHubRefMissingError(err) {
-			return nil, fmt.Errorf("checking remote task branch: %w", err)
+			return nil, publishStepError("look up task branch", branch, fmt.Errorf("checking remote task branch: %w", err))
+		}
+		if req.AllowMissingBranch && remoteHead == "" {
+			req.RequireNewBranch = true
+			req.ExpectedHeadSHA = ""
 		}
 		if req.RequireNewBranch && remoteHead != "" {
 			return nil, errRemoteBranchExists
@@ -50,11 +76,6 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 	if err != nil {
 		return nil, fmt.Errorf("resolving task HEAD: %w", err)
 	}
-	status, err := s.runGit(ctx, dir, nil, "status", "--porcelain", "--untracked-files=all")
-	if err != nil {
-		return nil, fmt.Errorf("checking task changes: %w", err)
-	}
-	created := strings.TrimSpace(string(status)) != ""
 	if created {
 		if strings.TrimSpace(req.CommitMessage) == "" {
 			return nil, fmt.Errorf("commit message is required")
@@ -114,7 +135,7 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("publishing task history failed (remote history must fast-forward): %w", err)
+		return nil, publishStepError("push commit history for branch", branch, fmt.Errorf("publishing task history failed (remote history must fast-forward): %w", err))
 	}
 	result := &GitHubPublishBranchResult{HeadSHA: sha, CreatedCommit: created}
 	if created {

@@ -5,21 +5,150 @@
     let pendingDelete = null;
     const column = name => document.querySelector('#kanban-board [data-kanban-category="' + name + '"]');
     const key = col => col.dataset.projectId + ':' + col.dataset.kanbanCategory;
+    // Repository tabs stay stable when connecting a copy changes the board's page ID.
+    const filterKey = col => (window.openVibelyProjectTab?.(col.dataset.projectId) || col.dataset.projectId) + ':' + col.dataset.kanbanCategory;
+    const projectServer = id => id?.match(/^r-([0-9a-f]{16})-/)?.[1] || 'local';
+    function boardServers(scope) {
+        const members = window.openVibelySharedProjects?.[scope] || [scope];
+        const ids = new Set(members.map(projectServer));
+        const servers = new Map();
+        const icons = document.getElementById('live-machine-icons')?.content;
+        icons?.querySelectorAll('[data-server]').forEach(source => {
+            const id = source.dataset.server;
+            if (scope === '__all_projects__' || ids.has(id)) servers.set(id, source);
+        });
+        return servers;
+    }
     const cards = col => Array.from(col.querySelectorAll('.card[data-task-id]'));
     const selection = () => window.kanbanSelection || new Set();
     const selectionModifier = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 'Command' : 'Ctrl';
     function matches(data, filter) {
-        if (filter.status) {
-            if (filter.status.value === 'goal-met') {
-                if (data.taskGoalMet !== 'true') return false;
-            } else if (data.taskStatus !== filter.status.value) return false;
-        }
-        if (filter.priority && data.taskPriority !== filter.priority.value) return false;
-        const merge = filter.merge && filter.merge.value;
-        if (merge === 'none') return !data.taskBranch;
-        if (merge === 'unmerged') return !!data.taskBranch && data.taskMerge !== 'merged';
-        return !merge || data.taskMerge === merge;
+        if (filter.status && !filter.status.has(data.taskStatus) &&
+            !(filter.status.has('goal-met') && data.taskGoalMet === 'true')) return false;
+        if (filter.priority && !filter.priority.has(data.taskPriority)) return false;
+        if (filter.tag && !filter.tag.has((data.taskTag || '').toLowerCase())) return false;
+        if (filter.server && !filter.server.has(projectServer(data.taskOwnerProject))) return false;
+        const merge = filter.merge;
+        // Worktree cleanup clears the branch but preserves the merge status.
+        if (!merge || merge.has(data.taskMerge)) return true;
+        if (!data.taskBranch) return merge.has('none');
+        return merge.has('unmerged') && data.taskMerge !== 'merged';
     }
+    function syncFilterChoices(root, col, filter) {
+        const category = col.dataset.kanbanCategory;
+        root.querySelectorAll('[data-kanban-filter][data-value][data-column="' + category + '"]').forEach(button => {
+            const selected = filter[button.dataset.kanbanFilter];
+            button.setAttribute('aria-pressed', String(!!selected?.has(button.dataset.value)));
+        });
+        root.querySelectorAll('[data-filter-count][data-column="' + category + '"]').forEach(label => {
+            const count = filter[label.dataset.filterCount]?.size;
+            label.textContent = count || '';
+            if (label.dataset.filterCount === 'server') {
+                label.closest('li').hidden = boardServers(col.dataset.projectId).size < 2;
+            }
+        });
+    }
+    // Populate only the visible portal. Board tags remain usable offline and
+    // selected tags stay removable even after the last matching card moves.
+    document.addEventListener('ov-submenu-open', event => {
+        const panel = event.target;
+        const kind = panel.dataset.filterPanel;
+        if (kind !== 'tag' && kind !== 'server') return;
+        const col = column(panel.dataset.column);
+        const input = panel.querySelector('[data-filter-search]');
+        const list = panel.querySelector('[data-filter-options]');
+        const empty = panel.querySelector('[data-filter-empty]');
+        const options = new Map();
+        const stateKey = filterKey(col);
+        function addOption(label, value) {
+            if (!value || options.has(value)) return;
+            const button = textElement('button', label);
+            button.className = 'ov-menu-option ov-menu-choice w-full';
+            button.type = 'button';
+            Object.assign(button.dataset, {column: panel.dataset.column, kanbanFilter: kind, value});
+            button.setAttribute('aria-pressed', String(!!filters.get(stateKey)?.[kind]?.has(value)));
+            button.onclick = () => window.kanbanSetFilter(button);
+            list.appendChild(button);
+            options.set(value, {button, label: label.toLowerCase()});
+            return button;
+        }
+        function search() {
+            const term = input.value.trim().toLowerCase();
+            let found = false;
+            for (const {button, label} of options.values()) {
+                button.hidden = !label.includes(term);
+                if (!button.hidden) found = true;
+            }
+            empty.hidden = found;
+            panel.dispatchEvent(new Event('ov-submenu-content-change'));
+        }
+        input.oninput = search;
+        input.onkeydown = e => {
+            if (e.isComposing) return;
+            const first = list.querySelector('button:not([hidden])');
+            if (e.key === 'ArrowDown') { e.preventDefault(); first?.focus(); }
+            if (e.key === 'Enter') { e.preventDefault(); first?.click(); }
+        };
+        if (kind === 'server') {
+            panel.refreshServers = () => {
+                const available = boardServers(col.dataset.projectId);
+                if (available.size < 2) return closeChoiceMenu(panel);
+                const focusedID = list.contains(document.activeElement) ? document.activeElement.dataset.value : null;
+                options.clear();
+                list.replaceChildren();
+                for (const [id, source] of available) {
+                    const button = addOption(source.dataset.serverName, id);
+                    button.prepend(source.firstElementChild.cloneNode(true));
+                }
+                search();
+                if (focusedID && document.activeElement === document.body) {
+                    const row = options.get(focusedID)?.button;
+                    (row && !row.hidden ? row : input).focus({preventScroll: true});
+                }
+            };
+            panel.refreshServers();
+            return;
+        }
+        const addTag = label => addOption(label, label.toLowerCase());
+        addTag('Bug');
+        addTag('Feature');
+        const tags = cards(col.closest('#kanban-board')).map(card => card.dataset.taskTag).filter(Boolean);
+        tags.sort((a, b) => a.localeCompare(b)).forEach(addTag);
+        filters.get(stateKey)?.tag?.forEach(addTag);
+        fetch('/api/tasks/tags?project_id=' + encodeURIComponent(col.dataset.projectId))
+            .then(response => response.ok ? response.json() : [])
+            .then(tags => {
+                if (!panel.isConnected || !Array.isArray(tags)) return;
+                tags.forEach(addTag);
+                search();
+            }).catch(() => { /* The board already supplied the available card tags. */ });
+    });
+    function reconcileServers(stateKey, scope) {
+        const filter = filters.get(stateKey);
+        if (!filter?.server) return;
+        const available = boardServers(scope);
+        for (const id of filter.server) {
+            if (!available.has(id)) filter.server.delete(id);
+        }
+        if (available.size < 2 || !filter.server.size) delete filter.server;
+        if (!Object.keys(filter).length) filters.delete(stateKey);
+    }
+    function catalogChanged() {
+        const menu = document.querySelector('#kanban-board [data-kanban-menu-key^="column-"][data-kanban-menu-open="true"]');
+        const openKey = menu && filterKey(menu.closest('[data-kanban-category]'));
+        const selected = filters.get(openKey)?.server?.size;
+        // Include saved filters on other tabs so reconnecting never revives a stale selection.
+        for (const stateKey of filters.keys()) {
+            reconcileServers(stateKey, stateKey.slice(0, stateKey.lastIndexOf(':')));
+        }
+        // Don't leave bulk actions open with a different set of targets.
+        if (selected && selected !== filters.get(openKey)?.server?.size) closeChoiceMenu(menu);
+        refresh();
+        document.querySelector('[data-menu-submenu-portaled][data-filter-panel="server"]')?.refreshServers?.();
+    }
+    window.addEventListener('openvibely-project-catalog-updated', catalogChanged);
+    document.addEventListener('servers-saved', catalogChanged);
+    window.addEventListener('openvibely-task-scope-changed', () => queueMicrotask(catalogChanged));
     function searchTerm() {
         const input = document.querySelector('[data-kanban-search-input]');
         return input ? input.value.trim().toLowerCase() : '';
@@ -82,7 +211,7 @@
         const search = document.querySelector('[data-kanban-search]');
         let matched = 0;
         document.querySelectorAll('#kanban-board [data-kanban-category]').forEach(col => {
-            const filter = filters.get(key(col)) || {};
+            const filter = filters.get(filterKey(col)) || {};
             const all = cards(col);
             all.forEach(card => {
                 card.title = 'Select tasks (' + selectionModifier + '+click)';
@@ -109,15 +238,7 @@
             const clear = col.querySelector('[data-kanban-clear]');
             if (clear) clear.classList.toggle('hidden', !Object.keys(filter).length);
             col.querySelectorAll('[data-kanban-action]').forEach(el => { el.disabled = !!window.kanbanBatchRunning || !visible.length; });
-            document.querySelectorAll('[data-kanban-filter][data-column="' + col.dataset.kanbanCategory + '"]').forEach(button => {
-                if (button.dataset.kanbanFilter === 'clear') return;
-                const active = filter[button.dataset.kanbanFilter];
-                const checked = (active ? active.value : '') === button.dataset.value;
-                button.setAttribute('aria-pressed', String(checked));
-                button.classList.remove('active');
-                const check = button.querySelector('[data-filter-check]');
-                if (check) check.textContent = checked ? '✓' : '';
-            });
+            syncFilterChoices(document, col, filter);
             renderProgress(col);
         });
         const status = search && search.querySelector('[data-kanban-search-status]');
@@ -150,15 +271,23 @@
     };
     window.kanbanSetFilter = button => {
         const col = column(button.dataset.column); if (!col || col.dataset.kanbanCategory === 'active') return;
-        const filter = filters.get(key(col)) || {}, name = button.dataset.kanbanFilter;
-        if (name === 'clear') filters.delete(key(col));
+        const stateKey = filterKey(col);
+        const filter = filters.get(stateKey) || {}, name = button.dataset.kanbanFilter;
+        if (name === 'clear') filters.delete(stateKey);
         else {
-            if (button.dataset.value) filter[name] = { value: button.dataset.value, label: button.dataset.filterLabel || button.textContent };
+            const selected = filter[name] || new Set();
+            const value = button.dataset.value;
+            if (value === undefined) {
+                selected.clear();
+                const input = button.closest('[data-filter-panel]')?.querySelector('[data-filter-search]');
+                if (input) { input.value = ''; input.dispatchEvent(new Event('input')); input.focus(); }
+            } else if (!selected.delete(value)) selected.add(value);
+            if (selected.size) filter[name] = selected;
             else delete filter[name];
-            filters.set(key(col), filter);
+            if (Object.keys(filter).length) filters.set(stateKey, filter);
+            else filters.delete(stateKey);
         }
         window.kanbanClearSelection(); refresh();
-        closeChoiceMenu(button);
     };
     async function request(path, options, mode, taskID) {
         const response = await (mode && window.openVibelyJSON ? window.openVibelyJSON(mode,path,options,{task_id:taskID}) : fetch(path, options));
@@ -189,7 +318,7 @@
             window.openDestructiveConfirmDialog('delete_all_tasks_confirm_modal', 'delete_all_tasks_confirm_name', targets.length + ' tasks');
             return;
         }
-        const batch = { label: button.dataset.filterLabel || button.textContent.trim(), total: targets.length, done: 0, success: 0, skipped: 0, failed: 0, lines: [], running: true, stop: false };
+        const batch = { label: button.textContent.trim(), total: targets.length, done: 0, success: 0, skipped: 0, failed: 0, lines: [], running: true, stop: false };
         const batchKey = key(col);
         // Batch fetches bypass the HTMX live-board request hook.
         const useLiveBoard = () => ['delete', 'cancel', 'run'].includes(action) &&
@@ -331,6 +460,10 @@
     document.addEventListener('htmx:historyRestore', () => {
         const search = document.querySelector('[data-kanban-search]');
         if (search) setSearchOpen(search, false);
+        // A restored board can cover just one copy of a shared repository tab.
+        document.querySelectorAll('#kanban-board [data-kanban-category]').forEach(col => {
+            reconcileServers(filterKey(col), col.dataset.projectId);
+        });
         refresh();
     });
     document.addEventListener('task-pointer-dragend', refresh);

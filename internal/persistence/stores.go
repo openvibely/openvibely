@@ -41,6 +41,10 @@ type AgentStore interface {
 
 // AlertStore persists project alerts and actionable notifications.
 type AlertStore interface {
+	FirstUnavailableMention(ctx context.Context, projectID string, people []models.MentionPerson) (string, error)
+	ListMentionPeople(ctx context.Context, projectID, search string) ([]models.MentionPerson, error)
+	TaskSubscribed(ctx context.Context, taskID string) (bool, error)
+	SetTaskSubscribed(ctx context.Context, taskID string, subscribed bool) error
 	ListOwnerProjectIDs(ctx context.Context, projectID string, ids []string) ([]string, error)
 	GetByIdempotencyKey(ctx context.Context, projectID, key string) (*models.Alert, error)
 	AlertOwnedByAutomation(ctx context.Context, projectID string, alertID string, bindings []models.AutomationBinding) (bool, error)
@@ -512,6 +516,8 @@ type ProjectStore interface {
 	ListSelectorOptions(ctx context.Context) ([]models.Project, error)
 	ListWorkerCapacityProjects(ctx context.Context) ([]models.ProjectWorkerCapacity, error)
 	Update(ctx context.Context, p *models.Project) error
+	UpdateSettings(ctx context.Context, p *models.Project) error // Leaves the worker limit untouched.
+	UpdateWorkerLimit(ctx context.Context, id string, limit *int) error
 }
 
 // ReviewCommentStore persists task review comments.
@@ -528,6 +534,7 @@ type ReviewCommentStore interface {
 
 // ScheduleStore persists task schedules.
 type ScheduleStore interface {
+	AdvanceRecurringIfCurrent(ctx context.Context, schedule models.Schedule, now time.Time) (*time.Time, error)
 	AdvanceSuppressedOccurrence(ctx context.Context, schedule models.Schedule, now time.Time) (bool, error)
 	ApplyCalendarAction(ctx context.Context, projectID string, action models.ScheduleCalendarAction, now time.Time) (models.ScheduleCalendarAction, error)
 	CalendarState(ctx context.Context, projectID string) (models.ScheduleCalendarState, error)
@@ -555,7 +562,6 @@ type SettingsStore interface {
 	CompareAndSetMany(ctx context.Context, expected map[string]string, values map[string]string, guards map[string]string) (bool, error)
 	Get(ctx context.Context, key string) (string, error)
 	GetMany(ctx context.Context, keys []string) (map[string]string, error)
-	MatchesInTx(ctx context.Context, tx Tx, expected map[string]string) (bool, error)
 	RemoveChannelsBulk(ctx context.Context, projectID string, values map[string]string, webhookIDs []string, removeDiscordAuthorization bool) error
 	RemoveDiscordChannel(ctx context.Context, projectID string, values map[string]string) error
 	Set(ctx context.Context, key string, value string) error
@@ -820,7 +826,6 @@ type ThreadInputStore interface {
 	ReleaseExpiredEditHolds(ctx context.Context) ([]models.ThreadInput, error)
 	RenewEditHold(ctx context.Context, id string, tokens ...string) error
 	RequeuePendingSteering(ctx context.Context, ids []string, runExecutionID string) ([]models.ThreadInput, error)
-	RequeuePendingSteeringForExecution(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error)
 	CloseWorkerSteering(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error)
 	RestorePreparedSteering(ctx context.Context, ids []string, runExecutionID string, expectedTurnID string) error
 	RetireAttachmentSessionIfUnowned(ctx context.Context, sessionID string) (retired bool, err error)
@@ -881,16 +886,7 @@ type XAuthStore interface {
 	CountByProject(ctx context.Context, projectID string) (int, error)
 	Create(ctx context.Context, u *models.XAuthorizedUser) error
 	Delete(ctx context.Context, projectID string, id string) error
-	FirstAuthorizedProject(ctx context.Context, userID string) (string, error)
-	IsAuthorized(ctx context.Context, projectID string, userID string) (bool, error)
 	ListByProject(ctx context.Context, projectID string) ([]models.XAuthorizedUser, error)
-}
-
-// XInboundReceiptStore persists inbound X mention claims.
-type XInboundReceiptStore interface {
-	Claim(ctx context.Context, tweetID string, projectID string, now time.Time, lease time.Duration) (XReceiptClaim, error)
-	CompleteWithHandoff(ctx context.Context, tweetID string, token string, taskID *string, persist func(Tx) error) (alreadyHandedOff bool, err error)
-	Release(ctx context.Context, tweetID string, token string) error
 }
 
 // XTaskContextStore persists X reply context for tasks.
@@ -898,10 +894,4 @@ type XTaskContextStore interface {
 	GetByTaskID(ctx context.Context, taskID string) (*models.XTaskContext, error)
 	Upsert(ctx context.Context, v *models.XTaskContext) error
 	UpsertInTx(ctx context.Context, tx Tx, v *models.XTaskContext) error
-}
-
-// XUserProjectStore persists per-user X project selection.
-type XUserProjectStore interface {
-	GetUserProject(ctx context.Context, userID string) (string, error)
-	SetUserProject(ctx context.Context, userID string, projectID string) error
 }

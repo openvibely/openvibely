@@ -89,6 +89,10 @@ type liveCommand struct {
 	Action *remote.Action `json:"action,omitempty"`
 }
 
+func (cmd liveCommand) nonProjectScoped() bool {
+	return cmd.Op == "account_usage" || cmd.Op == "organization" || cmd.Op == "worker_capacity"
+}
+
 // One-shot reads authorize inside the worker so a remote lookup cannot
 // block streaming or the connection loop. Access changes cancel the read.
 func (cmd liveCommand) oneShotRead() bool {
@@ -369,7 +373,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					defer stop()
 					pickerOrder.Lock()
 					defer pickerOrder.Unlock()
-					err := h.saveLiveTaskModel(saveCtx, cmd)
+					err := h.saveLiveTaskModel(models.WithUserAction(saveCtx), cmd)
 					var status *echo.HTTPError
 					denied := errors.Is(err, authz.ErrDenied) || (errors.As(err, &status) && status.Code == http.StatusForbidden)
 					send(liveFrame{ID: cmd.ID, Event: "task_model_saved", Data: map[string]bool{"ok": err == nil, "denied": denied}})
@@ -431,7 +435,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		projectChanges = projectWatch.C()
 	}
 	if h.organizationSvc != nil {
-		userWatch = h.organizationSvc.Watch(principal.UserID)
+		userWatch = h.organizationSvc.WatchMembership(principal.UserID, principal.OrgID)
 		defer userWatch.Close()
 		userChanges = userWatch.C()
 	}
@@ -442,7 +446,10 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		projects := map[string]bool{}
 		all := false
 		for _, sub := range subscriptions {
-			if sub.command.Op == "account_usage" {
+			if sub.command.Op == "worker_capacity" {
+				all = true
+			}
+			if sub.command.nonProjectScoped() {
 				continue
 			}
 			projects[sub.command.ProjectID] = true
@@ -475,7 +482,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		}
 		for id, subscription := range subscriptions {
 			cmd := subscription.command
-			if !all && !projects[cmd.ProjectID] && !models.IsAggregateProject(cmd.ProjectID) {
+			if cmd.Op != "worker_capacity" && !all && !projects[cmd.ProjectID] && !models.IsAggregateProject(cmd.ProjectID) {
 				continue
 			}
 			if cmd.oneShotRead() || !h.liveSubscriptionAllowed(ctx, cmd) {
@@ -533,7 +540,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	notifyServers := func() {
 		// Refresh in the existing board worker, retaining the viewer's sort and scope.
 		for _, sub := range subscriptions {
-			if sub.command.TaskState {
+			if sub.command.TaskState || sub.command.Op == "worker_capacity" {
 				sub.command.invalidateTasks("task_scope")
 			}
 		}
@@ -721,7 +728,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription limit reached"})
 				continue
 			}
-			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "execution_discovery" && cmd.Op != "computer" && cmd.Op != "account_usage" && cmd.Op != "page" && !cmd.oneShotRead() {
+			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "execution_discovery" && cmd.Op != "computer" && !cmd.nonProjectScoped() && cmd.Op != "page" && !cmd.oneShotRead() {
 				return nil
 			}
 			if !authorized() {
@@ -731,12 +738,13 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			// Existing subscriptions remain registered throughout this check.
 			if projectWatch != nil {
 				projects := map[string]bool{}
-				if cmd.Op != "account_usage" {
+				if !cmd.nonProjectScoped() {
 					projects[cmd.ProjectID] = true
 				}
-				all := models.IsAggregateProject(cmd.ProjectID)
+				all := cmd.Op == "worker_capacity" || models.IsAggregateProject(cmd.ProjectID)
 				for _, sub := range subscriptions {
-					if sub.command.Op == "account_usage" {
+					all = all || sub.command.Op == "worker_capacity"
+					if sub.command.nonProjectScoped() {
 						continue
 					}
 					projects[sub.command.ProjectID] = true
@@ -764,7 +772,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
 					continue
 				}
-			} else if cmd.Op != "account_usage" && !cmd.oneShotRead() {
+			} else if !cmd.nonProjectScoped() && !cmd.oneShotRead() {
 				visible[cmd.ProjectID] = true
 			}
 			if cmd.Op == "live" && !cmd.LocalOnly && cmd.PromptTaskIDs != nil {
@@ -782,6 +790,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				if cmd.TaskState {
 					cmd.updates = make(chan events.TaskEvent, 256)
 					cmd.resync = make(chan taskSortPreferences, 1)
+				} else {
+					// The inspector also needs the actor, but only for its single task.
+					cmd.updates = make(chan events.TaskEvent, 8)
 				}
 			}
 			if cmd.Op == "live" && cmd.AlertBadge && !cmd.TaskOnly && !cmd.LocalOnly && h.alertSvc != nil {
@@ -790,6 +801,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			if cmd.Op == "live" && cmd.TaskID != "" && cmd.Timing && !cmd.LocalOnly {
 				cmd.timingChanged = make(chan struct{}, 1)
 				cmd.signalTiming()
+			}
+			if cmd.Op == "worker_capacity" {
+				cmd.changed = make(chan struct{}, 1)
 			}
 			subctx, stop := context.WithCancel(ctx)
 			subscription := &liveSubscription{stop: stop, command: cmd}
@@ -831,6 +845,25 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 						}
 					} else {
 						emit(liveFrame{Event: "done", Data: result})
+					}
+				} else if cmd.Op == "worker_capacity" {
+					h.streamWorkerCapacity(subctx, cmd, emit)
+				} else if cmd.Op == "organization" {
+					joins := h.organizationSvc.WatchJoins(principal.OrgID)
+					defer joins.Close()
+					if !emit(liveFrame{Event: "subscribed"}) {
+						return
+					}
+					for {
+						select {
+						case <-subctx.Done():
+							return
+						case <-joins.C():
+							joins.Drain()
+							if !h.liveSubscriptionAllowed(subctx, cmd) || !emit(liveFrame{Event: "invitation_accepted"}) {
+								return
+							}
+						}
 					}
 				} else if cmd.Op == "execution_discovery" {
 					h.streamDiscovery(subctx, cmd, emit)
@@ -902,7 +935,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}()
 			}
 			var snapshot any
-			if h.updateCoordinator != nil && h.updateCoordinator.Visible() {
+			if h.updateCoordinator != nil && h.updateCoordinator.Visible() && h.requireServerAdmin(ctx) == nil {
 				snapshot = h.updateCoordinator.Snapshot()
 			}
 			encoded, _ := json.Marshal(snapshot)
@@ -958,7 +991,10 @@ func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) b
 	if cmd.Op == "execution_discovery" {
 		return h.execRepo != nil && cmd.TaskID == "" && !cmd.LocalOnly
 	}
-	if cmd.Op == "account_usage" {
+	if cmd.Op == "worker_capacity" {
+		return cmd.ProjectID == "" && cmd.TaskID == "" && !cmd.LocalOnly && h.workerSvc != nil && h.requireServerAdmin(ctx) == nil
+	}
+	if cmd.nonProjectScoped() {
 		if h.organizationSvc == nil {
 			return false
 		}
@@ -966,8 +1002,11 @@ func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) b
 		if !ok {
 			return false
 		}
+		if cmd.Op == "organization" && (principal.OrgID == "" || cmd.ProjectID != "" || cmd.LocalOnly) {
+			return false
+		}
 		user, err := h.organizationSvc.Store.UserByID(ctx, principal.UserID)
-		return err == nil && user != nil && !user.Disabled && user.IsOrgAdmin()
+		return err == nil && user != nil && !user.Disabled && user.IsOrgAdmin() && (cmd.Op != "organization" || user.OrgID == principal.OrgID)
 	}
 
 	if cmd.ProjectID == "" || h.projectRepo == nil {
@@ -1131,7 +1170,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		// Repository tabs can cover multiple copies while Chat belongs to one
 		// concrete project. Receive those copies' events and filter below, just
 		// as for task events, instead of subscribing to the synthetic tab ID.
-		if hubInputs || models.IsSharedProjectID(cmd.ProjectID) {
+		if hubInputs || models.IsSharedProjectID(cmd.ProjectID) || (cmd.AlertBadge && cmd.ProjectID == models.AllProjectsID) {
 			chats, err = h.chatBroadcaster.Subscribe()
 		} else {
 			chats, err = h.chatBroadcaster.SubscribeProject(cmd.ProjectID)
@@ -1268,6 +1307,42 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if (ev.Type == events.AccountUsageUpdated && cmd.Op != "account_usage") || (models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID]) {
 				continue
 			}
+			// Keep status updates visible to all project members. Only the sidebar
+			// and the peer relay need the signed-in user's toast preference.
+			if ev.Type == events.TaskStatusChanged && models.IsTerminalStatus(models.TaskStatus(ev.Status)) && ev.RemoteUserID == "" && (cmd.AlertBadge || cmd.LocalOnly) && h.alertSvc != nil {
+				following, err := h.alertSvc.TaskSubscribed(ctx, ev.TaskID)
+				ev.ShowTaskToast = err == nil && following
+			}
+			if ev.Type == events.MentionToast {
+				// Only the active sidebar and authenticated peer relay receive toasts.
+				if !cmd.AlertBadge && !cmd.LocalOnly {
+					continue
+				}
+				p, ok := models.PrincipalFromContext(ctx)
+				if !ok || p.UserID == "" {
+					continue
+				}
+				if ev.RemoteUserID != "" {
+					if ev.RemoteUserID != p.UserID {
+						continue
+					}
+				} else {
+					if ev.MentionRecipient != p.UserID || h.alertSvc == nil {
+						continue
+					}
+					// Recheck access and read the title only on the recipient's stream.
+					a, err := h.alertSvc.GetByID(ctx, ev.ProjectID, ev.AlertID)
+					if err != nil || a == nil || a.IsRead || a.TaskID == nil || a.Source != "task_mention" {
+						continue
+					}
+					ev.AlertTitle = a.Title
+				}
+				cmd.signalBadge()
+				if !send(liveFrame{Event: string(ev.Type), Data: ev}) {
+					return
+				}
+				continue
+			}
 			if ev.Type == events.GitActionChanged {
 				// Keep the typed event for the delivery-time project visibility check.
 				if (ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) && (cmd.LocalOnly || cmd.TaskID == "" || cmd.TaskID == ev.TaskID) && !send(liveFrame{Event: string(ev.Type), Data: ev}) {
@@ -1279,17 +1354,22 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				continue
 			}
 			if ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx) {
-				if ev.Type == events.AlertCreated {
+				if ev.Type == events.AlertCreated || strings.HasPrefix(string(ev.Type), "task_") {
 					cmd.signalBadge()
 				}
-				if cmd.updates != nil && ev.TaskID != "" && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
+				single := ev.TaskID != "" && (!cmd.paneInspector() || cmd.TaskID == ev.TaskID)
+				bulk := ev.Type == events.TaskProjectionChanged && len(ev.TaskIDs) > 0
+				if cmd.updates != nil && (single || bulk) && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
 					select {
 					case cmd.updates <- ev:
-						if ev.Type == events.TaskMerged {
+						if ev.Type == events.TaskMerged && cmd.TaskState {
 							continue
 						}
 					default:
-						cmd.invalidateTasks("task_loss")
+						select {
+						case cmd.taskLoss <- struct{}{}:
+						default:
+						}
 					}
 				} else if !cmd.paneInspector() || ev.TaskID == "" || ev.TaskID == cmd.TaskID {
 					cmd.invalidateTasks(string(ev.Type))
@@ -1313,15 +1393,25 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if cmd.LocalOnly && ev.RemoteUserID != "" {
 				continue
 			}
+			// All-project badge subscriptions need invalidation, not other projects' chat frames.
+			if cmd.AlertBadge && !cmd.LocalOnly && cmd.ProjectID == models.AllProjectsID && ev.ProjectID != models.AllProjectsID {
+				if ev.Type == events.ChatUserInputRequested || ev.ChangesExecutions() {
+					cmd.signalBadge()
+				}
+				continue
+			}
 			if hubInputs && ev.ProjectID != models.AllProjectsID && ev.Type != events.ChatUserInputRequested && ev.Type != events.ChatUserInputResolved {
 				// Let peers discover project chats without forwarding their transcript.
-				if ev.ChangesExecutions() && !send(liveFrame{Event: "execution_change", Data: events.ChatEvent{ProjectID: ev.ProjectID}}) {
+				if ev.ChangesExecutions() && !send(liveFrame{Event: "execution_change", Data: events.ChatEvent{ActorUserID: ev.ActorUserID, ProjectID: ev.ProjectID}}) {
 					return
 				}
 				continue
 			}
 			if models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID] {
 				continue
+			}
+			if ev.Type == events.ChatUserInputRequested || ev.ChangesExecutions() {
+				cmd.signalBadge()
 			}
 			frame := liveFrame{Event: string(ev.Type), Data: ev}
 			if !cmd.LocalOnly && cmd.ProjectID == ev.ProjectID && !ev.IsTaskFollowup && ev.ExecID != "" && (ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) {

@@ -92,7 +92,7 @@ func TestBaseIncludesBuiltInThemeSystem(t *testing.T) {
 		"[data-ov-theme-layer=\"custom\"] .card.task-selected {\noutline: none;\nbackground: transparent !important;\nbox-shadow: none;\nborder-color: var(--ov-text) !important;\n}",
 		`[data-ov-theme-layer="custom"] .category-drop-zone,`,
 		`[data-ov-theme-layer="custom"] .category-drop-zone.drag-over,`,
-		`[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: var(--ov-selection-bg) !important; }`,
+		`[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: transparent !important; }`,
 		`[data-ov-theme-layer="custom"] #schedule-timeline-container { background-color: var(--ov-surface) !important; border-color: var(--ov-border) !important; }`, `[data-ov-theme-layer="custom"] #schedule-content .bg-indigo-600 { background-color: var(--ov-schedule-task-bg) !important; }`,
 		`[data-ov-theme-layer="custom"] #schedule-content .border-indigo-500 { border-color: var(--ov-schedule-task-border) !important; }`,
 		`[data-ov-theme-layer="custom"] .chat-bubble-user-msg,`,
@@ -123,7 +123,9 @@ func TestBaseIncludesBuiltInThemeSystem(t *testing.T) {
 		`[data-ov-theme-layer="custom"] .btn-error{--ov-btn-bg:var(--ov-error);--ov-btn-fg:var(--ov-error-foreground);`,
 		`[data-ov-theme-layer="custom"] .btn:not(.btn-link):not(.btn-ghost):not(.btn-outline),`,
 		`background:var(--ov-btn-bg,var(--ov-surface-raised))!important;`,
-		`background:var(--ov-btn-hover-bg,var(--ov-hover-bg))!important;`,
+		`--ov-filled-hover-bg:color-mix(in srgb,var(--ov-btn-hover-bg,var(--ov-hover-bg)) 90%,black);`,
+		`background:var(--ov-filled-hover-bg)!important;`,
+		`border-color:var(--ov-btn-hover-border,var(--ov-filled-hover-bg))!important;`,
 		`[data-ov-theme-layer="custom"] .btn-outline:hover:not(:disabled):not(.btn-disabled){background:var(--ov-btn-hover-bg,var(--ov-button-hover-bg))!important;`,
 	} {
 		if !strings.Contains(html, fragment) {
@@ -173,7 +175,7 @@ func TestBaseIncludesBuiltInThemeSystem(t *testing.T) {
 		t.Fatal("imported-theme chat input should use the same subtle border as chat bubbles")
 	}
 	dropzoneBaseline := strings.Index(html, `[data-ov-theme-layer="custom"] .task-drop-zone { border-color: transparent !important; }`)
-	dropzoneDragOver := strings.Index(html, `[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: var(--ov-selection-bg) !important; }`)
+	dropzoneDragOver := strings.Index(html, `[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: transparent !important; }`)
 	if dropzoneBaseline < 0 || dropzoneDragOver < 0 || dropzoneDragOver < dropzoneBaseline {
 		t.Fatal("imported-theme task dropzone drag-over border must override the transparent baseline while preserving dashed geometry")
 	}
@@ -467,7 +469,7 @@ func TestVSCodeThemeAttributionDocumentsFallbackRules(t *testing.T) {
 	}
 }
 
-func TestSidebarSettingsLinkIsInFooter(t *testing.T) {
+func TestSidebarSettingsLinkIsInUserMenu(t *testing.T) {
 	var buf bytes.Buffer
 	if err := Sidebar([]models.Project{}, "project-1").Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render Sidebar: %v", err)
@@ -485,12 +487,15 @@ func TestSidebarSettingsLinkIsInFooter(t *testing.T) {
 		t.Fatal("Settings link must not be rendered in the main navigation list")
 	}
 	footer := html[footerStart:]
-	if !strings.Contains(footer, `data-settings-entry data-nav-base="/settings"`) || !strings.Contains(footer, `<span class="sidebar-text">Settings</span>`) {
-		t.Fatal("Settings link must be rendered in the sidebar footer")
+	_, menu, ok := strings.Cut(footer, `id="sidebar-user-menu"`)
+	if !ok {
+		t.Fatal("missing user menu")
 	}
-	userMenu := strings.Index(footer, `id="sidebar-user-menu"`)
-	userMenuEnd := strings.Index(footer[userMenu:], `</ul>`)
-	if strings.Contains(footer[userMenu:userMenu+userMenuEnd], `data-settings-entry data-nav-base="/settings"`) {
-		t.Fatal("Settings link must not be rendered inside the footer user menu")
+	menu, _, _ = strings.Cut(menu, "</ul>")
+	for _, item := range []string{`id="account-menu-avatar"`, `id="account-menu-membership"`, `Personal account`, `data-settings-entry data-nav-base="/settings"`, `Settings</a>`, `Create organization`, `Manage organization`, `id="sidebar-logout-label"`} {
+		_, menu, ok = strings.Cut(menu, item)
+		if !ok {
+			t.Fatalf("missing or misplaced user menu item %s", item)
+		}
 	}
 }

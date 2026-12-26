@@ -21,6 +21,14 @@ type fixtures struct{ db *sql.DB }
 // New uses the same writable database as the test's stores. The caller owns it.
 func New(db *sql.DB) storefixture.Fixtures { return &fixtures{db: db} }
 
+func (f *fixtures) SeedOrganizationOwner(ctx context.Context, orgID, userID string) error {
+	if _, err := f.db.ExecContext(ctx, `INSERT INTO organizations(id,name) VALUES(?,?)`, orgID, orgID); err != nil {
+		return err
+	}
+	_, err := f.db.ExecContext(ctx, `INSERT INTO org_memberships(org_id,user_id,role) VALUES(?,?,'owner')`, orgID, userID)
+	return err
+}
+
 func (f *fixtures) setTime(ctx context.Context, query, id string, at time.Time) error {
 	result, err := f.db.ExecContext(ctx, query, at.UTC().Format("2006-01-02 15:04:05.999999999"), id)
 	if err != nil {
@@ -85,6 +93,25 @@ func (f *fixtures) SetLegacyAgentName(ctx context.Context, id, name string) erro
 	if err == nil && n == 0 {
 		return persistence.ErrNotFound
 	}
+	return err
+}
+
+func (f *fixtures) AgeChannelDelivery(ctx context.Context, id string, seconds int) error {
+	_, err := f.db.ExecContext(ctx, `UPDATE channel_deliveries SET
+		expires=CASE WHEN state='sending' THEN expires-? ELSE expires END,
+		due=CASE WHEN state='retry' THEN due-? ELSE due END WHERE id=?`, seconds, seconds, id)
+	return err
+}
+
+func (f *fixtures) ChannelDeliveryState(ctx context.Context, id string) (string, error) {
+	var state string
+	err := f.db.QueryRowContext(ctx, `SELECT state FROM channel_deliveries WHERE id=?`, id).Scan(&state)
+	return state, err
+}
+
+func (f *fixtures) SeedMigratedChannelConnection(ctx context.Context, provider, scope, account string) error {
+	_, err := f.db.ExecContext(ctx, `INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,legacy)
+		VALUES(?,?,'organization','default',?,?,?,?,0,1)`, "legacy:"+provider, provider, scope, account, provider, "settings:"+provider)
 	return err
 }
 
@@ -450,6 +477,10 @@ func (f *fixtures) SeedTelegramAuthorizedUsers(ctx context.Context, users []mode
 
 func (f *fixtures) SetProjectDefault(ctx context.Context, id string, value bool) error {
 	_, err := f.db.ExecContext(ctx, `UPDATE projects SET is_default=? WHERE id=?`, value, id)
+	return err
+}
+func (f *fixtures) ExpireXCosts(ctx context.Context, connection string) error {
+	_, err := f.db.ExecContext(ctx, `UPDATE x_cost SET at=unixepoch()-86401 WHERE connection=?`, connection)
 	return err
 }
 func (f *fixtures) FailXTaskOriginWrites(ctx context.Context) error {

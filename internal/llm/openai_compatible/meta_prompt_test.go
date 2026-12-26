@@ -34,6 +34,8 @@ func TestCompatibleFamilySystemPromptOnWire(t *testing.T) {
 		{name: "hook", operation: llmcontracts.OperationDirect, hook: true, model: "muse-ember-1.1"},
 		{name: "other-model", operation: llmcontracts.OperationTask, model: "deepseek-v4"},
 		{name: "gpt-task", operation: llmcontracts.OperationTask, model: "gpt-6.2-sol"},
+		{name: "opus56-dotted", operation: llmcontracts.OperationTask, model: "claude-opus-5.6"},
+		{name: "opus56-hyphenated", operation: llmcontracts.OperationStreaming, followup: true, model: "claude-opus-5-6"},
 		{name: "claude-followup", operation: llmcontracts.OperationStreaming, followup: true, model: "claude-opus-5.5"},
 		{name: "gemini-task", operation: llmcontracts.OperationTask, model: "gemini-4-neon"},
 		{name: "gemini-followup", operation: llmcontracts.OperationStreaming, followup: true, model: "gemini-4-neon"},
@@ -43,11 +45,12 @@ func TestCompatibleFamilySystemPromptOnWire(t *testing.T) {
 		{name: "hydrogen-skipped", operation: llmcontracts.OperationTask, model: "gemini-4-hydrogen", enabled: true, skip: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var system string
+			var system, wireModel string
 			calls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				var body struct {
+					Model    string `json:"model"`
 					Messages []struct {
 						Role    string          `json:"role"`
 						Content json.RawMessage `json:"content"`
@@ -58,6 +61,7 @@ func TestCompatibleFamilySystemPromptOnWire(t *testing.T) {
 					w.WriteHeader(400)
 					return
 				}
+				wireModel = body.Model
 				for _, m := range body.Messages {
 					if m.Role == "system" {
 						if err := json.Unmarshal(m.Content, &system); err != nil {
@@ -75,6 +79,10 @@ func TestCompatibleFamilySystemPromptOnWire(t *testing.T) {
 			}
 			_, err := New(nil, nil).Call(context.Background(), req, t.TempDir())
 			require.NoError(t, err)
+			if tc.model == "claude-opus-5.6" || tc.model == "claude-opus-5-6" {
+				require.Equal(t, tc.model, wireModel)
+				require.Contains(t, system, "The training of Opus 5.6 included measures")
+			}
 			if tc.model == "gemini-4-hydrogen" {
 				require.Equal(t, tc.enabled && !tc.skip, strings.Contains(system, "<efficient_code_reading>"))
 			}

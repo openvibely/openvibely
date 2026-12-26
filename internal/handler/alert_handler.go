@@ -153,7 +153,7 @@ func parseAlertProcessingState(value string) models.AlertProcessingState {
 // bounded summaries and never embed body/metadata, so this endpoint is the only
 // place the full detail is loaded, on demand, for one opened notification.
 func (h *Handler) GetAlertDetail(c echo.Context) error {
-	ctx := c.Request().Context()
+	ctx := h.projectRuntimePrincipalContext(c.Request().Context())
 	currentProjectID, _ := h.getCurrentProjectID(c)
 	alert, err := h.alertSvc.GetByID(ctx, currentProjectID, c.Param("id"))
 	if err != nil {
@@ -168,10 +168,27 @@ func (h *Handler) GetAlertDetail(c echo.Context) error {
 	return render(c, http.StatusOK, pages.AlertDetailWithState(*alert, state, options))
 }
 
+func (h *Handler) DownloadAlertAttachment(c echo.Context) error {
+	project, err := h.getCurrentProjectID(c)
+	if err != nil || project == "" || models.IsAggregateProject(project) {
+		return echo.NewHTTPError(http.StatusNotFound, "attachment not found")
+	}
+	args := fileReadArgs{Kind: fileKindAlertAttachment, ID: c.Param("id"), ProjectID: project}
+	file, err := h.storedFile(c.Request().Context(), args)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusNotFound, "attachment not found")
+	}
+	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
+	c.Response().Header().Set("Content-Security-Policy", "sandbox")
+	c.Response().Header().Set("Cache-Control", "private, no-store")
+	return h.serveStoredFile(c, args, file)
+}
+
 // alertSummaryFromAlert projects a full alert onto the bounded summary shape the
 // list renders. Body and metadata are intentionally dropped.
 func alertSummaryFromAlert(a *models.Alert) models.AlertSummary {
 	return models.AlertSummary{
+		PageInstanceID:       a.PageInstanceID,
 		ID:                   a.ID,
 		ProjectID:            a.ProjectID,
 		Scope:                a.Scope,
@@ -229,7 +246,10 @@ func (h *Handler) setAlertDecision(c echo.Context, state models.AlertDecisionSta
 	ctx := c.Request().Context()
 	projectID, _ := h.getCurrentProjectID(c)
 	args := alertMutationArgs{ProjectID: projectID, AlertID: c.Param("id"), Operation: "decision", State: state}
-	if revision := c.FormValue("publication_revision"); revision != "" {
+	if key := c.FormValue("followup_revision"); key != "" && state == models.AlertDecisionApproved {
+		args.Operation = "follow_up"
+		args.Revision = key
+	} else if revision := c.FormValue("publication_revision"); revision != "" {
 		args.Operation = "publication"
 		args.Revision = revision
 		args.PublicationAction = c.FormValue("publication_action")
@@ -240,6 +260,9 @@ func (h *Handler) setAlertDecision(c echo.Context, state models.AlertDecisionSta
 		}
 	}
 	if err := h.mutateAlert(ctx, args); err != nil {
+		if args.Operation == "follow_up" {
+			return echo.NewHTTPError(http.StatusConflict, "Follow-up unavailable. Refresh Alerts and check whether the source task is still available and unmerged.")
+		}
 		if args.Operation == "publication" {
 			if args.PublicationAction == "regenerate" {
 				return echo.NewHTTPError(http.StatusConflict, "Could not queue regeneration. Any existing approval may still lead to delivery. Refresh Alerts to check the draft and retry.")

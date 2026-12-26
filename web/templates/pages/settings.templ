@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"net/url"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"sort"
 	"strings"
@@ -46,7 +47,19 @@ func channelCardMatchesFilters(view ChannelsSettingsView, channelType string, co
 	}
 }
 
+type XAccountCard struct {
+	TargetConnectionID string
+	RequiresReconnect bool
+	Selection string
+	Status service.XConnectionStatus
+}
+
+func XAccountSelection(id string, revision int64) string {
+	return fmt.Sprintf("channel:x:%d:%s", revision, id)
+}
+
 type channelSettingsCard struct {
+	X XAccountCard
 	Kind    string
 	Name    string
 	Webhook models.WebhookEndpoint
@@ -67,12 +80,16 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 	if channelCardMatchesFilters(view, "outbound_targets", len(view.ChannelTargets) > 0, len(view.ChannelTargets) > 0, "Outbound Message Targets send_message Slack Telegram Email Discord X") {
 		cards = append(cards, channelSettingsCard{Kind: "outbound_targets", Name: "Outbound Message Targets"})
 	}
+	// Outbound targets gate all outbound sends, so they stay first in every sort order.
+	pinned := len(cards)
+	for _, account := range view.XAccounts {
+		cards = append(cards, channelSettingsCard{Kind: "x", Name: "X @" + account.Status.Username, X: account})
+	}
 	for _, fixed := range []struct {
 		kind    string
 		name    string
 		present bool
 	}{
-		{kind: "x", name: "X (formerly Twitter)", present: view.HasXChannel},
 		{kind: "github", name: "GitHub", present: view.HasGitHubChannel},
 		{kind: "slack", name: "Slack", present: view.HasSlackChannel},
 		{kind: "telegram", name: "Telegram Bot", present: view.HasTelegramChannel},
@@ -86,14 +103,15 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 	for _, webhook := range view.Webhooks {
 		cards = append(cards, channelSettingsCard{Kind: "webhook", Name: webhook.Name, Webhook: webhook})
 	}
-	sort.SliceStable(cards, func(i, j int) bool {
-		left, right := asciiFoldCardSortName(cards[i].Name), asciiFoldCardSortName(cards[j].Name)
+	sortable := cards[pinned:]
+	sort.SliceStable(sortable, func(i, j int) bool {
+		left, right := asciiFoldCardSortName(sortable[i].Name), asciiFoldCardSortName(sortable[j].Name)
 		if left == right {
-			left, right = cards[i].Name, cards[j].Name
+			left, right = sortable[i].Name, sortable[j].Name
 		}
 		if left == right {
-			left = cards[i].Kind + cards[i].Webhook.ID
-			right = cards[j].Kind + cards[j].Webhook.ID
+			left = sortable[i].Kind + sortable[i].Webhook.ID
+			right = sortable[j].Kind + sortable[j].Webhook.ID
 		}
 		if view.Sort == "name_desc" {
 			return left > right
@@ -335,30 +353,37 @@ templ settingsContent(view ChannelsSettingsView) {
 							@OutboundTargetsCard(view.CurrentProjectID, outboundTargetProjectSummary(view.ChannelTargets), view.SendMessageExplicitTargets)
 						}
 						if card.Kind == "x" {
-					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name="X (formerly Twitter)" data-card-select-id="channel:x" data-card-select-eligible="true" data-search-card data-search-text="X formerly Twitter mentions posts" onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal()" hidden?={ !channelCardMatchesFilters(view, "x", view.XStatus.Configured, view.XStatus.Connected, "X formerly Twitter mentions posts") }>
+					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal()" hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
 						<div class="card-body p-5">
 							<div class="flex items-start justify-between gap-3">
 								<div><h3 class="card-title">X (formerly Twitter)</h3><p class="text-sm opacity-60">Receive authorized mentions and post replies using X API v2.</p></div>
 								@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for X (formerly Twitter)", WrapperClass: "dropdown dropdown-end", MenuClass: "z-10 w-32", StopPropagation: true}) {
-										<li><button type="button" onclick="openXConfigModal()">Edit</button></li>
-										<li><button type="button" class="text-error" onclick="openDeleteChannelConfirm('X (formerly Twitter)', '/channels/x/remove', 'POST')">Delete</button></li>
+										<li><button type="button" class="text-error" data-channel-delete-name={ card.Name } data-channel-delete-method="POST" data-channel-delete-url={ "/channels/x/remove?project_id=" + url.QueryEscape(view.CurrentProjectID) + "&selection=" + url.QueryEscape(card.X.Selection) } onclick="openDeleteChannelConfirmFromButton(this)">Delete</button></li>
 									}
 							</div>
 							<div class="mt-3 flex gap-2">
 								<span class="badge badge-sm badge-outline">Global</span>
- if view.XStatus.Connected {
-									<span class="badge badge-success">Connected</span>
-							} else if view.XStatus.Configured {
-								<span class="badge badge-warning">Configured, polling offline</span>
+							if card.X.RequiresReconnect {
+								<span class="badge badge-warning">Reconnect required</span>
+							} else if card.X.Status.Connected {
+								<span class="badge badge-success">Connected</span>
+								if card.X.Status.Streaming {
+									<span class="badge badge-ghost">Streaming</span>
+								}
+								if card.X.Status.Polling {
+									<span class="badge badge-ghost">Polling</span>
+								}
+							} else if card.X.Status.Configured {
+								<span class="badge badge-warning">Configured, offline</span>
 							} else {
 								<span class="badge badge-ghost">Not configured</span>
 							}
-							if view.XStatus.Username != "" {
-								<span class="badge badge-ghost">{ "@" + view.XStatus.Username }</span>
+							if card.X.Status.Username != "" {
+								<span class="badge badge-ghost">{ "@" + card.X.Status.Username }</span>
 							}
 						</div>
-						if view.XStatus.LastError != "" {
-							<p class="text-xs text-warning mt-2">{ view.XStatus.LastError }</p>
+						if !card.X.RequiresReconnect && card.X.Status.LastError != "" {
+							<p class="text-xs text-warning mt-2">{ card.X.Status.LastError }</p>
 						}
 						</div>
 					</div>
@@ -699,7 +724,6 @@ templ settingsContent(view ChannelsSettingsView) {
 						data-webhook-project={ wh.ProjectID }
 						data-webhook-name={ wh.Name }
 						data-webhook-enabled={ fmt.Sprintf("%t", wh.Enabled) }
-						data-webhook-token={ wh.PathToken }
 						data-card-select-id={ wh.ID }
 						data-card-select-eligible="true"
 						onclick={ templ.ComponentScript{Call: fmt.Sprintf("if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openWebhookEditModal('%s')", wh.ID)} }
@@ -757,9 +781,6 @@ templ settingsContent(view ChannelsSettingsView) {
 										<span class="badge badge-sm badge-ghost">Disabled</span>
 									}
 								</div>
-								<div class="mt-2" onclick="event.stopPropagation()">
-									<button type="button" class="btn btn-xs" disabled?={ view.webhookURLUnavailable(wh.ProjectID) } onclick={ templ.ComponentScript{Call: fmt.Sprintf("copyWebhookEndpointUrl('%s', this)", wh.ID)} }>Copy URL</button>
-								</div>
 							<div id={ "webhook-test-" + wh.ID } class="mt-2"></div>
 						</div>
 					</div>
@@ -777,7 +798,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						</div>
 					</div>
 				}
-			@OutboundTargetsModal(view.CurrentProjectID, view.ChannelTargets, view.SendMessageExplicitTargets)
+			@OutboundTargetsModal(view.CurrentProjectID, view.ChannelTargets, view.XAccounts, view.SendMessageExplicitTargets)
 			<dialog id="delete_channel_confirm_modal" class="modal">
 				<div class="modal-box">
 					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeDeleteChannelConfirm()" aria-label="Close delete confirmation">
@@ -800,29 +821,9 @@ templ settingsContent(view ChannelsSettingsView) {
 				<div class="modal-box max-w-2xl">
 					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeXConfigModal()" aria-label="Close X configuration"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
 					<h3 class="font-bold text-lg mb-2">Configure X (formerly Twitter)</h3>
-					<div class="alert alert-info text-sm mb-4"><span>Requires an X developer app with OAuth 1.0a user authentication and read/write permissions. Mention polling and posting remain subject to your X API access tier. OpenVibely cannot create or upgrade provider credentials.</span></div>
-					<form method="post" action={ "/channels/x/configure?project_id=" + view.CurrentProjectID } hx-post={ "/channels/x/configure?project_id=" + view.CurrentProjectID } hx-swap="none" class="space-y-3">
-						<input type="hidden" name="project_id" value={ view.CurrentProjectID }/>
-						<div class="grid md:grid-cols-2 gap-3">
-							<label class="form-control"><span class="label-text">Consumer key</span><input class="input input-bordered" type="password" name="x_consumer_key" autocomplete="off" placeholder="Leave blank to preserve existing"/></label>
-							<label class="form-control"><span class="label-text">Consumer secret</span><input class="input input-bordered" type="password" name="x_consumer_secret" autocomplete="off" placeholder="Leave blank to preserve existing"/></label>
-							<label class="form-control"><span class="label-text">Access token</span><input class="input input-bordered" type="password" name="x_access_token" autocomplete="off" placeholder="Leave blank to preserve existing"/></label>
-							<label class="form-control"><span class="label-text">Access token secret</span><input class="input input-bordered" type="password" name="x_access_token_secret" autocomplete="off" placeholder="Leave blank to preserve existing"/></label>
-						</div>
-						<label class="form-control"><span class="label-text">Poll interval (seconds)</span><input class="input input-bordered" type="number" min="15" max="300" name="x_poll_interval_seconds" value={ view.XPollIntervalSeconds } required/></label>
-					<label class="label cursor-pointer justify-start gap-3"><input
-	type="checkbox"
-	class="checkbox checkbox-primary"
-	name="x_send_responses"
-	value="true"
-	if view.XSendResponses {
-		checked
-	}
-/><span>Post assistant responses as replies</span></label>
-						<div class="flex items-center justify-between"><div><button type="button" class="btn btn-outline btn-sm" hx-post="/channels/x/test" hx-target="#x-test-feedback" hx-swap="innerHTML">Test connection</button><span id="x-test-feedback" class="ml-2"></span></div><div class="flex gap-2"><button type="button" class="btn btn-ghost" onclick="closeXConfigModal()">Cancel</button><button type="submit" class="btn btn-primary">Save X</button></div></div>
-					</form>
+					<div class="alert alert-info text-sm mb-4"><span>X requires OAuth 2.0 with PKCE. Ask an administrator to connect the account using the X OAuth setup API.</span></div>
 					<div class="divider">Authorized mention authors for this project</div>
-<p class="text-sm opacity-70">An administrator must verify the numeric X account ID before binding it to an application user. Authenticated runs use that user’s project permissions. Existing unbound entries must be replaced.</p>
+<p class="text-sm opacity-70">An administrator must verify the numeric X account ID before binding it to an application user. With login disabled, leave the application user ID blank to use the default local user. Verify the sender on each receiving X account.</p>
 					<form method="post" action="/channels/x/authorized-users" hx-post="/channels/x/authorized-users" hx-swap="none" class="flex gap-2">
 						if models.IsAggregateProject(view.CurrentProjectID) {
  <select name="project_id" class="select select-bordered" required aria-label="Project">
@@ -848,7 +849,7 @@ templ settingsContent(view ChannelsSettingsView) {
  if user.ApplicationUserID != "" {
  <span class="ml-2 text-xs">Application user: { user.ApplicationUserID }</span>
  } else {
- <span class="ml-2 text-xs">Unbound (auth-off only)</span>
+ <span class="ml-2 text-xs">Unbound — remove and add again</span>
  }
 							</span>
 							<button class="btn btn-ghost btn-xs text-error" hx-delete={ "/channels/x/authorized-users/" + user.ID + "?project_id=" + user.ProjectID } hx-swap="none">Delete</button>
@@ -1490,86 +1491,6 @@ templ settingsContent(view ChannelsSettingsView) {
 				button.setAttribute('aria-pressed', 'false');
 			}
 
-				function writeToClipboardWithFeedback(text, button, successMessage, failureMessage) {
-						if (!text) {
-							if (window.showToast) window.showToast(failureMessage || 'Nothing to copy', 'failed');
-							return;
-						}
-
-						function onCopySuccess() {
-							if (button) {
-								var original = button.textContent;
-								button.textContent = 'Copied';
-								setTimeout(function() { button.textContent = original; }, 1000);
-							}
-							if (window.showToast) window.showToast(successMessage || 'Copied to clipboard', 'completed');
-						}
-
-						function onCopyFailure() {
-							if (window.showToast) window.showToast(failureMessage || 'Failed to copy to clipboard', 'failed');
-						}
-
-						if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-							navigator.clipboard.writeText(text).then(onCopySuccess).catch(function() {
-								var textarea = document.createElement('textarea');
-								textarea.value = text;
-								textarea.setAttribute('readonly', '');
-								textarea.style.position = 'fixed';
-								textarea.style.opacity = '0';
-								document.body.appendChild(textarea);
-								textarea.select();
-								textarea.setSelectionRange(0, textarea.value.length);
-								try {
-									if (document.execCommand('copy')) {
-										onCopySuccess();
-									} else {
-										onCopyFailure();
-									}
-								} catch (e) {
-									onCopyFailure();
-								} finally {
-									document.body.removeChild(textarea);
-								}
-							});
-							return;
-						}
-
-						var fallbackTextarea = document.createElement('textarea');
-						fallbackTextarea.value = text;
-						fallbackTextarea.setAttribute('readonly', '');
-						fallbackTextarea.style.position = 'fixed';
-						fallbackTextarea.style.opacity = '0';
-						document.body.appendChild(fallbackTextarea);
-						fallbackTextarea.select();
-						fallbackTextarea.setSelectionRange(0, fallbackTextarea.value.length);
-						try {
-							if (document.execCommand('copy')) {
-								onCopySuccess();
-							} else {
-								onCopyFailure();
-							}
-						} catch (e) {
-							onCopyFailure();
-						} finally {
-							document.body.removeChild(fallbackTextarea);
-						}
-					}
-
-				function copyWebhookEndpointUrl(webhookID, button) {
-					var card = document.querySelector('[data-webhook-id="' + webhookID + '"]');
-					if (!card) {
-						if (window.showToast) window.showToast('Webhook URL not available', 'failed');
-						return;
-					}
-					var token = (card.getAttribute('data-webhook-token') || '').trim();
-					var url = webhookInboundURL(card.dataset.webhookProject, token);
-					if (!url) {
-						if (window.showToast) window.showToast('Webhook URL not available', 'failed');
-						return;
-					}
-					writeToClipboardWithFeedback(url, button, 'Webhook URL copied', 'Failed to copy webhook URL');
-				}
-
 				function webhookInboundURL(projectID, token) {
 					if (!projectID || !token) return '';
 					var owner = document.getElementById('webhook_project_owner');
@@ -1714,6 +1635,11 @@ templ settingsContent(view ChannelsSettingsView) {
 						const targetInput = form ? form.querySelector('input[name="target_id"]') : null;
 						const threadInput = form ? form.querySelector('input[name="thread_id"]') : null;
 						if (targetInput) {
+							const account = form.elements.x_account;
+							account.disabled = platform !== 'x';
+							account.required = platform === 'x';
+							account.classList.toggle('hidden', platform !== 'x');
+							targetInput.classList.toggle('hidden', platform === 'x');
 							if (platform === 'x') {
 								targetInput.value = 'me';
 								targetInput.readOnly = true;
@@ -1811,7 +1737,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						return input ? input.value : '';
 					}
 
-					function outboundTargetsAppendDraftFields(rowKey, id, platform, targetKind, name, targetID, threadID, isHome, defaultSubject) {
+					function outboundTargetsAppendDraftFields(rowKey, id, platform, targetKind, name, targetID, threadID, isHome, defaultSubject, connectionID) {
 						const fields = document.getElementById('outbound-targets-draft-fields');
 						if (!fields) return;
 						let group = outboundTargetsFindDraftGroup(rowKey);
@@ -1824,6 +1750,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						while (group.firstChild) group.removeChild(group.firstChild);
 						group.appendChild(outboundTargetsDraftInput('target_row_id', id));
 						group.appendChild(outboundTargetsDraftInput('target_platform', platform));
+						group.appendChild(outboundTargetsDraftInput('target_connection_id', connectionID));
 						group.appendChild(outboundTargetsDraftInput('target_kind', targetKind));
 						group.appendChild(outboundTargetsDraftInput('target_name', name));
 						group.appendChild(outboundTargetsDraftInput('target_target_id', targetID));
@@ -1887,6 +1814,13 @@ templ settingsContent(view ChannelsSettingsView) {
 						if (!rowKey || !group) return;
 						form.reset();
 						form.elements.platform.value = outboundTargetsDraftValue(group, 'target_platform');
+						if (form.elements.platform.value === 'x') {
+							const id = outboundTargetsDraftValue(group, 'target_connection_id');
+							if (id && id !== 'legacy:x') {
+								form.elements.x_account.value = id;
+								if (!form.elements.x_account.value) form.elements.x_account.value = '';
+							}
+						}
 						form.elements.target_kind.value = outboundTargetsDraftValue(group, 'target_kind') || 'channel';
 						form.elements.name.value = outboundTargetsDraftValue(group, 'target_name');
 						form.elements.target_id.value = outboundTargetsDraftValue(group, 'target_target_id');
@@ -1916,7 +1850,9 @@ templ settingsContent(view ChannelsSettingsView) {
 						const threadID = (form.elements.thread_id.value || '').trim();
 						const isHome = !!form.elements.is_home.checked;
 						const defaultSubject = (form.elements.default_subject.value || '').trim();
-						if (!platform || !targetID) return false;
+						const connectionID = platform === 'x' ? form.elements.x_account.value : '';
+						if (!platform || !targetID || (platform === 'x' && !connectionID)) return false;
+						const targetLabel = connectionID ? form.elements.x_account.selectedOptions[0].textContent : targetID;
 						if (isHome) {
 							document.querySelectorAll('#outbound-targets-draft-tbody tr[data-platform="' + platform + '"] .outbound-target-home-cell').forEach(function(cell) {
 								cell.innerHTML = '';
@@ -1934,15 +1870,15 @@ templ settingsContent(view ChannelsSettingsView) {
 							const row = document.createElement('tr');
 							row.setAttribute('data-outbound-target-draft-key', rowKey);
 							row.setAttribute('data-platform', platform);
-							row.innerHTML = outboundTargetsRenderDraftRow(rowKey, platform, targetKind, name, targetID, threadID, isHome);
+							row.innerHTML = outboundTargetsRenderDraftRow(rowKey, platform, targetKind, name, targetLabel, threadID, isHome);
 							tbody.appendChild(row);
-							outboundTargetsAppendDraftFields(rowKey, '', platform, targetKind, name, targetID, threadID, isHome, defaultSubject);
+							outboundTargetsAppendDraftFields(rowKey, '', platform, targetKind, name, targetID, threadID, isHome, defaultSubject, connectionID);
 							if (window.htmx && typeof window.htmx.process === 'function') window.htmx.process(row);
 						} else {
 							const id = outboundTargetsDraftValue(editingGroup, 'target_row_id');
 							editingRow.setAttribute('data-platform', platform);
-							editingRow.innerHTML = outboundTargetsRenderDraftRow(editingRowKey, platform, targetKind, name, targetID, threadID, isHome);
-							outboundTargetsAppendDraftFields(editingRowKey, id, platform, targetKind, name, targetID, threadID, isHome, defaultSubject);
+							editingRow.innerHTML = outboundTargetsRenderDraftRow(editingRowKey, platform, targetKind, name, targetLabel, threadID, isHome);
+							outboundTargetsAppendDraftFields(editingRowKey, id, platform, targetKind, name, targetID, threadID, isHome, defaultSubject, connectionID);
 							if (window.htmx && typeof window.htmx.process === 'function') window.htmx.process(editingRow);
 						}
 						resetOutboundTargetAddForm();
@@ -2128,13 +2064,13 @@ templ OutboundTargetsCard(currentProjectID string, summary persistence.ChannelTa
 	</div>
 }
 
-templ OutboundTargetsModal(currentProjectID string, targets []models.ChannelTarget, explicitAllowed bool) {
+templ OutboundTargetsModal(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool) {
 		<dialog id="outbound_targets_modal" data-project-id={ currentProjectID } class="modal" onclose="handleOutboundTargetsModalClose()">
 		<div class="modal-box max-w-5xl">
 			<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeOutboundTargetsModal()" aria-label="Close outbound message targets">
 				<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
-			@OutboundTargetsSection(currentProjectID, targets, explicitAllowed, "")
+			@OutboundTargetsSection(currentProjectID, targets, xAccounts, explicitAllowed, "")
 		</div>
 		<form method="dialog" class="modal-backdrop">
 			<button>close</button>
@@ -2142,15 +2078,26 @@ templ OutboundTargetsModal(currentProjectID string, targets []models.ChannelTarg
 	</dialog>
 }
 
-templ OutboundTargetsFragment(currentProjectID string, targets []models.ChannelTarget, explicitAllowed bool, notice string) {
-	@OutboundTargetsSection(currentProjectID, targets, explicitAllowed, notice)
+templ OutboundTargetsFragment(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string) {
+	@OutboundTargetsSection(currentProjectID, targets, xAccounts, explicitAllowed, notice)
 }
 
 templ OutboundTargetsCardFragment(currentProjectID string, summary persistence.ChannelTargetProjectSummary, explicitAllowed bool) {
 	@OutboundTargetsCard(currentProjectID, summary, explicitAllowed)
 }
 
-templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTarget, explicitAllowed bool, notice string) {
+func XTargetNames(accounts []XAccountCard) map[string]string {
+	names := make(map[string]string)
+	for _, account := range accounts {
+		if account.TargetConnectionID != "" {
+			names[account.TargetConnectionID] = "@" + account.Status.Username
+		}
+	}
+	return names
+}
+
+templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string) {
+		{{ xNames := XTargetNames(xAccounts) }}
 		<div id="outbound-targets-section" data-project-id={ currentProjectID }>
 			<div>
 				<div class="pr-10">
@@ -2162,7 +2109,7 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 					</svg>
 					<div>
 						<p class="font-semibold">Saved destinations for send_message</p>
-						<p class="text-xs opacity-80 mt-1">These saved destinations are available to the `send_message` chat tool. Use names like `slack:#ops`, `telegram:#alerts`, `discord:#ops`, or `email:#client`. Saved targets and Home targets are preferred first.</p>
+						<p class="text-xs opacity-80 mt-1">These saved destinations are available to the `send_message` chat tool. Use names like `slack:#ops`, `telegram:#alerts`, `discord:#ops`, `x:#announcements`, or `email:#client`. Saved targets and Home targets are preferred first.</p>
 						<p class="text-xs opacity-70 mt-1">Authorized Users control who can talk to OpenVibely. Outbound targets control where agents may send messages.</p>
 						<p class="text-xs opacity-70 mt-1">Authorized channel users/senders can also be direct recipients, such as authorized Email senders, Telegram numeric user IDs, or Slack/Discord user DMs. Other arbitrary unsaved targets require the project policy below.</p>
 					</div>
@@ -2199,6 +2146,18 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 					<span id="outbound-target-kind-fixed-label" class="hidden select select-bordered select-sm w-full pointer-events-none opacity-60 flex items-center text-sm"></span>
 				</div>
 				<input name="name" class="input input-bordered input-sm" placeholder="name, e.g. ops"/>
+				<select name="x_account" aria-label="X account" class="select select-bordered select-sm md:col-span-2 hidden" disabled>
+					if len(xNames) == 0 {
+						<option value="">Connect an X account first</option>
+					} else {
+						<option value="">Select X account</option>
+						for _, account := range xAccounts {
+							if account.TargetConnectionID != "" {
+								<option value={ account.TargetConnectionID } selected?={ len(xNames) == 1 }>{ xNames[account.TargetConnectionID] }</option>
+							}
+						}
+					}
+				</select>
 				<input name="target_id" class="input input-bordered input-sm md:col-span-2" placeholder="channel/chat/user ID or email" required/>
 				<input name="thread_id" class="input input-bordered input-sm" placeholder="thread/topic ID"/>
 				<label class="label cursor-pointer justify-start gap-2 py-0">
@@ -2243,7 +2202,15 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 											<span class="opacity-50">unnamed</span>
 										}
 									</td>
-									<td class="font-mono text-xs break-all">{ target.TargetID }</td>
+									<td class="font-mono text-xs break-all">
+										if target.Platform != "x" || models.IsAggregateProject(currentProjectID) {
+											{ target.TargetID }
+										} else if xNames[target.ConnectionID] != "" {
+											{ xNames[target.ConnectionID] }
+										} else {
+											<span class="text-warning">Select X account</span>
+										}
+									</td>
 									<td class="font-mono text-xs">{ target.ThreadID }</td>
 									<td class="outbound-target-home-cell">
 										if target.Home {
@@ -2274,6 +2241,7 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 										<div id={ "outbound-target-draft-fields-" + target.ID } data-outbound-target-draft-key={ target.ID }>
 										<input type="hidden" name="target_row_id" value={ target.ID }/>
 										<input type="hidden" name="target_platform" value={ target.Platform }/>
+										<input type="hidden" name="target_connection_id" value={ target.ConnectionID }/>
 										<input type="hidden" name="target_kind" value={ target.TargetKind }/>
 										<input type="hidden" name="target_name" value={ target.Name }/>
 										<input type="hidden" name="target_target_id" value={ target.TargetID }/>

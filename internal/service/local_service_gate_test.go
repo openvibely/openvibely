@@ -1,11 +1,12 @@
 package service
 
 import (
-	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
-	"github.com/stretchr/testify/require"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLocalPausedChannelsDoNotStart(t *testing.T) {
@@ -26,21 +27,6 @@ func TestLocalPausedChannelsDoNotStart(t *testing.T) {
 	telegram.SetStartGate(gate)
 	telegram.Start()
 	require.False(t, telegram.IsRunning())
-	x := &XService{}
-	x.SetStartGate(gate)
-	require.NoError(t, x.Start())
-	require.NoError(t, x.StartVerified(XUser{ID: "test"}))
-}
-
-func TestLocalXServiceCanRestartAfterPause(t *testing.T) {
-	_, svc, _, _, _, _, _ := setupXServiceTest(t)
-	svc.SetAPI(&fakeXAPI{me: XUser{ID: "bot"}})
-	require.NoError(t, svc.Start())
-	svc.Stop()
-	require.NoError(t, svc.Start())
-	require.True(t, svc.Status().Running)
-	require.NoError(t, svc.ctx.Err(), "restart must not reuse the canceled polling context")
-	svc.Stop()
 }
 
 func TestLocalTelegramPauseDrainsPollBeforeResume(t *testing.T) {

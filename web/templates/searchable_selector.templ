@@ -161,7 +161,9 @@ templ searchableSelectorScript() {
 				var left = Math.max(margin, Math.min(anchorLeft, window.innerWidth - width - margin));
 				var belowTop = trigger.bottom + gap, below = window.innerHeight - belowTop - margin, above = trigger.top - gap - margin;
 				var top = belowTop, available = below;
-				var openAbove = !!root.mentionAnchor || below < Math.min(height, 160) && above > below;
+				var floating = root.mentionAnchor?.classList.contains('ov-mini');
+                var openAbove = floating ? above >= below : !!root.mentionAnchor || below < Math.min(height, 160) && above > below;
+                if (floating) available = Math.min(below, 304);
 				if (openAbove) {
 					available = root.mentionAnchor ? Math.min(above, 304) : above; // Search, group labels and about six tasks.
 					top = Math.max(margin, trigger.top - gap - Math.min(height, available));
@@ -256,8 +258,10 @@ templ searchableSelectorScript() {
                 detail.path = url.pathname + url.search;
                 if (detail.parameters) delete detail.parameters.project_id;
             });
-            function invalidateBreadcrumbs() {
+            function invalidateBreadcrumbs(event) {
                 document.querySelectorAll('[data-breadcrumb-selector]').forEach(function(root) {
+                    // Background catalog refreshes leave an unchanged composer scope valid.
+                    if (event.type === 'openvibely-project-catalog-updated' && root.mentionScopeCurrent?.()) return;
                     var state = nodes(root);
                     if (state.search && window.htmx) htmx.trigger(state.search, 'htmx:abort');
                     if (state.dialog && state.dialog.open) close(root, false);
@@ -455,7 +459,7 @@ templ searchableSelectorScript() {
             listen(document, 'pointermove', function(event) {
                 var root = rootFor(event.target); if (!root) return;
                 var option = event.target.closest('[data-searchable-selector-option]');
-                if (option || event.target.closest('[data-searchable-selector-dialog]')) highlight(root, option);
+                if (option || (!root.mentionAnchor && event.target.closest('[data-searchable-selector-dialog]'))) highlight(root, option);
                 // Keep return-focus suppression until focus leaves the trigger.
                 // Pointer hover must not restore a keyboard outline.
             });
@@ -476,6 +480,14 @@ templ searchableSelectorScript() {
 			});
 			listen(document, 'htmx:afterSwap', function(event) {
 				var root = rootFor(event.detail && event.detail.target); if (!root) return;
+				// Actions returned with search results belong beside Create, outside the scroller.
+				var target = event.detail.target;
+				if (target.matches('[data-searchable-selector-results]')) {
+					var previous = target.previousElementSibling;
+					if (previous?.matches('[data-searchable-selector-fixed-action]')) previous.remove();
+					var action = target.querySelector(':scope > [data-searchable-selector-fixed-action]');
+					if (action) target.before(action);
+				}
 				var status = root.querySelector('[data-searchable-selector-status]');
 				reconcileHighlight(root, false);
 				if (status && !root.hasAttribute('data-searchable-selector-local')) status.textContent = root.querySelector('[data-searchable-selector-empty]') ? 'No results.' : 'Search results updated.';
@@ -491,7 +503,7 @@ templ searchableSelectorScript() {
 			listen(window, 'resize', function() { document.querySelectorAll('[data-searchable-selector]').forEach(position); });
 			listen(document, 'scroll', function(event) { if (rootFor(event.target) && event.target.closest('[data-searchable-selector-dialog]')) return; document.querySelectorAll('[data-searchable-selector]').forEach(position); }, true);
 			listen(window, 'popstate', function() { document.querySelectorAll('[data-searchable-selector-dialog][open]').forEach(function(dialog) { close(rootFor(dialog), false); }); });
-			window.openVibelySearchableSelector = { sync: syncLocal, filter: applyLocalFilter, position: position, close: close };
+			window.openVibelySearchableSelector = { sync: syncLocal, filter: applyLocalFilter, position: position, highlight: highlight, close: close };
 		})();
 	</script>
 	}

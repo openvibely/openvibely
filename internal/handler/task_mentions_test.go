@@ -7,14 +7,27 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/taskmention"
 	"github.com/stretchr/testify/require"
 )
 
 func TestTaskMentionScopeAndDelivery(t *testing.T) {
-	h, e, agents := setupTestHandler(t)
+	h, e, agents, stores := setupTestHandlerWithStores(t)
 	agent := createAgent(t, agents)
 	project := createProject(t, h, "Mentions")
+	org := service.NewOrganizationService(stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	e.Pre(h.AuthMiddleware())
+	token, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	member, err := org.Accept(t.Context(), token, "alice", "long-password-value", "")
+	require.NoError(t, err)
+	setAccess := func(role string) {
+		require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, member.UserID, role))
+	}
+	setAccess("viewer")
+	person := "[alice](ov://user/" + member.UserID + ")"
 	target := createTask(t, h, project.ID, "Tab expansion")
 	foreign := createTask(t, h, createProject(t, h, "Separate").ID, "Private task")
 	ctx := context.Background()
@@ -38,15 +51,16 @@ func TestTaskMentionScopeAndDelivery(t *testing.T) {
 		}
 		for _, route := range routes {
 			form := url.Values{"expected_turn_id": {turn.ID}, "agent_id": {agent.ID}}
-			for _, bad := range []string{taskmention.Link("other", foreign.ID), taskmention.Link("hidden", task.ID+"missing"), "[bad](ov://task/../x)"} {
+			for _, bad := range []string{"[alice](ov://user/deleted)", "[wrong](ov://user/" + member.UserID + ")", taskmention.Link("other", foreign.ID), taskmention.Link("hidden", task.ID+"missing"), "[bad](ov://task/../x)"} {
 				form.Set("message", bad)
 				rec := htmxPost(e, route, form)
 				require.Equal(t, http.StatusBadRequest, rec.Code, route+rec.Body.String())
 				require.NotContains(t, rec.Body.String(), foreign.Title)
 			}
-			form.Set("message", "Review "+taskmention.Link("stale", target.ID))
+			form.Set("message", "Review "+person+" "+taskmention.Link("stale", target.ID))
 			rec := htmxPost(e, route, form)
 			require.Equal(t, http.StatusOK, rec.Code, route+rec.Body.String())
+			require.Contains(t, rec.Body.String(), `data-user-mention="`+member.UserID+`">alice</span>`)
 			require.Contains(t, rec.Body.String(), `data-task-mention="`+target.ID+`">Tab expansion</button>`)
 			require.NotContains(t, rec.Body.String(), "stale")
 		}
@@ -54,11 +68,21 @@ func TestTaskMentionScopeAndDelivery(t *testing.T) {
 	queued, err := h.threadInputRepo.ListPendingForChat(ctx, project.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, queued)
-	stored := "Review " + taskmention.Link(target.Title, target.ID)
+	stored := "Review " + person + " " + taskmention.Link(target.Title, target.ID)
 	require.Equal(t, stored, queued[0].Content)
 	history := []models.Execution{{PromptSent: stored}}
-	require.Equal(t, "Review [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(history, taskmention.Prompt)[0].PromptSent)
+	require.Equal(t, "Review @alice [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(history, taskmention.Prompt)[0].PromptSent)
 	require.Equal(t, stored, history[0].PromptSent)
+	setAccess("")
+	endpoint := "/thread-inputs/" + queued[0].ID + "/edit"
+	rec := htmxPost(e, endpoint, url.Values{"content": {"Edited " + person}})
+	require.Equal(t, 400, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "@alice is no longer available in this project")
+	unchanged, err := h.threadInputRepo.GetByID(ctx, queued[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, stored, unchanged.Content)
+	setAccess("viewer")
+	require.Equal(t, 200, htmxPost(e, endpoint, url.Values{"content": {"Edited " + person}}).Code)
 }
 
 func TestTaskMentionReplayHistory(t *testing.T) {
@@ -75,7 +99,9 @@ func TestTaskMentionReplayHistory(t *testing.T) {
 }
 
 func TestNewTaskMention(t *testing.T) {
-	h, e, agents := setupTestHandler(t)
+	h, e, agents, stores := setupTestHandlerWithStores(t)
+	h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "secret"))
+	e.Pre(h.AuthMiddleware())
 	agent := createAgent(t, agents)
 	project := createProject(t, h, "New task mentions")
 	target := createTask(t, h, project.ID, "Tab expansion")
@@ -83,6 +109,10 @@ func TestNewTaskMention(t *testing.T) {
 	route := "/tasks?project_id=" + project.ID + "&from=new&thread=1"
 	form := url.Values{"message": {taskmention.Link("other", foreign.ID)}, "agent_id": {agent.ID}}
 	require.Equal(t, http.StatusBadRequest, htmxPost(e, route, form).Code)
+	form.Set("message", "[alice](ov://user/deleted)")
+	rejected := htmxPost(e, route, form)
+	require.Equal(t, 400, rejected.Code, rejected.Body.String())
+	require.Contains(t, rejected.Body.String(), "@alice is no longer available in this project")
 	tasks, err := h.taskRepo.ListByProject(context.Background(), project.ID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
@@ -125,8 +155,17 @@ func TestPageSideChatTaskMentions(t *testing.T) {
 }
 
 func TestTaskMentionPromptEdits(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
+	h, e, _, stores := setupTestHandlerWithStores(t)
 	project := createProject(t, h, "Prompt edits")
+	org := service.NewOrganizationService(stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	e.Pre(h.AuthMiddleware())
+	token, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	member, err := org.Accept(t.Context(), token, "alice", "long-password-value", "")
+	require.NoError(t, err)
+	alice := models.WithPrincipal(t.Context(), models.Principal{UserID: member.UserID, Username: "alice"})
+	person := "[alice](ov://user/" + member.UserID + ")"
 	target := createTask(t, h, project.ID, "Tab expansion")
 	foreign := createTask(t, h, createProject(t, h, "Other").ID, "Private task")
 	for _, mode := range []string{"form", "property"} {
@@ -154,6 +193,22 @@ func TestTaskMentionPromptEdits(t *testing.T) {
 			}
 			require.Equal(t, http.StatusOK, edit("Review "+taskmention.Link("stale", target.ID)))
 			require.Equal(t, "Review "+taskmention.Link(target.Title, target.ID), stored())
+			require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, member.UserID, "viewer"))
+			require.Equal(t, http.StatusOK, edit(person+" review "+person))
+			require.Equal(t, person+" review "+person, stored())
+			require.Equal(t, http.StatusOK, edit("Updated "+person))
+			alerts, err := stores.Alerts.ListByProject(alice, project.ID, 50)
+			require.NoError(t, err)
+			var mentions int
+			for _, alert := range alerts {
+				if alert.TaskID != nil && *alert.TaskID == task.ID && alert.Source == "task_mention" {
+					mentions++
+				}
+			}
+			require.Equal(t, 1, mentions)
+			require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, member.UserID, ""))
+			require.Equal(t, http.StatusBadRequest, edit("Rejected "+person))
+			require.Equal(t, "Updated "+person, stored())
 		})
 	}
 }

@@ -8,7 +8,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
+	"unicode/utf8"
+
+	"github.com/openvibely/openvibely/internal/channel"
 
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
@@ -17,7 +19,13 @@ import (
 )
 
 // outboundContentError returns only local validation messages safe for human review.
-func outboundContentError(platform, text string) string {
+func outboundContentError(platform, targetKind, text string) string {
+	if platform == "x" && targetKind == "user" {
+		if utf8.RuneCountInString(text) > 10_000 {
+			return "X direct messages are limited to 10,000 characters. Shorten the message before approval."
+		}
+		return ""
+	}
 	if platform == "x" && xWeightedPostLength(text) > xMaxWeightedPostLength {
 		return fmt.Sprintf("X posts are limited to %d weighted characters. Shorten the message before approval.", xMaxWeightedPostLength)
 	}
@@ -53,10 +61,6 @@ type outboundTelegramSender interface {
 	SendOutboundMessage(ctx context.Context, chatID int64, threadID int, text string) SendMessageResult
 }
 
-type outboundXSender interface {
-	SendOutboundMessage(ctx context.Context, targetID, threadID, text string) SendMessageResult
-}
-
 type outboundEmailSender interface {
 	SendOutboundMessage(ctx context.Context, to, subject, body string) SendMessageResult
 }
@@ -81,32 +85,35 @@ type outboundTelegramAuthorizedUserStore interface {
 	IsAuthorized(ctx context.Context, projectID string, telegramUserID int64, username string) (bool, error)
 }
 
-type outboundXState struct {
-	mu     sync.RWMutex
-	sender outboundXSender
-}
-
 type ChannelMessageRouter struct {
-	xState       *outboundXState
-	slack        outboundSlackSender
-	telegram     outboundTelegramSender
-	email        outboundEmailSender
-	discord      outboundDiscordSender
-	slackAuth    outboundAuthorizedUserStore
-	telegramAuth outboundTelegramAuthorizedUserStore
-	emailAuth    outboundAuthorizedUserStore
-	discordAuth  outboundAuthorizedUserStore
-	targets      channelTargetStore
-	settings     persistence.SettingsStore
-	newID        func() string
-	auditSurface string
-	auditUser    string
-	access       *ProjectAccessService
-	authOff      bool
+	issueStore      persistence.AutomationStore
+	xAccounts       *XAccounts
+	xAccount        string
+	task, execution string
+	scheduledRun    bool
+	connections     persistence.ChannelStore
+	manager         *channel.Manager
+	policy          channel.Policy
+	slack           outboundSlackSender
+	telegram        outboundTelegramSender
+	email           outboundEmailSender
+	discord         outboundDiscordSender
+	slackAuth       outboundAuthorizedUserStore
+	telegramAuth    outboundTelegramAuthorizedUserStore
+	emailAuth       outboundAuthorizedUserStore
+	discordAuth     outboundAuthorizedUserStore
+	targets         channelTargetStore
+	settings        persistence.SettingsStore
+	newID           func() string
+	auditSurface    string
+	auditUser       string
+	access          *ProjectAccessService
+	authOff         bool
 }
 
 // ChannelTarget is the send_message tool view of a saved outbound target.
 type ChannelTarget struct {
+	ConnectionID   string `json:"connection_id,omitempty"`
 	ProjectID      string `json:"project_id"`
 	Platform       string `json:"platform"`
 	TargetKind     string `json:"target_kind,omitempty"`
@@ -118,12 +125,14 @@ type ChannelTarget struct {
 }
 
 type SendMessageRequest struct {
-	Action  string `json:"action"`
-	Target  string `json:"target"`
-	Message string `json:"message"`
-	Subject string `json:"subject,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
-	Offset  int    `json:"offset,omitempty"`
+	OperationID  string `json:"operation_id,omitempty"`
+	ConnectionID string `json:"connection_id,omitempty"`
+	Action       string `json:"action"`
+	Target       string `json:"target"`
+	Message      string `json:"message"`
+	Subject      string `json:"subject,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+	Offset       int    `json:"offset,omitempty"`
 }
 
 type ChannelTargetListPage struct {
@@ -137,6 +146,9 @@ type ChannelTargetListPage struct {
 }
 
 type SendMessageResult struct {
+	DeliveryID   string `json:"delivery_id,omitempty"`
+	Queued       bool   `json:"queued,omitempty"`
+	ConnectionID string `json:"connection_id,omitempty"`
 	// SafeToRetry is set only when no part of the message could have been sent.
 	// Unknown failures and partial deliveries must keep the zero value.
 	SafeToRetry bool   `json:"-"`
@@ -148,21 +160,13 @@ type SendMessageResult struct {
 }
 
 func NewChannelMessageRouter(targets channelTargetStore, settings persistence.SettingsStore) *ChannelMessageRouter {
-	return &ChannelMessageRouter{targets: targets, settings: settings, newID: persistence.NewID, xState: &outboundXState{}}
+	return &ChannelMessageRouter{targets: targets, settings: settings, newID: persistence.NewID}
 }
 
 func (r *ChannelMessageRouter) SetSlackService(svc outboundSlackSender)       { r.slack = svc }
 func (r *ChannelMessageRouter) SetTelegramService(svc outboundTelegramSender) { r.telegram = svc }
 func (r *ChannelMessageRouter) SetEmailService(svc outboundEmailSender)       { r.email = svc }
 func (r *ChannelMessageRouter) SetDiscordService(svc outboundDiscordSender)   { r.discord = svc }
-func (r *ChannelMessageRouter) SetXService(svc outboundXSender) {
-	if r.xState == nil {
-		r.xState = &outboundXState{}
-	}
-	r.xState.mu.Lock()
-	r.xState.sender = svc
-	r.xState.mu.Unlock()
-}
 func (r *ChannelMessageRouter) SetSlackAuthStore(store outboundAuthorizedUserStore) {
 	r.slackAuth = store
 }
@@ -190,7 +194,7 @@ func (r *ChannelMessageRouter) requireProject(ctx context.Context, projectID str
 		if !r.authOff {
 			return authz.ErrDenied
 		}
-		ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+		ctx = withChannelActor(ctx, models.BootstrapUserID)
 	}
 	return r.access.Require(ctx, projectID, permission)
 }
@@ -227,7 +231,7 @@ func (r *ChannelMessageRouter) ListTargets(ctx context.Context, projectID string
 	}
 	out := make([]ChannelTarget, 0, len(stored))
 	for _, t := range stored {
-		out = append(out, ChannelTarget{ProjectID: t.ProjectID, Platform: t.Platform, TargetKind: t.TargetKind, Name: t.Name, TargetID: t.TargetID, ThreadID: t.ThreadID, Home: t.Home, DefaultSubject: t.DefaultSubject})
+		out = append(out, ChannelTarget{ConnectionID: t.ConnectionID, ProjectID: t.ProjectID, Platform: t.Platform, TargetKind: t.TargetKind, Name: t.Name, TargetID: t.TargetID, ThreadID: t.ThreadID, Home: t.Home, DefaultSubject: t.DefaultSubject})
 	}
 	page := ChannelTargetListPage{OK: true, Targets: out, Limit: limit, Offset: offset, Returned: len(out), HasMore: hasMore}
 	if hasMore {
@@ -282,11 +286,43 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 	if strings.TrimSpace(req.Message) == "" {
 		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("send_message requires message"))
 	}
-	resolved, err := r.resolveTarget(ctx, projectID, req.Target)
+	// Native IDs can repeat across accounts. Scope the lookup to the task's
+	// sender before checking for duplicates. Aliases and home targets are project-wide.
+	platform, ref, thread, parseErr := parseSendMessageTarget(req.Target)
+	if parseErr == nil && r.connections != nil && req.ConnectionID == "" && ref != "" && !strings.HasPrefix(ref, "#") {
+		work, err := r.workOrigin(ctx)
+		if err != nil {
+			return beforeSendError(channel.ErrUnavailable.Error())
+		}
+		if work.Provider == platform {
+			req.ConnectionID = work.ConnectionID
+		} else if platform == "x" && ref == "me" {
+			o, err := r.connections.Resolve(ctx, projectID, "x", "")
+			if err != nil {
+				return beforeSendError(channel.ErrUnavailable.Error())
+			}
+			req.ConnectionID = o.ConnectionID
+		}
+	}
+	if platform == "x" && ref == "reply" && r.connections != nil {
+		res := r.XAction(ctx, projectID, XAction{Connection: req.ConnectionID, OperationID: req.OperationID, Operation: "reply", Post: thread, Text: req.Message})
+		var result SendMessageResult
+		switch {
+		case res.PendingReview:
+			result = beforeSendError(channel.ErrReview.Error())
+		case res.OK:
+			result = SendMessageResult{OK: true, MessageID: res.MessageID}
+		default:
+			result.Error = "X reply blocked or unconfirmed"
+		}
+		result.ConnectionID = req.ConnectionID
+		return r.auditAndReturn(ctx, projectID, platform, "reply", ref, thread, req.Message, result)
+	}
+	resolved, err := r.resolveTarget(channel.WithTargetFilter(ctx, req.ConnectionID), projectID, req.Target)
 	if err != nil {
 		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError(err.Error()))
 	}
-	result := r.dispatch(ctx, req, resolved)
+	result := r.routeSend(ctx, projectID, req, resolved)
 	return r.auditAndReturn(ctx, projectID, resolved.Platform, resolved.TargetKind, resolved.TargetID, resolved.ThreadID, req.Message, result)
 }
 
@@ -304,7 +340,11 @@ func (r *ChannelMessageRouter) SendDirectTarget(ctx context.Context, projectID s
 	if strings.TrimSpace(req.Message) == "" {
 		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("send_message requires message"))
 	}
+	if target.ProjectID != "" && target.ProjectID != projectID {
+		return beforeSendError("target project mismatch")
+	}
 	normalized, err := NormalizeOutboundChannelTarget(models.ChannelTarget{
+		ConnectionID:   target.ConnectionID,
 		ProjectID:      target.ProjectID,
 		Platform:       target.Platform,
 		TargetKind:     target.TargetKind,
@@ -320,7 +360,7 @@ func (r *ChannelMessageRouter) SendDirectTarget(ctx context.Context, projectID s
 		return r.auditAndReturn(ctx, projectID, platform, targetKind, strings.TrimSpace(target.TargetID), strings.TrimSpace(target.ThreadID), req.Message, beforeSendError(err.Error()))
 	}
 	resolved := fromStoredTarget(normalized)
-	result := r.dispatch(ctx, req, resolved)
+	result := r.routeSend(ctx, projectID, req, resolved)
 	return r.auditAndReturn(ctx, projectID, resolved.Platform, resolved.TargetKind, resolved.TargetID, resolved.ThreadID, req.Message, result)
 }
 
@@ -338,11 +378,13 @@ func ExecuteSendMessageTool(ctx context.Context, router *ChannelMessageRouter, p
 }
 
 type resolvedMessageTarget struct {
+	ConnectionID   string `json:"connection_id,omitempty"`
 	Platform       string
 	TargetKind     string
 	TargetID       string
 	ThreadID       string
 	DefaultSubject string
+	Saved          bool
 	DirectUser     bool
 }
 
@@ -376,6 +418,13 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 		return fromStoredTarget(*target), nil
 	}
 
+	if platform == "x" && ref == "user" && xNumeric.MatchString(threadID) && r.connections != nil {
+		o, err := r.connections.Resolve(ctx, projectID, "x", channel.TargetFilter(ctx))
+		if err != nil || o.Assignment == 0 {
+			return resolvedMessageTarget{}, channel.ErrUnavailable
+		}
+		return resolvedMessageTarget{Platform: "x", TargetKind: "user", TargetID: threadID, ConnectionID: o.ConnectionID}, nil
+	}
 	// Handle explicit user DM syntax: slack:user:<user_id> and discord:user:<user_id>.
 	// Saved user-kind targets are preferred, then authorized users are allowed
 	// as direct recipients, then explicit DM policy applies.
@@ -397,7 +446,7 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 		if dmTarget, dmErr := r.resolveAuthorizedDirectUserTarget(ctx, projectID, platform, userID); dmErr == nil {
 			return dmTarget, nil
 		}
-		if !r.allowExplicitTargets(ctx, projectID) {
+		if !r.canResolveNative(ctx, projectID, platform) {
 			return resolvedMessageTarget{}, fmt.Errorf("No saved or authorized %s user DM target for %s; add it in Outbound Message Targets or call send_message with action=list", platform, userID)
 		}
 		return resolvedMessageTarget{Platform: platform, TargetKind: "user", TargetID: userID, DirectUser: true}, nil
@@ -447,7 +496,7 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 		} else if saved != nil {
 			return fromStoredTarget(*saved), nil
 		}
-		if !r.allowExplicitTargets(ctx, projectID) {
+		if !r.canResolveNative(ctx, projectID, platform) {
 			return resolvedMessageTarget{}, fmt.Errorf("Explicit discord channel target is not saved for this project; call send_message with action=list")
 		}
 		return resolvedMessageTarget{Platform: platform, TargetKind: "channel", TargetID: channelID, ThreadID: channelThreadID}, nil
@@ -482,7 +531,7 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 			return telegramTarget, nil
 		}
 	}
-	if !r.allowExplicitTargets(ctx, projectID) {
+	if !r.canResolveNative(ctx, projectID, platform) {
 		return resolvedMessageTarget{}, fmt.Errorf("Explicit %s target is not saved for this project; call send_message with action=list", platform)
 	}
 	return resolvedMessageTarget{Platform: platform, TargetKind: models.DefaultChannelTargetKind(platform), TargetID: ref, ThreadID: threadID}, nil
@@ -540,16 +589,7 @@ func (r *ChannelMessageRouter) dispatch(ctx context.Context, req SendMessageRequ
 		}
 		return r.discord.SendOutboundMessage(ctx, target.TargetID, target.ThreadID, req.Message)
 	case "x":
-		if r.xState == nil {
-			return beforeSendError("X channel is not configured")
-		}
-		r.xState.mu.RLock()
-		xSender := r.xState.sender
-		r.xState.mu.RUnlock()
-		if xSender == nil {
-			return beforeSendError("X channel is not configured")
-		}
-		return xSender.SendOutboundMessage(ctx, target.TargetID, target.ThreadID, req.Message)
+		return beforeSendError("X requires a connected OAuth 2.0 account")
 	default:
 		return beforeSendError("unknown platform")
 	}
@@ -565,11 +605,17 @@ func (r *ChannelMessageRouter) auditAndReturn(ctx context.Context, projectID, pl
 	if r.targets == nil {
 		return result
 	}
-	id := persistence.NewID()
-	if r.newID != nil {
-		id = r.newID()
+	// Scheduled sends use the same ID for the audit row and every delivery attempt.
+	id := result.DeliveryID
+	if id == "" {
+		if r.newID != nil {
+			id = r.newID()
+		} else {
+			id = persistence.NewID()
+		}
 	}
 	_ = r.targets.RecordSend(ctx, models.ChannelMessageSend{
+		ConnectionID:       result.ConnectionID,
 		ID:                 id,
 		ProjectID:          projectID,
 		Platform:           firstNonEmptyMessageString(platform, result.Platform),
@@ -592,9 +638,7 @@ func parseSendMessageTarget(raw string) (platform, ref, threadID string, err err
 	}
 	parts := strings.Split(raw, ":")
 	platform = strings.ToLower(strings.TrimSpace(parts[0]))
-	switch platform {
-	case "slack", "telegram", "email", "discord", "x":
-	default:
+	if !channel.Supports(platform, "send", models.DefaultChannelTargetKind(platform)) {
 		return "", "", "", fmt.Errorf("Unknown send_message platform %q", platform)
 	}
 	if len(parts) == 1 {
@@ -614,6 +658,8 @@ func fromStoredTarget(target models.ChannelTarget) resolvedMessageTarget {
 	kind := strings.ToLower(strings.TrimSpace(target.TargetKind))
 	directUser := kind == "user"
 	return resolvedMessageTarget{
+		Saved:          true,
+		ConnectionID:   target.ConnectionID,
 		Platform:       strings.ToLower(strings.TrimSpace(target.Platform)),
 		TargetKind:     kind,
 		TargetID:       strings.TrimSpace(target.TargetID),
@@ -625,7 +671,7 @@ func fromStoredTarget(target models.ChannelTarget) resolvedMessageTarget {
 
 var slackNativeTargetPattern = regexp.MustCompile(`^[CGD][A-Z0-9]+$`)
 var slackUserTargetPattern = regexp.MustCompile(`^U[A-Z0-9]+$`)
-var discordUserTargetPattern = regexp.MustCompile(`^[0-9]+$`)
+var discordSnowflakePattern = regexp.MustCompile(`^[0-9]+$`)
 
 func isNativeTarget(platform, ref string) bool {
 	ref = strings.TrimSpace(ref)
@@ -652,7 +698,7 @@ func isOutboundDirectUserTarget(platform, ref string) bool {
 	case "slack":
 		return slackUserTargetPattern.MatchString(ref)
 	case "discord":
-		return discordUserTargetPattern.MatchString(ref)
+		return discordSnowflakePattern.MatchString(ref)
 	default:
 		return false
 	}
@@ -669,7 +715,7 @@ func NormalizeOutboundChannelTarget(target models.ChannelTarget) (models.Channel
 	target.ThreadID = strings.TrimSpace(target.ThreadID)
 	target.DefaultSubject = strings.TrimSpace(target.DefaultSubject)
 
-	if target.Platform != "slack" && target.Platform != "telegram" && target.Platform != "email" && target.Platform != "discord" && target.Platform != "x" {
+	if !channel.Supports(target.Platform, "send", models.DefaultChannelTargetKind(target.Platform)) {
 		return target, fmt.Errorf("Unsupported platform")
 	}
 	if target.TargetKind == "" {
@@ -720,7 +766,7 @@ func validateOutboundUserDMTarget(platform, targetID string) error {
 			return fmt.Errorf("Invalid Slack user ID %q; expected format U...", strings.TrimSpace(targetID))
 		}
 	case "discord":
-		if !discordUserTargetPattern.MatchString(strings.TrimSpace(targetID)) {
+		if !discordSnowflakePattern.MatchString(strings.TrimSpace(targetID)) {
 			return fmt.Errorf("Invalid Discord user ID %q; expected a numeric snowflake", strings.TrimSpace(targetID))
 		}
 	default:
@@ -810,6 +856,21 @@ func NormalizeOutboundEmailForTarget(email string) (string, error) {
 		return "", fmt.Errorf("invalid email recipient")
 	}
 	return persistence.NormalizeEmailAddress(addr.Address), nil
+}
+
+// Resolution grants no authority. Managed raw IDs go through the same final
+// destination and action gates as saved targets, regardless of legacy flags.
+func (r *ChannelMessageRouter) canResolveNative(ctx context.Context, project, provider string) bool {
+	if r.connections != nil {
+		o, err := r.connections.Resolve(ctx, project, provider, channel.TargetFilter(ctx))
+		if err != nil {
+			return false
+		}
+		if o.Assignment != 0 {
+			return true
+		}
+	}
+	return r.allowExplicitTargets(ctx, project)
 }
 
 func (r *ChannelMessageRouter) allowExplicitTargets(ctx context.Context, projectID string) bool {

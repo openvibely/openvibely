@@ -153,6 +153,14 @@ func (h *Handler) GetAutomationLive(c echo.Context) error {
 	if graph == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "automation not found")
 	}
+	if h.channelTargetRepo != nil && !models.IsAggregateProject(projectID) {
+		for _, node := range graph.Nodes {
+			if node.Role == "publish_to_channel" {
+				graph.OutboundTargets, _ = h.channelTargetRepo.ListByProject(ctx, projectID)
+				break
+			}
+		}
+	}
 	modelIDs := make(map[int]string)
 	for i, node := range graph.Nodes {
 		var config struct {

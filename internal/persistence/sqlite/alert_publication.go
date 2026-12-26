@@ -105,8 +105,9 @@ func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (s
 	default:
 		return "", errNoReplyTarget
 	}
+	connection, _ := a.Metadata["connection_id"].(string)
 	var id string
-	err := c.QueryRowContext(ctx, `SELECT MIN(id) FROM channel_targets WHERE project_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=? HAVING COUNT(*)=1`, a.ProjectID, platform, kind, target, thread).Scan(&id)
+	err := c.QueryRowContext(ctx, `SELECT MIN(id) FROM channel_targets WHERE project_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=? AND (connection_id=? OR (?='' AND connection_id LIKE 'legacy:%')) HAVING COUNT(*)=1`, a.ProjectID, platform, kind, target, thread, connection, connection).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errNoReplyTarget
 	}
@@ -144,7 +145,7 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 			return errReviewChanged
 		}
 	}
-	t, err := scanChannelTarget(c.QueryRowContext(ctx, `SELECT id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,created_at,updated_at FROM channel_targets WHERE project_id=? AND id=?`, project, id))
+	t, err := scanChannelTarget(c.QueryRowContext(ctx, `SELECT id,connection_id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,created_at,updated_at FROM channel_targets WHERE project_id=? AND id=?`, project, id))
 	if err != nil {
 		return err
 	}
@@ -158,12 +159,45 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 	return loadPublicationAccount(ctx, c, p)
 }
 
+func managedPublication(p *models.AlertPublication) bool {
+	id := p.Target.ConnectionID
+	return id != "" && !strings.HasPrefix(id, "legacy:")
+}
+
+func publicationApprovalExpired(a *models.Alert, now time.Time) bool {
+	return a.DecidedAt == nil || now.Sub(*a.DecidedAt) >= 24*time.Hour
+}
+
+func renewPublicationApproval(a *models.Alert, actor string, now time.Time) {
+	if managedPublication(a.Publication) && publicationApprovalExpired(a, now) {
+		a.Publication.ApprovedBy = actor
+		a.DecidedAt = &now
+	}
+}
+
 func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertPublication) error {
 	t := p.Target
+	if managedPublication(p) {
+		o, err := resolveChannel(ctx, c, t.ProjectID, t.Platform, t.ConnectionID)
+		if err != nil {
+			return err
+		}
+		_, revision, err := readRules(ctx, c, t.ProjectID, t.Platform)
+		if err != nil {
+			return err
+		}
+		p.Account = fmt.Sprintf("%s · %s · %d/%d · policy %d", o.Scope, o.Account, o.Revision, o.Assignment, revision)
+		return nil
+	}
+	// Keep historical drafts reviewable without reading retired X secrets.
+	if t.Platform == "x" {
+		p.Account = "X OAuth 2.0 connection required"
+		return nil
+	}
 	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings
         WHERE substr(key,1,length(?)+1)=? || '_' AND (key GLOB '*token*' OR key GLOB '*secret*' OR key GLOB '*account*'
         OR key GLOB '*address' OR key GLOB '*smtp*' OR key GLOB '*provider'
-        OR key GLOB '*bot_user_id' OR key GLOB '*team_id' OR key GLOB '*client_id' OR key GLOB '*api_key' OR key GLOB '*consumer_key') ORDER BY key`, t.Platform, t.Platform)
+        OR key GLOB '*bot_user_id' OR key GLOB '*team_id' OR key GLOB '*client_id' OR key GLOB '*api_key') ORDER BY key`, t.Platform, t.Platform)
 	if err != nil {
 		return err
 	}
@@ -196,6 +230,11 @@ func publicationRevision(body string, p *models.AlertPublication, nonce string) 
 	// The recipient and subject are already resolved. Keep the name, routing
 	// defaults and database timestamps in the audit snapshot only.
 	target := p.Target
+	// The account hash already pins singleton credentials. Preserve hashes for
+	// approved pre-263 snapshots when the same target gains a legacy ID.
+	if target.ConnectionID == "legacy:"+target.Platform {
+		target.ConnectionID = ""
+	}
 	target.Name, target.Home, target.DefaultSubject = "", false, ""
 	target.CreatedAt, target.UpdatedAt = time.Time{}, time.Time{}
 	data, _ := json.Marshal([]any{nonce, body, p.Subject, p.AutomationID, p.VersionID, p.InboxID, p.NodeID, target, p.Account})
@@ -242,7 +281,7 @@ func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string,
 }
 
 // ReviewPublication is called only by the human Alerts action, never by decide_alert.
-func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string, reservation *persistence.ActiveLaneTaskAdmission) error {
+func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject, recipient string, reservation *persistence.ActiveLaneTaskAdmission) error {
 	actor, ok := models.PrincipalFromContext(ctx)
 	if !ok || actor.UserID == "" {
 		return persistence.ErrProjectDenied
@@ -272,6 +311,10 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			a.Claimant = ""
 			a.ClaimedAt = nil
 			if op == "retry" {
+				if recipient != p.DiscordRecipient {
+					return errReviewChanged
+				}
+				renewPublicationApproval(a, actor.UserID, now)
 				return audit()
 			}
 			// Continue to review in this transaction. No queued state is visible to the inbox.
@@ -283,6 +326,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			a.DecisionState = models.AlertDecisionPending
 			a.DecidedAt = nil
 			p.ApprovedBy = ""
+			p.DiscordRecipient = ""
 		}
 		if a.ProcessingState != models.AlertProcessingUnclaimed || a.DecisionState != models.AlertDecisionPending {
 			return errReviewChanged
@@ -307,6 +351,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			}
 			a.DecisionState = models.AlertDecisionApproved
 			p.ApprovedBy = actor.UserID
+			p.DiscordRecipient = recipient
 		case "regenerate":
 			if err := regeneratePublication(ctx, c, a, reservation); err != nil {
 				return err
@@ -723,4 +768,93 @@ func cancelDeletedPublications(ctx context.Context, conn *sql.Conn, predicate st
 		}
 	}
 	return pending, nil
+}
+
+type carriedPublication struct {
+	alert    *models.Alert
+	producer models.AutomationBinding
+}
+
+// A graph save replaces every node ID. Move only outstanding reviews whose
+// producer, approval path and publishing destination still exist. The deletion
+// trigger dismisses everything left on the old version.
+func carryPublicationReviews(ctx context.Context, c *sql.Conn, in persistence.AutomationSaveWrite, nodes, tasks map[string]string) ([]carriedPublication, error) {
+	rows, err := c.QueryContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts
+        WHERE publication_json IS NOT NULL AND project_id=? AND decision_state IN ('pending','approved') AND processing_state='unclaimed'
+          AND json_extract(publication_json,'$.automation_id')=? AND json_extract(publication_json,'$.version_id')=?`, in.ProjectID, in.AutomationID, in.ExpectedCurrentGraphID)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []*models.Alert
+	for rows.Next() {
+		a, err := scanAlert(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		candidates = append(candidates, a)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var kept []carriedPublication
+	for _, a := range candidates {
+		p := a.Publication
+		nonce, _, _ := strings.Cut(p.Revision, ".")
+		if a.SourceTaskID == nil || publicationRevision(a.Body, p, nonce) != p.Revision {
+			continue
+		}
+		var key, inboxKey, publishKey string
+		err := c.QueryRowContext(ctx, `SELECT producer.node_key, inbox.node_key, pub.node_key
+            FROM automation_definition_resources r JOIN automation_nodes producer ON producer.id=r.node_id
+            JOIN automation_nodes inbox ON inbox.version_id=r.version_id AND inbox.id=?
+            JOIN automation_nodes pub ON pub.version_id=r.version_id AND pub.id=?
+            JOIN automation_nodes next ON next.version_id=? AND next.node_key=pub.node_key
+              AND coalesce(json_extract(next.config_json,'$.destination_mode'),'fixed')=coalesce(json_extract(pub.config_json,'$.destination_mode'),'fixed')
+              AND (json_extract(pub.config_json,'$.destination_mode')='matching'
+                   OR json_extract(next.config_json,'$.destination') IS json_extract(pub.config_json,'$.destination'))
+            WHERE r.project_id=? AND r.automation_id=? AND r.version_id=? AND r.resource_type='task' AND r.resource_id=?`, p.InboxID, p.NodeID, in.GraphID, a.ProjectID, p.AutomationID, p.VersionID, *a.SourceTaskID).Scan(&key, &inboxKey, &publishKey)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if tasks[key] != *a.SourceTaskID {
+			continue
+		}
+		_, _, inbox, found, err := alertHandoffNodeIDs(ctx, c, a.ProjectID, p.AutomationID, in.GraphID, nodes[key])
+		if err != nil {
+			return nil, err
+		}
+		if !found || inbox != nodes[inboxKey] {
+			continue
+		}
+		node, err := automationTargetNodeIDByRole(ctx, c, a.ProjectID, p.AutomationID, in.GraphID, inbox, "publish_to_channel")
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if node != nodes[publishKey] {
+			continue
+		}
+		// Retain the reviewed snapshot. Approval and dispatch still check the live
+		// address and sender against it. Stale browser requests must refresh.
+		p.VersionID, p.InboxID, p.NodeID, p.AutomationName = in.GraphID, inbox, node, in.Candidate.Name
+		p.Revision = publicationRevision(a.Body, p, persistence.NewID())
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = c.ExecContext(ctx, `UPDATE alerts SET publication_json=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND id=?`, string(raw), a.ProjectID, a.ID); err != nil {
+			return nil, err
+		}
+		kept = append(kept, carriedPublication{alert: a, producer: models.AutomationBinding{AutomationID: p.AutomationID, VersionID: p.VersionID, NodeID: nodes[key]}})
+	}
+	return kept, nil
 }

@@ -45,6 +45,7 @@ const (
 	TaskBoardUpdated              TaskEventType = "task_board_updated"
 	TaskDeleted                   TaskEventType = "task_deleted"
 	MixtureProgress               TaskEventType = "mixture_progress"
+	MentionToast                  TaskEventType = "mention_toast"
 	AlertCreated                  TaskEventType = "alert_created"
 	AutomationDefinitionUpdated   TaskEventType = "automation_definition_updated"
 	AutomationInvocationStarted   TaskEventType = "automation_invocation_started"
@@ -83,11 +84,14 @@ type GitPreferences struct {
 
 // TaskEvent represents a task state change event
 type TaskEvent struct {
+	ActorUserID    string             `json:"actor_user_id,omitempty" remote:"raw"` // verified actor on the originating server
 	GitPreferences *GitPreferences    `json:"preferences,omitempty"`
 	Merge          *MergeNotification `json:"merge,omitempty"`
 	GitPickerID    string             `json:"picker_id,omitempty" remote:"raw"`
 
-	RemoteUserID        string        `json:"-"` // local owner of the remote socket that delivered the event
+	ShowTaskToast       bool          `json:"show_task_toast,omitempty"` // Set per recipient by the originating server.
+	MentionRecipient    string        `json:"-"`                         // Local only. Peers use their authenticated socket identity.
+	RemoteUserID        string        `json:"-"`                         // local owner of the remote socket that delivered the event
 	AlertSource         string        `json:"alert_source,omitempty"`
 	AlertTitle          string        `json:"alert_title,omitempty"`
 	AlertSeverity       string        `json:"alert_severity,omitempty"`
@@ -95,6 +99,7 @@ type TaskEvent struct {
 	DependencyName      string        `json:"dependency_name,omitempty"`
 	Type                TaskEventType `json:"type"`
 	TaskID              string        `json:"task_id"`
+	TaskIDs             []string      `json:"task_ids,omitempty"` // Bulk projection changes within this project.
 	TaskMoved           bool          `json:"task_moved,omitempty"`
 	TaskName            string        `json:"task_name,omitempty"`
 	ProjectID           string        `json:"project_id,omitempty"`
@@ -102,6 +107,7 @@ type TaskEvent struct {
 	Category            string        `json:"category,omitempty"`
 	OldStatus           string        `json:"old_status,omitempty"`
 	OldCategory         string        `json:"old_category,omitempty"`
+	PageInstanceID      string        `json:"page_instance_id,omitempty"`
 	AlertID             string        `json:"alert_id,omitempty"`
 	ExecID              string        `json:"exec_id,omitempty"`
 	Message             string        `json:"message,omitempty"`

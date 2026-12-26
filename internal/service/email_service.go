@@ -1327,6 +1327,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	handedOff := false
 	receiptRecorded := false
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		Router:           s.channelMessageRouter,
 		PromoteQueued:    s.queuedTurnPromoter,
 		Platform:         "email",
 		ProjectID:        projectID,
@@ -1718,6 +1719,9 @@ func (s *EmailService) SendTaskCompletionToThread(ctx context.Context, to, inbou
 }
 
 func (s *EmailService) SendChatResponse(ctx context.Context, task models.Task, output, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "email") {
+		return
+	}
 	if s.emailTaskContextRepo == nil {
 		return
 	}
@@ -1736,6 +1740,9 @@ func (s *EmailService) SendChatResponse(ctx context.Context, task models.Task, o
 }
 
 func (s *EmailService) SendTaskCompletionNotification(ctx context.Context, task models.Task, output, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "email") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginEmail && task.ID != "" && s.taskRepo != nil {
 		if loaded, err := s.taskRepo.GetByID(ctx, task.ID); err == nil && loaded != nil {
 			task = *loaded
@@ -1778,6 +1785,9 @@ func (s *EmailService) sendReply(ctx context.Context, cfg EmailRuntimeConfig, to
 }
 
 func (s *EmailService) SendOutboundMessage(ctx context.Context, to, subject, body string) SendMessageResult {
+	if !s.channelMessageRouter.permitsSingletonSend(ctx, "email") {
+		return beforeSendError("channel authorization required")
+	}
 	addr, err := netmail.ParseAddress(strings.TrimSpace(to))
 	if err != nil || addr == nil || strings.TrimSpace(addr.Address) == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "email", Error: "invalid email recipient"}

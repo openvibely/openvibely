@@ -7,6 +7,8 @@ type ScheduleSkip struct {
 	StartAt    int64  `json:"start_at"`
 	EndAt      int64  `json:"end_at"`
 	Restored   bool   `json:"restored,omitempty"`
+	// Aggregate calendars map project blackouts to each visible schedule ID.
+	ProjectWide bool `json:"project_wide,omitempty"`
 }
 
 type ScheduleSkipChange struct {

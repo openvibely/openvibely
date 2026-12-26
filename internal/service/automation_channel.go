@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
@@ -15,6 +16,10 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
+
+func (s *AlertService) SetChannelMessageRouter(router *ChannelMessageRouter) {
+	s.channelRouter = router
+}
 
 func (s *AlertService) publications() (persistence.PublicationStore, error) {
 	store, ok := s.alertRepo.(persistence.PublicationStore)
@@ -42,7 +47,7 @@ func (s *AlertService) PublicationReviewOptions(ctx context.Context, a *models.A
 	options.ReviewStale = !current
 	options.CanRecover = !unclaimed && current
 	if options.CanRecover || unclaimed {
-		options.ContentError = outboundContentError(a.Publication.Target.Platform, a.Body)
+		options.ContentError = outboundContentError(a.Publication.Target.Platform, a.Publication.Target.TargetKind, a.Body)
 	}
 	return options
 }
@@ -59,6 +64,7 @@ func (s *AlertService) reviewPublication(ctx context.Context, project, id, revis
 	if err != nil {
 		return err
 	}
+	var recipient string
 	if op == "approve" || op == "retry" {
 		// The write transaction checks this same revision, including the body and target.
 		a, err := s.GetByID(ctx, project, id)
@@ -68,11 +74,28 @@ func (s *AlertService) reviewPublication(ctx context.Context, project, id, revis
 		if a == nil || a.Publication == nil || a.Publication.Revision != revision {
 			return errors.New("publication changed or unavailable")
 		}
-		if problem := outboundContentError(a.Publication.Target.Platform, a.Body); problem != "" {
+		if problem := outboundContentError(a.Publication.Target.Platform, a.Publication.Target.TargetKind, a.Body); problem != "" {
 			return errors.New(problem)
 		}
+		t := a.Publication.Target
+		if t.Platform == "discord" && t.TargetKind == "channel" && t.ThreadID == "" && t.ConnectionID != "" && !strings.HasPrefix(t.ConnectionID, "legacy:") {
+			r := s.channelRouter
+			if r == nil || r.manager == nil || r.connections == nil || r.requireProject(ctx, project, authz.Edit) != nil {
+				return authz.ErrDenied
+			}
+			o, err := r.connections.Resolve(ctx, project, t.Platform, t.ConnectionID)
+			if err != nil || o.Assignment == 0 {
+				return channel.ErrUnavailable
+			}
+			actor, _ := models.PrincipalFromContext(ctx)
+			o.Principal = actor.UserID
+			recipient, err = r.manager.DiscordDMRecipient(ctx, o, t.TargetID)
+			if err != nil {
+				return err
+			}
+		}
 	}
-	if err = store.ReviewPublication(ctx, project, id, revision, op, body, subject, reservation); err == nil {
+	if err = store.ReviewPublication(ctx, project, id, revision, op, body, subject, recipient, reservation); err == nil {
 		s.publishProjectAlert(project, id)
 	}
 	return err
@@ -186,9 +209,9 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 		problem := ""
 		retryable := false
 		result := SendMessageResult{}
-		reviewCtx := models.WithPrincipal(ctx, models.Principal{UserID: p.ApprovedBy})
+		reviewCtx := withChannelActor(ctx, p.ApprovedBy)
 		// A queued approval may predate content validation at review time.
-		switch validation := outboundContentError(t.Platform, a.Body); {
+		switch validation := outboundContentError(t.Platform, t.TargetKind, a.Body); {
 		case validation != "":
 			problem, retryable = validation, true
 		case ctx.Err() != nil || router == nil:
@@ -201,10 +224,10 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 			problem = "Delivery stopped before sending. The approved version, account or destination could not be verified. Review a fresh proposal."
 		default:
 			target := ChannelTarget{
-				ProjectID: project, Platform: t.Platform, TargetKind: t.TargetKind, Name: t.Name,
+				ConnectionID: t.ConnectionID, ProjectID: project, Platform: t.Platform, TargetKind: t.TargetKind, Name: t.Name,
 				TargetID: t.TargetID, ThreadID: t.ThreadID, DefaultSubject: t.DefaultSubject, Home: t.Home,
 			}
-			result = router.WithAuditContext("automation", p.ApprovedBy).SendDirectTarget(ctx, project, target, SendMessageRequest{Message: a.Body, Subject: p.Subject})
+			result = router.WithAuditContext("automation", p.ApprovedBy).SendDirectTarget(persistence.WithPublication(ctx, a), project, target, SendMessageRequest{Message: a.Body, Subject: p.Subject})
 			if !result.OK {
 				if result.SafeToRetry && result.MessageID == "" {
 					problem = "Nothing was sent. Check channel configuration and message requirements before retrying. Changes to the message or account require a fresh review."

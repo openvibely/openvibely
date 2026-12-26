@@ -40,6 +40,10 @@
         }
       },
       dismiss(event) { config.dismiss?.(event); handle.close(false); },
+      beforeSwap() {
+        // Kanban captures the open menu and focus before cleanup calls detach.
+        if (!config.detach) handle.close(false);
+      },
       toggle(event) { if (handle.isOpen()) handle.close(true); else handle.open(event); },
       escape(event) {
         if (config.escape && config.escape(event) === false) return;
@@ -86,6 +90,13 @@
     const menu = menus().find(menu => menu.panels().some(panel => panel === event.target || event.target.contains(panel)));
     if (!menu) return;
     event.preventDefault(); menu.close(true);
+  }, true);
+  document.addEventListener('htmx:beforeSwap', event => {
+    const target = event.detail?.target;
+    if (!target || event.detail.shouldSwap === false) return;
+    for (const menu of Array.from(active)) {
+      if (target.contains(menu.trigger()) || menu.panels().some(panel => target.contains(panel))) menu.beforeSwap();
+    }
   }, true);
   document.addEventListener('htmx:beforeCleanupElement', event => {
     const node = event.detail?.elt || event.target;

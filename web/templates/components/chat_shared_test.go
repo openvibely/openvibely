@@ -16,6 +16,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -126,26 +127,29 @@ func TestChatInputForm_ComposerHintHasNoTooltipAndKeepsAccessibleName(t *testing
 			if !strings.Contains(form, `novalidate`) {
 				t.Fatalf("composer form must suppress native validation tooltips: %s", form)
 			}
-			textareaStart := strings.Index(body, "<textarea")
-			if textareaStart == -1 {
-				t.Fatal("composer textarea is missing")
+			if strings.Contains(body, "<textarea") {
+				t.Fatal("composer must have a single editing surface")
 			}
-			textareaEnd := strings.Index(body[textareaStart:], ">")
-			if textareaEnd == -1 {
-				t.Fatal("composer textarea opening tag is incomplete")
+			editorStart := strings.Index(body, "<ov-editor")
+			if editorStart == -1 {
+				t.Fatal("composer editor is missing")
 			}
-			textarea := body[textareaStart : textareaStart+textareaEnd+1]
-			if strings.Contains(textarea, `title=`) {
-				t.Fatalf("composer textarea must not have a tooltip: %s", textarea)
+			editorEnd := strings.Index(body[editorStart:], ">")
+			if editorEnd == -1 {
+				t.Fatal("composer editor opening tag is incomplete")
 			}
-			if !strings.Contains(textarea, `aria-label="Message"`) {
-				t.Fatalf("composer textarea must retain an accessible name: %s", textarea)
+			editor := body[editorStart : editorStart+editorEnd+1]
+			if strings.Contains(editor, `title=`) {
+				t.Fatalf("composer editor must not have a tooltip: %s", editor)
 			}
-			if !strings.Contains(textarea, `required`) {
-				t.Fatalf("composer textarea must retain required semantics: %s", textarea)
+			if !strings.Contains(editor, `aria-label="Message"`) {
+				t.Fatalf("composer editor must retain an accessible name: %s", editor)
 			}
-			if !strings.Contains(textarea, `placeholder="Enter sends or queues"`) {
-				t.Fatalf("composer textarea must retain its visible keyboard hint: %s", textarea)
+			if !strings.Contains(editor, `required`) {
+				t.Fatalf("composer editor must retain required semantics: %s", editor)
+			}
+			if !strings.Contains(editor, `placeholder="Enter sends or queues"`) {
+				t.Fatalf("composer editor must retain its visible keyboard hint: %s", editor)
 			}
 		})
 	}
@@ -1939,10 +1943,10 @@ func TestChatInputForm_MessageHistoryCursorGuardsPreventArrowHijack(t *testing.T
 
 	content := buf.String()
 	required := []string{
-		"function isAtMessageHistoryBoundary(textarea, key)",
+		"function isAtMessageHistoryBoundary(editor, key)",
 		"if (start !== end) return false;",
-		"textarea.value.slice(0, start).indexOf('\\n') === -1",
-		"textarea.value.slice(end).indexOf('\\n') === -1",
+		"editor.value.slice(0, start).indexOf('\\n') === -1",
+		"editor.value.slice(end).indexOf('\\n') === -1",
 		"if (messageHistoryIndex === -1 && messageInput.value !== '' && !isAtMessageHistoryBoundary(messageInput, e.key)) return false;",
 	}
 	for _, r := range required {
@@ -2096,17 +2100,24 @@ func TestPendingThreadInputRows_LeavesComposerOwnedInputsOutOfTranscript(t *test
 func TestChatComposerQueuedInputRows_RendersAmbiguousSteeringRecovery(t *testing.T) {
 	inputs := []models.ThreadInput{{
 		ID: "steer-ambiguous", TaskID: "task-1", InputMode: models.ThreadInputModeSteering,
-		Content: "possibly delivered", ProviderSteeringState: "accepted_ambiguous",
+		AuthorName: "alice", Content: "possibly delivered", ProviderSteeringState: "accepted_ambiguous",
 	}}
 	var buf bytes.Buffer
-	if err := ChatComposerQueuedInputRows(inputs, nil).Render(context.Background(), &buf); err != nil {
+	if err := ChatComposerQueuedInputRows(inputs, nil).Render(templateui.WithMessageAuthors(t.Context(), true), &buf); err != nil {
 		t.Fatalf("render ambiguous steering row: %v", err)
 	}
 	content := buf.String()
-	for _, want := range []string{"Steering delivery uncertain", "The provider may or may not have received it", `/thread-inputs/steer-ambiguous/cancel`, "Discard"} {
+	for _, want := range []string{"alice · Steering delivery uncertain", "The provider may or may not have received it", `/thread-inputs/steer-ambiguous/cancel`, "Discard"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("ambiguous steering row missing %q: %s", want, content)
 		}
+	}
+	buf.Reset()
+	if err := ChatComposerQueuedInputRows(inputs, nil).Render(templateui.WithMessageAuthors(t.Context(), false), &buf); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "alice") || !strings.Contains(buf.String(), ">Steering delivery uncertain</div>") {
+		t.Fatalf("expected warning without an author when auth is disabled: %s", buf.String())
 	}
 }
 

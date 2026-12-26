@@ -35,7 +35,12 @@
         preview.hidden = true;
         const title = element('div', 'ov-prompt-preview-title');
         const excerpt = element('div', 'ov-prompt-preview-excerpt');
-        preview.append(title, excerpt);
+        const loading = element('div', 'ov-prompt-preview-loading');
+        loading.setAttribute('role', 'status');
+        loading.setAttribute('aria-label', 'Loading preview');
+        for (let i = 0; i < 4; i++) loading.append(element('span', 'composer-action-skeleton'));
+        loading.hidden = true;
+        preview.append(loading, title, excerpt);
         nav.append(rail, preview);
         host.append(nav);
         let entries = [], hover = null, timer = null, dismissTimer = null, frame = null, waveFrame = null, waveTime = 0, drag = null, suppressClick = false;
@@ -141,39 +146,46 @@
             dismissPreview();
             entries.forEach(entry => entry.marker.style.removeProperty('--prompt-progress'));
         }
-        function showPreview(entry, glide = false) {
+        function showPreview(entry, glide = false, deferFetch = false) {
+            clearTimeout(timer);
+            timer = null;
             if (disposed) return;
             const canGlide = glide && !preview.hidden && !reduced();
             if (canGlide) nav.dataset.previewGlide = 'true';
             else delete nav.dataset.previewGlide;
             if (!entry.target?.isConnected && history && entry.execID) {
-                title.textContent = entry.label;
-                excerpt.textContent = 'Loading preview…';
-                excerpt.hidden = false;
-                history.preview(entry.execID).then(data => {
-                    if (disposed || hover !== entry) return;
-                    title.textContent = data.prompt || entry.label;
-                    excerpt.textContent = data.response || '';
-                    excerpt.hidden = !excerpt.textContent;
-                    positionPreview(entry);
-                }).catch(() => {
-                    if (!disposed && hover === entry) excerpt.textContent = 'Preview unavailable. Hover again to retry.';
-                });
-                preview.hidden = false;
-                entry.marker.setAttribute('aria-describedby', preview.id);
-                positionPreview(entry);
+                const item = history.items.find(item => item.id === entry.execID);
+                const cached = item?.preview;
+                renderPreview(entry, cached);
+                if (!cached) {
+                    if (deferFetch && !item?.pending) timer = setTimeout(() => loadPreview(entry), 150);
+                    else loadPreview(entry);
+                }
                 return;
             }
-            title.textContent = entry.label;
             const pair = entry.target?.closest('[data-execution-pair]');
             const response = pair?.querySelector('.chat-bubble-assistant-msg .chat-bubble-inner');
-            excerpt.textContent = (response ? (window.getChatPromptPreview?.(response) || response.querySelector('.chat-markdown')?.innerText ||
+            const text = (response ? (window.getChatPromptPreview?.(response) || response.querySelector('.chat-markdown')?.innerText ||
                 (response.querySelector('.chat-stream-content') ? '' : response.innerText)) : '').trim().slice(0, 240);
-            history?.remember?.(entry.execID, entry.label, excerpt.textContent);
+            history?.remember?.(entry.execID, entry.label, text);
+            renderPreview(entry, {prompt: entry.label, response: text});
+        }
+        function renderPreview(entry, data) {
+            if (disposed || hover !== entry) return;
+            loading.hidden = !!data;
+            title.hidden = !data;
+            title.textContent = data?.prompt || entry.label;
+            excerpt.textContent = data?.response || '';
             excerpt.hidden = !excerpt.textContent;
             preview.hidden = false;
             entry.marker.setAttribute('aria-describedby', preview.id);
             positionPreview(entry);
+        }
+        function loadPreview(entry) {
+            timer = null;
+            history.preview(entry.execID).then(data => renderPreview(entry, data)).catch(() => {
+                renderPreview(entry, {response: 'Preview unavailable. Hover again to retry.'});
+            });
         }
         function positionPreview(entry) {
             const bounds = entry.marker.getBoundingClientRect();
@@ -182,7 +194,10 @@
                 innerHeight - owner.top - preview.offsetHeight - 8)) + 'px';
         }
         function point(entry, immediate = false, options = {}) {
-            if (hover === entry) return;
+            if (hover === entry) {
+                if (immediate && !options.deferFetch && timer !== null) showPreview(entry);
+                return;
+            }
             const wasOpen = !preview.hidden;
             const keepWave = Boolean(options.liquid);
             if (keepWave) {
@@ -210,7 +225,7 @@
             }
             entry.marker.dataset.hovered = '';
             const glide = Boolean(options.glide) && wasOpen;
-            if (immediate || (options.glide && wasOpen)) showPreview(entry, glide);
+            if (immediate || (options.glide && wasOpen)) showPreview(entry, glide, options.deferFetch);
             else timer = setTimeout(() => showPreview(entry, false), 150);
         }
         function park() {
@@ -408,11 +423,12 @@
             if (livePointer) {
                 pointerInRail = true;
                 pointerY = event.clientY;
-                point(entry, false, {liquid: true, glide: true});
+                point(entry, true, {liquid: true, glide: true, deferFetch: true});
                 startWave();
                 return;
             }
-            point(entry, false, {glide: true});
+            const hoverPointer = event.pointerType !== 'touch';
+            point(entry, hoverPointer, {glide: true, deferFetch: hoverPointer});
         });
         listen(rail, 'focusin', event => { const entry = entryAt(event.target); if (entry) point(entry, true); });
         listen(nav, 'focusout', event => { if (!nav.contains(event.relatedTarget)) hidePreview(); });
@@ -420,10 +436,18 @@
         // hover surfaces, allowing time to cross the gap into the preview.
         const deferDismiss = () => {
             clearTimeout(dismissTimer);
-            if (!drag) dismissTimer = setTimeout(leaveRail, 100);
+            if (drag) return;
+            // Pause a queued fetch while crossing the gap to the preview.
+            if (!preview.hidden) clearTimeout(timer);
+            dismissTimer = setTimeout(leaveRail, 100);
         };
         [rail, preview].forEach(surface => {
-            listen(surface, 'pointerenter', () => clearTimeout(dismissTimer));
+            listen(surface, 'pointerenter', () => {
+                if (dismissTimer === null) return;
+                clearTimeout(dismissTimer);
+                dismissTimer = null;
+                if (hover && !preview.hidden && timer !== null) showPreview(hover, false, true);
+            });
             listen(surface, 'pointerleave', deferDismiss);
         });
         listen(nav, 'pointerleave', leaveRail);
@@ -480,7 +504,7 @@
             pointerInRail = true;
             pointerY = event.clientY;
             const entry = entryAt(event.target);
-            if (entry && entry !== hover) point(entry, false, {liquid: true, glide: true});
+            if (entry && entry !== hover) point(entry, true, {liquid: true, glide: true, deferFetch: true});
             startWave();
         });
         function stopDrag(event) {

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -354,6 +355,17 @@ func TestUsageAnalyticsActionFilterFromInput_UsesNormalizedSummary(t *testing.T)
 	}
 	if summary.DateFrom == "" || summary.DateTo == "" {
 		t.Fatalf("action filter summary omitted fallback bounds: %+v", summary)
+	}
+}
+
+func TestUsageAnalyticsActionFilterFromInput_PreservesFractionalBounds(t *testing.T) {
+	_, summary := usageAnalyticsActionFilterFromInput("project-id", usageAnalyticsActionInput{
+		DateFrom: "2026-01-01T13:59:59.250+02:00",
+		DateTo:   "2026-01-01T12:00:00.500Z",
+	})
+
+	if summary.DateFrom != "2026-01-01T11:59:59.25Z" || summary.DateTo != "2026-01-01T12:00:00.5Z" {
+		t.Fatalf("unexpected Chat usage bounds: from=%q to=%q", summary.DateFrom, summary.DateTo)
 	}
 }
 
@@ -786,10 +798,10 @@ func TestUsageAnalyticsService_FetchesLiveOAuthAccountUsage(t *testing.T) {
 		t.Fatalf("create api key config: %v", err)
 	}
 
-	calls := 0
+	var calls atomic.Int32
 	svc := NewUsageAnalyticsService(usageRepo, configRepo)
 	svc.SetAccountUsageFetcher(func(ctx context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
-		calls++
+		calls.Add(1)
 		pct := 42.0
 		window := 300
 		reset := "2026-06-04T05:59:00Z"
@@ -810,7 +822,7 @@ func TestUsageAnalyticsService_FetchesLiveOAuthAccountUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildAnalyticsUsage: %v", err)
 	}
-	if calls != 2 {
+	if calls := calls.Load(); calls != 2 {
 		t.Fatalf("expected two OAuth fetches, got %d", calls)
 	}
 	if len(view.AccountLimits) != 2 {
@@ -1335,11 +1347,11 @@ func TestUsageAnalyticsService_KeepsDistinctOAuthAccountsSeparate(t *testing.T) 
 		t.Fatalf("create second config: %v", err)
 	}
 
-	calls := 0
+	var calls atomic.Int32
 	svc := NewUsageAnalyticsService(usageRepo, configRepo)
 	svc.SetAccountUsageFetcher(func(ctx context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
-		calls++
-		raw := map[string]any{"seven_day": map[string]any{"utilization": float64(calls), "resets_at": fmt.Sprintf("2026-06-0%dT09:00:00Z", calls+4)}}
+		n := calls.Add(1)
+		raw := map[string]any{"seven_day": map[string]any{"utilization": float64(n), "resets_at": fmt.Sprintf("2026-06-0%dT09:00:00Z", n+4)}}
 		return normalizeAnthropicAccountUsage(cfg, raw)
 	})
 
@@ -1347,7 +1359,7 @@ func TestUsageAnalyticsService_KeepsDistinctOAuthAccountsSeparate(t *testing.T) 
 	if err != nil {
 		t.Fatalf("BuildAnalyticsUsage: %v", err)
 	}
-	if calls != 2 {
+	if calls := calls.Load(); calls != 2 {
 		t.Fatalf("expected two provider fetches for distinct Anthropic accounts, got %d", calls)
 	}
 	if len(view.AccountLimits) != 2 {

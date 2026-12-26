@@ -19,6 +19,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/update"
+	"github.com/openvibely/openvibely/pkg/agenttools"
 )
 
 var ErrTaskAlreadyQueuedOrRunning = errors.New("task is already queued or running")
@@ -30,6 +31,7 @@ type preparedAutomationDispatch struct {
 }
 
 type WorkerService struct {
+	capacityWatchers sync.Map // chan struct{} -> struct{}
 	runIdentities    persistence.RunIdentityStore
 	runOrganizations persistence.OrganizationStore
 	runAccess        persistence.ProjectAccessStore
@@ -84,6 +86,7 @@ type WorkerService struct {
 	agentRootSyncService             *AgentLibraryMaintenanceService
 	taskGoalSvc                      *TaskGoalService
 	automationRepo                   persistence.AutomationStore
+	hookToolProvider                 HookToolProvider
 	afterCompleteRuntimeToolProvider func(context.Context, models.Task) *llmcontracts.RuntimeTools
 	beforeOrdinaryTaskClaim          func(models.Task)       // deterministic pre-claim test barrier
 	afterOrdinaryTaskClaim           func(models.Task)       // deterministic persisted-claim test barrier
@@ -138,6 +141,9 @@ func (w *WorkerService) SetAutomationRepo(repo persistence.AutomationStore) {
 	w.automationRepo = repo
 }
 
+type HookToolProvider func(context.Context, models.Task, *models.Agent, models.LifecycleWhen) *llmcontracts.RuntimeTools
+
+func (w *WorkerService) SetHookToolProvider(fn HookToolProvider) { w.hookToolProvider = fn }
 func (w *WorkerService) SetAfterCompleteRuntimeToolProvider(fn func(context.Context, models.Task) *llmcontracts.RuntimeTools) {
 	w.afterCompleteRuntimeToolProvider = fn
 }
@@ -301,6 +307,7 @@ func (w *WorkerService) Resize(n int) {
 	w.mu.Lock()
 	old := w.numWorkers
 	w.numWorkers = n
+	w.capacityChanged()
 	w.mu.Unlock()
 
 	applog.Infof("[worker] Resize %d -> %d max parallel tasks", old, n)
@@ -327,6 +334,7 @@ func (w *WorkerService) Submit(task models.Task) {
 	}
 	w.pending[task.ID] = true
 	w.queue = append(w.queue, task)
+	w.capacityChanged()
 	w.mu.Unlock()
 
 	// Notify test observers (non-blocking)
@@ -366,6 +374,7 @@ func (w *WorkerService) SubmitReserved(task models.Task, executionID string) {
 		// durable reservation as the sole runnable queue entry.
 		w.reserved[task.ID] = executionID
 		w.queue = append(w.queue, task)
+		w.capacityChanged()
 		w.mu.Unlock()
 		w.dispatchNext()
 		return
@@ -373,6 +382,7 @@ func (w *WorkerService) SubmitReserved(task models.Task, executionID string) {
 	w.pending[task.ID] = true
 	w.reserved[task.ID] = executionID
 	w.queue = append(w.queue, task)
+	w.capacityChanged()
 	w.mu.Unlock()
 	select {
 	case w.submitted <- task:
@@ -403,6 +413,7 @@ func (w *WorkerService) SubmitPrepared(envelope models.AutomationDispatchEnvelop
 	w.pending[envelope.Task.ID] = true
 	w.prepared[envelope.Task.ID] = preparedAutomationDispatch{Envelope: envelope, ExecutionID: executionID, NativePublication: native}
 	w.queue = append(w.queue, envelope.Task)
+	w.capacityChanged()
 	w.mu.Unlock()
 	select {
 	case w.submitted <- envelope.Task:
@@ -445,6 +456,7 @@ func (w *WorkerService) dispatchNext() {
 					}
 				}
 				w.queue = append(w.queue[:i], w.queue[i+1:]...)
+				w.capacityChanged()
 				if isPrepared && w.automationRepo != nil {
 					if cancelErr := w.cancelDispatchesAndPublish(context.Background(), w.automationRepo, task.ID, "Automation task was cancelled or is no longer runnable"); cancelErr != nil {
 						applog.Infof("[worker] cancelling queued automation task=%s failed: %v", task.ID, cancelErr)
@@ -512,6 +524,7 @@ func (w *WorkerService) dispatchNext() {
 
 		// Remove from queue (shift remaining)
 		w.queue = append(w.queue[:i], w.queue[i+1:]...)
+		w.capacityChanged()
 		delete(w.reserved, task.ID)
 		delete(w.prepared, task.ID)
 
@@ -967,12 +980,25 @@ func (w *WorkerService) runLifecycleSlotWithExtras(ctx context.Context, when mod
 	}
 	originalInclude := include
 	include = func(h models.AgentLifecycleHook) bool {
+		policy, err := models.ParseHookPolicy(h.RunPolicyJSON, h.When)
+		if err != nil || !policy.Matches(runErr, turn.Changed) {
+			return false
+		}
+		if policy.WorkingDirectory == "worktree" && (w.taskRepo == nil || w.agentRepo == nil) {
+			return false
+		}
 		if w.agentRepo != nil {
 			agent, err := w.agentRepo.GetByID(ctx, h.AgentID)
 			if err != nil {
 				return false
 			}
 			if agent != nil && obsoleteCuratorHook(agent.SystemKind, h) {
+				return false
+			}
+			if agent != nil && agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
+				return false
+			}
+			if policy.WorkingDirectory == "worktree" && (agent == nil || agent.SystemKind != "") {
 				return false
 			}
 			if agent != nil && agent.SystemKind == models.AgentSystemKindSkillCurator && h.When == models.LifecycleAfterComplete {
@@ -1006,6 +1032,7 @@ func promptSafeTaskTitle(task models.Task) string {
 }
 
 func (w *WorkerService) lifecycleHookInput(ctx context.Context, hook models.AgentLifecycleHook, input lifecycle.HookInput) lifecycle.HookInput {
+	input = w.customizeHookTools(ctx, hook, input)
 	switch hook.When {
 	case models.LifecycleRouteTask:
 		return w.routeHookInput(ctx, hook, input)
@@ -1084,22 +1111,45 @@ func withHookExtra(extras map[string]any, key string, value any) map[string]any 
 }
 
 func (w *WorkerService) availableMemoryIndex(ctx context.Context, task models.Task) string {
+	index, _ := w.readMemoryIndex(ctx, task)
+	return index
+}
+
+func (w *WorkerService) readMemoryIndex(ctx context.Context, task models.Task) (string, error) {
 	if w == nil || w.projectRepo == nil || task.ProjectID == "" {
-		return ""
+		return "", nil
 	}
 	repoPath := projectRepoPath(ctx, w.projectRepo, task.ProjectID)
 	if repoPath == "" {
-		return ""
+		return "", nil
 	}
 	path := filepath.Join(repoPath, ".openvibely", memory.MemoryDirName, memory.IndexFileName)
-	data, err := os.ReadFile(path)
+	data, err := agenttools.RunFileRead(ctx, func(ctx context.Context) ([]byte, error) { return agenttools.ReadRegularFile(ctx, path) })
 	if err != nil {
 		if !os.IsNotExist(err) {
 			applog.Infof("[worker] read memory index failed task=%s path=%s: %v", task.ID, path, err)
+			return "", err
 		}
-		return ""
+		return "", nil
 	}
-	return string(data)
+	return string(data), nil
+}
+
+// WatchCapacity coalesces updates without blocking dispatch or taking the queue lock.
+func (w *WorkerService) WatchCapacity() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	w.capacityWatchers.Store(ch, struct{}{})
+	return ch, func() { w.capacityWatchers.Delete(ch) }
+}
+
+func (w *WorkerService) capacityChanged() {
+	w.capacityWatchers.Range(func(key, _ any) bool {
+		select {
+		case key.(chan struct{}) <- struct{}{}:
+		default:
+		}
+		return true
+	})
 }
 
 func (w *WorkerService) QueueSize() int {
@@ -1267,6 +1317,7 @@ func (w *WorkerService) CancelQueuedTask(ctx context.Context, taskID, message st
 			continue
 		}
 		w.queue = append(w.queue[:i], w.queue[i+1:]...)
+		w.capacityChanged()
 		removed = true
 	}
 	if removed {
@@ -1317,6 +1368,7 @@ func (w *WorkerService) tryAcquireProjectSlot(projectID string) bool {
 			}
 			if atomic.CompareAndSwapInt32(counter, current, current+1) {
 				atomic.AddInt32(&w.totalRunning, 1)
+				w.capacityChanged()
 				return true
 			}
 		}
@@ -1325,6 +1377,7 @@ func (w *WorkerService) tryAcquireProjectSlot(projectID string) bool {
 	// No per-project limit, just track the counter
 	atomic.AddInt32(counter, 1)
 	atomic.AddInt32(&w.totalRunning, 1)
+	w.capacityChanged()
 	return true
 }
 
@@ -1335,6 +1388,7 @@ func (w *WorkerService) releaseProjectSlot(projectID string) {
 		atomic.AddInt32(counter, -1)
 	}
 	atomic.AddInt32(&w.totalRunning, -1)
+	w.capacityChanged()
 }
 
 // getProjectMaxWorkers returns the max_workers setting for a project.
@@ -1398,6 +1452,7 @@ func (w *WorkerService) tryAcquireModelSlot(agentConfigID string) bool {
 		actual, _ := w.modelRunning.LoadOrStore(agentConfigID, new(int32))
 		counter := actual.(*int32)
 		atomic.AddInt32(counter, 1)
+		w.capacityChanged()
 		return true
 	}
 
@@ -1410,6 +1465,7 @@ func (w *WorkerService) tryAcquireModelSlot(agentConfigID string) bool {
 			return false
 		}
 		if atomic.CompareAndSwapInt32(counter, current, current+1) {
+			w.capacityChanged()
 			return true
 		}
 	}
@@ -1423,6 +1479,7 @@ func (w *WorkerService) releaseModelSlot(agentConfigID string) {
 	if counterI, ok := w.modelRunning.Load(agentConfigID); ok {
 		counter := counterI.(*int32)
 		atomic.AddInt32(counter, -1)
+		w.capacityChanged()
 	}
 }
 
@@ -1623,6 +1680,8 @@ func (w *WorkerService) Submitted() <-chan models.Task {
 // Called after external slot releases (e.g., thread follow-up completion)
 // to promote queued tasks that were blocked by capacity.
 func (w *WorkerService) DispatchNext() {
+	// Configuration saves also call DispatchNext when no queued task can run.
+	w.capacityChanged()
 	w.dispatchNext()
 }
 
