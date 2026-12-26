@@ -414,7 +414,7 @@ switchBack();
 for(const [key,value] of Object.entries(inherited))assert(fieldFor(key).valueAsNumber===value,'stale value after clearing '+key);
 await window.ovProviderSave({preventDefault(){},target:editor,submitter:editSave});
 const cleared=JSON.parse(editedBody.get('model_settings'));
-assert(editWrites===3&&cleared.length===1&&cleared[0].id==='work-one','clearing overrides changed another model');
+assert(editWrites===2&&cleared.length===1&&cleared[0].id==='work-one','clearing overrides changed another model');
 for(const key of Object.keys(inherited))assert(cleared[0][key]===0,'default saved as an explicit override for '+key);
 // Native form submission must permit editing unauthenticated local servers.
 for (const id of ['local-vllm','local-ollama']) {

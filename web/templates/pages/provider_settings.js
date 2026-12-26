@@ -397,7 +397,19 @@
     form.querySelectorAll('[data-setting]').forEach(input => {
       if (input.disabled) return;
       const value = settingValue(input);
-      if (String(value) !== input.dataset.displayValue) { model[input.dataset.setting] = value; model.dirty = true; input.dataset.displayValue = String(value); }
+      if (String(value) === input.dataset.displayValue) return;
+      const key = input.dataset.setting;
+      model[key] = value;
+      model.dirty = true;
+      input.dataset.displayValue = String(value);
+      if (input.type !== 'number' || !model.effective || !model.defaults) return;
+      if (value === 0) model.effective[key] = model.defaults[key];
+      // Only the server knows the automatic limits for a custom window.
+      for (const limit of ['default_max_tokens', 'compaction_threshold']) {
+        if (key === 'context_window' || (key === limit && value === 0)) {
+          model.effective[limit] = model.context_window ? null : model.defaults[limit];
+        }
+      }
     });
   }
   api.Thinking = function(form) {
@@ -454,6 +466,7 @@
         input.value = model.max_workers || '';
         input.dataset.ceiling = model.defaults?.max_workers || 0;
       } else input.value = model[input.dataset.setting] || model.effective?.[input.dataset.setting] || (input.dataset.setting === 'temperature' ? 0 : '');
+      if (input.type === 'number') input.placeholder = model.effective?.[input.dataset.setting] === null ? 'Automatic' : '';
       input.dataset.displayValue = String(settingValue(input));
       if (input.tagName === 'SELECT') [...input.options].forEach(option => { option.dataset.default = String(option.value === model.defaults?.[input.dataset.setting]); });
     });
