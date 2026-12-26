@@ -257,15 +257,19 @@ func testWorkerAccessAfterClaim(t *testing.T, wantExec models.ExecutionStatus, w
 	admissions, err := env.Tasks.MoveTasksToActiveLane(actor, task.ProjectID, []persistence.ActiveLaneTaskMove{{ID: task.ID, ExpectedCategory: models.CategoryBacklog, ExpectedStatus: models.StatusPending}}, models.StatusRunning)
 	require.NoError(t, err)
 	require.Len(t, admissions, 1)
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, AgentConfigID: model.ID, Content: "Next message", BindActiveTurn: true, Source: models.TaskOriginWeb}
+	require.NoError(t, env.ThreadInputs.CreateQueued(actor, input))
 	caller := testutil.NewMockLLMCaller()
 	llm := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, nil, env.Attachments)
 	llm.SetLLMCaller(caller)
+	var promoted []string
+	llm.SetQueuedTaskThreadPromoter(func(id string) { promoted = append(promoted, id) })
 	worker := NewWorkerService(llm, 1, env.Projects)
 	access := &claimAccessStore{ProjectAccessStore: env.ProjectAccess}
 	afterClaim := make(chan error, 1)
 	worker.SetTaskRepo(revokeAfterClaimStore{env.Tasks, env.Tasks.(persistence.ExecutionAdmissionFinalizer), func() {
 		if wantExec == models.ExecFailed {
-			access.unavailable.Store(true)
+			access.failNext.Store(true)
 			afterClaim <- nil
 			return
 		}
@@ -275,7 +279,7 @@ func testWorkerAccessAfterClaim(t *testing.T, wantExec models.ExecutionStatus, w
 	worker.SetExecutionRepo(env.Executions)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, access, false)
 	worker.Start(ctx)
-	defer worker.Stop()
+	t.Cleanup(worker.Stop)
 	select {
 	case err := <-afterClaim:
 		require.NoError(t, err)
@@ -290,5 +294,11 @@ func testWorkerAccessAfterClaim(t *testing.T, wantExec models.ExecutionStatus, w
 	require.NoError(t, err)
 	require.Equal(t, wantStatus, stored.Status)
 	require.Equal(t, wantCategory, stored.Category)
+	worker.wg.Wait()
 	require.Zero(t, caller.CallCount())
+	if wantExec == models.ExecFailed {
+		require.Equal(t, []string{task.ID}, promoted)
+	} else {
+		require.Empty(t, promoted)
+	}
 }

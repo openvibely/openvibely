@@ -679,6 +679,9 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			status, message := persistence.AccessErrorOutcome(cause)
 			if reservedExecutionID != "" {
 				w.llmSvc.publishExecutionTerminal(reservedExecutionID, status, message)
+				if status == models.ExecFailed {
+					w.llmSvc.promoteQueuedTaskThreadAfterCompletion(task.ID)
+				}
 			}
 			// A failed child still needs parent reconciliation. The deferred
 			// callback rechecks the initiator's access before running.
