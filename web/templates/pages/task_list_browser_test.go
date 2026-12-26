@@ -150,7 +150,13 @@ func TestBrowserFunctional_TaskListSearchFiltersExtraRows(t *testing.T) {
 		b.evaluate(`var group=document.querySelector('.task-list-group');document.getElementById('task-list-groups').style.maxHeight=(group.querySelector('summary').getBoundingClientRect().height+10+30+7*34)+'px'; 'limit fixture height'`)
 
 		b.waitFor("initial seven rows", visible, `["login-first","other-2","other-3","other-4","other-5","other-6","other-7"]`)
-		b.evaluate(`document.getElementById('task-list-search-toggle').click(); var search=document.getElementById('task-list-search-input'); search.value='login'; search.dispatchEvent(new Event('input')); 'searched'`)
+		b.evaluate(`var searchToggle=document.getElementById('task-list-search-toggle'), search=document.getElementById('task-list-search-input'); searchToggle.focus(); 'focused toggle'`)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "text": "\r", "windowsVirtualKeyCode": 13}, nil)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+		if got := b.evaluate(`String(document.activeElement===search && getComputedStyle(search).opacity==='1' && search.parentElement.offsetWidth===search.closest('.task-list-search-slot').clientWidth && search.offsetWidth>0)`); got != "true" {
+			t.Fatalf("keyboard search must open focused and fully visible, got %s", got)
+		}
+		b.evaluate(`search.value='login'; search.dispatchEvent(new Event('input')); 'searched'`)
 		b.waitFor("only matching rows including eighth task", visible, `["login-first","login-extra"]`)
 		b.evaluate(`search.value=''; search.dispatchEvent(new Event('input')); window.previewRowWidth=document.querySelector('.task-list-row').getBoundingClientRect().width; window.previewHeight=document.querySelector('.task-list-group').getBoundingClientRect().height; document.querySelector('.task-list-more').focus(); 'ready to browse'`)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "text": "\r", "windowsVirtualKeyCode": 13}, nil)
