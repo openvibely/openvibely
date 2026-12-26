@@ -57,7 +57,6 @@ func TestAlertRepo_CountUnread(t *testing.T) {
 
 	project := createTestProject(t, projectRepo)
 
-	// Create 3 alerts
 	for i := 0; i < 3; i++ {
 		a := &models.Alert{
 			ProjectID: project.ID,
@@ -639,7 +638,6 @@ func TestAlertRepo_DeleteAll(t *testing.T) {
 		t.Fatalf("creating project2: %v", err)
 	}
 
-	// Create 3 alerts in project1
 	for i := 0; i < 3; i++ {
 		a := &models.Alert{
 			ProjectID: project1.ID,
@@ -652,7 +650,6 @@ func TestAlertRepo_DeleteAll(t *testing.T) {
 		}
 	}
 
-	// Create 2 alerts in project2
 	for i := 0; i < 2; i++ {
 		a := &models.Alert{
 			ProjectID: project2.ID,
@@ -665,12 +662,10 @@ func TestAlertRepo_DeleteAll(t *testing.T) {
 		}
 	}
 
-	// Delete all alerts for project1
 	if err := alertRepo.DeleteAll(context.Background(), project1.ID); err != nil {
 		t.Fatalf("deleting all alerts: %v", err)
 	}
 
-	// Verify project1 has no alerts
 	alerts1, err := alertRepo.ListByProject(context.Background(), project1.ID, 50)
 	if err != nil {
 		t.Fatalf("listing project1 alerts: %v", err)
@@ -679,7 +674,6 @@ func TestAlertRepo_DeleteAll(t *testing.T) {
 		t.Fatalf("expected 0 alerts for project1 after delete all, got %d", len(alerts1))
 	}
 
-	// Verify project2 still has its alerts
 	alerts2, err := alertRepo.ListByProject(context.Background(), project2.ID, 50)
 	if err != nil {
 		t.Fatalf("listing project2 alerts: %v", err)
@@ -1127,9 +1121,6 @@ func TestAlertRepo_AutomationOwnedSummaryQueryStartsFromMailboxOwners(t *testing
 	}))
 	plan := alertBenchExplain(t, db, query, args...)
 	ownerPos := strings.Index(plan, "automation_artifact_mailbox_owners")
-	if ownerPos < 0 {
-		ownerPos = strings.Index(plan, "sqlite_autoindex_automation_artifact_mailbox_owners")
-	}
 	alertPos := strings.Index(plan, "SEARCH alerts")
 	if ownerPos < 0 || alertPos < 0 || ownerPos > alertPos {
 		t.Fatalf("plan = %s, want owner lookup before alert join", plan)

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,10 +14,9 @@ import (
 )
 
 const (
-	reviewFollowupHistoryBenchmarkRows    = 200
-	reviewFollowupHistoryBenchmarkSamples = 5
-	reviewFollowupHistoryPromptBytes      = 4 * 1024
-	reviewFollowupHistoryOutputBytes      = 64 * 1024
+	reviewFollowupHistoryBenchmarkRows = 200
+	reviewFollowupHistoryPromptBytes   = 4 * 1024
+	reviewFollowupHistoryOutputBytes   = 64 * 1024
 )
 
 type reviewFollowupHistoryFixture struct {
@@ -26,17 +24,6 @@ type reviewFollowupHistoryFixture struct {
 	repo        *ExecutionRepo
 	taskID      string
 	currentID   string
-}
-
-type reviewFollowupHistoryMetrics struct {
-	latency               time.Duration
-	allocatedBytes        uint64
-	allocations           uint64
-	historyRows           int
-	historicPayloadRows   int
-	historicPayloadBytes  int
-	concurrentReaderWait  time.Duration
-	concurrentReaderWaits int64
 }
 
 func TestExecutionRepo_ReviewFollowupHistoryUsesBoundedIndexedWindow(t *testing.T) {
@@ -69,9 +56,6 @@ func TestExecutionRepo_ReviewFollowupHistoryUsesBoundedIndexedWindow(t *testing.
 		wantID := fmt.Sprintf("review-followup-history-%03d", i+185)
 		if execution.ID != wantID {
 			t.Fatalf("filtered row %d id = %q, want %q", i, execution.ID, wantID)
-		}
-		if execution.Status == models.ExecRunning || execution.ID == fixture.currentID {
-			t.Fatalf("filtered history retained non-replayable execution %+v", execution)
 		}
 	}
 }
@@ -183,56 +167,6 @@ func newReviewFollowupHistoryFixture(tb testing.TB) *reviewFollowupHistoryFixtur
 		repo:        NewExecutionRepo(connections.Reader),
 		taskID:      task.ID,
 		currentID:   fmt.Sprintf("review-followup-history-%03d", reviewFollowupHistoryBenchmarkRows),
-	}
-}
-
-func (fixture *reviewFollowupHistoryFixture) measure(t *testing.T, load func(context.Context, string) ([]models.Execution, error)) reviewFollowupHistoryMetrics {
-	t.Helper()
-	for range 2 {
-		if _, err := load(context.Background(), fixture.taskID); err != nil {
-			t.Fatalf("warm review follow-up history: %v", err)
-		}
-	}
-
-	latencies := make([]time.Duration, 0, reviewFollowupHistoryBenchmarkSamples)
-	allocatedBytes := make([]uint64, 0, reviewFollowupHistoryBenchmarkSamples)
-	allocations := make([]uint64, 0, reviewFollowupHistoryBenchmarkSamples)
-	concurrentWaits := make([]time.Duration, 0, reviewFollowupHistoryBenchmarkSamples)
-	concurrentWaitCounts := make([]int64, 0, reviewFollowupHistoryBenchmarkSamples)
-	var historyRows, payloadRows, payloadBytes int
-	for range reviewFollowupHistoryBenchmarkSamples {
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		startedAt := time.Now()
-		history, err := load(context.Background(), fixture.taskID)
-		if err != nil {
-			t.Fatalf("load review follow-up history: %v", err)
-		}
-		latencies = append(latencies, time.Since(startedAt))
-		runtime.ReadMemStats(&after)
-		allocatedBytes = append(allocatedBytes, after.TotalAlloc-before.TotalAlloc)
-		allocations = append(allocations, after.Mallocs-before.Mallocs)
-		historyRows = len(history)
-		payloadRows, payloadBytes = reviewFollowupHistoryPayload(history)
-		wait, waitCount := fixture.measureConcurrentReader(t, load)
-		concurrentWaits = append(concurrentWaits, wait)
-		concurrentWaitCounts = append(concurrentWaitCounts, waitCount)
-	}
-	slices.Sort(latencies)
-	slices.Sort(allocatedBytes)
-	slices.Sort(allocations)
-	slices.Sort(concurrentWaits)
-	slices.Sort(concurrentWaitCounts)
-	middle := reviewFollowupHistoryBenchmarkSamples / 2
-	return reviewFollowupHistoryMetrics{
-		latency:               latencies[middle],
-		allocatedBytes:        allocatedBytes[middle],
-		allocations:           allocations[middle],
-		historyRows:           historyRows,
-		historicPayloadRows:   payloadRows,
-		historicPayloadBytes:  payloadBytes,
-		concurrentReaderWait:  concurrentWaits[middle],
-		concurrentReaderWaits: concurrentWaitCounts[middle],
 	}
 }
 

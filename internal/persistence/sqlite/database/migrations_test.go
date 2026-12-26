@@ -1174,8 +1174,6 @@ func TestMigration112_BackfillsOperationalAlertsWithoutInferringProject(t *testi
 	}
 }
 
-// TestMigrations_PreserveForeignKeyData verifies that all migrations preserve
-// foreign key referenced data when recreating tables.
 func TestMigration100_RepairsSkippedChannelTargetsWhenOldLocalDiscordUsed099(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "old-discord-099.db")
@@ -1617,7 +1615,6 @@ func TestMigration174UsesOrderedTaskDiscoveryAccessPath(t *testing.T) {
 	}
 
 	for _, category := range []string{"active", "backlog", "scheduled", "completed"} {
-		category := category
 		t.Run("category_"+category, func(t *testing.T) {
 			query := `
 				SELECT id, title, category, status, priority, updated_at, parent_task_id, swarm_role
@@ -1629,7 +1626,6 @@ func TestMigration174UsesOrderedTaskDiscoveryAccessPath(t *testing.T) {
 		})
 	}
 	for _, status := range []string{"pending", "queued", "running", "completed", "failed", "cancelled", "blocked"} {
-		status := status
 		t.Run("status_"+status, func(t *testing.T) {
 			query := `
 				SELECT id, title, category, status, priority, updated_at, parent_task_id, swarm_role
@@ -2113,13 +2109,11 @@ func TestMigration100_ChannelTargetsAllowMultipleUnnamedTargets(t *testing.T) {
 }
 
 func TestMigrations_PreserveForeignKeyData(t *testing.T) {
-	// Create a temporary database
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
 	db := openMigrationTestDB(t, dbPath)
 
-	// Run all migrations
 	goose.SetBaseFS(migrations.FS)
 	if err := goose.SetDialect("sqlite3"); err != nil {
 		t.Fatalf("failed to set dialect: %v", err)
@@ -2128,28 +2122,22 @@ func TestMigrations_PreserveForeignKeyData(t *testing.T) {
 		t.Fatalf("failed to run migrations: %v", err)
 	}
 
-	// Create test data
-	// Create a project
 	if _, err := db.Exec(`INSERT INTO projects (id, name, description, repo_path) VALUES ('test-project', 'Test Project', 'Test', '/tmp')`); err != nil {
 		t.Fatalf("failed to insert project: %v", err)
 	}
 
-	// Create a task
 	if _, err := db.Exec(`INSERT INTO tasks (id, project_id, title, category, status) VALUES ('test-task', 'test-project', 'Test Task', 'scheduled', 'pending')`); err != nil {
 		t.Fatalf("failed to insert task: %v", err)
 	}
 
-	// Create a schedule
 	if _, err := db.Exec(`INSERT INTO schedules (id, task_id, run_at, repeat_type) VALUES ('test-schedule', 'test-task', datetime('now'), 'daily')`); err != nil {
 		t.Fatalf("failed to insert schedule: %v", err)
 	}
 
-	// Create an execution
 	if _, err := db.Exec(`INSERT INTO executions (id, task_id, status, started_at) VALUES ('test-exec', 'test-task', 'completed', datetime('now'))`); err != nil {
 		t.Fatalf("failed to insert execution: %v", err)
 	}
 
-	// Verify the data exists
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM schedules WHERE task_id = 'test-task'").Scan(&count); err != nil {
 		t.Fatalf("failed to count schedules: %v", err)
@@ -2176,7 +2164,6 @@ func TestMigrations_PreserveForeignKeyData(t *testing.T) {
 		t.Fatal("tasks table schema is empty")
 	}
 
-	// Verify foreign keys are enabled
 	var fkEnabled int
 	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&fkEnabled); err != nil {
 		t.Fatalf("failed to check foreign keys: %v", err)
@@ -2243,18 +2230,15 @@ func TestMigrations_TaskConstraints(t *testing.T) {
 		t.Fatalf("failed to run migrations: %v", err)
 	}
 
-	// Create a project first
 	if _, err := db.Exec(`INSERT INTO projects (id, name) VALUES ('test-proj', 'Test')`); err != nil {
 		t.Fatalf("failed to insert project: %v", err)
 	}
 
-	// Test category CHECK constraint
 	_, err := db.Exec(`INSERT INTO tasks (id, project_id, title, category) VALUES ('t1', 'test-proj', 'Test 1', 'invalid-category')`)
 	if err == nil {
 		t.Fatal("expected error for invalid category, got nil")
 	}
 
-	// Test status CHECK constraint
 	_, err = db.Exec(`INSERT INTO tasks (id, project_id, title, status) VALUES ('t2', 'test-proj', 'Test 2', 'invalid-status')`)
 	if err == nil {
 		t.Fatal("expected error for invalid status, got nil")
@@ -2266,12 +2250,10 @@ func TestMigrations_TaskConstraints(t *testing.T) {
 		t.Fatalf("expected custom tag insert to succeed: %v", err)
 	}
 
-	// Valid inserts should succeed
 	if _, err := db.Exec(`INSERT INTO tasks (id, project_id, title, category, status, tag) VALUES ('t4', 'test-proj', 'Test 4', 'active', 'pending', 'feature')`); err != nil {
 		t.Fatalf("expected valid insert to succeed: %v", err)
 	}
 
-	t.Logf("✅ All CHECK constraints working correctly")
 }
 
 func TestMigrations_GitHubRepoURLAndTaskPullRequests(t *testing.T) {
@@ -2655,10 +2637,6 @@ func TestMigration071_RebuildsAgentConfigsWithReferences(t *testing.T) {
 	dbPath := filepath.Join(tmpDir, "test.db")
 
 	db := openMigrationTestDB(t, dbPath)
-
-	if _, err := db.Exec("PRAGMA foreign_keys=ON"); err != nil {
-		t.Fatalf("failed to enable foreign keys: %v", err)
-	}
 
 	goose.SetBaseFS(migrations.FS)
 	if err := goose.SetDialect("sqlite3"); err != nil {
@@ -3592,9 +3570,6 @@ func TestMigration121And122LeaveOnlyAtomicAutomationSaveSchema(t *testing.T) {
 func TestMigration115AutomationPublicationUpAndDown(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "automations-115.db")
 	db := openMigrationTestDB(t, dbPath)
-	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
-		t.Fatal(err)
-	}
 	goose.SetBaseFS(migrations.FS)
 	if err := goose.SetDialect("sqlite3"); err != nil {
 		t.Fatal(err)
@@ -3659,9 +3634,6 @@ func TestMigration115AutomationPublicationUpAndDown(t *testing.T) {
 func TestMigration114AutomationRuntimeUpAndDown(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "automations-114.db")
 	db := openMigrationTestDB(t, dbPath)
-	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
-		t.Fatal(err)
-	}
 	goose.SetBaseFS(migrations.FS)
 	if err := goose.SetDialect("sqlite3"); err != nil {
 		t.Fatal(err)

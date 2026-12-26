@@ -35,7 +35,6 @@ func newAutomationConstraintFixture(t *testing.T, adapterKey string) automationC
 	schedule.RunAt = due.Add(-time.Hour)
 	schedule.NextRun = &due
 	schedule.RepeatType = models.RepeatHours
-	schedule.RepeatInterval = 1
 	schedule.ClearContextOnStart = true
 	require.NoError(t, stores.Schedules.Update(t.Context(), &schedule))
 	definition, _, err := service.NewAutomationRegistrationService(stores.Automations, service.NewAutomationAdapterRegistry()).Register(t.Context(), service.AutomationRegistrationRequest{ProjectID: project.ID, AdapterKey: adapterKey, StableKey: "native-sdlc/runtime", Resources: []models.AutomationResourceBinding{{NodeKey: "vision_suggestions", ResourceType: "schedule", ResourceID: schedule.ID}, {NodeKey: "vision_suggestions", ResourceType: "task", ResourceID: task.ID}}})

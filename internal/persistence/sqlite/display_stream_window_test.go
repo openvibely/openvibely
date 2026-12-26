@@ -117,7 +117,6 @@ func TestDisplayIndexFollowsEditsAndRemoval(t *testing.T) {
 	edit := records[3]
 	edit.MutationID = "moved"
 	edit.PreviousRevision = written[3].Sequence
-	edit.Position = records[3].Position
 	edit.Payload = []byte(`{"type":"text","text":"changed longer"}`)
 	_, err = repo.AppendConversationChanges(ctx, owner, []models.ConversationChange{edit})
 	require.NoError(t, err)

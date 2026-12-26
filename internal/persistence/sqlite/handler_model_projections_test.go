@@ -55,7 +55,6 @@ func assertProjectDialogModelProjection(t *testing.T, statements []string) {
 	var modelQueries []string
 	for _, statement := range statements {
 		stmt := strings.ToLower(strings.Join(strings.Fields(statement), " "))
-		stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		if strings.Contains(stmt, " from agent_configs ") {
 			modelQueries = append(modelQueries, statement)
 		}

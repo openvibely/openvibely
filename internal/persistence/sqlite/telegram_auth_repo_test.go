@@ -19,13 +19,11 @@ func TestTelegramAuthRepo_CRUD(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	ctx := context.Background()
 
-	// Create a project
 	project := &models.Project{Name: "Auth Test Project"}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// List should be empty initially
 	users, err := repo.ListByProject(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("ListByProject failed: %v", err)
@@ -34,7 +32,6 @@ func TestTelegramAuthRepo_CRUD(t *testing.T) {
 		t.Errorf("expected 0 users, got %d", len(users))
 	}
 
-	// Create an authorized user by user ID
 	user1 := &models.TelegramAuthorizedUser{
 		ProjectID:      project.ID,
 		TelegramUserID: 123456,
@@ -51,7 +48,6 @@ func TestTelegramAuthRepo_CRUD(t *testing.T) {
 		t.Error("expected AddedAt to be populated")
 	}
 
-	// Create an authorized user by username
 	user2 := &models.TelegramAuthorizedUser{
 		ProjectID:        project.ID,
 		TelegramUserID:   0, // Unknown
@@ -63,7 +59,6 @@ func TestTelegramAuthRepo_CRUD(t *testing.T) {
 		t.Fatalf("Create user2 failed: %v", err)
 	}
 
-	// List should show 2 users
 	users, err = repo.ListByProject(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("ListByProject failed: %v", err)
@@ -72,7 +67,6 @@ func TestTelegramAuthRepo_CRUD(t *testing.T) {
 		t.Errorf("expected 2 users, got %d", len(users))
 	}
 
-	// GetByID
 	got, err := repo.GetByID(ctx, user1.ID)
 	if err != nil {
 		t.Fatalf("GetByID failed: %v", err)
@@ -84,7 +78,6 @@ func TestTelegramAuthRepo_CRUD(t *testing.T) {
 		t.Errorf("expected TelegramUserID 123456, got %d", got.TelegramUserID)
 	}
 
-	// GetByID non-existent
 	got, err = repo.GetByID(ctx, "nonexistent")
 	if err != nil {
 		t.Fatalf("GetByID nonexistent failed: %v", err)
@@ -93,12 +86,10 @@ func TestTelegramAuthRepo_CRUD(t *testing.T) {
 		t.Error("expected nil for nonexistent user")
 	}
 
-	// Delete
 	if err := repo.Delete(ctx, user1.ID); err != nil {
 		t.Fatalf("Delete failed: %v", err)
 	}
 
-	// List should show 1 user
 	users, err = repo.ListByProject(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("ListByProject after delete failed: %v", err)
@@ -107,7 +98,6 @@ func TestTelegramAuthRepo_CRUD(t *testing.T) {
 		t.Errorf("expected 1 user after delete, got %d", len(users))
 	}
 
-	// Delete non-existent should error
 	if err := repo.Delete(ctx, "nonexistent"); err == nil {
 		t.Error("expected error deleting nonexistent user")
 	}
@@ -161,7 +151,6 @@ func TestTelegramAuthRepo_IsAuthorized(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// No users configured → HasAnyAuthorizedUsers should be false
 	has, err := repo.HasAnyAuthorizedUsers(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("HasAnyAuthorizedUsers failed: %v", err)
@@ -170,7 +159,6 @@ func TestTelegramAuthRepo_IsAuthorized(t *testing.T) {
 		t.Error("expected no authorized users initially")
 	}
 
-	// Add user by ID
 	u1 := &models.TelegramAuthorizedUser{
 		ProjectID:      project.ID,
 		TelegramUserID: 111,
@@ -181,7 +169,6 @@ func TestTelegramAuthRepo_IsAuthorized(t *testing.T) {
 		t.Fatalf("Create failed: %v", err)
 	}
 
-	// Add user by username (ID=0)
 	u2 := &models.TelegramAuthorizedUser{
 		ProjectID:        project.ID,
 		TelegramUserID:   0,
@@ -193,7 +180,6 @@ func TestTelegramAuthRepo_IsAuthorized(t *testing.T) {
 		t.Fatalf("Create failed: %v", err)
 	}
 
-	// Now HasAnyAuthorizedUsers should be true
 	has, err = repo.HasAnyAuthorizedUsers(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("HasAnyAuthorizedUsers failed: %v", err)
@@ -202,7 +188,6 @@ func TestTelegramAuthRepo_IsAuthorized(t *testing.T) {
 		t.Error("expected authorized users to exist")
 	}
 
-	// Check authorized by user ID
 	authorized, err := repo.IsAuthorized(ctx, project.ID, 111, "")
 	if err != nil {
 		t.Fatalf("IsAuthorized failed: %v", err)
@@ -211,7 +196,6 @@ func TestTelegramAuthRepo_IsAuthorized(t *testing.T) {
 		t.Error("user 111 should be authorized")
 	}
 
-	// Check unauthorized user
 	authorized, err = repo.IsAuthorized(ctx, project.ID, 999, "")
 	if err != nil {
 		t.Fatalf("IsAuthorized failed: %v", err)
@@ -220,7 +204,6 @@ func TestTelegramAuthRepo_IsAuthorized(t *testing.T) {
 		t.Error("user 999 should not be authorized")
 	}
 
-	// Check authorized by username
 	authorized, err = repo.IsAuthorized(ctx, project.ID, 222, "alice")
 	if err != nil {
 		t.Fatalf("IsAuthorized failed: %v", err)
@@ -229,7 +212,6 @@ func TestTelegramAuthRepo_IsAuthorized(t *testing.T) {
 		t.Error("user with username 'alice' should be authorized")
 	}
 
-	// Check unauthorized by username
 	authorized, err = repo.IsAuthorized(ctx, project.ID, 333, "bob")
 	if err != nil {
 		t.Fatalf("IsAuthorized failed: %v", err)
@@ -245,12 +227,10 @@ func TestTelegramAuthRepo_IsAuthorizedAnywhere(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	ctx := context.Background()
 
-	// No users at all → not authorized anywhere
 	authorized, err := repo.IsAuthorizedAnywhere(ctx, 999, "nobody")
 	require.NoError(t, err)
 	assert.False(t, authorized)
 
-	// Add a user to a project
 	project := &models.Project{Name: "Anywhere Test"}
 	require.NoError(t, projectRepo.Create(ctx, project))
 
@@ -262,17 +242,14 @@ func TestTelegramAuthRepo_IsAuthorizedAnywhere(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(ctx, u))
 
-	// That user is now authorized somewhere
 	authorized, err = repo.IsAuthorizedAnywhere(ctx, 111, "")
 	require.NoError(t, err)
 	assert.True(t, authorized)
 
-	// Unknown user is still not authorized
 	authorized, err = repo.IsAuthorizedAnywhere(ctx, 999, "nobody")
 	require.NoError(t, err)
 	assert.False(t, authorized)
 
-	// Username-based match
 	u2 := &models.TelegramAuthorizedUser{
 		ProjectID:        project.ID,
 		TelegramUserID:   0,
@@ -298,7 +275,6 @@ func TestTelegramAuthRepo_BackfillUserID(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Add user by username only
 	u := &models.TelegramAuthorizedUser{
 		ProjectID:        project.ID,
 		TelegramUserID:   0,
@@ -310,7 +286,6 @@ func TestTelegramAuthRepo_BackfillUserID(t *testing.T) {
 		t.Fatalf("Create failed: %v", err)
 	}
 
-	// Verify user is authorized by username
 	authorized, err := repo.IsAuthorized(ctx, project.ID, 555, "charlie")
 	if err != nil {
 		t.Fatalf("IsAuthorized failed: %v", err)
@@ -319,12 +294,10 @@ func TestTelegramAuthRepo_BackfillUserID(t *testing.T) {
 		t.Error("user charlie should be authorized by username")
 	}
 
-	// Backfill the user ID
 	if err := repo.BackfillUserID(ctx, project.ID, "charlie", 555); err != nil {
 		t.Fatalf("BackfillUserID failed: %v", err)
 	}
 
-	// Now should be authorized by user ID alone
 	authorized, err = repo.IsAuthorized(ctx, project.ID, 555, "")
 	if err != nil {
 		t.Fatalf("IsAuthorized failed: %v", err)
@@ -333,7 +306,6 @@ func TestTelegramAuthRepo_BackfillUserID(t *testing.T) {
 		t.Error("user 555 should be authorized after backfill")
 	}
 
-	// Verify the record was updated
 	got, err := repo.GetByID(ctx, u.ID)
 	if err != nil {
 		t.Fatalf("GetByID failed: %v", err)
@@ -354,7 +326,6 @@ func TestTelegramAuthRepo_CaseInsensitiveUsername(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Add user with lowercase username
 	u := &models.TelegramAuthorizedUser{
 		ProjectID:        project.ID,
 		TelegramUserID:   0,
@@ -366,7 +337,6 @@ func TestTelegramAuthRepo_CaseInsensitiveUsername(t *testing.T) {
 		t.Fatalf("Create failed: %v", err)
 	}
 
-	// Should match case-insensitively
 	authorized, err := repo.IsAuthorized(ctx, project.ID, 444, "BobSmith")
 	if err != nil {
 		t.Fatalf("IsAuthorized failed: %v", err)
@@ -375,7 +345,6 @@ func TestTelegramAuthRepo_CaseInsensitiveUsername(t *testing.T) {
 		t.Error("username match should be case-insensitive")
 	}
 
-	// Should match exact case too
 	authorized, err = repo.IsAuthorized(ctx, project.ID, 444, "bobsmith")
 	if err != nil {
 		t.Fatalf("IsAuthorized failed: %v", err)
@@ -389,7 +358,6 @@ func TestTelegramAuthRepo_CaseInsensitiveUsername(t *testing.T) {
 		t.Fatalf("BackfillUserID failed: %v", err)
 	}
 
-	// After backfill, should be authorized by user ID
 	authorized, err = repo.IsAuthorized(ctx, project.ID, 444, "")
 	if err != nil {
 		t.Fatalf("IsAuthorized failed: %v", err)
@@ -441,7 +409,6 @@ func TestTelegramAuthRepo_MultipleUsernameEntries(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Add first user by username
 	u1 := &models.TelegramAuthorizedUser{
 		ProjectID:        project.ID,
 		TelegramUserID:   0,
@@ -465,7 +432,6 @@ func TestTelegramAuthRepo_MultipleUsernameEntries(t *testing.T) {
 		t.Fatalf("Create bob failed: %v", err)
 	}
 
-	// Both should be authorized
 	authorized, err := repo.IsAuthorized(ctx, project.ID, 0, "alice")
 	if err != nil {
 		t.Fatalf("IsAuthorized alice failed: %v", err)
@@ -482,7 +448,6 @@ func TestTelegramAuthRepo_MultipleUsernameEntries(t *testing.T) {
 		t.Error("bob should be authorized")
 	}
 
-	// Unauthorized user should be blocked
 	authorized, err = repo.IsAuthorized(ctx, project.ID, 999, "eve")
 	if err != nil {
 		t.Fatalf("IsAuthorized eve failed: %v", err)
@@ -491,7 +456,6 @@ func TestTelegramAuthRepo_MultipleUsernameEntries(t *testing.T) {
 		t.Error("eve should not be authorized")
 	}
 
-	// Verify list shows 2 users
 	users, err := repo.ListByProject(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("ListByProject failed: %v", err)
@@ -611,7 +575,6 @@ func TestTelegramAuthRepo_ProjectDeletionPreservesGlobalSender(t *testing.T) {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
-	// Add authorized user
 	u := &models.TelegramAuthorizedUser{
 		ProjectID:      project.ID,
 		TelegramUserID: 777,
@@ -622,7 +585,6 @@ func TestTelegramAuthRepo_ProjectDeletionPreservesGlobalSender(t *testing.T) {
 		t.Fatalf("Create failed: %v", err)
 	}
 
-	// Delete the project
 	if err := projectRepo.Delete(ctx, project.ID); err != nil {
 		t.Fatalf("Delete project failed: %v", err)
 	}

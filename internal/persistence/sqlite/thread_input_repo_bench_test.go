@@ -160,9 +160,6 @@ func seedThreadInputWriteProject(b *testing.B, db *sql.DB) {
 
 func seedThreadInputPendingWrites(b *testing.B, db *sql.DB, prefix string, count int) {
 	b.Helper()
-	if count <= 0 {
-		return
-	}
 	agentID := threadInputBenchmarkAgentID(b, db)
 	if _, err := db.Exec(`
 		WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ?)

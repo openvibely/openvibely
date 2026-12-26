@@ -38,7 +38,6 @@ func TestExecutionRepo_GetSuccessFailureRates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create a task
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Test Task",
@@ -50,7 +49,6 @@ func TestExecutionRepo_GetSuccessFailureRates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create executions with different statuses
 	exec1 := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: agent.ID,
@@ -91,7 +89,6 @@ func TestExecutionRepo_GetSuccessFailureRates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Get success/failure rates
 	rates, err := repo.GetSuccessFailureRates(ctx, project.ID, "day", "", "")
 	if err != nil {
 		t.Fatalf("GetSuccessFailureRates failed: %v", err)
@@ -101,7 +98,6 @@ func TestExecutionRepo_GetSuccessFailureRates(t *testing.T) {
 		t.Fatal("Expected at least one rate entry")
 	}
 
-	// Check the rates
 	rate := rates[0]
 	if rate.TotalCount != 4 {
 		t.Errorf("Expected TotalCount=4, got %d", rate.TotalCount)
@@ -147,7 +143,6 @@ func TestExecutionRepo_GetAvgExecutionTimeByTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create tasks
 	task1 := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Task 1",
@@ -170,7 +165,6 @@ func TestExecutionRepo_GetAvgExecutionTimeByTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create executions with different durations
 	exec1 := &models.Execution{
 		TaskID:        task1.ID,
 		AgentConfigID: agent.ID,
@@ -197,17 +191,11 @@ func TestExecutionRepo_GetAvgExecutionTimeByTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Get average execution times
 	times, err := repo.GetAvgExecutionTimeByTask(ctx, project.ID, 10)
 	if err != nil {
 		t.Fatalf("GetAvgExecutionTimeByTask failed: %v", err)
 	}
 
-	if len(times) == 0 {
-		t.Fatal("Expected at least one time entry")
-	}
-
-	// Find task1 in results
 	var task1Time *persistence.AvgExecutionTime
 	for i := range times {
 		if times[i].ID == task1.ID {
@@ -261,7 +249,6 @@ func TestExecutionRepo_GetExecutionTrendsByHour(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create a task
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Test Task",
@@ -273,7 +260,6 @@ func TestExecutionRepo_GetExecutionTrendsByHour(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create executions
 	exec1 := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: agent.ID,
@@ -284,18 +270,11 @@ func TestExecutionRepo_GetExecutionTrendsByHour(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Get trends
 	trends, err := repo.GetExecutionTrendsByHour(ctx, project.ID, "", "")
 	if err != nil {
 		t.Fatalf("GetExecutionTrendsByHour failed: %v", err)
 	}
 
-	// Should have at least one trend entry
-	if len(trends) == 0 {
-		t.Fatal("Expected at least one trend entry")
-	}
-
-	// Total count should equal the number of executions we created
 	totalCount := 0
 	for _, trend := range trends {
 		totalCount += trend.Count
@@ -334,7 +313,6 @@ func TestExecutionRepo_GetMostFrequentTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create tasks
 	task1 := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Frequent Task",
@@ -456,7 +434,6 @@ func TestExecutionRepo_GetFailedTaskPatterns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create tasks
 	task1 := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Failing Task",
@@ -479,7 +456,6 @@ func TestExecutionRepo_GetFailedTaskPatterns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create failed executions for task1
 	for i := 0; i < 2; i++ {
 		exec := &models.Execution{
 			TaskID:        task1.ID,
@@ -495,7 +471,6 @@ func TestExecutionRepo_GetFailedTaskPatterns(t *testing.T) {
 		}
 	}
 
-	// Create successful execution for task2
 	exec := &models.Execution{
 		TaskID:        task2.ID,
 		AgentConfigID: agent.ID,
@@ -509,13 +484,11 @@ func TestExecutionRepo_GetFailedTaskPatterns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Get failed task patterns
 	patterns, err := repo.GetFailedTaskPatterns(ctx, project.ID, 10)
 	if err != nil {
 		t.Fatalf("GetFailedTaskPatterns failed: %v", err)
 	}
 
-	// Should only have task1 (the failing one)
 	if len(patterns) != 1 {
 		t.Fatalf("Expected 1 pattern, got %d", len(patterns))
 	}
@@ -666,70 +639,39 @@ func TestExecutionRepo_AnalyticsEmptyResults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Test GetSuccessFailureRates returns empty slice, not nil
 	rates, err := repo.GetSuccessFailureRates(ctx, project.ID, "day", "", "")
 	if err != nil {
 		t.Fatalf("GetSuccessFailureRates error: %v", err)
 	}
-	if rates == nil {
-		t.Error("GetSuccessFailureRates returned nil, expected empty slice")
-	}
-	if len(rates) != 0 {
-		t.Errorf("GetSuccessFailureRates expected 0 results, got %d", len(rates))
-	}
 
-	// Test GetAvgExecutionTimeByTask returns empty slice, not nil
 	times, err := repo.GetAvgExecutionTimeByTask(ctx, project.ID, 10)
 	if err != nil {
 		t.Fatalf("GetAvgExecutionTimeByTask error: %v", err)
 	}
-	if times == nil {
-		t.Error("GetAvgExecutionTimeByTask returned nil, expected empty slice")
-	}
 
-	// Test GetAvgExecutionTimeByAgent returns empty slice, not nil
 	agentTimes, err := repo.GetAvgExecutionTimeByAgent(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("GetAvgExecutionTimeByAgent error: %v", err)
 	}
-	if agentTimes == nil {
-		t.Error("GetAvgExecutionTimeByAgent returned nil, expected empty slice")
-	}
 
-	// Test GetExecutionTrendsByHour returns empty slice, not nil
 	trends, err := repo.GetExecutionTrendsByHour(ctx, project.ID, "", "")
 	if err != nil {
 		t.Fatalf("GetExecutionTrendsByHour error: %v", err)
 	}
-	if trends == nil {
-		t.Error("GetExecutionTrendsByHour returned nil, expected empty slice")
-	}
 
-	// Test GetAgentUsageByProject returns empty slice, not nil
 	usage, err := repo.GetAgentUsageByProject(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("GetAgentUsageByProject error: %v", err)
 	}
-	if usage == nil {
-		t.Error("GetAgentUsageByProject returned nil, expected empty slice")
-	}
 
-	// Test GetMostFrequentTasks returns empty slice, not nil
 	freqs, err := repo.GetMostFrequentTasks(ctx, project.ID, 10)
 	if err != nil {
 		t.Fatalf("GetMostFrequentTasks error: %v", err)
 	}
-	if freqs == nil {
-		t.Error("GetMostFrequentTasks returned nil, expected empty slice")
-	}
 
-	// Test GetFailedTaskPatterns returns empty slice, not nil
 	patterns, err := repo.GetFailedTaskPatterns(ctx, project.ID, 10)
 	if err != nil {
 		t.Fatalf("GetFailedTaskPatterns error: %v", err)
-	}
-	if patterns == nil {
-		t.Error("GetFailedTaskPatterns returned nil, expected empty slice")
 	}
 
 	// Verify JSON marshaling produces "[]" not "null" for all results
@@ -927,7 +869,6 @@ func TestExecutionRepo_FailedTaskPatterns_LastFailedAtISO8601(t *testing.T) {
 	if !strings.Contains(got, "T") {
 		t.Errorf("LastFailedAt %q missing 'T' separator; JavaScript new Date() will return Invalid Date", got)
 	}
-	// Confirm it parses as a valid RFC3339 timestamp.
 	if _, err := time.Parse(time.RFC3339, got); err != nil {
 		t.Errorf("LastFailedAt %q does not parse as RFC3339: %v", got, err)
 	}

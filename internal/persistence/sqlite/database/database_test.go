@@ -142,7 +142,6 @@ func TestNew_InMemory(t *testing.T) {
 	}
 	defer db.Close()
 
-	// Verify WAL mode
 	var journalMode string
 	if err := db.QueryRow("PRAGMA journal_mode").Scan(&journalMode); err != nil {
 		t.Fatalf("querying journal_mode: %v", err)
@@ -152,7 +151,6 @@ func TestNew_InMemory(t *testing.T) {
 		t.Errorf("expected journal_mode=wal or memory, got %q", journalMode)
 	}
 
-	// Verify foreign keys enabled
 	var fk int
 	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil {
 		t.Fatalf("querying foreign_keys: %v", err)
@@ -161,7 +159,6 @@ func TestNew_InMemory(t *testing.T) {
 		t.Errorf("expected foreign_keys=1, got %d", fk)
 	}
 
-	// Verify busy timeout
 	var timeout int
 	if err := db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil {
 		t.Fatalf("querying busy_timeout: %v", err)
@@ -170,7 +167,6 @@ func TestNew_InMemory(t *testing.T) {
 		t.Errorf("expected busy_timeout=5000, got %d", timeout)
 	}
 
-	// Verify incremental auto-vacuum enabled
 	var autoVacuum int
 	if err := db.QueryRow("PRAGMA auto_vacuum").Scan(&autoVacuum); err != nil {
 		t.Fatalf("querying auto_vacuum: %v", err)
@@ -179,7 +175,6 @@ func TestNew_InMemory(t *testing.T) {
 		t.Errorf("expected auto_vacuum=2, got %d", autoVacuum)
 	}
 
-	// Verify migrations ran - check tables exist
 	tables := []string{"projects", "tasks", "agent_configs", "schedules", "executions", "worker_settings"}
 	for _, table := range tables {
 		var name string
@@ -189,7 +184,6 @@ func TestNew_InMemory(t *testing.T) {
 		}
 	}
 
-	// Verify default project was seeded
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM projects").Scan(&count); err != nil {
 		t.Fatalf("counting projects: %v", err)
@@ -214,7 +208,6 @@ func TestNew_InMemory(t *testing.T) {
 		t.Errorf("expected 0 default agents, got %d", count)
 	}
 
-	// Verify max open connections is 1
 	if db.Stats().MaxOpenConnections != 1 {
 		t.Errorf("expected MaxOpenConnections=1, got %d", db.Stats().MaxOpenConnections)
 	}
@@ -278,25 +271,21 @@ func TestNew_TimestampsAreUTC(t *testing.T) {
 	}
 	defer db.Close()
 
-	// Insert a record with a timestamp
 	_, err = db.Exec(`INSERT INTO tasks (id, project_id, title) VALUES ('test-task', 'default', 'Test Task')`)
 	if err != nil {
 		t.Fatalf("failed to insert test task: %v", err)
 	}
 
-	// Read back the created_at timestamp
 	var createdAt time.Time
 	err = db.QueryRow(`SELECT created_at FROM tasks WHERE id = 'test-task'`).Scan(&createdAt)
 	if err != nil {
 		t.Fatalf("failed to query created_at: %v", err)
 	}
 
-	// Verify the timestamp is in UTC location
 	if createdAt.Location() != time.UTC {
 		t.Errorf("expected timestamp location to be UTC, got %v", createdAt.Location())
 	}
 
-	// Verify the timestamp is reasonable (within the last minute and not in the future)
 	now := time.Now().UTC()
 	diff := now.Sub(createdAt)
 	if diff < 0 || diff > time.Minute {

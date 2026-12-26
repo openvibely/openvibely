@@ -1627,7 +1627,6 @@ func TestThreadInputRepo_ListPendingForChat_ExcludesPreparedSteering(t *testing.
 		t.Fatalf("create active execution: %v", err)
 	}
 
-	// Normal queued chat input.
 	queued := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "normal queued chat"}
 	if err := repo.CreateQueued(ctx, queued); err != nil {
 		t.Fatalf("CreateQueued: %v", err)

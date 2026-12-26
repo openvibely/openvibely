@@ -51,10 +51,7 @@ func TestAgentRepo_ListSelectableReferencesForProjectUsesCompactBoundedProjectio
 		t.Fatalf("archive agent: %v", err)
 	}
 
-	counter.Reset()
-	counter.SetEnabled(true)
 	limited, err := repo.ListSelectableReferencesForProject(ctx, projectID, 2)
-	counter.SetEnabled(false)
 	if err != nil {
 		t.Fatalf("list limited selectable references: %v", err)
 	}

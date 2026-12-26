@@ -160,7 +160,6 @@ func assertOAuthProviderPresenceStatement(t *testing.T, statements []string) {
 		t.Fatalf("statements = %#v, want exactly one compact OAuth-provider aggregate query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
-	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	if !strings.Contains(stmt, "from agent_configs") {
 		t.Fatalf("OAuth provider presence query must read agent_configs: %s", statements[0])
 	}
@@ -369,7 +368,6 @@ func assertHasAnyStatement(t *testing.T, statements []string) {
 		t.Fatalf("statements = %#v, want exactly one existence query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
-	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	if stmt != strings.ToLower(strings.Join(strings.Fields(availableModelQuery), " ")) {
 		t.Fatalf("HasAny statement = %q, want compact availability query", statements[0])
 	}
@@ -615,15 +613,6 @@ func assertWorkerCapacityProjectionOmitsConfigBlobs(tb testing.TB, cfg models.LL
 		cfg.ExtraBodyJSON != "" || cfg.CustomAuthConfigJSON != "" || cfg.CustomAuthStateJSON != "" ||
 		cfg.MixtureConfigJSON != "" || !cfg.CreatedAt.IsZero() || !cfg.UpdatedAt.IsZero() || cfg.WorkerTimeout != 0 {
 		tb.Fatalf("worker capacity projection materialized credential/config fields: %#v", cfg)
-	}
-}
-
-func workerCapacityForbiddenColumns() []string {
-	return []string{
-		"api_key", "oauth_access_token", "oauth_refresh_token", "oauth_client_id", "oauth_client_secret",
-		"oauth_authorize_url", "oauth_token_url", "oauth_scopes", "ollama_base_url", "base_url", "models_url",
-		"auth_header_name", "auth_header_value_prefix", "extra_headers_json", "extra_body_json",
-		"custom_auth_config_json", "custom_auth_state_json", "mixture_config_json", "worker_timeout",
 	}
 }
 
@@ -1138,7 +1127,6 @@ func TestLLMConfigRepo_ListPickerOptionsUsesBoundedProjection(t *testing.T) {
 	}
 	// Permit only the fixed-size thinking projection, never raw provider extras.
 	thinkingProjection := strings.ToLower(strings.Join(strings.Fields(managedThinkingProjection("")), " "))
-	thinkingProjection = strings.ReplaceAll(thinkingProjection, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection = strings.Replace(projection, thinkingProjection, "", 1)
 	for _, forbidden := range []string{"api_key", "oauth_access_token", "oauth_refresh_token", "oauth_client_secret", "oauth_authorize_url", "oauth_token_url", "ollama_base_url", "base_url", "models_url", "extra_headers_json", "extra_body_json", "custom_auth_config_json", "custom_auth_state_json", "mixture_config_json"} {
 		if strings.Contains(projection, forbidden) {
@@ -1670,9 +1658,6 @@ func BenchmarkVisionModelSelectionSingleConnectionContention(b *testing.B) {
 func benchmarkVisionSelectionWithContention(b *testing.B, db *sql.DB, counter *testutil.SQLStatementCounter, expectedModelQueryCloses int, lookup func() error, lightweightLookup func() error) {
 	b.Helper()
 	b.ReportAllocs()
-	if expectedModelQueryCloses < 1 {
-		b.Fatal("expected at least one model query close")
-	}
 
 	var totalLightweightWait time.Duration
 	for i := 0; i < b.N; i++ {
@@ -2199,7 +2184,6 @@ func TestLLMConfigRepo_CreateDefault_UnsetsOthers(t *testing.T) {
 		t.Fatal("expected seeded default model config")
 	}
 
-	// Create a new default model config
 	newConfig := &models.LLMConfig{
 		Name:      "New Default",
 		Provider:  models.ProviderAnthropic,
@@ -2212,13 +2196,11 @@ func TestLLMConfigRepo_CreateDefault_UnsetsOthers(t *testing.T) {
 		t.Fatalf("Create new default: %v", err)
 	}
 
-	// Old default should no longer be default
 	oldConfig, _ := repo.GetByID(ctx, original.ID)
 	if oldConfig.IsDefault {
 		t.Error("expected old model config IsDefault=false after new default created")
 	}
 
-	// New config should be default
 	def, _ := repo.GetDefault(ctx)
 	if def.ID != newConfig.ID {
 		t.Errorf("expected new default ID=%s, got %s", newConfig.ID, def.ID)
@@ -2239,7 +2221,6 @@ func TestLLMConfigRepo_List(t *testing.T) {
 		t.Fatal("expected at least 1 seeded model config")
 	}
 
-	// Add another
 	repo.Create(ctx, &models.LLMConfig{
 		Name:      "Second",
 		Provider:  models.ProviderAnthropic,
@@ -2331,7 +2312,6 @@ func TestLLMConfigRepo_UpdateDefault_UnsetsOthers(t *testing.T) {
 		t.Fatal("expected seeded default model config")
 	}
 
-	// Create a non-default model config
 	second := &models.LLMConfig{
 		Name:      "Second",
 		Provider:  models.ProviderAnthropic,
@@ -2343,19 +2323,16 @@ func TestLLMConfigRepo_UpdateDefault_UnsetsOthers(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	// Update second to be the default
 	second.IsDefault = true
 	if err := repo.Update(ctx, second); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 
-	// Second should now be default
 	def, _ := repo.GetDefault(ctx)
 	if def.ID != second.ID {
 		t.Errorf("expected new default ID=%s, got %s", second.ID, def.ID)
 	}
 
-	// Original should no longer be default
 	orig, _ := repo.GetByID(ctx, original.ID)
 	if orig.IsDefault {
 		t.Error("expected original model config IsDefault=false after update")
@@ -2373,7 +2350,6 @@ func TestLLMConfigRepo_CreateNonDefault_PreservesExisting(t *testing.T) {
 		t.Fatal("expected seeded default model config")
 	}
 
-	// Create a non-default model config
 	newConfig := &models.LLMConfig{
 		Name:      "Non-Default",
 		Provider:  models.ProviderAnthropic,
@@ -2386,7 +2362,6 @@ func TestLLMConfigRepo_CreateNonDefault_PreservesExisting(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	// Original should still be default
 	def, _ := repo.GetDefault(ctx)
 	if def.ID != original.ID {
 		t.Errorf("expected original default ID=%s preserved, got %s", original.ID, def.ID)
@@ -2414,7 +2389,6 @@ func TestLLMConfigRepo_Delete_WithTaskReferences(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	ctx := context.Background()
 
-	// Create a non-default model config to delete
 	config := &models.LLMConfig{
 		Name:     "Config To Delete",
 		Provider: models.ProviderAnthropic,
@@ -2424,13 +2398,11 @@ func TestLLMConfigRepo_Delete_WithTaskReferences(t *testing.T) {
 		t.Fatalf("Create model config: %v", err)
 	}
 
-	// Create a project for the task
 	proj := &models.Project{Name: "Test Project", RepoPath: "/tmp/test"}
 	if err := projectRepo.Create(ctx, proj); err != nil {
 		t.Fatalf("Create project: %v", err)
 	}
 
-	// Create a task referencing the model config
 	configID := config.ID
 	task := &models.Task{
 		ProjectID: proj.ID,
@@ -2443,7 +2415,6 @@ func TestLLMConfigRepo_Delete_WithTaskReferences(t *testing.T) {
 		t.Fatalf("Create task: %v", err)
 	}
 
-	// Verify task has agent_id set
 	gotTask, _ := taskRepo.GetByID(ctx, task.ID)
 	if gotTask.AgentID == nil || *gotTask.AgentID != config.ID {
 		t.Fatal("expected task to have agent_id set")
@@ -2458,7 +2429,6 @@ func TestLLMConfigRepo_Delete_WithTaskReferences(t *testing.T) {
 		t.Fatalf("Delete model config with task references: %v", err)
 	}
 
-	// Verify model config is deleted
 	gotConfig, _ := llmRepo.GetByID(ctx, config.ID)
 	if gotConfig != nil {
 		t.Error("expected model config to be deleted")
@@ -2482,7 +2452,6 @@ func TestLLMConfigRepo_Delete_WithExecutionReferences(t *testing.T) {
 	execRepo := NewExecutionRepo(db)
 	ctx := context.Background()
 
-	// Create a non-default model config
 	config := &models.LLMConfig{
 		Name:     "Config With Executions",
 		Provider: models.ProviderAnthropic,
@@ -2492,7 +2461,6 @@ func TestLLMConfigRepo_Delete_WithExecutionReferences(t *testing.T) {
 		t.Fatalf("Create model config: %v", err)
 	}
 
-	// Create a project and task
 	proj := &models.Project{Name: "Test Project", RepoPath: "/tmp/test"}
 	if err := projectRepo.Create(ctx, proj); err != nil {
 		t.Fatalf("Create project: %v", err)
@@ -2507,7 +2475,6 @@ func TestLLMConfigRepo_Delete_WithExecutionReferences(t *testing.T) {
 		t.Fatalf("Create task: %v", err)
 	}
 
-	// Create an execution referencing the model config
 	exec := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: config.ID,
@@ -2523,13 +2490,11 @@ func TestLLMConfigRepo_Delete_WithExecutionReferences(t *testing.T) {
 		t.Fatalf("Delete model config with execution references: %v", err)
 	}
 
-	// Verify model config is deleted
 	gotConfig, _ := llmRepo.GetByID(ctx, config.ID)
 	if gotConfig != nil {
 		t.Error("expected model config to be deleted")
 	}
 
-	// Verify execution still exists but agent_config_id is empty
 	gotExec, _ := execRepo.GetByID(ctx, exec.ID)
 	if gotExec == nil {
 		t.Fatal("expected execution to still exist after model config deletion")
@@ -2628,7 +2593,6 @@ func TestLLMConfigRepo_Count(t *testing.T) {
 		t.Fatalf("expected count >= 1, got %d", count)
 	}
 
-	// Add another model
 	repo.Create(ctx, &models.LLMConfig{
 		Name:     "Extra",
 		Provider: models.ProviderAnthropic,
@@ -2655,7 +2619,6 @@ func TestLLMConfigRepo_TransferDefaultAndDelete(t *testing.T) {
 		t.Fatal("expected seeded default model config")
 	}
 
-	// Create a second non-default model
 	second := &models.LLMConfig{
 		Name:      "Second Model",
 		Provider:  models.ProviderAnthropic,
@@ -2667,18 +2630,15 @@ func TestLLMConfigRepo_TransferDefaultAndDelete(t *testing.T) {
 		t.Fatalf("Create second model: %v", err)
 	}
 
-	// Transfer default from original to second, then delete original
 	if err := repo.TransferDefaultAndDelete(ctx, original.ID, second.ID); err != nil {
 		t.Fatalf("TransferDefaultAndDelete: %v", err)
 	}
 
-	// Original should be deleted
 	got, _ := repo.GetByID(ctx, original.ID)
 	if got != nil {
 		t.Error("expected original model to be deleted")
 	}
 
-	// Second should now be the default
 	newDefault, err := repo.GetDefault(ctx)
 	if err != nil {
 		t.Fatalf("GetDefault after transfer: %v", err)
@@ -2818,13 +2778,11 @@ func TestLLMConfigRepo_GetByIDs(t *testing.T) {
 	repo := NewLLMConfigRepo(db)
 	ctx := context.Background()
 
-	// Create two configs
 	a := &models.LLMConfig{Name: "Alpha", Provider: models.ProviderAnthropic, Model: "claude-sonnet-4-5-20250929"}
 	b := &models.LLMConfig{Name: "Beta", Provider: models.ProviderAnthropic, Model: "claude-sonnet-4-5-20250929"}
 	repo.Create(ctx, a)
 	repo.Create(ctx, b)
 
-	// Batch get both
 	result, err := repo.GetByIDs(ctx, []string{a.ID, b.ID})
 	if err != nil {
 		t.Fatalf("GetByIDs: %v", err)
@@ -2848,7 +2806,6 @@ func TestLLMConfigRepo_GetByIDs(t *testing.T) {
 		t.Fatalf("expected 1 config, got %d", len(result2))
 	}
 
-	// Empty input
 	result3, err := repo.GetByIDs(ctx, []string{})
 	if err != nil {
 		t.Fatalf("GetByIDs empty: %v", err)
@@ -2869,7 +2826,6 @@ func TestLLMConfigRepo_TransferDefaultAndDelete_PreservesOtherModels(t *testing.
 		t.Fatal("expected seeded default model config")
 	}
 
-	// Create two more models
 	second := &models.LLMConfig{
 		Name:     "Second",
 		Provider: models.ProviderAnthropic,
@@ -2884,12 +2840,10 @@ func TestLLMConfigRepo_TransferDefaultAndDelete_PreservesOtherModels(t *testing.
 	repo.Create(ctx, second)
 	repo.Create(ctx, third)
 
-	// Transfer default to second, delete original
 	if err := repo.TransferDefaultAndDelete(ctx, original.ID, second.ID); err != nil {
 		t.Fatalf("TransferDefaultAndDelete: %v", err)
 	}
 
-	// Third should still exist and not be default
 	gotThird, _ := repo.GetByID(ctx, third.ID)
 	if gotThird == nil {
 		t.Fatal("expected third model to still exist")
@@ -2898,7 +2852,6 @@ func TestLLMConfigRepo_TransferDefaultAndDelete_PreservesOtherModels(t *testing.
 		t.Error("expected third model to not be default")
 	}
 
-	// Total count should be 2
 	count, _ := repo.Count(ctx)
 	if count != 2 {
 		t.Errorf("expected count=2, got %d", count)

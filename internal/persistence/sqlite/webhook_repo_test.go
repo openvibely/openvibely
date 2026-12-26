@@ -55,7 +55,6 @@ func TestWebhookRepo_CreateAndGet(t *testing.T) {
 		t.Fatal("expected auto-generated secret")
 	}
 
-	// Get by ID
 	got, err := repo.GetByID(context.Background(), w.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
@@ -73,7 +72,6 @@ func TestWebhookRepo_CreateAndGet(t *testing.T) {
 		t.Errorf("DefaultPriority = %d, want 1", got.DefaultPriority)
 	}
 
-	// Get by path token
 	byToken, err := repo.GetByPathToken(context.Background(), w.PathToken)
 	if err != nil {
 		t.Fatalf("GetByPathToken: %v", err)
@@ -89,7 +87,6 @@ func TestWebhookRepo_ListByProject(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	project := createWebhookTestProject(t, projectRepo)
 
-	// Create two webhooks
 	for _, name := range []string{"Webhook A", "Webhook B"} {
 		w := &models.WebhookEndpoint{
 			ProjectID: project.ID,
