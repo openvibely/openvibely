@@ -308,6 +308,7 @@ jobs:
 
       - name: Test native Wails desktop scrolling and alignment
         env:
+          OPENVIBELY_NATIVE_BUILD_DIR: ${{ runner.temp }}/openvibely-native-host
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test ./internal/handler -run '^(TestTaskNativeWheelPagingInWails|TestNativePanelScrollIsolationInWails|TestNativeDesktopTaskListAlignment)$' -count=1 -timeout 1020s
 
@@ -320,6 +321,7 @@ jobs:
       - name: Test native composer file drops on macOS and Windows
         if: runner.os != 'Linux'
         env:
+          OPENVIBELY_NATIVE_BUILD_DIR: ${{ runner.temp }}/openvibely-native-host
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test ./internal/handler -run '^TestNativeComposerFileDropsInWails$' -count=1 -timeout 300s
 
@@ -342,6 +344,7 @@ jobs:
       - name: Test native Windows storage isolation
         if: runner.os == 'Windows'
         env:
+          OPENVIBELY_NATIVE_BUILD_DIR: ${{ runner.temp }}/openvibely-native-host
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test ./internal/handler -run '^TestNativeWindowsStorageIsolation$' -count=1 -timeout=180s
 
