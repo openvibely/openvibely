@@ -320,7 +320,6 @@ func readReplayMessagesTx(ctx context.Context, tx *sql.Tx, ids []string, continu
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
 	if err := flush(); err != nil {
 		return nil, err
 	}

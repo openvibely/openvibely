@@ -656,5 +656,3 @@ func alertAutomationBindingsForTask(ctx context.Context, exec sqlExecutor, proje
 	}
 	return bindings, rows.Err()
 }
-
-var _ = sql.ErrNoRows

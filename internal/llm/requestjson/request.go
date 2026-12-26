@@ -90,9 +90,6 @@ func (f *Field) metadataFields(metadata any) (map[string]json.RawMessage, error)
 	if err = Object(b, func(k string, v json.RawMessage) error { fields[k] = v; return nil }); err != nil {
 		return nil, err
 	}
-	if fields == nil {
-		return nil, fmt.Errorf("request metadata must be an object")
-	}
 	if value, ok := fields[f.key]; ok && string(value) != "null" {
 		return nil, fmt.Errorf("prepared field %q must be absent or null", f.key)
 	}

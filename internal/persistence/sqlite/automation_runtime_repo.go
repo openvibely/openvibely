@@ -250,7 +250,6 @@ func claimAutomationTaskAdmission(ctx context.Context, conn sqlExecutor, input a
 	}
 	result := automationTaskAdmissionResult{effectiveCategory: input.taskCategory}
 	normalizeCategory := func() error {
-		result.effectiveCategory = input.taskCategory
 		if input.adapterKey == "custom" {
 			if result.effectiveCategory != models.CategoryScheduled {
 				if input.taskStatus == models.StatusFailed && input.taskCategory == models.CategoryCompleted {
@@ -421,9 +420,6 @@ func (r *AutomationRepo) ClaimManualAutomationRun(ctx context.Context, projectID
 	boardEvents := make([]events.TaskEvent, 0, len(entries))
 	for _, entry := range entries {
 		occurrenceKey := "manual:" + persistence.NewID()
-		if occurrenceKey == "manual:" {
-			return nil, nil, errors.New("generating Automation manual run identity")
-		}
 
 		admission, err := claimAutomationTaskAdmission(ctx, conn, automationTaskAdmissionInput{
 			projectID: projectID, automationID: automationID, versionID: versionID,

@@ -941,9 +941,6 @@ func convertAttachmentsContext(ctx context.Context, attachments []models.Attachm
 	}
 	return out, nil
 }
-func convertAttachments(attachments []models.Attachment) ([]*openaiclient.FileAttachment, error) {
-	return convertAttachmentsContext(context.Background(), attachments)
-}
 
 func appendAttachmentSummary(prompt string, attachments []models.Attachment) string {
 	if len(attachments) == 0 {
@@ -1110,9 +1107,6 @@ func buildPreparedClientHistoryUncached(history []models.Execution) openaiclient
 // SummaryHistoryRows uses the same immutable projection as continuing requests.
 func SummaryHistoryRows(history []models.Execution) ([]json.RawMessage, error) {
 	prepared := buildPreparedClientHistory(history)
-	if len(prepared) == 0 {
-		return nil, nil
-	}
 	return prepared[0].SnapshotRows()
 }
 

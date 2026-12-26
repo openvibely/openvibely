@@ -126,9 +126,7 @@ type SlackService struct {
 	mu                                   sync.RWMutex
 	projectSelectionMutationMu           sync.Mutex
 	botClient                            *slack.Client
-	socketClient                         *socketmode.Client
 	running                              bool
-	ctx                                  context.Context
 	cancel                               context.CancelFunc
 	userProjects                         map[string]string
 	projectSelectionGeneration           uint64
@@ -327,8 +325,6 @@ func (s *SlackService) Start() error {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	s.botClient = botClient
-	s.socketClient = socketClient
-	s.ctx = ctx
 	s.cancel = cancel
 	s.running = true
 
@@ -349,7 +345,6 @@ func (s *SlackService) Stop() {
 		s.cancel()
 	}
 	s.running = false
-	s.socketClient = nil
 	s.botClient = nil
 	applog.Infof("[slack] socket mode stopped")
 }
@@ -564,9 +559,6 @@ func (s *SlackService) TestConnection(ctx context.Context) error {
 
 func (s *SlackService) IsSendResponsesEnabled(ctx context.Context) bool {
 	val := s.getSetting(ctx, SlackSettingSendResponses)
-	if strings.TrimSpace(val) == "" {
-		return true
-	}
 	return strings.TrimSpace(strings.ToLower(val)) != "false"
 }
 
@@ -1063,9 +1055,6 @@ func slackIncomingFilesFromMessage(msg *slack.Msg) []slackIncomingFile {
 }
 
 func slackIncomingFilesFromAttachments(attachments []slack.Attachment) []slackIncomingFile {
-	if len(attachments) == 0 {
-		return nil
-	}
 	var files []slackIncomingFile
 	for _, att := range attachments {
 		name := strings.TrimSpace(att.Title)
@@ -1096,9 +1085,6 @@ func slackIncomingFilesFromAttachments(attachments []slack.Attachment) []slackIn
 }
 
 func slackIncomingFilesFromBlocks(blocks slack.Blocks) []slackIncomingFile {
-	if len(blocks.BlockSet) == 0 {
-		return nil
-	}
 	var files []slackIncomingFile
 	for _, block := range blocks.BlockSet {
 		imageBlock, ok := block.(*slack.ImageBlock)
@@ -1306,9 +1292,6 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 	}
 	durableHandoff := onDurableHandoff
 	notifyPreACKFailure := func(notify func()) {
-		if notify == nil {
-			return
-		}
 		if asyncPreACKFailures {
 			go notify()
 			return
@@ -1537,7 +1520,6 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 			},
 		},
 	})
-	return
 }
 
 type slackActionContext struct {
@@ -1690,8 +1672,6 @@ func (s *SlackService) slackActionHandlersForTask(projectID, callerTaskID string
 	}
 	return handlers
 }
-
-// ---- New channel action executors for Slack ----
 
 func (s *SlackService) setActiveProject(ctx context.Context, teamID, userID, projectID string) error {
 	key := slackUserProjectKey(teamID, userID)
@@ -2447,9 +2427,6 @@ func mediaTypeFromSlackFilename(filename string) string {
 }
 
 func filterSlackChatHistory(executions []models.Execution, currentExecID string) []models.Execution {
-	if len(executions) == 0 {
-		return []models.Execution{}
-	}
 	result := make([]models.Execution, 0, len(executions))
 	for i := range executions {
 		if executions[i].ID == currentExecID || executions[i].Status == models.ExecRunning {

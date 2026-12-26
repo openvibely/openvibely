@@ -313,12 +313,10 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 				cleanupErrors = append(cleanupErrors, finalizeErr)
 			}
 		}
-		if stage != nil {
-			if attachmentStageErr := s.stageProjectDeletionFilesAfterCommit(cleanupCtx, project, manifest, managedRepo, stage); attachmentStageErr != nil {
-				cleanupErrors = append(cleanupErrors, attachmentStageErr)
-			} else if finalizeErr := stage.finalize(cleanupCtx); finalizeErr != nil {
-				cleanupErrors = append(cleanupErrors, finalizeErr)
-			}
+		if attachmentStageErr := s.stageProjectDeletionFilesAfterCommit(cleanupCtx, project, manifest, managedRepo, stage); attachmentStageErr != nil {
+			cleanupErrors = append(cleanupErrors, attachmentStageErr)
+		} else if finalizeErr := stage.finalize(cleanupCtx); finalizeErr != nil {
+			cleanupErrors = append(cleanupErrors, finalizeErr)
 		}
 		if cleanupErr := errors.Join(cleanupErrors...); cleanupErr != nil {
 			return &ProjectDeletionCleanupError{Err: cleanupErr}
@@ -578,10 +576,6 @@ func projectRepoPathHealth(repoPath, repoURL string) models.ProjectRepoPathHealt
 	health := models.ProjectRepoPathHealth{
 		Status: models.RepoPathHealthUnknown,
 		Path:   repoPath,
-	}
-	if repoPath == "" {
-		health.Status = models.RepoPathHealthNone
-		return health
 	}
 	if info, err := os.Stat(repoPath); err == nil {
 		if !info.IsDir() {

@@ -142,9 +142,6 @@ func (a *RepoApplier) ApplyDeclaration(ctx context.Context, decl *SkillDeclarati
 }
 
 func agentConfigurationEqual(existing, target *models.Agent) bool {
-	if existing == nil || target == nil {
-		return existing == target
-	}
 	left, right := *existing, *target
 	left.ID, right.ID = "", ""
 	left.CreatedAt, right.CreatedAt = time.Time{}, time.Time{}
@@ -176,9 +173,6 @@ func normalizeEmptyAgentSlices(agent *models.Agent) {
 }
 
 func hookConfigurationEqual(existing, target *models.AgentLifecycleHook) bool {
-	if existing == nil || target == nil {
-		return existing == target
-	}
 	left, right := *existing, *target
 	left.ID, right.ID = "", ""
 	left.AgentID, right.AgentID = "", ""
@@ -464,9 +458,7 @@ func mergeDeclaredSkill(existing []models.SkillConfig, decl *SkillDeclaration) [
 			if next.Tools == "" {
 				next.Tools = out[i].Tools
 			}
-			if next.Content == "" {
-				next.Content = out[i].Content
-			}
+			next.Content = out[i].Content
 			out[i] = next
 			return out
 		}
@@ -540,9 +532,6 @@ func firstNonEmpty(s ...string) string {
 }
 
 func nonNilStrings(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
 	out := make([]string, 0, len(s))
 	for _, v := range s {
 		if v = strings.TrimSpace(v); v != "" {

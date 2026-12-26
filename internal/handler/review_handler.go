@@ -64,8 +64,6 @@ type addReviewArgs struct {
 	CommentText string `remote:"raw"`
 }
 
-func (a addReviewArgs) ref() TaskRef { return a.TaskRef }
-
 var actAddReview = defineAction("review.add", ownTaskRef[addReviewArgs], func(h *Handler, ctx context.Context, a addReviewArgs) ([]models.ReviewComment, error) {
 	if h.reviewCommentRepo == nil {
 		return nil, statusErr(http.StatusInternalServerError, "review comments not configured")
@@ -153,7 +151,6 @@ func (h *Handler) UpdateReviewComment(c echo.Context) error {
 	return h.reviewCommentAction(c, reviewCommentArgs{Text: commentText})
 }
 
-// DeleteReviewComment removes a review comment.
 func (h *Handler) DeleteReviewComment(c echo.Context) error {
 	return h.reviewCommentAction(c, reviewCommentArgs{Delete: true})
 }

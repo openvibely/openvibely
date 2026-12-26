@@ -63,7 +63,6 @@ var simpleKeywords = []string{
 
 // modelTierKeywords maps model name substrings to complexity tiers for matching.
 var modelTierComplex = []string{"opus", "o1", "o3", "gpt-4o"}
-var modelTierModerate = []string{"sonnet", "gpt-4", "claude-3.5"}
 var modelTierSimple = []string{"haiku", "gpt-3.5", "gpt-4o-mini", "flash"}
 
 // AnalyzeComplexity assesses the complexity of a task prompt.
@@ -326,7 +325,6 @@ func FormatSelectionSummary(result *LLMSelectionResult) string {
 func classifyModel(model string) ComplexityLevel {
 	lower := strings.ToLower(model)
 
-	// Check simple first (e.g. "gpt-4o-mini" should match simple, not complex via "gpt-4o")
 	for _, kw := range modelTierSimple {
 		if strings.Contains(lower, kw) {
 			return ComplexitySimple
@@ -335,11 +333,6 @@ func classifyModel(model string) ComplexityLevel {
 	for _, kw := range modelTierComplex {
 		if strings.Contains(lower, kw) {
 			return ComplexityComplex
-		}
-	}
-	for _, kw := range modelTierModerate {
-		if strings.Contains(lower, kw) {
-			return ComplexityModerate
 		}
 	}
 

@@ -1510,8 +1510,6 @@ func (r *ExecutionRepo) GetLatestNonEmptyDiffOutput(ctx context.Context, taskID 
 func (r *ExecutionRepo) GetSuccessFailureRates(ctx context.Context, projectID string, groupBy string, dateFrom, dateTo string, dimensions ...string) ([]persistence.SuccessFailureRate, error) {
 	var dateFormat string
 	switch groupBy {
-	case "day":
-		dateFormat = "%Y-%m-%d"
 	case "week":
 		dateFormat = "%Y-W%W"
 	case "month":
@@ -1557,9 +1555,7 @@ func (r *ExecutionRepo) GetSuccessFailureRates(ctx context.Context, projectID st
 		if err := rows.Scan(&rate.Period, &rate.TotalCount, &rate.SuccessCount, &rate.FailureCount, &rate.CancelledCount); err != nil {
 			return nil, fmt.Errorf("scanning success/failure rate: %w", err)
 		}
-		if rate.TotalCount > 0 {
-			rate.SuccessRate = float64(rate.SuccessCount) / float64(rate.TotalCount) * 100
-		}
+		rate.SuccessRate = float64(rate.SuccessCount) / float64(rate.TotalCount) * 100
 		rates = append(rates, rate)
 	}
 	return rates, rows.Err()

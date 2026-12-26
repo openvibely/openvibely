@@ -87,7 +87,6 @@ func (salesBuiltin) Invoke(_ context.Context, req BuiltinRequest) (BuiltinResult
 	case "get_report":
 	case "set_target":
 		st.Target = in.Target
-		changed = true
 		out, _ := json.Marshal(map[string]float64{"target": st.Target})
 		state, _ := json.Marshal(st)
 		return BuiltinResult{Output: out, State: state}, nil

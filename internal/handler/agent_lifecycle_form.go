@@ -83,9 +83,6 @@ func parseBoolFormValue(v string) bool {
 // and the agentlibrary declaration validator so the dialog cannot save a key
 // that the catalog or importer would later reject.
 func validateAgentKey(key string) error {
-	if key == "" {
-		return fmt.Errorf("agent key is required")
-	}
 	if len(key) > 64 {
 		return fmt.Errorf("agent key must be 64 characters or fewer")
 	}

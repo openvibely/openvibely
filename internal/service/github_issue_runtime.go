@@ -1297,7 +1297,6 @@ func recordGitHubAssignedIssues(ctx context.Context, opts githubIssueRuntimeOpti
 		for _, issue := range issues {
 			resourceID := githubIssueResourceID(repo, issue.Number)
 			binding := sourceBinding
-			binding.NodeID = devInboxNode.ID
 			resources := []models.AutomationActivityResource{{ResourceType: "github_issue", ResourceID: resourceID}}
 			if taskID != "" {
 				resources = append(resources, models.AutomationActivityResource{ResourceType: "task", ResourceID: taskID})

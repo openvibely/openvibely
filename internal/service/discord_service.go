@@ -252,7 +252,6 @@ func (s *DiscordService) Start() error {
 		s.session = nil
 		s.ctx = nil
 		s.cancel = nil
-		s.running = false
 		wrapped := fmt.Errorf("open discord gateway: %w", err)
 		s.lastStartError = wrapped.Error()
 		return wrapped
@@ -352,9 +351,6 @@ func (s *DiscordService) TestConnection(ctx context.Context) error {
 
 func (s *DiscordService) IsSendResponsesEnabled(ctx context.Context) bool {
 	val := strings.TrimSpace(strings.ToLower(s.getSetting(ctx, DiscordSettingSendResponses)))
-	if val == "" {
-		return true
-	}
 	return val != "false"
 }
 
@@ -1014,10 +1010,6 @@ func (s *DiscordService) SendOutboundDirectMessage(ctx context.Context, userID, 
 }
 
 func (s *DiscordService) openDiscordDirectMessage(userID string) (string, error) {
-	userID = strings.TrimSpace(userID)
-	if userID == "" {
-		return "", fmt.Errorf("discord user id is required")
-	}
 	if s.createDMChannelFunc != nil {
 		return s.createDMChannelFunc(userID)
 	}

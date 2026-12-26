@@ -704,12 +704,6 @@ func (r *AutomationRepo) listPublishedAutomationHealthTargets(ctx context.Contex
 
 func (r *AutomationRepo) loadAutomationHealthInputs(ctx context.Context, targets []automationHealthTarget, staleBefore time.Time) (map[automationHealthKey]automationHealthInputs, error) {
 	inputs := make(map[automationHealthKey]automationHealthInputs, len(targets))
-	for _, target := range targets {
-		inputs[target.key] = automationHealthInputs{}
-	}
-	if len(targets) == 0 {
-		return inputs, nil
-	}
 	if err := r.loadAutomationHealthBlockedInputs(ctx, targets, inputs); err != nil {
 		return nil, err
 	}

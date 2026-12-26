@@ -123,14 +123,12 @@ func (s *InsightsService) RunAnalysis(ctx context.Context, projectID string) (*m
 		}
 	}
 
-	// Build report
 	report := &models.InsightReport{
 		ProjectID:   projectID,
 		ReportDate:  time.Now().Format("2006-01-02"),
 		AnalysisLog: strings.Join(analysisLog, "\n"),
 	}
 
-	// Build summary
 	summaryParts := []string{
 		fmt.Sprintf("# Proactive Insights Report - %s", time.Now().Format("2006-01-02")),
 		"",
@@ -170,7 +168,6 @@ func (s *InsightsService) detectBugPatterns(ctx context.Context, project *models
 
 	var insights []models.Insight
 	for _, p := range patterns {
-		// Check for duplicate
 		exists, err := s.insightsRepo.ExistingInsight(ctx, project.ID, fmt.Sprintf("Recurring failures: %s", p.Title), models.InsightBugPattern)
 		if err != nil {
 			return nil, err
@@ -402,11 +399,7 @@ func (s *InsightsService) detectOptimizations(ctx context.Context, project *mode
 
 // generateProactiveSuggestions uses AI to generate actionable suggestions
 func (s *InsightsService) generateProactiveSuggestions(ctx context.Context, project *models.Project, bugCount, incompleteCount, debtCount, optCount int) ([]models.Insight, error) {
-	if s.llmSvc == nil {
-		return nil, nil
-	}
 
-	// Get default agent
 	agent, err := s.llmConfigRepo.GetDefault(ctx)
 	if err != nil || agent == nil {
 		return nil, fmt.Errorf("no default agent configured")
@@ -439,7 +432,6 @@ Respond with ONLY the JSON array, no markdown fences or extra text.`, project.Na
 		return nil, fmt.Errorf("AI suggestion generation failed: %w", err)
 	}
 
-	// Parse AI response
 	suggestions, err := parseProactiveSuggestions(output)
 	if err != nil {
 		applog.Infof("[insights-svc] failed to parse AI suggestions: %v", err)

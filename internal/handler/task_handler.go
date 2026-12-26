@@ -380,7 +380,6 @@ func (h *Handler) ListTasks(c echo.Context) error {
 	htmxTarget := c.Request().Header.Get("HX-Target")
 	applog.Debugf("[handler] ListTasks project=%s htmx=%v target=%s", projectID, isHTMX, htmxTarget)
 
-	// Read sort preferences from cookies
 	sortPrefs := getSortPreferences(c)
 	if sortPrefs.Backlog != "" || sortPrefs.Completed != "" {
 		applog.Debugf("[handler] ListTasks using sort preferences: backlog=%s completed=%s", sortPrefs.Backlog, sortPrefs.Completed)
@@ -782,7 +781,6 @@ func (h *Handler) CreateTask(c echo.Context) error {
 		return c.Redirect(http.StatusSeeOther, destination)
 	}
 
-	// Return the full kanban board
 	return h.renderTaskBoardRefresh(c, projectID, nil)
 }
 
@@ -1162,7 +1160,6 @@ func (h *Handler) GetTask(c echo.Context) error {
 	}
 	applog.Infof("[handler] GetTask id=%s schedules=%d attachments=%d", taskID, len(data.schedules), len(data.attachments))
 
-	// Determine default tab
 	defaultTab := c.QueryParam("tab")
 	if defaultTab == "" {
 		defaultTab = "chat"
@@ -1180,7 +1177,6 @@ func (h *Handler) GetTask(c echo.Context) error {
 		return h.renderTaskDetailContentData(c, data, defaultTab)
 	}
 
-	// Full page load: wrap in layout
 	projects, _ := h.projectSvc.ListSelectorOptions(c.Request().Context())
 	c.SetRequest(c.Request().WithContext(components.WithTaskFiles(c.Request().Context(), data.files)))
 	return render(c, http.StatusOK, pages.TaskDetailPage(projects, data.task, data.taskGoal, &data.executionMetrics, data.schedules, data.agents, data.agentDefs, data.attachments, defaultTab, data.reviewComments))
@@ -1729,14 +1725,8 @@ func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, inclu
 			if targetBranch == "" {
 				targetBranch = service.GetDefaultBranch(project.RepoPath)
 			}
-			useLiveUncommitted := isActive || task.MergeStatus != models.MergeStatusMerged
-			if useLiveUncommitted {
-				state.DiffOutput = service.GetWorktreeDiffWithUncommitted(project.RepoPath, task.WorktreeBranch, targetBranch, task.WorktreePath)
-				state.FileStats = service.GetWorktreeFileStatsWithUncommitted(project.RepoPath, task.WorktreeBranch, targetBranch, task.WorktreePath)
-			} else {
-				state.DiffOutput = service.GetWorktreeDiff(project.RepoPath, task.WorktreeBranch, targetBranch)
-				state.FileStats = service.GetWorktreeFileStats(project.RepoPath, task.WorktreeBranch, targetBranch)
-			}
+			state.DiffOutput = service.GetWorktreeDiffWithUncommitted(project.RepoPath, task.WorktreeBranch, targetBranch, task.WorktreePath)
+			state.FileStats = service.GetWorktreeFileStatsWithUncommitted(project.RepoPath, task.WorktreeBranch, targetBranch, task.WorktreePath)
 			// Cleanup may have removed the worktree while the read waited for
 			// its lifecycle lock. Use the saved diff even for active tasks.
 			if _, err := os.Stat(task.WorktreePath); os.IsNotExist(err) {
@@ -1759,7 +1749,6 @@ func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, inclu
 
 	// Missing/unavailable worktrees fall back to the preserved execution diff.
 	state.DiffOutput = preservedDiff()
-	state.FileStats = nil
 	return state
 }
 
@@ -2246,7 +2235,6 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 	task.Title = a.Title
 	// Category transitions go through UpdateCategory after the field update so
 	// completed_at, display order, events and execution lifecycle stay consistent.
-	task.Category = oldCategory
 	task.Prompt, err = h.canonicalTaskMentions(ctx, task.ProjectID, a.Prompt)
 	if err != nil {
 		return struct{}{}, err
@@ -2450,7 +2438,6 @@ func (h *Handler) cancelTaskWork(ctx context.Context, task *models.Task, cutoff 
 		FinalCategory:    task.Category,
 	}
 	if !models.TaskIsUserCancellable(task) {
-		result.Accepted = false
 		result.Message = fmt.Sprintf("Task is not currently cancellable (status=%s, category=%s).", task.Status, task.Category)
 		return result, nil
 	}
@@ -3130,8 +3117,6 @@ type taskChainArgs struct {
 	Form chainForm
 }
 
-func (a taskChainArgs) ref() TaskRef { return a.TaskRef }
-
 var actTaskChain = defineAction("task.chain", ownTaskRef[taskChainArgs], func(h *Handler, ctx context.Context, a taskChainArgs) (*models.Task, error) {
 	taskID := a.TaskID
 	task, err := h.loadTask(ctx, taskID)
@@ -3239,8 +3224,6 @@ type threadModelArgs struct {
 	AgentID string
 	Effort  effortForm
 }
-
-func (a threadModelArgs) ref() TaskRef { return a.TaskRef }
 
 var actThreadModel = defineAction("thread.model", ownTaskRef[threadModelArgs], func(h *Handler, ctx context.Context, a threadModelArgs) (struct{}, error) {
 	task, err := h.loadTask(ctx, a.TaskID)
@@ -3405,8 +3388,6 @@ type threadSendArgs struct {
 	PreserveDefault       bool
 	Previous              *models.TaskModelSnapshot
 }
-
-func (a threadSendArgs) ref() TaskRef { return a.TaskRef }
 
 type threadSendResult struct {
 	QueuePublished  bool
@@ -3727,8 +3708,6 @@ type threadSteerArgs struct {
 	ExpectedTurnID string
 	SessionID      string
 }
-
-func (a threadSteerArgs) ref() TaskRef { return a.TaskRef }
 
 var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], func(h *Handler, ctx context.Context, a threadSteerArgs) (out *models.ThreadInput, sendErr error) {
 	taskID := a.TaskID
@@ -4062,7 +4041,6 @@ func taskThreadDefaultID(agents []models.LLMConfig, projectDefault string) strin
 }
 
 func taskThreadAgentIDInBadgeOptions(agents []models.LLMConfig, id string) bool {
-	id = strings.TrimSpace(id)
 	if id == "" {
 		return false
 	}

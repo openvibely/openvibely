@@ -295,15 +295,12 @@ func ProjectSkillRootForResolver(ctx context.Context, projectRepo persistence.Pr
 	return projectSkillRoot(ctx, projectRepo, projectID)
 }
 
-func buildLifecyclePromptContext(skillIndex, contextBlocks string) string {
-	parts := make([]string, 0, 2)
-	if strings.TrimSpace(contextBlocks) != "" {
-		parts = append(parts, "## Lifecycle Context\n\n"+strings.TrimSpace(contextBlocks))
+func buildLifecyclePromptContext(contextBlocks string) string {
+	contextBlocks = strings.TrimSpace(contextBlocks)
+	if contextBlocks == "" {
+		return ""
 	}
-	if strings.TrimSpace(skillIndex) != "" {
-		parts = append(parts, strings.TrimSpace(skillIndex))
-	}
-	return strings.Join(parts, "\n\n")
+	return "## Lifecycle Context\n\n" + contextBlocks
 }
 
 func lifecycleRuntimeTools(catalog *agentskills.Catalog, inspector agentskills.AgentInspector, importer *agentlibrary.Importer, recorder agentlibrary.MutationRecorder, globalRoot, projectRoot, assignedAgentKey, assignedAgentScope string) *llmcontracts.RuntimeTools {

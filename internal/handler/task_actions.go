@@ -152,10 +152,6 @@ var actCancelTask = defineAction("task.cancel", func(h *Handler, ctx context.Con
 	if result != nil && !result.Accepted {
 		return nil, statusErr(http.StatusBadRequest, result.Message)
 	}
-	if result == nil {
-		result = &taskCancellationResult{}
-	}
-	result.TaskID = task.ID
 	return result, nil
 })
 
@@ -205,8 +201,6 @@ type taskCategoryArgs struct {
 	ExpectedStates string
 }
 
-func (a taskCategoryArgs) ref() TaskRef { return a.TaskRef }
-
 var actUpdateTaskCategory = defineAction("task.category", ownTaskRef[taskCategoryArgs], func(h *Handler, ctx context.Context, a taskCategoryArgs) (string, error) {
 	defer persistence.LockTaskSettings(a.TaskID)()
 	if a.Category == models.CategoryScheduled {
@@ -252,8 +246,6 @@ type taskStatusArgs struct {
 	Status models.TaskStatus
 }
 
-func (a taskStatusArgs) ref() TaskRef { return a.TaskRef }
-
 var actUpdateTaskStatus = defineAction("task.status", ownTaskRef[taskStatusArgs], func(h *Handler, ctx context.Context, a taskStatusArgs) (string, error) {
 	if err := h.taskSvc.UpdateStatus(ctx, a.TaskID, a.Status); err != nil {
 		return "", err
@@ -272,8 +264,6 @@ type reorderTaskArgs struct {
 	AfterID  string
 	Position string
 }
-
-func (a reorderTaskArgs) ref() TaskRef { return a.TaskRef }
 
 var actReorderTask = defineAction("task.reorder", ownTaskRef[reorderTaskArgs], func(h *Handler, ctx context.Context, a reorderTaskArgs) (string, error) {
 	var err error
@@ -362,8 +352,6 @@ type swarmArgs struct {
 	Op   string
 	Role models.SwarmRole
 }
-
-func (a swarmArgs) ref() TaskRef { return a.TaskRef }
 
 // actSwarm returns the started child task ID for reruns.
 var actSwarm = defineAction("task.swarm", ownTaskRef[swarmArgs], func(h *Handler, ctx context.Context, a swarmArgs) (string, error) {

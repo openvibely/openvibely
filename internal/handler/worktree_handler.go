@@ -78,14 +78,11 @@ func (h *Handler) taskCardMergeEligibilityForProjectWithLocks(ctx context.Contex
 		}
 		return state, false, reason
 	}
-	eligible, reason := taskCardMergeModeEligibility(ctx, task, state, mergeType)
+	eligible, reason := taskCardMergeModeEligibility(ctx, task, mergeType)
 	return state, eligible, reason
 }
 
-func taskCardMergeModeEligibility(ctx context.Context, task *models.Task, state taskMergeActionState, mergeType string) (bool, string) {
-	if mergeType == "rebase" && !state.RebaseAvailable {
-		return false, "Rebase is not available for the current branch state."
-	}
+func taskCardMergeModeEligibility(ctx context.Context, task *models.Task, mergeType string) (bool, string) {
 	if mergeType == "ff" && task.WorktreePath != "" {
 		status, err := service.GitStatusPorcelain(ctx, task.WorktreePath)
 		if err != nil || strings.TrimSpace(status) != "" {
@@ -164,7 +161,7 @@ func (h *Handler) taskCardMergeMenu(ctx context.Context, taskID string) (compone
 		menu.PullRequest, _ = h.taskPullRequestRepo.GetByTaskID(ctx, task.ID)
 	}
 	if eligible {
-		menu.FastForwardEligible, _ = taskCardMergeModeEligibility(ctx, task, state, "ff")
+		menu.FastForwardEligible, _ = taskCardMergeModeEligibility(ctx, task, "ff")
 	}
 	menu.LocalEligible = eligible
 	menu.RebaseEligible = eligible && state.RebaseAvailable
@@ -427,15 +424,11 @@ func (h *Handler) mergeTaskBranchOptions(taskID, projectID string, fromTaskCard 
 		taskID:       taskID,
 		projectID:    projectID,
 		fromTaskCard: fromTaskCard,
-		operationCheck: func(ctx context.Context, task *models.Task, project *models.Project, branchAlreadyMerged bool) (bool, string) {
+		operationCheck: func(ctx context.Context, task *models.Task, _ *models.Project, _ bool) (bool, string) {
 			if !fromTaskCard {
 				return true, ""
 			}
-			state := taskMergeActionState{
-				BranchAlreadyMerged: branchAlreadyMerged,
-				RebaseAvailable:     h.taskRebaseAvailable(ctx, task, project, branchAlreadyMerged),
-			}
-			return taskCardMergeModeEligibility(ctx, task, state, mergeType)
+			return taskCardMergeModeEligibility(ctx, task, mergeType)
 		},
 		leaseReason: func(preflight *taskBranchMutationPreflight) string {
 			if !preflight.eligibility.MergeAvailable {
@@ -1021,9 +1014,6 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 })
 
 func formatTaskPullRequestError(err error) string {
-	if err == nil {
-		return "Failed to create pull request"
-	}
 	msg := err.Error()
 	replacements := []struct {
 		prefix string

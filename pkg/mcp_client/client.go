@@ -132,10 +132,7 @@ func NewMCPManager(ctx context.Context, configs []models.MCPServerConfig, workDi
 		if err != nil {
 			return nil, err
 		}
-		encoded, err := json.Marshal(identity)
-		if err != nil {
-			return nil, err
-		}
+		encoded, _ := json.Marshal(identity) // Identity contains only strings.
 		scope := fmt.Sprintf("%x", sha256.Sum256(encoded))
 		configs = append([]models.MCPServerConfig(nil), configs...)
 		for i, cfg := range configs {

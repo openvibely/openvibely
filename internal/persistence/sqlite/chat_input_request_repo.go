@@ -64,9 +64,7 @@ func (r *ChatInputRequestRepo) ListActiveByProject(ctx context.Context, projectI
 		if err != nil {
 			return nil, err
 		}
-		if rec != nil {
-			out = append(out, *rec)
-		}
+		out = append(out, *rec)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating chat input requests: %w", err)

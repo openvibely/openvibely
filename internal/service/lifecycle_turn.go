@@ -200,14 +200,12 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 		}
 	}
 
-	skillIndex := ""
 	taskRuntimeTools := llmcontracts.CompositeRuntimeTools(taskTurnRuntimeTools, w.buildTaskSkillRuntimeTools(ctx, task, taskCatalog))
 	if taskRuntimeTools != nil {
 		ctx = llmcontracts.WithRuntimeTools(ctx, taskRuntimeTools)
 	}
 	ctx = withLifecycleTurnContext(ctx, lifecycleTurnContext{
 		Catalog:                  taskCatalog,
-		SkillIndex:               skillIndex,
 		PreparedBlocks:           preparedContext,
 		SelectedSkillHandles:     selectedSkillHandles,
 		SelectedSkillsProvenance: selectedSkillsProvenance,
@@ -228,7 +226,7 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 		taskRuntimeTools = llmcontracts.CompositeRuntimeTools(memoryTools, taskRuntimeTools)
 		ctx = llmcontracts.WithRuntimeTools(ctx, taskRuntimeTools)
 	}
-	promptContext := buildLifecyclePromptContext(skillIndex, joinLifecyclePromptBlocks(memoryIndex, preparedContext))
+	promptContext := buildLifecyclePromptContext(joinLifecyclePromptBlocks(memoryIndex, preparedContext))
 	if promptContext != "" {
 		ctx = withAdditionalProjectInstructions(ctx, promptContext)
 	}
@@ -387,10 +385,7 @@ func memoryEntriesFromLifecycle(selected lifecycle.SelectedMemories) []memory.Se
 	out := make([]memory.SelectedMemory, 0, len(selected.Memories))
 	for _, entry := range selected.Memories {
 		out = append(out, memory.SelectedMemory{
-			File:    entry.File,
-			Topic:   entry.Topic,
-			Summary: entry.Summary,
-			Snippet: entry.Snippet,
+			File: entry.File,
 		})
 	}
 	return out
@@ -452,15 +447,10 @@ func (w *WorkerService) explicitIndexedMemoryEntries(ctx context.Context, task m
 		return nil
 	}
 	out := make([]memory.SelectedMemory, 0, len(requested))
-	seen := map[string]struct{}{}
 	for _, handle := range requested {
 		if _, ok := allowed[handle]; !ok {
 			continue
 		}
-		if _, ok := seen[handle]; ok {
-			continue
-		}
-		seen[handle] = struct{}{}
 		out = append(out, memory.SelectedMemory{File: handle})
 	}
 	return out

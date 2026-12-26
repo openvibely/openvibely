@@ -73,9 +73,6 @@ func ValidateContext(c Context) error {
 	if len(c.Selection) > MaxContextSelection {
 		return fmt.Errorf("page context selection exceeds %d items", MaxContextSelection)
 	}
-	if len(c.Data) > 0 && !json.Valid(c.Data) {
-		return errors.New("page context data must be valid JSON")
-	}
 	return nil
 }
 

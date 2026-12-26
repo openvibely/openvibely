@@ -52,7 +52,6 @@ func NewSchedulerService(scheduleRepo persistence.ScheduleStore, taskRepo persis
 	}
 }
 
-// SetWorktreeService sets the worktree service for automatic cleanup.
 func (s *SchedulerService) SetAutomationRepo(repo persistence.AutomationStore) {
 	s.automationRepo = repo
 }
@@ -90,7 +89,6 @@ func (s *SchedulerService) Stop() {
 }
 
 func (s *SchedulerService) run(ctx context.Context) {
-	// Check immediately on startup to catch any missed schedules
 	applog.Infof("[scheduler] initial check on startup (catching up on any missed schedules)")
 	s.checkDueTasks(ctx)
 	s.checkActiveTasks(ctx)

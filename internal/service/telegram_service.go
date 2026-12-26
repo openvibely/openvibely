@@ -549,7 +549,6 @@ func (s *TelegramService) handleTelegramUpdate(ctx context.Context, update tgbot
 		return true
 	}
 
-	// Handle special commands: /start and /project
 	if update.Message.IsCommand() {
 		cmd := update.Message.Command()
 		switch cmd {
@@ -699,16 +698,13 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 	userID := message.From.ID
 	chatID := message.Chat.ID
 
-	// Extract text from message or caption (for attachment messages)
 	text := message.Text
 	if text == "" {
 		text = message.Caption
 	}
 
-	// Extract attachment info from the message
 	fileID, fileName, fileSize, mimeType := extractTelegramAttachment(message)
 
-	// Require either text or an attachment
 	if text == "" && fileID == "" {
 		s.sendMessage(context.Background(), chatID, "Please send a text message or an attachment.")
 		return true
@@ -938,19 +934,16 @@ func (s *TelegramService) downloadAndSaveTelegramAttachment(
 	fileSize int,
 	mimeType string,
 ) (string, []models.Attachment, []models.ChatAttachment, error) {
-	// Check file size limit
 	if fileSize > telegramMaxFileSize {
 		return "", nil, nil, fmt.Errorf("file too large (%d bytes, max %d)", fileSize, telegramMaxFileSize)
 	}
 
-	// Get file info from Telegram
 	fileConfig := tgbotapi.FileConfig{FileID: fileID}
 	tgFile, err := s.bot.GetFile(fileConfig)
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("failed to get file from Telegram: %w", err)
 	}
 
-	// Download file
 	fileURL := tgFile.Link(s.bot.Token)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
 	if err != nil {
@@ -981,7 +974,6 @@ func (s *TelegramService) downloadAndSaveTelegramAttachment(
 		return "", nil, nil, fmt.Errorf("failed to create temp directory: %w", err)
 	}
 
-	// Save the file
 	destPath := filepath.Join(tmpDir, filepath.Base(fileName))
 	destFile, err := os.Create(destPath)
 	if err != nil {
@@ -998,7 +990,6 @@ func (s *TelegramService) downloadAndSaveTelegramAttachment(
 
 	applog.Infof("[telegram] downloaded attachment file=%s size=%d mime=%s path=%s", fileName, written, mimeType, destPath)
 
-	// Make the path absolute
 	absPath, err := filepath.Abs(destPath)
 	if err != nil {
 		absPath = destPath
@@ -1009,7 +1000,6 @@ func (s *TelegramService) downloadAndSaveTelegramAttachment(
 		applog.Infof("[telegram] attachment file=%s declared mime=%s but detected mime=%s; using detected mime", fileName, mimeType, mediaType)
 	}
 
-	// Build attachment data
 	chatAtt := models.ChatAttachment{
 		FileName:  fileName,
 		FilePath:  absPath,
@@ -1060,8 +1050,6 @@ func detectTelegramDownloadedAttachmentMediaType(path, declaredMediaType string)
 	return declaredMediaType
 }
 
-// linkAttachmentsToExecution creates database records for chat attachments and moves files
-// to the execution directory for proper storage.
 func generateTelegramPendingSessionID() string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -1227,7 +1215,6 @@ func (s *TelegramService) streamEditUpdatesToTelegram(ctx context.Context, chatI
 func (s *TelegramService) streamRichDraftUpdatesToTelegram(ctx context.Context, chatID int64, messageID int, execID string, done <-chan struct{}) {
 	draftID := newTelegramRichDraftID()
 	fallbackToEdit := false
-	loggedFallback := false
 	s.streamTelegramExecutionOutput(ctx, execID, done, func(cleaned string, terminal bool) bool {
 		if fallbackToEdit {
 			display := telegramStreamingDisplay(cleaned, terminal)
@@ -1241,7 +1228,6 @@ func (s *TelegramService) streamRichDraftUpdatesToTelegram(ctx context.Context, 
 		delivered := s.withActiveTelegramPreview(chatID, messageID, done, func(state *telegramPreviewState) bool {
 			sent, err = s.sendRichMessageDraft(ctx, chatID, draftID, cleaned)
 			if sent && state != nil {
-				state.richDraftID = draftID
 				state.richDraftVisible = true
 			}
 			return sent
@@ -1250,10 +1236,7 @@ func (s *TelegramService) streamRichDraftUpdatesToTelegram(ctx context.Context, 
 			return true
 		}
 		if err != nil && isTelegramRichFallbackError(err) {
-			if !loggedFallback {
-				applog.Infof("[telegram] rich draft streaming unavailable, falling back to edit previews: %v", err)
-				loggedFallback = true
-			}
+			applog.Infof("[telegram] rich draft streaming unavailable, falling back to edit previews: %v", err)
 			fallbackToEdit = true
 			display := telegramStreamingDisplay(cleaned, terminal)
 			return s.withActiveTelegramPreview(chatID, messageID, done, func(_ *telegramPreviewState) bool {
@@ -1328,9 +1311,6 @@ func doneChan(done <-chan struct{}) <-chan struct{} {
 }
 
 func isTelegramPreviewDone(done <-chan struct{}) bool {
-	if done == nil {
-		return false
-	}
 	select {
 	case <-done:
 		return true
@@ -1539,12 +1519,10 @@ func (s *TelegramService) setTelegramActiveProject(ctx context.Context, userID i
 func (s *TelegramService) handleNaturalLanguageProjectCommand(userID int64, text string) (string, bool) {
 	lower := strings.ToLower(strings.TrimSpace(text))
 
-	// Detect project list requests
 	if isProjectListRequest(lower) {
 		return s.handleProject(userID, ""), true
 	}
 
-	// Detect project switch requests
 	if projectName := extractProjectSwitchTarget(lower); projectName != "" {
 		return s.handleProject(userID, projectName), true
 	}
@@ -1559,7 +1537,6 @@ func isProjectListRequest(lower string) bool {
 		"list all projects",
 		"show projects",
 		"show all projects",
-		"show my projects",
 		"my projects",
 		"available projects",
 		"what projects",
@@ -1651,18 +1628,15 @@ func formatThreadTranscriptPage(task *models.Task, executions []models.Execution
 			entry.WriteString(fmt.Sprintf("**[%s] User:**\n%s\n\n", timestamp, prompt))
 		}
 
-		// Assistant response
 		if exec.Output != "" {
 			cleaned := util.TruncateWithSuffix(exec.Output, telegramMaxPerMessageBytes, "\n... (message truncated at 50KB)")
 			entry.WriteString(fmt.Sprintf("**[%s] Assistant** (status: %s):\n%s\n\n", timestamp, exec.Status, cleaned))
 		}
 
-		// Error message
 		if exec.ErrorMessage != "" {
 			entry.WriteString(fmt.Sprintf("**Error:** %s\n\n", exec.ErrorMessage))
 		}
 
-		// Check total budget before appending
 		if sb.Len()+entry.Len() > telegramMaxThreadTranscriptBytes {
 			budgetExceeded = true
 			break
@@ -1693,9 +1667,6 @@ func buildTelegramTaskChatContext(taskTitle string, hasHistory bool) string {
 
 // filterTelegramChatHistory filters executions to exclude the current one and running ones
 func filterTelegramChatHistory(executions []models.Execution, currentExecID string) []models.Execution {
-	if len(executions) == 0 {
-		return []models.Execution{}
-	}
 
 	result := make([]models.Execution, 0, len(executions))
 	for i := range executions {
@@ -2176,9 +2147,6 @@ func (s *TelegramService) IsRichMessagesV2Enabled(ctx context.Context) bool {
 		return true
 	}
 	val = strings.TrimSpace(val)
-	if val == "" {
-		return true
-	}
 	return !strings.EqualFold(val, "false")
 }
 
@@ -2236,7 +2204,6 @@ func (s *TelegramService) SendTaskCompletionNotification(ctx context.Context, ta
 		return
 	}
 
-	// Check the setting
 	if !s.IsSendResponsesEnabled(ctx) {
 		applog.Debugf("[telegram] send-responses disabled, skipping notification for task %s", task.ID)
 		return

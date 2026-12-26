@@ -85,11 +85,6 @@ const chatTaskContextQuery = `WITH RECURSIVE
 					FROM chain_json field
 					JOIN chain_nodes node ON node.task_id = field.task_id AND node.node_id = field.parent
 					WHERE field.task_id = root.task_id
-						AND lower(CAST(field.key AS TEXT)) IN (
-							'enabled', 'trigger', 'child_agent_id', 'child_model', 'child_category',
-							'child_title', 'child_prompt_prefix', 'child_task_id',
-							'child_automation_node_key', 'child_chain_config'
-						)
 						AND (
 							(lower(CAST(field.key AS TEXT)) = 'enabled' AND field.type NOT IN ('true', 'false', 'null'))
 							OR (lower(CAST(field.key AS TEXT)) IN (
@@ -418,9 +413,6 @@ func (r *TaskRepo) listSearchBreadcrumbSelector(ctx context.Context, projectID, 
 	if len(current) > 0 {
 		runningLimit--
 	}
-	if runningLimit < 0 {
-		runningLimit = 0
-	}
 
 	items := make([]models.BreadcrumbSelectorItem, 0, limit)
 	if currentIsRunning {
@@ -467,9 +459,6 @@ func (r *TaskRepo) listEmptyBreadcrumbSelector(ctx context.Context, projectID, c
 	if len(current) > 0 {
 		runningLimit--
 	}
-	if runningLimit < 0 {
-		runningLimit = 0
-	}
 
 	items := make([]models.BreadcrumbSelectorItem, 0, limit)
 	if currentIsRunning {
@@ -496,9 +485,6 @@ func (r *TaskRepo) listEmptyBreadcrumbSelector(ctx context.Context, projectID, c
 	}
 	remaining := limit - len(items)
 	recencyLimit := remaining + len(seen)
-	if recencyLimit > 50 {
-		recencyLimit = 50
-	}
 	rest, err := r.listBreadcrumbSelectorRows(ctx, breadcrumbSelectorRecencyQuery, recencyLimit,
 		projectID, scheduleOnly, currentID, recencyLimit)
 	if err != nil {
@@ -1086,7 +1072,6 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 			}
 			return projectAudit(ctx, exec, t.ProjectID, p.UserID, "slack.task_created", t.ID, `{}`)
 		}
-		return nil
 	}
 	return nil
 }
@@ -1972,7 +1957,6 @@ func (r *TaskRepo) ClaimTask(ctx context.Context, id string) (bool, error) {
 
 	claimed := rows > 0
 
-	// Publish event if the claim succeeded and broadcaster is available
 	if claimed && r.broadcaster != nil {
 		r.broadcaster.Publish(events.TaskEvent{
 			Type:      events.TaskStatusChanged,
@@ -3516,8 +3500,6 @@ func (r *TaskRepo) ActivateAllBacklog(ctx context.Context, projectID string) (in
 			}
 			activated[i].Category = models.CategoryActive
 			activated[i].Status = models.StatusPending
-			activated[i].DisplayOrder = nextOrder + i
-			activated[i].CompletedAt = nil
 		}
 		return nil
 	})
@@ -3570,7 +3552,6 @@ func (r *TaskRepo) PrepareSwarmParentForActiveLane(ctx context.Context, id strin
 		}
 		task.Category = models.CategoryActive
 		task.Status = models.StatusBlocked
-		task.DisplayOrder = displayOrder
 		return auditSwarmWrite(ctx, exec, id, "swarm.active_lane_prepared")
 	})
 	if err != nil {
@@ -3591,7 +3572,6 @@ func (r *TaskRepo) ReorderTask(ctx context.Context, taskID string, newPosition i
 
 // ListBacklogByPriority returns backlog tasks for a project, filtered by priority.
 // If priority is 0, returns all backlog tasks. Otherwise returns tasks with that exact priority.
-// Only returns tasks with status pending, failed, or cancelled (eligible for execution).
 func (r *TaskRepo) ListBacklogByPriority(ctx context.Context, projectID string, priority int) ([]models.Task, error) {
 	query := `SELECT ` + taskSelectColumns + `
 		 FROM tasks WHERE category = 'backlog' AND ` + analyticsProjectPredicate(ctx, "project_id", projectID) + ` AND (status IN ('pending', 'failed', 'cancelled', 'completed') OR (status = 'blocked' AND swarm_role = 'swarm_parent'))`
@@ -3692,7 +3672,6 @@ func (r *TaskRepo) ListByTags(ctx context.Context, tags []models.TaskTag, projec
 		 FROM tasks WHERE 1=1`
 	args := []any{}
 
-	// Build tag filter (IN clause) - only if tags are provided
 	if len(tags) > 0 {
 		tagPlaceholders := make([]string, len(tags))
 		for i, tag := range tags {
@@ -3702,7 +3681,6 @@ func (r *TaskRepo) ListByTags(ctx context.Context, tags []models.TaskTag, projec
 		query += fmt.Sprintf(` AND tag COLLATE task_tag_nocase IN (%s)`, strings.Join(tagPlaceholders, ","))
 	}
 
-	// Apply optional filters
 	if projectID != "" {
 		query += ` AND ` + analyticsProjectPredicate(ctx, "project_id", projectID)
 		args = append(args, projectID)
@@ -3765,7 +3743,6 @@ func (r *TaskRepo) UpdateAgentID(ctx context.Context, id, agentID string) error 
 	return nil
 }
 
-// UpdateWorktreeInfo sets the worktree path and branch for a task.
 func (r *TaskRepo) UpdateWorktreeInfo(ctx context.Context, id, worktreePath, branch string) error {
 	_, err := execBoundSQLite(ctx, r.db,
 		`UPDATE tasks SET worktree_path = ?, worktree_branch = ?, updated_at = datetime('now') WHERE id = ?`,
@@ -3777,7 +3754,6 @@ func (r *TaskRepo) UpdateWorktreeInfo(ctx context.Context, id, worktreePath, bra
 	return nil
 }
 
-// UpdateMergeStatus sets the merge status for a task.
 func (r *TaskRepo) UpdateMergeStatus(ctx context.Context, id string, status models.MergeStatus) error {
 	_, err := execBoundSQLite(ctx, r.db,
 		`UPDATE tasks SET merge_status = ?, updated_at = datetime('now') WHERE id = ?`,
@@ -3948,7 +3924,6 @@ func (r *TaskRepo) ListWithWorktrees(ctx context.Context) ([]models.Task, error)
 	return tasks, nil
 }
 
-// UpdateLineage sets the base_branch, base_commit_sha, and lineage_depth for a task.
 func (r *TaskRepo) UpdateLineage(ctx context.Context, id, baseBranch, baseCommitSHA string, lineageDepth int) error {
 	_, err := execBoundSQLite(ctx, r.db,
 		`UPDATE tasks SET base_branch = ?, base_commit_sha = ?, lineage_depth = ?, updated_at = datetime('now') WHERE id = ?`,
@@ -3962,7 +3937,6 @@ func (r *TaskRepo) UpdateLineage(ctx context.Context, id, baseBranch, baseCommit
 // HasNonTerminalDescendants returns true if the task has any descendants (direct or transitive)
 // that are not in a terminal state (completed/failed/cancelled).
 func (r *TaskRepo) HasNonTerminalDescendants(ctx context.Context, parentID string) (bool, error) {
-	// Recursive CTE to find all descendants
 	var count int
 	err := r.db.QueryRowContext(ctx,
 		`WITH RECURSIVE descendants(id) AS (
@@ -3990,7 +3964,6 @@ func (r *TaskRepo) UpdateTelegramOrigin(ctx context.Context, id string, chatID i
 	return nil
 }
 
-// UpdateSlackOrigin marks a task as created via Slack.
 func (r *TaskRepo) UpdateSlackOrigin(ctx context.Context, id string) error {
 	_, err := execBoundSQLite(ctx, r.db,
 		`UPDATE tasks SET created_via = 'slack', updated_at = datetime('now') WHERE id = ?`,
@@ -4001,7 +3974,6 @@ func (r *TaskRepo) UpdateSlackOrigin(ctx context.Context, id string) error {
 	return nil
 }
 
-// UpdateEmailOrigin marks a task as created via Email.
 func (r *TaskRepo) UpdateEmailOrigin(ctx context.Context, id string) error {
 	_, err := execBoundSQLite(ctx, r.db,
 		`UPDATE tasks SET created_via = 'email', updated_at = datetime('now') WHERE id = ?`,
@@ -4012,7 +3984,6 @@ func (r *TaskRepo) UpdateEmailOrigin(ctx context.Context, id string) error {
 	return nil
 }
 
-// UpdateDiscordOrigin marks a task as created via Discord.
 func (r *TaskRepo) UpdateDiscordOrigin(ctx context.Context, id string) error {
 	_, err := execBoundSQLite(ctx, r.db,
 		`UPDATE tasks SET created_via = 'discord', updated_at = datetime('now') WHERE id = ?`,
@@ -4023,7 +3994,6 @@ func (r *TaskRepo) UpdateDiscordOrigin(ctx context.Context, id string) error {
 	return nil
 }
 
-// UpdateXOrigin marks a task as created through X.
 func (r *TaskRepo) UpdateXOrigin(ctx context.Context, id string) error {
 	return withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {
 		return updateXOriginWithExecutor(ctx, conn, id)

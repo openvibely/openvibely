@@ -20,7 +20,6 @@ func (r *TaskRepo) ApplySwarmPlan(ctx context.Context, commit persistence.SwarmP
 	}
 	var changed []events.TaskEvent
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		changed = nil
 		for _, id := range []string{parent.ID, planner.ID} {
 			if err := authorizeSwarmWrite(ctx, tx, id); err != nil {
 				return err

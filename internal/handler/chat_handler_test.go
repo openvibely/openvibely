@@ -2665,8 +2665,7 @@ func TestBuildChatAttachmentModelContextMatchesPendingPreviewAndAPISavedFiles(t 
 
 	pendingText, pendingImages, err := h.previewPendingAttachments(sessionID)
 	require.NoError(t, err)
-	apiText, apiImages, err := buildChatAttachmentModelContext(apiFiles, chatAttachmentModelContextOptions{})
-	require.NoError(t, err)
+	apiText, apiImages := buildChatAttachmentModelContext(apiFiles)
 
 	assert.Equal(t, strings.ReplaceAll(pendingText, pendingDir, apiDir), apiText)
 	assert.Contains(t, pendingText, "notes.txt")

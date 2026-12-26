@@ -541,7 +541,6 @@ func usageAnalyticsActionFilterFromInput(projectID string, req usageAnalyticsAct
 		Range:     req.Range,
 		DateFrom:  req.DateFrom,
 		DateTo:    req.DateTo,
-		Refresh:   false,
 	})
 	summary := usageAnalyticsActionFilter{Range: rangeValue, Provider: filter.Provider, GroupBy: filter.GroupBy}
 	if !filter.DateFrom.IsZero() {
@@ -798,9 +797,6 @@ func (s *UsageAnalyticsService) oauthAccountPlaceholders(configs []models.LLMCon
 			continue
 		}
 		for _, group := range accountUsageGroups(configs, providerName) {
-			if len(group) == 0 {
-				continue
-			}
 			cfg := group[0]
 			accounts = append(accounts, models.AccountUsageView{
 				Provider:        accountUsageProvider(cfg),
@@ -1378,15 +1374,8 @@ func openAIPlanLabel(value string) string {
 }
 
 func humanizeUsageLabel(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
 	parts := strings.Fields(strings.ReplaceAll(value, "_", " "))
 	for i, part := range parts {
-		if part == "" {
-			continue
-		}
 		parts[i] = strings.ToUpper(part[:1]) + part[1:]
 	}
 	return strings.Join(parts, " ")
@@ -1846,7 +1835,7 @@ func applyAnthropicExtraWindows(snapshot *models.AccountUsageResult, raw map[str
 		if !ok {
 			return
 		}
-		limit := accountExtraLimitFromWindow(*snapshot, canonical, label, window, 10080, false)
+		limit := accountExtraLimitFromWindow(*snapshot, canonical, label, window, 10080)
 		if limit.UsedPercent == nil && limit.ResetAt == nil {
 			return
 		}
@@ -2046,7 +2035,7 @@ func applyOpenAIAdditionalRateLimits(snapshot *models.AccountUsageResult, value 
 			key = fmt.Sprintf("additional_rate_limit_%d", len(snapshot.ExtraLimits)+1)
 		}
 		label := firstNonEmptyUsageString(stringValue(limit["limit_name"]), stringValue(limit["label"]), stringValue(limit["name"]), stringValue(limit["model"]), stringValue(limit["model_name"]), key)
-		extra := accountExtraLimitFromWindow(*snapshot, key, label, window, 0, false)
+		extra := accountExtraLimitFromWindow(*snapshot, key, label, window, 0)
 		if extra.UsedPercent == nil && extra.WindowMinutes == nil && extra.ResetAt == nil {
 			continue
 		}
@@ -2060,7 +2049,7 @@ func applyOpenAIAdditionalRateLimits(snapshot *models.AccountUsageResult, value 
 	}
 }
 
-func accountExtraLimitFromWindow(snapshot models.AccountUsageResult, key, label string, window map[string]any, defaultWindowMinutes int, normalizeUtilization bool) models.AccountUsageExtraLimit {
+func accountExtraLimitFromWindow(snapshot models.AccountUsageResult, key, label string, window map[string]any, defaultWindowMinutes int) models.AccountUsageExtraLimit {
 	limit := models.AccountUsageExtraLimit{
 		Provider:      snapshot.Provider,
 		AccountID:     snapshot.AccountID,
@@ -2072,9 +2061,6 @@ func accountExtraLimitFromWindow(snapshot models.AccountUsageResult, key, label 
 	if v, ok := floatValue(firstPresent(window, "used_percent", "usedPercent")); ok {
 		limit.UsedPercent = &v
 	} else if v, ok := floatValue(window["utilization"]); ok {
-		if normalizeUtilization {
-			v = normalizePercentValue(v)
-		}
 		limit.UsedPercent = &v
 	}
 	if minutes := openAIWindowMinutes(window); minutes != nil {
@@ -2137,9 +2123,6 @@ func rateLimitWindows(value any) []map[string]any {
 }
 
 func openAIWindowMinutes(window map[string]any) *int {
-	if window == nil {
-		return nil
-	}
 	if value, ok := floatValue(firstPresent(window, "window_minutes", "windowDurationMins", "window_duration_mins")); ok && value > 0 {
 		minutes := int(math.Ceil(value))
 		return &minutes
@@ -2181,13 +2164,6 @@ func applyOpenAIWindow(snapshot *models.AccountUsageResult, window map[string]an
 	if reset != "" {
 		snapshot.SecondaryResetsAt = &reset
 	}
-}
-
-func normalizePercentValue(value float64) float64 {
-	if value > 0 && value <= 1 {
-		return value * 100
-	}
-	return value
 }
 
 func sanitizeAccountUsageRawJSON(raw map[string]any, provider string) map[string]any {
@@ -2309,9 +2285,6 @@ func floatValue(value any) (float64, bool) {
 		f, err := v.Float64()
 		return f, err == nil
 	case string:
-		if strings.TrimSpace(v) == "" {
-			return 0, false
-		}
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		return f, err == nil
 	default:
@@ -2434,9 +2407,6 @@ func usageRawJSON(usage llmcontracts.Usage) map[string]any {
 }
 
 func usageOptionalInt(raw map[string]int, key string) *int {
-	if raw == nil {
-		return nil
-	}
 	v, ok := raw[key]
 	if !ok || v == 0 {
 		return nil

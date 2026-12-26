@@ -151,9 +151,6 @@ func (h *Handler) GetModelEditDetails(c echo.Context) error {
 // The UI shows "Anthropic" and "OpenAI" as single providers with auth type sub-selection,
 // while the DB stores provider and auth_method separately.
 func resolveProviderAndAuth(provider, anthropicAuthType, openaiAuthType, authMethod string) (models.LLMProvider, models.AuthMethod) {
-	if provider == string(models.ProviderMixture) {
-		return models.ProviderMixture, models.AuthMethodAPIKey
-	}
 	if provider == string(models.ProviderOpenAICompatible) || isKnownOpenAICompatibleUIProvider(provider) {
 		return models.ProviderOpenAICompatible, models.AuthMethodAPIKey
 	}
@@ -167,24 +164,12 @@ func resolveProviderAndAuth(provider, anthropicAuthType, openaiAuthType, authMet
 		}
 		return models.ProviderAnthropic, am
 	}
-	if provider == "anthropic" {
-		return models.ProviderAnthropic, models.AuthMethodAPIKey
-	}
-	if provider == "openai" && openaiAuthType == "api_key" {
-		return models.ProviderOpenAI, models.AuthMethodAPIKey
-	}
-	// Accept both "subscription" (legacy) and "oauth" (current) form values.
-	// CLI auth is no longer a supported model transport, so legacy or absent
-	// auth_method values normalize to OAuth for subscription-backed providers.
 	if provider == "openai" && (openaiAuthType == "subscription" || openaiAuthType == "oauth") {
 		am := models.AuthMethod(authMethod)
 		if am != models.AuthMethodOAuth {
 			am = models.AuthMethodOAuth
 		}
 		return models.ProviderOpenAI, am
-	}
-	if provider == "openai" {
-		return models.ProviderOpenAI, models.AuthMethodAPIKey
 	}
 	return models.LLMProvider(provider), models.AuthMethodAPIKey
 }
@@ -964,7 +949,6 @@ func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, ag
 		clearOpenAICompatibleFields(agent)
 	}
 	if agent.Provider == models.ProviderMixture {
-		agent.OllamaBaseURL = ""
 		if err := h.applyAndValidateMixtureForm(ctx, c, agent); err != nil {
 			return err
 		}
@@ -1086,7 +1070,6 @@ func (h *Handler) CreateModel(c echo.Context) error {
 		c.Response().Header().Set("Cache-Control", "no-store")
 		return c.JSON(http.StatusOK, map[string]string{"id": a.ID, "oauth_connection_id": a.OAuthConnectionID})
 	}
-	// Return updated agents list for HTMX
 	if isHTMX(c) {
 		return h.renderRefreshedModels(c)
 	}
@@ -1406,7 +1389,6 @@ func (h *Handler) DeleteModel(c echo.Context) error {
 		h.workerSvc.DispatchNext()
 	}
 
-	// Return updated agents list for HTMX
 	if isHTMX(c) {
 		return h.renderRefreshedModels(c)
 	}
@@ -1421,15 +1403,6 @@ func (h *Handler) syncAccountUsage() {
 }
 
 func (h *Handler) renderRefreshedModels(c echo.Context) error { return h.ListProviders(c) }
-
-// buildModelWorkerStats returns a map of agent config ID -> running worker count.
-func (h *Handler) buildModelWorkerStats(agents []models.LLMConfig) map[string]int {
-	stats := make(map[string]int)
-	for _, agent := range agents {
-		stats[agent.ID] = h.workerSvc.ModelRunning(agent.ID)
-	}
-	return stats
-}
 
 func normalizeProviderReasoningEffort(provider models.LLMProvider, model, value string) string {
 	switch provider {
@@ -1627,9 +1600,6 @@ func (h *Handler) ListOpenAICompatibleAvailableModels(c echo.Context) error {
 		}
 		return c.JSON(http.StatusOK, response)
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no model discovery URLs were available")
-	}
 	applog.Infof("[handler] ListOpenAICompatibleAvailableModels error: %v", lastErr)
 	return c.JSON(http.StatusBadGateway, map[string]any{"error": lastErr.Error(), "tried_urls": tried})
 }
@@ -1651,7 +1621,6 @@ func (h *Handler) discoverOpenAICompatibleModels(ctx context.Context, client *ht
 	defer cancel()
 	results := make(chan openAICompatibleDiscoveryResult, len(urls))
 	for _, modelsURL := range urls {
-		modelsURL := modelsURL
 		go func() {
 			modelsFound, err := h.fetchOpenAICompatibleDiscoveryURL(racingCtx, client, modelsURL, apiKey, configured)
 			results <- openAICompatibleDiscoveryResult{models: modelsFound, err: err}
@@ -1663,20 +1632,15 @@ func (h *Handler) discoverOpenAICompatibleModels(ctx context.Context, client *ht
 		select {
 		case result := <-results:
 			if result.err == nil {
-				cancel()
 				return result.models, append([]string(nil), urls...), nil
 			}
 			lastErr = result.err
 		case <-ctx.Done():
-			cancel()
 			if lastErr != nil {
 				return nil, append([]string(nil), urls...), lastErr
 			}
 			return nil, append([]string(nil), urls...), ctx.Err()
 		}
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("model discovery failed")
 	}
 	return nil, append([]string(nil), urls...), lastErr
 }
@@ -1695,9 +1659,6 @@ func (h *Handler) discoverOpenAICompatibleModelsSequential(ctx context.Context, 
 			continue
 		}
 		return modelsFound, tried, nil
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no model discovery URLs were available")
 	}
 	return nil, tried, lastErr
 }
@@ -1741,9 +1702,6 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 			if loadErr != nil {
 				return llmcustomauth.TokenSet{}, false, loadErr
 			}
-			if current == nil {
-				return llmcustomauth.TokenSet{}, false, fmt.Errorf("custom model configuration not found")
-			}
 			if tokenUsed != "" && current.OAuthAccessToken != "" && current.OAuthAccessToken != tokenUsed {
 				return llmcustomauth.TokenSet{
 					AccessToken: current.OAuthAccessToken, RefreshToken: current.OAuthRefreshToken, ExpiresAt: current.OAuthExpiresAt,
@@ -1755,9 +1713,6 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 			current, loadErr := h.currentCustomOAuthConfig(ctx, *agent)
 			if loadErr != nil {
 				return llmcustomauth.TokenSet{}, loadErr
-			}
-			if current == nil {
-				return llmcustomauth.TokenSet{}, fmt.Errorf("custom model configuration not found")
 			}
 			if strings.TrimSpace(current.OAuthRefreshToken) == "" {
 				applog.Infof("[provider-oauth] refresh unavailable config=%s connection=%s revision=%d reason=missing_refresh_token", current.ID, current.OAuthConnectionID, current.OAuthConfigRevision)

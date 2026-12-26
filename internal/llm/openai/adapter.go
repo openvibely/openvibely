@@ -57,7 +57,6 @@ func isMaxTokensStopReason(reason string) bool {
 
 // Adapter handles all OpenAI-specific provider logic.
 type Adapter struct {
-	llmConfigRepo   persistence.LLMConfigStore
 	execRepo        persistence.ExecutionStore
 	asyncToolCalls  persistence.OpenAIAsyncToolCallStore
 	streamHub       llmstream.ExecutionStreamPublisher
@@ -417,7 +416,6 @@ func buildOpenAIRuntime(ctx context.Context, workDir string, agentDef *models.Ag
 // New creates a new OpenAI adapter.
 func New(llmConfigRepo persistence.LLMConfigStore, execRepo persistence.ExecutionStore, asyncToolCalls persistence.OpenAIAsyncToolCallStore, streamHub llmstream.ExecutionStreamPublisher) *Adapter {
 	return &Adapter{
-		llmConfigRepo:   llmConfigRepo,
 		execRepo:        execRepo,
 		asyncToolCalls:  asyncToolCalls,
 		streamHub:       streamHub,
@@ -426,7 +424,6 @@ func New(llmConfigRepo persistence.LLMConfigStore, execRepo persistence.Executio
 	}
 }
 
-// CallDirect makes a non-streaming OpenAI API call.
 // CallDirect issues a non-streaming direct request. projectInstructions carries
 // the calling agent's own system prompt (the provider wrapper folds the agent
 // definition into it); lifecycleHookCall marks a request made on behalf of a
@@ -1479,16 +1476,6 @@ func webSearchSecondaryFromInput(m map[string]interface{}) string {
 	}
 
 	switch action {
-	case "findinpage", "find_in_page":
-		if pattern != "" && url != "" {
-			return "'" + pattern + "' in " + url
-		}
-		if pattern != "" {
-			return "'" + pattern + "'"
-		}
-		if url != "" {
-			return url
-		}
 	case "openpage", "open_page":
 		if url != "" {
 			return url

@@ -20,7 +20,6 @@ func (h *Handler) ListTelegramAuthorizedUsers(c echo.Context) error {
 	return h.telegramAuthorizedUserCRUD().listHandler(c)
 }
 
-// AddTelegramAuthorizedUser adds a new authorized Telegram user.
 func (h *Handler) AddTelegramAuthorizedUser(c echo.Context) error {
 	if handled, err := h.remoteChannelSender(c, "telegram", "create"); handled {
 		return err
@@ -52,7 +51,6 @@ func (h *Handler) AddTelegramAuthorizedUser(c echo.Context) error {
 	})
 }
 
-// RemoveTelegramAuthorizedUser removes an authorized Telegram user.
 func (h *Handler) RemoveTelegramAuthorizedUser(c echo.Context) error {
 	if handled, err := h.remoteChannelSender(c, "telegram", "delete"); handled {
 		return err

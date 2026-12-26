@@ -157,9 +157,6 @@ func (h *Handler) cardBulkProjects(ctx context.Context, a cardBulkArgs) ([]strin
 			if item == nil {
 				return nil, statusErr(http.StatusBadRequest, "selection is outside the displayed project")
 			}
-			if item == nil {
-				return nil, statusErr(http.StatusBadRequest, "selected item not found")
-			}
 			project = item.ProjectID
 		default:
 			return nil, statusErr(http.StatusBadRequest, "unknown card collection")

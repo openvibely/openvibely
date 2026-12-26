@@ -148,7 +148,6 @@ var actComputerChrome = defineAction("computer.chrome", computerOwner[computerCh
 	if err != nil {
 		return computerChromeResult{}, err
 	}
-	// Same eligibility as the local handler: an agent handoff, or an enabled task.
 	state, err := svc.Get(ctx, a.ProjectID)
 	handoff := err == nil && state.Held && state.HandoffKind == "request_chrome_login"
 	manual := err == nil && state.Enabled && a.TaskID != ""

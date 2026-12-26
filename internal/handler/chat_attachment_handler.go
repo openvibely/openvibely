@@ -29,7 +29,6 @@ const (
 )
 
 func init() {
-	// Ensure chat uploads directory exists
 	chatUploadsDir := filepath.Join(uploadsDir, "chat")
 	if err := os.MkdirAll(chatUploadsDir, 0755); err != nil {
 		applog.Infof("[chat-attachment] Failed to create chat uploads directory: %v", err)
@@ -56,14 +55,12 @@ func (h *Handler) UploadChatAttachment(c echo.Context) error {
 
 	defer form.RemoveAll()
 
-	// Get the files from request
 	files := form.File["files"]
 	if len(files) == 0 {
 		applog.Infof("[handler] UploadChatAttachment no files provided")
 		return echo.NewHTTPError(http.StatusBadRequest, "no files provided")
 	}
 
-	// Check max files limit
 	if len(files) > maxFilesPerUpload {
 		applog.Infof("[handler] UploadChatAttachment too many files: %d (max %d)", len(files), maxFilesPerUpload)
 		return echo.NewHTTPError(http.StatusBadRequest, "maximum 3 files per upload")
@@ -218,17 +215,14 @@ func (h *Handler) publishPendingUpload(ctx context.Context, a pendingUploadArgs)
 		}
 	}()
 
-	// Process each file
 	var attachmentInfos []pendingUploadInfo
 	var inputs []uploadFingerprint
 	for _, file := range files {
-		// Check file size
 		if file.Size > filecontent.UploadLimit(file.Name) {
 			applog.Infof("[handler] UploadChatAttachment file %s too large (%d bytes)", file.Name, file.Size)
 			return pendingUploadResult{}, echo.NewHTTPError(http.StatusBadRequest, "file size exceeds upload limit (25 MiB, or 200 MiB for video)")
 		}
 
-		// Open the uploaded file
 		src, _, err := file.open(a.ProjectID)
 		if err != nil {
 			applog.Infof("[handler] UploadChatAttachment error opening file %s: %v", file.Name, err)
@@ -261,7 +255,6 @@ func (h *Handler) publishPendingUpload(ctx context.Context, a pendingUploadArgs)
 			return pendingUploadResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to save file")
 		}
 
-		// Detect media type
 		mediaType := uploadedFileMediaType(filename, file.ContentType)
 
 		applog.Infof("[handler] UploadChatAttachment success file=%s size=%d session=%s", filename, file.Size, sessionID)
@@ -395,7 +388,6 @@ var actDeleteChatAttachment = defineAction("chat.attachment.delete", func(h *Han
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "failed to delete attachment")
 	}
 
-	// Delete file from disk
 	if err := os.Remove(attachment.FilePath); err != nil {
 		applog.Infof("[handler] DeleteChatAttachment error deleting file: %v (continuing)", err)
 	} else {
@@ -404,7 +396,6 @@ var actDeleteChatAttachment = defineAction("chat.attachment.delete", func(h *Han
 
 	applog.Infof("[handler] DeleteChatAttachment success id=%s", attachmentID)
 
-	// Return updated attachments list for this execution
 	attachments, _ := h.chatAttachmentRepo.ListByExecution(ctx, executionID)
 	return attachments, nil
 })

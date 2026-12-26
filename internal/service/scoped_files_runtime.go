@@ -26,7 +26,6 @@ type scopedFilesPermissionSet struct {
 }
 
 type scopedFilesScope struct {
-	projectID   string
 	directory   string
 	absoluteDir string
 	perms       scopedFilesPermissionSet
@@ -84,7 +83,6 @@ func buildScopedFileScopes(projectID string, repoPath string, configs []models.S
 			return nil, fmt.Errorf("scoped files: directory escapes repo: %w", err)
 		}
 		out = append(out, scopedFilesScope{
-			projectID:   projectID,
 			directory:   dir,
 			absoluteDir: abs,
 			perms:       normalizeScopedFilesPermissions(cfg.Permissions),

@@ -479,7 +479,6 @@ func buildTestDBWithDSN(tb testing.TB, driverName, dsn string, maxOpenConns int)
 
 	seedTestDefaultAgent(tb, db)
 
-	db.SetMaxOpenConns(maxOpenConns)
 	db.SetMaxIdleConns(maxOpenConns)
 	return db
 }

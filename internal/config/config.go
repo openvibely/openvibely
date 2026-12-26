@@ -99,9 +99,6 @@ func LoadWithMode(mode RuntimeMode) *Config {
 	defaultDBPath, defaultRepoRoot := defaultStoragePaths(appDataDir)
 
 	enableLocalRepo := ResolveEnableLocalRepoPath(os.Getenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH"))
-	if mode == ModeDesktop && os.Getenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH") == "" {
-		enableLocalRepo = defaults.EnableLocalRepoPath
-	}
 
 	environmentRaw, environmentSet := os.LookupEnv("ENVIRONMENT")
 	hostedRaw, hostedSet := os.LookupEnv("OPENVIBELY_HOSTED_SSO_ENABLED")
@@ -224,26 +221,16 @@ func (c *Config) NormalizeForMode() *Config {
 }
 
 type modeDefaults struct {
-	Port                string
-	AppDataDir          string
-	DatabasePath        string
-	ProjectRepoRoot     string
-	EnableLocalRepoPath bool
+	Port       string
+	AppDataDir string
 }
 
 func defaultsForMode(mode RuntimeMode) modeDefaults {
 	appDataDir := serverDataDir()
-	defaults := modeDefaults{
-		Port:       "3001",
-		AppDataDir: appDataDir,
-	}
 	if mode == ModeDesktop {
 		appDataDir = desktopDataDir()
-		defaults.EnableLocalRepoPath = true
 	}
-	defaults.AppDataDir = appDataDir
-	defaults.DatabasePath, defaults.ProjectRepoRoot = defaultStoragePaths(appDataDir)
-	return defaults
+	return modeDefaults{Port: "3001", AppDataDir: appDataDir}
 }
 
 func defaultStoragePaths(appDataDir string) (databasePath, projectRepoRoot string) {
@@ -403,8 +390,6 @@ func (c *Config) Validate() error {
 	if err != nil {
 		return fmt.Errorf("AUTH_SESSION_SECRET: %w", err)
 	}
-	c.HostedSSOControlURL = control
-	c.AppBaseURL = application
 	c.HostedSSOKey = key
 	return nil
 }

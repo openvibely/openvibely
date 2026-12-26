@@ -80,9 +80,6 @@ var actToggleSchedule = defineAction("schedule.toggle", ownSchedule, func(h *Han
 	if err != nil {
 		return out, scheduleToggleHTTPError(err)
 	}
-	if out.Schedule == nil {
-		return out, statusErr(http.StatusNotFound, "schedule not found")
-	}
 	return out, nil
 })
 

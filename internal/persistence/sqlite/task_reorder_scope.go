@@ -121,7 +121,6 @@ func (r *TaskRepo) reorderTaskInScope(ctx context.Context, taskID string, positi
 			if normalize {
 				order = i
 			}
-			slots[i] = order
 			if oldOrders[id] == order {
 				continue
 			}

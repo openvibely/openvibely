@@ -19,9 +19,6 @@ func NormalizeToolCallIDsInText(text string) string {
 	}
 	return toolIDJSONPattern.ReplaceAllStringFunc(text, func(m string) string {
 		sub := toolIDJSONPattern.FindStringSubmatch(m)
-		if len(sub) != 4 {
-			return m
-		}
 		return sub[1] + sanitizeToolCallID(sub[2]) + sub[3]
 	})
 }

@@ -41,7 +41,6 @@ func (h *Handler) Analytics(c echo.Context) error {
 		return err
 	}
 
-	// Default to the first project
 	if projectID == "" && len(projects) > 0 {
 		projectID = projects[0].ID
 	}
@@ -55,7 +54,6 @@ func (h *Handler) Analytics(c echo.Context) error {
 		}
 	}
 
-	// For HTMX requests, return just the analytics content
 	if isHTMX {
 		return render(c, http.StatusOK, pages.AnalyticsContent(currentProject, accountAccess))
 	}

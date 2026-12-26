@@ -74,9 +74,6 @@ func NormalizeConfig(cfg Config) (Config, error) {
 	if cfg.MaxReferenceWorkers > MaxReferenceWorkersLimit {
 		cfg.MaxReferenceWorkers = MaxReferenceWorkersLimit
 	}
-	if cfg.MaxReferenceWorkers < 1 {
-		cfg.MaxReferenceWorkers = 1
-	}
 	if isMixtureSlot(cfg.Aggregator) {
 		return Config{}, fmt.Errorf("mixture aggregator cannot use provider %q", models.ProviderMixture)
 	}

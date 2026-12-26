@@ -1302,8 +1302,6 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 		}
 	case models.AutomationNodeHumanGate:
 		allowed = map[string]bool{"approval_method": true}
-	case models.AutomationNodeOutcome:
-		allowed = map[string]bool{}
 	}
 	var issues []models.AutomationValidationIssue
 	validRole := false
@@ -1344,9 +1342,8 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 		if !priorityOK || priority < 1 || priority > 4 {
 			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "priority", Message: "Task priority must be between 1 and 4."})
 		}
-		issues = append(issues, validateAutomationTaskReferenceShape(node)...)
 	}
-	if node.Type == models.AutomationNodeAgentTask && node.Role == "implementation" {
+	if node.Type == models.AutomationNodeAgentTask {
 		issues = append(issues, validateAutomationTaskReferenceShape(node)...)
 	}
 	if node.Type == models.AutomationNodeTrigger {
@@ -1551,9 +1548,8 @@ func validateAutomationNodeConfig(adapter AutomationAdapter, canonical Automatio
 		if !priorityOK || priority < 1 || priority > 4 {
 			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "priority", Message: "Task priority must be between 1 and 4."})
 		}
-		issues = append(issues, validateAutomationTaskReferenceShape(node)...)
 	}
-	if usesModelConfiguration && !usesTaskConfiguration {
+	if usesModelConfiguration {
 		issues = append(issues, validateAutomationTaskReferenceShape(node)...)
 	}
 	if usesGoalConfiguration {

@@ -1595,9 +1595,6 @@ func (h *Handler) streamExecution(ctx context.Context, cmd liveCommand, send fun
 				}
 				continue
 			}
-			if ev.Offset <= sent {
-				continue
-			}
 			start := ev.Offset - len(ev.Delta)
 			if start > sent {
 				if replay() {
@@ -1612,9 +1609,6 @@ func (h *Handler) streamExecution(ctx context.Context, cmd liveCommand, send fun
 				continue
 			}
 			skip := sent - start
-			if skip < 0 || skip > len(ev.Delta) {
-				continue
-			}
 			if !send(liveFrame{Event: "message", Data: ev.Delta[skip:], Start: sent, Offset: ev.Offset}) {
 				return
 			}

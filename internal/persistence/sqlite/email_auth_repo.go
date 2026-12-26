@@ -13,7 +13,6 @@ type EmailAuthRepo struct {
 	allowlist singleIdentifierAllowlist[models.EmailAuthorizedSender]
 }
 
-// NewEmailAuthRepo creates a new EmailAuthRepo.
 func NewEmailAuthRepo(db *sql.DB) *EmailAuthRepo {
 	return &EmailAuthRepo{allowlist: singleIdentifierAllowlist[models.EmailAuthorizedSender]{
 		db:                          db,
@@ -41,7 +40,6 @@ func (r *EmailAuthRepo) ListByProject(ctx context.Context, projectID string) ([]
 	return r.allowlist.ListByProject(ctx, projectID)
 }
 
-// CountByProject returns the authorized email-sender count for one project.
 func (r *EmailAuthRepo) CountByProject(ctx context.Context, projectID string) (int, error) {
 	return countRows(ctx, r.allowlist.db, "email_authorized_senders", "email authorized senders")
 }

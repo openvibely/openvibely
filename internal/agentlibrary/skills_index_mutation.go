@@ -42,11 +42,9 @@ func SetSkillAlwaysUse(indexPath, handle string, alwaysUse bool) error {
 	}
 	content := string(data)
 
-	// Parse existing meta and separate the body text.
 	meta := agentskills.ParseSkillsIndexMeta(content)
 	body := stripSkillsIndexFrontmatter(content)
 
-	// Update the always_use list.
 	newList := updateAlwaysUseList(meta.AlwaysUse, handle, alwaysUse)
 
 	// Idempotency: if the always_use list hasn't changed semantically, don't rewrite.
@@ -55,17 +53,14 @@ func SetSkillAlwaysUse(indexPath, handle string, alwaysUse bool) error {
 	}
 	meta.AlwaysUse = newList
 
-	// Render updated content.
 	newContent := renderSkillsIndexContent(meta, body)
 
-	// Ensure parent directory exists (e.g., when the file is new).
 	if err := os.MkdirAll(filepath.Dir(indexPath), 0o755); err != nil {
 		return fmt.Errorf("skills_index: mkdir: %w", err)
 	}
 	return os.WriteFile(indexPath, []byte(newContent), 0o644)
 }
 
-// sameStringSlice reports whether a and b contain the same elements in the same order.
 func sameStringSlice(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

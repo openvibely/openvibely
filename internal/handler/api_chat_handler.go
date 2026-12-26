@@ -192,7 +192,6 @@ func (h *Handler) APIChatMessage(c echo.Context) error {
 
 	applog.Debugf("[handler] APIChatMessage message=%q project_id=%s", message, projectID)
 
-	// Process file attachments if present
 	var savedFiles []apiSavedFile
 	if c.Request().MultipartForm != nil && c.Request().MultipartForm.File != nil {
 		files := c.Request().MultipartForm.File["attachments"]
@@ -203,17 +202,10 @@ func (h *Handler) APIChatMessage(c echo.Context) error {
 		}
 
 		for _, file := range files {
-			// Validate file size
 			if err := validateFileUpload(file); err != nil {
 				return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 			}
-			if file.Size > filecontent.UploadLimit(file.Filename) {
-				return c.JSON(http.StatusRequestEntityTooLarge, map[string]string{
-					"error": fmt.Sprintf("file %q exceeds %dMB size limit", file.Filename, apiMaxFileSize>>20),
-				})
-			}
 
-			// Validate file type
 			if !isAllowedFileType(file.Filename) {
 				return c.JSON(http.StatusUnsupportedMediaType, map[string]string{
 					"error": fmt.Sprintf("file type %q not allowed; allowed types: images (jpg, png, gif, webp), documents (pdf, txt, md, csv), code files (go, py, js, ts, etc.)", filepath.Ext(file.Filename)),
@@ -271,7 +263,6 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 		}
 	}
 
-	// Validate project exists
 	project, err := h.projectSvc.GetByID(ctx, projectID)
 	if err != nil || project == nil {
 		applog.Infof("[handler] APIChatMessage project not found: %s err=%v", projectID, err)
@@ -371,7 +362,6 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 		return ChatMessageAcceptedResponse{}, statusErr(http.StatusInternalServerError, "selected agent unavailable")
 	}
 
-	// Create a task record for the chat message
 	chatTitle := fmt.Sprintf("Chat %s: %s", time.Now().Format("15:04:05.000"), chatTitlePreview(message))
 	agentID := agent.ID
 	task := &models.Task{
@@ -387,7 +377,6 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 		return ChatMessageAcceptedResponse{}, statusErr(http.StatusInternalServerError, "failed to create chat task")
 	}
 
-	// Create execution record for immediate processing.
 	execStatus := models.ExecRunning
 	exec := &models.Execution{
 		TaskID:        task.ID,
@@ -408,7 +397,6 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 	}
 
 	applog.Infof("[handler] APIChatMessage created exec=%s task=%s status=%s", exec.ID, task.ID, exec.Status)
-	// Broadcast new message event
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
 			ActorUserID: models.ActorUserID(ctx),
@@ -467,10 +455,8 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 				return failAttachments("failed to save attachments", err)
 			}
 
-			// Determine media type from extension
 			mediaType := mediaTypeFromExtension(filename)
 
-			// Create database record
 			chatAtt := &models.ChatAttachment{
 				ExecutionID: exec.ID,
 				FileName:    filename,
@@ -495,14 +481,9 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 			applog.Infof("[handler] APIChatMessage saved attachment file=%s size=%d", filename, sf.size())
 		}
 
-		var contextErr error
-		attachmentContext, imageAttachments, contextErr = buildChatAttachmentModelContext(contextFiles, chatAttachmentModelContextOptions{})
-		if contextErr != nil {
-			return failAttachments("failed to read attachments", contextErr)
-		}
+		attachmentContext, imageAttachments = buildChatAttachmentModelContext(contextFiles)
 	}
 
-	// Load chat history for conversation context
 	chatHistory, err := h.execRepo.ListChatHistory(persistence.WithModelHistory(ctx, agent.Provider), projectID, 50)
 	if err != nil {
 		applog.Infof("[handler] APIChatMessage error loading chat history: %v", err)
@@ -513,7 +494,6 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 	// Live project catalogs are discovered through runtime tools instead of
 	// being embedded in every API Chat request.
 
-	// Get working directory for the provider call.
 	workDir := project.RepoPath
 
 	// Process the LLM call asynchronously using the shared streaming response processor.
@@ -538,7 +518,6 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 	}
 
 	applog.Infof("[handler] APIChatMessage exec=%s accepted for async processing status=%s", exec.ID, execStatus)
-	// Return 201 immediately with the message ID for polling
 	resp := ChatMessageAcceptedResponse{
 		MessageID: exec.ID,
 		Status:    "processing",
@@ -690,9 +669,6 @@ func (f apiSavedFile) open() (io.ReadCloser, error) {
 }
 
 func saveAPIChatFilesToPendingSession(savedFiles []apiSavedFile) (string, error) {
-	if len(savedFiles) == 0 {
-		return "", nil
-	}
 	sessionID := generateSessionID()
 	sessionDir := filepath.Join(uploadsDir, "chat", "pending", sessionID)
 	if err := os.MkdirAll(sessionDir, 0755); err != nil {

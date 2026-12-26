@@ -644,7 +644,6 @@ func RunExecutableUpdateHelper(ctx context.Context, cfg ExecutableUpdateHelperCo
 				return
 			}
 		}
-		recoveryComplete = true
 	}()
 
 	if phase == packagedUpdateOutcomeRollingBack {
@@ -1105,7 +1104,6 @@ func decodePackagedUpdateRelaunchMetadata(reader io.Reader) (packagedUpdateRelau
 	if len(metadata.Arguments) == 0 || !filepath.IsAbs(metadata.WorkingDirectory) {
 		return packagedUpdateRelaunchMetadata{}, errors.New("packaged update relaunch metadata is incomplete")
 	}
-	metadata.Arguments = append([]string(nil), metadata.Arguments...)
 	return metadata, nil
 }
 

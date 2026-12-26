@@ -15,7 +15,6 @@ type GitHubAuthRepo struct {
 	db *sql.DB
 }
 
-// NewGitHubAuthRepo creates a new GitHubAuthRepo.
 func NewGitHubAuthRepo(db *sql.DB) *GitHubAuthRepo {
 	return &GitHubAuthRepo{db: db}
 }
@@ -262,21 +261,11 @@ func scanGitHubAuthorizedActor(scanner interface{ Scan(dest ...any) error }) (mo
 
 func nullableInt64Ptr(value any) *int64 {
 	switch v := value.(type) {
-	case nil:
-		return nil
 	case int64:
 		return &v
 	case int:
 		converted := int64(v)
 		return &converted
-	case []byte:
-		if len(v) == 0 {
-			return nil
-		}
-	case string:
-		if strings.TrimSpace(v) == "" {
-			return nil
-		}
 	}
 	return nil
 }

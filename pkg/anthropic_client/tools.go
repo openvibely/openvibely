@@ -3,7 +3,6 @@ package anthropicclient
 import (
 	"context"
 	"encoding/json"
-	"strings"
 
 	"github.com/openvibely/openvibely/pkg/agenttools"
 	"github.com/openvibely/openvibely/pkg/toolschema"
@@ -30,19 +29,6 @@ func DefaultTools() []ToolDefinition {
 	var out []ToolDefinition
 	for _, d := range agenttools.Definitions() {
 		out = append(out, ToolDefinition{Name: d.Name, Description: d.Description, Schema: d.Schema})
-	}
-	return out
-}
-
-func filterToolDefinitions(tools []ToolDefinition, filter func(string) bool) []ToolDefinition {
-	if filter == nil || len(tools) == 0 {
-		return tools
-	}
-	out := tools[:0]
-	for _, tool := range tools {
-		if filter(strings.TrimSpace(tool.Name)) {
-			out = append(out, tool)
-		}
 	}
 	return out
 }

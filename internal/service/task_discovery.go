@@ -276,7 +276,6 @@ func ExecuteViewSwarmTool(ctx context.Context, taskRepo persistence.TaskStore, p
 		if task.ParentTaskID == nil || strings.TrimSpace(*task.ParentTaskID) == "" {
 			return marshalViewSwarmResult(viewSwarmResult{
 				OK:              true,
-				IsSwarm:         false,
 				Message:         fmt.Sprintf("Task %s has swarm child role %q but no parent_task_id; cannot resolve a swarm hierarchy.", task.ID, task.SwarmRole),
 				RequestedTaskID: requestedTaskID,
 				ResolvedFrom:    "child_without_parent",
@@ -297,7 +296,6 @@ func ExecuteViewSwarmTool(ctx context.Context, taskRepo persistence.TaskStore, p
 	if task.SwarmRole != models.SwarmRoleParent {
 		return marshalViewSwarmResult(viewSwarmResult{
 			OK:              true,
-			IsSwarm:         false,
 			Message:         fmt.Sprintf("Task %s is not a swarm parent or child.", task.ID),
 			RequestedTaskID: requestedTaskID,
 			ResolvedFrom:    "non_swarm",

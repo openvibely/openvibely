@@ -137,7 +137,6 @@ func (h *Handler) changesActionSettings(ctx context.Context, taskID string) (cha
 		prefs.Mode = "pr"
 	}
 	if len(choices) > 0 {
-		prefs.Mode = "pr"
 		prefs.Repository = choices[0].URL
 		prefs.Branch = choices[0].DefaultBranch
 	}

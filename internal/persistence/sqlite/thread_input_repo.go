@@ -687,9 +687,6 @@ func (r *ThreadInputRepo) preparePendingSteering(ctx context.Context, runExecuti
 		if err != nil {
 			return err
 		}
-		if len(inputs) == 0 {
-			return nil
-		}
 		for _, input := range inputs {
 			{
 				err := requireInputProvenance(ctx, tx, input.ID)
@@ -1783,9 +1780,6 @@ func (r *ThreadInputRepo) CancelPendingForChat(ctx context.Context, projectID st
 }
 
 func currentActiveExecutionIDForInput(ctx context.Context, exec sqlExecutor, input *models.ThreadInput) (string, error) {
-	if input == nil {
-		return "", nil
-	}
 	var query string
 	var args []interface{}
 	switch input.Scope {

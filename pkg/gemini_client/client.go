@@ -800,7 +800,6 @@ func parseStreamInto(body io.Reader, onText func(string), partial *streamdecode.
 					}
 					if n := len(result.parts); n > 0 && result.parts[n-1].FunctionCall == nil && result.parts[n-1].Text != "" && result.parts[n-1].ThoughtSignature == "" && p.ThoughtSignature == "" && pendingSignature == "" {
 						result.parts[n-1].Text += p.Text
-						result.parts[n-1].ThoughtSignature = p.ThoughtSignature
 					} else {
 						appendPart(Part{Text: p.Text, ThoughtSignature: p.ThoughtSignature})
 					}

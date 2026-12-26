@@ -56,8 +56,6 @@ type taskPropertyArgs struct {
 	OriginalPrompt *string `remote:"raw"`
 }
 
-func (a taskPropertyArgs) ref() TaskRef { return a.TaskRef }
-
 var actTaskProperty = defineAction("task.property", taskPropertyOwner, updateTaskProperty)
 var actTaskPropertyChecked = defineAction("task.property.checked", taskPropertyOwner, updateTaskProperty)
 

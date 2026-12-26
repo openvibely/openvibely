@@ -13,9 +13,6 @@ type OpenAICompatibleModelLimits struct {
 
 // ParseOpenAICompatibleModelEntry extracts model id and optional context limits from a discovery payload item.
 func ParseOpenAICompatibleModelEntry(raw map[string]any) (id string, limits OpenAICompatibleModelLimits) {
-	if raw == nil {
-		return "", OpenAICompatibleModelLimits{}
-	}
 	id = stringField(raw, "id")
 	if id == "" {
 		id = stringField(raw, "model")

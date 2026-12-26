@@ -200,7 +200,6 @@ func wrapNetworkError(err error) error {
 		return err
 	}
 
-	// Check for timeout
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return fmt.Errorf("%w: %w", ErrTimeout, err)

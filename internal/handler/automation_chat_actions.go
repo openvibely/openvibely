@@ -146,9 +146,6 @@ func automationSavePlanDisplayName(name string) string {
 }
 
 func automationSaveRawCandidateIdentityField(input json.RawMessage) (string, bool) {
-	if strings.TrimSpace(string(input)) == "" {
-		return "", false
-	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(input, &raw); err != nil {
 		return "", false

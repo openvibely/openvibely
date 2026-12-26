@@ -62,10 +62,6 @@ type executionStreamGroup struct {
 // the hub write lock.
 func (g *executionStreamGroup) rebuildSnapshot() {
 	g.dirty = false
-	if len(g.members) == 0 {
-		g.snapshot = nil
-		return
-	}
 	snapshot := make([]executionStreamEntry, 0, len(g.members))
 	for ch, guard := range g.members {
 		snapshot = append(snapshot, executionStreamEntry{ch: ch, guard: guard})
@@ -222,9 +218,6 @@ func (h *ExecutionStreamHub) Close(execID string, event ExecutionStreamEvent) {
 	delete(h.subs, execID)
 	if group != nil {
 		h.subscriberCount -= len(group.members)
-	}
-	if h.subscriberCount < 0 {
-		h.subscriberCount = 0
 	}
 	h.mu.Unlock()
 	if group == nil {

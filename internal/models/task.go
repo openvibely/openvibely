@@ -178,9 +178,6 @@ func (c SwarmConfig) JSON() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if string(data) == "null" {
-		return "{}", nil
-	}
 	return string(data), nil
 }
 

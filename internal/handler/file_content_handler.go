@@ -115,9 +115,6 @@ func serveFile(c echo.Context, open fileSource, name string) error {
 		}
 		return c.Blob(http.StatusOK, "text/html; charset=utf-8", []byte(text))
 	}
-	if media == "" {
-		media = "application/octet-stream"
-	}
 	c.Response().Header().Set("Content-Type", media)
 	c.Response().Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
 	if _, err = f.Seek(0, io.SeekStart); err != nil {

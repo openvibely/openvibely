@@ -279,12 +279,8 @@ func seedDefaultMarketplaces(ctx context.Context) error {
 // AddMarketplace imports a marketplace into app-local plugin storage.
 func AddMarketplace(ctx context.Context, source, scope string) error {
 	source = strings.TrimSpace(source)
-	scope = strings.TrimSpace(scope)
 	if source == "" {
 		return fmt.Errorf("source is required")
-	}
-	if scope == "" {
-		scope = defaultPluginScope
 	}
 
 	normalized := normalizedMarketplaceSource(source)
@@ -329,14 +325,9 @@ func RemoveMarketplace(ctx context.Context, name string) error {
 // InstallPlugin materializes plugin sources into local cache.
 func InstallPlugin(ctx context.Context, pluginID, scope string) error {
 	pluginID = strings.TrimSpace(pluginID)
-	scope = strings.TrimSpace(scope)
 	if pluginID == "" {
 		return fmt.Errorf("plugin_id is required")
 	}
-	if scope == "" {
-		scope = defaultPluginScope
-	}
-	_ = scope // scope retained for API compatibility
 	parsed, err := parsePluginID(pluginID)
 	if err != nil {
 		return err
@@ -369,7 +360,6 @@ func installedPluginIDs(installed []models.InstalledPlugin) []string {
 
 // UninstallPlugin removes an installed plugin and local plugin cache.
 func UninstallPlugin(ctx context.Context, pluginID string) error {
-	_ = ctx
 	pluginID = strings.TrimSpace(pluginID)
 	if pluginID == "" {
 		return fmt.Errorf("plugin_id is required")

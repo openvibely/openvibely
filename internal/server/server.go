@@ -1033,9 +1033,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	})
 	lifecycleRunner := lifecycle.NewRunner(lifecycleRepo, llmHookInvoker, skillResolver)
 	lifecycleRunner.SetExecutionChangedObserver(func(_ context.Context, projectID string, exec models.LifecycleExecution) {
-		if broadcaster == nil {
-			return
-		}
 		broadcaster.Publish(events.TaskEvent{
 			Type:      events.TaskLifecycleExecutionChanged,
 			ProjectID: projectID,
@@ -1343,8 +1340,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	xSvc.SetRuntime(agentRepo, chatBroadcaster, executionStreamHub, h.StartChannelChatRun, h.StartChannelTaskRun, h.PromoteQueuedChatInput, h.PromoteQueuedTaskThreadInput, channelMessageRouter)
 
 	if telegramSvc != nil {
-		telegramSvc.SetChannelMessageRouter(channelMessageRouter)
-		channelMessageRouter.SetTelegramService(telegramSvc)
 		telegramSvc.SetQueuedTurnPromoter(h.PromoteQueuedChatInput)
 		telegramSvc.SetQueuedTaskThreadPromoter(h.PromoteQueuedTaskThreadInput)
 		telegramSvc.SetChannelChatRunner(h.StartChannelChatRun)

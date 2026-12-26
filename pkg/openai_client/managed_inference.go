@@ -48,7 +48,6 @@ func (c *Client) doCompletionsRequest(ctx context.Context, endpoint string, buil
 			return resp, nil
 		}
 		delay := httpretry.Backoff(0, resp, time.Second)
-		resp.Body.Close()
 		if err := httpretry.Wait(ctx, delay); err != nil {
 			return nil, err
 		}

@@ -22,7 +22,6 @@ type TelegramAuthRepo struct {
 	db *sql.DB
 }
 
-// NewTelegramAuthRepo creates a new TelegramAuthRepo.
 func NewTelegramAuthRepo(db *sql.DB) *TelegramAuthRepo {
 	return &TelegramAuthRepo{db: db}
 }
@@ -89,7 +88,6 @@ func (r *TelegramAuthRepo) IsAuthorizedAnywhere(ctx context.Context, telegramUse
 	return count > 0, nil
 }
 
-// Create adds an authorized Telegram user for one project.
 func (r *TelegramAuthRepo) Create(ctx context.Context, u *models.TelegramAuthorizedUser) error {
 	u.TelegramUsername = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(u.TelegramUsername, "@")))
 	if u.ApplicationUserID != "" && u.TelegramUserID <= 0 {
@@ -137,7 +135,6 @@ func (r *TelegramAuthRepo) DeleteForProject(ctx context.Context, projectID, id s
 	return deleteChannelAllowlist(ctx, r.db, "telegram_authorized_users", projectID, id)
 }
 
-// GetByID returns a single authorized user by ID.
 func (r *TelegramAuthRepo) GetByID(ctx context.Context, id string) (*models.TelegramAuthorizedUser, error) {
 	var u models.TelegramAuthorizedUser
 	err := r.db.QueryRowContext(ctx,

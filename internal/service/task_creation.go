@@ -133,7 +133,6 @@ func ExecuteTaskCreationsWithIndexedReturnAndPersistence(ctx context.Context, re
 		return nil, ""
 	}
 
-	// Flatten optional agents parameter
 	var availableAgents []models.LLMConfig
 	if len(agents) > 0 {
 		availableAgents = agents[0]
@@ -174,7 +173,6 @@ func ExecuteTaskCreationsWithIndexedReturnAndPersistence(ctx context.Context, re
 			AutoMergeOnGoalAchieved: req.AutoMergeOnGoalAchieved,
 			MergeTargetBranch:       strings.TrimSpace(req.MergeTargetBranch),
 		}
-		// Apply chain configuration if provided
 		if req.Chain != nil {
 			if err := task.SetChainConfig(req.Chain); err != nil {
 				applog.Infof("[task-creation] error setting chain config for %q: %v", req.Title, err)
@@ -225,9 +223,6 @@ func ExecuteTaskCreationsWithIndexedReturnAndPersistence(ctx context.Context, re
 			if strings.TrimSpace(req.Goal) != "" {
 				line += " [goal:set]"
 			} // Auto-selection info logged server-side but not shown to user to reduce clutter
-			// if selectionInfo != "" {
-			// 	line += " " + selectionInfo
-			// }
 			if req.Chain != nil && req.Chain.Enabled {
 				chainDesc := "chained"
 				if req.Chain.ChildTitle != "" {
@@ -357,7 +352,6 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 			continue
 		}
 
-		// Verify task belongs to the same project
 		if task.ProjectID != projectID {
 			applog.Infof("[task-edit] task %s belongs to different project", req.ID)
 			failed = append(failed, fmt.Sprintf("- \"%s\": belongs to different project", task.Title))
@@ -453,7 +447,6 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 			agentID = req.AgentConfigID
 		}
 		if agentID != "" {
-			// Agent ID change - compare with current value
 			currentAgentID := ""
 			if task.AgentID != nil {
 				currentAgentID = *task.AgentID
@@ -479,7 +472,6 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 			}
 		}
 
-		// Handle chain configuration
 		previousChain := task.ChainConfig
 		if req.Chain != nil {
 			if err := task.SetChainConfig(req.Chain); err != nil {
@@ -619,7 +611,6 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 
 // copyAttachmentFiles copies files from the given paths to the task's upload directory
 // and creates attachment records in the database. Returns count of files copied and their names.
-// Supports absolute file paths and chat attachment download URLs (e.g., /chat/attachments/{id}/download).
 func copyAttachmentFiles(ctx context.Context, filePaths []string, taskID string, attachmentRepo persistence.AttachmentStore, uploadsDir string) (int, []string) {
 	taskDir := filepath.Join(uploadsDir, "tasks", taskID)
 	if err := os.MkdirAll(taskDir, 0755); err != nil {
@@ -636,7 +627,6 @@ func copyAttachmentFiles(ctx context.Context, filePaths []string, taskID string,
 			continue
 		}
 
-		// Check if the file exists
 		info, err := os.Stat(srcPath)
 		if err != nil {
 			applog.Infof("[task-edit] attachment file not found %s: %v", srcPath, err)
@@ -651,7 +641,6 @@ func copyAttachmentFiles(ctx context.Context, filePaths []string, taskID string,
 			continue
 		}
 
-		// Copy the file
 		fileName := filepath.Base(srcPath)
 		destPath := filepath.Join(taskDir, fileName)
 
@@ -678,13 +667,11 @@ func copyAttachmentFiles(ctx context.Context, filePaths []string, taskID string,
 		src.Close()
 		dest.Close()
 
-		// Detect media type
 		mediaType := mime.TypeByExtension(filepath.Ext(fileName))
 		if mediaType == "" {
 			mediaType = "application/octet-stream"
 		}
 
-		// Create attachment record
 		att := &models.Attachment{
 			TaskID:    taskID,
 			FileName:  fileName,
@@ -804,9 +791,6 @@ func isChatAssignableAgentDefinition(a models.Agent) bool {
 
 func sanitizeAgentContextField(value string, limit int) string {
 	value = strings.Join(strings.Fields(value), " ")
-	if value == "" {
-		return ""
-	}
 	if limit > 0 && len(value) > limit {
 		return value[:limit] + "..."
 	}
@@ -886,20 +870,17 @@ func BuildScheduleContextString(tasks []models.Task, scheduleMap map[string][]mo
 	for _, st := range scheduledTasks {
 		sb.WriteString(fmt.Sprintf("- [ID:%s] \"%s\"", st.task.ID, st.task.Title))
 
-		// Schedule status
 		if st.schedule.Enabled {
 			sb.WriteString(" [enabled]")
 		} else {
 			sb.WriteString(" [disabled]")
 		}
 
-		// Recurrence pattern
 		sb.WriteString(fmt.Sprintf(" repeat:%s", FormatRepeatPattern(st.schedule.RepeatType, st.schedule.RepeatInterval)))
 
 		if st.schedule.Timezone != "" {
 			sb.WriteString(" timezone:" + st.schedule.Timezone)
 		}
-		// Next run
 		if st.schedule.NextRun != nil {
 			localNext := st.schedule.NextRun.In(st.schedule.Location())
 			sb.WriteString(fmt.Sprintf(" next_run:%s", localNext.Format("2006-01-02 15:04")))
@@ -907,13 +888,11 @@ func BuildScheduleContextString(tasks []models.Task, scheduleMap map[string][]mo
 			sb.WriteString(" next_run:none")
 		}
 
-		// Last run
 		if st.schedule.LastRun != nil {
 			localLast := st.schedule.LastRun.In(st.schedule.Location())
 			sb.WriteString(fmt.Sprintf(" last_run:%s", localLast.Format("2006-01-02 15:04")))
 		}
 
-		// Task status
 		sb.WriteString(fmt.Sprintf(" status:%s", st.task.Status))
 
 		sb.WriteString("\n")
@@ -997,7 +976,6 @@ func ExecuteTaskExecutions(ctx context.Context, requests []TaskExecutionRequest,
 		if taskID != "" || title != "" {
 			matchedTasks, submitted, err = executeTaskExecutionByReference(ctx, taskSvc, projectID, taskID, title)
 		} else {
-			// Bulk execute mode by filters.
 			matchedTasks, submitted, err = taskSvc.ExecuteTasksByTags(ctx, tags, projectID, req.MinPriority, req.IncludeCompleted)
 		}
 		if err != nil {
@@ -1018,7 +996,6 @@ func ExecuteTaskExecutions(ctx context.Context, requests []TaskExecutionRequest,
 			continue
 		}
 
-		// Build summary of executed tasks
 		taskSummary := make([]string, 0, len(matchedTasks))
 		for _, task := range matchedTasks {
 			taskSummary = append(taskSummary, fmt.Sprintf("  - \"%s\" (%s) [TASK_ID:%s]", task.Title, task.Category, task.ID))
@@ -1182,7 +1159,6 @@ func BuildChatContext(tasks []models.Task, availableModels []models.LLMConfig, s
 // BuildChatContextWithAgentDefinitions builds the chat context with an optional
 // list of Agent definitions that can be assigned via create_task.agent.
 func BuildChatContextWithAgentDefinitions(tasks []models.Task, availableModels []models.LLMConfig, agentDefinitions []models.ChatAssignableAgentDefinition, schedules []models.Schedule, now time.Time) string {
-	// Filter out chat tasks
 	var nonChatTasks []models.Task
 	for _, t := range tasks {
 		if t.Category != models.CategoryChat {
@@ -1190,7 +1166,6 @@ func BuildChatContextWithAgentDefinitions(tasks []models.Task, availableModels [
 		}
 	}
 
-	// Create model map for task context
 	modelMap := make(map[string]models.LLMConfig, len(availableModels))
 	for _, m := range availableModels {
 		modelMap[m.ID] = m
@@ -1213,7 +1188,6 @@ func BuildChatContextWithAgentDefinitions(tasks []models.Task, availableModels [
 		taskContext += agentCtx
 	}
 
-	// Add schedule context
 	if len(schedules) > 0 {
 		scheduleMap := make(map[string][]models.Schedule, len(schedules))
 		for _, s := range schedules {

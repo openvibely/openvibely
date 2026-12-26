@@ -277,14 +277,12 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 		}
 	}
 
-	// Generate PKCE verifier and challenge
 	verifier, challenge, err := generatePKCE()
 	if err != nil {
 		applog.Infof("[handler] OAuthInitiate PKCE error: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to generate PKCE")
 	}
 
-	// Generate state
 	stateBytes := make([]byte, 32)
 	if _, err := rand.Read(stateBytes); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to generate state")
@@ -344,9 +342,6 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 		redirectURI = strings.TrimRight(publicBaseURL, "/") + redirectPath
 	} else {
 		localPath := localCallbackPath
-		if agent.Provider == models.ProviderOpenAI {
-			localPath = "/auth/callback"
-		}
 
 		if useLocalManualMode {
 			port := anthropicManualOAuthPort
@@ -384,7 +379,6 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 		}
 	}
 
-	// Store flow details
 	oauthFlowsMu.Lock()
 	// Clean up expired flows and invalidate any prior attempt for this config.
 	for k, v := range oauthFlows {
@@ -425,7 +419,6 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 		portForLog = parsePortOrDefault(u, agent.Provider)
 	}
 
-	// Build the authorization URL
 	var authURLFull string
 	if agent.Provider == models.ProviderOpenAICompatible {
 		cfg, _ := llmcustomauth.ParseConfig(agent.CustomAuthConfigJSON)
@@ -470,7 +463,6 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 			authURLFull += "&scope=" + url.QueryEscape(scope)
 		}
 	}
-	// Anthropic-specific parameter (for Anthropic OAuth, not OpenAI)
 	if agent.Provider == models.ProviderAnthropic {
 		authURLFull += "&code=true"
 	} else if agent.Provider == models.ProviderOpenAI {
@@ -1422,7 +1414,6 @@ func untrackOAuthServer(configID, serverID string) {
 	oauthServersMu.Lock()
 	defer oauthServersMu.Unlock()
 	if entry, ok := oauthServers[configID]; ok {
-		// Only remove if the serverID matches — a newer flow may have replaced us.
 		if entry.ServerID == serverID {
 			delete(oauthServers, configID)
 		}
@@ -1440,12 +1431,6 @@ func cancelOpenAIOAuthCallbackServer() error {
 }
 
 func parsePortOrDefault(u *url.URL, provider models.LLMProvider) int {
-	if u == nil {
-		if provider == models.ProviderOpenAI {
-			return openAIOAuthPort
-		}
-		return 80
-	}
 	if p := u.Port(); p != "" {
 		if parsed, err := net.LookupPort("tcp", p); err == nil {
 			return parsed

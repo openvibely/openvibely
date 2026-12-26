@@ -281,7 +281,6 @@ func (r *SkillAnalyticsRepo) GetUnderusedSkills(ctx context.Context, filter pers
 		if _, ok := bySkill[key]; ok {
 			continue
 		}
-		m.Enabled = false
 		bySkill[key] = m
 	}
 

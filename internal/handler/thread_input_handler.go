@@ -290,9 +290,6 @@ var actQueuedChatSteer = defineAction("chat.input.steer", ownQueuedSteer, func(h
 	if inputID == "" {
 		return nil, echo.NewHTTPError(http.StatusBadRequest, "input id is required")
 	}
-	if h.threadInputRepo == nil {
-		return nil, echo.NewHTTPError(http.StatusInternalServerError, "thread input queue is unavailable")
-	}
 	input, err := h.threadInputRepo.GetByID(ctx, inputID)
 	if err != nil {
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "failed to load queued input")
@@ -321,9 +318,6 @@ var actQueuedTaskSteer = defineAction("thread.input.steer", ownQueuedSteer, func
 	inputID := a.InputID
 	if taskID == "" || inputID == "" {
 		return nil, echo.NewHTTPError(http.StatusBadRequest, "task id and input id are required")
-	}
-	if h.threadInputRepo == nil {
-		return nil, echo.NewHTTPError(http.StatusInternalServerError, "thread input queue is unavailable")
 	}
 	input, err := h.threadInputRepo.GetByID(ctx, inputID)
 	if err != nil {

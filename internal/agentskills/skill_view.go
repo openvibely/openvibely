@@ -255,9 +255,6 @@ func parseScope(input json.RawMessage) string {
 		_ = json.Unmarshal(input, &params)
 	}
 	scope := strings.ToLower(strings.TrimSpace(params.Scope))
-	if scope == "" {
-		scope = "all"
-	}
 	switch scope {
 	case "global", "project", "all":
 		return scope
@@ -586,10 +583,6 @@ func prepareSkillView(ctx context.Context, output string) (string, error) {
 	var view skillViewResponse
 	if err := json.Unmarshal([]byte(output), &view); err != nil {
 		return "", err
-	}
-	// Support-file responses are reads, not another skill activation.
-	if view.SkillDir == "" {
-		return output, nil
 	}
 	deps, err := skilldeps.Parse([]byte(view.Body))
 	if err != nil {

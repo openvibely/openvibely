@@ -332,7 +332,6 @@ func normalizeSkillDialogDeclaration(req skillDialogNormalizationRequest) (*agen
 	if req.RejectAgentOwnership {
 		decl.Agent.Key = ""
 	}
-	decl.Skill.Key = req.Handle
 	decl.Skill.Scope = req.Scope
 	decl.Skill.Name = strings.TrimSpace(req.Name)
 	if decl.Skill.Name == "" && !parsedFrontmatter {
@@ -482,7 +481,7 @@ func (h *Handler) projectRootForAgentMaterialization(c echo.Context, agent *mode
 }
 
 func (h *Handler) materializeAgentToDisk(c echo.Context, agent *models.Agent, projectRoot string) error {
-	return h.materializeAgentToDiskWithUsedKeys(c, agent, projectRoot, h.usedAgentKeys(nil, projectRoot), true)
+	return h.materializeAgentToDiskWithUsedKeys(c, agent, projectRoot, h.usedAgentKeys(projectRoot), true)
 }
 
 func (h *Handler) materializeAgentToDiskWithUsedKeys(c echo.Context, agent *models.Agent, projectRoot string, usedKeys map[string]bool, overwriteExisting bool) error {
@@ -546,13 +545,8 @@ func (h *Handler) materializeAgentOnOwner(ctx context.Context, agent *models.Age
 	return nil
 }
 
-func (h *Handler) usedAgentKeys(agents []models.Agent, projectRoot string) map[string]bool {
+func (h *Handler) usedAgentKeys(projectRoot string) map[string]bool {
 	used := map[string]bool{}
-	for _, agent := range agents {
-		if key := strings.TrimSpace(agent.Key); key != "" {
-			used[key] = true
-		}
-	}
 	for _, root := range []string{h.agentSkillRoot, projectRoot} {
 		if root == "" {
 			continue
@@ -685,7 +679,7 @@ func (h *Handler) migrateAgentSkillsOnOwner(ctx context.Context, agent *models.A
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "agent repo not configured")
 	}
 	if strings.TrimSpace(agent.Key) == "" || !validDialogSkillKey(agent.Key) {
-		if err := h.materializeAgentOnOwner(ctx, agent, projectRoot, h.usedAgentKeys(nil, projectRoot), true); err != nil {
+		if err := h.materializeAgentOnOwner(ctx, agent, projectRoot, h.usedAgentKeys(projectRoot), true); err != nil {
 			return err
 		}
 	}
@@ -768,9 +762,6 @@ func (h *Handler) existingAgentSkillKeys(root, agentKey string) map[string]bool 
 }
 
 func uniqueAgentSkillKey(base string, used map[string]bool) string {
-	if base == "" {
-		base = "skill"
-	}
 	if !used[base] {
 		return base
 	}

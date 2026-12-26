@@ -14,7 +14,6 @@ type DiscordAuthRepo struct {
 	allowlist singleIdentifierAllowlist[models.DiscordAuthorizedUser]
 }
 
-// NewDiscordAuthRepo creates a new DiscordAuthRepo.
 func NewDiscordAuthRepo(db *sql.DB) *DiscordAuthRepo {
 	return &DiscordAuthRepo{allowlist: singleIdentifierAllowlist[models.DiscordAuthorizedUser]{
 		db:                          db,
@@ -42,7 +41,6 @@ func (r *DiscordAuthRepo) ListByProject(ctx context.Context, projectID string) (
 	return r.allowlist.ListByProject(ctx, projectID)
 }
 
-// CountByProject returns the authorized Discord-user count for one project.
 func (r *DiscordAuthRepo) CountByProject(ctx context.Context, projectID string) (int, error) {
 	return countRows(ctx, r.allowlist.db, "discord_authorized_users", "discord auth users")
 }

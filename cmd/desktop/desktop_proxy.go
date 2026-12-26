@@ -97,7 +97,6 @@ func desktopAssetProxy(backendURL *url.URL) http.Handler {
 		// drops bodies with length zero, so mark a supplied body as unknown-length
 		// before it clones the request (its Director runs too late).
 		if r.ContentLength == 0 && r.Body != nil && r.Body != http.NoBody {
-			r = r.Clone(r.Context())
 			r.ContentLength = -1
 			r.Header.Del("Content-Length")
 		}

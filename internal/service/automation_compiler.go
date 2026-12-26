@@ -192,7 +192,6 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 		if len(issues) > 0 {
 			return nil, fmt.Errorf("automation graph validation failed: %s", issues[0].Message)
 		}
-		request.Candidate = candidate
 	}
 
 	automationID := strings.TrimSpace(request.AutomationID)
@@ -320,12 +319,6 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 		node := candidateNodes[resourceNode.Key]
 		_, clearContextConfigured := node.Config["clear_context_on_start"]
 		node.Config["enabled"] = true
-		for i := range write.Candidate.Nodes {
-			if write.Candidate.Nodes[i].Key == node.Key {
-				write.Candidate.Nodes[i].Config["enabled"] = true
-				break
-			}
-		}
 		taskNodeKey := node.Key
 		if !automationNodeUsesCustomTopology(adapter, node.Key) {
 			taskNodeKey, _ = node.Config["target_node_key"].(string)

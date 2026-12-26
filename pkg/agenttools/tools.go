@@ -291,9 +291,6 @@ func splitLinesForMatch(s string) []string {
 }
 
 func findLineBlockMatches(contentLines, targetLines []string, cmp func(string, string) bool) []int {
-	if len(targetLines) == 0 || len(targetLines) > len(contentLines) {
-		return nil
-	}
 	var matches []int
 	for i := 0; i <= len(contentLines)-len(targetLines); i++ {
 		ok := true

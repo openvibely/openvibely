@@ -135,9 +135,6 @@ func (s *LLMService) loadActiveCheckpoint(ctx context.Context, scopeType, scopeI
 				oldest, selected = k, e
 			}
 		}
-		if selected == nil {
-			break
-		}
 		total -= selected.cost
 		cache.remove(oldest)
 	}

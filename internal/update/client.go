@@ -486,9 +486,6 @@ func (c *Client) verifyRelease(response CheckResponse, current CurrentBuild, hig
 		}
 		return &VerifiedRelease{Metadata: metadata, ApplySupported: false, Action: "manual"}, nil
 	}
-	if !response.ApplySupported {
-		return nil, errors.New("automatic update response must set apply_supported")
-	}
 	expectedAction := expectedUpdateAction(current.Distribution)
 	if response.Action != expectedAction {
 		return nil, errors.New("automatic update action does not match the verified distribution")

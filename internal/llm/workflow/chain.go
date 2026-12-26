@@ -109,10 +109,7 @@ func (s *Service) TriggerTaskChain(ctx context.Context, parentTask models.Task, 
 	} else {
 		// Parent may already be moved to completed before chain trigger runs.
 		// Default to a runnable category for sequential execution.
-		switch parentTask.Category {
-		case models.CategoryActive, models.CategoryBacklog:
-			resolvedChildCategory = parentTask.Category
-		default:
+		if parentTask.Category != models.CategoryActive && parentTask.Category != models.CategoryBacklog {
 			resolvedChildCategory = models.CategoryActive
 			categorySource = "default_active"
 		}

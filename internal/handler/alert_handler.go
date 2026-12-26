@@ -65,8 +65,6 @@ func (h *Handler) ListAlerts(c echo.Context) error {
 
 	unreadCount, _ := h.alertSvc.CountUnread(ctx, currentProjectID)
 
-	// applog.Debugf("[handler] ListAlerts project=%s count=%d unread=%d htmx=%v", currentProjectID, len(alerts), unreadCount, isHTMX)
-
 	listState := alertCardListState(currentProjectID, filter)
 	return h.renderCardBrowserPage(
 		c,
@@ -128,8 +126,6 @@ func parseAlertImplementationTaskLinked(value string) *bool {
 
 func parseAlertDecisionState(value string) models.AlertDecisionState {
 	switch strings.TrimSpace(value) {
-	case "", "all":
-		return ""
 	case string(models.AlertDecisionNotRequired), string(models.AlertDecisionPending), string(models.AlertDecisionApproved), string(models.AlertDecisionRejected), string(models.AlertDecisionDismissed):
 		return models.AlertDecisionState(strings.TrimSpace(value))
 	default:
@@ -139,8 +135,6 @@ func parseAlertDecisionState(value string) models.AlertDecisionState {
 
 func parseAlertProcessingState(value string) models.AlertProcessingState {
 	switch strings.TrimSpace(value) {
-	case "", "all":
-		return ""
 	case string(models.AlertProcessingNotApplicable), string(models.AlertProcessingUnclaimed), string(models.AlertProcessingClaimed), string(models.AlertProcessingImplementationTaskLinked), string(models.AlertProcessingCompleted), string(models.AlertProcessingFailed):
 		return models.AlertProcessingState(strings.TrimSpace(value))
 	default:

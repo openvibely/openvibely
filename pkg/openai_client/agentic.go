@@ -809,7 +809,6 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 			defer saveMu.Unlock()
 			if exec.webSearchResult != nil {
 				searchResult := *exec.webSearchResult
-				searchResult.CallID = exec.call.CallID
 				webSearchResults = append(webSearchResults, searchResult)
 				if opts.OnWebSearchResult != nil {
 					opts.OnWebSearchResult(searchResult)
@@ -1209,9 +1208,6 @@ func isContextLengthExceededError(err error) bool {
 	}
 
 	msg := strings.ToLower(strings.TrimSpace(err.Error()))
-	if msg == "" {
-		return false
-	}
 	return strings.Contains(msg, "context_length_exceeded") ||
 		strings.Contains(msg, "context length") ||
 		strings.Contains(msg, "context window") ||
@@ -1221,9 +1217,6 @@ func isContextLengthExceededError(err error) bool {
 }
 
 func estimateInputItemsTokens(inputItems []any) int {
-	if len(inputItems) == 0 {
-		return 0
-	}
 	total := 0
 	for _, item := range inputItems {
 		total += estimateAgenticInputItemTokens(item)
@@ -1753,9 +1746,6 @@ func (c *Client) compactAgenticInputItems(ctx context.Context, inputItems []any,
 	if err != nil {
 		return nil, "", err
 	}
-	if len(trimmedInput) == 0 {
-		return nil, "", fmt.Errorf("compaction input is empty after trimming")
-	}
 
 	if useRemoteV2 {
 		compactionOpts := *opts
@@ -1765,7 +1755,6 @@ func (c *Client) compactAgenticInputItems(ctx context.Context, inputItems []any,
 
 	payload := map[string]any{
 		"model":               opts.Model,
-		"input":               trimmedInput,
 		"instructions":        instructions,
 		"parallel_tool_calls": len(tools) > 0,
 	}
@@ -1779,7 +1768,6 @@ func (c *Client) compactAgenticInputItems(ctx context.Context, inputItems []any,
 	if len(reasoningPayload) > 0 {
 		payload["reasoning"] = reasoningPayload
 	}
-	delete(payload, "input")
 	preparedInput, err := requestjson.PrepareItems("input", trimmedInput)
 	if err != nil {
 		return nil, "", err
@@ -2276,9 +2264,6 @@ func compactionRecentContextIndex(items []any) int {
 			return i
 		}
 	}
-	if len(items) == 0 {
-		return -1
-	}
 	return len(items) - 1
 }
 
@@ -2412,10 +2397,6 @@ func openAIInputItemContentText(raw any) string {
 				continue
 			}
 			switch strings.TrimSpace(stringFromAny(block["type"])) {
-			case "input_text", "output_text":
-				if text := strings.TrimSpace(firstNonEmpty(stringFromAny(block["text"]), stringFromAny(block["content"]))); text != "" {
-					parts = append(parts, text)
-				}
 			case "input_image":
 				parts = append(parts, "[image attachment]")
 			default:
@@ -2636,11 +2617,6 @@ func refreshAgenticToolsAtSteeringBoundary(ctx context.Context, opts *AgenticOpt
 func (c *Client) sendAgenticTurn(ctx context.Context, inputItems []any, tools []ToolDefinition, opts *AgenticOptions, isChatGPTOAuth bool) (*agenticTurnResult, error) {
 	policy := httpretry.DefaultPolicy()
 	policy.MaxRetries = 0
-	policy.AllowReplay = true
-	policy.RetryableError = isRetryableResponsesTransportError
-	policy.OnRetry = func(event httpretry.RetryEvent) {
-		applog.Infof("[openai-client] stream error before output, retry attempt %d/%d in %v: %v", event.Attempt, event.MaxRetries, event.Delay, event.Err)
-	}
 	result, err := httpretry.DoStream(ctx, policy, func(attemptCtx context.Context) (*agenticTurnResult, bool, error) {
 		attemptOpts := *opts
 		observed := false
@@ -3137,7 +3113,6 @@ func (c *Client) parseAgenticEventsCapturingText(scanner *responsesEventIterator
 			// response.completed.output. Surface that as thinking fallback.
 			if fallback := extractReasoningText(completed); fallback != "" {
 				onThinking(fallback)
-				sawThinking = true
 			}
 		}
 		result.responseID = stringFromAny(completed["id"])
@@ -3189,7 +3164,6 @@ func providerNativeToolEventFromOutputItem(item map[string]any) (providerNativeT
 			}
 			if p := strings.TrimSpace(stringFromAny(action["pattern"])); p != "" {
 				pattern = p
-				input["pattern"] = p
 			}
 			if sources, ok := action["sources"].([]any); ok {
 				sourceCount = len(sources)

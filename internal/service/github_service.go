@@ -1308,9 +1308,6 @@ type githubTreeEntry struct {
 }
 
 func (s *GitHubService) filterNoOpGitHubTreeDeletions(ctx context.Context, token string, repo *GitHubRepoRef, baseTreeSHA string, changes []githubBranchChange) ([]githubBranchChange, error) {
-	if !hasGitHubBranchDeletions(changes) {
-		return changes, nil
-	}
 
 	entries, truncated, err := s.githubTreeEntries(ctx, token, repo, baseTreeSHA, true)
 	if err != nil {
@@ -1461,7 +1458,6 @@ func (s *GitHubService) createGitHubTree(ctx context.Context, token string, repo
 		group, groupCtx := errgroup.WithContext(ctx)
 		group.SetLimit(githubTreeBlobUploadConcurrency)
 		for _, idx := range blobIndexes {
-			idx := idx
 			change := changes[idx]
 			group.Go(func() error {
 				blobSHA, err := s.createGitHubBlob(groupCtx, token, repo, change.Content)
@@ -2365,7 +2361,6 @@ func (s *GitHubService) ListPullRequestFeedback(ctx context.Context, repo *GitHu
 	for range sources {
 		result := <-results
 		if result.err != nil {
-			cancel()
 			return nil, result.err
 		}
 		feedbackBySource[result.index] = result.feedback
@@ -3372,10 +3367,7 @@ func shouldIncludeGitHubAuthUnavailableContext(err error) bool {
 		"access denied",
 		"could not read username",
 		"terminal prompts disabled",
-		"repository not found",
 		"not found",
-		"executable file not found",
-		"command not found",
 		"no such file or directory",
 	}
 	for _, fragment := range credentialFragments {
@@ -3833,8 +3825,6 @@ func NormalizeGitHubAuthMode(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case GitHubAuthModeApp:
 		return GitHubAuthModeApp
-	case GitHubAuthModePAT:
-		return GitHubAuthModePAT
 	default:
 		return GitHubAuthModePAT
 	}

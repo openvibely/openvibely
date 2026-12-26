@@ -116,7 +116,6 @@ func (r *GitHubPRFeedbackRepo) RecordForwardedAndQueue(ctx context.Context, feed
 		}
 		ok, err := r.recordForwardedWithExecutor(ctx, exec, feedback)
 		if err != nil || !ok {
-			recorded = ok
 			return err
 		}
 		if err := threadInputRepo.createQueuedWithExecutor(ctx, exec, input); err != nil {

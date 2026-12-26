@@ -128,7 +128,6 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 		clearOAuthCredentials(config)
 		config.ID = ""
 		config.OAuthConnectionID = ""
-		mode = modelFormUpdate
 	} else if targetID != "" {
 		saved, err := h.llmConfigRepo.GetByID(c.Request().Context(), targetID)
 		if err != nil {

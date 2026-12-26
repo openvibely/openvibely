@@ -209,9 +209,6 @@ func (r *LLMConfigRepo) List(ctx context.Context) ([]models.LLMConfig, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
 	return configs, nil
 }
 
@@ -426,8 +423,6 @@ func (r *LLMConfigRepo) ListCardsPageFiltered(ctx context.Context, limit, offset
 		query += ` AND provider != 'mixture'`
 	}
 	switch filter.Sort {
-	case "name_asc":
-		query += ` ORDER BY name COLLATE NOCASE ASC, name ASC, id ASC`
 	case "name_desc":
 		query += ` ORDER BY name COLLATE NOCASE DESC, name DESC, id DESC`
 	case "provider":
@@ -808,13 +803,6 @@ func (r *LLMConfigRepo) GetDefault(ctx context.Context) (*models.LLMConfig, erro
 }
 
 func (r *LLMConfigRepo) ensureDefaultModelTx(ctx context.Context, tx sqlExecutor) error {
-	var total int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_configs`).Scan(&total); err != nil {
-		return fmt.Errorf("counting model configs: %w", err)
-	}
-	if total == 0 {
-		return nil
-	}
 
 	var defaultCount int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_configs WHERE is_default = 1`).Scan(&defaultCount); err != nil {
@@ -972,7 +960,6 @@ func (r *LLMConfigRepo) createConfigTx(ctx context.Context, tx *manualTx, a *mod
 		}
 	}
 
-	// If this is set as default, unset others first.
 	if a.IsDefault {
 		if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 0`); err != nil {
 			return fmt.Errorf("unsetting defaults: %w", err)
@@ -1484,14 +1471,12 @@ func (r *LLMConfigRepo) TransferDefaultAndDelete(ctx context.Context, deleteID, 
 		return fmt.Errorf("model %q is no longer supported; select a supported model", model)
 	}
 
-	// Set the new default (unsets all others first)
 	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 0`); err != nil {
 		return fmt.Errorf("unsetting defaults: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = 1, updated_at = datetime('now') WHERE id = ?`, newDefaultID); err != nil {
 		return fmt.Errorf("setting new default: %w", err)
 	}
-	// Now delete the old default.
 	affected := deletedModelTasks{}
 	if err := r.deleteWithTx(ctx, tx, deleteID, affected); err != nil {
 		return err
@@ -1531,9 +1516,6 @@ func (r *LLMConfigRepo) GetByIDs(ctx context.Context, ids []string) (map[string]
 		result[a.ID] = &a
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
 		return nil, err
 	}
 	return result, nil

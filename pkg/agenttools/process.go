@@ -99,8 +99,6 @@ func (s *processSession) Write(p []byte) (int, error) {
 			}
 			s.history = append(s.history, p...)
 		}
-	}
-	if n > 0 {
 		// Allocate once per drain cycle. Writes only copy incoming bytes, even
 		// when the ring is full, and the backing allocation never exceeds the cap.
 		if s.output == nil {
@@ -512,13 +510,12 @@ func (m *processManager) Execute(ctx context.Context, dir, name string, input js
 }
 func (m *processManager) Close() { m.close() }
 
-func localShellCommand(ctx context.Context, command, dir string) (*exec.Cmd, error) {
+func localShellCommand(ctx context.Context, command, _ string) (*exec.Cmd, error) {
 	shell, err := executionenv.Resolve()
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, shell.Path, shell.Args(command)...)
-	cmd.Dir = dir
 	for _, e := range os.Environ() {
 		if !strings.HasPrefix(e, "CLAUDECODE=") {
 			cmd.Env = append(cmd.Env, e)

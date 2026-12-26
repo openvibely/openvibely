@@ -223,7 +223,6 @@ func (r *Runner) RunSlotFiltered(ctx context.Context, when models.LifecycleWhen,
 	if len(hooks) == 0 {
 		applog.Debugf("[lifecycle] slot=%s task=%s hooks=0", when, input.TaskID)
 	}
-	// Deterministic ordering: blocking hooks first, then by agent/created order.
 	sort.SliceStable(hooks, func(i, j int) bool {
 		if hooks[i].Blocking != hooks[j].Blocking {
 			return hooks[i].Blocking
@@ -253,7 +252,6 @@ func (r *Runner) RunSlotFiltered(ctx context.Context, when models.LifecycleWhen,
 		if !hook.Enabled {
 			continue
 		}
-		hook := hook
 		if hook.Blocking {
 			runOne(hook)
 			// Make this output available to later hooks in the same slot.

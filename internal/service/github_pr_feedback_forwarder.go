@@ -282,9 +282,6 @@ func isGitHubPRFeedbackSelfOrBot(authorLogin, authorType, selfLogin string) bool
 
 func formatGitHubPRFeedbackForTask(prNumber int, item GitHubPullRequestFeedback) string {
 	kind := strings.ReplaceAll(strings.TrimSpace(item.Kind), "_", " ")
-	if kind == "" {
-		kind = "feedback"
-	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "GitHub PR #%d received authorized %s feedback from @%s.\n", prNumber, kind, persistence.NormalizeGitHubLogin(item.AuthorLogin))
 	if strings.TrimSpace(item.State) != "" {

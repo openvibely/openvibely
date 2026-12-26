@@ -71,12 +71,8 @@ func agentSkillMutationTools(importer *Importer, recorder MutationRecorder, assi
 		}
 		res, err := runAgentSkillManage(ctx, importer, recorder, assignedAgentKey, scope, allowExplicitAgent, input)
 		if err == nil && importer != nil {
-			if importer.roots.Global != "" {
-				knowledgecache.Invalidate(importer.roots.Global)
-			}
-			if importer.roots.Project != "" {
-				knowledgecache.Invalidate(importer.roots.Project)
-			}
+			knowledgecache.Invalidate(importer.roots.Global)
+			knowledgecache.Invalidate(importer.roots.Project)
 		}
 		return marshalToolResult(res, err)
 	}
@@ -114,23 +110,15 @@ func SkillMutationTools(importer *Importer, recorder MutationRecorder) *llmcontr
 		case "skill_manage":
 			res, err := runSkillManage(ctx, importer, recorder, input)
 			if err == nil && importer != nil {
-				if importer.roots.Global != "" {
-					knowledgecache.Invalidate(importer.roots.Global)
-				}
-				if importer.roots.Project != "" {
-					knowledgecache.Invalidate(importer.roots.Project)
-				}
+				knowledgecache.Invalidate(importer.roots.Global)
+				knowledgecache.Invalidate(importer.roots.Project)
 			}
 			return marshalToolResult(res, err)
 		case "skill_import":
 			res, err := runSkillImport(ctx, importer, recorder, input)
 			if err == nil && importer != nil {
-				if importer.roots.Global != "" {
-					knowledgecache.Invalidate(importer.roots.Global)
-				}
-				if importer.roots.Project != "" {
-					knowledgecache.Invalidate(importer.roots.Project)
-				}
+				knowledgecache.Invalidate(importer.roots.Global)
+				knowledgecache.Invalidate(importer.roots.Project)
 			}
 			return marshalToolResult(res, err)
 		default:
