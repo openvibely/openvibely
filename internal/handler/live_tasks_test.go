@@ -739,11 +739,23 @@ func TestLiveTasksPriorityBatching(t *testing.T) {
 			case 7:
 				require.Zero(t, time.Since(start))
 				require.Equal(t, models.GitMerge, patch.Tasks[task.ID].GitAutoAction)
+				time.Sleep(100 * time.Millisecond)
+				start = time.Now()
+				require.NoError(t, stores.Stores.Tasks.UpdateDetailProperty(ctx, task.ID, "git_auto_trigger", models.GitGoal))
+			case 8:
+				require.Zero(t, time.Since(start))
+				require.Equal(t, models.GitGoal, patch.Tasks[task.ID].GitAutoTrigger)
+				time.Sleep(100 * time.Millisecond)
+				start = time.Now()
+				require.NoError(t, stores.Stores.Tasks.UpdateDetailProperty(ctx, task.ID, "merge_target_branch", "release"))
+			case 9:
+				require.Zero(t, time.Since(start))
+				require.Equal(t, "release", patch.Tasks[task.ID].Target)
 				return false
 			}
 			return true
 		})
-		require.Equal(t, 7, frames)
+		require.Equal(t, 9, frames)
 	})
 }
 
