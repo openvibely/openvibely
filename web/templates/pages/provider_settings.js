@@ -437,10 +437,20 @@
     temp.disabled = !model.supports_temperature || (model.temperature_needs_thinking_off && thinking);
     validateModelNumbers(form);
   };
+  function syncDefaultCheckbox(form) {
+    const checkbox = form.querySelector('[data-model-default]');
+    const pending = form.elements.default_id.value;
+    checkbox.checked = form._selectedModel === (pending || form._originalDefault);
+    checkbox.disabled = checkbox.checked && !pending;
+  }
   api.Default = function(form) {
-    form.elements.default_id.value = form.querySelector('[data-model-default]').checked ? form._selectedModel : '';
+    const checked = form.querySelector('[data-model-default]').checked;
+    form.elements.default_id.value = checked && form._selectedModel !== form._originalDefault ? form._selectedModel : '';
+    syncDefaultCheckbox(form);
     const picker = form.querySelector('[data-provider-model]');
-    [...picker.options].forEach(option => { option.dataset.default = String(option.value === (form.elements.default_id.value || form._originalDefault)); }); syncSelect(picker);
+    const selectedDefault = form.elements.default_id.value || form._originalDefault;
+    [...picker.options].forEach(option => { option.dataset.default = String(option.value === selectedDefault); });
+    syncSelect(picker);
   };
   api.SelectModel = function(form) {
     const picker = form.querySelector('[data-provider-model]');
@@ -478,9 +488,7 @@
     });
     api.Thinking(form);
     syncFormSelects(form);
-    const selectedDefault = form.elements.default_id.value || form._originalDefault;
-    form.querySelector('[data-model-default]').checked = model.id === selectedDefault;
-    form.querySelector('[data-model-default]').disabled = model.id === form._originalDefault && !form.elements.default_id.value;
+    syncDefaultCheckbox(form);
   };
   function populateModels(form, models) {
     models.sort((a, b) => compareModelNames(a.label, b.label, a.id, b.id));
