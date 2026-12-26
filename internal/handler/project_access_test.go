@@ -66,6 +66,10 @@ func TestProjectManagementHTTPPermissions(t *testing.T) {
 				require.Equal(t, http.StatusNotFound, update.Code, update.Body.String())
 			}
 		} else {
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				sync := orgRequest(e, method, "/projects/"+project.ID+"/repository-sync", nil, cookie)
+				require.Equal(t, http.StatusForbidden, sync.Code, sync.Body.String())
+			}
 			update := orgRequest(e, http.MethodPut, "/projects/"+project.ID, url.Values{"name": {"unauthorized change"}}, cookie)
 			require.Equal(t, http.StatusForbidden, update.Code, update.Body.String())
 		}

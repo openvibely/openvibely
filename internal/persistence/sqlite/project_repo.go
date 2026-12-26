@@ -11,6 +11,21 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
+type syncScanner struct{ target *models.RepositorySync }
+
+func (s syncScanner) Scan(src any) error {
+	var text sql.NullString
+	if err := text.Scan(src); err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(text.String), s.target)
+}
+
+func syncJSON(p *models.Project) string {
+	data, _ := json.Marshal(p.RepositorySync)
+	return string(data)
+}
+
 type ProjectRepo struct {
 	db         *sql.DB
 	identities *repokey.Cache
@@ -25,7 +40,7 @@ func NewProjectRepo(db *sql.DB) *ProjectRepo {
 
 func (r *ProjectRepo) List(ctx context.Context) ([]models.Project, error) {
 	rows, err := r.db.QueryContext(ctx,
-		projectReadScope(ctx)+`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, created_at, updated_at
+		projectReadScope(ctx)+`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, repository_sync, created_at, updated_at
 			 FROM projects WHERE id != '__all_projects__' ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing projects: %w", err)
@@ -35,7 +50,7 @@ func (r *ProjectRepo) List(ctx context.Context) ([]models.Project, error) {
 	var projects []models.Project
 	for rows.Next() {
 		var p models.Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.RepoPath, &p.RepoURL, &p.IsDefault, &p.DefaultAgentConfigID, &p.MaxWorkers, projectPermissionScanner{&p}, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.RepoPath, &p.RepoURL, &p.IsDefault, &p.DefaultAgentConfigID, &p.MaxWorkers, projectPermissionScanner{&p}, syncScanner{&p.RepositorySync}, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scanning project: %w", err)
 		}
 		projects = append(projects, p)
@@ -215,9 +230,9 @@ func (r *ProjectRepo) GetByID(ctx context.Context, id string) (*models.Project, 
 		return &models.Project{ID: id, Name: "All projects"}, nil
 	}
 	err := r.db.QueryRowContext(ctx,
-		scope+`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, created_at, updated_at
+		scope+`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, repository_sync, created_at, updated_at
 			 FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Description, &p.RepoPath, &p.RepoURL, &p.IsDefault, &p.DefaultAgentConfigID, &p.MaxWorkers, projectPermissionScanner{&p}, &p.CreatedAt, &p.UpdatedAt)
+		Scan(&p.ID, &p.Name, &p.Description, &p.RepoPath, &p.RepoURL, &p.IsDefault, &p.DefaultAgentConfigID, &p.MaxWorkers, projectPermissionScanner{&p}, syncScanner{&p.RepositorySync}, &p.CreatedAt, &p.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -291,10 +306,10 @@ func (r *ProjectRepo) Create(ctx context.Context, p *models.Project) error {
 			}
 		}
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO projects (id, name, description, repo_path, repo_url, default_agent_config_id, max_workers, skill_memory_permissions)
-			 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, COALESCE(?, '{"read_skills":true,"write_skills":false,"read_memories":true,"write_memories":true}'))
+			`INSERT INTO projects (id, name, description, repo_path, repo_url, default_agent_config_id, max_workers, repository_sync, skill_memory_permissions)
+			 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '{"read_skills":true,"write_skills":false,"read_memories":true,"write_memories":true}'))
 			 RETURNING id, repo_path, repo_url, created_at, updated_at`,
-			p.Name, p.Description, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, p.MaxWorkers, projectPermissionJSON(p)).
+			p.Name, p.Description, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, p.MaxWorkers, syncJSON(p), projectPermissionJSON(p)).
 			Scan(&p.ID, &p.RepoPath, &p.RepoURL, &p.CreatedAt, &p.UpdatedAt)
 		if err != nil {
 			return err
@@ -340,9 +355,9 @@ func (r *ProjectRepo) update(ctx context.Context, p *models.Project, includeLimi
 			}
 		}
 		_, err := tx.ExecContext(ctx,
-			`UPDATE projects SET name = ?, description = ?, repo_path = ?, repo_url = ?, default_agent_config_id = ?, skill_memory_permissions = COALESCE(?, skill_memory_permissions), updated_at = datetime('now')
+			`UPDATE projects SET name = ?, description = ?, repo_path = ?, repo_url = ?, default_agent_config_id = ?, repository_sync = ?, skill_memory_permissions = COALESCE(?, skill_memory_permissions), updated_at = datetime('now')
 			 WHERE id = ?`,
-			p.Name, p.Description, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, projectPermissionJSON(p), p.ID)
+			p.Name, p.Description, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, syncJSON(p), projectPermissionJSON(p), p.ID)
 		if err != nil {
 			return fmt.Errorf("updating project: %w", err)
 		}
