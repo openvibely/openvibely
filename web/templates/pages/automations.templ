@@ -1735,33 +1735,59 @@ templ AutomationBuilderContent(page models.AutomationBuilderPage, currentProject
                         updateYAMLActiveRail();
                     });
                     yamlThemeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme', 'data-color-theme', 'data-ov-theme-layer']});
-					function layoutYAMLIndentationRails() {
-						if (!yamlHighlight) return;
-						yamlHighlight.querySelectorAll('[data-automation-yaml-indent-rail]').forEach(function(rail) {
-							var start = yamlHighlight.querySelector('[data-automation-yaml-highlight-line][data-yaml-line="' + rail.dataset.yamlRailStart + '"]');
-							var end = yamlHighlight.querySelector('[data-automation-yaml-highlight-line][data-yaml-line="' + rail.dataset.yamlRailEnd + '"]');
-							if (!start || !end) return;
-							rail.style.top = start.offsetTop + 'px';
-							rail.style.height = Math.max(0, end.offsetTop + end.offsetHeight - start.offsetTop) + 'px';
-						});
-					}
 					function layoutYAMLLines() {
 						yamlLineLayoutFrame = 0;
 						if (!yamlLineNumbers || !yamlFoldControls || !yamlHighlight || !yamlViewport || !yamlViewport.clientWidth) return;
-						var lineNumberRows = yamlLineNumbers.querySelectorAll('[data-automation-yaml-line-number]');
-						lineNumberRows.forEach(function(lineNumberRow) {
-							var sourceLine = lineNumberRow.dataset.yamlLine;
-							var highlightLine = yamlHighlight.querySelector('[data-automation-yaml-highlight-line][data-yaml-line="' + sourceLine + '"]');
-							if (!highlightLine) return;
-							lineNumberRow.style.height = Math.ceil(highlightLine.getBoundingClientRect().height) + 'px';
-							var control = yamlFoldControls.querySelector('[data-yaml-line="' + sourceLine + '"]');
-							if (control) control.style.top = highlightLine.offsetTop + 'px';
+						// Measure once before writing any styles. Folded views can skip source lines.
+						var lines = new Map();
+						yamlHighlight.querySelectorAll('[data-automation-yaml-highlight-line]').forEach(function(line) {
+							lines.set(line.dataset.yamlLine, {
+								top: line.offsetTop,
+								bottom: line.offsetTop + line.offsetHeight,
+								height: Math.ceil(line.getBoundingClientRect().height)
+							});
 						});
-						layoutYAMLIndentationRails();
+						yamlLineNumbers.querySelectorAll('[data-automation-yaml-line-number]').forEach(function(row) {
+							var line = lines.get(row.dataset.yamlLine);
+							if (line) row.style.height = line.height + 'px';
+						});
+						yamlFoldControls.querySelectorAll('[data-automation-yaml-fold]').forEach(function(control) {
+							var line = lines.get(control.dataset.yamlLine);
+							if (line) control.style.top = line.top + 'px';
+						});
+						yamlHighlight.querySelectorAll('[data-automation-yaml-indent-rail]').forEach(function(rail) {
+							var start = lines.get(rail.dataset.yamlRailStart);
+							var end = lines.get(rail.dataset.yamlRailEnd);
+							if (!start || !end) return;
+							rail.style.top = start.top + 'px';
+							rail.style.height = Math.max(0, end.bottom - start.top) + 'px';
+						});
 					}
 					function queueYAMLLineLayout() {
 						if (yamlLineLayoutFrame) cancelAnimationFrame(yamlLineLayoutFrame);
 						yamlLineLayoutFrame = requestAnimationFrame(layoutYAMLLines);
+					}
+					// Syntax highlighting is local to one line. Keep the existing gutters and
+					// rails only when the edit cannot change folding or indentation groups.
+					function updateYAMLSingleLine(previous) {
+						if (!yamlHighlight || yamlFoldedLines.size) return false;
+						var before = previous.split('\n'), after = yamlSourceValue.split('\n');
+						if (before.length !== after.length) return false;
+						var changed = -1;
+						for (var i = 0; i < after.length; i++) {
+							if (before[i] === after[i]) continue;
+							if (changed !== -1 || yamlLineIndent(before[i]) !== yamlLineIndent(after[i])) return false;
+							if (/^\s*(#|$)/.test(before[i]) || /^\s*(#|$)/.test(after[i])) return false;
+							changed = i;
+						}
+						if (changed === -1) return false;
+						var number = changed + 1;
+						var line = yamlHighlight.querySelector('[data-automation-yaml-highlight-line][data-yaml-line="' + number + '"]');
+						if (!line) return false;
+						line.outerHTML = yamlShared.renderLineSpan(after[changed], number, {diagnosticLine: yamlDiagnosticLine});
+						syncYAMLHighlightScroll();
+						queueYAMLLineLayout();
+						return true;
 					}
 						function updateYAMLLineNumbers() {
 							if (!yamlEditor || !yamlLineNumbers || !yamlFoldControls || !yamlHighlight) return;
@@ -1825,12 +1851,13 @@ yamlViewport.scrollTop = 0;
 							if (yamlLineNumbers) yamlLineNumbers.scrollTop = yamlEditor.scrollTop;
 						}
 						function showYAMLDiagnostic(message) {						var match = String(message || '').match(/line\s+(\d+)/i);
+						var previousLine = yamlDiagnosticLine;
 						yamlDiagnosticLine = match ? Number(match[1]) : 0;
 						if (yamlDiagnostic) {
 							yamlDiagnostic.textContent = message || '';
 							yamlDiagnostic.classList.toggle('hidden', !message);
 						}
-						updateYAMLLineNumbers();
+						if (previousLine !== yamlDiagnosticLine) updateYAMLLineNumbers();
 					}
 					function validateYAMLWhileTyping() {
 						if (!yamlEditor || !yamlEditor.dataset.automationYamlParseUrl) return;
@@ -1888,6 +1915,7 @@ yamlViewport.scrollTop = 0;
 							});
 							yamlEditor.addEventListener('input', function() {
 								if (yamlRenderingValue) return;
+								var previous = yamlSourceValue;
 								if (yamlFoldedLines.size === 0) {
 									yamlSourceValue = yamlEditor.value;
 								} else {
@@ -1940,7 +1968,7 @@ yamlViewport.scrollTop = 0;
 										}
 									}
 								}
-								updateYAMLLineNumbers();
+								if (!updateYAMLSingleLine(previous)) updateYAMLLineNumbers();
 								validateYAMLWhileTyping();
 								});						updateYAMLLineNumbers();
 						validateYAMLWhileTyping();

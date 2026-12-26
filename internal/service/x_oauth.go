@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -73,6 +74,7 @@ type XAccounts struct {
 	base           *XService
 	vault          cipher.AEAD
 	redirect       string
+	setupProblem   string
 	client         *http.Client
 	slots          chan struct{}
 	locks          sync.Map
@@ -87,17 +89,63 @@ type XAccounts struct {
 }
 
 func NewXAccounts(db persistence.XStore, s *XService, key, redirect string, transport http.RoundTripper) *XAccounts {
+	x := OpenXAccounts(context.Background(), db, s, redirect, func(bool) (string, error) { return key, nil }, transport)
+	if x.setupProblem != "" {
+		return nil
+	}
+	return x
+}
+
+func validXCallback(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") || strings.ContainsAny(raw, "?#") || u.EscapedPath() != "/channels/x/oauth/callback" {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return false
+		}
+	}
+	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")
+}
+
+// OpenXAccounts keeps authorized metadata reads available on configuration
+// errors. Register the runtime only after checking the original encryption key.
+func OpenXAccounts(ctx context.Context, db persistence.XStore, s *XService, redirect string, loadKey func(bool) (string, error), transport http.RoundTripper) *XAccounts {
+	x := &XAccounts{db: db, base: s, router: s.channelMessageRouter}
+	if validXCallback(redirect) {
+		x.redirect = redirect
+	} else {
+		x.setupProblem = "Set APP_BASE_URL to your HTTPS origin or set OV_X_REDIRECT_URI to an HTTPS or HTTP loopback URL ending in /channels/x/oauth/callback and restart."
+		return x
+	}
+	probe, err := db.XKeyProbe(ctx)
+	if err != nil {
+		x.setupProblem = "Cannot check stored X credentials. Check the local database and restart before connecting X."
+		return x
+	}
+	key, err := loadKey(probe != nil)
+	if err != nil {
+		x.setupProblem = err.Error()
+		return x
+	}
 	raw, err := base64.StdEncoding.DecodeString(key)
 	if err != nil || len(raw) != 32 {
-		return nil
-	}
-	u, err := url.Parse(redirect)
-	if err != nil || u.Host == "" || u.User != nil || u.Path != "/channels/x/oauth/callback" || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "127.0.0.1" && u.Hostname() != "::1") {
-		return nil
+		x.setupProblem = "Invalid X encryption key. Restore the original base64-encoded 32-byte key in OV_X_GRANT_KEY or x-grant.key and restart."
+		return x
 	}
 	block, _ := aes.NewCipher(raw)
-	aead, _ := cipher.NewGCMWithRandomNonce(block)
-	x := &XAccounts{cleanupWake: make(chan struct{}, 1), db: db, base: s, router: s.channelMessageRouter, vault: aead, redirect: redirect, client: httpclient.New(httpclient.XTimeout), slots: make(chan struct{}, 8), pending: map[string]xConsent{}, streams: map[string]*xStream{}}
+	x.vault, _ = cipher.NewGCMWithRandomNonce(block)
+	if probe != nil && (x.unseal(appLabel(probe.C), probe.App, &xApp{}) != nil || len(probe.Token) > 0 && x.unseal(grantLabel(probe.C), probe.Token, &xToken{}) != nil) {
+		x.setupProblem = "Cannot decrypt stored X credentials. Restore the original OV_X_GRANT_KEY or x-grant.key and restart."
+		return x
+	}
+	x.cleanupWake = make(chan struct{}, 1)
+	x.client = httpclient.New(httpclient.XTimeout)
+	x.slots = make(chan struct{}, 8)
+	x.pending = map[string]xConsent{}
+	x.streams = map[string]*xStream{}
 	x.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if transport != nil {
 		x.client.Transport = transport
@@ -106,6 +154,16 @@ func NewXAccounts(db persistence.XStore, s *XService, key, redirect string, tran
 	x.router.xAccounts = x
 	return x
 }
+
+func (x *XAccounts) SetupProblem() string {
+	if x == nil {
+		return "X requires local SQLite storage. Open Channels on the server hosting this project."
+	}
+	return x.setupProblem
+}
+
+func (x *XAccounts) CallbackURL() string { return x.redirect }
+
 func (x *XAccounts) seal(label string, v any) []byte {
 	raw, _ := json.Marshal(v)
 	return x.vault.Seal(nil, nil, raw, []byte(label))
@@ -126,6 +184,9 @@ func (x *XAccounts) lock(id string) func() {
 	return m.Unlock
 }
 func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConnect) (string, error) {
+	if x.setupProblem != "" {
+		return "", channel.ErrUnavailable
+	}
 	org, err := x.db.XAdmin(ctx, project, in.Connection)
 	if err != nil {
 		return "", err
@@ -219,7 +280,21 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 }
 func (x *XAccounts) CallbackOrigin(scheme, host string) bool {
 	u, err := url.Parse(x.redirect)
-	return err == nil && scheme == u.Scheme && host == u.Host
+	return err == nil && scheme == u.Scheme && xCallbackHost(u, host)
+}
+
+// Browsers omit default ports. Compare only the two equivalent host forms
+// without rewriting the registered redirect_uri sent to X.
+func xCallbackHost(u *url.URL, host string) bool {
+	port := ":443"
+	if u.Scheme == "http" {
+		port = ":80"
+	}
+	if u.Port() != "" && !strings.HasSuffix(u.Host, port) {
+		return strings.EqualFold(host, u.Host)
+	}
+	base := strings.TrimSuffix(u.Host, port)
+	return strings.EqualFold(host, base) || strings.EqualFold(host, base+port)
 }
 
 // Concurrent first-time setups independently seal the same credentials with random
@@ -237,10 +312,13 @@ func (x *XAccounts) reuseInitialApp(g *persistence.XGrant, current []byte, cap i
 
 func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code string) (string, error) {
 	actor, _ := models.PrincipalFromContext(ctx)
+	if x.setupProblem != "" {
+		return "", channel.ErrUnavailable
+	}
 	u, _ := url.Parse(x.redirect)
 	x.mu.Lock()
 	p, ok := x.pending[state]
-	if !ok || actor.UserID != p.actor || p.browser != browser || host != u.Host {
+	if !ok || actor.UserID != p.actor || p.browser != browser || !xCallbackHost(u, host) {
 		x.mu.Unlock()
 		return "", channel.ErrUnavailable
 	}
