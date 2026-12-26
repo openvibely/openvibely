@@ -360,6 +360,51 @@ func TestChatAccessLookupFailure(t *testing.T) {
 	require.Equal(t, models.CategoryActive, card.Category)
 }
 
+func TestLegacyQueuedTaskFollowupWithoutAuthor(t *testing.T) {
+	for _, mode := range []auth.AuthMode{auth.AuthModeDisabled, auth.AuthModeLocal, auth.AuthModeHostedSSO} {
+		t.Run(string(mode), func(t *testing.T) {
+			tc := NewStoreTestContext(t)
+			h := tc.handler
+			h.SetAuthMode(mode)
+			h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+			h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
+			h.SetRunIdentityStore(tc.stores.RunIdentities)
+			ctx := targetOwnerContext(t)
+			model := createAgent(t, tc.llmConfigRepo)
+			task := &models.Task{Title: "Followups", ProjectID: "default", Category: models.CategoryActive, Status: models.StatusFailed, AgentID: &model.ID}
+			require.NoError(t, tc.stores.Tasks.Create(ctx, task))
+			first := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecFailed, IsFollowup: true}
+			require.NoError(t, tc.stores.Executions.Create(ctx, first))
+			next := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, RunExecutionID: first.ID, AgentConfigID: model.ID, Content: "Next message", Source: models.TaskOriginWeb}
+			require.NoError(t, tc.stores.ThreadInputs.CreateQueued(testOrgContext(t), next))
+			caller := testutil.NewMockLLMCaller()
+			caller.Response = "Done"
+			h.llmSvc.SetLLMCaller(caller)
+
+			require.Empty(t, next.AuthorUserID)
+			err := h.startQueuedTaskThreadInput(t.Context(), *next)
+			if mode != auth.AuthModeDisabled {
+				require.ErrorIs(t, err, authz.ErrDenied)
+				stored, err := tc.stores.ThreadInputs.GetByID(ctx, next.ID)
+				require.NoError(t, err)
+				require.Equal(t, models.ThreadInputCancelled, stored.InputStatus)
+				require.Zero(t, caller.CallCount())
+				return
+			}
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				input, err := tc.stores.ThreadInputs.GetByID(ctx, next.ID)
+				if err != nil || input == nil || input.InputStatus != models.ThreadInputApplied {
+					return false
+				}
+				run, err := tc.stores.Executions.GetByID(ctx, input.RunExecutionID)
+				return err == nil && run != nil && run.Status == models.ExecCompleted && run.PromptSent == next.Content
+			}, 3*time.Second, 10*time.Millisecond)
+			require.Equal(t, 1, caller.CallCount())
+		})
+	}
+}
+
 func TestFollowupLookupFailurePromotesNextQueuedInput(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler

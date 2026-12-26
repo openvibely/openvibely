@@ -12,14 +12,19 @@ import (
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
+func (h *Handler) followupUserID(userID string) string {
+	if userID == "" && h.authMode == auth.AuthModeDisabled {
+		return models.BootstrapUserID
+	}
+	return userID
+}
+
 func (h *Handler) followupUserContext(ctx context.Context, userID string) (context.Context, error) {
 	ctx = h.followupAuthorizationContext(ctx)
 	if h.projectAccessSvc == nil {
 		return ctx, nil
 	}
-	if userID == "" && h.authMode == auth.AuthModeDisabled {
-		userID = models.BootstrapUserID
-	}
+	userID = h.followupUserID(userID)
 	if userID == "" || h.organizationSvc == nil {
 		return ctx, authz.ErrDenied
 	}

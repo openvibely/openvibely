@@ -2473,11 +2473,12 @@ func (h *Handler) applySwarmChildFollowupRetryStart(ctx context.Context, task *m
 
 func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.ThreadInput) error {
 	if h.projectAccessSvc != nil {
-		scoped, err := h.projectAccessSvc.ResourceActor(ctx, "input", input.ID, input.ProjectID, input.AuthorUserID)
+		userID := h.followupUserID(input.AuthorUserID)
+		scoped, err := h.projectAccessSvc.ResourceActor(ctx, "input", input.ID, input.ProjectID, userID)
 		if err != nil {
 			return h.rejectUnauthorizedQueuedFollowup(ctx, input, err)
 		}
-		restored, err := h.followupUserContext(scoped, input.AuthorUserID)
+		restored, err := h.followupUserContext(scoped, userID)
 		if err == nil {
 			err = h.requireFollowupAccess(restored, streamingResponseParams{TaskID: input.TaskID, ProjectID: input.ProjectID})
 		}
