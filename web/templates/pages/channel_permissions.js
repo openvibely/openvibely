@@ -31,10 +31,11 @@
     defaults = false,
     page = 0,
     provider = '',
-    source = 'All';
+    source = 'All',
+    listSource = '';
+  const activeSource = () => (category === 'actions' ? source : listSource || source);
   const queries = ['', ''],
     orders = [0, 0],
-    specific = {},
     fields = {},
     access = {};
   let bulkKey = '',
@@ -213,7 +214,7 @@
     const v = a.values[k],
       mode = !v.inherits_mode,
       list = p.fields[k].list && !v.inherits_list;
-    switch (specific[category] || source) {
+    switch (activeSource()) {
       case 'Using defaults':
         return !mode && !list;
       case 'Any override':
@@ -257,12 +258,12 @@
     group(
       'Setting source',
       sources.map((s) => [s, s]),
-      specific[category] || source,
+      activeSource(),
       (v) => {
         if (sources.indexOf(v) < 3) {
           source = v;
-          for (const k in specific) delete specific[k];
-        } else specific[category] = v;
+          listSource = '';
+        } else listSource = v;
       },
     );
     if (category !== 'actions')
@@ -354,7 +355,7 @@
       'btn-active',
       defaults
         ? !!defaultProvider
-        : !!(provider || access[category] || fields[category] || specific[category] || source !== 'All'),
+        : !!(provider || access[category] || fields[category] || activeSource() !== 'All'),
     );
     $('[data-count]').textContent = `${list.length} of ${all.length}`;
     $('[data-normal]').hidden = !!selected.size;

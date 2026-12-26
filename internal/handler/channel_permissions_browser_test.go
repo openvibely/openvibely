@@ -107,6 +107,17 @@ const permissionBrowserChecks = `<script>
  const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
  try{
   await wait(()=>q('.cp-field'));click('Inbound');
+  const sourceFilter=(expected,next)=>{
+    q('[data-filters]').click();
+    assert(q('[aria-label="Setting source"]').value===expected,'expected source '+expected);
+    if(next)pick('Setting source',next);else q('.cp-popup').hidePopover();
+  };
+  sourceFilter('All','List overridden');
+  assert(q('[data-count]').textContent==='1 of 24','list filter missed account override');
+  click('Outbound');sourceFilter('List overridden','Mode overridden');
+  click('Actions');sourceFilter('All');
+  click('Inbound');sourceFilter('Mode overridden','All');
+  click('Outbound');sourceFilter('All');click('Inbound');
   const sender=i=>root.querySelectorAll('.cp-fields')[i].querySelectorAll('button')[1];
   const checkBinding=async()=>{
     await wait(()=>q('.cp-popup output[aria-label="Run as for 100"]')?.value==='local-owner');
