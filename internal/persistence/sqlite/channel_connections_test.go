@@ -353,3 +353,40 @@ func TestChannelInventoryScope(t *testing.T) {
 	require.NoError(t, err)
 	check(member)
 }
+
+func TestNativeUnassignedPreservesLegacyRouting(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithServerMaintenance(context.Background())
+	p := createThreadInputProject(t, ctx, db)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	s := NewChannelStore(db)
+	for _, provider := range []string{"email", "github"} {
+		t.Run(provider, func(t *testing.T) {
+			c := channel.Connection{ID: provider + "-one", Provider: provider, Scope: "example.com", Account: "bot@example.com", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "native:fixture"}
+			resolve := func() (channel.Origin, error) {
+				if provider == "github" {
+					o, _, err := s.ResolveGitHub(ctx, p.ID, c.Scope, "")
+					return o, err
+				}
+				return s.Resolve(ctx, p.ID, provider, "")
+			}
+			save := func(a channel.Assignment) error { return s.SaveNative(ctx, p.ID, c, a, []byte("fixture"), false) }
+			for range 2 {
+				require.NoError(t, save(channel.Assignment{}))
+				c.Revision++
+				o, err := resolve()
+				require.NoError(t, err)
+				require.Empty(t, o.ConnectionID)
+			}
+			require.NoError(t, save(channel.Assignment{Active: true}))
+			c.Revision++
+			o, err := resolve()
+			require.NoError(t, err)
+			require.Equal(t, c.ID, o.ConnectionID)
+			require.ErrorIs(t, save(channel.Assignment{}), channel.ErrConflict)
+			require.NoError(t, save(channel.Assignment{Revision: 1}))
+			_, err = resolve()
+			require.ErrorIs(t, err, channel.ErrUnavailable)
+		})
+	}
+}

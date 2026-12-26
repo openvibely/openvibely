@@ -48,7 +48,16 @@ func (s *ChannelStore) SaveNative(ctx context.Context, project string, c channel
 				return err
 			}
 		}
-		if err := assignChannel(ctx, q, files, project, c.ID, a.Active, a.Default, a.Revision); err != nil {
+		if !a.Active && a.Revision == 0 {
+			// Never assigned is distinct from revoked. Reject stale forms if a grant appeared.
+			var exists bool
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_assignments WHERE project_id=? AND connection_id=?)`, project, c.ID).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				return channel.ErrConflict
+			}
+		} else if err := assignChannel(ctx, q, files, project, c.ID, a.Active, a.Default, a.Revision); err != nil {
 			return err
 		}
 		if disconnect {
