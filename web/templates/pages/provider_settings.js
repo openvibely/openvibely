@@ -127,13 +127,18 @@
   }
   const usesWorkspace = form => root.dataset.hosted === 'true' && form.elements.provider.value === 'openvibely';
   const connectToPreview = 'Connect your account on the Provider tab to see its models.';
+  function resetModelDraft(form) {
+    form._models = form._selectedModel = null;
+    form._originalDefault = '';
+    // form.reset() retains values assigned to hidden inputs.
+    form.elements.default_id.value = form.elements.model_settings.value = '';
+  }
   function resetPreview(form) {
     form.querySelector('[data-provider-error]').textContent = '';
     form._previewID = '';
     form._previewRequest?.abort();
     form._previewRequest = null;
-    form._models = form._selectedModel = null;
-    form.elements.default_id.value = form.elements.model_settings.value = '';
+    resetModelDraft(form);
     form.querySelector('[data-provider-model]').replaceChildren();
     const fields = form.querySelector('[data-preview-fields]');
     fields.hidden = fields.disabled = true;

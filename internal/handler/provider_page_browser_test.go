@@ -377,10 +377,18 @@ assert(editor.querySelector('[data-setting="context_window"]').value==='64000'&&
 enterNumber(editWorkers,'');
 models.value='work-two';window.ovProviderSelectModel(editor);models.value='work-one';window.ovProviderSelectModel(editor);
 assert(unlimited(editWorkers)&&!editSave.disabled,'cleared worker limit did not stay unlimited');
-assert(editWrites===0,'editing wrote before Save');
-editor.closest('dialog').close();editor.closest('dialog').dispatchEvent(new Event('close'));
+models.value='work-two';window.ovProviderSelectModel(editor);
+const editDefault=editor.querySelector('[data-model-default]');
+editDefault.click();
+assert(editor.elements.default_id.value==='work-two'&&editWrites===0,'default change was not staged');
+editor.querySelector('.provider-footer button[type="button"]').click();
 await window.ovProviderEdit('work');
 assert(editor.elements.name.value==='Work'&&editor.querySelector('[data-setting="context_window"]').value==='32000','Cancel retained edits');
+assert(editDefault.checked&&editDefault.disabled,'Cancel did not restore the saved default');
+editor.elements.name.value='Rename only';
+await window.ovProviderSave({preventDefault(){},target:editor,submitter:editSave});
+assert(editWrites===1&&editedBody.get('name')==='Rename only'&&!editedBody.get('default_id')&&editedBody.get('model_settings')==='[]','rename submitted canceled model edits');
+await window.ovProviderEdit('work');
 models.value='work-two';window.ovProviderSelectModel(editor);
 assert(models.value==='work-two','saved decimal temperature blocked switching models');
 models.value='work-one';window.ovProviderSelectModel(editor);
@@ -408,7 +416,6 @@ window.fetch=saveFetch;window.showToast=oldToast;
 workers.value='2';
 await window.ovProviderSave({preventDefault(){},target:editor,submitter:editor.querySelector('[data-provider-save]')});
 assert(editWrites===2&&editedBody.get('name')==='Renamed','single save missing name');
-assert(!editedBody.get('default_id'),'restoring the saved default submitted an unnecessary default change');
 assert(editedBody.get('api_key_changed')==='false','untouched key overwritten');
 const edits=JSON.parse(editedBody.get('model_settings'));
 assert(edits[0].temperature===0.35,'unrelated edits changed the saved temperature');
@@ -441,7 +448,7 @@ switchBack();
 for(const [key,value] of Object.entries(inherited))assert(fieldFor(key).valueAsNumber===value,'stale value after clearing '+key);
 await window.ovProviderSave({preventDefault(){},target:editor,submitter:editSave});
 const cleared=JSON.parse(editedBody.get('model_settings'));
-assert(editWrites===2&&cleared.length===1&&cleared[0].id==='work-one','clearing overrides changed another model');
+assert(editWrites===3&&cleared.length===1&&cleared[0].id==='work-one','clearing overrides changed another model');
 for(const key of Object.keys(inherited))assert(cleared[0][key]===0,'default saved as an explicit override for '+key);
 // Native form submission must permit editing unauthenticated local servers.
 for (const id of ['local-vllm','local-ollama']) {
