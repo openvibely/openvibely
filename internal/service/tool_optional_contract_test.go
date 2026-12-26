@@ -66,7 +66,7 @@ func TestEveryToolOptionalArgumentContract(t *testing.T) {
 
 	defs = append(defs, automationRegistrationDefinition)
 	defs = append(defs, artifactReaderRuntime("unused").Definitions...)
-	defs = append(defs, memory.SelectedMemoryRuntimeTools("unused", []memory.SelectedMemory{{File: "audit.md"}}).Definitions...)
+	defs = append(defs, memory.SelectedMemoryRuntimeToolsForDir("unused", []memory.SelectedMemory{{File: "audit.md"}}).Definitions...)
 	defs = append(defs, agentskills.SkillRuntimeTools(&agentskills.Catalog{}, "", "", contractAgentInspector{}).Definitions...)
 	defs = append(defs, agentlibrary.SkillMutationTools(&agentlibrary.Importer{}, nil).Definitions...)
 	defs = append(defs, agentlibrary.AgentSkillMutationTools(&agentlibrary.Importer{}, nil, "assigned", "project").Definitions...)

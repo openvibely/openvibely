@@ -20,6 +20,7 @@ import (
 // model configuration. The random capability is never sent to the OAuth provider.
 type modelOAuthSetup struct {
 	actorUserID string
+	actorOrgID  string
 	owner       *Handler
 	targetID    string
 	config      models.LLMConfig
@@ -50,7 +51,7 @@ func (h *Handler) modelOAuthSetupConfig(key string, connected bool, contexts ...
 		}
 		ctx := h.projectRuntimePrincipalContext(contexts[0])
 		actor, ok := models.PrincipalFromContext(ctx)
-		if !ok || actor.UserID == "" || actor.UserID != session.actorUserID {
+		if !ok || actor.UserID == "" || actor.UserID != session.actorUserID || actor.OrgID != session.actorOrgID {
 			return nil, authz.ErrDenied
 		}
 		if err := h.requireOAuthActor(ctx, session.actorUserID); err != nil {
@@ -190,7 +191,7 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 	}
 	key := base64.RawURLEncoding.EncodeToString(keyBytes)
 	modelOAuthSetups.Lock()
-	modelOAuthSetups.sessions[key] = &modelOAuthSetup{actorUserID: actor.UserID, owner: h, targetID: targetID, config: *config, expires: time.Now().Add(oauthFlowLifetime)}
+	modelOAuthSetups.sessions[key] = &modelOAuthSetup{actorUserID: actor.UserID, actorOrgID: actor.OrgID, owner: h, targetID: targetID, config: *config, expires: time.Now().Add(oauthFlowLifetime)}
 	modelOAuthSetups.Unlock()
 	time.AfterFunc(oauthFlowLifetime, func() { removeModelOAuthSetup(key) })
 	if err := h.initiateOAuthForConfig(c, config, key); err != nil {
@@ -275,7 +276,7 @@ func (h *Handler) finishModelOAuthSetup(key, access, refresh string, expires int
 	if session == nil || session.owner != h || time.Now().After(session.expires) {
 		return fmt.Errorf("sign-in session expired; connect OAuth again")
 	}
-	if err := h.requireOAuthActor(context.Background(), session.actorUserID); err != nil {
+	if err := h.requireOAuthActor(models.WithPrincipal(context.Background(), models.Principal{UserID: session.actorUserID, OrgID: session.actorOrgID}), session.actorUserID); err != nil {
 		return err
 	}
 	session.progress = ""

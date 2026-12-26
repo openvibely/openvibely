@@ -42,7 +42,7 @@ func TestHandlerProjectWorkerCapacityUsesCompactProductionProjection(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			projects, err := fixture.projectRepo.ListWorkerCapacityProjects(context.Background())
+			projects, err := fixture.projectRepo.ListWorkerCapacityProjects(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -96,7 +96,7 @@ func newWorkerCapacityProjectionFixture(tb testing.TB, projectCount int) *worker
 }
 func seedWorkerCapacityProjectionFixture(tb testing.TB, stores *teststores.Env, projectCount int) {
 	tb.Helper()
-	ctx := tb.Context()
+	ctx := testOrgContext(tb)
 	var projects []models.Project
 	for i := 0; i < projectCount; i++ {
 		var maxWorkers *int
@@ -179,7 +179,7 @@ func (fixture *workerCapacityProjectionFixture) measure(t *testing.T, render fun
 
 func (fixture *workerCapacityProjectionFixture) renderCompactHandler(tb testing.TB) (string, error) {
 	tb.Helper()
-	snapshot, ok := fixture.h.workerCapacitySnapshot(tb.Context())
+	snapshot, ok := fixture.h.workerCapacitySnapshot(testOrgContext(tb))
 	if !ok {
 		return "", fmt.Errorf("worker capacity unavailable")
 	}

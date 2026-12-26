@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"slices"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestTaskRepo_SearchByTitle_Unicode(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%d prefixes", tt.name, prefixCount), func(t *testing.T) {
 				db := testutil.NewTestDB(t)
 				repo := NewTaskRepo(db, nil)
-				ctx := context.Background()
+				ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 				foreign := &models.Project{Name: "Other project"}
 				if err := NewProjectRepo(db).Create(ctx, foreign); err != nil {
 					t.Fatal(err)

@@ -34,9 +34,9 @@ func (s failingCleanupStore) TaskIDsForDesktopCleanup(context.Context, string) (
 func TestDeletedDesktopReconciliationRetriesAfterRestart(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "reconciliation"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	active := &models.Task{ProjectID: project.ID, Title: "Keep", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2}
-	require.NoError(t, db.Tasks.Create(t.Context(), active))
+	require.NoError(t, db.Tasks.Create(testOrgContext(t), active))
 	// No session row is required to protect an existing task.
 	orphan := ComputerDesktopID("already-deleted-task")
 	var mu sync.Mutex
@@ -67,19 +67,19 @@ func TestDeletedDesktopReconciliationRetriesAfterRestart(t *testing.T) {
 	defer backend.Close()
 	provider := &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: backend.URL, Token: "secret"}}
 	svc := NewProjectComputerService(db.Projects, provider)
-	require.NoError(t, svc.repo.Configure(t.Context(), project.ID, "local"))
-	if err := svc.repo.SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, svc.repo.Configure(testOrgContext(t), project.ID, "local"))
+	if err := svc.repo.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, svc.repo.SetIdleMinutes(t.Context(), project.ID, 0))
-	require.NoError(t, svc.repo.SetEnabled(t.Context(), project.ID, false))
+	require.NoError(t, svc.repo.SetIdleMinutes(testOrgContext(t), project.ID, 0))
+	require.NoError(t, svc.repo.SetEnabled(testOrgContext(t), project.ID, false))
 	// A database failure must not be treated as an empty task list.
 	broken := NewProjectComputerService(cleanupProjectStore{db.Projects}, provider)
-	require.ErrorContains(t, broken.reconcileDeletedDesktops(t.Context(), project.ID), "database unavailable")
+	require.ErrorContains(t, broken.reconcileDeletedDesktops(testOrgContext(t), project.ID), "database unavailable")
 	mu.Lock()
 	require.Zero(t, attempts)
 	mu.Unlock()
-	require.Error(t, svc.reconcileDeletedDesktops(t.Context(), project.ID))
+	require.Error(t, svc.reconcileDeletedDesktops(testOrgContext(t), project.ID))
 	mu.Lock()
 	require.Equal(t, 1, attempts)
 	require.True(t, running[orphan])
@@ -87,8 +87,8 @@ func TestDeletedDesktopReconciliationRetriesAfterRestart(t *testing.T) {
 	mu.Unlock()
 	// A fresh service has no remembered deletion queue. It still rediscovers it.
 	restarted := NewProjectComputerService(db.Projects, provider)
-	require.NoError(t, restarted.reconcileDeletedDesktops(t.Context(), project.ID))
-	require.NoError(t, restarted.reconcileDeletedDesktops(t.Context(), project.ID))
+	require.NoError(t, restarted.reconcileDeletedDesktops(testOrgContext(t), project.ID))
+	require.NoError(t, restarted.reconcileDeletedDesktops(testOrgContext(t), project.ID))
 	mu.Lock()
 	defer mu.Unlock()
 	require.Equal(t, 2, attempts)
@@ -99,7 +99,7 @@ func TestDeletedDesktopReconciliationRetriesAfterRestart(t *testing.T) {
 func TestDeletedDesktopReconciliationMaintenanceStartup(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "startup"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	stopped := make(chan struct{}, 1)
 	name := ComputerDesktopID("deleted")
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,12 +117,12 @@ func TestDeletedDesktopReconciliationMaintenanceStartup(t *testing.T) {
 	}))
 	defer backend.Close()
 	svc := NewProjectComputerService(db.Projects, &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: backend.URL}})
-	require.NoError(t, svc.repo.Configure(t.Context(), project.ID, "local"))
-	if err := svc.repo.SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, svc.repo.Configure(testOrgContext(t), project.ID, "local"))
+	if err := svc.repo.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, svc.repo.SetIdleMinutes(t.Context(), project.ID, 0))
-	ctx, cancel := context.WithCancel(t.Context())
+	require.NoError(t, svc.repo.SetIdleMinutes(testOrgContext(t), project.ID, 0))
+	ctx, cancel := context.WithCancel(testOrgContext(t))
 	defer cancel()
 	svc.StartIdleMaintenance(ctx)
 	select {

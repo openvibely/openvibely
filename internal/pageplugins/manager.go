@@ -281,7 +281,11 @@ func (m *Manager) CreateInstance(ctx context.Context, projectID, packageID, page
 	if err := m.store.CreateInstance(ctx, in); err != nil {
 		return nil, err
 	}
-	return m.store.GetInstance(ctx, in.ID)
+	saved, err := m.store.GetInstance(ctx, in.ID)
+	if err == nil && saved == nil {
+		return nil, ErrNotFound
+	}
+	return saved, err
 }
 
 // Enable turns an instance on, starting its backend process when it has one.

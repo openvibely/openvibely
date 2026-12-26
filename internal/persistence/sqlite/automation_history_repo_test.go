@@ -14,7 +14,7 @@ import (
 
 func TestAutomationHistoryPagesReplayMetricsAndHealth(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{
 		"trigger": "trigger",
 		"task":    "task",
@@ -64,6 +64,17 @@ func TestAutomationHistoryPagesReplayMetricsAndHealth(t *testing.T) {
 	if _, err := repo.ListAutomationInvocations(ctx, fixture.ProjectID, fixture.AutomationID, 2, "not-base64"); !errors.Is(err, persistence.ErrAutomationCursor) {
 		t.Fatalf("expected invalid cursor error, got %v", err)
 	}
+	for _, restricted := range []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "other")} {
+		history, err := repo.ListAutomationInvocations(restricted, fixture.ProjectID, fixture.AutomationID, 2, "")
+		if err != nil || len(history.Items) != 0 || history.NextCursor != "" {
+			t.Fatalf("unauthorized invocation history = %#v, %v", history, err)
+		}
+		version, err := repo.GetDefinitionVersion(restricted, fixture.ProjectID, fixture.AutomationID, fixture.VersionID)
+		if err != nil || version != nil {
+			t.Fatalf("unauthorized definition version = %#v, %v", version, err)
+		}
+	}
+
 	invocation, err := repo.GetAutomationInvocation(ctx, fixture.ProjectID, fixture.AutomationID, "inv-2")
 	if err != nil || invocation == nil || invocation.Status != models.AutomationInvocationFailed {
 		t.Fatalf("GetAutomationInvocation = %#v, %v", invocation, err)

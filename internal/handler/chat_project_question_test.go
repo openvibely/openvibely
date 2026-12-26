@@ -51,16 +51,17 @@ func TestProjectQuestionAnswersValidateScopeAndSurvivePersistence(t *testing.T) 
 func TestProjectQuestionToolLoadsServerCatalog(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Project scope").Build()
+	execution := createInputRequestTestExecution(t, tc.handler, project.ID)
 	cb := events.NewChatBroadcaster()
 	tc.handler.SetChatBroadcaster(cb)
 	sub, err := cb.SubscribeProject(project.ID)
 	require.NoError(t, err)
 	defer cb.Unsubscribe(sub)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(targetOwnerContext(t))
 	defer cancel()
 	result := make(chan string, 1)
 	go func() {
-		out, err := tc.handler.executeRequestUserInputTool(ctx, streamingResponseParams{ProjectID: project.ID, ExecID: "scope", Surface: chatcontrol.SurfaceWeb}, json.RawMessage(`{"questions":[{"id":"projects","kind":"projects","question":"Which projects?"}]}`))
+		out, err := tc.handler.executeRequestUserInputTool(ctx, streamingResponseParams{ProjectID: project.ID, ExecID: execution.ID, Surface: chatcontrol.SurfaceWeb}, json.RawMessage(`{"questions":[{"id":"projects","kind":"projects","question":"Which projects?"}]}`))
 		if err != nil {
 			result <- err.Error()
 		} else {

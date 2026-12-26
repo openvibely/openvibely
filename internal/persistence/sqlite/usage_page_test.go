@@ -23,11 +23,11 @@ func TestUsagePageConfigurationBreakdown(t *testing.T) {
 	repo := NewUsageRepo(db)
 	for _, id := range []string{"a", "b", ""} {
 		e := &models.LLMUsageEvent{Provider: "openai", Model: "same", AgentConfigID: id, ProjectID: "p", Operation: "task", InputTokens: 100, OutputTokens: 20, OccurredAt: time.Now()}
-		if err := repo.RecordUsageEvent(context.Background(), e); err != nil {
+		if err := repo.RecordUsageEvent(persistence.WithServerMaintenance(context.Background()), e); err != nil {
 			t.Fatal(err)
 		}
 	}
-	view, err := repo.GetUsagePage(context.Background(), persistence.UsageFilter{ProjectID: "p", GroupBy: "day"})
+	view, err := repo.GetUsagePage(persistence.WithServerMaintenance(context.Background()), persistence.UsageFilter{ProjectID: "p", GroupBy: "day"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,24 +57,24 @@ func TestUsagePageDailyAverageIncludesIdleDays(t *testing.T) {
 	repo := NewUsageRepo(db)
 	from := time.Date(2026, 9, 1, 0, 0, 0, 0, time.Local)
 	filter := persistence.UsageFilter{ProjectID: "p", DateFrom: from, DateTo: from.AddDate(0, 0, 7), GroupBy: "week"}
-	view, err := repo.GetUsagePage(context.Background(), filter)
+	view, err := repo.GetUsagePage(persistence.WithServerMaintenance(context.Background()), filter)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if view.UsageCalendarDays != 7 || view.AverageTokensPerDay == nil || *view.AverageTokensPerDay != 0 {
 		t.Fatalf("empty selected range: %+v", view)
 	}
-	if err := repo.RecordUsageEvent(context.Background(), &models.LLMUsageEvent{ProjectID: "p", Provider: "openai", Model: "model", Operation: "task", InputTokens: 700, OccurredAt: from.Add(time.Hour)}); err != nil {
+	if err := repo.RecordUsageEvent(persistence.WithServerMaintenance(context.Background()), &models.LLMUsageEvent{ProjectID: "p", Provider: "openai", Model: "model", Operation: "task", InputTokens: 700, OccurredAt: from.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	view, err = repo.GetUsagePage(context.Background(), filter)
+	view, err = repo.GetUsagePage(persistence.WithServerMaintenance(context.Background()), filter)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if view.UsageCalendarDays != 7 || view.AverageTokensPerDay == nil || *view.AverageTokensPerDay != 100 {
 		t.Fatalf("idle days must count: %+v", view)
 	}
-	view, err = repo.GetUsagePage(context.Background(), persistence.UsageFilter{ProjectID: "p"})
+	view, err = repo.GetUsagePage(persistence.WithServerMaintenance(context.Background()), persistence.UsageFilter{ProjectID: "p"})
 	if err != nil {
 		t.Fatal(err)
 	}

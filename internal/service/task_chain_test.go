@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 func TestLLMService_TriggerTaskChain(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	// Create repos and services
 	taskRepo := db.Tasks
@@ -121,7 +120,7 @@ func TestLLMService_TriggerTaskChain(t *testing.T) {
 func TestLLMService_TriggerTaskChain_DefaultsChildCategoryToParentAndAutoSubmits(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	taskRepo := db.Tasks
 	execRepo := db.Executions
@@ -203,7 +202,7 @@ func TestLLMService_TriggerTaskChain_DefaultsChildCategoryToParentAndAutoSubmits
 func TestLLMService_TriggerTaskChain_UsesLatestPersistedChainConfig(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	taskRepo := db.Tasks
 	execRepo := db.Executions
@@ -300,7 +299,7 @@ func TestLLMService_TriggerTaskChain_UsesLatestPersistedChainConfig(t *testing.T
 func TestLLMService_TriggerTaskChain_BlockedChildPreCreatedAndActivated(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	taskRepo := db.Tasks
 	execRepo := db.Executions
@@ -424,7 +423,7 @@ func TestLLMService_TriggerTaskChain_BlockedChildPreCreatedAndActivated(t *testi
 func TestLLMService_TriggerTaskChain_ChildTitle(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	taskRepo := db.Tasks
 	execRepo := db.Executions
@@ -508,7 +507,7 @@ func TestLLMService_TriggerTaskChain_ChildTitle(t *testing.T) {
 func TestLLMService_TriggerTaskChain_MultiLevel(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	taskRepo := db.Tasks
 	execRepo := db.Executions
@@ -805,7 +804,7 @@ func TestLLMService_TriggerTaskChain_TextOnlyOutput(t *testing.T) {
 	// only response text (no thinking, no tool markers, no status markers).
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	taskRepo := db.Tasks
 	execRepo := db.Executions
@@ -880,7 +879,7 @@ func TestLLMService_TriggerTaskChain_TextOnlyOutput(t *testing.T) {
 func TestLLMService_TriggerTaskChain_CleansThinkingBlocks(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	taskRepo := db.Tasks
 	execRepo := db.Executions
@@ -956,7 +955,7 @@ func TestLLMService_TriggerTaskChain_CleansThinkingBlocks(t *testing.T) {
 func TestLLMService_TriggerTaskChain_Disabled(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	taskRepo := db.Tasks
 	execRepo := db.Executions
@@ -1019,7 +1018,7 @@ func TestLLMService_TriggerTaskChain_Disabled(t *testing.T) {
 func TestLLMService_TriggerTaskChain_BlockedChild_DefaultCategoryUsesRunnableWhenParentNowCompleted(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	taskRepo := db.Tasks
 	execRepo := db.Executions
@@ -1108,7 +1107,7 @@ func TestLLMService_TriggerTaskChain_BlockedChild_DefaultCategoryUsesRunnableWhe
 func TestLLMService_TriggerTaskChain_FallbackCreate_DefaultCategoryUsesRunnableWhenParentNowCompleted(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	taskRepo := db.Tasks
 	execRepo := db.Executions

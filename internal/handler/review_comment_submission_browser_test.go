@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -24,7 +23,7 @@ func TestLiveWebSocketBrowserReviewCommentSubmission(t *testing.T) {
 	for _, layout := range []string{"inline", "split"} {
 		t.Run(layout, func(t *testing.T) {
 			h, app, repo, executions, _, id := setupReviewHandler(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			task, err := h.taskRepo.GetByID(ctx, id)
 			require.NoError(t, err)
 			task.Category, task.Status = models.CategoryActive, models.StatusRunning

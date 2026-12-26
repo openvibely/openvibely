@@ -14,7 +14,7 @@ import (
 )
 
 func TestLLMService_ReconcileMissingTaskAttachmentsRemovesBrokenMetadata(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 	projectRepo := db.Projects
@@ -48,7 +48,7 @@ func TestLLMService_ReconcileMissingTaskAttachmentsRemovesBrokenMetadata(t *test
 }
 
 func TestLLMService_ImageAttachments_TextOnlyAgentRoutesToVisionAgent(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 
@@ -183,7 +183,7 @@ func TestLLMService_ImageAttachments_TextOnlyAgentRoutesToVisionAgent(t *testing
 }
 
 func TestLLMService_ImageAttachments_VisionRoutingKeepsNoQueryFastPaths(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	llmConfigRepo := db.LLMConfigs
@@ -286,7 +286,7 @@ func TestLLMService_ImageAttachments_VisionRoutingKeepsNoQueryFastPaths(t *testi
 }
 
 func TestLLMService_ImageAttachments_VisionRoutingPreservesCompactSelectionSemantics(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	llmConfigRepo := db.LLMConfigs
@@ -397,7 +397,7 @@ func TestLLMService_ImageAttachments_VisionRoutingPreservesCompactSelectionSeman
 }
 
 func TestLLMService_ImageAttachments_VisionRoutingHydratesStoredConfigForStreaming(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	llmConfigRepo := db.LLMConfigs
@@ -470,7 +470,7 @@ func TestLLMService_ImageAttachments_VisionRoutingHydratesStoredConfigForStreami
 }
 
 func TestLLMService_ExecuteTaskWithAgent_ImageAttachmentsPassHydratedVisionConfig(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	llmConfigRepo := db.LLMConfigs
@@ -596,7 +596,7 @@ func TestLLMService_ImageAttachments_VisionRoutingHandlesNoStoredModels(t *testi
 }
 
 func TestLLMService_ImageAttachments_VisionRouting_Integration(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 
@@ -714,7 +714,7 @@ func TestLLMService_ImageAttachments_VisionRouting_Integration(t *testing.T) {
 }
 
 func TestLLMService_SwarmChildReceivesParentImages(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	llmConfigRepo := db.LLMConfigs
