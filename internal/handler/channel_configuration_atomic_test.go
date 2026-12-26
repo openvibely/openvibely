@@ -13,15 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type atomicEmailRuntime struct {
-	EmailServiceProvider
-	reload func(context.Context) error
-}
-
-func (s *atomicEmailRuntime) ReloadFromSettings(ctx context.Context) error { return s.reload(ctx) }
-
-func TestDiscordAndEmailConfigurationAtomicAdmission(t *testing.T) {
-	for _, provider := range []string{"discord", "email"} {
+func TestDiscordConfigurationAtomicAdmission(t *testing.T) {
+	for _, provider := range []string{"discord"} {
 		for _, scenario := range []string{"failure", "revoked", "concurrent", "success"} {
 			t.Run(provider+"/"+scenario, func(t *testing.T) {
 				h, e, _, stores := setupTestHandlerWithStores(t)
@@ -33,16 +26,7 @@ func TestDiscordAndEmailConfigurationAtomicAdmission(t *testing.T) {
 				require.NoError(t, err)
 				secret, preference := service.DiscordSettingBotToken, service.DiscordSettingSendResponses
 				form := url.Values{"discord_bot_token": {"new-secret"}, "discord_send_responses": {"false"}}
-				if provider == "email" {
-					secret = service.EmailSettingPassword
-					preference = service.EmailSettingSendResponses
-					form = url.Values{"email_provider": {"gmail"}, "email_address": {"sender@gmail.com"}, "email_password": {"new-secret"}, "email_send_responses": {"false"}}
-				}
 				old := map[string]string{secret: "old-secret", preference: "true"}
-				if provider == "email" {
-					old[service.EmailSettingSMTPHost] = "old-host"
-					old[service.EmailSettingAddress] = "old@gmail.com"
-				}
 				require.NoError(t, stores.Settings.SetMany(ctx, old))
 				wrapper := &slackConfigurationStore{SettingsStore: stores.Settings}
 				want := 200
@@ -62,11 +46,7 @@ func TestDiscordAndEmailConfigurationAtomicAdmission(t *testing.T) {
 				h.settingsRepo = wrapper
 				reloads := 0
 				reload := func(context.Context) error { reloads++; return nil }
-				if provider == "discord" {
-					h.SetDiscordService(&fakeDiscordService{reloadFn: reload})
-				} else {
-					h.emailService = &atomicEmailRuntime{reload: reload}
-				}
+				h.SetDiscordService(&fakeDiscordService{reloadFn: reload})
 				req := httptest.NewRequest("POST", "/channels/"+provider+"/configure", strings.NewReader(form.Encode())).WithContext(models.WithPrincipal(ctx, actor.Principal))
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				req.Header.Set("HX-Request", "true")
@@ -77,10 +57,6 @@ func TestDiscordAndEmailConfigurationAtomicAdmission(t *testing.T) {
 					require.Equal(t, 1, reloads)
 					old[secret] = "new-secret"
 					old[preference] = "false"
-					if provider == "email" {
-						old[service.EmailSettingSMTPHost] = "smtp.gmail.com"
-						old[service.EmailSettingAddress] = "sender@gmail.com"
-					}
 				} else {
 					require.Zero(t, reloads)
 				}

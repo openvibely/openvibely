@@ -86,15 +86,6 @@ func channelBulkProviderResets(provider string) (map[string]string, bool) {
 		add(service.DiscordSettingBotToken, "")
 		add(service.DiscordSettingBotUserID, "")
 		add(service.DiscordSettingSendResponses, "")
-	case "email":
-		for _, key := range []string{
-			service.EmailSettingProvider, service.EmailSettingAddress, service.EmailSettingPassword,
-			service.EmailSettingIMAPHost, service.EmailSettingIMAPPort, service.EmailSettingSMTPHost,
-			service.EmailSettingSMTPPort, service.EmailSettingPollIntervalSeconds, service.EmailSettingSendResponses,
-			service.EmailSettingSkipAttachments, service.EmailSettingMarkExistingSeenOnStart,
-		} {
-			add(key, "")
-		}
 	default:
 		return nil, false
 	}
@@ -217,9 +208,6 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	if providers["discord"] && h.discordSvc != nil {
 		_ = h.discordSvc.Disconnect(ctx)
 	}
-	if providers["email"] && h.emailService != nil {
-		h.emailService.Stop()
-	}
 
 	if len(remoteWebhooks) > 0 {
 		if err := h.runCardBulk(ctx, "webhooks", "delete", projectID, remoteWebhooks); err != nil {
@@ -275,17 +263,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 			service.SlackSettingSendResponses,
 			service.DiscordSettingBotToken,
 			service.DiscordSettingSendResponses,
-
-			service.EmailSettingProvider, service.EmailSettingAddress,
-			service.EmailSettingPassword,
-			service.EmailSettingIMAPHost,
-			service.EmailSettingIMAPPort,
-			service.EmailSettingSMTPHost,
-			service.EmailSettingSMTPPort,
-			service.EmailSettingPollIntervalSeconds,
-			service.EmailSettingSendResponses,
-			service.EmailSettingSkipAttachments,
-			service.EmailSettingMarkExistingSeenOnStart,
 		}
 		if resolvedProjectID != "" {
 			keys = append(keys, service.SendMessageAllowExplicitTargetsSetting+":"+resolvedProjectID)
@@ -370,13 +347,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 			return projectAccessHTTPError(err)
 		}
 	}
-	emailStatus := service.EmailConnectionStatus{Provider: service.EmailProviderCustom, IMAPPort: 993, SMTPPort: 587}
-	emailPasswordValue := ""
-	emailHasPassword := false
-	emailSendResponses := true
-	emailSkipAttachments := false
-	emailMarkExistingSeenOnStart := true
-	emailPollIntervalSeconds := "15"
 	if h.githubSvc != nil {
 		githubStatus, _ = h.githubSvc.GetConnectionStatus(ctx)
 		if githubStatus.AuthMode != "" {
@@ -429,43 +399,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		discordSendResponses = false
 	}
 
-	emailProvider := setting(service.EmailSettingProvider)
-	emailAddress := setting(service.EmailSettingAddress)
-	emailPasswordValue = setting(service.EmailSettingPassword)
-	emailHasPassword = strings.TrimSpace(emailPasswordValue) != ""
-	emailIMAPHost := setting(service.EmailSettingIMAPHost)
-	emailIMAPPort := setting(service.EmailSettingIMAPPort)
-	emailSMTPHost := setting(service.EmailSettingSMTPHost)
-	emailSMTPPort := setting(service.EmailSettingSMTPPort)
-	emailPollIntervalSeconds = setting(service.EmailSettingPollIntervalSeconds)
-	if strings.TrimSpace(emailPollIntervalSeconds) == "" {
-		emailPollIntervalSeconds = "15"
-	}
-	if strings.TrimSpace(strings.ToLower(setting(service.EmailSettingSendResponses))) == "false" {
-		emailSendResponses = false
-	}
-	if strings.TrimSpace(strings.ToLower(setting(service.EmailSettingSkipAttachments))) == "true" {
-		emailSkipAttachments = true
-	}
-	if strings.TrimSpace(strings.ToLower(setting(service.EmailSettingMarkExistingSeenOnStart))) == "false" {
-		emailMarkExistingSeenOnStart = false
-	}
-	emailStatus.Provider = service.NormalizeEmailProvider(emailProvider)
-	emailStatus.Address = strings.TrimSpace(emailAddress)
-	emailStatus.IMAPHost = strings.TrimSpace(emailIMAPHost)
-	emailStatus.SMTPHost = strings.TrimSpace(emailSMTPHost)
-	if port, err := strconv.Atoi(strings.TrimSpace(emailIMAPPort)); err == nil && port > 0 {
-		emailStatus.IMAPPort = port
-	}
-	if port, err := strconv.Atoi(strings.TrimSpace(emailSMTPPort)); err == nil && port > 0 {
-		emailStatus.SMTPPort = port
-	}
-	if h.emailService != nil {
-		runtimeStatus := h.emailService.GetConnectionStatus(ctx)
-		if runtimeStatus.Address != "" || runtimeStatus.Configured || runtimeStatus.Running {
-			emailStatus = runtimeStatus
-		}
-	}
 	hasGitHubChannel := githubStatus.Configured || githubStatus.Connected ||
 		strings.TrimSpace(githubModeSetting) != "" ||
 		githubHasPAT ||
@@ -474,7 +407,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		githubHasPrivateKey
 	hasSlackChannel := slackStatus.Configured || slackStatus.Connected ||
 		slackHasClientID || slackHasClientSecret || slackHasAppToken || slackHasBotToken || slackHasOAuthBotToken
-	hasEmailChannel := emailStatus.Configured || emailStatus.Running || strings.TrimSpace(emailStatus.Address) != "" || strings.TrimSpace(emailStatus.IMAPHost) != "" || strings.TrimSpace(emailStatus.SMTPHost) != "" || emailHasPassword
 	hasDiscordChannel := discordStatus.Configured || discordStatus.Connected || strings.TrimSpace(discordBotToken) != ""
 	hasXChannel := len(xCards) > 0
 
@@ -563,29 +495,23 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		DiscordStatus:          discordStatus,
 		DiscordBotToken:        discordBotToken,
 		DiscordSendResponses:   discordSendResponses,
-		EmailStatus:            emailStatus,
 		EmailAuthorizedSenders: emailAuthorizedSenders,
 
-		EmailSendResponses:           emailSendResponses,
-		EmailSkipAttachments:         emailSkipAttachments,
-		EmailMarkExistingSeenOnStart: emailMarkExistingSeenOnStart,
-		EmailPollIntervalSeconds:     emailPollIntervalSeconds,
-		HasTelegramChannel:           hasTelegramChannel,
-		HasGitHubChannel:             hasGitHubChannel,
-		HasSlackChannel:              hasSlackChannel,
-		HasDiscordChannel:            hasDiscordChannel,
-		HasXChannel:                  hasXChannel,
-		HasEmailChannel:              hasEmailChannel,
-		Webhooks:                     webhooks,
-		WebhooksPageOffset:           page.Offset,
-		WebhooksSearch:               page.Search,
-		ChannelTypeFilter:            channelTypeFilter,
-		ConnectionStateFilter:        connectionStateFilter,
-		WebhookEnabledFilter:         webhookEnabledFilter,
-		Sort:                         channelSort,
-		WebhooksHasMore:              webhooksHasMore,
-		ChannelTargets:               channelTargets,
-		SendMessageExplicitTargets:   sendMessageExplicitTargets,
+		HasTelegramChannel:         hasTelegramChannel,
+		HasGitHubChannel:           hasGitHubChannel,
+		HasSlackChannel:            hasSlackChannel,
+		HasDiscordChannel:          hasDiscordChannel,
+		HasXChannel:                hasXChannel,
+		Webhooks:                   webhooks,
+		WebhooksPageOffset:         page.Offset,
+		WebhooksSearch:             page.Search,
+		ChannelTypeFilter:          channelTypeFilter,
+		ConnectionStateFilter:      connectionStateFilter,
+		WebhookEnabledFilter:       webhookEnabledFilter,
+		Sort:                       channelSort,
+		WebhooksHasMore:            webhooksHasMore,
+		ChannelTargets:             channelTargets,
+		SendMessageExplicitTargets: sendMessageExplicitTargets,
 	}
 	if models.IsAggregateProject(resolvedProjectID) {
 		servers, _ := h.loadSavedServers(ctx)
@@ -1219,120 +1145,6 @@ func (h *Handler) handleDiscordTest(c echo.Context) error {
 		return renderStandardChannelConnectionTestFeedback(c, "Discord", false, nil)
 	}
 	return renderStandardChannelConnectionTestFeedback(c, "Discord", true, h.discordSvc.TestConnection(c.Request().Context()))
-}
-
-func (h *Handler) handleEmailConfigure(c echo.Context) error {
-	projectID, err := h.getCurrentProjectID(c)
-	if err != nil {
-		return err
-	}
-	values, err := c.FormParams()
-	if err != nil {
-		return err
-	}
-	if _, err := actChannelConfigure(h, c.Request().Context(), channelConfigureArgs{ProjectID: projectID, Provider: "email", Values: values}); err != nil {
-		return err
-	}
-	return returnToChannels(c)
-}
-
-func (h *Handler) configureEmailOnOwner(ctx context.Context, form url.Values) error {
-	if h.settingsRepo == nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "settings repository not configured")
-	}
-	provider, imapHost, imapPort, smtpHost, smtpPort, err := service.ResolveEmailProviderSettings(
-		form.Get("email_provider"),
-		form.Get("email_imap_host"),
-		form.Get("email_imap_port"),
-		form.Get("email_smtp_host"),
-		form.Get("email_smtp_port"),
-	)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
-	}
-	emailAddress := persistence.NormalizeEmailAddress(form.Get("email_address"))
-	password := service.NormalizeEmailPasswordForProvider(provider, form.Get("email_password"))
-	existingPassword, err := h.settingsRepo.Get(ctx, service.EmailSettingPassword)
-	if err != nil {
-		return echo.NewHTTPError(500, "failed to read email settings").SetInternal(err)
-	}
-	if password == "" {
-		for k, want := range map[string]string{service.EmailSettingAddress: emailAddress, service.EmailSettingIMAPHost: imapHost, service.EmailSettingSMTPHost: smtpHost, service.EmailSettingIMAPPort: strconv.Itoa(imapPort), service.EmailSettingSMTPPort: strconv.Itoa(smtpPort)} {
-			prior, e := h.settingsRepo.Get(ctx, k)
-			if e != nil || !strings.EqualFold(prior, want) {
-				return echo.NewHTTPError(400, "Enter the app password when changing mailbox or server")
-			}
-		}
-		password = strings.TrimSpace(existingPassword)
-	}
-
-	if emailAddress == "" || password == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "Email address and app password are required")
-	}
-	settings := map[string]string{
-		service.EmailSettingProvider:                provider,
-		service.EmailSettingAddress:                 emailAddress,
-		service.EmailSettingPassword:                password,
-		service.EmailSettingIMAPHost:                imapHost,
-		service.EmailSettingIMAPPort:                strconv.Itoa(imapPort),
-		service.EmailSettingSMTPHost:                smtpHost,
-		service.EmailSettingSMTPPort:                strconv.Itoa(smtpPort),
-		service.EmailSettingPollIntervalSeconds:     defaultIfBlank(form.Get("email_poll_interval_seconds"), "15"),
-		service.EmailSettingSendResponses:           boolFormValue(form.Get("email_send_responses"), true),
-		service.EmailSettingSkipAttachments:         boolFormValue(form.Get("email_skip_attachments"), false),
-		service.EmailSettingMarkExistingSeenOnStart: boolFormValue(form.Get("email_mark_existing_seen_on_start"), true),
-	}
-	updated, err := h.settingsRepo.CompareAndSetMany(ctx, map[string]string{service.EmailSettingPassword: existingPassword}, settings, nil)
-	if errors.Is(err, persistence.ErrOrgDenied) {
-		return echo.NewHTTPError(403, "organization access required")
-	}
-	if err != nil {
-		return echo.NewHTTPError(500, "failed to save email settings").SetInternal(err)
-	}
-	if !updated {
-		return echo.NewHTTPError(409, "Email credentials changed; refresh before saving")
-	}
-
-	if h.emailService != nil {
-		_ = h.emailService.ReloadFromSettings(ctx)
-	}
-	return nil
-}
-
-func (h *Handler) handleEmailRemove(c echo.Context) error {
-	if handled, err := h.removeRemoteChannel(c, "email"); handled {
-		return err
-	}
-
-	if h.settingsRepo == nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "settings repository not configured")
-	}
-	if err := applyChannelSettingResets(c.Request().Context(), h.settingsRepo, []channelSettingReset{
-		{key: service.EmailSettingProvider, value: ""},
-		{key: service.EmailSettingAddress, value: ""},
-		{key: service.EmailSettingPassword, value: ""},
-		{key: service.EmailSettingIMAPHost, value: ""},
-		{key: service.EmailSettingIMAPPort, value: ""},
-		{key: service.EmailSettingSMTPHost, value: ""},
-		{key: service.EmailSettingSMTPPort, value: ""},
-		{key: service.EmailSettingPollIntervalSeconds, value: ""},
-		{key: service.EmailSettingSendResponses, value: ""},
-		{key: service.EmailSettingSkipAttachments, value: ""},
-		{key: service.EmailSettingMarkExistingSeenOnStart, value: ""},
-	}); err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "failed to remove channel settings").SetInternal(err)
-	}
-	if h.emailService != nil {
-		h.emailService.Stop()
-	}
-	return returnToChannels(c)
-}
-
-func (h *Handler) handleEmailTest(c echo.Context) error {
-	if h.emailService == nil {
-		return renderStandardChannelConnectionTestFeedback(c, "Email", false, nil)
-	}
-	return renderStandardChannelConnectionTestFeedback(c, "Email", true, h.emailService.TestConnection(c.Request().Context()))
 }
 
 func defaultIfBlank(value, fallback string) string {

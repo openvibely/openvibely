@@ -23,7 +23,7 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
  const field = id => document.getElementById(id);
  const assert = (ok, message) => { if (!ok) throw Error(message); };
  const wait = () => new Promise(resolve => setTimeout(resolve, 50));
- const dialogs = ['channel_modal', 'github_config_modal', 'slack_config_modal', 'discord_config_modal', 'email_config_modal'];
+ const dialogs = ['channel_modal', 'github_config_modal', 'slack_config_modal', 'discord_config_modal'];
  const otherDialogs = ['webhook_modal', 'outbound_targets_modal'];
  const allDialogs = dialogs.concat(otherDialogs);
  const request = (path, successful, source, trigger) => {
@@ -199,7 +199,7 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
      }
    }
    openAll();
-   for (const path of ['/channels/telegram/test', '/channels/github/configure/extra', '/channels/slack/test', '/channels/email/test', '/channels/discord/test']) {
+   for (const path of ['/channels/telegram/test', '/channels/github/configure/extra', '/channels/slack/test', '/channels/discord/test']) {
      request(path, true);
      allDialogs.forEach(id => assert(field(id).open, 'Unrelated request closed ' + id));
    }

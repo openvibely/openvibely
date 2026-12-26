@@ -96,12 +96,11 @@ func TestSettingsContent_RendersSharedChannelStatusBadgesAcrossCards(t *testing.
 	view.HasSlackChannel = true
 	view.HasTelegramChannel = true
 	view.HasDiscordChannel = true
-	view.HasEmailChannel = true
+	view.NativeAccounts = testMailbox()
 	view.GitHubStatus = service.GitHubConnectionStatus{Configured: true}
 	view.SlackStatus = service.SlackConnectionStatus{Configured: true, Connected: true, TeamName: "OpenVibely"}
 	view.IsBotRunning = false
 	view.DiscordStatus = service.DiscordConnectionStatus{Configured: true}
-	view.EmailStatus = service.EmailConnectionStatus{Configured: true, Address: "bot@example.com"}
 
 	if err := SettingsContent(view).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render failed: %v", err)

@@ -84,7 +84,7 @@ type DiscordService struct {
 	alertSvc                             *AlertService
 	usageAnalyticsSvc                    *UsageAnalyticsService
 	upcomingSvc                          *UpcomingService
-	emailStatus                          func(context.Context) EmailConnectionStatus
+	emailStatus                          func(context.Context, string) EmailConnectionStatus
 	emailAuthRepo                        persistence.EmailAuthStore
 	webhookRepo                          persistence.WebhookStore
 	chatBroadcaster                      *events.ChatBroadcaster
@@ -177,7 +177,7 @@ func (s *DiscordService) SetProjectCreationServices(projectSvc *ProjectService, 
 func (s *DiscordService) SetAgentRepo(repo persistence.AgentStore) { s.agentRepo = repo }
 func (s *DiscordService) SetAlertService(svc *AlertService)        { s.alertSvc = svc }
 func (s *DiscordService) SetUpcomingService(svc *UpcomingService)  { s.upcomingSvc = svc }
-func (s *DiscordService) SetEmailStatusProvider(provider func(context.Context) EmailConnectionStatus) {
+func (s *DiscordService) SetEmailStatusProvider(provider func(context.Context, string) EmailConnectionStatus) {
 	s.emailStatus = provider
 }
 func (s *DiscordService) SetEmailAuthRepo(repo persistence.EmailAuthStore) { s.emailAuthRepo = repo }

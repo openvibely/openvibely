@@ -41,7 +41,6 @@ func TestSharedDefinitionHTTPRequiresCurrentOrgAdmin(t *testing.T) {
 		{"POST", "/channels/slack/configure"}, {"GET", "/channels/slack/connect"}, {"POST", "/channels/slack/disconnect"}, {"POST", "/channels/slack/remove"}, {"POST", "/channels/slack/test"},
 		{"POST", "/channels/discord/configure"}, {"POST", "/channels/discord/remove"}, {"POST", "/channels/discord/test"},
 		{"POST", "/channels/x/remove"},
-		{"POST", "/channels/email/configure"}, {"POST", "/channels/email/remove"}, {"POST", "/channels/email/test"},
 		{"GET", "/agents"}, {"POST", "/agents"}, {"POST", "/agents/generate"},
 		{"GET", "/agents/id/json"}, {"PUT", "/agents/id"}, {"DELETE", "/agents/id"},
 		{"DELETE", "/agents/bulk"}, {"PUT", "/agents/id/lifecycle-hooks"},
@@ -130,11 +129,10 @@ func TestSharedDefinitionHTTPBlocksRealMutations(t *testing.T) {
 	e.POST("/models/oauth/manual-complete", h.OAuthManualComplete)
 	e.POST("/channels/telegram", h.handleTelegramSave)
 	e.POST("/channels/github/configure", h.handleGitHubConfigure)
-	e.POST("/channels/email/configure", h.handleEmailConfigure)
 	e.POST("/skills", h.CreateSkill)
 	e.POST("/skills/import", h.ImportSkillPackage)
 	e.POST("/skills/dependency-preview", h.PreviewSkillDependencies)
-	for _, path := range []string{"/channels/telegram", "/channels/github/configure", "/channels/email/configure", "/models", "/models/oauth/setup", "/models/oauth/manual-complete", "/skills", "/skills/import", "/skills/dependency-preview"} {
+	for _, path := range []string{"/channels/telegram", "/channels/github/configure", "/models", "/models/oauth/setup", "/models/oauth/manual-complete", "/skills", "/skills/import", "/skills/dependency-preview"} {
 		req := httptest.NewRequest("POST", path, nil).WithContext(models.WithPrincipal(ctx, user.Principal))
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)

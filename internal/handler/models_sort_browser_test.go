@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -44,11 +46,11 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 
 	view := pages.ChannelsSettingsView{
 		CurrentProjectID: "project-channels-browser",
+		NativeAccounts:   []service.NativeAccount{{Connection: channel.Connection{ID: "mail", Provider: "email", DisplayName: "inbox"}}},
 		HasGitHubChannel: true,
 		HasSlackChannel:  true,
 		HasXChannel:      true,
 		XAccounts:        channelSortXAccounts(),
-		HasEmailChannel:  true,
 		Sort:             "name_desc",
 		WebhooksHasMore:  true,
 		ChannelTargets: []models.ChannelTarget{
@@ -148,7 +150,7 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 			var lowerAccent = root.querySelector('[data-webhook-id="lower-accent-hook"]');
 			var nonASCIIOrder = !!(upperAccent && lowerAccent &&
 				(lowerAccent.compareDocumentPosition(upperAccent) & Node.DOCUMENT_POSITION_FOLLOWING));
-			var complete = names.length === 29 && names.indexOf('mix webhook') !== -1 && names.indexOf('X @company') !== -1 && names.indexOf('X @support') !== -1 && names.indexOf('Outbound Message Targets') !== -1;
+			var complete = names.length === 29 && names.indexOf('Email inbox') !== -1 && names.indexOf('mix webhook') !== -1 && names.indexOf('X @company') !== -1 && names.indexOf('X @support') !== -1 && names.indexOf('Outbound Message Targets') !== -1;
 			var xBox = root.querySelector('[data-channel-type="x"] [data-card-selection-gutter] input');
 			var slackBox = root.querySelector('[data-channel-type="slack"] [data-card-selection-gutter] input');
 			function bulkPrompt() {

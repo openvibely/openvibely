@@ -35,57 +35,6 @@ func nativeMode(field, value string) channel.Edit {
 func nativeList(id, field, entry string) channel.Edit {
 	return channel.Edit{IDs: []string{id}, Field: field, Op: "add", Members: []channel.Member{{ID: entry}}}
 }
-func TestNativeChannelMailboxSavePreservesUnrelatedListener(t *testing.T) {
-	h := newEmailPollReceiptTestHarness(t)
-	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
-	db := h.env.ChannelConnections
-	project := h.project.ID
-	m := channel.NewManager(2, db)
-	defer m.Shutdown(ctx)
-	r := NewChannelMessageRouter(h.env.ChannelTargets, h.env.Settings)
-	r.SetProjectAuthorization(NewProjectAccessService(h.env.ProjectAccess), true)
-	r.ConfigureConnections(db, m, db.Authorize)
-	h.svc.SetChannelMessageRouter(r)
-	h.svc.emailInboundReceiptStore = h.env.EmailInboundReceipts
-	r.OpenNative(h.svc, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
-	h.svc.connectIMAP = func(_ context.Context, c EmailRuntimeConfig) (emailIMAPClient, error) {
-		if c.Password != "secret-"+c.Address {
-			return nil, channel.ErrTerminal
-		}
-		return newFakeEmailIMAPClient(), nil
-	}
-	legacy := EmailRuntimeConfig{
-		Address: "bot@example.com", Password: "secret-bot@example.com",
-		IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", IMAPPort: 993, SMTPPort: 587,
-		MarkExistingSeenOnStart: true, PollInterval: time.Hour,
-	}
-	h.svc.configLoader = func(context.Context) (EmailRuntimeConfig, error) { return legacy, nil }
-	require.NoError(t, h.svc.Start())
-	defer h.svc.Stop()
-	require.True(t, h.svc.IsRunning())
-	run := h.svc.pollRun
-
-	other := legacy
-	other.Address = "other@example.com"
-	other.Password = "secret-other@example.com"
-	op := NativeChange{Provider: "email", Operation: "save", Assignment: channel.Assignment{Active: true}, Email: other}
-	require.NoError(t, r.ManageNative(ctx, project, op))
-	require.Same(t, run, h.svc.pollRun)
-	cards := r.NativeAccounts(ctx, project)
-	require.Len(t, cards, 1)
-	edit := op
-	edit.ID, edit.Revision, edit.Assignment = cards[0].Connection.ID, cards[0].Connection.Revision, cards[0].Assignment
-	require.NoError(t, r.ManageNative(ctx, project, edit))
-	require.Same(t, run, h.svc.pollRun)
-	require.NoError(t, run.ctx.Err())
-
-	// Adopting the same mailbox must still retire the singleton listener.
-	op.Email = legacy
-	require.NoError(t, r.ManageNative(ctx, project, op))
-	require.False(t, h.svc.IsRunning())
-	require.ErrorIs(t, run.ctx.Err(), context.Canceled)
-}
-
 func TestNativeChannelMailboxes(t *testing.T) {
 	h := newEmailPollReceiptTestHarness(t)
 	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
@@ -123,6 +72,10 @@ func TestNativeChannelMailboxes(t *testing.T) {
 	require.Len(t, cards, 2)
 	a, b := cards[0].Connection, cards[1].Connection
 	require.Eventually(t, func() bool { return m.Status(a.ID, 0).State == "ready" && m.Status(b.ID, 0).State == "ready" }, time.Second*4, 10*time.Millisecond)
+	status := r.EmailProjectStatus(ctx, project)
+	require.True(t, status.Configured)
+	require.True(t, status.Running)
+	require.Empty(t, status.Address)
 	sealed, err := r.native.db.Mailbox(ctx, a)
 	require.NoError(t, err)
 	require.NotContains(t, string(sealed), "secret-")
@@ -379,4 +332,65 @@ func TestNativeChannelGitHubInstallations(t *testing.T) {
 		require.Equal(t, "Bearer "+strings.TrimPrefix(a.Connection.Account, "app:"), calls[len(calls)-1])
 	}
 	require.Len(t, calls, 2)
+}
+
+func TestNativeChannelMailboxIgnoresStandaloneSettings(t *testing.T) {
+	h := newEmailPollReceiptTestHarness(t)
+	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	require.NoError(t, h.env.Settings.SetMany(ctx, map[string]string{EmailSettingAddress: "bot@example.com", EmailSettingPassword: "unused", EmailSettingProvider: EmailProviderCustom, EmailSettingIMAPHost: "imap.example.com", EmailSettingIMAPPort: "993", EmailSettingSMTPHost: "smtp.example.com", EmailSettingSMTPPort: "587"}))
+	db := h.env.ChannelConnections
+	m := channel.NewManager(1, db)
+	defer m.Shutdown(ctx)
+	r := NewChannelMessageRouter(h.env.ChannelTargets, h.env.Settings)
+	r.SetProjectAuthorization(NewProjectAccessService(h.env.ProjectAccess), true)
+	r.ConfigureConnections(db, m, db.Authorize)
+	h.svc.SetChannelMessageRouter(r)
+	r.OpenNative(h.svc, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) {
+		t.Error("unexpected IMAP login")
+		return nil, channel.ErrTerminal
+	}
+	require.NoError(t, r.ReloadConnections(ctx))
+	require.Empty(t, r.NativeAccounts(ctx, h.project.ID))
+	require.False(t, r.EmailProjectStatus(ctx, h.project.ID).Configured)
+	require.False(t, r.Send(ctx, h.project.ID, SendMessageRequest{Target: "email:alice@example.com", Message: "test"}).OK)
+	old, err := h.env.Settings.Get(ctx, EmailSettingPassword)
+	require.NoError(t, err)
+	require.Equal(t, "unused", old)
+}
+
+func TestNativeChannelMailboxCancelFencesBlockedFetch(t *testing.T) {
+	h := newEmailPollReceiptTestHarness(t)
+	client := newBlockingEmailIMAPClient(testIMAPMessageWithBody(1, "old message", "alice@example.com", "old body"))
+	h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
+	ctx, cancel := context.WithCancel(context.WithValue(h.ctx, mailboxKey{}, mailboxPoll{c: channel.Connection{ID: "one"}}))
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.svc.pollOnce(ctx, EmailRuntimeConfig{Address: "bot@example.com", IMAPHost: "imap.example.com"})
+	}()
+	select {
+	case <-client.fetchStarted:
+	case <-time.After(2 * time.Second):
+		close(client.releaseFetch)
+		t.Fatal("fetch did not start")
+	}
+	cancel()
+	select {
+	case <-client.terminateCalled:
+	case <-time.After(2 * time.Second):
+		close(client.releaseFetch)
+		t.Fatal("canceled poll did not terminate IMAP")
+	}
+	close(client.releaseFetch)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("poll did not exit")
+	}
+	require.Empty(t, client.seenIDs())
+	tasks, err := h.taskRepo.ListByProject(h.ctx, h.project.ID, "")
+	require.NoError(t, err)
+	require.Empty(t, tasks)
 }

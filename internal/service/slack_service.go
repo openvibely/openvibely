@@ -115,7 +115,7 @@ type SlackService struct {
 	usageAnalyticsSvc          *UsageAnalyticsService
 	upcomingSvc                *UpcomingService
 	channelMessageRouter       *ChannelMessageRouter
-	emailStatus                func(context.Context) EmailConnectionStatus
+	emailStatus                func(context.Context, string) EmailConnectionStatus
 	emailAuthRepo              persistence.EmailAuthStore
 	webhookRepo                persistence.WebhookStore
 	uploadsDir                 string
@@ -278,7 +278,7 @@ func (s *SlackService) SetChannelMessageRouter(router *ChannelMessageRouter) {
 	s.channelMessageRouter = router
 }
 
-func (s *SlackService) SetEmailStatusProvider(provider func(context.Context) EmailConnectionStatus) {
+func (s *SlackService) SetEmailStatusProvider(provider func(context.Context, string) EmailConnectionStatus) {
 	s.emailStatus = provider
 }
 

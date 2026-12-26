@@ -63,8 +63,6 @@ var actChannelConfigure = defineAction("channel.configure", func(h *Handler, ctx
 		err = h.configureSlackOnOwner(ctx, a.Values)
 	case "discord":
 		err = h.configureDiscordOnOwner(ctx, a.Values)
-	case "email":
-		err = h.configureEmailOnOwner(ctx, a.Values)
 	default:
 		err = statusErr(http.StatusBadRequest, "unsupported channel provider")
 	}

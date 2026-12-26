@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
@@ -20,9 +21,6 @@ func defaultChannelsSettingsView(projectID string) ChannelsSettingsView {
 		SlackBotTokenMode:          service.SlackBotTokenSourceOAuth,
 		SlackSendResponses:         true,
 		DiscordSendResponses:       true,
-		EmailSendResponses:         true,
-		EmailSkipAttachments:       true,
-		EmailPollIntervalSeconds:   "60",
 		SendMessageExplicitTargets: false,
 	}
 }
@@ -111,4 +109,8 @@ func renderOutboundTargetsCardForTest(t *testing.T, projectID string, summary pe
 	var buf bytes.Buffer
 	require.NoError(t, OutboundTargetsCard(projectID, summary, explicitAllowed).Render(t.Context(), &buf))
 	return buf.String()
+}
+
+func testMailbox() []service.NativeAccount {
+	return []service.NativeAccount{{Connection: channel.Connection{ID: "mail", Provider: "email", DisplayName: "bot@example.com", Enabled: true}, Assignment: channel.Assignment{Active: true}}}
 }

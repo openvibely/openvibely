@@ -222,7 +222,6 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 		return err
 	}
 	if c.Provider == "email" && n.mail.startAllowed() {
-		n.mail.stopAdoptedMailbox(c)
 		return r.ReloadConnections(ctx)
 	}
 	return nil

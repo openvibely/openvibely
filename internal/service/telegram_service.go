@@ -88,7 +88,7 @@ type TelegramService struct {
 	usageAnalyticsSvc                    *UsageAnalyticsService
 	upcomingSvc                          *UpcomingService
 	channelMessageRouter                 *ChannelMessageRouter
-	emailStatus                          func(context.Context) EmailConnectionStatus
+	emailStatus                          func(context.Context, string) EmailConnectionStatus
 	emailAuthRepo                        persistence.EmailAuthStore
 	webhookRepo                          persistence.WebhookStore
 	taskGoalSvc                          *TaskGoalService
@@ -271,7 +271,7 @@ func (s *TelegramService) SetChannelMessageRouter(router *ChannelMessageRouter) 
 	s.channelMessageRouter = router
 }
 
-func (s *TelegramService) SetEmailStatusProvider(provider func(context.Context) EmailConnectionStatus) {
+func (s *TelegramService) SetEmailStatusProvider(provider func(context.Context, string) EmailConnectionStatus) {
 	s.emailStatus = provider
 }
 

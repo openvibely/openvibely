@@ -22,7 +22,7 @@ func TestLocalPausedChannelsDoNotStart(t *testing.T) {
 	require.NoError(t, discord.Start())
 	email := &EmailService{}
 	email.SetStartGate(gate)
-	require.NoError(t, email.Start())
+	require.False(t, email.startAllowed())
 	telegram := &TelegramService{}
 	telegram.SetStartGate(gate)
 	telegram.Start()

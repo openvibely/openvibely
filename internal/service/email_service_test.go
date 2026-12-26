@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -196,8 +195,8 @@ func newEmailPollReceiptTestHarness(t *testing.T) *emailPollReceiptTestHarness {
 	attachmentRepo := env.Attachments
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, NewTaskService(taskRepo, attachmentRepo, nil), llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, NewTaskService(taskRepo, attachmentRepo, nil), llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
+	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, emailSenderProjectRepo)
 	svc.SetThreadInputRepo(threadInputRepo)
 	svc.SetChannelChatRunner(func(context.Context, ChannelChatRunRequest) {})
 	receipts := &countingEmailInboundReceiptStore{inner: env.EmailInboundReceipts}
@@ -253,7 +252,7 @@ func TestEmailPollOncePreservesFilteringAndAcknowledgement(t *testing.T) {
 				messageWithHeaders(6, "empty", "user@example.com", "user@example.com", "", ""),
 				messageWithHeaders(7, "ordinary", "user@example.com", "user@example.com", "", "ordinary body"),
 			)
-			svc := &EmailService{settingsRepo: settingsRepo}
+			svc := &EmailService{}
 			svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
 
 			counter.Reset()
@@ -623,7 +622,7 @@ func TestEmailPollOnceSkipsPostSuccessRecordAfterFirstTurnWithHandoff(t *testing
 
 func TestEmailPollOnceOptimizedSnapshotPreservesAuthorizedHandoffAndReceiptRecovery(t *testing.T) {
 	h := newEmailPollReceiptTestHarness(t)
-	require.NoError(t, h.svc.settingsRepo.Set(h.ctx, EmailSettingAddress, "old@example.com"))
+	require.NoError(t, h.env.Settings.Set(h.ctx, EmailSettingAddress, "old@example.com"))
 	client := newFakeEmailIMAPClient(
 		testIMAPMessageWithBody(1, "self", "BOT@example.com", "self body"),
 		testIMAPMessageWithBody(2, "authorized", "alice@example.com", "start a new chat"),
@@ -706,7 +705,9 @@ func TestEmailPollOnceMixedBatchRetriesRealTaskCreationFailure(t *testing.T) {
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, db.Schedules, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, nil)
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, db.Schedules, taskSvc, llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, db.Schedules, taskSvc, llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
+	require.NoError(t, db.EmailSenderProjects.SetSenderProject(ctx, "alice@example.com", project.ID))
+	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, db.EmailSenderProjects)
 	// Finish the first request so the second exercises task creation, not queueing.
 	svc.SetChannelChatRunner(func(ctx context.Context, req ChannelChatRunRequest) {
 		require.NoError(t, execRepo.Complete(ctx, req.ExecID, models.ExecCompleted, "done", "", 0, 0))
@@ -769,7 +770,9 @@ func TestEmailPollOnceMixedBatchRetriesRealQueueWriteFailure(t *testing.T) {
 	attachmentRepo := db.Attachments
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, db.Schedules, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, db.Schedules, NewTaskService(taskRepo, attachmentRepo, nil), llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, db.Schedules, NewTaskService(taskRepo, attachmentRepo, nil), llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
+	require.NoError(t, db.EmailSenderProjects.SetSenderProject(ctx, "alice@example.com", project.ID))
+	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, db.EmailSenderProjects)
 	svc.SetThreadInputRepo(threadInputRepo)
 	svc.SetChannelChatRunner(func(context.Context, ChannelChatRunRequest) {})
 	svc.SetEmailInboundReceiptRepo(db.EmailInboundReceipts)
@@ -1049,7 +1052,7 @@ func newEmailPollAddressSnapshotBenchmarkFixture(tb testing.TB, messageCount int
 		client:       newFakeEmailIMAPClient(emailPollSelfMessages(messageCount)...),
 		cfg:          EmailRuntimeConfig{Address: " Bot@Example.com ", IMAPHost: "imap.example.com"},
 	}
-	fixture.svc = &EmailService{settingsRepo: settingsRepo}
+	fixture.svc = &EmailService{}
 	fixture.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) {
 		return fixture.client, nil
 	}
@@ -1753,23 +1756,6 @@ func TestChannelChatIngressReportsTaskAndQueuePersistenceFailures(t *testing.T) 
 	})
 }
 
-func TestEmailService_ProcessIncomingUsesFreshNormalizedAddress(t *testing.T) {
-	env := teststores.New(t)
-	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingAddress, " Bot@Example.com "))
-	svc := &EmailService{settingsRepo: settingsRepo}
-
-	assert.True(t, svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "BOT@example.com", Body: "self"}), "normalized direct-call self filter must ignore the message")
-
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingAddress, "new@example.com"))
-	assert.False(t, svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "bot@example.com", Body: "not self anymore"}), "direct calls must use the fresh address snapshot")
-	assert.True(t, svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "NEW@EXAMPLE.COM", Body: "self again"}), "the new normalized address must be used")
-
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingAddress, ""))
-	assert.False(t, svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "new@example.com", Body: "removed"}), "removed settings must not leave a stale direct-call address")
-}
-
 func TestEmailProcessIncomingAcknowledgesIntentionalIgnores(t *testing.T) {
 	svc := &EmailService{}
 	assert.True(t, svc.ProcessIncoming(context.Background(), EmailInboundMessage{FromAddress: "noreply@example.com", Body: "automated"}))
@@ -1777,7 +1763,7 @@ func TestEmailProcessIncomingAcknowledgesIntentionalIgnores(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	require.NoError(t, projectRepo.Create(testOrgContext(t), &models.Project{Name: "Email"}))
-	svc = NewEmailService(nil, projectRepo, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, &TaskService{}, &LLMService{}, nil, env.EmailAuth, env.EmailTaskContexts)
+	svc = newFixtureEmailService(nil, projectRepo, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, &TaskService{}, &LLMService{}, nil, env.EmailAuth, env.EmailTaskContexts)
 	assert.True(t, svc.ProcessIncoming(context.Background(), EmailInboundMessage{FromAddress: "unauthorized@example.com", Subject: "request", Body: "hello"}))
 }
 
@@ -1798,8 +1784,8 @@ func TestEmailService_AuthorizationRequiresConfiguredSender(t *testing.T) {
 	emailSenderProjectRepo := env.EmailSenderProjects
 	project := &models.Project{Name: "Email Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
-	svc := NewEmailService(settingsRepo, projectRepo, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, emailAuthRepo, env.EmailTaskContexts)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, emailAuthRepo, env.EmailTaskContexts)
+	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, emailSenderProjectRepo)
 
 	assert.Empty(t, svc.resolveAuthorizedProject(ctx, "alice@example.com"))
 	require.NoError(t, emailAuthRepo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project.ID, EmailAddress: "Alice@Example.com", AddedBy: "test"}))
@@ -1868,56 +1854,6 @@ func TestDefaultEmailSendMailRejectsInjectedReplyHeaders(t *testing.T) {
 	assert.Empty(t, message.Header.Get("In-Reply-To"))
 	assert.Empty(t, message.Header.Get("References"))
 	assert.Empty(t, message.Header.Get("Bcc"))
-}
-
-func TestEmailService_ReplyPathsBoundReferenceChains(t *testing.T) {
-	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
-	paths := []struct {
-		name string
-		send func(*EmailService, models.Task)
-	}{
-		{name: "task completion to thread", send: func(svc *EmailService, _ models.Task) {
-			svc.SendTaskCompletionToThread(ctx, "alice@example.com", "<reply@example.com>", testEmailReferenceChain(80), "Question", "Task", "done", "")
-		}},
-		{name: "chat response", send: func(svc *EmailService, task models.Task) {
-			svc.SendChatResponse(ctx, task, "done", "")
-		}},
-		{name: "task completion notification", send: func(svc *EmailService, task models.Task) {
-			svc.SendTaskCompletionNotification(ctx, task, "done", "")
-		}},
-	}
-
-	for _, path := range paths {
-		t.Run(path.name, func(t *testing.T) {
-			env := teststores.New(t)
-
-			settingsRepo := env.Settings
-			for key, value := range map[string]string{EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret", EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com", EmailSettingSendResponses: "true"} {
-				require.NoError(t, settingsRepo.Set(ctx, key, value))
-			}
-			projectRepo := env.Projects
-			projects, err := projectRepo.List(ctx)
-			require.NoError(t, err)
-			task := models.Task{ProjectID: projects[0].ID, Title: "Email task", Prompt: "request", Category: models.CategoryActive, Status: models.StatusCompleted, CreatedVia: models.TaskOriginEmail}
-			require.NoError(t, env.Tasks.Create(ctx, &task))
-			contextRepo := env.EmailTaskContexts
-			require.NoError(t, contextRepo.Upsert(ctx, &models.EmailTaskContext{TaskID: task.ID, EmailFrom: "alice@example.com", EmailMessageID: "<reply@example.com>", EmailReferences: testEmailReferenceChain(80), EmailSubject: "Question"}))
-			svc := NewEmailService(settingsRepo, projectRepo, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, contextRepo)
-			var inReplyTo, references string
-			svc.sendMail = func(_ context.Context, _ EmailRuntimeConfig, _, _, _, _, gotInReplyTo, gotReferences string) error {
-				inReplyTo, references = gotInReplyTo, gotReferences
-				return nil
-			}
-
-			path.send(svc, task)
-			ids := strings.Fields(references)
-			require.NotEmpty(t, ids)
-			assert.LessOrEqual(t, len(ids), 32)
-			assert.Equal(t, "<thread-000@example.com>", ids[0])
-			assert.Equal(t, "<reply@example.com>", ids[len(ids)-1])
-			assert.Equal(t, "<reply@example.com>", inReplyTo)
-		})
-	}
 }
 
 func testEmailReferenceChain(count int) string {
@@ -2025,8 +1961,8 @@ func TestEmailService_UsesThreadScopedSessionForInReplyToOnlyActiveChatAndHistor
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
 	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
+	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, emailSenderProjectRepo)
 	threadInputRepo := env.ThreadInputs
 	svc.SetThreadInputRepo(threadInputRepo)
 	var runReq ChannelChatRunRequest
@@ -2083,8 +2019,8 @@ func TestEmailService_UsesOutboundResponseIDForActiveChatQueue(t *testing.T) {
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
 	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
+	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, emailSenderProjectRepo)
 	threadInputRepo := env.ThreadInputs
 	svc.SetThreadInputRepo(threadInputRepo)
 	var runReq ChannelChatRunRequest
@@ -2135,8 +2071,8 @@ func TestEmailService_UsesOutboundResponseIDForCompletedHistory(t *testing.T) {
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
 	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
+	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, emailSenderProjectRepo)
 	svc.SetThreadInputRepo(env.ThreadInputs)
 	var runReq ChannelChatRunRequest
 	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { runReq = req })
@@ -2191,8 +2127,8 @@ func TestEmailService_QueuesBehindProjectChatAcrossSessions(t *testing.T) {
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
 	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
+	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, emailSenderProjectRepo)
 	svc.SetThreadInputRepo(env.ThreadInputs)
 	var runReq ChannelChatRunRequest
 	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { runReq = req })
@@ -2218,53 +2154,10 @@ func TestEmailService_QueuesBehindProjectChatAcrossSessions(t *testing.T) {
 	require.Equal(t, "<new@example.com>", pending[2].EmailMessageID)
 }
 
-func TestEmailService_SendResponsesDisabledSkipsReplies(t *testing.T) {
-	env := teststores.New(t)
-	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingAddress, "bot@example.com"))
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingPassword, "secret"))
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingIMAPHost, "imap.example.com"))
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingSMTPHost, "smtp.example.com"))
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingSendResponses, "false"))
-	svc := NewEmailService(settingsRepo, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, env.EmailTaskContexts)
-	called := false
-	svc.sendMail = func(context.Context, EmailRuntimeConfig, string, string, string, string, string, string) error {
-		called = true
-		return nil
-	}
-	svc.SendTaskCompletionToThread(ctx, "alice@example.com", "<m@example.com>", "", "Question", "Task", "ok", "")
-	assert.False(t, called)
-}
-
-func TestEmailService_SendTaskCompletionPreservesThreading(t *testing.T) {
-	env := teststores.New(t)
-	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-	settingsRepo := env.Settings
-	for k, v := range map[string]string{EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret", EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com", EmailSettingSendResponses: "true"} {
-		require.NoError(t, settingsRepo.Set(ctx, k, v))
-	}
-	svc := NewEmailService(settingsRepo, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, env.EmailTaskContexts)
-	var gotTo, gotSubject, gotInReplyTo, gotRefs string
-	svc.sendMail = func(_ context.Context, _ EmailRuntimeConfig, to, subject, body, messageID, inReplyTo, references string) error {
-		gotTo, gotSubject, gotInReplyTo, gotRefs = to, subject, inReplyTo, references
-		assert.Contains(t, body, "Task completed")
-		return nil
-	}
-	svc.SendTaskCompletionToThread(ctx, "alice@example.com", "<m@example.com>", "<root@example.com>", "Question", "Task", "done", "")
-	assert.Equal(t, "alice@example.com", gotTo)
-	assert.Equal(t, "Re: Question", gotSubject)
-	assert.Equal(t, "<m@example.com>", gotInReplyTo)
-	assert.Equal(t, "<root@example.com> <m@example.com>", gotRefs)
-}
-
 func TestEmailService_SendChatResponseRecordsOutboundMessageRef(t *testing.T) {
 	env := teststores.New(t)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := env.Settings
-	for k, v := range map[string]string{EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret", EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com", EmailSettingSendResponses: "true"} {
-		require.NoError(t, settingsRepo.Set(ctx, k, v))
-	}
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Email Outbound Alias Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -2274,323 +2167,20 @@ func TestEmailService_SendChatResponseRecordsOutboundMessageRef(t *testing.T) {
 	contextRepo := env.EmailTaskContexts
 	sessionKey := "email:alice@example.com:<root@example.com>"
 	require.NoError(t, contextRepo.Upsert(ctx, &models.EmailTaskContext{TaskID: task.ID, EmailFrom: "alice@example.com", EmailMessageID: "<root@example.com>", EmailSubject: "Root", EmailSessionKey: sessionKey}))
-	svc := NewEmailService(settingsRepo, projectRepo, env.LLMConfigs, taskRepo, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, contextRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, env.LLMConfigs, taskRepo, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, contextRepo)
 	var outboundMessageID string
 	svc.sendMail = func(_ context.Context, _ EmailRuntimeConfig, _, _, _, messageID, _, _ string) error {
 		outboundMessageID = messageID
 		return nil
 	}
 
-	svc.SendChatResponse(ctx, task, "done", "")
+	cfg := EmailRuntimeConfig{Address: "bot@example.com", Password: "secret", IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com"}
+	require.NoError(t, svc.sendReply(ctx, cfg, "alice@example.com", "Root", "done", "<root@example.com>", "<root@example.com>", project.ID, sessionKey))
 
 	require.NotEmpty(t, outboundMessageID)
 	resolved, err := contextRepo.ResolveOutboundMessageSessionKey(ctx, project.ID, "ALICE@example.com", outboundMessageID)
 	require.NoError(t, err)
 	assert.Equal(t, sessionKey, resolved)
-}
-
-func TestEmailService_SendOutboundMessage_NewEmailUsesSMTPWithoutReplyHeaders(t *testing.T) {
-	env := teststores.New(t)
-	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-	settingsRepo := env.Settings
-	for k, v := range map[string]string{EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret", EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com"} {
-		require.NoError(t, settingsRepo.Set(ctx, k, v))
-	}
-	svc := NewEmailService(settingsRepo, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, env.EmailTaskContexts)
-	var gotTo, gotSubject, gotBody, gotInReplyTo, gotRefs string
-	svc.sendMail = func(_ context.Context, _ EmailRuntimeConfig, to, subject, body, messageID, inReplyTo, references string) error {
-		gotTo, gotSubject, gotBody, gotInReplyTo, gotRefs = to, subject, body, inReplyTo, references
-		return nil
-	}
-	res := svc.SendOutboundMessage(ctx, "Person <Person@Example.com>", "", "hello")
-	require.True(t, res.OK)
-	require.Equal(t, "person@example.com", gotTo)
-	require.Equal(t, "OpenVibely", gotSubject)
-	require.Equal(t, "hello", gotBody)
-	require.Empty(t, gotInReplyTo)
-	require.Empty(t, gotRefs)
-}
-
-func TestEmailService_OutboundPathsLoadOneCurrentSettingsSnapshot(t *testing.T) {
-	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
-	tests := []struct {
-		name string
-		send func(*EmailService, models.Task)
-	}{
-		{name: "direct outbound", send: func(svc *EmailService, _ models.Task) {
-			result := svc.SendOutboundMessage(ctx, "Person <person@example.com>", "Notice", "body")
-			require.True(t, result.OK, result.Error)
-		}},
-		{name: "thread reply", send: func(svc *EmailService, _ models.Task) {
-			svc.SendTaskCompletionToThread(ctx, "person@example.com", "<message@example.com>", "<root@example.com>", "Question", "Task", "done", "")
-		}},
-		{name: "chat reply", send: func(svc *EmailService, task models.Task) {
-			svc.SendChatResponse(ctx, task, "done", "")
-		}},
-		{name: "task notification", send: func(svc *EmailService, task models.Task) {
-			svc.SendTaskCompletionNotification(ctx, task, "done", "")
-		}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			db := teststores.New(t, teststores.WithIOCounting())
-
-			settingsRepo := db.Settings
-			for key, value := range map[string]string{
-				EmailSettingProvider: EmailProviderCustom, EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret",
-				EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com", EmailSettingSMTPPort: "2525", EmailSettingSendResponses: "true",
-			} {
-				require.NoError(t, settingsRepo.Set(ctx, key, value))
-			}
-			projectRepo := db.Projects
-			projects, err := projectRepo.List(ctx)
-			require.NoError(t, err)
-			require.NotEmpty(t, projects)
-			taskRepo := db.Tasks
-			task := models.Task{ProjectID: projects[0].ID, Title: "Email task", Prompt: "request", Category: models.CategoryActive, Status: models.StatusCompleted, CreatedVia: models.TaskOriginEmail}
-			require.NoError(t, taskRepo.Create(ctx, &task))
-			contextRepo := db.EmailTaskContexts
-			require.NoError(t, contextRepo.Upsert(ctx, &models.EmailTaskContext{TaskID: task.ID, EmailFrom: "person@example.com", EmailMessageID: "<message@example.com>", EmailReferences: "<root@example.com>", EmailSubject: "Question"}))
-			svc := NewEmailService(settingsRepo, projectRepo, db.LLMConfigs, taskRepo, db.Executions, db.Schedules, nil, nil, nil, db.EmailAuth, contextRepo)
-
-			db.IO.Reset()
-			db.IO.SetEnabled(true)
-			var smtpCalls atomic.Int64
-			svc.sendMail = func(_ context.Context, cfg EmailRuntimeConfig, to, subject, body, messageID, inReplyTo, references string) error {
-				smtpCalls.Add(1)
-				assert.Equal(t, "smtp.example.com", cfg.SMTPHost)
-				assert.Equal(t, 2525, cfg.SMTPPort)
-				assert.Equal(t, "person@example.com", to)
-				if tt.name != "direct outbound" {
-					assert.Equal(t, "Re: Question", subject)
-					assert.Equal(t, "<message@example.com>", inReplyTo)
-					assert.Equal(t, "<root@example.com> <message@example.com>", references)
-				}
-				return nil
-			}
-
-			tt.send(svc, task)
-			assert.Equal(t, int64(1), smtpCalls.Load())
-			db.IO.SetEnabled(false)
-			assert.Equal(t, 1, db.IO.Snapshot().SettingsSnapshotReads)
-			assert.Zero(t, db.IO.Snapshot().SettingsSingleReads)
-		})
-	}
-}
-
-func TestEmailService_SettingsSnapshotsArePartialFreshAndPerOperation(t *testing.T) {
-	env := teststores.New(t)
-	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-	settingsRepo := env.Settings
-	for key, value := range map[string]string{
-		EmailSettingProvider: EmailProviderGmail,
-		EmailSettingAddress:  " Bot@Example.com ",
-		EmailSettingPassword: "abcd efgh ijkl mnop",
-	} {
-		require.NoError(t, settingsRepo.Set(ctx, key, value))
-	}
-	svc := NewEmailService(settingsRepo, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, env.EmailTaskContexts)
-	var configs []EmailRuntimeConfig
-	svc.sendMail = func(_ context.Context, cfg EmailRuntimeConfig, _, _, _, _, _, _ string) error {
-		configs = append(configs, cfg)
-		return nil
-	}
-
-	require.True(t, svc.SendOutboundMessage(ctx, "person@example.com", "first", "body").OK)
-	require.Len(t, configs, 1)
-	assert.Equal(t, "bot@example.com", configs[0].Address)
-	assert.Equal(t, "abcdefghijklmnop", configs[0].Password)
-	assert.Equal(t, "smtp.gmail.com", configs[0].SMTPHost)
-	assert.Equal(t, 587, configs[0].SMTPPort)
-	assert.Equal(t, 15*time.Second, configs[0].PollInterval)
-	assert.True(t, configs[0].SendResponses)
-	assert.False(t, configs[0].SkipAttachments)
-	assert.True(t, configs[0].MarkExistingSeenOnStart)
-
-	for key, value := range map[string]string{
-		EmailSettingProvider: EmailProviderCustom, EmailSettingPassword: "custom secret", EmailSettingIMAPHost: "imap.changed.example.com",
-		EmailSettingSMTPHost: "smtp.changed.example.com", EmailSettingIMAPPort: "1993", EmailSettingSMTPPort: "2465",
-	} {
-		require.NoError(t, settingsRepo.Set(ctx, key, value))
-	}
-	require.True(t, svc.SendOutboundMessage(ctx, "person@example.com", "second", "body").OK)
-	require.Len(t, configs, 2)
-	assert.Equal(t, EmailProviderCustom, configs[1].Provider)
-	assert.Equal(t, "custom secret", configs[1].Password)
-	assert.Equal(t, "imap.changed.example.com", configs[1].IMAPHost)
-	assert.Equal(t, 1993, configs[1].IMAPPort)
-	assert.Equal(t, "smtp.changed.example.com", configs[1].SMTPHost)
-	assert.Equal(t, 2465, configs[1].SMTPPort)
-
-	for _, key := range emailRuntimeSettingKeys {
-		require.NoError(t, settingsRepo.Set(ctx, key, ""))
-	}
-	removed := svc.SendOutboundMessage(ctx, "person@example.com", "third", "body")
-	assert.False(t, removed.OK)
-	assert.Contains(t, removed.Error, "not fully configured")
-	assert.Len(t, configs, 2, "removed settings must be visible without a stale SMTP handoff")
-}
-
-func TestEmailService_SettingsSnapshotHonorsCancellation(t *testing.T) {
-	env := teststores.New(t)
-	svc := NewEmailService(env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, env.EmailTaskContexts)
-	called := false
-	svc.sendMail = func(context.Context, EmailRuntimeConfig, string, string, string, string, string, string) error {
-		called = true
-		return nil
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	result := svc.SendOutboundMessage(ctx, "person@example.com", "subject", "body")
-	assert.False(t, result.OK)
-	assert.False(t, called)
-}
-
-func TestEmailService_SendOutboundMessage_ValidationAndMissingConfig(t *testing.T) {
-	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
-	env := teststores.New(t)
-	svc := NewEmailService(env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, env.EmailTaskContexts)
-	invalid := svc.SendOutboundMessage(ctx, "not-an-email", "Subject", "body")
-	require.False(t, invalid.OK)
-	require.Contains(t, invalid.Error, "invalid email recipient")
-	require.True(t, invalid.SafeToRetry)
-	missing := svc.SendOutboundMessage(ctx, "person@example.com", "Subject", "body")
-	require.False(t, missing.OK)
-	require.Contains(t, missing.Error, "email channel is not fully configured")
-	require.True(t, missing.SafeToRetry)
-}
-
-func BenchmarkEmailServiceSettingsBurst(b *testing.B) {
-	db := teststores.New(b, teststores.WithIOCounting())
-	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-	settingsRepo := db.Settings
-	for key, value := range map[string]string{
-		EmailSettingProvider: EmailProviderCustom, EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret",
-		EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com", EmailSettingSendResponses: "true",
-	} {
-		require.NoError(b, settingsRepo.Set(ctx, key, value))
-	}
-	svc := NewEmailService(settingsRepo, db.Projects, db.LLMConfigs, db.Tasks, db.Executions, db.Schedules, nil, nil, nil, db.EmailAuth, db.EmailTaskContexts)
-	svc.sendMail = func(context.Context, EmailRuntimeConfig, string, string, string, string, string, string) error {
-		return nil
-	}
-	db.IO.Reset()
-	db.IO.SetEnabled(true)
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		for n := 0; n < 100; n++ {
-			require.True(b, svc.SendOutboundMessage(ctx, "person@example.com", "Notice", "body").OK)
-		}
-		for n := 0; n < 100; n++ {
-			svc.SendTaskCompletionToThread(ctx, "person@example.com", "<message@example.com>", "<root@example.com>", "Question", "Task", "done", "")
-		}
-	}
-	b.StopTimer()
-	db.IO.SetEnabled(false)
-	stats := db.IO.Snapshot()
-	require.Equal(b, 200*b.N, stats.SettingsSnapshotReads)
-	require.Zero(b, stats.SettingsSingleReads)
-	b.ReportMetric(float64(stats.SettingsSnapshotReads)/float64(b.N), "settings_selects/op")
-}
-
-func BenchmarkEmailServiceSettingsContention(b *testing.B) {
-	const (
-		emailOperations  = 100
-		unrelatedQueries = 100
-	)
-	b.Run("current", func(b *testing.B) {
-		db := teststores.New(b)
-		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-		settingsRepo := db.Settings
-		for key, value := range map[string]string{
-			EmailSettingProvider: EmailProviderCustom, EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret",
-			EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com", EmailSettingSendResponses: "true",
-		} {
-			require.NoError(b, settingsRepo.Set(ctx, key, value))
-		}
-		svc := NewEmailService(settingsRepo, db.Projects, db.LLMConfigs, db.Tasks, db.Executions, db.Schedules, nil, nil, nil, db.EmailAuth, db.EmailTaskContexts)
-		var settingsSelects atomic.Int64
-		db.ObserveSettingsReads(func() { settingsSelects.Add(1) }, nil)
-		var smtpCalls atomic.Int64
-		svc.sendMail = func(context.Context, EmailRuntimeConfig, string, string, string, string, string, string) error {
-			smtpCalls.Add(1)
-			return nil
-		}
-
-		waits := make([]time.Duration, 0, b.N*unrelatedQueries)
-		totals := make([]time.Duration, 0, b.N)
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			acquired := make(chan struct{})
-			release := make(chan struct{})
-			var blockFirst sync.Once
-			db.ObserveSettingsReads(func() { settingsSelects.Add(1) }, func() { blockFirst.Do(func() { close(acquired); <-release }) })
-
-			iterationStart := time.Now()
-			emailDone := make(chan error, 1)
-			go func() {
-				for n := 0; n < emailOperations; n++ {
-					if n%2 == 0 {
-						result := svc.SendOutboundMessage(ctx, "person@example.com", "Notice", "body")
-						if !result.OK {
-							emailDone <- fmt.Errorf("direct outbound failed: %s", result.Error)
-							return
-						}
-					} else {
-						svc.SendTaskCompletionToThread(ctx, "person@example.com", "<message@example.com>", "<root@example.com>", "Question", "Task", "done", "")
-					}
-				}
-				emailDone <- nil
-			}()
-			<-acquired
-
-			waitCount := db.Contention().Reads.WaitCount
-			waitResults := make(chan time.Duration, unrelatedQueries)
-			var unrelated sync.WaitGroup
-			unrelated.Add(unrelatedQueries)
-			for n := 0; n < unrelatedQueries; n++ {
-				go func() {
-					defer unrelated.Done()
-					waitStart := time.Now()
-					_, err := db.Projects.GetIdentityByID(ctx, "default")
-					if err != nil {
-						b.Errorf("unrelated query failed: %v", err)
-					}
-					waitResults <- time.Since(waitStart)
-				}()
-			}
-			require.Eventually(b, func() bool {
-				return db.Contention().Reads.WaitCount >= waitCount+unrelatedQueries
-			}, time.Second, time.Millisecond, "all unrelated queries must queue behind acquired settings query")
-			close(release)
-			unrelated.Wait()
-			require.NoError(b, <-emailDone)
-			totals = append(totals, time.Since(iterationStart))
-			close(waitResults)
-			for wait := range waitResults {
-				waits = append(waits, wait)
-			}
-		}
-		b.StopTimer()
-		db.ObserveSettingsReads(nil, nil)
-		require.Equal(b, int64(b.N*emailOperations), smtpCalls.Load(), "every measured operation must reach the stubbed SMTP handoff")
-		expectedSettingsSelects := int64(b.N * emailOperations)
-		require.Equal(b, expectedSettingsSelects, settingsSelects.Load(), "measured service path must match the settings-read ledger")
-		b.ReportMetric(float64(settingsSelects.Load())/float64(b.N), "settings_selects/op")
-		sort.Slice(waits, func(i, j int) bool { return waits[i] < waits[j] })
-		sort.Slice(totals, func(i, j int) bool { return totals[i] < totals[j] })
-		if len(waits) > 0 {
-			b.ReportMetric(float64(waits[len(waits)/2].Nanoseconds()), "median_wait_ns")
-			b.ReportMetric(float64(waits[(len(waits)-1)*95/100].Nanoseconds()), "p95_wait_ns")
-		}
-		if len(totals) > 0 {
-			b.ReportMetric(float64(totals[len(totals)/2].Nanoseconds()), "median_total_ns")
-			b.ReportMetric(float64(totals[(len(totals)-1)*95/100].Nanoseconds()), "p95_total_ns")
-		}
-	})
 }
 
 func TestEmailProviderSettingsAndHelpers(t *testing.T) {
@@ -2631,438 +2221,6 @@ func TestEmailProviderSettingsAndHelpers(t *testing.T) {
 	require.True(t, emailIncomingAttachmentsRequireVision([]EmailInboundAttachment{{ContentType: "application/octet-stream"}}))
 	require.True(t, emailIncomingAttachmentsRequireVision([]EmailInboundAttachment{{ContentType: ""}}))
 	require.False(t, emailIncomingAttachmentsRequireVision([]EmailInboundAttachment{{ContentType: "text/plain"}}))
-}
-
-func TestEmailServiceLifecycleStatusWithConfigLoader(t *testing.T) {
-	ctx := context.Background()
-	svc := &EmailService{}
-	svc.configLoader = func(context.Context) (EmailRuntimeConfig, error) {
-		return EmailRuntimeConfig{}, nil
-	}
-	require.NoError(t, svc.Start())
-	require.False(t, svc.IsRunning())
-	require.Equal(t, EmailConnectionStatus{}, svc.GetConnectionStatus(ctx))
-	require.ErrorContains(t, svc.TestConnection(ctx), "email channel is not fully configured")
-	require.NoError(t, svc.ReloadFromSettings(ctx))
-	svc.Stop()
-
-	svc.configLoader = func(context.Context) (EmailRuntimeConfig, error) {
-		return EmailRuntimeConfig{Provider: EmailProviderCustom, Address: "bot@example.com", Password: "secret", IMAPHost: "imap.example.com", IMAPPort: 993, SMTPHost: "smtp.example.com", SMTPPort: 587}, nil
-	}
-	svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) {
-		return &fakeEmailIMAPClient{}, nil
-	}
-	require.NoError(t, svc.TestConnection(ctx))
-	status := svc.GetConnectionStatus(ctx)
-	require.True(t, status.Configured)
-	require.Equal(t, "bot@example.com", status.Address)
-	require.Equal(t, "imap.example.com", status.IMAPHost)
-	require.Equal(t, 993, status.IMAPPort)
-}
-
-func TestEmailServiceReloadFromSettingsUsesNewPollSnapshot(t *testing.T) {
-	oldConfig := EmailRuntimeConfig{
-		Provider:                EmailProviderCustom,
-		Address:                 "old@example.com",
-		Password:                "old-secret",
-		IMAPHost:                "imap.example.com",
-		SMTPHost:                "smtp.example.com",
-		PollInterval:            time.Hour,
-		MarkExistingSeenOnStart: false,
-	}
-	newConfig := oldConfig
-	newConfig.Address = "new@example.com"
-	newConfig.Password = "new-secret"
-	removedConfig := EmailRuntimeConfig{}
-
-	var loadCalls atomic.Int32
-	observedAddresses := make(chan string, 4)
-	oldClient := newFakeEmailIMAPClient(testIMAPMessageWithBody(1, "old self", "old@example.com", "old body"))
-	newClient := newFakeEmailIMAPClient(testIMAPMessageWithBody(1, "new self", "new@example.com", "new body"))
-	svc := &EmailService{}
-	svc.configLoader = func(context.Context) (EmailRuntimeConfig, error) {
-		switch loadCalls.Add(1) {
-		case 1:
-			return oldConfig, nil
-		case 2:
-			return newConfig, nil
-		default:
-			return removedConfig, nil
-		}
-	}
-	svc.connectIMAP = func(_ context.Context, cfg EmailRuntimeConfig) (emailIMAPClient, error) {
-		observedAddresses <- cfg.Address
-		switch cfg.Address {
-		case oldConfig.Address:
-			return oldClient, nil
-		case newConfig.Address:
-			return newClient, nil
-		default:
-			return newFakeEmailIMAPClient(), nil
-		}
-	}
-
-	require.NoError(t, svc.Start())
-	defer svc.Stop()
-	select {
-	case address := <-observedAddresses:
-		require.Equal(t, "old@example.com", address)
-	case <-time.After(time.Second):
-		t.Fatal("initial poll did not observe the loaded address")
-	}
-	require.Eventually(t, func() bool {
-		seen := oldClient.seenIDs()
-		return len(seen) == 1 && seen[0] == 1
-	}, time.Second, time.Millisecond, "initial poll must filter using its loaded address snapshot")
-
-	require.NoError(t, svc.ReloadFromSettings(context.Background()))
-	select {
-	case address := <-observedAddresses:
-		require.Equal(t, "new@example.com", address)
-	case <-time.After(time.Second):
-		t.Fatal("reloaded poll did not observe the new address")
-	}
-	require.Eventually(t, func() bool {
-		seen := newClient.seenIDs()
-		return len(seen) == 1 && seen[0] == 1
-	}, time.Second, time.Millisecond, "reloaded poll must filter using the new address snapshot")
-
-	require.NoError(t, svc.ReloadFromSettings(context.Background()))
-	assert.False(t, svc.IsRunning(), "removing the address must stop the poller instead of retaining the prior snapshot")
-}
-
-func TestEmailServiceStopFencesBlockedPoll(t *testing.T) {
-	h := newEmailPollReceiptTestHarness(t)
-	cfg := EmailRuntimeConfig{
-		Provider:     EmailProviderCustom,
-		Address:      "old@example.com",
-		Password:     "old-secret",
-		IMAPHost:     "imap.example.com",
-		SMTPHost:     "smtp.example.com",
-		PollInterval: time.Hour,
-	}
-	client := newBlockingEmailIMAPClient(testIMAPMessageWithBody(1, "old message", "alice@example.com", "old body"))
-	h.svc.configLoader = func(context.Context) (EmailRuntimeConfig, error) { return cfg, nil }
-	h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
-	require.Nil(t, h.svc.processIncomingMessageFn)
-
-	require.NoError(t, h.svc.Start())
-	run := h.svc.pollRun
-	select {
-	case <-client.fetchStarted:
-	case <-time.After(time.Second):
-		t.Fatal("poll did not reach the blocking IMAP fetch")
-	}
-
-	h.svc.Stop()
-	close(client.releaseFetch)
-	select {
-	case <-run.done:
-	case <-time.After(time.Second):
-		t.Fatal("stopped poll did not exit after the blocked IMAP operation was released")
-	}
-
-	tasks, err := h.taskRepo.ListByProject(h.ctx, h.project.ID, "")
-	require.NoError(t, err)
-	assert.Empty(t, tasks, "a poll released after Stop must not create a task")
-	assert.Zero(t, h.receipts.recordCalls, "a stale poll must not record a receipt")
-	assert.Zero(t, h.receipts.withHandoffCalls, "a stale poll must not record a durable handoff")
-	assert.Zero(t, client.storeCallCount(), "a stale poll must not acknowledge the message")
-	assert.Empty(t, client.seenIDs())
-}
-
-func TestEmailServiceReloadFencesBlockedPreviousAccount(t *testing.T) {
-	oldConfig := EmailRuntimeConfig{
-		Provider:     EmailProviderCustom,
-		Address:      "old@example.com",
-		Password:     "old-secret",
-		IMAPHost:     "imap.example.com",
-		SMTPHost:     "smtp.example.com",
-		PollInterval: time.Hour,
-	}
-	newConfig := oldConfig
-	newConfig.Address = "new@example.com"
-	newConfig.Password = "new-secret"
-	oldClient := newBlockingEmailIMAPClient(testIMAPMessageWithBody(1, "old account", "alice@example.com", "old body"))
-	newClient := newFakeEmailIMAPClient(testIMAPMessageWithBody(1, "new account", "alice@example.com", "new body"))
-	var loadCalls atomic.Int32
-	processed := make(chan string, 2)
-	svc := &EmailService{}
-	svc.configLoader = func(context.Context) (EmailRuntimeConfig, error) {
-		if loadCalls.Add(1) == 1 {
-			return oldConfig, nil
-		}
-		return newConfig, nil
-	}
-	svc.connectIMAP = func(_ context.Context, cfg EmailRuntimeConfig) (emailIMAPClient, error) {
-		if cfg.Address == oldConfig.Address {
-			return oldClient, nil
-		}
-		return newClient, nil
-	}
-	svc.processIncomingMessageFn = func(_ context.Context, msg EmailInboundMessage) bool {
-		processed <- msg.Subject
-		return true
-	}
-
-	require.NoError(t, svc.Start())
-	oldRun := svc.pollRun
-	select {
-	case <-oldClient.fetchStarted:
-	case <-time.After(time.Second):
-		t.Fatal("old poll did not reach the blocking IMAP fetch")
-	}
-
-	require.NoError(t, svc.ReloadFromSettings(context.Background()))
-	select {
-	case subject := <-processed:
-		require.Equal(t, "new account", subject, "the replacement poll must use the new account")
-	case <-time.After(time.Second):
-		t.Fatal("replacement poll did not process the new account")
-	}
-
-	// The replacement poll acknowledges after handing off the message; wait for that before
-	// Stop cancels it, or a slow runner can stop the poll between handoff and acknowledgement.
-	require.Eventually(t, func() bool { return newClient.storeCallCount() == 1 }, 5*time.Second, 10*time.Millisecond,
-		"the replacement poll should acknowledge its handled message")
-
-	close(oldClient.releaseFetch)
-	select {
-	case <-oldRun.done:
-	case <-time.After(time.Second):
-		t.Fatal("old poll did not exit after the blocked IMAP operation was released")
-	}
-	svc.Stop()
-
-	assert.Empty(t, processed, "the superseded poll must not hand off its old-account message")
-	assert.Zero(t, oldClient.storeCallCount(), "the superseded poll must not acknowledge its old-account message")
-	assert.Empty(t, oldClient.seenIDs())
-	assert.Equal(t, 1, newClient.storeCallCount(), "the replacement poll should acknowledge its handled message")
-	assert.Equal(t, []uint32{1}, newClient.seenIDs())
-}
-
-func TestEmailServiceRemovalFencesBlockedPoll(t *testing.T) {
-	env := teststores.New(t)
-	cfg := EmailRuntimeConfig{
-		Provider:     EmailProviderCustom,
-		Address:      "old@example.com",
-		Password:     "old-secret",
-		IMAPHost:     "imap.example.com",
-		SMTPHost:     "smtp.example.com",
-		PollInterval: time.Hour,
-	}
-	client := newBlockingEmailIMAPClient(testIMAPMessageWithBody(1, "removed account", "alice@example.com", "old body"))
-	receipts := &countingEmailInboundReceiptStore{inner: env.EmailInboundReceipts}
-	var processed atomic.Int32
-	svc := &EmailService{emailInboundReceiptStore: receipts}
-	svc.configLoader = func(context.Context) (EmailRuntimeConfig, error) { return cfg, nil }
-	svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
-	svc.processIncomingMessageFn = func(context.Context, EmailInboundMessage) bool {
-		processed.Add(1)
-		return true
-	}
-
-	require.NoError(t, svc.Start())
-	run := svc.pollRun
-	select {
-	case <-client.fetchStarted:
-	case <-time.After(time.Second):
-		t.Fatal("poll did not reach the blocking IMAP fetch")
-	}
-
-	// handleEmailRemove stops the service before clearing the persisted settings.
-	svc.Stop()
-	close(client.releaseFetch)
-	select {
-	case <-run.done:
-	case <-time.After(time.Second):
-		t.Fatal("removed poll did not exit after the blocked IMAP operation was released")
-	}
-
-	assert.Zero(t, processed.Load(), "removing email must not hand off the old mailbox message")
-	assert.Zero(t, receipts.recordCalls, "removing email must not record a receipt")
-	assert.Zero(t, client.storeCallCount(), "removing email must not acknowledge the old mailbox message")
-	assert.Empty(t, client.seenIDs())
-}
-func TestEmailServiceConcurrentStopWaitsForFence(t *testing.T) {
-	client := newBlockingEmailIMAPClient(testIMAPMessageWithBody(1, "in-flight message", "alice@example.com", "body"))
-	processingStarted := make(chan struct{})
-	releaseProcessing := make(chan struct{})
-	var processingOnce sync.Once
-	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(releaseProcessing) }) }
-	defer release()
-
-	svc := &EmailService{}
-	svc.configLoader = func(context.Context) (EmailRuntimeConfig, error) {
-		return EmailRuntimeConfig{Address: "old@example.com", Password: "secret", IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", PollInterval: time.Hour}, nil
-	}
-	svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
-	svc.processIncomingMessageFn = func(context.Context, EmailInboundMessage) bool {
-		processingOnce.Do(func() { close(processingStarted) })
-		<-releaseProcessing
-		return true
-	}
-
-	require.NoError(t, svc.Start())
-	select {
-	case <-client.fetchStarted:
-	case <-time.After(time.Second):
-		t.Fatal("poll did not reach the blocking IMAP fetch")
-	}
-	close(client.releaseFetch)
-	select {
-	case <-processingStarted:
-	case <-time.After(time.Second):
-		t.Fatal("poll did not reach the in-flight handoff")
-	}
-
-	firstStopDone := make(chan struct{})
-	go func() {
-		svc.Stop()
-		close(firstStopDone)
-	}()
-	select {
-	case <-client.terminateCalled:
-	case <-time.After(time.Second):
-		t.Fatal("first Stop did not fence the active run")
-	}
-
-	secondStopDone := make(chan struct{})
-	go func() {
-		svc.Stop()
-		close(secondStopDone)
-	}()
-
-	secondStopReturnedEarly := false
-	select {
-	case <-secondStopDone:
-		secondStopReturnedEarly = true
-	case <-time.After(100 * time.Millisecond):
-	}
-	release()
-
-	select {
-	case <-firstStopDone:
-	case <-time.After(time.Second):
-		t.Fatal("first Stop did not finish after the handoff was released")
-	}
-	select {
-	case <-secondStopDone:
-	case <-time.After(time.Second):
-		t.Fatal("second Stop did not finish after the first Stop completed")
-	}
-	assert.False(t, secondStopReturnedEarly, "a concurrent Stop must wait for the captured run fence")
-	assert.Zero(t, client.storeCallCount(), "the stopped run must not acknowledge the in-flight message")
-}
-
-func TestEmailServiceStartWaitsForConcurrentStopFence(t *testing.T) {
-	oldConfig := EmailRuntimeConfig{
-		Provider:     EmailProviderCustom,
-		Address:      "old@example.com",
-		Password:     "old-secret",
-		IMAPHost:     "imap.example.com",
-		SMTPHost:     "smtp.example.com",
-		PollInterval: time.Hour,
-	}
-	newConfig := oldConfig
-	newConfig.Address = "new@example.com"
-	newConfig.Password = "new-secret"
-	oldClient := newBlockingEmailIMAPClient(testIMAPMessageWithBody(1, "old account", "alice@example.com", "old body"))
-	newClient := newFakeEmailIMAPClient(testIMAPMessageWithBody(1, "new account", "alice@example.com", "new body"))
-	var loadCalls atomic.Int32
-	oldProcessingStarted := make(chan struct{})
-	releaseOldProcessing := make(chan struct{})
-	var oldProcessingOnce sync.Once
-	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(releaseOldProcessing) }) }
-	defer release()
-	newProcessingStarted := make(chan struct{})
-	var newProcessingOnce sync.Once
-
-	svc := &EmailService{}
-	svc.configLoader = func(context.Context) (EmailRuntimeConfig, error) {
-		if loadCalls.Add(1) == 1 {
-			return oldConfig, nil
-		}
-		return newConfig, nil
-	}
-	svc.connectIMAP = func(_ context.Context, cfg EmailRuntimeConfig) (emailIMAPClient, error) {
-		if cfg.Address == oldConfig.Address {
-			return oldClient, nil
-		}
-		return newClient, nil
-	}
-	svc.processIncomingMessageFn = func(_ context.Context, msg EmailInboundMessage) bool {
-		if msg.Subject == "old account" {
-			oldProcessingOnce.Do(func() { close(oldProcessingStarted) })
-			<-releaseOldProcessing
-		} else if msg.Subject == "new account" {
-			newProcessingOnce.Do(func() { close(newProcessingStarted) })
-		}
-		return true
-	}
-
-	require.NoError(t, svc.Start())
-	select {
-	case <-oldClient.fetchStarted:
-	case <-time.After(time.Second):
-		t.Fatal("old poll did not reach the blocking IMAP fetch")
-	}
-	close(oldClient.releaseFetch)
-	select {
-	case <-oldProcessingStarted:
-	case <-time.After(time.Second):
-		t.Fatal("old poll did not reach the in-flight handoff")
-	}
-
-	stopDone := make(chan struct{})
-	go func() {
-		svc.Stop()
-		close(stopDone)
-	}()
-	select {
-	case <-oldClient.terminateCalled:
-	case <-time.After(time.Second):
-		t.Fatal("Stop did not fence the old run")
-	}
-
-	startDone := make(chan error, 1)
-	go func() { startDone <- svc.Start() }()
-	startReturnedEarly := false
-	newProcessingReturnedEarly := false
-	select {
-	case err := <-startDone:
-		startReturnedEarly = true
-		require.NoError(t, err)
-	case <-newProcessingStarted:
-		newProcessingReturnedEarly = true
-	case <-time.After(100 * time.Millisecond):
-	}
-	release()
-
-	select {
-	case <-stopDone:
-	case <-time.After(time.Second):
-		t.Fatal("Stop did not finish after the old handoff was released")
-	}
-	if !startReturnedEarly {
-		select {
-		case err := <-startDone:
-			require.NoError(t, err)
-		case <-time.After(time.Second):
-			t.Fatal("replacement Start did not finish after Stop")
-		}
-	}
-	select {
-	case <-newProcessingStarted:
-	case <-time.After(time.Second):
-		t.Fatal("replacement poll did not process the new account")
-	}
-	assert.False(t, startReturnedEarly, "Start must wait for a concurrent Stop to finish fencing")
-	assert.False(t, newProcessingReturnedEarly, "replacement polling must not begin before the old fence completes")
-	assert.Zero(t, oldClient.storeCallCount(), "the fenced old run must not acknowledge its message")
-	svc.Stop()
 }
 
 func TestEmailService_CompleteExecutionUsesSharedChatPromotion(t *testing.T) {
@@ -3115,6 +2273,7 @@ func TestEmailServiceProcessIncomingPassesChannelRuntimeTools(t *testing.T) {
 
 	project := &models.Project{Name: "Email RT Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, emailSenderProjectRepo.SetSenderProject(ctx, "rt@example.com", project.ID))
 	require.NoError(t, emailAuthRepo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project.ID, EmailAddress: "rt@example.com", AddedBy: "test"}))
 
 	agent := &models.LLMConfig{Name: "Email Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}
@@ -3123,8 +2282,8 @@ func TestEmailServiceProcessIncomingPassesChannelRuntimeTools(t *testing.T) {
 	attachmentRepo := env.Attachments
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, nil)
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
+	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, emailSenderProjectRepo)
 	svc.SetThreadInputRepo(env.ThreadInputs)
 
 	var got ChannelChatRunRequest
@@ -3140,116 +2299,6 @@ func TestEmailServiceProcessIncomingPassesChannelRuntimeTools(t *testing.T) {
 	require.NotNil(t, got.RuntimeTools, "RuntimeTools must be non-nil for email channel turns")
 	require.NotEmpty(t, got.RuntimeTools.Definitions, "RuntimeTools must carry definitions")
 	require.NotNil(t, got.RuntimeTools.Executor, "RuntimeTools must have an executor")
-}
-
-// TestEmailServiceSwitchProjectViaRuntimeToolsPersists verifies that calling
-// switch_project through the channel RuntimeTools executor (built by buildEmailActionToolRuntime)
-// actually persists the sender's active project in the email_sender_projects table.
-func TestEmailServiceSwitchProjectViaRuntimeToolsPersists(t *testing.T) {
-	env := teststores.New(t)
-	ctx := testOrgContext(t)
-	settingsRepo := env.Settings
-	projectRepo := env.Projects
-	llmConfigRepo := env.LLMConfigs
-	taskRepo := env.Tasks
-	execRepo := env.Executions
-	emailAuthRepo := env.EmailAuth
-	emailTaskContextRepo := env.EmailTaskContexts
-	emailSenderProjectRepo := env.EmailSenderProjects
-
-	project1 := &models.Project{Name: "Default Email Project"}
-	project2 := &models.Project{Name: "Target Email Project"}
-	require.NoError(t, projectRepo.Create(ctx, project1))
-	require.NoError(t, projectRepo.Create(ctx, project2))
-	require.NoError(t, emailAuthRepo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project1.ID, EmailAddress: "alice@example.com", AddedBy: "test"}))
-
-	agent := &models.LLMConfig{Name: "Email Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}
-	require.NoError(t, llmConfigRepo.Create(ctx, agent))
-
-	attachmentRepo := env.Attachments
-	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
-	taskSvc := NewTaskService(taskRepo, attachmentRepo, nil)
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
-	svc.SetThreadInputRepo(env.ThreadInputs)
-
-	var got ChannelChatRunRequest
-	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { got = req })
-
-	svc.ProcessIncoming(ctx, EmailInboundMessage{
-		FromAddress: "alice@example.com",
-		Subject:     "Switch please",
-		Body:        "switch project",
-		MessageID:   "<alice-1@example.com>",
-	})
-
-	require.NotNil(t, got.RuntimeTools, "RuntimeTools must be non-nil for email channel turns")
-
-	// Call switch_project through the channel runtime executor.
-	result, handled, _, err := got.RuntimeTools.Executor(ctx, "switch_project", []byte(`{"project":"Target Email Project"}`))
-	require.NoError(t, err)
-	require.True(t, handled, "switch_project must be handled by email channel executor")
-	require.Contains(t, result, "Target Email Project", "result must mention the project")
-	require.Contains(t, result, "Future messages", "result must include same-turn semantics message")
-
-	// Verify the selection was persisted.
-	saved, err := emailSenderProjectRepo.GetSenderProject(ctx, "alice@example.com")
-	require.NoError(t, err)
-	require.Equal(t, project2.ID, saved, "switch_project must have persisted selection to email_sender_projects")
-}
-
-func TestEmailServiceSwitchProjectViaRuntimeToolsNormalizesDisplayNameSender(t *testing.T) {
-	env := teststores.New(t)
-	ctx := testOrgContext(t)
-	settingsRepo := env.Settings
-	projectRepo := env.Projects
-	llmConfigRepo := env.LLMConfigs
-	taskRepo := env.Tasks
-	execRepo := env.Executions
-	emailAuthRepo := env.EmailAuth
-	emailTaskContextRepo := env.EmailTaskContexts
-	emailSenderProjectRepo := env.EmailSenderProjects
-
-	project1 := &models.Project{Name: "Default Display Email Project"}
-	project2 := &models.Project{Name: "Target Display Email Project"}
-	require.NoError(t, projectRepo.Create(ctx, project1))
-	require.NoError(t, projectRepo.Create(ctx, project2))
-	require.NoError(t, emailAuthRepo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project1.ID, EmailAddress: "sender@example.test", AddedBy: "test"}))
-
-	agent := &models.LLMConfig{Name: "Email Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}
-	require.NoError(t, llmConfigRepo.Create(ctx, agent))
-
-	attachmentRepo := env.Attachments
-	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
-	taskSvc := NewTaskService(taskRepo, attachmentRepo, nil)
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
-	svc.SetThreadInputRepo(env.ThreadInputs)
-
-	var got ChannelChatRunRequest
-	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { got = req })
-
-	svc.ProcessIncoming(ctx, EmailInboundMessage{
-		FromAddress: "Test Sender <sender@example.test>",
-		Subject:     "Switch please",
-		Body:        "switch project",
-		MessageID:   "<james-display-1@example.com>",
-	})
-
-	require.NotNil(t, got.RuntimeTools, "RuntimeTools must be non-nil for email channel turns")
-
-	result, handled, _, err := got.RuntimeTools.Executor(ctx, "switch_project", []byte(`{"project":"Target Display Email Project"}`))
-	require.NoError(t, err)
-	require.True(t, handled, "switch_project must be handled by email channel executor")
-	require.Contains(t, result, "Target Display Email Project")
-	require.NotContains(t, result, "not authorized")
-
-	saved, err := emailSenderProjectRepo.GetSenderProject(ctx, "sender@example.test")
-	require.NoError(t, err)
-	require.Equal(t, project2.ID, saved, "selection must persist under normalized sender address")
-
-	resolved := svc.resolveAuthorizedProject(ctx, "Test Sender <sender@example.test>")
-	require.Equal(t, project2.ID, resolved, "future display-name messages must use the saved normalized sender project")
 }
 
 func buildEmailMultipartFixture(t *testing.T, png []byte, withAttachment bool) []byte {
@@ -3458,8 +2507,8 @@ func newEmailAttachmentTestServiceWithStores(t *testing.T, env *teststores.Env) 
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
+	svc := newFixtureEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
+	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, emailSenderProjectRepo)
 	threadInputRepo := env.ThreadInputs
 	svc.SetThreadInputRepo(threadInputRepo)
 	chatAttachmentRepo := env.ChatAttachments
@@ -3603,4 +2652,30 @@ func TestReadEmailParts_DecodesWindows1252BodyBeforeAttachment(t *testing.T) {
 	require.Equal(t, "Please review the café menu.", body)
 	require.Len(t, attachments, 1)
 	require.Equal(t, "menu.txt", attachments[0].FileName)
+}
+
+// Low-level MIME, receipt and queue fixtures run without a connection manager.
+func newFixtureEmailService(_ persistence.SettingsStore, projects persistence.ProjectStore, configs persistence.LLMConfigStore, tasks persistence.TaskStore, executions persistence.ExecutionStore, schedules persistence.ScheduleStore, taskSvc *TaskService, llm *LLMService, worker *WorkerService, auth persistence.EmailAuthStore, threads persistence.EmailTaskContextStore) *EmailService {
+	svc := NewEmailService(projects, configs, tasks, executions, schedules, taskSvc, llm, worker, threads)
+	svc.resolveFixtureProject = fixtureEmailProject(auth, nil)
+	return svc
+}
+func fixtureEmailProject(auth persistence.EmailAuthStore, selections persistence.EmailSenderProjectStore) func(context.Context, string) (string, bool, error) {
+	return func(ctx context.Context, sender string) (string, bool, error) {
+		ok, err := auth.IsAuthorized(ctx, "", sender)
+		if !ok || err != nil || selections == nil {
+			return "", false, err
+		}
+		id, err := selections.GetSenderProject(ctx, sender)
+		return id, id != "", err
+	}
+}
+func (s *EmailService) ProcessIncoming(ctx context.Context, msg EmailInboundMessage) bool {
+	if s.requiresVerifiedEmailIdentity() {
+		return false
+	}
+	if s.processIncomingMessageFn != nil {
+		return s.processIncomingMessageFn(ctx, msg)
+	}
+	return s.processIncomingMessageWithNormalizedSelfAddress(ctx, msg, "", "", "bot@example.com").handled
 }

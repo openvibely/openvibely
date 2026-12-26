@@ -206,26 +206,6 @@ func TestChannelCoreHTMXMutationsTriggerInPlaceChannelsRefresh(t *testing.T) {
 			path: "/channels/discord/remove",
 			form: base,
 		},
-		{
-			name: "email configure",
-			path: "/channels/email/configure",
-			form: func() url.Values {
-				form := base()
-				form.Set("email_provider", service.EmailProviderCustom)
-				form.Set("email_address", "bot@example.com")
-				form.Set("email_password", "app-password")
-				form.Set("email_imap_host", "imap.example.com")
-				form.Set("email_imap_port", "993")
-				form.Set("email_smtp_host", "smtp.example.com")
-				form.Set("email_smtp_port", "587")
-				return form
-			},
-		},
-		{
-			name: "email remove",
-			path: "/channels/email/remove",
-			form: base,
-		},
 	}
 
 	for _, tc := range tests {
@@ -474,23 +454,6 @@ func TestChannelRemovalResetsAllSettings(t *testing.T) {
 				service.DiscordSettingSendResponses: "",
 			},
 		},
-		{
-			name: "email",
-			path: "/channels/email/remove",
-			resets: map[string]string{
-				service.EmailSettingProvider:                "",
-				service.EmailSettingAddress:                 "",
-				service.EmailSettingPassword:                "",
-				service.EmailSettingIMAPHost:                "",
-				service.EmailSettingIMAPPort:                "",
-				service.EmailSettingSMTPHost:                "",
-				service.EmailSettingSMTPPort:                "",
-				service.EmailSettingPollIntervalSeconds:     "",
-				service.EmailSettingSendResponses:           "",
-				service.EmailSettingSkipAttachments:         "",
-				service.EmailSettingMarkExistingSeenOnStart: "",
-			},
-		},
 	}
 
 	for _, tc := range tests {
@@ -557,15 +520,6 @@ func TestChannelRemovalPreservesServiceLifecycleBehavior(t *testing.T) {
 				return func() bool { return called }
 			},
 		},
-		{
-			name: "email stop",
-			path: "/channels/email/remove",
-			setup: func(h *Handler) func() bool {
-				svc := &removalEmailService{}
-				h.SetEmailService(svc)
-				return func() bool { return svc.stopped }
-			},
-		},
 	}
 
 	for _, tc := range tests {
@@ -577,15 +531,6 @@ func TestChannelRemovalPreservesServiceLifecycleBehavior(t *testing.T) {
 			assert.True(t, wasCalled())
 		})
 	}
-}
-
-type removalEmailService struct {
-	EmailServiceProvider
-	stopped bool
-}
-
-func (s *removalEmailService) Stop() {
-	s.stopped = true
 }
 
 func TestChannelRemovalSettingFailureDoesNotReportSuccess(t *testing.T) {
@@ -609,7 +554,6 @@ func TestChannelRemovalSettingFailureDoesNotReportSuccess(t *testing.T) {
 			},
 		},
 		{name: "discord fallback", path: "/channels/discord/remove", firstKey: service.DiscordSettingBotToken, failKey: service.DiscordSettingBotUserID},
-		{name: "email", path: "/channels/email/remove", firstKey: service.EmailSettingProvider, failKey: service.EmailSettingAddress},
 	}
 
 	for _, tc := range tests {

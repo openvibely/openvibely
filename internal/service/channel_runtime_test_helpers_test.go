@@ -53,7 +53,7 @@ func (s *TelegramService) cachedTelegramActiveProject(userID int64) (string, boo
 }
 
 func (s *EmailService) resolveAuthorizedProject(ctx context.Context, sender string) string {
-	projectID, _, _ := s.resolveAuthorizedProjectForInbound(ctx, sender)
+	projectID, _, _ := s.resolveFixtureProject(ctx, sender)
 	return projectID
 }
 

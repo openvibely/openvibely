@@ -30,7 +30,6 @@ func TestChannelConnectionIdentityBeforeCredentialUse(t *testing.T) {
 	cancelled := false
 	discord := &DiscordService{settingsRepo: settings, workerSvc: worker, running: true, cancel: func() { cancelled = true }}
 	slack := &SlackService{settingsRepo: settings, workerSvc: worker}
-	email := &EmailService{settingsRepo: settings, workerSvc: worker}
 	require.NoError(t, env.Settings.Set(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), DiscordSettingBotToken, "preserved"))
 	org := NewOrganizationService(env.Organizations, "secret")
 	invite, err := org.Invite(ctx, models.BootstrapUserID, "admin")
@@ -42,7 +41,6 @@ func TestChannelConnectionIdentityBeforeCredentialUse(t *testing.T) {
 		require.ErrorIs(t, discord.Disconnect(caller), authz.ErrDenied)
 		require.ErrorIs(t, discord.TestConnection(caller), authz.ErrDenied)
 		require.ErrorIs(t, slack.TestConnection(caller), authz.ErrDenied)
-		require.ErrorIs(t, email.TestConnection(caller), authz.ErrDenied)
 		require.Zero(t, settings.reads)
 		require.False(t, cancelled)
 		token, err := env.Settings.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), DiscordSettingBotToken)
@@ -52,7 +50,6 @@ func TestChannelConnectionIdentityBeforeCredentialUse(t *testing.T) {
 	require.NoError(t, env.Organizations.ChangeMember(ctx, models.BootstrapUserID, actor.UserID, "admin", false))
 	require.NoError(t, env.Organizations.ChangeMember(ctx, models.BootstrapUserID, actor.UserID, "admin", true))
 	removed := models.WithPrincipal(ctx, actor.Principal)
-	require.ErrorIs(t, email.TestConnection(removed), authz.ErrDenied)
 	require.ErrorIs(t, slack.TestConnection(removed), authz.ErrDenied)
 	require.ErrorIs(t, discord.TestConnection(removed), authz.ErrDenied)
 	require.Zero(t, settings.reads)
@@ -62,5 +59,4 @@ func TestChannelConnectionIdentityBeforeCredentialUse(t *testing.T) {
 	// With no token configured, auth-off reaches normal validation, not a denial.
 	require.ErrorContains(t, discord.TestConnection(ctx), "not configured")
 	require.Positive(t, settings.reads)
-	require.ErrorContains(t, email.TestConnection(ctx), "not fully configured")
 }

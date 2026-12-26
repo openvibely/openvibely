@@ -12,15 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type removalEmailRuntime struct {
-	EmailServiceProvider
-	stop func()
-}
-
-func (s *removalEmailRuntime) Stop() { s.stop() }
-
 func TestChannelRemovalFailurePreservesCredentialsAndRuntime(t *testing.T) {
-	for _, provider := range []string{"github", "slack", "discord", "email"} {
+	for _, provider := range []string{"github", "slack", "discord"} {
 		for _, failure := range []string{"storage", "revocation"} {
 			t.Run(provider+"/"+failure, func(t *testing.T) {
 				h, e, _, stores := setupTestHandlerWithStores(t)
@@ -41,7 +34,6 @@ func TestChannelRemovalFailurePreservesCredentialsAndRuntime(t *testing.T) {
 				h.SetGitHubService(&fakeGitHubService{disconnectFn: disconnect})
 				h.SetSlackService(&fakeSlackService{disconnectFn: disconnect})
 				h.SetDiscordService(&fakeDiscordService{disconnectFn: disconnect})
-				h.emailService = &removalEmailRuntime{stop: func() { calls++ }}
 				wrapper := &removalConfigurationStore{SettingsStore: stores.Settings}
 				if failure == "storage" {
 					wrapper.failure = errors.New("storage unavailable")

@@ -101,7 +101,6 @@ type Handler struct {
 	liveLimits                 livelimits.Limits
 	telegramService            *service.TelegramService
 	xAccounts                  *service.XAccounts
-	emailService               EmailServiceProvider
 	telegramAuthRepo           persistence.TelegramAuthStore
 	telegramUserProjectRepo    persistence.TelegramUserProjectStore
 	slackAuthRepo              persistence.SlackAuthStore
@@ -221,20 +220,8 @@ type SlackServiceProvider interface {
 	TestConnection(ctx context.Context) error
 }
 
-type EmailServiceProvider interface {
-	Start() error
-	Stop()
-	IsRunning() bool
-	ReloadFromSettings(ctx context.Context) error
-	TestConnection(ctx context.Context) error
-	GetConnectionStatus(ctx context.Context) service.EmailConnectionStatus
-	SendTaskCompletionToThread(ctx context.Context, to, inboundMessageID, references, subject, taskTitle, output, errMsg string)
-	SendChatResponse(ctx context.Context, task models.Task, output, errMsg string)
-	SendTaskCompletionNotification(ctx context.Context, task models.Task, output, errMsg string)
-}
-
 type channelEmailStatusProviderSetter interface {
-	SetEmailStatusProvider(func(context.Context) service.EmailConnectionStatus)
+	SetEmailStatusProvider(func(context.Context, string) service.EmailConnectionStatus)
 }
 
 type channelEmailAuthRepoSetter interface {
@@ -515,13 +502,6 @@ func (h *Handler) SetDiscordTaskContextRepo(repo persistence.DiscordTaskContextS
 	h.discordTaskContextRepo = repo
 }
 
-func (h *Handler) SetEmailService(svc EmailServiceProvider) {
-	h.emailService = svc
-	h.wireChannelIntegrationSummaryDeps(h.slackSvc)
-	h.wireChannelIntegrationSummaryDeps(h.discordSvc)
-	h.wireChannelIntegrationSummaryDeps(h.telegramService)
-}
-
 func (h *Handler) SetSlackTaskContextRepo(repo persistence.SlackTaskContextStore) {
 	h.slackTaskContextRepo = repo
 }
@@ -615,6 +595,9 @@ func (h *Handler) SetXRepositories(auth persistence.XAuthStore, contexts persist
 
 func (h *Handler) SetChannelMessageRouter(router *service.ChannelMessageRouter) {
 	h.channelMessageRouter = router
+	h.wireChannelIntegrationSummaryDeps(h.slackSvc)
+	h.wireChannelIntegrationSummaryDeps(h.discordSvc)
+	h.wireChannelIntegrationSummaryDeps(h.telegramService)
 }
 
 func (h *Handler) SetChannelTargetRepo(repo persistence.ChannelTargetStore) {
@@ -683,8 +666,8 @@ func (h *Handler) wireChannelIntegrationSummaryDeps(svc any) {
 	if v.Kind() == reflect.Pointer && v.IsNil() {
 		return
 	}
-	if setter, ok := svc.(channelEmailStatusProviderSetter); ok && h.emailService != nil {
-		setter.SetEmailStatusProvider(h.emailService.GetConnectionStatus)
+	if setter, ok := svc.(channelEmailStatusProviderSetter); ok {
+		setter.SetEmailStatusProvider(h.channelMessageRouter.EmailProjectStatus)
 	}
 	if setter, ok := svc.(channelEmailAuthRepoSetter); ok {
 		setter.SetEmailAuthRepo(h.emailAuthRepo)
@@ -1160,9 +1143,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/channels/x/remove", h.handleXRemove)
 	e.POST("/channels/x/authorized-users", h.AddXAuthorizedUser)
 	e.DELETE("/channels/x/authorized-users/:id", h.RemoveXAuthorizedUser)
-	e.POST("/channels/email/configure", h.handleEmailConfigure)
-	e.POST("/channels/email/remove", h.handleEmailRemove)
-	e.POST("/channels/email/test", h.handleEmailTest)
 	e.GET("/channels/permissions", h.channelPermissions)
 	e.POST("/channels/permissions", h.channelPermissions)
 	e.POST("/channels/account", h.manageNativeChannel)

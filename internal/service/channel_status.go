@@ -33,7 +33,6 @@ type ChannelStatusPreparationInput struct {
 	Discord                    DiscordConnectionStatus
 	X                          XConnectionStatus
 	Email                      EmailConnectionStatus
-	EmailStatusProvided        bool
 
 	AuthorizationCounts ChannelStatusAuthorizationCounts
 	Webhooks            []models.WebhookEndpoint
@@ -170,13 +169,6 @@ func LoadChannelStatusSettings(ctx context.Context, settingsRepo persistence.Set
 		TelegramSettingRichMessagesV2,
 		DiscordSettingBotToken,
 		DiscordSettingSendResponses,
-		EmailSettingProvider,
-		EmailSettingAddress,
-		EmailSettingPassword,
-		EmailSettingIMAPHost,
-		EmailSettingSMTPHost,
-		EmailSettingSendResponses,
-		EmailSettingSkipAttachments,
 	}
 	if strings.TrimSpace(projectID) != "" {
 		keys = append(keys, SendMessageAllowExplicitTargetsSetting+":"+strings.TrimSpace(projectID))
@@ -287,38 +279,19 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 		out.ConfiguredChannels = append(out.ConfiguredChannels, "x")
 	}
 
-	email := EmailConnectionStatus{Provider: EmailProviderCustom, IMAPPort: 993, SMTPPort: 587}
-	if input.EmailStatusProvided {
-		email = input.Email
-	}
-	if email.Provider == "" {
-		email.Provider = NormalizeEmailProvider(get(EmailSettingProvider))
-		if email.Provider == "" {
-			email.Provider = EmailProviderCustom
-		}
-	}
-	if email.Address == "" {
-		email.Address = get(EmailSettingAddress)
-	}
-	if email.IMAPHost == "" {
-		email.IMAPHost = get(EmailSettingIMAPHost)
-	}
-	if email.SMTPHost == "" {
-		email.SMTPHost = get(EmailSettingSMTPHost)
-	}
-	email.Configured = email.Configured || email.Running || email.Address != "" || email.IMAPHost != "" || email.SMTPHost != "" || get(EmailSettingPassword) != ""
+	email := input.Email
 	out.Email = ChannelStatusEmail{
-		Configured:            email.Configured,
-		Running:               email.Running,
-		Status:                channelStatusRunning(email.Configured, email.Running),
-		Provider:              email.Provider,
-		Address:               email.Address,
-		IMAPHost:              email.IMAPHost,
-		IMAPPort:              email.IMAPPort,
-		SMTPHost:              email.SMTPHost,
-		SMTPPort:              email.SMTPPort,
-		SendResponses:         !isFalse(EmailSettingSendResponses),
-		SkipAttachments:       isTrue(EmailSettingSkipAttachments),
+		Configured:    email.Configured,
+		Running:       email.Running,
+		Status:        channelStatusRunning(email.Configured, email.Running),
+		Provider:      email.Provider,
+		Address:       email.Address,
+		IMAPHost:      email.IMAPHost,
+		IMAPPort:      email.IMAPPort,
+		SMTPHost:      email.SMTPHost,
+		SMTPPort:      email.SMTPPort,
+		SendResponses: email.Configured,
+
 		AuthorizedSenderCount: input.AuthorizationCounts.EmailSenders,
 	}
 	if out.Email.Configured {

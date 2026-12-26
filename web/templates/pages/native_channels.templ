@@ -22,6 +22,9 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 			<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 				@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + name}) {
 					<li><button type="button" data-modal={ "account-" + c.ID } onclick="document.getElementById(this.dataset.modal).showModal()">Edit</button></li>
+					if c.Provider == "email" {
+						<li><button type="button" onclick="document.getElementById('email_senders_modal').showModal()">Authorized senders</button></li>
+					}
 					<li><a href={ "/channels/permissions?project_id=" + url.QueryEscape(view.CurrentProjectID) }>Permissions</a></li>
 				}
 			</div>

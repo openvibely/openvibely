@@ -46,8 +46,7 @@ func (h *Handler) authorizeSharedDefinitionResource(c echo.Context) error {
 		"/channels/discord/configure", "/channels/discord/remove", "/channels/discord/test",
 		"/channels/x/oauth/desktop", "/channels/x/oauth/status", "/channels/x/oauth/continue",
 		"/channels/x/oauth/start", "/channels/x/oauth/callback", "/channels/x/accounts", "/channels/x/action",
-		"/channels/x/remove",
-		"/channels/email/configure", "/channels/email/remove", "/channels/email/test":
+		"/channels/x/remove":
 		return h.requireCurrentOrgAdmin(c)
 	}
 	protected := false

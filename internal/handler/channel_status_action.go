@@ -154,11 +154,7 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 			}
 		}
 		input.X = h.xProjectStatus(ctx, projectID)
-		if h.emailService != nil {
-			input.Email = h.emailService.GetConnectionStatus(ctx)
-			input.EmailStatusProvided = true
-		}
-
+		input.Email = h.channelMessageRouter.EmailProjectStatus(h.projectRuntimePrincipalContext(ctx), projectID)
 		if h.githubAuthRepo != nil {
 			if actors, err := h.githubAuthRepo.ListAuthorizedActors(ctx); err == nil {
 				input.AuthorizationCounts.GitHubActors = len(actors)

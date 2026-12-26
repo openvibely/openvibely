@@ -160,6 +160,9 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		}
 		return SendMessageResult{OK: true, MessageID: result.MessageID}
 	}
+	if t.Platform == "email" && r.connections != nil {
+		return beforeSendError("Select an assigned Email mailbox")
+	}
 	if r.policy != nil && r.policy(ctx, a) != nil {
 		return fail
 	}

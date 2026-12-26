@@ -145,7 +145,7 @@ func TestSettingsContent_RendersProjectScopedInboundAuthorizationCopy(t *testing
 	view.HasTelegramChannel = true
 	view.HasSlackChannel = true
 	view.HasDiscordChannel = true
-	view.HasEmailChannel = true
+	view.NativeAccounts = testMailbox()
 	err := SettingsContent(view).Render(context.Background(), &buf)
 	if err != nil {
 		t.Fatalf("render failed: %v", err)
@@ -156,7 +156,7 @@ func TestSettingsContent_RendersProjectScopedInboundAuthorizationCopy(t *testing
 		"Authorized Telegram users are scoped to this project.",
 		"Authorized Slack users are scoped to this project.",
 		"Authorized Discord users are scoped to this project.",
-		"Authorized email senders are scoped to this project.",
+		"Authorized Email Senders",
 	} {
 		if !strings.Contains(out, expected) {
 			t.Fatalf("expected rendered settings to contain %q", expected)

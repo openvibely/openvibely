@@ -390,7 +390,7 @@ type channelUtilityActionHandlerOptions struct {
 	DiscordStatus             func(context.Context) (DiscordConnectionStatus, error)
 	DiscordAuthRepo           persistence.DiscordAuthStore
 	XAccounts                 *XAccounts
-	EmailStatus               func(context.Context) EmailConnectionStatus
+	EmailStatus               func(context.Context, string) EmailConnectionStatus
 	EmailAuthRepo             persistence.EmailAuthStore
 	WebhookRepo               persistence.WebhookStore
 	ChannelTargets            channelTargetStore
@@ -1147,8 +1147,8 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 		}
 		input.X = opts.XAccounts.ProjectStatus(ctx, projectID)
 		if opts.EmailStatus != nil {
-			input.Email = opts.EmailStatus(ctx)
-			input.EmailStatusProvided = true
+			input.Email = opts.EmailStatus(ctx, projectID)
+
 		}
 
 		if opts.SlackAuthRepo != nil {

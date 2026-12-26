@@ -41,17 +41,16 @@ func TestCardActionDropdownMenusRenderSharedShellAndLocalActions(t *testing.T) {
 				view.HasTelegramChannel = true
 				view.HasDiscordChannel = true
 				view.HasXChannel = true
-				view.HasEmailChannel = true
+				view.NativeAccounts = testMailbox()
 				view.GitHubStatus = service.GitHubConnectionStatus{Configured: true, Connected: true}
 				view.SlackStatus = service.SlackConnectionStatus{Configured: true, Connected: true}
 				view.IsBotRunning = true
 				view.DiscordStatus = service.DiscordConnectionStatus{Configured: true, Running: true}
 				view.XAccounts = []XAccountCard{{Selection: "channel:x:1:acct", Status: service.XConnectionStatus{Configured: true, Connected: true, Running: true}}}
-				view.EmailStatus = service.EmailConnectionStatus{Configured: true, Running: true, Address: "bot@example.com"}
 				view.Webhooks = []models.WebhookEndpoint{{ID: "webhook-1", ProjectID: "project-1", Name: "Deploy Hook", PathToken: "deploy-hook", Enabled: true}}
 				return renderActionDropdownComponent(t, SettingsContent(view))
 			},
-			required: []string{`aria-label="More actions for GitHub"`, `aria-label="More actions for Slack"`, `aria-label="More actions for Telegram Bot"`, `aria-label="More actions for Discord"`, `aria-label="More actions for Email"`, `aria-label="More actions for X (formerly Twitter)"`, `aria-label="More actions for Webhook"`, `aria-label="More actions for Outbound Message Targets"`, `openGitHubConfigModal()`, `openSlackConfigModal()`, `data-channel-delete-url="/channels/x/remove?`, `hx-post="/channels/slack/test"`, `hx-post="/channels/telegram/test"`, `hx-post="/channels/email/test"`, `Rotate Secret`, `openOutboundTargetsModal()`},
+			required: []string{`aria-label="More actions for GitHub"`, `aria-label="More actions for Slack"`, `aria-label="More actions for Telegram Bot"`, `aria-label="More actions for Discord"`, `aria-label="More actions for Email bot@example.com"`, `aria-label="More actions for X (formerly Twitter)"`, `aria-label="More actions for Webhook"`, `aria-label="More actions for Outbound Message Targets"`, `openGitHubConfigModal()`, `openSlackConfigModal()`, `data-channel-delete-url="/channels/x/remove?`, `hx-post="/channels/slack/test"`, `hx-post="/channels/telegram/test"`, `value="test"`, `Rotate Secret`, `openOutboundTargetsModal()`},
 		},
 		{
 			name: "automations",

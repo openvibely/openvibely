@@ -21,6 +21,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/cardcursor"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
@@ -386,7 +387,7 @@ func TestChannelsSortContractOrdersMixedVisibleCardsByName(t *testing.T) {
 		HasSlackChannel:  true,
 		HasXChannel:      true,
 		XAccounts:        channelSortXAccounts(),
-		HasEmailChannel:  true,
+		NativeAccounts:   []service.NativeAccount{{Connection: channel.Connection{ID: "mail", Provider: "email", DisplayName: "inbox"}}},
 		ChannelTargets: []models.ChannelTarget{
 			{ID: "outbound-target", Name: "Team destination", Platform: "slack", TargetID: "channel-1"},
 		},
@@ -402,8 +403,8 @@ func TestChannelsSortContractOrdersMixedVisibleCardsByName(t *testing.T) {
 		sort     string
 		expected []string
 	}{
-		{name: "ascending", sort: "name_asc", expected: []string{"Outbound Message Targets", "Alpha webhook", "Email", "GitHub", "Slack", "X @company", "X @support", "Zulu webhook", "Äz webhook", "äa webhook"}},
-		{name: "descending", sort: "name_desc", expected: []string{"Outbound Message Targets", "äa webhook", "Äz webhook", "Zulu webhook", "X @support", "X @company", "Slack", "GitHub", "Email", "Alpha webhook"}},
+		{name: "ascending", sort: "name_asc", expected: []string{"Outbound Message Targets", "Alpha webhook", "Email inbox", "GitHub", "Slack", "X @company", "X @support", "Zulu webhook", "Äz webhook", "äa webhook"}},
+		{name: "descending", sort: "name_desc", expected: []string{"Outbound Message Targets", "äa webhook", "Äz webhook", "Zulu webhook", "X @support", "X @company", "Slack", "GitHub", "Email inbox", "Alpha webhook"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			view := baseView

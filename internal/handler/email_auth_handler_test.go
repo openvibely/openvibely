@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -100,49 +99,6 @@ func TestEmailAuthorizedSendersHandlers(t *testing.T) {
 	}
 }
 
-func TestEmailConfigureDoesNotSaveTypedAuthorizedSenderWithoutAdd(t *testing.T) {
-	h, e, _, _ := setupTestHandlerWithStores(t)
-	project := createProject(t, h, "Email Configure Sender")
-
-	form := url.Values{
-		"project_id":                        {project.ID},
-		"email_provider":                    {"gmail"},
-		"email_address":                     {"bot@example.com"},
-		"email_password":                    {"abcd efgh ijkl mnop"},
-		"authorized_email_address":          {"Alice@Example.COM"},
-		"display_name":                      {"Alice"},
-		"email_send_responses":              {"true"},
-		"email_mark_existing_seen_on_start": {"true"},
-	}
-	rec := postForm(e, "/channels/email/configure", form)
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected configure redirect, got %d %s", rec.Code, rec.Body.String())
-	}
-
-	senders, err := h.emailAuthRepo.ListByProject(targetOwnerContext(t), project.ID)
-	if err != nil {
-		t.Fatalf("list authorized senders: %v", err)
-	}
-	if len(senders) != 0 {
-		t.Fatalf("expected Save Email Settings not to add typed authorized sender, got %d", len(senders))
-	}
-
-	addForm := url.Values{"project_id": {project.ID}, "authorized_email_address": {"Alice@Example.COM"}, "display_name": {"Alice"}}
-	rec = postForm(e, "/channels/email/authorized-senders", addForm)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected explicit add 200, got %d %s", rec.Code, rec.Body.String())
-	}
-
-	rec = htmxGet(e, "/channels?project_id="+project.ID)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected channels render 200, got %d", rec.Code)
-	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "alice@example.com") || !strings.Contains(body, "1 sender(s)") {
-		t.Fatalf("expected explicitly added sender to appear on reopen, body=%s", body)
-	}
-}
-
 func TestEmailAuthorizedSendersValidation(t *testing.T) {
 	_, e, _, _ := setupTestHandlerWithStores(t)
 	rec := postForm(e, "/channels/email/authorized-senders", url.Values{"email_address": {"a@example.com"}})
@@ -159,109 +115,6 @@ func TestEmailAuthorizedSendersValidation(t *testing.T) {
 	}
 }
 
-func TestEmailConfigurePresetsRemove(t *testing.T) {
-	h, e, _, _ := setupTestHandlerWithStores(t)
-	form := url.Values{"email_provider": {"gmail"}, "email_address": {"bot@example.com"}, "email_password": {"abcd efgh ijkl mnop"}, "email_send_responses": {"true"}, "email_mark_existing_seen_on_start": {"true"}}
-	req := httptest.NewRequest(http.MethodPost, "/channels/email/configure", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected configure 200, got %d %s", rec.Code, rec.Body.String())
-	}
-	imapHost, _ := h.settingsRepo.Get(targetOwnerContext(t), "email_imap_host")
-	smtpHost, _ := h.settingsRepo.Get(targetOwnerContext(t), "email_smtp_host")
-	if imapHost != "imap.gmail.com" || smtpHost != "smtp.gmail.com" {
-		t.Fatalf("expected gmail hosts, got %q %q", imapHost, smtpHost)
-	}
-	password, _ := h.settingsRepo.Get(targetOwnerContext(t), "email_password")
-	if password != "abcdefghijklmnop" {
-		t.Fatalf("expected provider app password whitespace to be removed, got %q", password)
-	}
-
-	custom := url.Values{"email_provider": {"custom"}, "email_address": {"bot@example.com"}}
-	req = httptest.NewRequest(http.MethodPost, "/channels/email/configure", strings.NewReader(custom.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected custom missing host 400, got %d", rec.Code)
-	}
-
-	removeReq := httptest.NewRequest(http.MethodPost, "/channels/email/remove", nil)
-	removeReq.Header.Set("HX-Request", "true")
-	removeRec := httptest.NewRecorder()
-	e.ServeHTTP(removeRec, removeReq)
-	if removeRec.Code != http.StatusOK {
-		t.Fatalf("expected remove 200, got %d", removeRec.Code)
-	}
-	password, _ = h.settingsRepo.Get(removeReq.Context(), "email_password")
-	if password != "" {
-		t.Fatal("expected email password cleared")
-	}
-}
-
-func TestChannelsEmailTestConnection(t *testing.T) {
-	t.Run("success", func(t *testing.T) {
-		h, e, _, _ := setupTestHandlerWithStores(t)
-		h.SetEmailService(&testEmailService{testFn: func(ctx context.Context) error { return nil }})
-
-		rec := htmxPost(e, "/channels/email/test", nil)
-
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected status 200, got %d", rec.Code)
-		}
-		want := `<div class="flex items-center gap-2 text-success"><span>Connection successful!</span></div>`
-		if rec.Body.String() != want {
-			t.Fatalf("expected success feedback %q, got %q", want, rec.Body.String())
-		}
-	})
-
-	t.Run("failure escapes service error", func(t *testing.T) {
-		h, e, _, _ := setupTestHandlerWithStores(t)
-		h.SetEmailService(&testEmailService{testFn: func(ctx context.Context) error {
-			return errors.New(`smtp <bad> & "quoted"`)
-		}})
-
-		rec := htmxPost(e, "/channels/email/test", nil)
-
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected status 200, got %d", rec.Code)
-		}
-		want := `<div class="flex items-center gap-2 text-error"><span>Connection failed: smtp &lt;bad&gt; &amp; &quot;quoted&quot;</span></div>`
-		if rec.Body.String() != want {
-			t.Fatalf("expected escaped failure feedback %q, got %q", want, rec.Body.String())
-		}
-	})
-
-	t.Run("service missing uses email channel name", func(t *testing.T) {
-		_, e, _, _ := setupTestHandlerWithStores(t)
-
-		rec := htmxPost(e, "/channels/email/test", nil)
-
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected status 200, got %d", rec.Code)
-		}
-		want := `<div class="flex items-center gap-2 text-error"><span>Email service not configured</span></div>`
-		if rec.Body.String() != want {
-			t.Fatalf("expected missing-service feedback %q, got %q", want, rec.Body.String())
-		}
-	})
-}
-
-type testEmailService struct {
-	EmailServiceProvider
-	testFn func(context.Context) error
-}
-
-func (s *testEmailService) TestConnection(ctx context.Context) error {
-	if s != nil && s.testFn != nil {
-		return s.testFn(ctx)
-	}
-	return nil
-}
-
 func TestChannelsPageEmailUI(t *testing.T) {
 	h, e, _, _ := setupTestHandlerWithStores(t)
 	_ = h.settingsRepo.Set(targetOwnerContext(t), "email_address", "bot@example.com")
@@ -275,17 +128,13 @@ func TestChannelsPageEmailUI(t *testing.T) {
 		t.Fatalf("expected channels 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"data-channel-type=\"email\"", "Configure Email", "Gmail", "Outlook / Microsoft 365", "Use a Google app password", "Authorized Senders", "1 sender(s)", "person@example.com", "name=\"authorized_email_address\""} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected email UI to contain %q", want)
-		}
+	if strings.Contains(body, "bot@example.com") || strings.Contains(body, "email_config_modal") || !strings.Contains(body, "authorized_email_address") {
+		t.Fatal("expected sender controls without singleton configuration")
 	}
-	for _, name := range []string{"email_send_responses", "email_skip_attachments", "email_mark_existing_seen_on_start"} {
-		if !strings.Contains(body, `class="toggle toggle-primary" name="`+name+`"`) {
-			t.Fatalf("expected %s to use toggle styling", name)
-		}
-		if strings.Contains(body, `class="checkbox checkbox-primary" name="`+name+`"`) {
-			t.Fatalf("expected %s not to use checkbox styling", name)
+	for _, op := range []string{"configure", "remove", "test"} {
+		rec := htmxPost(e, "/channels/email/"+op, url.Values{})
+		if rec.Code < 400 {
+			t.Fatalf("obsolete email %s accepted", op)
 		}
 	}
 	if strings.Contains(body, "super-secret-app-password") {

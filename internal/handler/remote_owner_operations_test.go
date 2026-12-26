@@ -115,14 +115,12 @@ func TestRemoteOwnerOperationsPreserveLocalState(t *testing.T) {
 	t.Run("channel settings and senders stay remote", func(t *testing.T) {
 		owner.slackSvc = nil
 		owner.discordSvc = nil
-		owner.emailService = nil
 		for _, item := range []struct {
 			provider, key string
 			values        url.Values
 		}{
 			{"slack", service.SlackSettingClientID, url.Values{"slack_client_id": {"remote-client"}, "slack_client_secret": {"test-secret"}, "slack_app_token": {"test-token"}}},
 			{"discord", service.DiscordSettingBotToken, url.Values{"discord_bot_token": {"test-remote-token"}}},
-			{"email", service.EmailSettingAddress, url.Values{"email_provider": {"gmail"}, "email_address": {"remote@example.com"}, "email_password": {"test-password"}}},
 		} {
 			require.NoError(t, h.settingsRepo.Set(ctx, item.key, "Local unchanged"))
 			_, err := actChannelConfigure(h, caller, channelConfigureArgs{ProjectID: projectID, Provider: item.provider, Values: item.values})

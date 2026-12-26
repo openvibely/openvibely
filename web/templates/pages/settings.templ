@@ -99,7 +99,6 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 		{kind: "slack", name: "Slack", present: view.HasSlackChannel},
 		{kind: "telegram", name: "Telegram Bot", present: view.HasTelegramChannel},
 		{kind: "discord", name: "Discord", present: view.HasDiscordChannel},
-		{kind: "email", name: "Email", present: view.HasEmailChannel},
 	} {
 		if fixed.present {
 			cards = append(cards, channelSettingsCard{Kind: fixed.kind, Name: fixed.name})
@@ -204,14 +203,6 @@ func telegramChannelStatusText(isBotRunning bool) string {
 		return "Running"
 	}
 	return "Not Running"
-}
-
-func emailConnectionBadge(status service.EmailConnectionStatus) channelStatusBadge {
-	return channelConnectionStatusBadge(status.Configured, status.Running, channelStatusBadgeOptions{
-		ConfiguredLabel:    "Configured",
-		NotConfiguredLabel: "Not Connected",
-		NotConfiguredClass: "badge-warning",
-	})
 }
 
 func outboundTargetProjectSummary(targets []models.ChannelTarget) persistence.ChannelTargetProjectSummary {
@@ -333,13 +324,6 @@ templ settingsContent(view ChannelsSettingsView) {
 						</li>
 					}
 					<li><button type="button" onclick="openXConfigModal()">X (formerly Twitter)</button></li>
-					if !view.HasEmailChannel {
-						<li>
-							<button type="button" onclick="openEmailChannelFromMenu(event)">
-								Email
-							</button>
-						</li>
-					}
 					<li>
 						<button type="button" onclick="openWebhookCreateModal(event)">
 							Webhook
@@ -677,48 +661,6 @@ templ settingsContent(view ChannelsSettingsView) {
 						</div>
 					</div>
 				}
-						if card.Kind == "email" {
-					<div
-						class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
-						data-channel-type="email"
-						data-card-sort-name="Email"
-						data-card-select-id="channel:email"
-						data-card-select-eligible="true"
-						hidden?={ !channelCardMatchesFilters(view, "email", view.EmailStatus.Configured, view.EmailStatus.Running, "Email "+view.EmailStatus.Address) }
-						data-search-card
-						data-search-text={ "Email " + view.EmailStatus.Address }
-						onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openEmailConfigModal()"
-					>
-						<div class="card-body relative">
-							<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
-								@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for Email"}) {
-										<li><button type="button" onclick="openEmailConfigModal()">Edit</button></li>
-										<li><button type="button" hx-post="/channels/email/test" hx-target="#test-result-email" hx-swap="innerHTML">Test Connection</button></li>
-										<li><button type="button" class="text-error" onclick="openDeleteChannelConfirm('Email', '/channels/email/remove', 'POST')">Delete</button></li>
-								}
-							</div>
-							<div class="pr-12">
-								<h3 class="font-bold flex items-center gap-2">
-									<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8m-18 8h18a2 2 0 002-2V8a2 2 0 00-2-2H3a2 2 0 00-2 2v6a2 2 0 002 2z"></path></svg>
-									Email
-								</h3>
-								<p class="text-sm opacity-60">Poll a dedicated IMAP inbox and reply by SMTP.</p>
-								if view.EmailStatus.Address != "" {
-									<p class="text-sm opacity-60">Inbox: { view.EmailStatus.Address }</p>
-								}
-								<div class="mt-2 flex items-center gap-2">
-									<span class="text-sm opacity-60">Authorized senders:</span>
-									<span class="badge badge-sm badge-ghost">{ fmt.Sprintf("%d sender(s)", len(view.EmailAuthorizedSenders)) }</span>
-								</div>
-								<div class="mt-3 flex items-center gap-2">
- <span class="badge badge-sm badge-outline">Global</span>
-									<span class={ "badge badge-sm", emailConnectionBadge(view.EmailStatus).Class }>{ emailConnectionBadge(view.EmailStatus).Label }</span>
-								</div>
-								<div id="test-result-email" class="mt-2"></div>
-							</div>
-						</div>
-					</div>
-				}
 						if card.Kind == "webhook" {
 							{{ wh := card.Webhook }}
 							<!-- Webhook Card -->
@@ -798,7 +740,7 @@ templ settingsContent(view ChannelsSettingsView) {
 				</div>
 			</div>
 			@CardPaginationStatusWithBoundary(view.WebhooksHasMore)
-			if !view.HasGitHubChannel && !view.HasTelegramChannel && !view.HasSlackChannel && !view.HasDiscordChannel && !view.HasXChannel && !view.HasEmailChannel && len(view.NativeAccounts) == 0 && len(view.Webhooks) == 0 && view.WebhooksPageOffset == 0 && view.WebhooksSearch == "" {
+			if !view.HasGitHubChannel && !view.HasTelegramChannel && !view.HasSlackChannel && !view.HasDiscordChannel && !view.HasXChannel && len(view.NativeAccounts) == 0 && len(view.Webhooks) == 0 && view.WebhooksPageOffset == 0 && view.WebhooksSearch == "" {
 					<div class="card bg-base-100 shadow-sm border border-dashed border-base-300" data-search-empty-state data-search-card data-search-text="No channels added yet">
 						<div class="card-body">
 							<h3 class="font-semibold">No channels added yet</h3>
@@ -1276,130 +1218,16 @@ templ settingsContent(view ChannelsSettingsView) {
 			</div>
 			<form method="dialog" class="modal-backdrop"><button onclick="closeChannelConfigModal('discord_config_modal')">close</button></form>
 		</dialog>
-			<dialog id="email_config_modal" class="modal">
-				<div class="modal-box max-w-2xl">
-					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeChannelConfigModal('email_config_modal')" aria-label="Close Email configuration">
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-					</button>
-					<h3 class="font-bold text-lg mb-4 pr-10">Configure Email</h3>
-					<form id="email_config_form" method="post" action={ "/channels/email/configure?project_id=" + view.CurrentProjectID } hx-post={ "/channels/email/configure?project_id=" + view.CurrentProjectID } hx-swap="none">
-						<div class="alert alert-info mb-4 text-sm">
-							<div>
-								<p class="font-semibold">Use a dedicated inbox</p>
-								<p class="mt-1 opacity-80" id="email_provider_help">Use an app password where your email provider requires one. Inbound messages are accepted only from authorized senders.</p>
-							</div>
-						</div>
-						<div class="form-control mb-3">
-							<label class="label"><span class="label-text">Provider</span></label>
-							<select id="email_provider" name="email_provider" class="select select-bordered w-full" onchange="setEmailProviderPreset(this.value, false)">
-								for _, preset := range service.EmailProviderPresets() {
-								<option
-									value={ preset.Key }
-									data-imap-host={ preset.IMAPHost }
-									data-imap-port={ fmt.Sprintf("%d", preset.IMAPPort) }
-									data-smtp-host={ preset.SMTPHost }
-									data-smtp-port={ fmt.Sprintf("%d", preset.SMTPPort) }
-									data-help={ preset.HelpText }
-									if view.EmailStatus.Provider == preset.Key {
-										selected
-									}
-								>{ preset.Label }</option>
-								}
-							</select>
-						</div>
-						<div class="form-control mb-3">
-							<label class="label"><span class="label-text">Email Address</span></label>
-							<input type="email" name="email_address" class="input input-bordered" value={ view.EmailStatus.Address } placeholder="bot@example.com"/>
-						</div>
-						<div class="form-control mb-3">
-							<label class="label"><span class="label-text">App Password</span></label>
-							@components.SecretInput(components.SecretInputConfig{ID: "email_password", Name: "email_password", Class: "input input-bordered w-full pr-10 font-mono text-xs", Placeholder: slackSecretPlaceholder(view.EmailStatus.Configured, "App password"), AutoComplete: "off", AriaLabel: "Toggle email password visibility"})
-						</div>
-					<details
-						id="email_advanced_details"
-						class="collapse collapse-arrow bg-base-200 mb-3"
-						if view.EmailStatus.Provider == service.EmailProviderCustom {
-							open
-						}
-					>
-							<summary class="collapse-title text-sm font-medium">Advanced IMAP/SMTP settings</summary>
-							<div class="collapse-content grid grid-cols-1 md:grid-cols-2 gap-3">
-								<div class="form-control">
-									<label class="label"><span class="label-text">IMAP Host</span></label>
-									<input id="email_imap_host" type="text" name="email_imap_host" class="input input-bordered" value={ view.EmailStatus.IMAPHost } oninput="markEmailProviderCustom()"/>
-								</div>
-								<div class="form-control">
-									<label class="label"><span class="label-text">IMAP Port</span></label>
-									<input id="email_imap_port" type="number" name="email_imap_port" class="input input-bordered" value={ fmt.Sprintf("%d", view.EmailStatus.IMAPPort) } oninput="markEmailProviderCustom()"/>
-								</div>
-								<div class="form-control">
-									<label class="label"><span class="label-text">SMTP Host</span></label>
-									<input id="email_smtp_host" type="text" name="email_smtp_host" class="input input-bordered" value={ view.EmailStatus.SMTPHost } oninput="markEmailProviderCustom()"/>
-								</div>
-								<div class="form-control">
-									<label class="label"><span class="label-text">SMTP Port</span></label>
-									<input id="email_smtp_port" type="number" name="email_smtp_port" class="input input-bordered" value={ fmt.Sprintf("%d", view.EmailStatus.SMTPPort) } oninput="markEmailProviderCustom()"/>
-								</div>
-							</div>
-						</details>
-						<div class="form-control mb-3">
-							<label class="label"><span class="label-text">Poll interval seconds</span></label>
-							<input type="number" min="5" name="email_poll_interval_seconds" class="input input-bordered" value={ view.EmailPollIntervalSeconds }/>
-						</div>
-						if view.CurrentProjectID != "" {
-							<div class="divider"></div>
-							<h4 class="font-semibold text-sm mb-2 flex items-center gap-2">Authorized Senders</h4>
-							<p class="text-xs opacity-50 mb-3">Authorized email senders are scoped to this project. If no senders are configured, access is denied until authorized senders are added. Outbound Message Targets remain project-specific.</p>
-							@components.EmailAuthorizedSendersList(view.EmailAuthorizedSenders, view.CurrentProjectID)
-						}
-						<div class="divider"></div>
-						<div class="space-y-2 mb-4">
-							<label class="label cursor-pointer justify-start gap-3">
-							<input
-								type="checkbox"
-								class="toggle toggle-primary"
-								name="email_send_responses"
-								value="true"
-								if view.EmailSendResponses {
-									checked
-								}
-							/>
-								<span class="label-text">Send task completion/failure replies by email</span>
-							</label>
-							<label class="label cursor-pointer justify-start gap-3">
-							<input
-								type="checkbox"
-								class="toggle toggle-primary"
-								name="email_skip_attachments"
-								value="true"
-								if view.EmailSkipAttachments {
-									checked
-								}
-							/>
-								<span class="label-text">Skip incoming attachments</span>
-							</label>
-							<label class="label cursor-pointer justify-start gap-3">
-							<input
-								type="checkbox"
-								class="toggle toggle-primary"
-								name="email_mark_existing_seen_on_start"
-								value="true"
-								if view.EmailMarkExistingSeenOnStart {
-									checked
-								}
-							/>
-								<span class="label-text">Mark existing unread messages seen on start</span>
-							</label>
-						</div>
-						<div class="modal-action">
-							<button type="button" class="btn" onclick="closeChannelConfigModal('email_config_modal')">Cancel</button>
-							<button type="submit" class="btn btn-primary">Save Email Settings</button>
-						</div>
-					</form>
-				</div>
-				<form method="dialog" class="modal-backdrop"><button>close</button></form>
-			</dialog>
+		<dialog id="email_senders_modal" class="modal">
+			<div class="modal-box">
+				<form method="dialog"><button class="btn btn-circle btn-ghost btn-xs ov-modal-close" aria-label="Close">✕</button></form>
+				<h3 class="font-bold text-lg mb-4 pr-10">Authorized Email Senders</h3>
+				@components.EmailAuthorizedSendersList(view.EmailAuthorizedSenders, view.CurrentProjectID)
+			</div>
+			<form method="dialog" class="modal-backdrop"><button>close</button></form>
+		</dialog>
 		@webhookEditor(view)
+
 	<style>
 		.secret-textarea-masked {
 			-webkit-text-security: disc;
@@ -1500,7 +1328,7 @@ templ settingsContent(view ChannelsSettingsView) {
 				} else if (type === 'discord') {
 					openDiscordConfigModal();
 				} else if (type === 'email') {
-					openEmailConfigModal();
+					document.getElementById('add-email')?.showModal();
 				}
 			}
 				function closeAllDropdownMenus() {
@@ -1549,11 +1377,6 @@ templ settingsContent(view ChannelsSettingsView) {
 					openDiscordConfigModal();
 				}
 
-				function openEmailChannelFromMenu(event) {
-					if (event) event.stopPropagation();
-					closeAllDropdownMenus();
-					openEmailConfigModal();
-				}
 
 			function closeChannelConfigModal(dialogID) {
 				const modal = document.getElementById(dialogID);
@@ -1598,14 +1421,6 @@ templ settingsContent(view ChannelsSettingsView) {
 					modal.showModal();
 				}
 
-				function openEmailConfigModal() {
-					const modal = document.getElementById('email_config_modal');
-					if (!modal) return;
-					const provider = document.getElementById('email_provider');
-					if (provider) setEmailProviderPreset(provider.value, true);
-					resetSecretInputVisibility('email_password');
-					modal.showModal();
-				}
 
 					function outboundTargetKindOnPlatformChange(platformSel) {
 						const platform = platformSel ? platformSel.value : '';
@@ -1891,28 +1706,6 @@ templ settingsContent(view ChannelsSettingsView) {
 						}
 					}
 
-				function setEmailProviderPreset(providerKey, preserveValues) {
-					const provider = document.getElementById('email_provider');
-					if (!provider) return;
-					const option = provider.options[provider.selectedIndex];
-					const isCustom = (providerKey || '').toLowerCase() === 'custom';
-					const advanced = document.getElementById('email_advanced_details');
-					if (advanced) advanced.open = isCustom;
-					const help = document.getElementById('email_provider_help');
-					if (help && option) help.textContent = option.getAttribute('data-help') || help.textContent;
-					if (!isCustom && option && !preserveValues) {
-						document.getElementById('email_imap_host').value = option.getAttribute('data-imap-host') || '';
-						document.getElementById('email_imap_port').value = option.getAttribute('data-imap-port') || '993';
-						document.getElementById('email_smtp_host').value = option.getAttribute('data-smtp-host') || '';
-						document.getElementById('email_smtp_port').value = option.getAttribute('data-smtp-port') || '587';
-					}
-				}
-
-				function markEmailProviderCustom() {
-					const provider = document.getElementById('email_provider');
-					if (provider) provider.value = 'custom';
-				}
-
 					function toggleSlackBotTokenMode(mode) {
 						const section = document.getElementById('slack_bot_token_override_section');				if (!section) {
 					return;
@@ -1968,7 +1761,6 @@ templ settingsContent(view ChannelsSettingsView) {
 						'/channels/telegram': 'channel_modal',
 						'/channels/github/configure': 'github_config_modal',
 						'/channels/slack/configure': 'slack_config_modal',
-						'/channels/email/configure': 'email_config_modal',
 						'/channels/discord/configure': 'discord_config_modal'
 					};
 					if (detail.successful && Object.prototype.hasOwnProperty.call(channelConfigDialogs, rp)) {
@@ -2002,10 +1794,6 @@ templ settingsContent(view ChannelsSettingsView) {
 					const slackModeSelect = document.getElementById('slack_bot_token_mode');
 					if (slackModeSelect) {
 						toggleSlackBotTokenMode(slackModeSelect.value);
-					}
-					const emailProviderSelect = document.getElementById('email_provider');
-					if (emailProviderSelect) {
-						setEmailProviderPreset(emailProviderSelect.value, true);
 					}
 				}, 0);		</script>
 	</div>

@@ -86,7 +86,7 @@ func TestPrepareChannelStatusKeepsDirectAndChannelCommonFieldsInParity(t *testin
 			SMTPHost:   "smtp.example.com",
 			SMTPPort:   587,
 		},
-		EmailStatusProvided: true,
+
 		AuthorizationCounts: counts,
 		Webhooks:            webhooks,
 		OutboundTargets:     outbound,

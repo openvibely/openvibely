@@ -91,33 +91,6 @@ func (m *mailboxRuntime) Send(ctx context.Context, a channel.Action) channel.Res
 	return channel.Result{Blocked: true}
 }
 
-// Retire only the singleton that Channels took over. Restarting another
-// mailbox could mark its pending messages seen during startup.
-func (s *EmailService) stopAdoptedMailbox(c channel.Connection) {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	identity := emailMailboxIdentity(EmailRuntimeConfig{IMAPHost: c.Scope, Address: c.Account})
-	if s.pollRun != nil && s.pollRun.mailbox == identity {
-		s.stopLocked()
-	}
-}
-
-func (s *EmailService) mailboxManaged(ctx context.Context, cfg EmailRuntimeConfig) bool {
-	r := s.channelMessageRouter
-	if r == nil || r.native == nil {
-		return false
-	}
-	all, err := r.connections.Desired(persistence.WithServerMaintenance(ctx))
-	if err != nil {
-		return true
-	}
-	for _, c := range all {
-		if !c.Legacy && c.Provider == "email" && c.Account == cfg.Address && strings.EqualFold(c.Scope, cfg.IMAPHost) {
-			return true
-		}
-	}
-	return false
-}
 func (s *EmailService) mailEvent(ctx context.Context, p mailboxPoll, msg EmailInboundMessage, key string) (channel.Event, error) {
 	r := s.channelMessageRouter
 	sender := strings.ToLower(strings.TrimSpace(msg.FromAddress))
@@ -156,4 +129,23 @@ func (r *ChannelMessageRouter) EmailInputTools(ctx context.Context, input models
 		return nil
 	}
 	return r.native.mail.buildEmailActionToolRuntime(o)
+}
+
+// EmailProjectStatus summarizes only assigned mailboxes. Avoid reporting an
+// arbitrary sender address for projects with multiple mailboxes.
+func (r *ChannelMessageRouter) EmailProjectStatus(ctx context.Context, project string) EmailConnectionStatus {
+	var status EmailConnectionStatus
+	for _, a := range r.NativeAccounts(ctx, project) {
+		if a.Connection.Provider != "email" || !a.Assignment.Active {
+			continue
+		}
+		if status.Configured {
+			status.Address = ""
+		} else {
+			status.Address = a.Connection.Account
+		}
+		status.Configured = true
+		status.Running = status.Running || a.Running
+	}
+	return status
 }

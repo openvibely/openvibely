@@ -2995,12 +2995,6 @@ func (h *Handler) sendChannelResponse(ctx context.Context, task *models.Task, re
 		}
 		return
 	}
-	if reply.Source == models.TaskOriginEmail && task.Category != models.CategoryChat && reply.EmailFrom != "" {
-		if h.emailService != nil {
-			h.emailService.SendTaskCompletionToThread(ctx, reply.EmailFrom, reply.EmailMessageID, reply.EmailReferences, reply.EmailSubject, task.Title, output, errMsg)
-		}
-		return
-	}
 	if reply.Source == models.TaskOriginDiscord && task.Category != models.CategoryChat && reply.DiscordChannelID != "" {
 		if svc, ok := h.discordSvc.(interface {
 			SendTaskCompletionToThread(context.Context, string, string, string, string, string, string, string)
@@ -3033,15 +3027,6 @@ func (h *Handler) sendChannelResponse(ctx context.Context, task *models.Task, re
 			SendTaskCompletionNotification(context.Context, models.Task, string, string)
 		}); ok {
 			svc.SendTaskCompletionNotification(ctx, *task, output, errMsg)
-		}
-	case models.TaskOriginEmail:
-		if h.emailService == nil {
-			return
-		}
-		if task.Category == models.CategoryChat {
-			h.emailService.SendChatResponse(ctx, *task, output, errMsg)
-		} else {
-			h.emailService.SendTaskCompletionNotification(ctx, *task, output, errMsg)
 		}
 	case models.TaskOriginDiscord:
 		if task.Category == models.CategoryChat {

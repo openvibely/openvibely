@@ -856,7 +856,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	slackAuthRepo := stores.SlackAuth
 	emailAuthRepo := stores.EmailAuth
 	emailTaskContextRepo := stores.EmailTaskContexts
-	emailSenderProjectRepo := stores.EmailSenderProjects
 	discordAuthRepo := stores.DiscordAuth
 	discordTaskContextRepo := stores.DiscordTaskContexts
 	discordUserProjectRepo := stores.DiscordUserProjects
@@ -967,7 +966,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	slackSvc.SetUsageAnalyticsService(usageAnalyticsSvc)
 	slackSvc.SetSlackInboundReceiptRepo(stores.SlackInboundReceipts)
 	slackSvc.SetAgentRepo(agentRepo)
-	emailSvc := service.NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
+	emailSvc := service.NewEmailService(projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, emailTaskContextRepo)
 	automationDraftSvc.SetPublicationTargets(channelTargetRepo)
 	channelMessageRouter := service.NewChannelMessageRouter(channelTargetRepo, settingsRepo)
 	githubSvc.SetChannelMessageRouter(channelMessageRouter)
@@ -996,7 +995,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	channelMessageRouter.SetSlackService(slackSvc)
 	channelMessageRouter.SetSlackAuthStore(slackAuthRepo)
 	channelMessageRouter.SetTelegramAuthStore(telegramAuthRepo)
-	channelMessageRouter.SetEmailService(emailSvc)
 	channelMessageRouter.SetEmailAuthStore(emailAuthRepo)
 	slackSvc.SetChannelMessageRouter(channelMessageRouter)
 	emailSvc.SetChannelMessageRouter(channelMessageRouter)
@@ -1378,7 +1376,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetSlackAuthRepo(slackAuthRepo)
 	h.SetEmailAuthRepo(emailAuthRepo)
 	h.SetEmailTaskContextRepo(emailTaskContextRepo)
-	h.SetEmailService(emailSvc)
 	h.SetSlackTaskContextRepo(slackTaskContextRepo)
 	h.SetDiscordAuthRepo(discordAuthRepo)
 	h.SetDiscordTaskContextRepo(discordTaskContextRepo)
@@ -1404,7 +1401,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	slackSvc.SetChannelTaskRunner(h.StartChannelTaskRun)
 	emailSvc.SetQueuedTurnPromoter(h.PromoteQueuedChatInput)
 	emailSvc.SetChannelChatRunner(h.StartChannelChatRun)
-	emailSvc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
 	discordSvc.SetQueuedTurnPromoter(h.PromoteQueuedChatInput)
 	discordSvc.SetQueuedTaskThreadPromoter(h.PromoteQueuedTaskThreadInput)
 	discordSvc.SetChannelChatRunner(h.StartChannelChatRun)
@@ -1491,9 +1487,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		if err := slackSvc.Start(); err != nil {
 			applog.Infof("warning: failed to start Slack: %v", err)
 		}
-		if err := emailSvc.Start(); err != nil {
-			applog.Infof("warning: failed to start Email: %v", err)
-		}
 		if err := discordSvc.Start(); err != nil {
 			applog.Infof("warning: failed to start Discord: %v", err)
 		}
@@ -1509,7 +1502,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		automationDispatcher.Stop()
 		automationReconciler.Stop()
 		slackSvc.Stop()
-		emailSvc.Stop()
 		discordSvc.Stop()
 		h.StopDynamicLocalChannels()
 	}

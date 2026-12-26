@@ -430,7 +430,7 @@ func TestListChannelsPlanModeReturnsPromptSafeStatus(t *testing.T) {
 	var summary channelStatusToolResponse
 	require.NoError(t, json.Unmarshal([]byte(out), &summary))
 	require.True(t, summary.OK)
-	require.Equal(t, 6, summary.ConfiguredChannelCount)
+	require.Equal(t, 5, summary.ConfiguredChannelCount)
 	require.Equal(t, "connected", summary.GitHub.Status)
 	require.Equal(t, "ov-user", summary.GitHub.AccountLogin)
 	require.Equal(t, 1, summary.GitHub.AuthorizedActorCount)
@@ -442,7 +442,8 @@ func TestListChannelsPlanModeReturnsPromptSafeStatus(t *testing.T) {
 	require.Equal(t, "gateway_offline", summary.Discord.Status)
 	require.Equal(t, "gateway unavailable second line", summary.Discord.LastError)
 	require.Equal(t, 1, summary.Email.AuthorizedSenderCount)
-	require.Equal(t, "alerts@example.com", summary.Email.Address)
+	require.False(t, summary.Email.Configured)
+	require.Empty(t, summary.Email.Address)
 	require.Equal(t, 2, summary.Webhooks.Total)
 	require.Equal(t, 1, summary.Webhooks.Active)
 	require.Equal(t, 3, summary.OutboundTargets.Total)
