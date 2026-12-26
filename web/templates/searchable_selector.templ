@@ -101,7 +101,7 @@ templ searchableSelectorScript() {
 	@searchableSelectorScriptOnce.Once() {
 	<script>
 		(function() {
-			var controllerVersion = 34;
+			var controllerVersion = 35;
 			var previousController = window.openVibelySearchableSelectorController;
 			document.querySelectorAll('[data-searchable-selector-search]').forEach(function(input) { input.type = 'text'; });
 			document.querySelectorAll('[data-project-selector-clear]').forEach(function(control) { control.remove(); });
@@ -175,6 +175,58 @@ templ searchableSelectorScript() {
                 if (openAbove) top = Math.max(margin, trigger.top - gap - dialog.offsetHeight);
 				dialog.style.top = top + 'px';
 			}
+            // Preview matches only while the complete, unfiltered server response
+            // is mounted. HTMX still refreshes results and checks access as usual.
+            const taskSections = new WeakMap();
+            function previewTasks(root, fresh) {
+                if (root?.dataset.searchableSelectorKind !== 'Task') return;
+                const list = root.querySelector('[data-complete-task-list]');
+                if (!list) return;
+                const state = nodes(root);
+                if (!state.dialog.open) return;
+                let sections = taskSections.get(list);
+                if (fresh) {
+                    sections = [];
+                    for (const row of list.children) {
+                        if (row.hasAttribute('data-breadcrumb-selector-section')) {
+                            sections.push({heading:row, label:row.textContent, items:[]});
+                        } else {
+                            const title = row.querySelector('[data-selector-title]').textContent;
+                            sections[sections.length-1].items.push({row, name:title.replace(/[A-Z]/g, c => c.toLowerCase())});
+                        }
+                    }
+                    taskSections.set(list, sections);
+                    if (!state.search.value) return;
+                }
+                if (!sections) return;
+                // SQLite LOWER folds ASCII and LIKE interprets % and _.
+                // Defer other patterns to the authoritative query.
+                let q = state.search.value.trim();
+                q = /[^ -~]|[%_]/.test(q) ? '' : q.toLowerCase();
+                const rank = item => item.row.getAttribute('aria-current') === 'true' ? -1 :
+                    item.name === q ? 0 : item.name.startsWith(q) ? 1 : 2;
+                const rows = [];
+                for (const {heading, label, items} of sections) {
+                    const matches = items.filter(item => item.name.includes(q));
+                    if (!matches.length) continue;
+                    if (q) matches.sort((a,b) => rank(a)-rank(b));
+                    heading.firstElementChild.textContent = q && label === 'Recent' ? 'Matches' : label;
+                    rows.push(heading, ...matches.map(item => item.row));
+                }
+                list.replaceChildren(...rows);
+                if (!rows.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'px-3 py-8 text-center';
+                    empty.textContent = 'No tasks found';
+                    list.append(empty);
+                }
+                list.parentElement.scrollTop = 0;
+                reconcileHighlight(root, true);
+                position(root);
+            }
+            listen(document, 'input', function(event) {
+                if (event.target.matches?.('[data-breadcrumb-selector-search]')) previewTasks(rootFor(event.target));
+            });
 			function applyLocalFilter(root) {
 				if (!root || !root.hasAttribute('data-searchable-selector-local')) return;
 				var state = nodes(root); if (!state.search || !state.value) return;
@@ -229,6 +281,7 @@ templ searchableSelectorScript() {
             function open(root, event) { if (root) selectorMenu(root).open(event); }
 			function hideSelector(root) {
 				var state = nodes(root);
+                taskSections.delete(root.querySelector('[data-complete-task-list]'));
                 // Native dialog closure restores focus synchronously. Suppress the
                 // return outline before that focus event, not afterward.
                 if (state.button && root.__selectorKeyboard) {
@@ -487,6 +540,7 @@ templ searchableSelectorScript() {
 					if (previous?.matches('[data-searchable-selector-fixed-action]')) previous.remove();
 					var action = target.querySelector(':scope > [data-searchable-selector-fixed-action]');
 					if (action) target.before(action);
+                    previewTasks(root, true);
 				}
 				var status = root.querySelector('[data-searchable-selector-status]');
 				reconcileHighlight(root, false);
