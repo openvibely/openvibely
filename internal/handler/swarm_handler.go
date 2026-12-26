@@ -78,8 +78,6 @@ type swarmFollowupArgs struct {
 	AgentID string
 }
 
-func (a swarmFollowupArgs) ref() TaskRef { return a.TaskRef }
-
 var actSwarmFollowup = defineAction("swarm.followup", ownTaskRef[swarmFollowupArgs], func(h *Handler, ctx context.Context, a swarmFollowupArgs) (map[string]string, error) {
 	if h.swarmSvc == nil {
 		return nil, statusErr(http.StatusInternalServerError, "swarm service unavailable")

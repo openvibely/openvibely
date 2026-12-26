@@ -82,9 +82,6 @@ func NormalizeStandaloneSkillPackage(content, packageName, scope string) (*Skill
 		}
 		decl.Agent.Key = ""
 		decl.Kind = "openvibely.agent_skill"
-		if decl.Version <= 0 {
-			decl.Version = 1
-		}
 		if strings.TrimSpace(decl.Skill.Scope) == "" {
 			decl.Skill.Scope = scope
 		} else if strings.TrimSpace(scope) != "" {
@@ -127,10 +124,10 @@ func NormalizeStandaloneSkillPackage(content, packageName, scope string) (*Skill
 		}, content, nil
 	}
 	var standard struct {
-		Name         string                  `yaml:"name"`
-		Description  string                  `yaml:"description"`
-		Kind         string                  `yaml:"kind"`
-		Enabled      *bool                   `yaml:"enabled"`
+		Name         string                 `yaml:"name"`
+		Description  string                 `yaml:"description"`
+		Kind         string                 `yaml:"kind"`
+		Enabled      *bool                  `yaml:"enabled"`
 		Dependencies []skilldeps.Dependency `yaml:"dependencies"`
 	}
 	if yamlErr := yaml.Unmarshal([]byte(front), &standard); yamlErr != nil {
@@ -175,10 +172,6 @@ func (i *Importer) ImportSkillPackage(ctx context.Context, content, packageName,
 	if err != nil {
 		return nil, err
 	}
-	if decl.IsAgentRootDeclaration() || strings.TrimSpace(decl.Agent.Key) != "" {
-		return nil, errors.New("standalone skill packages must not set agent.key")
-	}
-	decl.Agent.Key = ""
 	decl.Skill.Scope = scope
 	type normalizedFile struct {
 		kind    SupportFileKind
@@ -576,11 +569,6 @@ func SlugifySkillName(name string) string {
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
 			b.WriteRune(r)
 			lastSep = false
-		case r == '_' || r == '-' || r == '.':
-			if b.Len() > 0 && !lastSep {
-				b.WriteRune('_')
-				lastSep = true
-			}
 		default:
 			if b.Len() > 0 && !lastSep {
 				b.WriteRune('_')
@@ -1699,9 +1687,7 @@ func appendAgentSkillIndexEntry(body, agentKey string, decl *SkillDeclaration) s
 	if strings.TrimSpace(trimmed) == "" {
 		trimmed = "# " + titleFromSlug(agentKey) + " Skills"
 	}
-	if strings.TrimSpace(trimmed) != "" {
-		trimmed += "\n\n"
-	}
+	trimmed += "\n\n"
 	name := firstNonEmpty(decl.Skill.Name, titleFromSlug(skillKey))
 	desc := strings.TrimSpace(decl.Skill.Description)
 	line := fmt.Sprintf("[%s](skills/%s/SKILL.md)", name, skillKey)
@@ -1732,9 +1718,7 @@ func upsertIndexSection(body, handle, section, defaultHeading string) string {
 	if strings.TrimSpace(trimmed) == "" {
 		trimmed = defaultHeading
 	}
-	if strings.TrimSpace(trimmed) != "" {
-		trimmed += "\n\n"
-	}
+	trimmed += "\n\n"
 	return trimmed + section
 }
 
@@ -1788,9 +1772,6 @@ func bodyHasSkillHandle(body, handle string) bool {
 func titleFromSlug(slug string) string {
 	parts := strings.FieldsFunc(slug, func(r rune) bool { return r == '_' || r == '-' || r == '.' })
 	for i, part := range parts {
-		if part == "" {
-			continue
-		}
 		parts[i] = strings.ToUpper(part[:1]) + part[1:]
 	}
 	return strings.Join(parts, " ")

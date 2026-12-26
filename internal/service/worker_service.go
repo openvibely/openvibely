@@ -522,13 +522,11 @@ func (w *WorkerService) dispatchNext() {
 			}
 		}
 
-		// Remove from queue (shift remaining)
 		w.queue = append(w.queue[:i], w.queue[i+1:]...)
 		w.capacityChanged()
 		delete(w.reserved, task.ID)
 		delete(w.prepared, task.ID)
 
-		// Dispatch
 		w.wg.Add(1)
 		go w.executeTask(task, agentConfigID, prepared, isPrepared, reservedExecutionID, workDone)
 	}
@@ -597,7 +595,6 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		if capacityAcquired {
 			w.releaseProjectSlot(task.ProjectID)
 			w.releaseModelSlot(agentConfigID)
-			capacityAcquired = false
 		}
 		if retryReserved {
 			w.retryReservedAdmission(task, reservedExecutionID)
@@ -730,7 +727,6 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			w.releaseProjectSlot(task.ProjectID)
 			w.releaseModelSlot(agentConfigID)
 			capacityAcquired = false
-			agentConfigID = ""
 			// The revised model may remain saturated while unrelated queued
 			// work can use the released global/project capacity.
 			w.dispatchNext()
@@ -834,7 +830,6 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			w.releaseProjectSlot(task.ProjectID)
 			w.releaseModelSlot(agentConfigID)
 			capacityAcquired = false
-			agentConfigID = ""
 			// The revised model may remain saturated while unrelated queued
 			// work can use the released global/project capacity.
 			w.dispatchNext()
@@ -1094,9 +1089,6 @@ func copyExtras(in map[string]any) map[string]any {
 
 func withoutRouteIndexes(in map[string]any) map[string]any {
 	out := copyExtras(in)
-	if out == nil {
-		return nil
-	}
 	delete(out, "available_skills")
 	delete(out, "available_memories")
 	return out
@@ -1644,9 +1636,6 @@ func (w *WorkerService) HasProjectCapacity(projectID string) bool {
 // or if no per-model limit is configured. This is a read-only check (does not
 // acquire a slot) for early rejection in handlers.
 func (w *WorkerService) HasModelCapacity(agentConfigID string) bool {
-	if agentConfigID == "" {
-		return true
-	}
 	maxWorkers := w.getModelMaxWorkers(agentConfigID)
 	if maxWorkers <= 0 {
 		return true

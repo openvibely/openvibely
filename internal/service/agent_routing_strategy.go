@@ -43,9 +43,7 @@ func (r *agentRoutingStrategy) resolveAdapter(provider models.LLMProvider) (Prov
 // attachments are present, because CLI mode cannot send multimodal image blocks.
 func (r *agentRoutingStrategy) resolveVisionRoutingDecision(ctx context.Context, prompt string, attachments []models.Attachment, agent models.LLMConfig, operation string, taskID string) VisionRoutingDecision {
 	decision := VisionRoutingDecision{
-		Agent:   agent,
-		Changed: false,
-		Reason:  "vision_not_required",
+		Agent: agent,
 	}
 
 	if len(attachments) == 0 {

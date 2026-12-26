@@ -746,12 +746,6 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 			}
 		}
 
-		// Ensure contentBlocks is never nil (nil slice marshals as JSON null,
-		// but the API requires an array for assistant message content).
-		if resp.contentBlocks == nil {
-			resp.contentBlocks = []agenticBlock{}
-		}
-
 		// A compaction block is part of the assistant response and must remain
 		// before any continuation blocks returned in that same response.
 		if resp.compaction != nil {
@@ -976,9 +970,6 @@ func isAnthropicProviderNativeToolName(name string) bool {
 
 func isAnthropicProviderToolResultBlockType(blockType string) bool {
 	t := strings.ToLower(strings.TrimSpace(blockType))
-	if t == "" {
-		return false
-	}
 	// Provider-managed tool results use "<tool_name>_tool_result" block types
 	// (for example web_fetch_tool_result, code_execution_tool_result).
 	return strings.HasSuffix(t, "_tool_result") && t != "tool_result"
@@ -990,12 +981,6 @@ func anthropicProviderToolResultName(block agenticBlock) string {
 		return name
 	}
 	t := strings.ToLower(strings.TrimSpace(block.Type))
-	switch t {
-	case "web_search_tool_result":
-		return "web_search"
-	case "web_fetch_tool_result":
-		return "web_fetch"
-	}
 	if strings.HasSuffix(t, "_tool_result") {
 		return strings.TrimSuffix(t, "_tool_result")
 	}
@@ -1063,27 +1048,6 @@ func inferProviderToolUseInput(name string, content json.RawMessage) json.RawMes
 		}
 	}
 	return json.RawMessage(`{}`)
-}
-
-func findNestedStringField(value interface{}, key string) (string, bool) {
-	switch v := value.(type) {
-	case map[string]interface{}:
-		if s, ok := v[key].(string); ok && strings.TrimSpace(s) != "" {
-			return s, true
-		}
-		for _, child := range v {
-			if s, ok := findNestedStringField(child, key); ok {
-				return s, true
-			}
-		}
-	case []interface{}:
-		for _, child := range v {
-			if s, ok := findNestedStringField(child, key); ok {
-				return s, true
-			}
-		}
-	}
-	return "", false
 }
 
 func rawJSONMapWithString(key, value string) json.RawMessage {
@@ -1485,9 +1449,6 @@ func (c *Client) sendAgenticTurn(ctx context.Context, messages []agenticMessage,
 	policy := httpretry.DefaultPolicy()
 	policy.MaxRetries = 0
 	policy.AllowReplay = true
-	policy.OnRetry = func(event httpretry.RetryEvent) {
-		applog.Infof("[anthropicclient] stream error before output, retry attempt %d/%d in %v: %v", event.Attempt, event.MaxRetries, event.Delay, event.Err)
-	}
 	result, err := httpretry.DoStream(ctx, policy, func(attemptCtx context.Context) (*turnResult, bool, error) {
 		attemptOpts := *opts
 		observed := false

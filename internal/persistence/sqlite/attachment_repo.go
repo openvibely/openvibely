@@ -216,7 +216,6 @@ func (r *AttachmentRepo) DeleteByTask(ctx context.Context, taskID string) error 
 // scopes must treat paths from either table as referenced.
 const selectAllTaskAttachmentFilePathsSQL = `SELECT file_path FROM task_attachments UNION ALL SELECT file_path FROM generated_files UNION ALL SELECT file_path FROM chat_attachments`
 
-// GetAllFilePaths returns all file paths currently in the database
 func (r *AttachmentRepo) GetAllFilePaths(ctx context.Context) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, selectAllTaskAttachmentFilePathsSQL)
 	if err != nil {

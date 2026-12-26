@@ -180,9 +180,6 @@ func (s *TaskPullRequestService) replaceBranchHeadForTask(ctx context.Context, p
 	if task == nil {
 		return nil, fmt.Errorf("task is required")
 	}
-	if project == nil {
-		return nil, fmt.Errorf("project is required")
-	}
 	if task.ProjectID != "" && project.ID != "" && task.ProjectID != project.ID {
 		return nil, fmt.Errorf("task does not belong to project")
 	}
@@ -197,9 +194,6 @@ func (s *TaskPullRequestService) replaceBranchHeadForTask(ctx context.Context, p
 	}
 	if s.repo == nil {
 		return nil, fmt.Errorf("task pull request repository not available")
-	}
-	if strings.TrimSpace(project.RepoPath) == "" {
-		return nil, fmt.Errorf("project has no repository path configured")
 	}
 	existingPR, err := s.repo.GetByTaskID(ctx, task.ID)
 	if err != nil {
@@ -959,9 +953,6 @@ func (s *TaskPullRequestService) buildCreatePullRequestRequest(ctx context.Conte
 }
 
 func mergeTaskPullRequestIssueMetadata(record *models.TaskPullRequest, opts OpenTaskPullRequestOptions) bool {
-	if record == nil {
-		return false
-	}
 	changed := false
 	issueURL := strings.TrimSpace(opts.IssueURL)
 	if opts.IssueNumber != nil && (record.IssueNumber == nil || *record.IssueNumber != *opts.IssueNumber) {

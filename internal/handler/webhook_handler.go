@@ -52,7 +52,6 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "endpoint disabled"})
 	}
 
-	// Read body with size limit
 	body, err := io.ReadAll(io.LimitReader(c.Request().Body, maxWebhookBodySize+1))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "failed to read body"})
@@ -61,22 +60,17 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 		return c.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
 	}
 
-	// Authenticate with secret if configured
 	if endpoint.Secret != "" {
 		if !verifyWebhookAuth(c.Request(), endpoint.Secret, body) {
 			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		}
 	}
 
-	// Parse JSON body
 	var payload map[string]interface{}
 	if len(body) > 0 {
 		if err := json.Unmarshal(body, &payload); err != nil {
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 		}
-	}
-	if payload == nil {
-		payload = make(map[string]interface{})
 	}
 
 	// Normalize some generic fields
@@ -245,13 +239,11 @@ func randomWebhookTitleSuffix() (string, error) {
 // verifyWebhookAuth checks the webhook secret using constant-time comparison.
 // Supports X-Webhook-Secret header (direct comparison) and X-Hub-Signature-256 (HMAC).
 func verifyWebhookAuth(req *http.Request, secret string, body []byte) bool {
-	// Check direct secret header first
 	headerSecret := req.Header.Get("X-Webhook-Secret")
 	if headerSecret != "" {
 		return subtle.ConstantTimeCompare([]byte(headerSecret), []byte(secret)) == 1
 	}
 
-	// Check HMAC signature (GitHub-style)
 	sig := req.Header.Get("X-Hub-Signature-256")
 	if sig != "" {
 		sig = strings.TrimPrefix(sig, "sha256=")
@@ -261,7 +253,6 @@ func verifyWebhookAuth(req *http.Request, secret string, body []byte) bool {
 		return subtle.ConstantTimeCompare([]byte(sig), []byte(expected)) == 1
 	}
 
-	// No auth header provided
 	return false
 }
 
@@ -331,13 +322,11 @@ func buildWebhookTaskTitle(endpoint *models.WebhookEndpoint, eventType, summary 
 func buildWebhookTaskPrompt(endpoint *models.WebhookEndpoint, eventType, summary, rawJSON string) string {
 	var sb strings.Builder
 
-	// System instructions
 	if endpoint.SystemInstructions != "" {
 		sb.WriteString(endpoint.SystemInstructions)
 		sb.WriteString("\n\n")
 	}
 
-	// Prompt template or default
 	if endpoint.PromptTemplate != "" {
 		prompt := renderWebhookTemplate(endpoint.PromptTemplate, eventType, summary, endpoint.Name)
 		sb.WriteString(prompt)
@@ -353,9 +342,7 @@ func buildWebhookTaskPrompt(endpoint *models.WebhookEndpoint, eventType, summary
 		sb.WriteString("\n")
 	}
 
-	// Always embed raw JSON payload
 	sb.WriteString("--- Webhook Payload (Raw JSON) ---\n```json\n")
-	// Pretty-print if possible
 	var prettyJSON json.RawMessage
 	if err := json.Unmarshal([]byte(rawJSON), &prettyJSON); err == nil {
 		if pretty, err := json.MarshalIndent(prettyJSON, "", "  "); err == nil {

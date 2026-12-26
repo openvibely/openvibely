@@ -139,7 +139,6 @@ func SupportedExtensions() []string {
 func buildContentBlocks(text string, attachments []*FileAttachment) ([]map[string]interface{}, error) {
 	blocks := make([]map[string]interface{}, 0, 1+len(attachments))
 
-	// Add text block
 	if text != "" {
 		blocks = append(blocks, map[string]interface{}{
 			"type": "text",
@@ -147,7 +146,6 @@ func buildContentBlocks(text string, attachments []*FileAttachment) ([]map[strin
 		})
 	}
 
-	// Add attachment blocks
 	for _, att := range attachments {
 		block, err := att.toContentBlock()
 		if err != nil {

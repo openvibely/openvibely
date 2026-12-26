@@ -132,7 +132,6 @@ func (r *UpcomingRepo) ListBlockedTasks(ctx context.Context, projectID string) (
 	return tasks, nil
 }
 
-// ListUpcomingScheduledTasks returns scheduled tasks with a future next_run
 func (r *UpcomingRepo) ListUpcomingScheduledTasks(ctx context.Context, projectID string, until time.Time) ([]models.UpcomingTask, error) {
 	tasks, err := r.listUpcomingTasks(ctx, upcomingScheduledTasksQuery, upcomingTaskPromptPreviewLen, projectID, until)
 	if err != nil {
@@ -167,7 +166,6 @@ const historyErrorPreviewLen = 250
 // multi-MB reads on high-volume projects.
 const historyExecutionLimit = 200
 
-// ListRecentExecutions returns executions completed within the given time range
 func (r *UpcomingRepo) ListRecentExecutions(ctx context.Context, projectID string, since time.Time) ([]models.HistoryExecution, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT e.id, e.task_id, COALESCE(e.agent_config_id, ''), e.status,
@@ -234,7 +232,6 @@ func (r *UpcomingRepo) GetHistorySummary(ctx context.Context, projectID string, 
 func (r *UpcomingRepo) GetTaskSummary(ctx context.Context, projectID string, now time.Time) (*models.TaskSummary, error) {
 	s := &models.TaskSummary{}
 
-	// Get counts by status (excluding chat and completed-category tasks)
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT status, COUNT(*) FROM tasks
 		 WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND category NOT IN ('chat','page_chat')

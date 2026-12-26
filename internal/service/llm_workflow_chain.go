@@ -148,16 +148,13 @@ func (s *LLMService) triggerTaskChain(ctx context.Context, parentTask models.Tas
 			blockedChild.Status = models.StatusPending
 
 			// Resolve lineage now that parent is complete
-			svc := s.workflowChainService()
-			if svc != nil {
-				branch, sha, lineageErr := workflowLineageResolver{s: s}.ResolveParentLineage(ctx, parentTask)
-				if lineageErr != nil {
-					applog.Infof("[agent-svc] triggerTaskChain lineage resolution failed parent=%s: %v", parentTask.ID, lineageErr)
-				} else {
-					blockedChild.BaseBranch = branch
-					blockedChild.BaseCommitSHA = sha
-					applog.Infof("[agent-svc] triggerTaskChain resolved lineage for child=%s branch=%s sha=%s", blockedChild.ID, branch, sha)
-				}
+			branch, sha, lineageErr := workflowLineageResolver{s: s}.ResolveParentLineage(ctx, parentTask)
+			if lineageErr != nil {
+				applog.Infof("[agent-svc] triggerTaskChain lineage resolution failed parent=%s: %v", parentTask.ID, lineageErr)
+			} else {
+				blockedChild.BaseBranch = branch
+				blockedChild.BaseCommitSHA = sha
+				applog.Infof("[agent-svc] triggerTaskChain resolved lineage for child=%s branch=%s sha=%s", blockedChild.ID, branch, sha)
 			}
 
 			// Resolve category: inherit only runnable categories by default.

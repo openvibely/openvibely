@@ -45,7 +45,6 @@ func parseCardPageRequest(c echo.Context) cardPageRequest {
 	} else if !isFragment {
 		// Full documents and ordinary HTMX refreshes advertise the fixed loader
 		// size in their root. Custom sizes are for explicit page fragments only.
-		page = 0
 		pageSize = cardPageDefaultSize
 	}
 	if pageSize == 0 {

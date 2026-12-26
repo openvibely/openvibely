@@ -107,7 +107,6 @@ func (h *Handler) ProjectComputerStatus(c echo.Context) error {
 	return c.JSON(200, status)
 }
 
-// computerStatus is shared by HTTP callers and authorized WebSocket subscriptions.
 func (h *Handler) computerAvailability(ctx context.Context, svc *service.ProjectComputerService, projectID string) (map[string]any, error) {
 	state, err := svc.Get(ctx, projectID)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -1144,7 +1144,6 @@ func (s *LLMService) executeTaskWithChatContext(ctx context.Context, task models
 // getDefaultAgentForTask returns the appropriate default agent for a task.
 // It checks the project's default agent first, then falls back to the global default.
 func (s *LLMService) getDefaultAgentForTask(ctx context.Context, projectID string) (*models.LLMConfig, error) {
-	// Try project-level default agent
 	if projectID != "" && s.projectRepo != nil {
 		project, err := s.projectRepo.GetByID(ctx, projectID)
 		if err != nil {
@@ -1160,7 +1159,6 @@ func (s *LLMService) getDefaultAgentForTask(ctx context.Context, projectID strin
 		}
 	}
 
-	// Fall back to global default
 	return s.llmConfigRepo.GetDefault(ctx)
 }
 
@@ -1359,7 +1357,6 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	}
 	applog.Debugf("[agent-svc] ExecuteTaskWithAgent execution=%s created, calling LLM...", exec.ID)
 
-	// Load attachments for the task
 	attachments, err := s.loadTaskRunAttachments(ctx, &task)
 	attachmentSource := NewTaskAttachmentContextSource(s.attachmentRepo, s.taskRepo, task)
 	if err == nil {
@@ -1522,11 +1519,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		// against the effective execution root. Agents using runtime worktrees get
 		// scoped access inside the worktree; agents that disable runtime worktrees
 		// operate directly on the project repo.
-		scopedFilesRoot := workDir
-		if scopedFilesRoot == "" {
-			scopedFilesRoot = repoDir
-		}
-		preparedWorkDir, rt, prepErr := buildScopedFilesRuntimeTools(ctx, task.ProjectID, scopedFilesRoot, agentDef.ToolConfig)
+		preparedWorkDir, rt, prepErr := buildScopedFilesRuntimeTools(ctx, task.ProjectID, workDir, agentDef.ToolConfig)
 		if prepErr != nil {
 			errMsg := fmt.Sprintf("preparing scoped file tools: %v", prepErr)
 			applog.Infof("[agent-svc] ExecuteTaskWithAgent scoped files prep failed task=%s: %v", task.ID, prepErr)
@@ -2440,8 +2433,6 @@ func (s *LLMService) callAgentDirectWithDefinitionMode(ctx context.Context, mess
 			return "", 0, err
 		}
 		defer done()
-	}
-	if s.updateTracker != nil {
 		ctx = s.updateTracker.AdmittedContext(ctx)
 	}
 	applog.Infof("[agent-svc] CallAgentDirect agent=%s model=%s message_len=%d workDir=%s disable_tools=%v agent_def=%t", agent.Name, agent.Model, len(message), workDir, disableTools, agentDef != nil)
@@ -2556,9 +2547,6 @@ func cleanProjectWorkDirMatches(repo string, workDir string) bool {
 }
 
 func (s *LLMService) directScopedFilesRuntime(ctx context.Context, agentDef *models.Agent, workDir string) (string, *llmcontracts.RuntimeTools, error) {
-	if agentDef == nil || len(agentDef.ToolConfig.ScopedFiles) == 0 {
-		return workDir, nil, nil
-	}
 	root := strings.TrimSpace(workDir)
 	if root == "" {
 		root = "."
@@ -2747,9 +2735,6 @@ func trackLifecycleCompletionUserMessage(ctx context.Context, fallback string) (
 	}
 	steering := llmcontracts.SteeringCallbackFromContext(ctx)
 	localSteering := llmcontracts.LocalSteeringCallbackFromContext(ctx)
-	if steering == nil && localSteering == nil {
-		return ctx, current
-	}
 	setLatest := func(message string) {
 		if latestMessage := strings.TrimSpace(message); latestMessage != "" {
 			mu.Lock()

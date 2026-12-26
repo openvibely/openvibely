@@ -17,7 +17,6 @@ import (
 // displayItemTextSQL renders one current display head (aliased head, with its
 // snapshot aliased base). displayBytesSQL stores the UTF-8 length of
 // this value in display_bytes; both must change together.
-const displayItemBodySQL = displayindex.ItemBodySQL
 const displayItemTextSQL = displayindex.ItemTextSQL
 
 // Execution reads and text exports project current display items into the output

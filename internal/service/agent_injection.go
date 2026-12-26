@@ -16,12 +16,10 @@ func ApplyAgentToSystemPrompt(base string, agent *models.Agent) string {
 
 	var parts []string
 
-	// Add agent system prompt
 	if agent.SystemPrompt != "" {
 		parts = append(parts, agent.SystemPrompt)
 	}
 
-	// Add each skill's content as additional instructions
 	for _, skill := range agent.Skills {
 		if skill.Content != "" {
 			skillSection := fmt.Sprintf("## Skill: %s\n\n%s", skill.Name, skill.Content)
@@ -29,7 +27,6 @@ func ApplyAgentToSystemPrompt(base string, agent *models.Agent) string {
 		}
 	}
 
-	// Add the original base context
 	if base != "" {
 		parts = append(parts, base)
 	}

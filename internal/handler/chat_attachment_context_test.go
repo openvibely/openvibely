@@ -69,13 +69,12 @@ func TestChatAttachmentContextPreservesTurnOwnership(t *testing.T) {
 
 func TestCurrentAttachmentContextDoesNotDuplicateReferences(t *testing.T) {
 	h := &Handler{}
-	description, files, err := buildChatAttachmentModelContext([]chatAttachmentModelContextFile{
+	description, files := buildChatAttachmentModelContext([]chatAttachmentModelContextFile{
 		{FileName: "current.docx", FilePath: "/missing/current.docx"},
 		{FileName: "current.png", FilePath: "/missing/current.png"},
-	}, chatAttachmentModelContextOptions{})
-	require.NoError(t, err)
+	})
 	p := streamingResponseParams{Message: "Review", AttachmentContext: description, ImageAttachments: files}
-	_, err = h.prepareChatAttachmentContext(context.Background(), &p)
+	_, err := h.prepareChatAttachmentContext(context.Background(), &p)
 	require.NoError(t, err)
 	require.Equal(t, 1, strings.Count(p.Message, "/missing/current.docx"))
 	require.Equal(t, 1, strings.Count(p.Message, "/missing/current.png"))

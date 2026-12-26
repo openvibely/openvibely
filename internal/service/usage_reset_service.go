@@ -129,7 +129,6 @@ func (s *UsageAnalyticsService) usageResetRequest(ctx context.Context, accountKe
 		}
 		result, err := s.requestUsageResetForCredential(ctx, cfg, creditID, idempotencyKey, refresh)
 		if err == nil {
-			credentials.succeeded(candidate)
 			return result, nil
 		}
 		// A failed read can use another credential. A redemption may already

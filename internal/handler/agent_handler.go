@@ -653,7 +653,6 @@ func (h *Handler) installPluginOnOwner(ctx context.Context, projectID, pluginID,
 	startCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	warning = ""
 	if err := ensurePluginMCPRunningFn(startCtx, []string{pluginID}, workDir); err != nil {
 		warning = shortGenerationError(err)
 		applog.Infof("[handler] InstallPlugin MCP startup warning plugin=%q: %v", pluginID, err)
@@ -723,9 +722,6 @@ func (h *Handler) applyAgentOwnerForm(ctx context.Context, c ownerForm, projectI
 		if err := json.Unmarshal([]byte(toolsJSON), &agent.Tools); err != nil {
 			applog.Infof("[handler] %s error parsing tools: %v", operation, err)
 		}
-	}
-	if opts.defaultMissingCollections && agent.Tools == nil {
-		agent.Tools = []string{}
 	}
 	agent.Tools = normalizeAgentTools(agent.Tools)
 
@@ -863,9 +859,6 @@ func isGenerateAgentMalformedModelOutputError(err error) bool {
 		return true
 	}
 	msg := strings.ToLower(strings.TrimSpace(err.Error()))
-	if msg == "" {
-		return false
-	}
 	if strings.Contains(msg, "invalid json from model") {
 		return true
 	}
@@ -1076,9 +1069,6 @@ func parseGeneratedAgentOutput(output string) (generatedAgentResponse, error) {
 				continue
 			}
 			nested := strings.TrimSpace(string(raw))
-			if nested == "" {
-				continue
-			}
 			if strings.HasPrefix(nested, "\"") {
 				var nestedStr string
 				if err := json.Unmarshal(raw, &nestedStr); err == nil {
@@ -1233,7 +1223,6 @@ func (h *Handler) generateAgentWithLLM(ctx context.Context, prompt string, cfg m
 			continue
 		}
 
-		lastErr = err
 		if generateCtx.Err() != nil {
 			return generatedAgentResponse{}, generateCtx.Err()
 		}
@@ -1608,7 +1597,7 @@ func (h *Handler) materializeDBAgentsInPages(c echo.Context) error {
 	}
 	ctx := cardcursor.With(c.Request().Context(), nil)
 	projectRoot := h.currentProjectSkillRoot(c)
-	usedKeys := h.usedAgentKeys(nil, projectRoot)
+	usedKeys := h.usedAgentKeys(projectRoot)
 
 	// Reserve every existing key before generating any legacy key so page
 	// boundaries cannot cause two rows to receive the same directory name.
@@ -1687,8 +1676,6 @@ func (h *Handler) agentSaveResponse(c echo.Context) error {
 }
 
 func (h *Handler) ListAgents(c echo.Context) error {
-	// applog.Debugf("[handler] ListAgents requested htmx=%v", isHTMX(c))
-
 	liveRefresh := c.Request().Header.Get("X-OpenVibely-Live-Refresh") == "agents"
 	if !liveRefresh && h.agentLibraryMaintenanceSvc != nil {
 		projectID := ""
@@ -1807,9 +1794,6 @@ func cleanupCreatedAgentMaterialization(agent *models.Agent, projectRoot, agentS
 	}
 
 	scope := string(agent.Scope)
-	if scope != string(models.AgentScopeProject) {
-		scope = string(models.AgentScopeGlobal)
-	}
 	root := agentSkillRoot
 	if scope == string(models.AgentScopeProject) {
 		root = projectRoot
@@ -1945,13 +1929,6 @@ func violatesProtectedAgentJSONField(form url.Values, key string, current any) b
 		return false
 	}
 	currentType := reflect.TypeOf(current)
-	if currentType == nil {
-		var submitted any
-		if err := json.Unmarshal([]byte(raw), &submitted); err != nil {
-			return true
-		}
-		return !sameJSONForAgentHandler(submitted, current)
-	}
 	normalized := reflect.New(currentType)
 	if err := json.Unmarshal([]byte(raw), normalized.Interface()); err != nil {
 		return true
@@ -2095,9 +2072,6 @@ func (h *Handler) DeleteAgent(c echo.Context) error {
 	// re-create the agent from the stale SKILLS.md on the next ListAgents call.
 	if key := strings.TrimSpace(agent.Key); key != "" && h.agentSkillRoot != "" {
 		scope := string(agent.Scope)
-		if scope != "project" {
-			scope = "global"
-		}
 		var agentDir string
 		switch scope {
 		case "project":

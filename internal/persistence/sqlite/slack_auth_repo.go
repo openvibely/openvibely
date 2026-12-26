@@ -12,7 +12,6 @@ type SlackAuthRepo struct {
 	allowlist singleIdentifierAllowlist[models.SlackAuthorizedUser]
 }
 
-// NewSlackAuthRepo creates a new SlackAuthRepo.
 func NewSlackAuthRepo(db *sql.DB) *SlackAuthRepo {
 	return &SlackAuthRepo{allowlist: singleIdentifierAllowlist[models.SlackAuthorizedUser]{
 		db:                          db,
@@ -39,7 +38,6 @@ func (r *SlackAuthRepo) ListByProject(ctx context.Context, projectID string) ([]
 	return r.allowlist.ListByProject(ctx, projectID)
 }
 
-// CountByProject returns the authorized Slack-user count for one project.
 func (r *SlackAuthRepo) CountByProject(ctx context.Context, projectID string) (int, error) {
 	return countRows(ctx, r.allowlist.db, "slack_authorized_users", "slack auth users")
 }

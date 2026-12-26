@@ -293,9 +293,6 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 	}
 	if email.Provider == "" {
 		email.Provider = NormalizeEmailProvider(get(EmailSettingProvider))
-		if email.Provider == "" {
-			email.Provider = EmailProviderCustom
-		}
 	}
 	if email.Address == "" {
 		email.Address = get(EmailSettingAddress)
@@ -440,10 +437,6 @@ func channelStatusDiscord(configured, connected, running bool) string {
 }
 
 func channelStatusSafeSingleLine(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
 	value = strings.Join(strings.Fields(value), " ")
 	if len(value) > 240 {
 		return value[:240]

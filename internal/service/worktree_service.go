@@ -268,13 +268,11 @@ func TaskWorktreePath(repoDir, taskID string) string {
 // CreateTaskCheckout creates a task checkout at baseRef, or reuses its existing
 // branch. Callers serialize repository mutations and validate checkout ownership.
 func CreateTaskCheckout(ctx context.Context, repoDir, worktreePath, branchName, baseRef string) error {
-	// Check if branch already exists
 	checkBranch := exec.Command("git", "rev-parse", "--verify", "refs/heads/"+branchName)
 	checkBranch.Dir = repoDir
 	branchExists := checkBranch.Run() == nil
 
 	if branchExists {
-		// Branch exists, create worktree pointing to it
 		cmd := exec.Command("git", "worktree", "add", worktreePath, branchName)
 		cmd.Dir = repoDir
 		out, err := cmd.CombinedOutput()
@@ -297,7 +295,6 @@ func CreateTaskCheckout(ctx context.Context, repoDir, worktreePath, branchName, 
 			return fmt.Errorf("verifying worktree base %q: %w: %s", baseRef, verifyErr, strings.TrimSpace(string(out)))
 		}
 
-		// Create new branch from the resolved base ref
 		cmd := exec.Command("git", "worktree", "add", "-b", branchName, worktreePath, baseRef)
 		cmd.Dir = repoDir
 		out, err := cmd.CombinedOutput()
@@ -330,13 +327,11 @@ func (ws *WorktreeService) setupWorktreeUnlocked(ctx context.Context, task *mode
 		applog.Infof("[worktree] WARNING: chained task %s could not use parent lineage SHA %s, using fallback base %s", task.ID, task.BaseCommitSHA, baseRef)
 	}
 
-	// Create branch name from task
 	branchName = TaskWorktreeBranch(task)
 	if continueFromCurrentTarget {
 		branchName = fmt.Sprintf("task/%s-followup-%d", task.ID[:8], time.Now().UnixNano())
 	}
 
-	// Worktree directory
 	worktreePath = TaskWorktreePath(repoDir, task.ID)
 	if continueFromCurrentTarget {
 		worktreePath = filepath.Join(repoDir, ".worktrees", fmt.Sprintf("task_%s_followup_%d", task.ID, time.Now().UnixNano()))
@@ -371,7 +366,6 @@ func (ws *WorktreeService) setupWorktreeUnlocked(ctx context.Context, task *mode
 
 	applog.Infof("[worktree] created worktree at %s on branch %s (base: %s) for task %s (lineage_depth=%d)", worktreePath, branchName, baseRef, task.ID, task.LineageDepth)
 
-	// Update task record with worktree info
 	if updateErr := ws.taskRepo.UpdateWorktreeInfo(ctx, task.ID, worktreePath, branchName); updateErr != nil {
 		applog.Infof("[worktree] error updating worktree info: %v", updateErr)
 	}
@@ -996,9 +990,6 @@ func uppercaseInitial(value string) string {
 		return ""
 	}
 	first, size := utf8.DecodeRuneInString(value)
-	if first == utf8.RuneError && size == 0 {
-		return value
-	}
 	return string(unicode.ToUpper(first)) + value[size:]
 }
 
@@ -1029,9 +1020,6 @@ func fallbackCommitSummary(phase WorktreeCommitPhase) string {
 func stripConventionalCommitPrefix(value string) string {
 	trimmed := strings.TrimSpace(value)
 	stripped := regexp.MustCompile(`(?i)^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([^)]+\))?!?:\s+`).ReplaceAllString(trimmed, "")
-	if stripped == "" {
-		return trimmed
-	}
 	return strings.TrimSpace(stripped)
 }
 
@@ -1220,7 +1208,6 @@ func CommitWorktreeChangesContext(ctx context.Context, worktreePath string, mess
 		return fmt.Errorf("empty commit message")
 	}
 
-	// Check for changes
 	out, err := GitStatusPorcelain(ctx, worktreePath)
 	if err != nil {
 		return fmt.Errorf("checking git status: %w", err)
@@ -1233,14 +1220,12 @@ func CommitWorktreeChangesContext(ctx context.Context, worktreePath string, mess
 	if err := gitidentity.RequireCommit(ctx); err != nil {
 		return err
 	}
-	// Stage all changes
 	addCmd := gitidentity.Command(ctx, "add", "-A")
 	addCmd.Dir = worktreePath
 	if out, err := addCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("staging changes: %w: %s", err, string(out))
 	}
 
-	// Commit
 	commitArgs := []string{}
 	// Personal contexts resolve identity and bot defaults in the shared wrapper.
 	if !gitidentity.Configured(ctx) {
@@ -1414,7 +1399,6 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 		}
 	}
 
-	// Update merge status to pending
 	_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusPending)
 	ws.clearMergeConflictOwner(ctx, task.ID)
 
@@ -1441,7 +1425,6 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 	}
 	targetBeforeMerge, _ := gitCommitSHA(repoDir, "HEAD")
 
-	// Build merge command based on type
 	sourceRef := "refs/heads/" + task.WorktreeBranch
 	var mergeArgs []string
 	switch mergeType {
@@ -1458,7 +1441,6 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 	mergeOut, mergeErr := mergeCmd.CombinedOutput()
 
 	if mergeErr != nil {
-		// Check if it's a conflict
 		conflictFiles := detectConflicts(repoDir)
 		if len(conflictFiles) > 0 {
 			if mergeType == "squash" {
@@ -1615,7 +1597,6 @@ func (ws *WorktreeService) rebaseBranchLocked(ctx context.Context, task *models.
 			_ = AbortRebase(task.WorktreePath)
 			ws.recordMergeConflict(ctx, task, false)
 			return &RebaseResult{
-				Success:       false,
 				ConflictFiles: conflictFiles,
 				ErrorMessage:  fmt.Sprintf("Rebase onto %s encountered conflicts and was aborted. Rebase manually and resolve the conflicts, or ask the agent to reconcile with %s, then try again.", targetBranch, targetBranch),
 			}, nil
@@ -1678,7 +1659,6 @@ func (ws *WorktreeService) fastForwardTaskWorktreeToTarget(ctx context.Context, 
 				_ = AbortRebase(task.WorktreePath)
 				ws.recordMergeConflict(ctx, task, false)
 				return &MergeResult{
-					Success:       false,
 					ConflictFiles: conflictFiles,
 					ErrorMessage:  fmt.Sprintf("Local fast-forward merge requires updating the task branch from %s. Auto-rebase encountered conflicts and was aborted. Rebase manually and resolve the conflicts, or ask the agent to reconcile with %s, then retry the merge.", targetBranch, targetBranch),
 				}, nil
@@ -2054,9 +2034,6 @@ func abortMergeForTaskLocked(repoDir, branchName, targetBranch string) error {
 	}
 	paths := splitNULPaths(out)
 	paths = appendUniquePaths(paths, conflicts...)
-	if len(paths) == 0 {
-		return fmt.Errorf("no task paths found for squash conflict")
-	}
 	return ResetSquashMergeChanges(repoDir, paths)
 }
 
@@ -2128,7 +2105,6 @@ func automaticConflictResolutionRuntime(repoDir string, conflictFiles []string) 
 			if err != nil {
 				return "", true, true, err
 			}
-			request.FilePath = path
 			rewritten, err := rewriteToolFilePath(input, path)
 			if err != nil {
 				return "", true, true, err
@@ -2381,7 +2357,6 @@ func (ws *WorktreeService) cleanupWorktreeUnlocked(ctx context.Context, task *mo
 		return err
 	}
 
-	// Check for uncommitted changes
 	statusCmd := diffGitCommand(ctx, "status", "--porcelain")
 	statusCmd.Dir = task.WorktreePath
 	out, err := statusCmd.Output()
@@ -2392,7 +2367,6 @@ func (ws *WorktreeService) cleanupWorktreeUnlocked(ctx context.Context, task *mo
 		return err
 	}
 
-	// Remove worktree
 	removeCmd := exec.CommandContext(ctx, "git", "worktree", "remove", task.WorktreePath, "--force")
 	removeCmd.Dir = repoDir
 	if out, err := removeCmd.CombinedOutput(); err != nil {
@@ -2402,7 +2376,6 @@ func (ws *WorktreeService) cleanupWorktreeUnlocked(ctx context.Context, task *mo
 		}
 		// Try manual removal as fallback
 		os.RemoveAll(task.WorktreePath)
-		// Prune worktree list
 		pruneCmd := exec.CommandContext(ctx, "git", "worktree", "prune")
 		pruneCmd.Dir = repoDir
 		pruneCmd.Run()
@@ -2434,7 +2407,6 @@ func (ws *WorktreeService) cleanupWorktreeUnlocked(ctx context.Context, task *mo
 		}
 	}
 
-	// Clear worktree info from task
 	if err := ws.taskRepo.ClearWorktreeInfo(finalizeCtx, task.ID); err != nil {
 		applog.Infof("[worktree] error clearing worktree info: %v", err)
 	}
@@ -3301,14 +3273,12 @@ func (ws *WorktreeService) CleanupMergedWorktrees(ctx context.Context) error {
 	if err := ws.ReconcileGoalAutoMerges(ctx); err != nil {
 		return err
 	}
-	// Get cleanup policy
 	policy := ws.GetCleanupPolicy(ctx)
 	if policy != "after_merge" {
 		// Don't auto-cleanup if policy is "keep" or "manual"
 		return nil
 	}
 
-	// Get all tasks with worktrees
 	tasks, err := ws.taskRepo.ListWithWorktrees(ctx)
 	if err != nil {
 		return fmt.Errorf("listing tasks with worktrees: %w", err)
@@ -3369,13 +3339,11 @@ func (ws *WorktreeService) CleanupMergedWorktrees(ctx context.Context) error {
 			continue
 		}
 
-		// Check if branch has been merged
 		if ws.isBranchTipMergedIntoTarget(repoDir, task.WorktreeBranch, targetBranch) {
 			applog.Infof("[worktree] cleanup: task %s branch %s is merged to %s, cleaning up",
 				task.ID, task.WorktreeBranch, targetBranch)
 
 			// Cleanup does not establish that an app merge occurred. Preserve merge status.
-			// Cleanup the worktree and delete the branch
 			if err := ws.CleanupWorktree(ctx, &task, repoDir, true); err != nil {
 				applog.Infof("[worktree] cleanup: failed to cleanup task %s: %v", task.ID, err)
 			} else {
@@ -3409,7 +3377,6 @@ func (ws *WorktreeService) CleanupOrphanedWorktrees(ctx context.Context) (int, e
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	// Get cleanup policy
 	policy := ws.GetCleanupPolicy(ctx)
 	if policy == "keep" {
 		// Don't auto-cleanup if policy is "keep"
@@ -3431,7 +3398,6 @@ func (ws *WorktreeService) CleanupOrphanedWorktrees(ctx context.Context) (int, e
 			continue
 		}
 
-		// List all git worktrees for this repo
 		worktrees, err := ListGitWorktreesContext(ctx, project.RepoPath)
 		if err != nil {
 			applog.Infof("[worktree] cleanup: failed to list worktrees for project %s: %v", project.ID, err)
@@ -3820,11 +3786,7 @@ func ListGitWorktreesContext(ctx context.Context, repoDir string) ([]WorktreeInf
 			current.Path = strings.TrimPrefix(line, "worktree ")
 		} else if strings.HasPrefix(line, "branch ") {
 			current.Branch = strings.TrimPrefix(line, "branch ")
-			// Remove "refs/heads/" prefix
 			current.Branch = strings.TrimPrefix(current.Branch, "refs/heads/")
-		} else if strings.HasPrefix(line, "HEAD ") && current.Branch == "" {
-			// Detached HEAD, not on a branch
-			current.Branch = ""
 		} else if line == "locked" || strings.HasPrefix(line, "locked ") {
 			current.Locked = true
 		}

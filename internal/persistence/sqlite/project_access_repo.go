@@ -108,9 +108,6 @@ func (r *ProjectAccessRepo) Update(ctx context.Context, actor string, p models.P
 		if err != nil {
 			return err
 		}
-		if p.OwnerUserID != old.OwnerUserID && role != "owner" {
-			return persistence.ErrProjectDenied
-		}
 		var enabled int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id=?`, p.OwnerUserID, old.OrgID).Scan(&enabled); err != nil {
 			return err

@@ -174,8 +174,6 @@ func (w *Writer) Write(p []byte) (int, error) {
 	// Raw token content is debug-only; it is noisy at info level and may
 	// contain sensitive model output. Operational metadata (flush counts,
 	// errors) uses applog.Infof and is always emitted.
-	// Uncomment to log raw streamed LLM content when debugging stream issues:
-	// applog.Debugf("[agent-svc] streamingWriter received %d bytes exec=%s task=%s: %q", n, w.execID, w.taskID, string(p))
 	if n > 0 && w.publisher != nil && w.execID != "" {
 		event = &events.ExecutionStreamEvent{
 			ExecID: w.execID,

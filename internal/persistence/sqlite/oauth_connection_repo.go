@@ -140,9 +140,6 @@ func validateOAuthConnectionLinkTx(ctx context.Context, tx sqlExecutor, connecti
 }
 
 func createPrivateOAuthConnectionTx(ctx context.Context, tx sqlExecutor, cfg *models.LLMConfig) error {
-	if !cfg.SupportsSharedOAuth() {
-		return nil
-	}
 	return tx.QueryRowContext(ctx, `
 		INSERT INTO oauth_connections (
 			provider, name, oauth_access_token, oauth_refresh_token, oauth_expires_at,

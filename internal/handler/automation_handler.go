@@ -17,7 +17,6 @@ import (
 
 func (h *Handler) SetAutomationServices(graph *service.AutomationGraphService, registration *service.AutomationRegistrationService) {
 	h.automationGraphSvc = graph
-	h.automationRegistrationSvc = registration
 	h.setChannelAutomationGraphService(graph)
 }
 
@@ -55,9 +54,7 @@ func (h *Handler) setChannelAutomationGraphService(graph *service.AutomationGrap
 func (h *Handler) SetAutomationBuilderServices(drafts *service.AutomationDraftService, capabilities *service.AutomationCapabilitySnapshotBuilder, validator *service.AutomationSaveValidator, compiler *service.AutomationCompiler, confirmation *service.AutomationConfirmationService, lifecycle *service.AutomationLifecycleService) {
 	h.automationDraftSvc = drafts
 	h.automationCapabilitySvc = capabilities
-	h.automationSaveValidator = validator
 	h.automationCompiler = compiler
-	h.automationConfirmationSvc = confirmation
 	h.automationLifecycleSvc = lifecycle
 	if drafts != nil {
 		drafts.SetCapabilitySnapshotBuilder(capabilities)

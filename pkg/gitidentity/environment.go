@@ -33,9 +33,6 @@ func Resolve(ctx context.Context) (Identity, error) {
 // RequireCommit validates access to the acting user's connection. Missing author
 // fields are resolved by Git in the command directory, not rejected here.
 func RequireCommit(ctx context.Context) error {
-	if !Configured(ctx) {
-		return nil
-	}
 	_, err := Resolve(ctx)
 	return err
 }

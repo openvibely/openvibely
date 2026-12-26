@@ -27,12 +27,10 @@
 //   - settings: view_settings, list_channels, view_system_update
 //   - memory: memory_view (only when selected-memory runtime tools authorize a handle)
 //   - chat: get_chat_mode, list_capabilities
-//   - messaging: send_message
 //
 // NOT chat-controllable (excluded by design):
 //   - OAuth callbacks, credential/token entry endpoints (security boundary)
 //   - SSE/plumbing/internal callback routes (infrastructure, not user actions)
-//   - GitHub PR/merge operations (complex, multi-step, needs UI context)
 //   - Worker pool resize (system-wide, needs explicit admin intent)
 //   - Database migrations, config file I/O (infrastructure)
 package chatcontrol
@@ -2215,7 +2213,6 @@ var registry = []ActionDef{
 		},
 	},
 
-	// --- Agents domain (read-only from chat) ---
 	{
 		Name:         "list_agents",
 		Description:  "List configured agent definitions.",
@@ -2681,10 +2678,6 @@ func toolDefsForContext(mode models.ChatMode, surface Surface, includeThreadTool
 		}
 		if !surfaceAllowed(a, surface) {
 			continue
-		}
-		if a.IncludeThreadTools && !includeThreadTools {
-			// thread-only tools (view_task_thread, send_to_task) are only included
-			// when explicitly requested
 		}
 		// Include thread-only tools when includeThreadTools is true;
 		// always include non-thread tools.

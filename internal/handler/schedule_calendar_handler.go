@@ -37,9 +37,6 @@ func (h *Handler) ScheduleCalendarAction(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid calendar action")
 	}
 	undo, err := actCalendarAction(h, c.Request().Context(), calendarActionArgs{ProjectID: h.mutationProjectID(c), Action: action})
-	if errors.Is(err, persistence.ErrScheduleCalendarSelection) {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
-	}
 	if err != nil {
 		return err
 	}

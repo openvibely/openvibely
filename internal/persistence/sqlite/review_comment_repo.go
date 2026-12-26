@@ -23,12 +23,10 @@ func (r *ReviewCommentRepo) notify(ctx context.Context, projectID, taskID string
 	}
 }
 
-// NewReviewCommentRepo creates a new ReviewCommentRepo.
 func NewReviewCommentRepo(db *sql.DB) *ReviewCommentRepo {
 	return &ReviewCommentRepo{db: db}
 }
 
-// Create adds a new review comment.
 func (r *ReviewCommentRepo) Create(ctx context.Context, c *models.ReviewComment) error {
 	saved := *c
 	err := r.mutateTaskComments(ctx, c.TaskID, "review.comment.created", func(tx sqlExecutor) (string, error) {
@@ -64,7 +62,6 @@ func (r *ReviewCommentRepo) ListByTask(ctx context.Context, taskID string) ([]mo
 	return comments, rows.Err()
 }
 
-// CountByTask returns the number of review comments for a task.
 func (r *ReviewCommentRepo) CountByTask(ctx context.Context, taskID string) (int, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx,
@@ -75,7 +72,6 @@ func (r *ReviewCommentRepo) CountByTask(ctx context.Context, taskID string) (int
 	return count, nil
 }
 
-// UpdateText updates the comment text of a review comment by ID.
 func (r *ReviewCommentRepo) UpdateText(ctx context.Context, id, commentText string) error {
 	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE review_comments SET comment_text = ? WHERE id = ?`, commentText, id)
@@ -89,7 +85,6 @@ func (r *ReviewCommentRepo) UpdateText(ctx context.Context, id, commentText stri
 	return nil
 }
 
-// Delete removes a review comment by ID.
 func (r *ReviewCommentRepo) Delete(ctx context.Context, id string) error {
 	result, err := execBoundSQLite(ctx, r.db,
 		`DELETE FROM review_comments WHERE id = ?`, id)
@@ -103,7 +98,6 @@ func (r *ReviewCommentRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// DeleteByTask removes all review comments for a task.
 func (r *ReviewCommentRepo) DeleteByTask(ctx context.Context, taskID string) error {
 	return r.mutateTaskComments(ctx, taskID, "review.comments.cleared", func(tx sqlExecutor) (string, error) {
 		_, err := tx.ExecContext(ctx, `DELETE FROM review_comments WHERE task_id=?`, taskID)

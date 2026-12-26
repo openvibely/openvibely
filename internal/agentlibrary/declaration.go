@@ -219,11 +219,6 @@ func (d *SkillDeclaration) Validate() error {
 		default:
 			return fmt.Errorf("declaration: hook %s has unknown output_contract %q", when, hook.OutputContract)
 		}
-		if when == "scheduled" && hook.ScheduleCron == "" {
-			// runbook does not strictly require cron here (Schedule tab can configure
-			// interval too) but a scheduled hook with no policy and no cron is a
-			// configuration smell. We accept it; the schedule editor enforces details.
-		}
 	}
 	return nil
 }

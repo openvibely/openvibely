@@ -519,9 +519,6 @@ func docxListMarker(level docxListLevel, levels map[int]docxListLevel, counters 
 }
 
 func normalizeDocxTable(table *DocumentTable) {
-	if table == nil {
-		return
-	}
 	table.HeaderRows = 0
 	for _, row := range table.Rows {
 		if len(row) == 0 {
@@ -529,12 +526,6 @@ func normalizeDocxTable(table *DocumentTable) {
 		}
 		allHeaders := true
 		for i := range row {
-			if row[i].ColSpan < 1 || row[i].ColSpan > 20 {
-				row[i].ColSpan = 1
-			}
-			if row[i].RowSpan < 1 || row[i].RowSpan > 1000 {
-				row[i].RowSpan = 1
-			}
 			if !row[i].Header {
 				allHeaders = false
 			}
@@ -552,18 +543,12 @@ func normalizeDocxTable(table *DocumentTable) {
 		column := 0
 		for cellIndex := range table.Rows[rowIndex] {
 			cell := &table.Rows[rowIndex][cellIndex]
-			if cell.ColSpan < 1 || cell.ColSpan > 20 {
-				cell.ColSpan = 1
-			}
 			if cell.merge == "continue" && previous[column] != nil {
 				owner := previous[column]
 				owner.RowSpan++
 				cell.Omit = true
 				current[column] = owner
 			} else {
-				if cell.RowSpan < 1 {
-					cell.RowSpan = 1
-				}
 				current[column] = cell
 			}
 			column += cell.ColSpan
@@ -692,9 +677,6 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 		if block == nil {
 			return nil
 		}
-		if textBytes > 1<<20 {
-			return invalid("Office text exceeds preview limit")
-		}
 		if block.List {
 			block.ListLevel = listLevel
 			definition, found := numbering[listID][listLevel]
@@ -757,9 +739,6 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 			parent := tables[len(tables)-1]
 			tables = tables[:len(tables)-1]
 			table, cell, tableRowHeader = parent.table, parent.cell, parent.header
-			if cell == nil {
-				return invalid("Nested Office table has no parent cell")
-			}
 			if len(cell.Runs) > 0 {
 				cell.Blocks = append(cell.Blocks, DocumentBlock{Kind: "paragraph", Runs: cell.Runs})
 				cell.Runs = nil
@@ -1171,9 +1150,6 @@ func docxTableSpan(attrs []xml.Attr) int {
 }
 func docxTwips(attrs []xml.Attr, name string) int {
 	raw := strings.TrimSpace(docxAttribute(attrs, name))
-	if raw == "" {
-		return 0
-	}
 	value, err := strconv.Atoi(raw)
 	if err != nil || value < -20000 || value > 20000 {
 		return 0

@@ -45,9 +45,8 @@ func (r *SlackInboundReceiptRepo) WithHandoff(ctx context.Context, eventKey stri
 		db = r.db
 	}
 	return inboundReceiptHandoff(ctx, db, inboundReceiptHandoffSpec{
-		authorize:            func(tx sqlExecutor) error { return authorizeSlackHandoff(ctx, tx, eventKey) },
-		notConfiguredError:   "Slack inbound receipt repository is not configured",
-		persistRequiredError: "Slack inbound handoff persistence is required",
+		authorize:          func(tx sqlExecutor) error { return authorizeSlackHandoff(ctx, tx, eventKey) },
+		notConfiguredError: "Slack inbound receipt repository is not configured",
 		insertSQL: `INSERT INTO slack_inbound_receipts (event_key) VALUES (?)
 			 ON CONFLICT(event_key) DO NOTHING`,
 		insertArgs:        []interface{}{eventKey},

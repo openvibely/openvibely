@@ -501,9 +501,7 @@ func extractH2Headers(content string) []string {
 	matches := h2HeaderRegexp.FindAllStringSubmatch(content, -1)
 	out := make([]string, 0, len(matches))
 	for _, m := range matches {
-		if len(m) >= 2 {
-			out = append(out, strings.TrimSpace(m[1]))
-		}
+		out = append(out, strings.TrimSpace(m[1]))
 	}
 	return out
 }

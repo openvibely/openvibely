@@ -114,12 +114,7 @@ func providerOutputWindow(agent models.LLMConfig) int {
 			return spec.DefaultOutputTokens
 		}
 	}
-	switch agent.Provider {
-	case models.ProviderOllama:
-		return 4096
-	default:
-		return DefaultReservedOutputTokens
-	}
+	return DefaultReservedOutputTokens
 }
 
 // Resolve caps against reported limits, using manual compatible-provider limits

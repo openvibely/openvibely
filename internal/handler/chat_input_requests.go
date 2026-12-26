@@ -627,7 +627,6 @@ func chatInputRequestFromRecord(record persistence.ChatInputRequestRecord) (*cha
 		Answers:      cloneChatInputAnswers(answers),
 		CreatedAt:    record.CreatedAt,
 		ExpiresAt:    record.ExpiresAt,
-		answerCh:     make(chan []chatInputRequestAnswer, 1),
 		resolved:     record.Status == persistence.ChatInputRequestResolved,
 	}, nil
 }

@@ -366,9 +366,6 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 			}
 		}
 		taskRelation := taskRelations[write.NodeKey]
-		if taskRelation == "" {
-			taskRelation = "owned"
-		}
 		if taskRelation == "shared" && write.ApplyTopology {
 			return nil, nil, fmt.Errorf("shared task for node %q cannot use custom topology", write.NodeKey)
 		}

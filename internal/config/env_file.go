@@ -61,10 +61,6 @@ func parseEnvFileValue(value string) string {
 // edited outside the app when the packaged desktop process does not inherit a
 // shell environment.
 func DesktopConfigFilePath() string {
-	return desktopConfigFilePath()
-}
-
-func desktopConfigFilePath() string {
 	if override := strings.TrimSpace(os.Getenv("OPENVIBELY_DESKTOP_CONFIG_FILE")); override != "" {
 		return override
 	}

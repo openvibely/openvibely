@@ -590,9 +590,6 @@ func (s *AgentLibraryMaintenanceService) ensureGoalAgent(ctx context.Context) (*
 }
 
 func sanitizeSystemSkillCuratorDeclaration(decl *agentlibrary.SkillDeclaration) {
-	if decl == nil || decl.Agent.Key != "skill_curator" {
-		return
-	}
 	decl.Tools = removeStrings(compactStrings(decl.Tools), models.AgentToolScopedFiles, "agent_manage")
 	decl.ToolConfig = agentlibrary.ToolConfigBlock{}
 	decl.Permissions.WriteAgents = false
@@ -766,9 +763,6 @@ func sameJSON(a, b any) bool {
 }
 
 func compactStrings(in []string) []string {
-	if len(in) == 0 {
-		return []string{}
-	}
 	out := make([]string, 0, len(in))
 	for _, value := range in {
 		value = strings.TrimSpace(value)

@@ -507,7 +507,6 @@ func (r *ExecutionRepo) queryOutcomeMetrics(ctx context.Context, filter persiste
 		AND EXISTS (
 			SELECT 1 FROM executions e
 			WHERE e.task_id=t.id AND e.status IN ('completed','failed','cancelled')` + window + `
-			LIMIT 1
 		)
 	)
 	SELECT COALESCE(CAST(MAX(0,(julianday(terminal_at)-julianday(first_started_at))*86400000) AS INTEGER),0)
@@ -640,12 +639,6 @@ func percentileInt64(sortedValues []int64, percentile float64) int64 {
 		return 0
 	}
 	index := int(math.Ceil(float64(len(sortedValues))*percentile)) - 1
-	if index < 0 {
-		index = 0
-	}
-	if index >= len(sortedValues) {
-		index = len(sortedValues) - 1
-	}
 	return sortedValues[index]
 }
 
@@ -725,9 +718,6 @@ func (r *ExecutionRepo) queryOutcomeFunnel(ctx context.Context, filter persisten
 }
 
 func (r *ExecutionRepo) queryAnalyticsTaskSummary(ctx context.Context, filter persistence.AnalyticsDashboardFilter) (*models.AnalyticsTaskSummary, error) {
-	if filter.View == "agents" {
-		filter.WorkType = ""
-	}
 	window, args := analyticsWindowClause("e", filter)
 	usageWindow, usageArgs := analyticsEventWindowClause("u", "occurred_at", filter)
 	dimension, dimensionArgs := analyticsTaskDimensionClause("t", filter)
@@ -850,9 +840,7 @@ func (r *ExecutionRepo) queryAgentPerformance(ctx context.Context, filter persis
 		row.FollowUp = metric(followed, row.TasksEvaluated)
 		row.GoalAchievement = metric(achieved, goalDenom)
 		row.MergeCompletion = metric(merged, mergeN)
-		if row.TasksEvaluated > 0 {
-			row.AverageFollowUps = float64(followups) / float64(row.TasksEvaluated)
-		}
+		row.AverageFollowUps = float64(followups) / float64(row.TasksEvaluated)
 		if costCovered > 0 {
 			row.KnownCostPerAchievedGoal = &models.CostCoverage{Value: knownCost / float64(costCovered), Covered: costCovered, Eligible: costEligible}
 		}
@@ -1393,10 +1381,8 @@ func (r *ExecutionRepo) queryModelMetrics(ctx context.Context, filter persistenc
 		row.MergeCompletion = metric(merged, mergeDenom)
 		row.TotalFollowUps = followups
 		row.FollowUp = metric(followed, row.TasksUsed)
-		if row.TasksUsed > 0 {
-			row.AverageRuns = float64(row.RunCount) / float64(row.TasksUsed)
-			row.AverageFollowUps = float64(followups) / float64(row.TasksUsed)
-		}
+		row.AverageRuns = float64(row.RunCount) / float64(row.TasksUsed)
+		row.AverageFollowUps = float64(followups) / float64(row.TasksUsed)
 		if knownCost.Valid {
 			value := knownCost.Float64
 			row.KnownCostUSD = &value

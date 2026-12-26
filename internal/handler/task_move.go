@@ -1108,7 +1108,6 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 		result, sendErr = actSendTaskMove(h, run, a)
 		if movedDraft != "" {
 			c.Response().Header().Set("X-Task-Handoff-Draft-Session", movedDraft)
-			c.Response().Header().Set("X-Task-Handoff-Project", a.Send.ProjectID)
 			h.discardMoveDraft(run, unsent)
 		}
 		if session != "" {
@@ -1116,7 +1115,6 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 				h.discardMoveDraft(run, session)
 			} else {
 				c.Response().Header().Set("X-Task-Handoff-Session", a.Send.SessionID)
-				c.Response().Header().Set("X-Task-Handoff-Project", a.Send.ProjectID)
 			}
 		}
 	})

@@ -74,9 +74,6 @@ func (c Config) Validate() error {
 	if cfg.SessionSecret == "" {
 		return errors.New("AUTH_SESSION_SECRET is required when auth is enabled")
 	}
-	if cfg.SessionTTL <= 0 {
-		return errors.New("AUTH_SESSION_TTL must be greater than zero")
-	}
 	return nil
 }
 

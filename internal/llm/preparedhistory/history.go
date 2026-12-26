@@ -53,9 +53,7 @@ func get[T any](ctx context.Context, history []models.Execution, build func([]mo
 	defer c.mu.Unlock()
 	key := reflect.TypeFor[T]()
 	if len(history) == 0 {
-		if take {
-			delete(c.entries, key)
-		}
+		delete(c.entries, key)
 		return build(history)
 	}
 	old, ok := c.entries[key]

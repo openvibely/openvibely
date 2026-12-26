@@ -635,11 +635,7 @@ func balancedJSONValues(s string) []string {
 			continue
 		}
 		values = append(values, strings.TrimSpace(string(raw)))
-		next := start + int(dec.InputOffset())
-		if next <= start {
-			next = start + 1
-		}
-		offset = next
+		offset = start + int(dec.InputOffset())
 	}
 	return values
 }

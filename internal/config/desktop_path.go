@@ -93,9 +93,6 @@ func readShellPATH(ctx context.Context, shell string) (string, error) {
 		}
 		lastErr = fmt.Errorf("shell output did not contain PATH marker")
 	}
-	if lastErr == nil {
-		lastErr = errors.New("failed to read shell PATH")
-	}
 	return "", lastErr
 }
 

@@ -101,9 +101,6 @@ func (c *Client) runStandaloneWebSearch(ctx context.Context, model string, input
 		return WebSearchResult{}, true, fmt.Errorf("decode web.run commands: %w", err)
 	}
 
-	if maxOutputTokens <= 0 {
-		maxOutputTokens = openAIToolOutputTokenLimitDefault
-	}
 	payload := map[string]any{
 		"id":                c.sessionID,
 		"model":             model,
@@ -143,7 +140,6 @@ func (c *Client) runStandaloneWebSearch(ctx context.Context, model string, input
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return WebSearchResult{}, true, fmt.Errorf("decode standalone web search response: %w", err)
 	}
-	result.Results = append(json.RawMessage(nil), result.Results...)
 	return result, false, nil
 }
 

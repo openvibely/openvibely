@@ -148,7 +148,6 @@ func (s *SwarmService) CreateSwarmTask(ctx context.Context, req CreateSwarmTaskR
 		Prompt:                  req.Prompt,
 		Category:                req.Category,
 		Priority:                req.Priority,
-		Status:                  models.StatusBlocked,
 		AgentID:                 req.AgentID,
 		AgentDefinitionID:       req.AgentDefinitionID,
 		Tag:                     req.Tag,
@@ -336,9 +335,6 @@ func (s *SwarmService) startPlannerWithFollowup(ctx context.Context, parentTaskI
 			return fmt.Errorf("reloading guarded swarm parent: %w", err)
 		}
 	}
-	if selection != nil && selection.ModelID != "" {
-		parent.AgentID = &selection.ModelID
-	}
 	if s.workerSvc != nil && !atomicCreation {
 		s.workerSvc.ClearCancellationRequested(parent.ID)
 	}
@@ -421,7 +417,6 @@ func (s *SwarmService) firstPlannerTask(parent *models.Task, startsNewContext bo
 		SwarmRole:         models.SwarmRolePlanner,
 		SwarmStatus:       "planning",
 		SwarmConfig:       plannerConfigJSON,
-		SwarmSequence:     0,
 		StartsNewContext:  startsNewContext,
 	}
 }
@@ -1050,9 +1045,6 @@ func hasActiveSwarmWorkBeforeIntegration(children []models.Task) bool {
 }
 
 func (s *SwarmService) handleChildCancelled(ctx context.Context, parent *models.Task, child *models.Task, parentCfg models.SwarmConfig) error {
-	if parent == nil || child == nil {
-		return nil
-	}
 	swarmStatus := "blocked"
 	parentStatus := models.StatusBlocked
 	switch child.SwarmRole {
@@ -1893,10 +1885,6 @@ func ParsePlannerOutputJSON(raw string) (PlannerOutput, error) {
 func plannerOutputJSONCandidates(raw string) []string {
 	var candidates []string
 	addCandidate := func(candidate string) {
-		candidate = strings.TrimSpace(candidate)
-		if candidate == "" {
-			return
-		}
 		for _, existing := range candidates {
 			if existing == candidate {
 				return
@@ -2169,7 +2157,6 @@ func min(a, b int) int {
 	}
 	return b
 }
-
 func max(a, b int) int {
 	if a > b {
 		return a

@@ -71,7 +71,6 @@ func (c *Cache) State(id, url, path string, lookup bool) (string, bool) {
 	if !lookup || c.clock().Before(state.expires) {
 		return state.value, !state.resolved && !state.failed
 	}
-	c.tick++
 	entry := c.entries[key]
 	if entry == nil {
 		if len(c.entries) >= 512 {

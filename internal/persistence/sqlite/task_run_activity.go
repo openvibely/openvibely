@@ -37,7 +37,6 @@ func (r *ExecutionRepo) GetTaskRunActivity(ctx context.Context, f persistence.An
 		if !ok {
 			idx = len(out.Models)
 			indices[m.ModelConfigID] = idx
-			m.Trend = []persistence.TaskRunPeriod{}
 			out.Models = append(out.Models, m)
 		}
 		target := &out.Models[idx]

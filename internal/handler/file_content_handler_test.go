@@ -77,8 +77,7 @@ func TestChatBinaryAttachmentsReachModelPreparation(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("original binary bytes"), 0600))
 		files = append(files, chatAttachmentModelContextFile{FileName: name, FilePath: path, FileSize: 21, MediaType: mediaTypeFromExtension(name)})
 	}
-	text, attachments, err := buildChatAttachmentModelContext(files, chatAttachmentModelContextOptions{})
-	require.NoError(t, err)
+	text, attachments := buildChatAttachmentModelContext(files)
 	require.NotContains(t, text, "original binary bytes", "binary bytes must never be injected into the prompt")
 	require.Contains(t, text, "document.pdf")
 	require.Len(t, attachments, len(files))

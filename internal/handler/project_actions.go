@@ -274,7 +274,6 @@ var actProjectWorkerLimit = defineAction("project.worker_limit", func(h *Handler
 	if maxWorkers < 0 {
 		return workerLimitResult{}, statusErr(http.StatusBadRequest, "invalid worker limit")
 	}
-	// Get the project
 	project, err := h.projectSvc.GetByID(ctx, projectID)
 	if err != nil {
 		applog.Infof("[handler] UpdateProjectWorkerLimit error getting project: %v", err)

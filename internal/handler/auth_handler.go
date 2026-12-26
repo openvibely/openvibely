@@ -700,8 +700,6 @@ func (h *Handler) authPrincipalID(c echo.Context) string {
 		if p, ok := models.PrincipalFromContext(c.Request().Context()); ok {
 			return "user:" + p.UserID
 		}
-	}
-	if c != nil {
 		if value := c.Get("auth_user"); value != nil {
 			if user, ok := value.(*auth.User); ok && strings.TrimSpace(user.Username) != "" {
 				return "web:" + strings.TrimSpace(user.Username)

@@ -341,7 +341,6 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 	if cfg.AuthMethod == models.AuthMethodOAuth {
 		cfg.APIKey = ""
 		cfg.OAuthConnectionID = strings.TrimSpace(c.FormValue("oauth_connection_id"))
-		var err error
 		setupKey, err = h.attachModelOAuthSetup(c, cfg)
 		if err != nil {
 			return err

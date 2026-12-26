@@ -61,9 +61,6 @@ func (s *AutomationExternalStateService) refreshAfterValidation(ctx context.Cont
 	if err != nil {
 		return models.AutomationExternalState{}, err
 	}
-	if repoRef == nil {
-		return models.AutomationExternalState{}, errors.New("project GitHub repository is unavailable")
-	}
 	fullName := strings.Trim(strings.TrimSpace(repoRef.FullName), "/")
 	if fullName == "" {
 		fullName = strings.Trim(strings.TrimSpace(repoRef.Owner), "/") + "/" + strings.Trim(strings.TrimSpace(repoRef.Name), "/")

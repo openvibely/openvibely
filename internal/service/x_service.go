@@ -384,13 +384,7 @@ func xURLRanges(text string) []xTextRange {
 	matches := xURLPattern.FindAllStringSubmatchIndex(text, -1)
 	ranges := make([]xTextRange, 0, len(matches))
 	for _, match := range matches {
-		if len(match) < 4 {
-			continue
-		}
 		start, end := match[2], match[3]
-		if start < 0 || end <= start {
-			continue
-		}
 		urlStart := start
 		if end < len(text) && xURLDomainEndBlocked(text[end:]) {
 			continue
@@ -429,9 +423,6 @@ func xURLRanges(text string) []xTextRange {
 }
 
 func xValidatedURLSuffixEnd(candidate string) (int, bool) {
-	if !xURLWithinProviderLimit(candidate) {
-		return 0, false
-	}
 
 	lower := strings.ToLower(candidate)
 	protocolLength := 0
@@ -439,9 +430,6 @@ func xValidatedURLSuffixEnd(candidate string) (int, bool) {
 		protocolLength = len("http://")
 	} else if strings.HasPrefix(lower, "https://") {
 		protocolLength = len("https://")
-	}
-	if protocolLength == 0 {
-		return len(candidate), true
 	}
 	if !strings.HasPrefix(lower[protocolLength:], "t.co/") {
 		return len(candidate), true
@@ -795,9 +783,6 @@ func xEmojiRanges(text string) []xTextRange {
 	matches := xEmojiPattern.FindAllStringIndex(text, -1)
 	ranges := make([]xTextRange, 0, len(matches))
 	for _, match := range matches {
-		if len(match) != 2 || match[1] <= match[0] {
-			continue
-		}
 		// RE2 cannot express twitter-text's (?!VS15) lookahead. The generated
 		// pattern keeps VS16 optional, so discard a match that ends immediately
 		// before a text-presentation variation selector unless it already
@@ -818,9 +803,6 @@ func xWeightedCharacters(text string) int {
 	weighted := 0
 	offset := 0
 	for _, emoji := range emojis {
-		if emoji.start < offset {
-			continue
-		}
 		weighted += xWeightedCharactersPlain(text[offset:emoji.start])
 		weighted += xDefaultCharacterWeight
 		offset = emoji.end

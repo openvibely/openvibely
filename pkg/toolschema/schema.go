@@ -188,7 +188,6 @@ func build(s *Schema, depth int, properties, enums *int) (map[string]any, error)
 		}
 		sort.Strings(names)
 		props := map[string]any{}
-		requiredNames := []string{}
 		*properties += len(names)
 		for _, name := range names {
 			child, err := build(s.Properties[name], depth+1, properties, enums)
@@ -202,14 +201,13 @@ func build(s *Schema, depth int, properties, enums *int) (map[string]any, error)
 					child["enum"] = append(values, nil)
 				}
 			}
-			requiredNames = append(requiredNames, name)
 			if values, ok := child["enum"].([]any); ok {
 				*enums += len(values) - len(previousEnum)
 			}
 			props[name] = child
 		}
 		out["properties"] = props
-		out["required"] = requiredNames
+		out["required"] = names
 		out["additionalProperties"] = false
 	case "array":
 		child, err := build(s.Items, depth+1, properties, enums)

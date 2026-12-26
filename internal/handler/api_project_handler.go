@@ -35,8 +35,6 @@ type ProjectsListResponse struct {
 // @Failure 500 {object} ErrorResponse "Internal server error"
 // @Router /api/projects [get]
 func (h *Handler) APIGetProjects(c echo.Context) error {
-	// applog.Debugf("[handler] APIGetProjects requested")
-
 	projects, err := h.projectSvc.ListAPIProjects(c.Request().Context())
 	if err != nil {
 		applog.Infof("[handler] APIGetProjects error: %v", err)

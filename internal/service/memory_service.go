@@ -145,9 +145,6 @@ func migrateLegacyMemoryDir(repoPath string) error {
 	if err != nil {
 		return err
 	}
-	if legacyDir == newDir {
-		return nil
-	}
 	legacyInfo, err := os.Stat(legacyDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

@@ -285,7 +285,6 @@ func (h *Handler) CreateSchedule(c echo.Context) error {
 		applog.Infof("[handler] CreateSchedule warning: %v", warning)
 	}
 
-	// For HTMX requests, return the updated task detail content
 	if isHTMX {
 		return h.renderScheduleTaskDetail(c, taskID, "CreateSchedule error fetching task", false)
 	}
@@ -391,7 +390,6 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 		applog.Infof("[handler] UpdateSchedule warning: %v", warning)
 	}
 
-	// For HTMX requests, return the updated task detail content
 	if isHTMX {
 		return h.renderScheduleTaskDetail(c, schedule.TaskID, "UpdateSchedule error fetching task", false)
 	}
@@ -668,7 +666,6 @@ func (h *Handler) WorkerSettings(c echo.Context) error {
 	applog.Infof("[handler] WorkerSettings max_workers=%d running_workers=%d total_running=%d queue_size=%d",
 		maxWorkers, runningWorkers, totalRunning, queueSize)
 
-	// For HTMX requests, return just the worker settings content
 	if isHTMX {
 		return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable))
 	}
@@ -690,7 +687,6 @@ func (h *Handler) UpdateWorkerSettings(c echo.Context) error {
 		return err
 	}
 
-	// Apply the new worker count to the running worker pool
 	h.workerSvc.Resize(maxWorkers)
 	h.workerSvc.ReconcilePendingTasks(c.Request().Context())
 	h.workerSvc.DispatchNext()
@@ -701,7 +697,6 @@ func (h *Handler) UpdateWorkerSettings(c echo.Context) error {
 	if c.Request().Header.Get(echo.HeaderAccept) == echo.MIMEApplicationJSON {
 		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
 	}
-	// For HTMX requests, return the updated content instead of redirecting
 	isHTMX := isHTMX(c)
 	if isHTMX {
 		queueSize := h.workerSvc.QueueSize()
@@ -1016,7 +1011,6 @@ func (h *Handler) GetProjectCapacities(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to list projects")
 	}
 
-	// Get pending task counts by project
 	pendingCounts, err := h.taskRepo.CountPendingByProject(c.Request().Context())
 	if err != nil {
 		applog.Infof("[handler] GetProjectCapacities error counting pending tasks: %v", err)

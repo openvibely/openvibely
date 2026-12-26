@@ -16,7 +16,6 @@ func (t *ExchangeTracker[T]) FirstChanged() int     { return t.changed }
 func (t *ExchangeTracker[T]) ReplacesHistory() bool { return t.replaces }
 
 func (t *ExchangeTracker[T]) Append(items ...T) {
-	t.changed = min(t.changed, len(t.items))
 	t.items = append(t.items, items...)
 }
 

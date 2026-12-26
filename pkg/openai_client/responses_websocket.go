@@ -672,9 +672,6 @@ func decodeResponsesComplexEvent(data []byte) map[string]any {
 }
 
 func responseIDFromEvent(event map[string]any) string {
-	if event == nil {
-		return ""
-	}
 	if response, ok := event["response"].(map[string]any); ok {
 		if id := strings.TrimSpace(stringFromAny(response["id"])); id != "" {
 			return id

@@ -436,8 +436,6 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 		if err := validateOutboundUserDMTarget(platform, userID); err != nil {
 			return resolvedMessageTarget{}, err
 		}
-		// Prefer a saved user-kind target, then allow system-authorized direct users
-		// before falling through to the explicit-target policy.
 		if saved, err := r.targets.FindByTargetAndKind(ctx, projectID, platform, userID, "", "user"); err != nil {
 			return resolvedMessageTarget{}, err
 		} else if saved != nil {

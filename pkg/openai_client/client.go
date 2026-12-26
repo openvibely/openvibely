@@ -1012,16 +1012,14 @@ func parseStreamingEvents(scanner *responsesEventIterator, onDelta func(string),
 	}
 
 	resp := &Response{Text: outputText.String()}
-	if completed != nil {
-		if resp.Text == "" {
-			resp.Text = extractOutputText(completed)
-		}
-		resp.Model = stringFromAny(completed["model"])
-		resp.InputTokens, resp.OutputTokens = extractUsage(completed)
-		resp.CachedInputTokens = extractCachedInputTokens(completed)
-		resp.ReasoningTokens = extractReasoningTokens(completed)
-		resp.StopReason = responseStopReasonMap(completed)
+	if resp.Text == "" {
+		resp.Text = extractOutputText(completed)
 	}
+	resp.Model = stringFromAny(completed["model"])
+	resp.InputTokens, resp.OutputTokens = extractUsage(completed)
+	resp.CachedInputTokens = extractCachedInputTokens(completed)
+	resp.ReasoningTokens = extractReasoningTokens(completed)
+	resp.StopReason = responseStopReasonMap(completed)
 	if resp.StopReason == "" {
 		resp.StopReason = "completed"
 	}
@@ -1268,9 +1266,6 @@ func openAIToolDetailFromMap(toolName string, args map[string]any) string {
 
 func openAITrimDetail(detail string, max int) string {
 	detail = strings.ReplaceAll(strings.TrimSpace(detail), "]", ")")
-	if detail == "" {
-		return ""
-	}
 	if max <= 0 || len(detail) <= max {
 		return detail
 	}

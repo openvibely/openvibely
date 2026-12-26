@@ -18,7 +18,6 @@ type SuccessFailureRate struct {
 	SuccessRate    float64
 }
 
-// AvgExecutionTime represents average execution time
 type AvgExecutionTime struct {
 	ID    string
 	Name  string
@@ -34,7 +33,6 @@ type ExecutionTrend struct {
 	Count int
 }
 
-// AgentUsage represents agent usage statistics
 type AgentUsage struct {
 	AgentID        string
 	AgentName      string
@@ -45,7 +43,6 @@ type AgentUsage struct {
 	FailureCount   int
 }
 
-// TaskFrequency represents task execution frequency
 type TaskFrequency struct {
 	TaskID         string
 	TaskTitle      string

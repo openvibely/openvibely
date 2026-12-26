@@ -755,8 +755,6 @@ func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHan
 	sendOpts := channelTaskThreadSendOptions{
 		Mode:                     req.Mode,
 		Router:                   opts.ChannelMessageRouter,
-		Platform:                 opts.Platform,
-		ProjectID:                opts.ProjectID,
 		Message:                  req.Message,
 		Source:                   opts.Source,
 		Surface:                  opts.Surface,
@@ -938,15 +936,6 @@ func buildChannelUtilityActionHandlers(opts channelUtilityActionHandlerOptions) 
 		"project_info": func(ctx context.Context, _ json.RawMessage) (string, error) {
 			return channelProjectInfoResult(ctx, opts.ProjectRepo, opts.TaskRepo, opts.ProjectID), nil
 		},
-		"list_alerts": func(ctx context.Context, _ json.RawMessage) (string, error) {
-			return channelListAlertsResult(ctx, opts.AlertSvc, opts.ProjectID), nil
-		},
-		"get_alert": func(ctx context.Context, input json.RawMessage) (string, error) {
-			return channelGetAlertResult(ctx, opts.AlertSvc, opts.ProjectID, input), nil
-		},
-		"create_alert": func(ctx context.Context, input json.RawMessage) (string, error) {
-			return channelCreateAlertResult(ctx, opts.AlertSvc, opts.ProjectID, input), nil
-		},
 		"delete_alert": func(ctx context.Context, input json.RawMessage) (string, error) {
 			return channelDeleteAlertResult(ctx, opts.AlertSvc, opts.ProjectID, input), nil
 		},
@@ -1106,9 +1095,6 @@ func channelTargetsFromRouter(router *ChannelMessageRouter) channelTargetStore {
 }
 
 func telegramAuthCountStore(store telegramAuthorizationStore) telegramAuthCountByProjectStore {
-	if store == nil {
-		return nil
-	}
 	countStore, _ := store.(telegramAuthCountByProjectStore)
 	return countStore
 }
@@ -1119,7 +1105,6 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 		ProjectID:                  projectID,
 		Settings:                   LoadChannelStatusSettings(ctx, opts.SettingsRepo, projectID),
 		GitHubUsePersistedSettings: true,
-		Discord:                    DiscordConnectionStatus{SendResponses: true},
 	}
 	if provider, ok := opts.GitHubConnection.(automationGitHubConnectionProvider); ok && provider != nil {
 		status, err := provider.GetConnectionStatus(ctx)
@@ -1681,9 +1666,6 @@ func ExecuteUpdateProjectSettingsRuntime(ctx context.Context, opts UpdateProject
 }
 
 func hasForbiddenProjectSettingsKeys(input json.RawMessage) bool {
-	if len(strings.TrimSpace(string(input))) == 0 {
-		return false
-	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(input, &raw); err != nil {
 		return false
@@ -1743,10 +1725,6 @@ func applyProjectDefaultModelUpdate(ctx context.Context, repo persistence.LLMCon
 }
 
 func resolveRuntimeModelByIDOrExactName(ctx context.Context, repo persistence.LLMConfigStore, ref string) (*models.LLMConfig, error) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return nil, fmt.Errorf("default_model must be nonblank")
-	}
 	if byID, err := repo.GetRuntimeSummary(ctx, ref, ""); err != nil {
 		return nil, err
 	} else if byID != nil {
@@ -2303,9 +2281,6 @@ func resolveRuntimeAgentTarget(ctx context.Context, repo persistence.AgentStore,
 }
 
 func validateRuntimeAgentUpdateTarget(ctx context.Context, projectRepo persistence.ProjectStore, currentProjectID, assertedProjectID string, agent *models.Agent) error {
-	if agent == nil {
-		return fmt.Errorf("agent target not found")
-	}
 	if agent.GeneratedStatus == models.AgentStatusProtected || strings.TrimSpace(agent.SystemKind) != "" {
 		return fmt.Errorf("protected system agents cannot be updated through Chat")
 	}
@@ -2402,9 +2377,6 @@ var createAgentRuntimeAllowedKeys = map[string]bool{
 }
 
 func runtimeAgentCreateError(err error) string {
-	if err == nil {
-		return ""
-	}
 	if err == persistence.ErrAgentNameRequired {
 		return "agent name is required"
 	}
@@ -2515,9 +2487,6 @@ func normalizeRuntimeScopedFilesDirectory(directory string) (string, error) {
 }
 
 func normalizeRuntimeScopedFilesPermissions(input []string) ([]string, error) {
-	if len(input) == 0 {
-		return []string{"read"}, nil
-	}
 	allowed := map[string]bool{"read": true, "write": true, "delete": true}
 	seen := map[string]struct{}{}
 	out := make([]string, 0, len(input))

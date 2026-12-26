@@ -117,7 +117,6 @@ func (s *UpcomingService) GenerateUpcoming(ctx context.Context, projectID string
 		return nil, err
 	}
 
-	// Fetch task summary metrics
 	taskSummary, err := s.upcomingRepo.GetTaskSummary(ctx, projectID, now)
 	if err != nil {
 		applog.Infof("[upcoming-svc] error getting task summary (non-fatal): %v", err)
@@ -225,9 +224,6 @@ type pulseActionTaskSummary struct {
 }
 
 func compactPulseActionResponse(upcoming *models.Upcoming) pulseActionResponse {
-	if upcoming == nil {
-		return pulseActionResponse{OK: true, LookaheadDays: 7}
-	}
 	response := pulseActionResponse{
 		OK:             true,
 		ProjectID:      upcoming.ProjectID,
@@ -410,8 +406,6 @@ func computeSince(now time.Time, timeRange models.TimeRange) time.Time {
 	switch timeRange {
 	case models.TimeRangeHour:
 		return now.Add(-1 * time.Hour)
-	case models.TimeRangeDay:
-		return now.Add(-24 * time.Hour)
 	case models.TimeRangeWeek:
 		return now.Add(-7 * 24 * time.Hour)
 	default:
@@ -490,54 +484,6 @@ func (s *UpcomingService) uniqueProducedCommitStatFiles(ctx context.Context, pro
 	return files, nil
 }
 
-func buildProjectChangesFromTaskCommitStats(stats []models.TaskCommitStat) *models.ProjectChanges {
-	pc, _ := buildProjectChangesFromTaskCommitStatsWithFiles(stats)
-	return pc
-}
-
-func buildProjectChangesFromTaskCommitStatsWithFiles(stats []models.TaskCommitStat) (*models.ProjectChanges, []string) {
-	commits := make([]models.GitCommit, 0, len(stats))
-	uniqueFiles := map[string]bool{}
-	for _, stat := range stats {
-		commits = append(commits, models.GitCommit{
-			Hash:         stat.CommitSHA,
-			ShortHash:    stat.ShortSHA,
-			Author:       stat.Author,
-			Date:         stat.ProducedAt,
-			Subject:      stat.Subject,
-			FilesChanged: stat.FilesChanged,
-			Insertions:   stat.Insertions,
-			Deletions:    stat.Deletions,
-		})
-		for _, file := range changedFilesFromStat(stat) {
-			if file != "" {
-				uniqueFiles[file] = true
-			}
-		}
-	}
-
-	pc := &models.ProjectChanges{
-		Available:    true,
-		TotalCommits: len(commits),
-		Commits:      commits,
-		Changes:      categorizeCommits(commits),
-	}
-	for _, stat := range stats {
-		pc.TotalInsertions += stat.Insertions
-		pc.TotalDeletions += stat.Deletions
-	}
-	pc.FilesChanged = len(uniqueFiles)
-
-	files := make([]string, 0, len(uniqueFiles))
-	for file := range uniqueFiles {
-		files = append(files, file)
-	}
-	sort.Strings(files)
-	pc.FileTypes = fileTypeCountsFromFiles(files)
-
-	return pc, files
-}
-
 func mergeProjectChangesWithFiles(first *models.ProjectChanges, firstFiles []string, second *models.ProjectChanges, secondFiles []string) *models.ProjectChanges {
 	merged := &models.ProjectChanges{Available: true}
 	for _, part := range []*models.ProjectChanges{first, second} {
@@ -591,18 +537,6 @@ func latestCommitDate(commits []models.GitCommit) time.Time {
 		}
 	}
 	return latest
-}
-
-func changedFilesFromStat(stat models.TaskCommitStat) []string {
-	return changedFilesFromJSON(stat.ChangedFilesJSON)
-}
-
-func changedFilesFromJSON(changedFilesJSON string) []string {
-	var files []string
-	if err := json.Unmarshal([]byte(changedFilesJSON), &files); err != nil {
-		return nil
-	}
-	return files
 }
 
 func forEachChangedFileInJSON(changedFilesJSON string, fn func(file string)) {
@@ -848,7 +782,6 @@ func formatGitSince(since time.Time) string {
 }
 
 func (s *UpcomingService) getProjectChangesInRangeWithFiles(repoPath string, since, before time.Time) (*models.ProjectChanges, []string, error) {
-	// Verify this is a git repo
 	absPath, err := filepath.Abs(repoPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolving repo path: %w", err)
@@ -860,7 +793,6 @@ func (s *UpcomingService) getProjectChangesInRangeWithFiles(repoPath string, sin
 		logArgs = append(logArgs, "--before="+formatGitSince(before))
 	}
 
-	// Get commit log with stats
 	cmd := exec.Command("git", append(logArgs,
 		"--pretty=format:%H|%h|%an|%aI|%s",
 		"--shortstat",
@@ -887,7 +819,6 @@ func (s *UpcomingService) getProjectChangesInRangeWithFiles(repoPath string, sin
 		applog.Infof("[upcoming-svc] error getting changed files (non-fatal): %v", err)
 	}
 
-	// Count unique files
 	uniqueFiles := map[string]bool{}
 	scanner := bufio.NewScanner(bytes.NewReader(fileOut))
 	for scanner.Scan() {
@@ -902,7 +833,6 @@ func (s *UpcomingService) getProjectChangesInRangeWithFiles(repoPath string, sin
 	}
 	sort.Strings(files)
 
-	// Compute totals
 	pc := &models.ProjectChanges{
 		Available:    true,
 		TotalCommits: len(commits),
@@ -916,7 +846,6 @@ func (s *UpcomingService) getProjectChangesInRangeWithFiles(repoPath string, sin
 		pc.TotalDeletions += c.Deletions
 	}
 
-	// Categorize commits
 	pc.Changes = categorizeCommits(commits)
 
 	return pc, files, nil
@@ -973,7 +902,6 @@ func parseGitLog(output string) ([]models.GitCommit, error) {
 func parseShortStat(line string, commit *models.GitCommit) {
 	parts := strings.Split(line, ",")
 	for _, part := range parts {
-		part = strings.TrimSpace(part)
 		fields := strings.Fields(part)
 		if len(fields) >= 2 {
 			n, err := strconv.Atoi(fields[0])

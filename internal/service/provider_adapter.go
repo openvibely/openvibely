@@ -176,7 +176,6 @@ const compactedHistorySummaryPrefix = llmprompt.CompactionSummaryPrefix
 
 const (
 	retainedUserMessageTokenBudget = 20000
-	defaultAnthropicContextWindow  = 200000
 	defaultOpenAIContextWindow     = 200000
 	defaultReservedOutputTokens    = 16384
 	pendingInputSampleBytes        = 1024
@@ -577,9 +576,6 @@ func estimateHistoryTokensContext(ctx context.Context, provider models.LLMProvid
 		total += estimateExecutionTokens(exec)
 		for _, replay := range exec.ReplayMessages {
 			imageType, imageTokens := "image_url", 2000
-			if provider == models.ProviderAnthropic {
-				imageType = "image"
-			}
 			if replay.TranscriptJSON == "" && replay.Rows != nil && replay.Rows.Format == "array" && !replay.Rows.NullItems {
 				if tokens, err := tokenestimate.FromRows(replay.Rows.Items, imageType, imageTokens, "content_blocks", "image_content"); err == nil {
 					total += tokens - tokenestimate.FromByteCount(replay.TranscriptBytes())
@@ -1135,8 +1131,6 @@ func (s *LLMService) callProviderWithCompaction(adapter ProviderAdapter, req llm
 		}
 		req = compacted
 		budget = calculateRequestBudget(req)
-		req.ForceNativeCompaction = false
-		req.Agent.ForceNativeCompaction = false
 		compactionStrategy = "local_summary"
 		locallyCompactedBeforeProvider = true
 		applog.Infof("[agent-svc] proactive local context compaction provider=%s model=%s tokens=%d trigger=%d history=%d compacted_history=%d", req.Agent.Provider, req.Agent.Model, used, limits.TriggerLimit, len(originalReq.ChatHistory), len(req.ChatHistory))
@@ -1287,9 +1281,6 @@ func (s *LLMService) restoreCompactionCheckpoint(req llmcontracts.AgentRequest) 
 	}
 	if !compatible {
 		if checkpoint.HasNativeState() {
-			if checkpoint.Strategy != "anthropic_context_management" {
-				return req
-			}
 			history, err := portableAnthropicReplayCheckpoint(checkpoint.NativeState())
 			if err != nil {
 				applog.Infof("[agent-svc] convert Anthropic checkpoint: %v", err)
@@ -1451,9 +1442,6 @@ func (s *LLMService) checkpointWithinCurrentContext(req llmcontracts.AgentReques
 	}
 	before := req.ExecID
 	for {
-		if scope.Type != "task" && scope.Type != "chat_project" {
-			return true
-		}
 		history, err := s.replayHistoryPage(req, scope, "", before)
 		if err != nil {
 			applog.Infof("[agent-svc] read checkpoint context boundary: %v", err)
@@ -2200,12 +2188,6 @@ func (a *mixtureProviderAdapter) Call(req llmcontracts.AgentRequest) (llmcontrac
 
 	a.publishMixtureProgress(req, "running_references", 0, len(cfg.ReferenceModels), fmt.Sprintf("Running %d reference models...", len(cfg.ReferenceModels)))
 	results := a.runMixtureReferences(req, cfg)
-	completed := 0
-	for _, result := range results {
-		if result.Err == "" {
-			completed++
-		}
-	}
 	a.publishMixtureProgress(req, "references_complete", len(results), len(cfg.ReferenceModels), "Reference models complete")
 	if err := contextErr(req.Ctx); err != nil {
 		return llmcontracts.AgentResult{}, err
@@ -2215,16 +2197,6 @@ func (a *mixtureProviderAdapter) Call(req llmcontracts.AgentRequest) (llmcontrac
 	aggReq.Agent = aggregator
 	aggReq.Agent.Temperature = cfg.AggregatorTemperature
 	a.publishMixtureProgress(req, "aggregator_starting", len(results), len(cfg.ReferenceModels), "Aggregator starting...")
-	// applog.Debugf("[mixture] aggregator input provider=%s model=%s message_len=%d message=%q chat_context_len=%d chat_context=%q project_instructions_len=%d project_instructions=%q",
-	//	aggReq.Agent.Provider,
-	//	aggReq.Agent.Model,
-	//	len(aggReq.Message),
-	//	aggReq.Message,
-	//	len(aggReq.ChatSystemContext),
-	//	aggReq.ChatSystemContext,
-	//	len(aggReq.ProjectInstructions),
-	//	aggReq.ProjectInstructions,
-	// )
 	res, err := a.callAggregator(aggReq)
 	res.Usage = mergeMixtureUsage(results, res.Usage)
 	return res, err
@@ -2262,7 +2234,6 @@ func (a *mixtureProviderAdapter) runMixtureReferences(req llmcontracts.AgentRequ
 	var finishedReferences atomic.Int64
 	var progressMu sync.Mutex
 	for i, slot := range cfg.ReferenceModels {
-		i, slot := i, slot
 		results[i] = llmmixture.ReferenceResult{
 			Index:    i,
 			Label:    llmmixture.SlotLabel(slot, ""),
@@ -2336,8 +2307,6 @@ func (a *mixtureProviderAdapter) callMixtureReference(req llmcontracts.AgentRequ
 	if result.Output == "" {
 		result.Output = res.Output
 	}
-	// applog.Debugf("[mixture] reference %d output provider=%s model=%s len=%d output=%q",
-	//	index+1, result.Provider, result.Model, len(result.Output), result.Output)
 	result.Usage = res.Usage
 	return result
 }

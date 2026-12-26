@@ -130,7 +130,6 @@ var errRefusal = fmt.Errorf("model refused the request: Anthropic returned stop_
 
 // Adapter encapsulates Anthropic provider logic.
 type Adapter struct {
-	llmConfigRepo persistence.LLMConfigStore
 	execRepo      persistence.ExecutionStore
 	streamHub     llmstream.ExecutionStreamPublisher
 	oauthRecovery *llmoauth.Manager
@@ -323,7 +322,6 @@ func buildAnthropicRuntime(ctx context.Context, workDir string, agentDef *models
 // New creates a new Anthropic adapter.
 func New(llmConfigRepo persistence.LLMConfigStore, execRepo persistence.ExecutionStore, streamHub llmstream.ExecutionStreamPublisher) *Adapter {
 	return &Adapter{
-		llmConfigRepo: llmConfigRepo,
 		execRepo:      execRepo,
 		streamHub:     streamHub,
 		oauthRecovery: llmoauth.NewManager(llmConfigRepo),
@@ -410,13 +408,11 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 		req.ProjectInstructions = applyAgentToSystemPrompt(req.ProjectInstructions, req.AgentDefinition)
 		if req.AgentDefinition.Model != "" && req.AgentDefinition.Model != "inherit" {
 			agent.Model = req.AgentDefinition.Model
-			req.Agent = agent
 		}
 	}
 
 	if spec, ok := agent.ModelSpec(); ok {
 		agent.Model = spec.ID
-		req.Agent = agent
 	} else {
 		return llmcontracts.AgentResult{}, fmt.Errorf("Anthropic model %q is no longer supported; select a supported model", agent.Model)
 	}

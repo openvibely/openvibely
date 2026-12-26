@@ -185,48 +185,35 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 			Content: opts.System,
 		})
 	}
-	if existingCompletionsHistory != nil {
-		for _, msg := range existingCompletionsHistory {
-			var content interface{} = msg.contentValue()
-			if len(msg.ImageContent) > 0 {
-				content = msg.ImageContent
-			}
-			if msg.Role == "tool" {
-				if view, ok := content.(jsonview.Value); ok {
-					length, err := view.DecodedStringBytes()
-					limit := normalizedToolOutputTokenLimit(opts.ToolOutputTokenLimit)
-					if err != nil || (limit > 0 && length > tokenestimate.ByteBudget(limit)) {
-						content = truncateToolOutputForModelInput(msg.contentText(), opts.ToolOutputTokenLimit)
-					}
-				} else {
-					content = truncateToolOutputForModelInput(msg.Content, opts.ToolOutputTokenLimit)
+	for _, msg := range existingCompletionsHistory {
+		var content interface{} = msg.contentValue()
+		if len(msg.ImageContent) > 0 {
+			content = msg.ImageContent
+		}
+		if msg.Role == "tool" {
+			if view, ok := content.(jsonview.Value); ok {
+				length, err := view.DecodedStringBytes()
+				limit := normalizedToolOutputTokenLimit(opts.ToolOutputTokenLimit)
+				if err != nil || (limit > 0 && length > tokenestimate.ByteBudget(limit)) {
+					content = truncateToolOutputForModelInput(msg.contentText(), opts.ToolOutputTokenLimit)
 				}
+			} else {
+				content = truncateToolOutputForModelInput(msg.Content, opts.ToolOutputTokenLimit)
 			}
-			raw := msg.rawReplay
-			if text, ok := content.(string); !ok || text != msg.Content {
-				raw = nil
-			}
-			messages = append(messages, completionsMessage{
-				rawReplay:        raw,
-				Role:             msg.Role,
-				Content:          content,
-				ReasoningContent: msg.ReasoningContent,
-				ReasoningDetails: cloneReasoningDetails(msg.ReasoningDetails),
-				ToolCalls:        append([]CompletionsToolCall(nil), msg.ToolCalls...),
-				ToolCallID:       msg.ToolCallID,
-			})
 		}
-	} else {
-		for _, msg := range c.History {
-			content := msg.Content
-			if msg.Role == "tool" {
-				content = truncateToolOutputForModelInput(content, opts.ToolOutputTokenLimit)
-			}
-			messages = append(messages, completionsMessage{
-				Role:    msg.Role,
-				Content: content,
-			})
+		raw := msg.rawReplay
+		if text, ok := content.(string); !ok || text != msg.Content {
+			raw = nil
 		}
+		messages = append(messages, completionsMessage{
+			rawReplay:        raw,
+			Role:             msg.Role,
+			Content:          content,
+			ReasoningContent: msg.ReasoningContent,
+			ReasoningDetails: cloneReasoningDetails(msg.ReasoningDetails),
+			ToolCalls:        append([]CompletionsToolCall(nil), msg.ToolCalls...),
+			ToolCallID:       msg.ToolCallID,
+		})
 	}
 
 	var promptBlocks []map[string]interface{}
@@ -418,12 +405,6 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 				ReasoningContent: turnResult.reasoningContent,
 				ReasoningDetails: cloneReasoningDetails(turnResult.reasoningDetails),
 				ToolCalls:        turnResult.toolCalls,
-			})
-		} else {
-			messages = append(messages, completionsMessage{
-				Role:             "assistant",
-				Content:          turnResult.text,
-				ReasoningDetails: cloneReasoningDetails(turnResult.reasoningDetails),
 			})
 		}
 
@@ -640,10 +621,6 @@ func ensureCompletionsRequestFits(messages []completionsMessage, tools []map[str
 func (c *Client) sendCompletionsTurn(ctx context.Context, messages []completionsMessage, tools []map[string]interface{}, opts *CompletionsOptions) (*completionsTurnResult, error) {
 	policy := httpretry.DefaultPolicy()
 	policy.MaxRetries = 0
-	policy.AllowReplay = true
-	policy.OnRetry = func(event httpretry.RetryEvent) {
-		applog.Infof("[openai-client] chat completions stream error before output, retry attempt %d/%d in %v: %v", event.Attempt, event.MaxRetries, event.Delay, event.Err)
-	}
 	result, err := httpretry.DoStream(ctx, policy, func(attemptCtx context.Context) (*completionsTurnResult, bool, error) {
 		attemptOpts := *opts
 		observed := false
@@ -1068,9 +1045,6 @@ func prepareCompletionsMessages(messages []completionsMessage) (*requestjson.Fie
 			}
 			items[i] = fields
 		}
-	}
-	if messages == nil {
-		items = nil
 	}
 	return requestjson.PrepareItems("messages", items)
 }

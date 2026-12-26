@@ -32,9 +32,6 @@ func (h *Handler) GetAgentLifecycleHooks(c echo.Context) error {
 		applog.Infof("[handler] GetAgentLifecycleHooks agent=%s lookup error: %v", agentID, err)
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
-	if agent == nil {
-		return echo.NewHTTPError(http.StatusNotFound, "agent not found")
-	}
 	if err := h.ensureAgentProjectAccess(c, agent); err != nil {
 		return err
 	}
@@ -491,9 +488,6 @@ func toLifecycleExecutionEventView(e models.LifecycleExecutionEvent) viewmodels.
 	}
 }
 
-// extractStructuredSummary pulls the single human-readable string out of each
-// of the five output contracts (runbook lines 1325-1450). Returns "" for any
-// contract the UI does not have a meaningful one-liner for.
 func extractStructuredSummary(contract models.LifecycleOutputContract, raw string) string {
 	var probe map[string]any
 	if err := json.Unmarshal([]byte(raw), &probe); err != nil {

@@ -884,7 +884,6 @@ func (h *Handler) listSkillCards(projectRoot, projectID string) ([]pages.SkillCa
 			Source:  string(entry.Source),
 			Enabled: true, // default to enabled when frontmatter is absent
 		}
-		// Populate AlwaysUse from the appropriate root's index.
 		switch scope {
 		case "global":
 			card.AlwaysUse = globalAlwaysUse[entry.Handle]

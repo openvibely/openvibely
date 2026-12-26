@@ -73,9 +73,6 @@ func DecodeAttachmentText(data []byte) (string, bool) {
 
 // Recognize explicit UTF-32 byte order marks.
 func attachmentUTF32(data []byte) (utf32.Endianness, bool) {
-	if len(data) < 4 {
-		return utf32.BigEndian, false
-	}
 	if bytes.HasPrefix(data, []byte{0, 0, 0xfe, 0xff}) {
 		return utf32.BigEndian, true
 	}

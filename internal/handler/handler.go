@@ -64,12 +64,9 @@ type Handler struct {
 	upcomingSvc                *service.UpcomingService
 	insightsSvc                *service.InsightsService
 	automationGraphSvc         *service.AutomationGraphService
-	automationRegistrationSvc  *service.AutomationRegistrationService
 	automationDraftSvc         *service.AutomationDraftService
 	automationCapabilitySvc    *service.AutomationCapabilitySnapshotBuilder
-	automationSaveValidator    *service.AutomationSaveValidator
 	automationCompiler         *service.AutomationCompiler
-	automationConfirmationSvc  *service.AutomationConfirmationService
 	automationLifecycleSvc     *service.AutomationLifecycleService
 	automationExternalStateSvc *service.AutomationExternalStateService
 	automationLiveViewTracker  *service.AutomationLiveViewTracker
@@ -352,7 +349,6 @@ func New(
 		usageRepo:              usageRepo,
 		skillAnalyticsRepo:     skillAnalyticsRepo,
 		taskCommitStatRepo:     taskCommitStatRepo,
-		usageAnalyticsSvc:      usageAnalyticsSvc,
 		workerRepo:             workerRepo,
 		attachmentRepo:         attachmentRepo,
 		chatAttachmentRepo:     chatAttachmentRepo,
@@ -780,9 +776,6 @@ func isHTMX(c echo.Context) bool {
 // parseIntClamped parses a form value as an integer and clamps it to [min, max].
 // Returns min if the value is empty or invalid.
 func parseIntClamped(value string, min, max int) int {
-	if value == "" {
-		return min
-	}
 	v, err := strconv.Atoi(value)
 	if err != nil || v < min {
 		return min
@@ -1011,7 +1004,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	// Executions
 	e.GET("/executions/:id", h.GetExecution)
 
-	// Model configs
 	// Agent definitions
 	e.GET("/agents", h.ListAgents)
 	e.POST("/agents", h.CreateAgent)
@@ -1107,7 +1099,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	h.registerPluginPageRoutes(e)
 	e.POST("/workers", h.UpdateWorkerSettings)
 	e.POST("/workers/projects/:projectId/limit", h.UpdateProjectWorkerLimit)
-	// Worker stats polling endpoints
 
 	// Capacity API endpoints
 	e.POST("/api/schedules/:id/toggle", h.APIToggleScheduleEnabled)

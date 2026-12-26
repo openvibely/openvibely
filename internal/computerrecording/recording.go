@@ -321,8 +321,6 @@ func (r *Recorder) Text(ch rune, security InputSecurity) {
 		r.typed = append(r.typed, ch)
 		r.typingDirty = true
 		return
-	case InputSecure:
-		text = "Type [secure input]"
 	}
 	r.result.Events[r.typingIndex].Text = text
 }

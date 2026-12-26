@@ -323,7 +323,6 @@ func SetUploadsDir(dir string) {
 		dir = abs
 	}
 	uploadsDir = dir
-	// Ensure uploads directory exists
 	if err := os.MkdirAll(uploadsDir, 0755); err != nil {
 		applog.Infof("[attachment] Failed to create uploads directory: %v", err)
 	}
@@ -411,7 +410,6 @@ func (h *Handler) GetTaskAttachments(c echo.Context) error {
 }
 
 func (h *Handler) renderTaskAttachmentList(c echo.Context, taskID, projectID string) error {
-	// Return updated attachments list
 	attachments, err := h.attachmentRepo.ListByTask(c.Request().Context(), taskID)
 	if err != nil {
 		return err

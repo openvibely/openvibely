@@ -201,9 +201,6 @@ func isPublicationRepositoryPending(err error) bool {
 	if isGitHubNotFoundError(err) {
 		return true
 	}
-	if err == nil {
-		return false
-	}
 	message := strings.ToLower(strings.TrimSpace(err.Error()))
 	return message == "github api request failed (409): git repository is empty." || message == "github api request failed (409): git repository is empty"
 }

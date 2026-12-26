@@ -37,10 +37,8 @@ func NormalizeRequest(req contracts.AgentRequest) (contracts.AgentRequest, error
 		n.Attachments = prepped
 	}
 
-	if n.ChatHistory != nil {
-		for i := range n.ChatHistory {
-			n.ChatHistory[i].Output = NormalizeReplayOutputText(n.ChatHistory[i].Output)
-		}
+	for i := range n.ChatHistory {
+		n.ChatHistory[i].Output = NormalizeReplayOutputText(n.ChatHistory[i].Output)
 	}
 
 	n.Message = NormalizeToolCallIDsInText(n.Message)

@@ -500,7 +500,6 @@ type OpenAIAsyncToolCallStore interface {
 	MarkStale(ctx context.Context, id string, message string, now time.Time) error
 }
 
-// ProjectStore persists projects.
 type ProjectStore interface {
 	Computers() ProjectComputerStore
 	Create(ctx context.Context, p *models.Project) error
@@ -616,7 +615,6 @@ type TaskCommitStatStore interface {
 	UpsertProducedCommitStat(ctx context.Context, stat *models.TaskCommitStat) error
 }
 
-// TaskGoalStore persists task goals.
 type TaskGoalStore interface {
 	Clear(ctx context.Context, taskID string, reason string) error
 	ClearBlockedReport(ctx context.Context, taskID string, blockerKey string, reason string) (*models.TaskGoal, error)

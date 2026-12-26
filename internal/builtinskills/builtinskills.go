@@ -164,9 +164,6 @@ func skillIndexSections(content string) []skillIndexSection {
 	matches := skillsIndexHeaderRegexp.FindAllStringSubmatchIndex(content, -1)
 	sections := make([]skillIndexSection, 0, len(matches))
 	for i, match := range matches {
-		if len(match) < 4 {
-			continue
-		}
 		start := match[0]
 		end := len(content)
 		if i+1 < len(matches) {
@@ -181,9 +178,7 @@ func skillIndexSections(content string) []skillIndexSection {
 func indexHeaders(content string) map[string]struct{} {
 	out := make(map[string]struct{})
 	for _, match := range skillsIndexHeaderRegexp.FindAllStringSubmatch(content, -1) {
-		if len(match) >= 2 {
-			out[strings.TrimSpace(match[1])] = struct{}{}
-		}
+		out[strings.TrimSpace(match[1])] = struct{}{}
 	}
 	return out
 }

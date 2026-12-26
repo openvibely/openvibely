@@ -80,9 +80,6 @@ func (h *Handler) runUICommand(ctx context.Context, e *echo.Echo, session *http.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	bad := liveUIResult{Status: 400, Message: "Invalid command"}
-	if route.handle == nil {
-		return bad
-	}
 	if cmd.Mode == "property" {
 		switch cmd.Fields.Get("field") {
 		case "category", "priority", "tag", "agent_id", "agent_definition_id", "git_auto_action", "git_auto_trigger", "merge_target_branch":

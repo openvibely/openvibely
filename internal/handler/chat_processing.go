@@ -33,13 +33,11 @@ const (
 	chatProcessingTimeout     = 30 * time.Minute // Inactivity timeout for LLM processing in background goroutines
 	chatHistoryLimit          = 50               // Number of recent chat messages to load for conversation context
 	taskThreadHistoryLimit    = 21               // Load at most 20 prior turns plus the current execution for filtering
-	maxFileSize               = 10 << 20         // 10 MB per file
 	finalSteeringGracePeriod  = 150 * time.Millisecond
 	finalSteeringPollInterval = 25 * time.Millisecond
 )
 
 var (
-	// Compiled regex patterns for performance (compile once, reuse many times)
 	taskIDRegex = regexp.MustCompile(`\[TASK_ID:([^\]]+)\]`)
 )
 
@@ -385,10 +383,6 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		baseCtx = authorizedCtx
 	}
 
-	// Memory recall is injected for task-thread followups through the full task
-	// lifecycle path below. Interactive chat uses a recall-only lifecycle path so
-	// relevant project memory reaches Chat without triggering after_complete memory
-	// extraction for Chat prompts/mode-control text.
 	timeout := chatProcessingTimeout
 	if params.IsTaskFollowup && h.workerSvc != nil {
 		if modelTimeout := h.workerSvc.GetModelWorkerTimeout(params.Agent.ID); modelTimeout > 0 {
@@ -947,7 +941,6 @@ modelLoop:
 		h.finalizeStreamingTurn(params, output)
 		return
 	}
-	// Check context before final status processing.
 	if ctx.Err() != nil {
 		finalizeLifecycle(ctx.Err(), result.ChatContext)
 		applog.Infof("[handler] processStreamingResponse exec=%s task=%s context cancelled, skipping final status processing", params.ExecID, params.TaskID)
@@ -1894,9 +1887,6 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 	}
 	workDir := h.resolveWorkDir(ctx, input.ProjectID)
 	chatMode := models.NormalizeChatMode(string(input.ChatMode))
-	if chatMode == "" {
-		chatMode = models.ChatModeOrchestrate
-	}
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
 			ActorUserID:    input.ActorUserID(),
@@ -2333,20 +2323,16 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 			applog.Infof("[handler] startQueuedTaskThreadInput input=%s task=%s load error: %v", input.ID, input.TaskID, err)
 			return err
 		}
-		var unstartable bool
-		agent, unstartable, err = h.resolveTaskThreadExecutionAgentBase(ctx, task)
+		agent, _, err = h.resolveTaskThreadExecutionAgentBase(ctx, task)
 		if err != nil {
 			applog.Infof("[handler] startQueuedTaskThreadInput input=%s task=%s model load error: %v", input.ID, task.ID, err)
 			return err
 		}
 		if agent == nil {
 			applog.Infof("[handler] startQueuedTaskThreadInput input=%s task=%s no usable current model", input.ID, task.ID)
-			if unstartable {
-				h.cancelUnstartableQueuedInput(ctx, input)
-				h.startNextQueuedTurnAfter(ctx, streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, IsTaskFollowup: true}, "")
-				return nil
-			}
-			return fmt.Errorf("model not found for queued task-thread input: %s", input.AgentConfigID)
+			h.cancelUnstartableQueuedInput(ctx, input)
+			h.startNextQueuedTurnAfter(ctx, streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, IsTaskFollowup: true}, "")
+			return nil
 		}
 		exec = &models.Execution{
 			TaskID:        input.TaskID,
@@ -2999,8 +2985,7 @@ func (h *Handler) captureTaskDiffOutput(ctx context.Context, task *models.Task, 
 
 // completeWithFailure marks an execution and its task as failed, moves it to backlog,
 // and creates a failure alert. Uses a fresh background context with a 30-second timeout
-// to ensure DB updates succeed even when the original context has expired (e.g., after
-// the 5-minute LLM processing timeout).
+// to ensure DB updates succeed even when the original context has expired.
 func (h *Handler) completeWithFailure(_ context.Context, execID, taskID, errorMessage string, durationMs int64, completionOptions ...interface{}) {
 	telegramMessageID, channelReply := parseCompletionOptions(completionOptions...)
 	// Use a fresh context — the caller's context may already be expired (e.g., after
@@ -3076,7 +3061,6 @@ func (h *Handler) completeWithFailureAndOutput(_ context.Context, execID, taskID
 		}
 	}
 
-	// Create failure alert
 	if task != nil && h.alertSvc != nil {
 		if err := h.alertSvc.CreateTaskFailedAlert(ctx, task.ProjectID, taskID, execID, task.Title, errorMessage); err != nil {
 			applog.Infof("[handler] completeWithFailureAndOutput task=%s error creating alert: %v", taskID, err)
@@ -3085,24 +3069,10 @@ func (h *Handler) completeWithFailureAndOutput(_ context.Context, execID, taskID
 	h.notifySwarmChildTerminal(ctx, taskID)
 }
 
-// filterChatHistory filters a list of executions to exclude the current execution
-// and any running executions, returning only completed/failed executions for
-// conversation context.
-//
 // The function ensures the returned slice is non-nil (even when empty) so that
 // CallAgentDirectStreaming correctly routes to the chat path instead of treating
 // it as a single-turn execution.
-//
-// Parameters:
-//   - executions: all executions to filter (typically from a task or chat history)
-//   - currentExecID: the execution ID currently being processed (will be excluded)
-//
-// Returns a slice of executions suitable for conversation history, preserving order.
 func filterChatHistory(executions []models.Execution, currentExecID string) []models.Execution {
-	if len(executions) == 0 {
-		return []models.Execution{}
-	}
-
 	start := 0
 	for i := len(executions) - 1; i >= 0; i-- {
 		if executions[i].StartsNewContext && executions[i].ID != currentExecID {
@@ -3132,41 +3102,18 @@ func filterRetryChatHistory(executions []models.Execution, currentExecID, failed
 	return filtered
 }
 
-// selectAgent handles agent selection with vision-awareness for both chat and task thread.
-//
-// Selection logic:
-//   - If agentID is "default", uses the project's default model (marked IsDefault in agent_configs)
-//   - If agentID is specified (not "auto", "default", or empty), validates and returns that agent
-//   - If agentID is "auto" or empty, automatically selects based on:
-//   - Message complexity (using service.AnalyzeComplexity)
-//   - Vision requirements (hasImages flag)
-//   - Available vision-capable models (Anthropic provider required for images)
-//
-// Parameters:
-//   - ctx: request context
-//   - agentID: specific agent ID, "auto", "default", or empty for auto-selection
-//   - message: user's message text (used for complexity analysis)
-//   - hasImages: whether the request includes image attachments
-//
-// Returns the selected LLM configuration or an error if no suitable agent is found.
-// Logs a warning if a non-Anthropic agent is explicitly selected with image attachments.
 func (h *Handler) selectAgent(ctx context.Context, agentID, message string, hasImages bool) (*models.LLMConfig, error) {
-	// Default model selection
 	if agentID == "default" {
 		return h.selectDefaultAgent(ctx, hasImages)
 	}
 
-	// Explicit agent selection
 	if agentID != "" && agentID != "auto" {
 		return h.selectExplicitAgent(ctx, agentID, hasImages)
 	}
 
-	// Auto-select
 	return h.autoSelectAgent(ctx, message, hasImages)
 }
 
-// selectDefaultAgent retrieves the project's default model (the one marked IsDefault in agent_configs).
-// Falls back to the first available agent if no default is configured.
 // selectTaskAgent applies project defaults only to the explicit Default choice.
 func (h *Handler) selectTaskAgent(ctx context.Context, projectID, agentID, message string, hasImages bool) (*models.LLMConfig, error) {
 	if agentID == "default" && h.projectRepo != nil && projectID != "" {
@@ -3501,7 +3448,6 @@ func (h *Handler) executeChatTaskEditRequests(ctx context.Context, execID, proje
 		output += editSummary
 	}
 
-	// Append chat attachment copy info if any were copied
 	if chatAttCopied > 0 {
 		output += fmt.Sprintf("\n(%d chat attachment(s) copied to task)", chatAttCopied)
 	}
@@ -3774,7 +3720,6 @@ func (h *Handler) resolveTaskReference(ctx context.Context, projectID, taskID, t
 }
 
 // maxThreadTranscriptBytes is the total size budget for a thread transcript (80KB).
-// If the full transcript exceeds this, only the most recent executions that fit are included.
 const maxThreadTranscriptBytes = 80 * 1024
 
 // maxPerMessageBytes is a safety limit for a single message within the transcript (50KB).
@@ -3800,7 +3745,6 @@ func (h *Handler) formatThreadTranscriptPage(task *models.Task, executions []mod
 		return threadTranscriptFormatResult{transcript: sb.String()}
 	}
 
-	// Format each execution, tracking total size
 	budgetExceeded := false
 	included := 0
 	for i, exec := range executions {
@@ -3809,7 +3753,6 @@ func (h *Handler) formatThreadTranscriptPage(task *models.Task, executions []mod
 
 		var entry strings.Builder
 
-		// User message
 		prompt := exec.PromptSent
 		if !exec.IsFollowup && execIdx == 0 {
 			prompt = task.Prompt
@@ -3829,12 +3772,10 @@ func (h *Handler) formatThreadTranscriptPage(task *models.Task, executions []mod
 			entry.WriteString(fmt.Sprintf("**[%s] Assistant** (status: %s):\n%s\n\n", timestamp, exec.Status, cleaned))
 		}
 
-		// Error message
 		if exec.ErrorMessage != "" {
 			entry.WriteString(fmt.Sprintf("**Error:** %s\n\n", exec.ErrorMessage))
 		}
 
-		// Check total budget before appending
 		if sb.Len()+entry.Len() > maxThreadTranscriptBytes {
 			budgetExceeded = true
 			break
@@ -4094,9 +4035,6 @@ func (h *Handler) executeAlertMutationRequests(
 		results = append(results, successMessage(alertID))
 	}
 
-	if len(results) == 0 {
-		return ""
-	}
 	return resultHeading + ":\n" + strings.Join(results, "\n")
 }
 
@@ -4167,16 +4105,6 @@ func buildThreadSystemContext(taskTitle string, hasHistory bool, attachmentConte
 	return systemContext
 }
 
-// combineContexts merges task context and attachment context into a single context
-// string for LLM prompts.
-//
-// The function handles empty inputs gracefully:
-//   - If both are empty, returns empty string
-//   - If only one is present, returns that one
-//   - If both are present, joins them with a single newline
-//
-// This standardized context combining ensures consistent formatting across chat
-// and task follow-up scenarios.
 func buildStartupSyncConflictContext(conflict *service.StartupSyncConflictError) string {
 	return service.StartupSyncConflictContext(conflict)
 }

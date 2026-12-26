@@ -31,18 +31,15 @@ func (h *Hub) Subscribe(instanceID string) (<-chan Event, func(), bool) {
 	}
 	ch := make(chan Event, subscriberBuffer)
 	set[ch] = struct{}{}
-	var once sync.Once
 	return ch, func() {
-		once.Do(func() {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			if s := h.subs[instanceID]; s != nil {
-				if _, ok := s[ch]; ok {
-					delete(s, ch)
-					close(ch)
-				}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if s := h.subs[instanceID]; s != nil {
+			if _, ok := s[ch]; ok {
+				delete(s, ch)
+				close(ch)
 			}
-		})
+		}
 	}, true
 }
 

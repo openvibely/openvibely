@@ -62,9 +62,6 @@ func normalizeRepoPathInput(path string) string {
 			rest := strings.TrimPrefix(trimmed, "~")
 			rest = strings.TrimLeft(rest, "/\\")
 			sep := string(os.PathSeparator)
-			if runtime.GOOS == "windows" {
-				sep = "\\"
-			}
 			rest = strings.ReplaceAll(rest, "\\", sep)
 			rest = strings.ReplaceAll(rest, "/", sep)
 			if rest == "" {
@@ -210,12 +207,6 @@ func normalizePickedProjectFolderPath(raw string) (string, error) {
 	}
 	path = normalizeRepoPathInput(path)
 	path = filepath.Clean(path)
-	if runtime.GOOS != "windows" {
-		path = strings.TrimRight(path, "/")
-		if path == "" {
-			path = "/"
-		}
-	}
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("native folder picker returned a non-absolute path")
 	}
@@ -294,12 +285,6 @@ func (h *Handler) PickProjectFolder(c echo.Context) error {
 	if normErr != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, normErr.Error())
 	}
-	if strings.TrimSpace(normalizedPath) == "" {
-		return c.JSON(http.StatusOK, map[string]any{
-			"selected": false,
-			"canceled": true,
-		})
-	}
 
 	return c.JSON(http.StatusOK, map[string]any{
 		"selected": true,
@@ -363,7 +348,6 @@ func (h *Handler) CreateProject(c echo.Context) error {
 			return h.projectErrorResponse(c, http.StatusInternalServerError, "failed to save cloned repository settings")
 		}
 	} else {
-		// Create directory if requested
 		createDir := c.FormValue("create_directory") == "true"
 		if createDir && p.RepoPath != "" {
 			dirPath := filepath.Clean(p.RepoPath)
@@ -452,7 +436,6 @@ func (h *Handler) UpdateProject(c echo.Context) error {
 		return h.projectErrorResponse(c, result.Code, result.Message)
 	}
 
-	// Return to current page
 	if isHTMX(c) {
 		c.Response().Header().Set("HX-Refresh", "true")
 		return c.NoContent(http.StatusOK)
@@ -579,7 +562,6 @@ func (h *Handler) ViewSchedule(c echo.Context) error {
 		return err
 	}
 
-	// Default to first project if not specified
 	if projectID == "" && len(projects) > 0 {
 		projectID = projects[0].ID
 	}
@@ -608,7 +590,6 @@ func (h *Handler) ViewSchedule(c echo.Context) error {
 
 	applog.Infof("[handler] ViewSchedule loading week with offset %d", weekOffset)
 
-	// Get tasks with schedules for this project
 	tasks, err := h.taskSvc.GetTasksWithSchedulesByProject(c.Request().Context(), projectID)
 	if err != nil {
 		applog.Infof("[handler] ViewSchedule error fetching tasks with schedules: %v", err)
@@ -625,7 +606,6 @@ func (h *Handler) ViewSchedule(c echo.Context) error {
 		return err
 	}
 	c.SetRequest(c.Request().WithContext(pages.WithScheduleToday(c.Request().Context(), c.QueryParam("calendar_today"), c.QueryParam("calendar_timezone"))))
-	// For HTMX requests, return just the schedule content
 	if isHTMX {
 		return render(c, http.StatusOK, pages.ScheduleContent(currentProject, tasks, weekOffset, agents, agentDefs, calendarState))
 	}

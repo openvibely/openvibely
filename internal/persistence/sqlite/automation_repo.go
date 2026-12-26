@@ -180,14 +180,9 @@ func parseRuntimeCardTime(value string) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	for _, layout := range []string{
 		time.RFC3339Nano,
-		"2006-01-02 15:04:05.999999999-07:00",
 		"2006-01-02 15:04:05.999999999Z07:00",
 		"2006-01-02 15:04:05.999999999",
 		"2006-01-02 15:04:05.999999999 -0700 MST",
-		"2006-01-02 15:04:05 -0700 MST",
-		"2006-01-02 15:04:05-07:00",
-		"2006-01-02 15:04:05Z07:00",
-		"2006-01-02 15:04:05",
 	} {
 		if parsed, err := time.Parse(layout, value); err == nil {
 			return parsed, nil
@@ -284,8 +279,6 @@ func (r *AutomationRepo) ListPortfolioCardsPageFiltered(ctx context.Context, pro
 		query += ` ORDER BY a.updated_at DESC, a.id ASC`
 	case "updated_asc":
 		query += ` ORDER BY a.updated_at ASC, a.id ASC`
-	case "name_asc":
-		query += ` ORDER BY a.name COLLATE NOCASE ASC, a.name ASC, a.id ASC`
 	case "name_desc":
 		query += ` ORDER BY a.name COLLATE NOCASE DESC, a.name DESC, a.id DESC`
 	default:
@@ -495,9 +488,6 @@ func (r *AutomationRepo) PublishRegistered(ctx context.Context, in models.Automa
 				return nil, false, fmt.Errorf("%w: %s", persistence.ErrAutomationTriggerOwned, binding.ResourceID)
 			}
 			ownershipState := string(effectiveLifecycle)
-			if ownershipState == string(models.AutomationActive) {
-				ownershipState = "active"
-			}
 			if _, err := conn.ExecContext(ctx, `INSERT INTO automation_trigger_owners
 				(schedule_id, project_id, automation_id, version_id, node_id, ownership_state)
 				VALUES (?, ?, ?, ?, ?, ?)

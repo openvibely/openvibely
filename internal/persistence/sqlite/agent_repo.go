@@ -1008,7 +1008,6 @@ func (r *AgentRepo) DeleteBulk(ctx context.Context, ids []string) error {
 }
 
 func (r *AgentRepo) Delete(ctx context.Context, id string) error {
-	// Nullify FK references in tasks before deleting
 	if _, err := execBoundSQLite(ctx, r.db, `UPDATE tasks SET agent_definition_id = NULL WHERE agent_definition_id = ?`, id); err != nil {
 		return fmt.Errorf("nullifying agent in tasks: %w", err)
 	}

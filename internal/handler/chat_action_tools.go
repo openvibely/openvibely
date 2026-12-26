@@ -1043,11 +1043,7 @@ func (h *Handler) executeCancelTaskTool(ctx context.Context, params streamingRes
 	if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 		return "", err
 	}
-	taskIDInput := strings.TrimSpace(req.TaskID)
-	if taskIDInput == "" && strings.TrimSpace(req.Title) == "" && params.IsTaskFollowup && params.TaskID != "" {
-		taskIDInput = "current"
-	}
-	taskID, err := h.resolveTaskIDForTool(ctx, params, taskIDInput, req.Title)
+	taskID, err := h.resolveTaskIDForTool(ctx, params, req.TaskID, req.Title)
 	if err != nil {
 		return "", err
 	}
@@ -1055,7 +1051,7 @@ func (h *Handler) executeCancelTaskTool(ctx context.Context, params streamingRes
 	if err != nil {
 		return "", err
 	}
-	if taskIDInput == "" && strings.TrimSpace(req.Title) != "" && !strings.EqualFold(strings.TrimSpace(task.Title), strings.TrimSpace(req.Title)) {
+	if strings.TrimSpace(req.TaskID) == "" && strings.TrimSpace(req.Title) != "" && !strings.EqualFold(strings.TrimSpace(task.Title), strings.TrimSpace(req.Title)) {
 		return "", fmt.Errorf("no task found with exact title %q", strings.TrimSpace(req.Title))
 	}
 	observed, cutoff, err := h.taskSvc.ObserveTaskCancellation(ctx, task.ID)
@@ -1097,9 +1093,6 @@ func (h *Handler) executeViewSwarmTool(ctx context.Context, params streamingResp
 }
 
 func (h *Handler) normalizeScheduleToolTaskReference(ctx context.Context, params streamingResponseParams, taskID, title *string, defaultOmittedToCurrent bool) error {
-	if taskID == nil || title == nil {
-		return nil
-	}
 	trimmedTaskID := strings.TrimSpace(*taskID)
 	trimmedTitle := strings.TrimSpace(*title)
 	if trimmedTaskID != "current" {
@@ -1178,11 +1171,7 @@ func (h *Handler) executeSendToTaskTool(ctx context.Context, params streamingRes
 	if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 		return "", err
 	}
-	taskIDInput := strings.TrimSpace(req.TaskID)
-	if taskIDInput == "" && strings.TrimSpace(req.Title) == "" && params.IsTaskFollowup && params.TaskID != "" {
-		taskIDInput = "current"
-	}
-	taskID, err := h.resolveTaskIDForTool(ctx, params, taskIDInput, req.Title)
+	taskID, err := h.resolveTaskIDForTool(ctx, params, req.TaskID, req.Title)
 	if err != nil {
 		return "", err
 	}

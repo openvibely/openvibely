@@ -101,16 +101,10 @@ func automationYAMLCandidateFromCandidate(candidate models.AutomationDraftCandid
 	}
 	for _, node := range candidate.Nodes {
 		config, _ := normalizeAutomationYAMLValue(node.Config).(map[string]any)
-		if config == nil {
-			config = map[string]any{}
-		}
 		document.Nodes = append(document.Nodes, automationYAMLNode{Key: node.Key, Name: node.Name, Type: node.Type, Role: node.Role, Config: config, Position: node.Position})
 	}
 	for _, edge := range candidate.Edges {
 		condition, _ := normalizeAutomationYAMLValue(edge.Condition).(map[string]any)
-		if condition == nil {
-			condition = map[string]any{}
-		}
 		document.Edges = append(document.Edges, automationYAMLEdge{Key: edge.Key, From: edge.From, To: edge.To, FromPort: edge.FromPort, ToPort: edge.ToPort, Label: edge.Label, Condition: condition})
 	}
 	return document
@@ -119,15 +113,9 @@ func automationYAMLCandidateFromCandidate(candidate models.AutomationDraftCandid
 func normalizeAutomationDraftYAMLNumbers(candidate models.AutomationDraftCandidate) models.AutomationDraftCandidate {
 	for i := range candidate.Nodes {
 		candidate.Nodes[i].Config, _ = normalizeAutomationYAMLValue(candidate.Nodes[i].Config).(map[string]any)
-		if candidate.Nodes[i].Config == nil {
-			candidate.Nodes[i].Config = map[string]any{}
-		}
 	}
 	for i := range candidate.Edges {
 		candidate.Edges[i].Condition, _ = normalizeAutomationYAMLValue(candidate.Edges[i].Condition).(map[string]any)
-		if candidate.Edges[i].Condition == nil {
-			candidate.Edges[i].Condition = map[string]any{}
-		}
 	}
 	return candidate
 }

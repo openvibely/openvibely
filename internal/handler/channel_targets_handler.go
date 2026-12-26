@@ -181,9 +181,6 @@ func (h *Handler) handleSendMessageExplicitTargets(c echo.Context) error {
 }
 
 func outboundTargetSaveErrorMessage(err error) string {
-	if err == nil {
-		return "Failed to save outbound targets."
-	}
 	if httpErr, ok := err.(*echo.HTTPError); ok {
 		if msg, ok := httpErr.Message.(string); ok && strings.TrimSpace(msg) != "" {
 			return msg

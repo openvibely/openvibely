@@ -488,9 +488,6 @@ func ValidateEndpoint(raw string, requestPrivate bool) (*url.URL, error) {
 		return nil, fmt.Errorf("endpoint URL uses localhost; enable private endpoints to allow it")
 	}
 	if u.Scheme == "http" {
-		if !allowPrivate {
-			return nil, fmt.Errorf("endpoint URL must use https")
-		}
 		ips, resolveErr := resolveEndpointIPs(u.Hostname())
 		if resolveErr != nil {
 			return nil, fmt.Errorf("resolve HTTP endpoint host: %w", resolveErr)

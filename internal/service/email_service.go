@@ -247,11 +247,6 @@ func (r *emailPollRun) releaseSideEffects() {
 func (r *emailPollRun) stop() {
 	r.stopOnce.Do(func() {
 		r.stateMu.Lock()
-		if r.stopped {
-			r.stateMu.Unlock()
-			close(r.fenced)
-			return
-		}
 		r.stopped = true
 		client := r.client
 		r.stateMu.Unlock()
@@ -566,9 +561,6 @@ func (s *EmailService) loadConfig(ctx context.Context) (EmailRuntimeConfig, erro
 func emailRuntimeConfigFromValues(values map[string]string) EmailRuntimeConfig {
 	get := func(key string) string { return strings.TrimSpace(values[key]) }
 	provider := NormalizeEmailProvider(get(EmailSettingProvider))
-	if provider == "" {
-		provider = EmailProviderCustom
-	}
 	imapPort, _ := parseEmailPort(get(EmailSettingIMAPPort), 993)
 	smtpPort, _ := parseEmailPort(get(EmailSettingSMTPPort), 587)
 	pollSeconds, _ := strconv.Atoi(get(EmailSettingPollIntervalSeconds))
@@ -1060,10 +1052,6 @@ func (s *EmailService) fetchEmailMessages(client emailIMAPClient, uids []uint32,
 	return fetchEmailMessagesWithParser(client, uids, skipAttachments, parseFn)
 }
 
-func fetchEmailMessages(client emailIMAPClient, uids []uint32, skipAttachments bool) ([]fetchedEmailMessage, error) {
-	return fetchEmailMessagesWithParser(client, uids, skipAttachments, parseIMAPMessage)
-}
-
 func fetchEmailMessagesWithParser(client emailIMAPClient, uids []uint32, skipAttachments bool, parseFn func(*imap.Message, *imap.BodySectionName, bool) (EmailInboundMessage, error)) ([]fetchedEmailMessage, error) {
 	uidset := new(imap.SeqSet)
 	uidset.AddNum(uids...)
@@ -1189,9 +1177,7 @@ func readEmailPartsWithError(mr *messagemail.Reader, skipAttachments bool) (stri
 			}
 			// Inline parts with a filename (e.g. inline images or text files) are attachments.
 			if fileName != "" {
-				if !skipAttachments && len(attachments) < emailMaxAttachments {
-					attachments = appendEmailAttachment(attachments, fileName, contentType, b)
-				}
+				attachments = appendEmailAttachment(attachments, fileName, contentType, b)
 				continue
 			}
 			if plain == "" && strings.HasPrefix(contentType, "text/plain") {
@@ -1347,9 +1333,6 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		UploadsDir:       s.emailUploadsDir(),
 		SelectionMessage: msg.Body,
 		DownloadAttachments: func(ctx context.Context) (channelChatIngressDownloadResult, error) {
-			if len(msg.Attachments) == 0 {
-				return channelChatIngressDownloadResult{}, nil
-			}
 			attCtx, imgAtts, chatAtts, err := s.stageEmailAttachments(msg.Attachments)
 			return channelChatIngressDownloadResult{AttachmentContext: attCtx, ImageAttachments: imgAtts, ChatAttachments: chatAtts}, err
 		},
@@ -1925,9 +1908,6 @@ func boundEmailReferenceIDs(ids []string) []string {
 	if len(ids) <= emailMaxReferenceIDs && joinedEmailReferenceLength(ids) <= emailMaxReferencesLength {
 		return ids
 	}
-	if len(ids) == 0 {
-		return nil
-	}
 
 	root := ids[0]
 	suffix := make([]string, 0, emailMaxReferenceIDs-1)
@@ -1987,9 +1967,6 @@ func sanitizeEmailMessageIDDomain(domain string) string {
 		}
 	}
 	domain = strings.Trim(b.String(), ".-")
-	if domain == "" {
-		return ""
-	}
 	return domain
 }
 
@@ -2020,9 +1997,6 @@ func defaultEmailSendMail(ctx context.Context, cfg EmailRuntimeConfig, to, subje
 }
 
 func writeFoldedEmailMessageIDHeader(buf *bytes.Buffer, name string, ids []string) {
-	if len(ids) == 0 {
-		return
-	}
 	lineLength := len(name) + len(": ")
 	fmt.Fprintf(buf, "%s: %s", name, ids[0])
 	lineLength += len(ids[0])

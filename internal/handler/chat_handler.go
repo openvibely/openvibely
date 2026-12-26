@@ -114,7 +114,6 @@ func (h *Handler) Chat(c echo.Context) error {
 		}
 	}
 
-	// For HTMX requests, return just the chat content
 	if isHTMX {
 		return render(c, http.StatusOK, pages.ChatContent(agents, chatHistory, currentProjectID, chatAttachmentsByExec, pendingInputs, inputRequests, latestPlanComplete, hasEarlier, limit, optionalString(defaultAgentID)))
 	}
@@ -432,7 +431,6 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		})
 	}
 
-	// Handle file attachments if present
 	var attachmentContext string
 	var imageAttachments []models.Attachment
 	var chatAttachments []models.ChatAttachment
@@ -446,7 +444,6 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		}
 	}
 
-	// Load recent chat history and filter for conversation context
 	chatHistory, err := h.execRepo.ListChatHistory(persistence.WithModelHistory(ctx, agent.Provider), projectID, chatHistoryLimit)
 	if err != nil {
 		applog.Infof("[handler] ChatSend error loading chat history: %v", err)
@@ -704,11 +701,7 @@ type chatAttachmentModelContextFile struct {
 	FileSize  int64
 }
 
-type chatAttachmentModelContextOptions struct {
-	IgnoreReadErrors bool
-}
-
-func buildChatAttachmentModelContext(files []chatAttachmentModelContextFile, opts chatAttachmentModelContextOptions) (string, []models.Attachment, error) {
+func buildChatAttachmentModelContext(files []chatAttachmentModelContextFile) (string, []models.Attachment) {
 	var attachments []models.Attachment
 	for _, file := range files {
 		mediaType := file.MediaType
@@ -723,7 +716,7 @@ func buildChatAttachmentModelContext(files []chatAttachmentModelContextFile, opt
 			references = append(references, att)
 		}
 	}
-	return llmprompt.BuildAttachmentInstructions(references), attachments, nil
+	return llmprompt.BuildAttachmentInstructions(references), attachments
 }
 
 // messageAttachmentOwner resolves where an execution's message attachments are
@@ -837,7 +830,6 @@ func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessio
 		return "", nil, nil, nil, fmt.Errorf("attachment lifecycle stage=session-source session=%s execution=%s source=%s: %w", sessionID, execID, pendingDir, err)
 	}
 
-	// Read files from pending directory
 	files, err := os.ReadDir(pendingDir)
 	if err != nil {
 		return "", nil, nil, nil, fmt.Errorf("reading pending directory: %w", err)
@@ -847,7 +839,6 @@ func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessio
 		return "", nil, nil, func(bool) {}, nil
 	}
 
-	// Create execution-specific directory
 	execDir := filepath.Join(uploadsDir, "chat", execID)
 	if steering {
 		execDir = steeringAttachmentDirectory(sessionID, execID)
@@ -914,11 +905,7 @@ func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessio
 		})
 	}
 
-	textContext, imageAttachments, err := buildChatAttachmentModelContext(contextFiles, chatAttachmentModelContextOptions{})
-	if err != nil {
-		rollback()
-		return "", nil, nil, nil, fmt.Errorf("attachment lifecycle stage=session-read session=%s execution=%s: %w", sessionID, execID, err)
-	}
+	textContext, imageAttachments := buildChatAttachmentModelContext(contextFiles)
 
 	finish := func(committed bool) {
 		if !committed {
@@ -962,7 +949,8 @@ func (h *Handler) previewPendingAttachments(sessionID string) (string, []models.
 			FileSize:  info.Size(),
 		})
 	}
-	return buildChatAttachmentModelContext(contextFiles, chatAttachmentModelContextOptions{})
+	text, attachments := buildChatAttachmentModelContext(contextFiles)
+	return text, attachments, nil
 }
 
 func (h *Handler) ClearChat(c echo.Context) error {
@@ -977,7 +965,6 @@ func (h *Handler) ClearChat(c echo.Context) error {
 		return c.NoContent(http.StatusNoContent)
 	}
 
-	// Return updated chat content
 	agents, err := h.llmConfigRepo.ListPickerOptions(c.Request().Context())
 	if err != nil {
 		applog.Infof("[handler] ClearChat error listing model picker options: %v", err)
@@ -988,7 +975,6 @@ func (h *Handler) ClearChat(c echo.Context) error {
 		return renderErr
 	}
 
-	// Return empty chat content
 	defaultAgentID, err := h.projectRepo.GetDefaultAgentConfigID(c.Request().Context(), projectID)
 	if err != nil {
 		return err

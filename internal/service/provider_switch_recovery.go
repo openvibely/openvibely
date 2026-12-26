@@ -130,8 +130,6 @@ func (s *LLMService) recoverPortableProviderHistory(req llmcontracts.AgentReques
 						projectID = models.AllProjectsID
 					}
 					page, err = s.execRepo.ListChatHistoryBefore(req.Ctx, projectID, before, 100)
-				default:
-					page = nil
 				}
 				if err != nil {
 					return req, err

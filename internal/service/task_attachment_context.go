@@ -72,9 +72,6 @@ func NewTaskAttachmentContextSource(attachmentRepo persistence.AttachmentStore, 
 }
 
 func TaskAttachmentReferences(attachments []models.Attachment) string {
-	if len(attachments) == 0 {
-		return ""
-	}
 	var sb strings.Builder
 	for _, att := range attachments {
 		sb.WriteString(llmattachment.Reference(att))

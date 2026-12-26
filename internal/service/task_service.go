@@ -850,7 +850,6 @@ func (s *TaskService) UpdateCategory(ctx context.Context, id string, category mo
 		if err := s.submitActivatedTask(ctx, *task, "user"); err != nil {
 			return rollbackActivation(err)
 		}
-		return nil
 	}
 	return nil
 }
@@ -882,11 +881,8 @@ func (s *TaskService) UpdateStatus(ctx context.Context, id string, status models
 			s.workerSvc.ClearCancellationRequested(id)
 		}
 		if task != nil && task.Category == models.CategoryActive {
-			if status == models.StatusPending {
-				applog.Infof("[task-svc] UpdateStatus activating pending active task id=%s", id)
-				return s.submitActivatedTask(ctx, *task, "user")
-			}
-			s.resumeGoalStoppedByUser(ctx, id, "user")
+			applog.Infof("[task-svc] UpdateStatus activating pending active task id=%s", id)
+			return s.submitActivatedTask(ctx, *task, "user")
 		}
 	}
 	return nil
@@ -1427,14 +1423,12 @@ func (s *TaskService) ExecuteBacklogTasks(ctx context.Context, projectID string,
 
 	submitted := 0
 	for _, task := range tasks {
-		// Move to active category
 		if err := s.repo.UpdateCategory(ctx, task.ID, models.CategoryActive); err != nil {
 			applog.Infof("[task-svc] ExecuteBacklogTasks error updating category for task %s: %v", task.ID, err)
 			continue
 		}
 		task.Category = models.CategoryActive
 
-		// Reset status to pending if needed
 		if task.Status != models.StatusPending {
 			if err := s.repo.UpdateStatus(ctx, task.ID, models.StatusPending); err != nil {
 				applog.Infof("[task-svc] ExecuteBacklogTasks error updating status for task %s: %v", task.ID, err)
@@ -1534,7 +1528,6 @@ func (s *TaskService) ExecuteTasksByTags(ctx context.Context, tags []models.Task
 		needsStatusUpdate := task.Status != models.StatusPending
 		needsCategoryUpdate := task.Category != models.CategoryActive
 
-		// Update category if needed
 		if needsCategoryUpdate {
 			if err := s.repo.UpdateCategory(ctx, task.ID, models.CategoryActive); err != nil {
 				applog.Infof("[task-svc] ExecuteTasksByTags error updating category for task %s: %v", task.ID, err)

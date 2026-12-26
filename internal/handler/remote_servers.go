@@ -471,7 +471,6 @@ func restoredRemoteSession(server pages.SavedServer, record storedRemoteSession)
 	jar := newRemoteJar()
 	jar.lifetime.Store(int64(record.Lifetime))
 	now := time.Now()
-	jar.mu.Lock()
 	cookies := make([]*http.Cookie, 0, len(record.Cookies))
 	for _, c := range record.Cookies {
 		if !c.Expires.IsZero() && !c.Expires.After(now) {
@@ -480,7 +479,6 @@ func restoredRemoteSession(server pages.SavedServer, record storedRemoteSession)
 		cookies = append(cookies, &http.Cookie{Name: c.Name, Value: c.Value, Path: c.Path, Secure: c.Secure, HttpOnly: c.HTTPOnly, Expires: c.Expires})
 		jar.saved[cookieKey(c.Name, c.Path)] = c
 	}
-	jar.mu.Unlock()
 	jar.CookieJar.SetCookies(base, cookies)
 	return &remoteSession{jar: jar, base: base, username: server.Username, user: record.User, at: time.Now()}
 }
@@ -553,7 +551,6 @@ func normalizeServerURL(raw string) (string, error) {
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 		return "", errors.New("enter a valid http:// or https:// server URL")
 	}
-	u.Scheme = strings.ToLower(u.Scheme)
 	u.Host = strings.ToLower(u.Host)
 	u.Path = strings.TrimRight(u.Path, "/")
 	u.RawPath = ""
@@ -591,9 +588,6 @@ func (h *Handler) loadSavedServers(ctx context.Context) ([]pages.SavedServer, er
 func (h *Handler) storeSavedServers(ctx context.Context, servers []pages.SavedServer) error {
 	if h.settingsRepo == nil {
 		return errors.New("settings unavailable")
-	}
-	if servers == nil {
-		servers = []pages.SavedServer{}
 	}
 	records := make([]storedSavedServer, 0, len(servers))
 	for _, server := range servers {
