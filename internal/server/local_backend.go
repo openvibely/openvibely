@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/config"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 )
@@ -46,6 +47,8 @@ func (l *localBackend) configure(ctx context.Context, mode config.RuntimeMode, s
 		l.persist = persistDesktopLocalBackend
 		return nil
 	}
+	// The installation switch lives in the original app_settings table.
+	ctx = persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)
 	const key = "server_local_services_enabled"
 	value, err := settings.Get(ctx, key)
 	if err != nil {

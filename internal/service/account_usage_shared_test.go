@@ -15,14 +15,19 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
+	"github.com/stretchr/testify/require"
 )
+
+func usageFixtureContext() context.Context {
+	return persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+}
 
 func sharedUsageFixture(t *testing.T, n int) (*UsageAnalyticsService, []UsageAccountDescriptor) {
 	t.Helper()
 	env := teststores.New(t)
 	for i := 0; i < n; i++ {
 		cfg := models.LLMConfig{Name: fmt.Sprint(i), Provider: models.ProviderOpenAI, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: fmt.Sprint(i), OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
-		if err := env.LLMConfigs.Create(context.Background(), &cfg); err != nil {
+		if err := env.LLMConfigs.Create(usageFixtureContext(), &cfg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -32,7 +37,7 @@ func sharedUsageFixture(t *testing.T, n int) (*UsageAnalyticsService, []UsageAcc
 	openaiclient.OpenAIChatGPTAPIBaseURL = server.URL + "/backend-api/codex/"
 	t.Cleanup(func() { openaiclient.OpenAIChatGPTAPIBaseURL = old })
 	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
-	accounts, err := svc.ListUsageAccounts(context.Background())
+	accounts, err := svc.ListUsageAccounts(usageFixtureContext())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +95,12 @@ func TestSharedUsageEightAccountsAndReplacement(t *testing.T) {
 		return &models.AccountUsageResult{PrimaryLabel: "Weekly", PrimaryUsedPercent: &p}, nil
 	})
 	var evaluations atomic.Int32
-	c := svc.EnableSharedAccountUsage(context.Background(), nil, func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error {
+	c := svc.EnableSharedAccountUsage(usageFixtureContext(), nil, func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error {
 		evaluations.Add(1)
 		return nil
 	})
 	defer c.Stop()
-	if _, err := c.Read(context.Background(), "", false); err != nil {
+	if _, err := c.Read(usageFixtureContext(), "", false); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 4; i++ {
@@ -113,7 +118,7 @@ func TestSharedUsageEightAccountsAndReplacement(t *testing.T) {
 	}
 	release <- struct{}{}
 	waitShared(t, func() bool {
-		snap, _ := c.Read(context.Background(), "", false)
+		snap, _ := c.Read(usageFixtureContext(), "", false)
 		ready := 0
 		for _, s := range snap {
 			if !s.UpdatedAt.IsZero() {
@@ -127,14 +132,14 @@ func TestSharedUsageEightAccountsAndReplacement(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("fifth account didn't start")
 	}
-	if _, err := c.Read(context.Background(), "", true); err != nil {
+	if _, err := c.Read(usageFixtureContext(), "", true); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 8; i++ {
 		release <- struct{}{}
 	}
 	waitShared(t, func() bool {
-		snap, _ := c.Read(context.Background(), "", false)
+		snap, _ := c.Read(usageFixtureContext(), "", false)
 		for _, a := range accounts {
 			if snap[a.Key].Refreshing || snap[a.Key].UpdatedAt.IsZero() {
 				return false
@@ -165,24 +170,24 @@ func TestSharedUsageIgnoresLateCancelledResult(t *testing.T) {
 		return &models.AccountUsageResult{PrimaryLabel: "Weekly", PrimaryUsedPercent: &p}, nil
 	})
 	var evaluations atomic.Int32
-	c := svc.EnableSharedAccountUsage(context.Background(), nil, func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error {
+	c := svc.EnableSharedAccountUsage(usageFixtureContext(), nil, func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error {
 		evaluations.Add(1)
 		return nil
 	})
 	defer c.Stop()
-	c.Read(context.Background(), "", false)
+	c.Read(usageFixtureContext(), "", false)
 	<-started
-	c.Read(context.Background(), accounts[0].Key, true)
+	c.Read(usageFixtureContext(), accounts[0].Key, true)
 	if calls.Load() != 1 {
 		t.Fatal("replacement overlapped cancelled fetch")
 	}
 	close(release)
 	waitShared(t, func() bool {
-		snap, _ := c.Read(context.Background(), "", false)
+		snap, _ := c.Read(usageFixtureContext(), "", false)
 		s := snap[accounts[0].Key]
 		return !s.Refreshing && len(s.AccountLimits) > 0
 	})
-	snap, _ := c.Read(context.Background(), "", false)
+	snap, _ := c.Read(usageFixtureContext(), "", false)
 	if got := *snap[accounts[0].Key].AccountLimits[0].Limits[0].UsedPercent; got != 20 {
 		t.Fatalf("late result published: %v", got)
 	}
@@ -197,15 +202,15 @@ func TestSharedUsageResetCannotBeCancelledByRefresh(t *testing.T) {
 		p := 50.0
 		return &models.AccountUsageResult{PrimaryLabel: "Weekly", PrimaryUsedPercent: &p}, nil
 	})
-	c := svc.EnableSharedAccountUsage(context.Background(), nil, nil)
+	c := svc.EnableSharedAccountUsage(usageFixtureContext(), nil, nil)
 	defer c.Stop()
 	key := accounts[0].Key
-	c.Read(context.Background(), key, false)
-	waitShared(t, func() bool { s, _ := c.Read(context.Background(), key, false); return !s[key].Refreshing })
+	c.Read(usageFixtureContext(), key, false)
+	waitShared(t, func() bool { s, _ := c.Read(usageFixtureContext(), key, false); return !s[key].Refreshing })
 	resetStarted := make(chan struct{})
 	finish := make(chan struct{})
 	done := make(chan error, 1)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(usageFixtureContext())
 	defer cancel()
 	go func() {
 		_, err := c.reset(ctx, key, func(work context.Context) (map[string]any, error) {
@@ -218,8 +223,8 @@ func TestSharedUsageResetCannotBeCancelledByRefresh(t *testing.T) {
 	<-resetStarted
 	cancel()
 	before := calls.Load()
-	c.Read(context.Background(), key, true)
-	c.Read(context.Background(), key, true)
+	c.Read(usageFixtureContext(), key, true)
+	c.Read(usageFixtureContext(), key, true)
 	if calls.Load() != before {
 		t.Fatal("read started while resetting")
 	}
@@ -228,7 +233,7 @@ func TestSharedUsageResetCannotBeCancelledByRefresh(t *testing.T) {
 		t.Fatalf("reset was cancelled: %v", err)
 	}
 	waitShared(t, func() bool {
-		s, _ := c.Read(context.Background(), key, false)
+		s, _ := c.Read(usageFixtureContext(), key, false)
 		return !s[key].Refreshing && calls.Load() == before+1
 	})
 }
@@ -243,26 +248,26 @@ func TestSharedUsageRetainsStaleResultAndEvictsDisconnectedAccount(t *testing.T)
 		p := 70.0
 		return &models.AccountUsageResult{PrimaryLabel: "Weekly", PrimaryUsedPercent: &p}, nil
 	})
-	c := svc.EnableSharedAccountUsage(context.Background(), nil, nil)
+	c := svc.EnableSharedAccountUsage(usageFixtureContext(), nil, nil)
 	defer c.Stop()
 	key := accounts[0].Key
-	c.Read(context.Background(), key, false)
-	waitShared(t, func() bool { s, _ := c.Read(context.Background(), key, false); return !s[key].Refreshing })
+	c.Read(usageFixtureContext(), key, false)
+	waitShared(t, func() bool { s, _ := c.Read(usageFixtureContext(), key, false); return !s[key].Refreshing })
 	fail.Store(true)
-	c.Read(context.Background(), key, true)
+	c.Read(usageFixtureContext(), key, true)
 	waitShared(t, func() bool {
-		s, _ := c.Read(context.Background(), key, false)
+		s, _ := c.Read(usageFixtureContext(), key, false)
 		return !s[key].Refreshing && s[key].Error != "" && len(s[key].AccountLimits) > 0
 	})
-	configs, _ := svc.llmConfigRepo.List(context.Background())
+	configs, _ := svc.llmConfigRepo.List(usageFixtureContext())
 	for _, cfg := range configs {
 		if cfg.AuthMethod == models.AuthMethodOAuth {
-			if err := svc.llmConfigRepo.Delete(context.Background(), cfg.ID); err != nil {
+			if err := svc.llmConfigRepo.Delete(usageFixtureContext(), cfg.ID); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	snap, err := c.Read(context.Background(), "", false)
+	snap, err := c.Read(usageFixtureContext(), "", false)
 	if err != nil || len(snap) != 0 {
 		t.Fatalf("disconnected snapshot retained: %v %v", snap, err)
 	}
@@ -282,7 +287,7 @@ func TestSharedUsageManualRefreshEvaluatesAndDeduplicatesAlerts(t *testing.T) {
 		return &models.AccountUsageResult{PrimaryLabel: "Session", PrimaryUsedPercent: &p, PrimaryWindowMinutes: &window, PrimaryResetsAt: &reset}, nil
 	})
 	var evaluated atomic.Int32
-	c := svc.EnableSharedAccountUsage(context.Background(), nil, func(ctx context.Context, key string, v *models.AnalyticsUsageAccountLimitsViewModel, r map[string]any) error {
+	c := svc.EnableSharedAccountUsage(usageFixtureContext(), nil, func(ctx context.Context, key string, v *models.AnalyticsUsageAccountLimitsViewModel, r map[string]any) error {
 		err := monitor.EvaluateSnapshot(ctx, key, v, r)
 		if err != nil {
 			t.Error(err)
@@ -291,7 +296,7 @@ func TestSharedUsageManualRefreshEvaluatesAndDeduplicatesAlerts(t *testing.T) {
 		return err
 	})
 	defer c.Stop()
-	c.Read(context.Background(), accounts[0].Key, true)
+	c.Read(usageFixtureContext(), accounts[0].Key, true)
 	waitShared(t, func() bool { return evaluated.Load() == 1 })
 	select {
 	case ev := <-sub:
@@ -301,7 +306,7 @@ func TestSharedUsageManualRefreshEvaluatesAndDeduplicatesAlerts(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("manual refresh did not emit usage alert")
 	}
-	c.Read(context.Background(), accounts[0].Key, true)
+	c.Read(usageFixtureContext(), accounts[0].Key, true)
 	waitShared(t, func() bool { return evaluated.Load() == 2 })
 	select {
 	case ev := <-sub:
@@ -334,16 +339,16 @@ func TestSharedUsageLegacyReportingReplacesRead(t *testing.T) {
 		p := 31.0
 		return &models.AccountUsageResult{PrimaryUsedPercent: &p}, nil
 	})
-	c := svc.EnableSharedAccountUsage(context.Background(), func() { published.Add(1) }, func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error {
+	c := svc.EnableSharedAccountUsage(usageFixtureContext(), func(string) { published.Add(1) }, func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error {
 		evaluated.Add(1)
 		return nil
 	})
 	defer c.Stop()
-	c.Read(context.Background(), "", true)
+	c.Read(usageFixtureContext(), "", true)
 	<-started
 	result := make(chan error, 1)
 	go func() {
-		view, err := svc.BuildLiveAnalyticsUsage(context.Background(), persistence.UsageFilter{AccountGroupKey: accounts[0].Key})
+		view, err := svc.BuildLiveAnalyticsUsage(usageFixtureContext(), persistence.UsageFilter{AccountGroupKey: accounts[0].Key})
 		if err == nil && (len(view.AccountLimits) != 1 || view.AccountLimits[0].Error != "") {
 			err = fmt.Errorf("unexpected view: %+v", view)
 		}
@@ -366,7 +371,7 @@ func TestSharedUsageLegacyReportingReplacesRead(t *testing.T) {
 	if overlap.Load() != 0 || evaluated.Load() != 1 || published.Load() != 1 {
 		t.Fatalf("overlap=%d evaluated=%d published=%d", overlap.Load(), evaluated.Load(), published.Load())
 	}
-	snapshots, err := c.Read(context.Background(), "", false)
+	snapshots, err := c.Read(usageFixtureContext(), "", false)
 	if err != nil || len(snapshots[accounts[0].Key].AccountLimits) != 1 {
 		t.Fatal("missing shared result", err)
 	}
@@ -379,10 +384,10 @@ func TestSharedUsageModelChangesPreserveCoordination(t *testing.T) {
 				svc, accounts := sharedUsageFixture(t, 1)
 				alias := models.LLMConfig{Name: "alias", Provider: models.ProviderOpenAI, Model: "other", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "0", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 				if remove {
-					if err := svc.llmConfigRepo.Create(context.Background(), &alias); err != nil {
+					if err := svc.llmConfigRepo.Create(usageFixtureContext(), &alias); err != nil {
 						t.Fatal(err)
 					}
-					accounts, _ = svc.ListUsageAccounts(context.Background())
+					accounts, _ = svc.ListUsageAccounts(usageFixtureContext())
 				}
 				gate := make(chan struct{})
 				started := make(chan struct{}, 10)
@@ -396,41 +401,41 @@ func TestSharedUsageModelChangesPreserveCoordination(t *testing.T) {
 					p := 40.0
 					return &models.AccountUsageResult{PrimaryUsedPercent: &p}, nil
 				})
-				c := svc.EnableSharedAccountUsage(context.Background(), nil, nil)
+				c := svc.EnableSharedAccountUsage(usageFixtureContext(), nil, nil)
 				defer c.Stop()
 				var release sync.Once
 				defer release.Do(func() { close(gate) })
-				c.Read(context.Background(), "", true)
+				c.Read(usageFixtureContext(), "", true)
 				<-started
 				if duringReset {
 					waitShared(t, func() bool {
 						c.mu.Lock()
 						defer c.mu.Unlock()
-						return !c.entries[c.accountKeys[accounts[0].Key]].snapshot.Refreshing
+						return !c.entryLocked(models.DefaultOrgID, accounts[0].Key).snapshot.Refreshing
 					})
 				}
 				c.mu.Lock()
-				entry := c.entries[c.accountKeys[accounts[0].Key]]
+				entry := c.entryLocked(models.DefaultOrgID, accounts[0].Key)
 				c.mu.Unlock()
 				resetStarted := make(chan struct{})
 				resetFinished := make(chan error, 1)
 				if duringReset {
 					go func() {
-						_, err := c.reset(context.Background(), accounts[0].Key, func(ctx context.Context) (map[string]any, error) { close(resetStarted); <-gate; return nil, nil })
+						_, err := c.reset(usageFixtureContext(), accounts[0].Key, func(ctx context.Context) (map[string]any, error) { close(resetStarted); <-gate; return nil, nil })
 						resetFinished <- err
 					}()
 					<-resetStarted
 				}
 				if remove {
-					if err := svc.llmConfigRepo.Delete(context.Background(), alias.ID); err != nil {
+					if err := svc.llmConfigRepo.Delete(usageFixtureContext(), alias.ID); err != nil {
 						t.Fatal(err)
 					}
 				} else {
-					if err := svc.llmConfigRepo.Create(context.Background(), &alias); err != nil {
+					if err := svc.llmConfigRepo.Create(usageFixtureContext(), &alias); err != nil {
 						t.Fatal(err)
 					}
 				}
-				current, err := svc.ListUsageAccounts(context.Background())
+				current, err := svc.ListUsageAccounts(usageFixtureContext())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -440,12 +445,12 @@ func TestSharedUsageModelChangesPreserveCoordination(t *testing.T) {
 				if current[0].Key == accounts[0].Key {
 					t.Fatal("fixture did not change inventory key")
 				}
-				snapshots, err := c.Read(context.Background(), "", true)
+				snapshots, err := c.Read(usageFixtureContext(), "", true)
 				if err != nil {
 					t.Fatal(err)
 				}
 				c.mu.Lock()
-				same := c.entries[c.accountKeys[current[0].Key]] == entry
+				same := c.entryLocked(models.DefaultOrgID, current[0].Key) == entry
 				c.mu.Unlock()
 				if !same {
 					t.Fatal("scheduler replaced account entry")
@@ -467,7 +472,7 @@ func TestSharedUsageModelChangesPreserveCoordination(t *testing.T) {
 				waitShared(t, func() bool {
 					c.mu.Lock()
 					defer c.mu.Unlock()
-					e := c.entries[c.accountKeys[current[0].Key]]
+					e := c.entryLocked(models.DefaultOrgID, current[0].Key)
 					return !e.snapshot.Refreshing && len(e.snapshot.AccountLimits) > 0
 				})
 			})
@@ -477,7 +482,7 @@ func TestSharedUsageModelChangesPreserveCoordination(t *testing.T) {
 
 func TestSharedUsageSyncInventoryDetectsAddAndDelete(t *testing.T) {
 	svc, initialAccounts := sharedUsageFixture(t, 1)
-	ctx := context.Background()
+	ctx := usageFixtureContext()
 
 	var mu sync.Mutex
 	callsByAccount := map[string]int{}
@@ -490,17 +495,17 @@ func TestSharedUsageSyncInventoryDetectsAddAndDelete(t *testing.T) {
 	})
 
 	var updatedCount atomic.Int32
-	c := svc.EnableSharedAccountUsage(ctx, func() { updatedCount.Add(1) }, nil)
+	c := svc.EnableSharedAccountUsage(ctx, func(string) { updatedCount.Add(1) }, nil)
 	defer c.Stop()
 
 	cachedSnapshot := func(key string) (AccountUsageSnapshot, bool) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		identity, ok := c.accountKeys[key]
+		identity, ok := c.accountKeys[models.DefaultOrgID][key]
 		if !ok {
 			return AccountUsageSnapshot{}, false
 		}
-		e, ok := c.entries[identity]
+		e, ok := c.entries[usageIdentity{models.DefaultOrgID, identity}]
 		if !ok {
 			return AccountUsageSnapshot{}, false
 		}
@@ -568,7 +573,7 @@ func TestSharedUsageSyncInventoryDetectsAddAndDelete(t *testing.T) {
 
 func TestSharedUsageReconnectStateAndRecovery(t *testing.T) {
 	svc, accounts := sharedUsageFixture(t, 1)
-	ctx := context.Background()
+	ctx := usageFixtureContext()
 	configs, err := svc.llmConfigRepo.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -637,7 +642,7 @@ func TestAccountUsageReauthStatesAllowsHealthyFallback(t *testing.T) {
 
 func TestSharedUsageInitiallyRevokedAccountReportsWithoutProviderRead(t *testing.T) {
 	svc, accounts := sharedUsageFixture(t, 1)
-	ctx := context.Background()
+	ctx := usageFixtureContext()
 	configs, err := svc.llmConfigRepo.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -666,5 +671,158 @@ func TestSharedUsageInitiallyRevokedAccountReportsWithoutProviderRead(t *testing
 	}
 	if calls.Load() != 0 {
 		t.Fatal("revoked account sent provider requests")
+	}
+}
+
+func TestSharedUsageOrganizationIsolation(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(ctx, "other", models.BootstrapUserID))
+	admin := func(org string) context.Context {
+		return models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: org})
+	}
+	other := admin("other")
+	first := admin(models.DefaultOrgID)
+	project := &models.Project{Name: "Other project"}
+	require.NoError(t, env.Projects.Create(other, project))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := r.Header.Get("Authorization")
+		if token != "Bearer default" && token != "Bearer other" {
+			t.Errorf("unexpected credential %q", token)
+		}
+		fmt.Fprint(w, `{"available_count":0,"credits":[]}`)
+	}))
+	defer server.Close()
+	old := openaiclient.OpenAIChatGPTAPIBaseURL
+	openaiclient.OpenAIChatGPTAPIBaseURL = server.URL + "/backend-api/codex/"
+	defer func() { openaiclient.OpenAIChatGPTAPIBaseURL = old }()
+	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
+	svc.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), env.Organizations, false)
+	add := func(c context.Context) UsageAccountDescriptor {
+		org := usageOrganization(c)
+		cfg := models.LLMConfig{Name: org, Provider: models.ProviderOpenAI, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: org, OAuthAccountID: "same-account", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
+		require.NoError(t, env.LLMConfigs.Create(c, &cfg))
+		accounts, err := svc.ListUsageAccounts(c)
+		require.NoError(t, err)
+		require.Len(t, accounts, 1)
+		return accounts[0]
+	}
+	a, b := add(first), add(other)
+	require.Equal(t, a.StableKey, b.StableKey)
+	svc.SetAccountUsageFetcher(func(work context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
+		org, ok := persistence.MaintenanceOrg(work)
+		if !ok || org != cfg.OAuthAccessToken {
+			t.Errorf("wrong provider scope %q", org)
+		}
+		pct := 85.0
+		if org == "other" {
+			pct = 97
+		}
+		minutes := 300
+		return &models.AccountUsageResult{Provider: "openai", AccountID: cfg.OAuthAccountID, AgentConfigID: cfg.ID, PrimaryLabel: "Session", PrimaryWindowMinutes: &minutes, PrimaryUsedPercent: &pct}, nil
+	})
+	monitor := NewAccountUsageMonitor(svc, env.Settings, env.Projects, NewAlertService(env.Alerts, nil))
+	var evaluations atomic.Int32
+	c := svc.EnableSharedAccountUsage(ctx, nil, func(work context.Context, key string, limits *models.AnalyticsUsageAccountLimitsViewModel, resets map[string]any) error {
+		err := monitor.EvaluateSnapshot(work, key, limits, resets)
+		if err != nil {
+			t.Error(err)
+		}
+		evaluations.Add(1)
+		return err
+	})
+	defer c.Stop()
+	c.Start()
+	waitShared(t, func() bool { return evaluations.Load() == 2 })
+	check := func(caller context.Context, key, projectID, percent string) {
+		t.Helper()
+		snapshots, err := c.Read(caller, "", false)
+		require.NoError(t, err)
+		require.Len(t, snapshots, 1)
+		require.Contains(t, snapshots, key)
+		require.Len(t, snapshots[key].AccountLimits, 1)
+		require.Empty(t, snapshots[key].Error)
+		alerts, err := env.Alerts.ListByProject(caller, projectID, 10)
+		require.NoError(t, err)
+		require.Len(t, alerts, 1)
+		require.Contains(t, alerts[0].Title, percent)
+	}
+	check(first, a.Key, "default", "85%")
+	check(other, b.Key, project.ID, "97%")
+	_, err := c.Read(first, b.Key, true)
+	require.Error(t, err)
+	_, err = c.Read(ctx, "", true)
+	require.ErrorIs(t, err, persistence.ErrOrgDenied)
+	_, err = c.Read(other, b.Key, true)
+	require.NoError(t, err)
+	waitShared(t, func() bool { return evaluations.Load() == 3 })
+	check(first, a.Key, "default", "85%")
+	check(other, b.Key, project.ID, "97%")
+	c.mu.Lock()
+	one, two := c.entryLocked(models.DefaultOrgID, a.Key), c.entryLocked("other", b.Key)
+	c.mu.Unlock()
+	require.NotSame(t, one, two)
+	require.NoError(t, c.syncOrganizations(true))
+	waitShared(t, func() bool { return evaluations.Load() == 5 })
+	check(first, a.Key, "default", "85%")
+	check(other, b.Key, project.ID, "97%")
+
+	configs, err := env.LLMConfigs.List(other)
+	require.NoError(t, err)
+	for _, cfg := range configs {
+		if cfg.OAuthAccountID == "same-account" {
+			require.NoError(t, env.LLMConfigs.Delete(other, cfg.ID))
+		}
+	}
+	require.NoError(t, c.syncOrganizations(false))
+	c.mu.Lock()
+	removed := c.entryLocked("other", b.Key)
+	kept := c.entryLocked(models.DefaultOrgID, a.Key)
+	c.mu.Unlock()
+	require.Nil(t, removed)
+	require.Same(t, one, kept)
+	check(first, a.Key, "default", "85%")
+}
+
+func TestSharedUsageRejectsRevokedAdmin(t *testing.T) {
+	env := teststores.New(t)
+	org := NewOrganizationService(env.Organizations, "secret")
+	ctx := usageFixtureContext()
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "admin")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, invite, "usage-admin", "long-password-value", "")
+	require.NoError(t, err)
+	caller := models.WithPrincipal(t.Context(), user.Principal)
+	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
+	svc.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), env.Organizations, false)
+	shared := svc.EnableSharedAccountUsage(t.Context(), nil, nil)
+	defer shared.Stop()
+	_, err = shared.Read(caller, "", true)
+	require.NoError(t, err)
+	require.NoError(t, env.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "member", false))
+	for _, refresh := range []bool{false, true} {
+		_, err = shared.Read(caller, "", refresh)
+		require.ErrorIs(t, err, persistence.ErrOrgDenied)
+	}
+}
+
+func TestSharedUsageHostedWorkspaceIsInstallationScoped(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "true")
+	t.Setenv("OPENVIBELY_HOSTED_CONTROL_URL", "https://openvibely.ai")
+	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "fixture")
+	env := teststores.New(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "other", models.BootstrapUserID))
+	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
+	for _, org := range []string{models.DefaultOrgID, "other"} {
+		ctx := persistence.WithMaintenanceOrg(t.Context(), org)
+		cfg := models.LLMConfig{Name: org, Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodAPIKey}
+		require.NoError(t, env.LLMConfigs.Create(ctx, &cfg))
+		accounts, err := svc.ListUsageAccounts(ctx)
+		require.NoError(t, err)
+		if org == models.DefaultOrgID {
+			require.Len(t, accounts, 1)
+		} else {
+			require.Empty(t, accounts)
+		}
 	}
 }

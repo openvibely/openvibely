@@ -22,9 +22,9 @@ func TestComputerTransferRejectsPipesAndTransfersRegularFiles(t *testing.T) {
 	db := teststores.New(t)
 	dir := t.TempDir()
 	project := &models.Project{Name: "Transfer", RepoPath: dir}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	task := &models.Task{ProjectID: project.ID, Title: "Task", Category: models.CategoryCompleted, Status: models.StatusCompleted, Priority: 1}
-	require.NoError(t, db.Tasks.Create(t.Context(), task))
+	require.NoError(t, db.Tasks.Create(testOrgContext(t), task))
 	requests := make(chan string, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
@@ -33,12 +33,12 @@ func TestComputerTransferRejectsPipesAndTransfersRegularFiles(t *testing.T) {
 	}))
 	defer server.Close()
 	svc := NewProjectComputerService(db.Projects, &fakeComputerProvisioner{connection: ComputerConnection{Endpoint: server.URL}})
-	scoped, err := svc.ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := svc.ForTask(testOrgContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	if err := scoped.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := scoped.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
+	require.NoError(t, scoped.SetTaskEnabled(testOrgContext(t), project.ID, true))
 	pipe := filepath.Join(dir, "pipe")
 	require.NoError(t, unix.Mkfifo(pipe, 0600))
 	require.NoError(t, os.Symlink("pipe", filepath.Join(dir, "pipe-link")))
@@ -46,7 +46,7 @@ func TestComputerTransferRejectsPipesAndTransfersRegularFiles(t *testing.T) {
 	require.NoError(t, os.Symlink("file", filepath.Join(dir, "file-link")))
 	for _, name := range []string{"pipe", "pipe-link"} {
 		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(testOrgContext(t), time.Second)
 			defer cancel()
 			done := make(chan error, 1)
 			go func() { _, err := scoped.transfer(ctx, project.ID, "to_computer", name, "destination"); done <- err }()
@@ -65,7 +65,7 @@ func TestComputerTransferRejectsPipesAndTransfersRegularFiles(t *testing.T) {
 	}
 	require.Empty(t, requests, "special files must never reach the computer")
 	for _, name := range []string{"file", "file-link"} {
-		_, err := scoped.transfer(t.Context(), project.ID, "to_computer", name, "destination")
+		_, err := scoped.transfer(testOrgContext(t), project.ID, "to_computer", name, "destination")
 		require.NoError(t, err)
 		require.Equal(t, "payload", <-requests)
 	}

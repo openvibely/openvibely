@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -56,7 +55,7 @@ func TestHandler_GetTask_HTMXHistoryCacheMissReturnsFullTitledDocument(t *testin
 
 func TestHandler_ListTasks_HTMXNavigation(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a test task
 	task := &models.Task{
@@ -99,7 +98,7 @@ func TestHandler_ListTasks_HTMXNavigation(t *testing.T) {
 
 func TestHandler_ListTasks_HTMXUpdate(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a test task
 	task := &models.Task{
@@ -141,7 +140,7 @@ func TestHandler_ListTasks_HTMXUpdate(t *testing.T) {
 
 func TestHandler_ListTasks_HTMXUpdate_DefaultsDateSortsNewestFirstAndPreservesCookies(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	createTask := func(title string, category models.TaskCategory) *models.Task {
 		t.Helper()
@@ -235,7 +234,7 @@ func TestHandler_ListTasks_HTMXUpdate_DefaultsDateSortsNewestFirstAndPreservesCo
 
 func TestHandler_UpdateTaskCategory_HTMXRefreshPreservesSortCookies(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	for _, title := range []string{"Alpha Backlog", "Zulu Backlog"} {
 		if err := h.taskSvc.Create(ctx, &models.Task{
@@ -279,7 +278,7 @@ func TestHandler_UpdateTaskCategory_HTMXRefreshPreservesSortCookies(t *testing.T
 
 func TestHandler_SetBacklogSort_HTMXRouteRendersSortedBoard(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	for _, title := range []string{"Zulu Sort Route", "Alpha Sort Route", "Mike Sort Route"} {
 		if err := h.taskSvc.Create(ctx, &models.Task{
@@ -390,7 +389,7 @@ func backlogDropZone(body string) string {
 
 func TestHandler_ListTasks_NonHTMX(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a test task
 	task := &models.Task{
@@ -433,7 +432,7 @@ func TestHandler_ListTasks_NonHTMX(t *testing.T) {
 
 func TestHandler_TaskCard_SelectionHandling(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a test task
 	task := &models.Task{
@@ -473,7 +472,7 @@ func TestHandler_TaskCard_SelectionHandling(t *testing.T) {
 
 func TestHandler_ListTasks_HTMXUpdate_ShowsAgentDefinitionBadge(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 
@@ -520,7 +519,7 @@ func TestHandler_ListTasks_HTMXUpdate_ShowsAgentDefinitionBadge(t *testing.T) {
 
 func TestHandler_BaseLayout_SelectionCleanup(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a test task so the page loads properly
 	task := &models.Task{
@@ -558,7 +557,7 @@ func TestHandler_BaseLayout_SelectionCleanup(t *testing.T) {
 
 func TestHandler_ListTasks_HTMXUpdate_ActiveDropZones_NoExtraPadding(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	runningTask := &models.Task{
 		ProjectID: "default",

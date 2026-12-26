@@ -4,13 +4,14 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestTaskChecklistConflictsAndOwnership(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: "default", Title: "Checklist", Category: models.CategoryActive, Status: models.StatusCompleted}
 	require.NoError(t, repo.Create(ctx, task))

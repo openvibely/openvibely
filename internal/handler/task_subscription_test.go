@@ -29,7 +29,7 @@ func TestTaskSubscriptionViewerAccess(t *testing.T) {
 	require.NoError(t, err)
 	member, err := org.Accept(t.Context(), token, "subscriber", "long-password-value", "")
 	require.NoError(t, err)
-	require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, p.ID, member.UserID, "viewer"))
+	require.NoError(t, stores.ProjectAccess.SetMember(targetOwnerContext(t), models.BootstrapUserID, p.ID, member.UserID, "viewer"))
 	ctx := models.WithPrincipal(t.Context(), member.Principal)
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
@@ -56,7 +56,7 @@ func TestTaskSubscriptionViewerAccess(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), "Notify me")
 	a := &models.Alert{ProjectID: p.ID, Title: "Shared alert", Type: models.AlertCustom}
-	require.NoError(t, stores.Alerts.Create(t.Context(), a))
+	require.NoError(t, stores.Alerts.Create(targetOwnerContext(t), a))
 	rec = request("POST", "/alerts/"+a.ID+"/read?project_id="+p.ID, "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	got, err := stores.Alerts.GetByIDForProject(ctx, p.ID, a.ID)
@@ -66,7 +66,7 @@ func TestTaskSubscriptionViewerAccess(t *testing.T) {
 	got, err = stores.Alerts.GetByIDForProject(owner, p.ID, a.ID)
 	require.NoError(t, err)
 	require.False(t, got.IsRead)
-	require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, p.ID, member.UserID, ""))
+	require.NoError(t, stores.ProjectAccess.SetMember(targetOwnerContext(t), models.BootstrapUserID, p.ID, member.UserID, ""))
 	rec = request("GET", selector, "")
 	require.NotContains(t, rec.Body.String(), `data-mention-username=`)
 	rec = request("POST", "/tasks/"+task.ID+"/subscription", "subscribed=false")

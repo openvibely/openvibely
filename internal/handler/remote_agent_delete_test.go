@@ -28,7 +28,7 @@ func (s agentDeleteMemberStore) UserByID(_ context.Context, id string) (*models.
 func TestSingleRemoteAgentDeletePreservesLocalFiles(t *testing.T) {
 	for _, mode := range []string{"allowed", "denied", "disconnected", "protected"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			hub := &remote.Hub{}
 			t.Cleanup(hub.Shutdown)
 			local := teststores.New(t)
@@ -69,12 +69,12 @@ func TestSingleRemoteAgentDeletePreservesLocalFiles(t *testing.T) {
 			}
 			rec = httptest.NewRecorder()
 			req := serversRequest(http.MethodDelete, "/agents/"+remoteid.ID(sid, agent.ID)+"?project_id="+remoteid.ID(sid, project.ID), nil)
-			e.ServeHTTP(rec, req.WithContext(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})))
+			e.ServeHTTP(rec, req.WithContext(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})))
 			require.FileExists(t, filepath.Join(localRoot, "agents", "reviewer", "skills", "backup", "SKILL.md"))
-			kept, err := local.Stores.Agents.GetByID(ctx, localAgent.ID)
+			kept, err := local.Stores.Agents.GetByID(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), localAgent.ID)
 			require.NoError(t, err)
 			require.NotNil(t, kept)
-			remaining, err := owner.remoteExecutor.Stores.Agents.GetByID(ctx, agent.ID)
+			remaining, err := owner.remoteExecutor.Stores.Agents.GetByID(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), agent.ID)
 			require.NoError(t, err)
 			if mode == "allowed" {
 				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

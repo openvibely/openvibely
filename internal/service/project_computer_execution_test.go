@@ -35,8 +35,8 @@ func TestComputerForwardsExecutionCancellation(t *testing.T) {
 					io.WriteString(w, `{}`)
 				}
 			})
-			require.NoError(t, s.SetToolTarget(t.Context(), p.ID, "computer"))
-			owner, cancel := context.WithCancel(llmcontracts.WithArtifactExecutionID(t.Context(), "execution-123"))
+			require.NoError(t, s.SetToolTarget(testOrgContext(t), p.ID, "computer"))
+			owner, cancel := context.WithCancel(llmcontracts.WithArtifactExecutionID(testOrgContext(t), "execution-123"))
 			defer cancel()
 			rt := s.runtimeTools(owner, p.ID, task.ID)
 			_, handled, _, err := rt.Executor(owner, name, json.RawMessage(`{"command":"sleep 30","yield_time_ms":250}`))

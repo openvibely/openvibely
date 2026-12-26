@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,7 +18,7 @@ import (
 // for future occurrences
 func TestHandler_RescheduleTask_RecurringTaskPreservesNewTime(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a project
 	project := &models.Project{
@@ -119,7 +118,7 @@ func TestHandler_RescheduleTask_RecurringTaskPreservesNewTime(t *testing.T) {
 // are also rescheduled correctly
 func TestHandler_RescheduleTask_OneTimeTask(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a project
 	project := &models.Project{
@@ -207,7 +206,7 @@ func TestHandler_RescheduleTask_OneTimeTask(t *testing.T) {
 // This prevents accidental task execution triggered by the status reset.
 func TestHandler_RescheduleTask_DoesNotChangeTaskStatus(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{
 		Name:        "Test Project",
@@ -284,7 +283,7 @@ func TestHandler_RescheduleTask_DoesNotChangeTaskStatus(t *testing.T) {
 // reschedule does not submit the task to the worker pool for execution.
 func TestHandler_RescheduleTask_DoesNotSubmitToWorker(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{
 		Name:        "Test Project",
@@ -355,7 +354,7 @@ func TestHandler_RescheduleTask_DoesNotSubmitToWorker(t *testing.T) {
 // next future occurrence to prevent immediate execution by the scheduler.
 func TestHandler_RescheduleTask_PastTimeAdjustsToNextOccurrence(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{
 		Name:        "Test Project",
@@ -486,7 +485,7 @@ func TestScheduler_NoTimeDrift(t *testing.T) {
 
 func TestHandler_RescheduleTask_MultiSelectMovesEveryScheduleTogether(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "Grouped schedule project"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
 		t.Fatal(err)
@@ -552,7 +551,7 @@ func TestHandler_RescheduleTask_MultiSelectPreservesLocalHourAcrossDST(t *testin
 	}
 
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := &models.Project{Name: "DST grouped schedules"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
 		t.Fatal(err)
@@ -600,7 +599,7 @@ func TestHandler_RescheduleTask_MultiSelectPreservesLocalHourAcrossDST(t *testin
 
 func TestHandler_RescheduleTask_MultiSelectMovesDisabledAndRejectsForeignWithoutMutation(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	ownedProject := &models.Project{Name: "Owned schedules"}
 	foreignProject := &models.Project{Name: "Foreign schedules"}
 	if err := h.projectSvc.Create(ctx, ownedProject); err != nil {

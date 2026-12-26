@@ -2408,7 +2408,7 @@ func (ws *WorktreeService) cleanupWorktreeUnlocked(ctx context.Context, task *mo
 		pruneCmd.Run()
 	}
 
-	finalizeCtx, finalizeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	finalizeCtx, finalizeCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer finalizeCancel()
 
 	// Delete branch if requested, but guard against active descendants
@@ -2839,7 +2839,10 @@ func (ws *WorktreeService) GetCleanupPolicy(ctx context.Context) string {
 		return "after_merge"
 	}
 	val, err := ws.settingsRepo.Get(ctx, "worktree_cleanup")
-	if err != nil || val == "" {
+	if err != nil {
+		return "keep"
+	}
+	if val == "" {
 		return "after_merge"
 	}
 	return val
@@ -3298,6 +3301,44 @@ func (ws *WorktreeService) CleanupMergedWorktrees(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	return ws.forCleanupOrganizations(ctx, ws.cleanupMergedWorktrees)
+}
+
+func (ws *WorktreeService) forCleanupOrganizations(ctx context.Context, cleanup func(context.Context, map[string]int) error) error {
+	if !persistence.ServerMaintenance(ctx) {
+		return cleanup(ctx, nil)
+	}
+	inventory, ok := ws.projectRepo.(persistence.WorktreeInventory)
+	if !ok {
+		return persistence.ErrOrgDenied
+	}
+	repos, err := inventory.WorktreeRepositories(ctx)
+	if err != nil {
+		return err
+	}
+	// An orphan has no task to identify its owner. Never infer ownership from
+	// a project-local task list when multiple projects use the same Git repo.
+	references := map[string]int{}
+	for _, paths := range repos {
+		for _, path := range paths {
+			if path != "" {
+				references[canonicalRepositoryMutationKey(ctx, path)]++
+			}
+		}
+	}
+	var failures error
+	for org := range repos {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := cleanup(persistence.WithMaintenanceOrg(ctx, org), references); err != nil {
+			failures = errors.Join(failures, fmt.Errorf("organization %s: %w", org, err))
+		}
+	}
+	return failures
+}
+
+func (ws *WorktreeService) cleanupMergedWorktrees(ctx context.Context, references map[string]int) error {
 	if err := ws.ReconcileGoalAutoMerges(ctx); err != nil {
 		return err
 	}
@@ -3312,10 +3353,6 @@ func (ws *WorktreeService) CleanupMergedWorktrees(ctx context.Context) error {
 	tasks, err := ws.taskRepo.ListWithWorktrees(ctx)
 	if err != nil {
 		return fmt.Errorf("listing tasks with worktrees: %w", err)
-	}
-
-	if len(tasks) == 0 {
-		return nil
 	}
 
 	applog.Debugf("[worktree] cleanup scan: checking %d tasks with worktrees", len(tasks))
@@ -3392,7 +3429,7 @@ func (ws *WorktreeService) CleanupMergedWorktrees(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	orphanedCount, err := ws.CleanupOrphanedWorktrees(ctx)
+	orphanedCount, err := ws.cleanupOrphanedWorktrees(ctx, references)
 	if err != nil {
 		applog.Infof("[worktree] cleanup: failed to cleanup orphaned worktrees: %v", err)
 	} else if orphanedCount > 0 {
@@ -3406,6 +3443,16 @@ func (ws *WorktreeService) CleanupMergedWorktrees(ctx context.Context) error {
 // This can happen when tasks are deleted but their worktrees weren't cleaned up.
 // Returns the number of orphaned worktrees cleaned up.
 func (ws *WorktreeService) CleanupOrphanedWorktrees(ctx context.Context) (int, error) {
+	total := 0
+	err := ws.forCleanupOrganizations(ctx, func(scoped context.Context, references map[string]int) error {
+		count, err := ws.cleanupOrphanedWorktrees(scoped, references)
+		total += count
+		return err
+	})
+	return total, err
+}
+
+func (ws *WorktreeService) cleanupOrphanedWorktrees(ctx context.Context, references map[string]int) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -3428,6 +3475,10 @@ func (ws *WorktreeService) CleanupOrphanedWorktrees(ctx context.Context) (int, e
 			return cleanedCount, err
 		}
 		if project.RepoPath == "" || !IsGitRepoContext(ctx, project.RepoPath) {
+			continue
+		}
+
+		if references != nil && references[canonicalRepositoryMutationKey(ctx, project.RepoPath)] != 1 {
 			continue
 		}
 

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -27,11 +26,11 @@ func TestProjectCatalogIncludesSavedServerIcons(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Oldmac"}, "url": {backend.URL}, "username": {"alice"}, "password": {"secret"}, "icon": {"spider"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Eventually(t, func() bool {
-		return len(h.sharedProjects(context.Background(), h.remoteServerGroups(context.Background()))) == 1
+		return len(h.sharedProjects(targetOwnerContext(t), h.remoteServerGroups(targetOwnerContext(t)))) == 1
 	}, 5*time.Second, 50*time.Millisecond)
 	var icon strings.Builder
-	require.NoError(t, layout.ServerIcon("spider", "server").Render(context.Background(), &icon))
-	group := h.sharedProjects(context.Background(), h.remoteServerGroups(context.Background()))[0].ID
+	require.NoError(t, layout.ServerIcon("spider", "server").Render(targetOwnerContext(t), &icon))
+	group := h.sharedProjects(targetOwnerContext(t), h.remoteServerGroups(targetOwnerContext(t)))[0].ID
 	remoteID := remoteid.ID(savedServerID(t, h), standalone.ID)
 	for _, current := range []string{local.ID, group, remoteID} {
 		rec = httptest.NewRecorder()

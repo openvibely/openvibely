@@ -15,7 +15,6 @@ import (
 	llmopenai "github.com/openvibely/openvibely/internal/llm/openai"
 	llmcompatible "github.com/openvibely/openvibely/internal/llm/openai_compatible"
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/testutil/retrytest"
 	anthropicclient "github.com/openvibely/openvibely/pkg/anthropic_client"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
 	"github.com/openvibely/openvibely/pkg/managedcontext"
@@ -26,7 +25,7 @@ import (
 func TestChatAttachmentContextPreservesTurnOwnership(t *testing.T) {
 	h, _, configs, stores := setupTestHandlerWithStores(t)
 	h.chatAttachmentRepo = stores.ChatAttachments
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Attachments")
 	task := createTask(t, h, project.ID, "Edit document", func(task *models.Task) { task.Category = models.CategoryChat })
@@ -91,7 +90,7 @@ func TestAttachmentReferencesInUserMessagesAcrossProviders(t *testing.T) {
 			t.Run(string(provider)+"/"+state, func(t *testing.T) {
 				h, _, configs, stores := setupTestHandlerWithStores(t)
 				h.chatAttachmentRepo = stores.ChatAttachments
-				ctx := retrytest.Context()
+				ctx := targetOwnerContext(t)
 				agent := createAgent(t, configs)
 				project := createProject(t, h, "Wire attachments")
 				task := createTask(t, h, project.ID, "Edit document", func(task *models.Task) { task.Category = models.CategoryChat })
@@ -214,7 +213,7 @@ func TestAttachmentReferencesInUserMessagesAcrossProviders(t *testing.T) {
 
 func TestChatAttachmentContextIncludesFilesOutsideHistory(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Old chat files")
 	task := createTask(t, h, project.ID, "Chat", func(task *models.Task) { task.Category = models.CategoryChat })
@@ -237,7 +236,7 @@ func TestChatAttachmentContextIncludesFilesOutsideHistory(t *testing.T) {
 
 func TestChatAttachmentContextRefreshesDuringRun(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Live chat files")
 	task := createTask(t, h, project.ID, "Chat", func(task *models.Task) { task.Category = models.CategoryChat })

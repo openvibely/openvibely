@@ -110,8 +110,8 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 			left, right = sortable[i].Name, sortable[j].Name
 		}
 		if left == right {
-			left = sortable[i].Kind + sortable[i].Webhook.ID
-			right = sortable[j].Kind + sortable[j].Webhook.ID
+			left = sortable[i].Kind + sortable[i].Webhook.ID + sortable[i].X.Selection
+			right = sortable[j].Kind + sortable[j].Webhook.ID + sortable[j].X.Selection
 		}
 		if view.Sort == "name_desc" {
 			return left > right
@@ -323,9 +323,7 @@ templ settingsContent(view ChannelsSettingsView) {
 							</button>
 						</li>
 					}
-					if !view.HasXChannel {
-						<li><button type="button" onclick="openXConfigModal()">X (formerly Twitter)</button></li>
-					}
+					<li><button type="button" onclick="openXConfigModal()">X (formerly Twitter)</button></li>
 					if !view.HasEmailChannel {
 						<li>
 							<button type="button" onclick="openEmailChannelFromMenu(event)">
@@ -338,9 +336,6 @@ templ settingsContent(view ChannelsSettingsView) {
 							Webhook
 						</button>
 					</li>
-					if view.HasGitHubChannel && view.HasTelegramChannel && view.HasSlackChannel && view.HasDiscordChannel && view.HasXChannel && view.HasEmailChannel {
-						<li class="hidden"></li>
-					}
 				</ul>
 			</div>
 		</div>
@@ -353,15 +348,16 @@ templ settingsContent(view ChannelsSettingsView) {
 							@OutboundTargetsCard(view.CurrentProjectID, outboundTargetProjectSummary(view.ChannelTargets), view.SendMessageExplicitTargets)
 						}
 						if card.Kind == "x" {
-					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal()" hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
+					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal(this.dataset.cardSelectId)" hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
 						<div class="card-body p-5">
 							<div class="flex items-start justify-between gap-3">
 								<div><h3 class="card-title">X (formerly Twitter)</h3><p class="text-sm opacity-60">Receive authorized mentions and post replies using X API v2.</p></div>
 								@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for X (formerly Twitter)", WrapperClass: "dropdown dropdown-end", MenuClass: "z-10 w-32", StopPropagation: true}) {
-										<li><button type="button" class="text-error" data-channel-delete-name={ card.Name } data-channel-delete-method="POST" data-channel-delete-url={ "/channels/x/remove?project_id=" + url.QueryEscape(view.CurrentProjectID) + "&selection=" + url.QueryEscape(card.X.Selection) } onclick="openDeleteChannelConfirmFromButton(this)">Delete</button></li>
+										<li><button type="button" data-selection={ card.X.Selection } onclick="openXConfigModal(this.dataset.selection)">Configure</button></li>
+										<li><button type="button" class="text-error" data-channel-delete-name={ "@" + card.X.Status.Username } data-channel-delete-method="POST" data-channel-delete-url={ "/channels/x/remove?project_id=" + url.QueryEscape(view.CurrentProjectID) + "&selection=" + url.QueryEscape(card.X.Selection) } onclick="openDeleteChannelConfirmFromButton(this)">Delete</button></li>
 									}
 							</div>
-							<div class="mt-3 flex gap-2">
+							<div class="mt-3 flex flex-wrap gap-2">
 								<span class="badge badge-sm badge-outline">Global</span>
 							if card.X.RequiresReconnect {
 								<span class="badge badge-warning">Reconnect required</span>
@@ -806,7 +802,7 @@ templ settingsContent(view ChannelsSettingsView) {
 					</button>
 					<h3 class="font-bold text-lg text-error pr-10">Delete Channel</h3>
 					<p class="py-4">
-						Are you sure you want to delete <span id="delete_channel_name" class="font-semibold">this channel</span>? This action cannot be undone.
+						<span id="delete_channel_prompt">Are you sure you want to delete</span> <span id="delete_channel_name" class="font-semibold">this channel</span><span id="delete_channel_scope"></span>? This action cannot be undone.
 					</p>
 					<div class="modal-action">
 						<button type="button" class="btn" onclick="closeDeleteChannelConfirm()">Cancel</button>
@@ -820,48 +816,13 @@ templ settingsContent(view ChannelsSettingsView) {
 			<dialog id="x_config_modal" class="modal">
 				<div class="modal-box max-w-2xl">
 					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeXConfigModal()" aria-label="Close X configuration"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
-					<h3 class="font-bold text-lg mb-2">Configure X (formerly Twitter)</h3>
-					<div class="alert alert-info text-sm mb-4"><span>X requires OAuth 2.0 with PKCE. Ask an administrator to connect the account using the X OAuth setup API.</span></div>
-					<div class="divider">Authorized mention authors for this project</div>
-<p class="text-sm opacity-70">An administrator must verify the numeric X account ID before binding it to an application user. With login disabled, leave the application user ID blank to use the default local user. Verify the sender on each receiving X account.</p>
-					<form method="post" action="/channels/x/authorized-users" hx-post="/channels/x/authorized-users" hx-swap="none" class="flex gap-2">
-						if models.IsAggregateProject(view.CurrentProjectID) {
- <select name="project_id" class="select select-bordered" required aria-label="Project">
- <option value="">Choose project</option>
- for _, project := range templateui.ProjectOptions(ctx) {
- <option value={ project.ID }>{ project.Name }</option>
- }
- </select>
- } else {
- <input type="hidden" name="project_id" value={ view.CurrentProjectID }/>
- }
- <input class="input input-bordered flex-1" name="x_user_id" inputmode="numeric" placeholder="Numeric X user ID" required/><input class="input input-bordered flex-1" name="x_username" placeholder="Username (optional)"/><input class="input input-bordered flex-1" name="application_user_id" aria-label="Verified application user ID" placeholder="Application user ID (required with authentication)"/><button class="btn btn-secondary" type="submit">Add</button>
-					</form>
-					<div class="mt-3 space-y-2">
-						for _, user := range view.XAuthorizedUsers {
-							<div data-x-authorized-user-id={ user.ID } data-x-authorized-project-id={ user.ProjectID } data-x-user-id={ user.XUserID } data-x-username={ user.Username } class="flex items-center justify-between rounded-box bg-base-200 px-3 py-2">
-								<span>
-								if user.Username != "" {
-									<span>{ "@" + user.Username + " " }</span>
-								}
-								<span class="opacity-60">ID { user.XUserID }</span>
- @components.ProjectBadge(user.ProjectID, true)
- if user.ApplicationUserID != "" {
- <span class="ml-2 text-xs">Application user: { user.ApplicationUserID }</span>
- } else {
- <span class="ml-2 text-xs">Unbound — remove and add again</span>
- }
-							</span>
-							<button class="btn btn-ghost btn-xs text-error" hx-delete={ "/channels/x/authorized-users/" + user.ID + "?project_id=" + user.ProjectID } hx-swap="none">Delete</button>
-						</div>
-					}
-						if len(view.XAuthorizedUsers) == 0 {
-							<p class="text-sm opacity-60">No users authorized. Inbound mentions are denied until a user is added.</p>
-					}
-				</div>
+					<h3 class="font-bold text-lg mb-2 pr-10">Configure X (formerly Twitter)</h3>
+					@xConsentForm(view.CurrentProjectID, view.Projects)
+					@xAuthorizedAuthors(view)
 				</div>
 				<form method="dialog" class="modal-backdrop"><button onclick="closeXConfigModal()">close</button></form>
 			</dialog>
+			@templ.Raw("<script>" + xSettingsJS + "</script>")
 			<!-- Channel Configuration Modal -->
 		<dialog id="channel_modal" class="modal">
 			<div class="modal-box max-w-2xl">
@@ -1439,6 +1400,9 @@ templ settingsContent(view ChannelsSettingsView) {
                     }
                     pendingDeleteChannelURL = target.pathname + target.search;
 					pendingDeleteChannelMethod = method || 'POST';
+					var isX = target.pathname === '/channels/x/remove';
+					document.getElementById('delete_channel_prompt').textContent = isX ? 'Are you sure you want to disconnect' : 'Are you sure you want to delete';
+					document.getElementById('delete_channel_scope').textContent = isX ? ' from all assigned projects' : '';
 					var nameEl = document.getElementById('delete_channel_name');
 					if (nameEl) nameEl.textContent = name || 'this channel';
 					document.getElementById('delete_channel_confirm_modal')?.showModal();
@@ -1528,9 +1492,10 @@ templ settingsContent(view ChannelsSettingsView) {
 					});
 				}
 
-			function openXConfigModal() {
+			function openXConfigModal(selection) {
+				closeAllDropdownMenus();
 				const modal = document.getElementById('x_config_modal');
-				if (modal) modal.showModal();
+				if (modal) modal.openAccount(selection);
 			}
 			function closeXConfigModal() {
 				const modal = document.getElementById('x_config_modal');

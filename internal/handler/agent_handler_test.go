@@ -52,7 +52,7 @@ func TestHandler_ListAgents_DeleteConfirmationDialog(t *testing.T) {
 		Model: "inherit",
 		Tools: []string{},
 	}
-	if err := agentRepo.Create(t.Context(), userAgent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), userAgent); err != nil {
 		t.Fatalf("create test agent: %v", err)
 	}
 
@@ -97,14 +97,14 @@ func TestHandler_ListAgents_NewAgentModalPreservesCurrentProject(t *testing.T) {
 	h.SetAgentRepo(db.Agents)
 
 	projectA := &models.Project{Name: "Stored Project A", RepoPath: t.TempDir()}
-	if err := h.projectSvc.Create(t.Context(), projectA); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), projectA); err != nil {
 		t.Fatalf("create project A: %v", err)
 	}
 	projectB := &models.Project{Name: "Viewed Project B", RepoPath: t.TempDir()}
-	if err := h.projectSvc.Create(t.Context(), projectB); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), projectB); err != nil {
 		t.Fatalf("create project B: %v", err)
 	}
-	if err := h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, projectA.ID); err != nil {
+	if err := h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, projectA.ID); err != nil {
 		t.Fatalf("set selected project preference: %v", err)
 	}
 
@@ -639,7 +639,7 @@ func TestHandler_GenerateAgent_UsesOnlyPinnedDefaultModel(t *testing.T) {
 		MaxTokens: 4096,
 		IsDefault: false,
 	}
-	if err := llmConfigRepo.Create(context.Background(), secondaryCfg); err != nil {
+	if err := llmConfigRepo.Create(targetOwnerContext(t), secondaryCfg); err != nil {
 		t.Fatalf("create secondary model: %v", err)
 	}
 
@@ -1315,7 +1315,7 @@ func TestHandler_CreateAgent_DefaultsPluginsOffWhenNotSelected(t *testing.T) {
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 
-	if err := llmConfigRepo.Create(context.Background(), &models.LLMConfig{
+	if err := llmConfigRepo.Create(targetOwnerContext(t), &models.LLMConfig{
 		Name:       "GPT 5.4",
 		Provider:   models.ProviderOpenAI,
 		Model:      "gpt-5.4",
@@ -1354,7 +1354,7 @@ func TestHandler_CreateAgent_DefaultsPluginsOffWhenNotSelected(t *testing.T) {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	agents, err := liveTestAgents(context.Background(), agentRepo)
+	agents, err := liveTestAgents(targetOwnerContext(t), agentRepo)
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -1402,7 +1402,7 @@ func TestHandler_CreateAgent_PersistsSendMessageToolGrant(t *testing.T) {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	agents, err := liveTestAgents(context.Background(), agentRepo)
+	agents, err := liveTestAgents(targetOwnerContext(t), agentRepo)
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -1422,7 +1422,7 @@ func TestHandler_UpdateAgent_IsolatesPluginSelectionPerAgent(t *testing.T) {
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 
-	if err := llmConfigRepo.Create(context.Background(), &models.LLMConfig{
+	if err := llmConfigRepo.Create(targetOwnerContext(t), &models.LLMConfig{
 		Name:       "GPT 5.3 Codex",
 		Provider:   models.ProviderOpenAI,
 		Model:      "gpt-5.3-codex",
@@ -1443,10 +1443,10 @@ func TestHandler_UpdateAgent_IsolatesPluginSelectionPerAgent(t *testing.T) {
 
 	agentA := &models.Agent{Name: "agent-a", Description: "a", SystemPrompt: "a", Model: "inherit", Tools: []string{"Read"}}
 	agentB := &models.Agent{Name: "agent-b", Description: "b", SystemPrompt: "b", Model: "inherit", Tools: []string{"Read"}, Plugins: []string{"playwright@claude-plugins-official"}}
-	if err := agentRepo.Create(context.Background(), agentA); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agentA); err != nil {
 		t.Fatalf("create agent a: %v", err)
 	}
-	if err := agentRepo.Create(context.Background(), agentB); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agentB); err != nil {
 		t.Fatalf("create agent b: %v", err)
 	}
 
@@ -1469,11 +1469,11 @@ func TestHandler_UpdateAgent_IsolatesPluginSelectionPerAgent(t *testing.T) {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	updatedA, err := agentRepo.GetByID(context.Background(), agentA.ID)
+	updatedA, err := agentRepo.GetByID(targetOwnerContext(t), agentA.ID)
 	if err != nil {
 		t.Fatalf("get updated agent a: %v", err)
 	}
-	updatedB, err := agentRepo.GetByID(context.Background(), agentB.ID)
+	updatedB, err := agentRepo.GetByID(targetOwnerContext(t), agentB.ID)
 	if err != nil {
 		t.Fatalf("get updated agent b: %v", err)
 	}
@@ -1500,7 +1500,7 @@ func TestHandler_ListAgents_IncludesDefaultOffPluginText(t *testing.T) {
 		IsDefault:  false,
 		AuthMethod: models.AuthMethodAPIKey,
 	}
-	if err := llmConfigRepo.Create(context.Background(), openAIConfig); err != nil {
+	if err := llmConfigRepo.Create(targetOwnerContext(t), openAIConfig); err != nil {
 		t.Fatalf("create openai model: %v", err)
 	}
 
@@ -1512,7 +1512,7 @@ func TestHandler_ListAgents_IncludesDefaultOffPluginText(t *testing.T) {
 		IsDefault:  false,
 		AuthMethod: models.AuthMethodAPIKey,
 	}
-	if err := llmConfigRepo.Create(context.Background(), anthropicConfig); err != nil {
+	if err := llmConfigRepo.Create(targetOwnerContext(t), anthropicConfig); err != nil {
 		t.Fatalf("create anthropic model: %v", err)
 	}
 
@@ -1542,7 +1542,7 @@ func TestHandler_AgentModelPickerRoutesUseCompactProjection(t *testing.T) {
 	_, e, _, agentRepo, counter := setupAgentModelPickerProjectionTest(t)
 
 	agent := &models.Agent{Name: "Projection Existing", Key: "projection_existing", Model: "inherit", Tools: []string{"Read"}, Enabled: true}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create existing agent: %v", err)
 	}
 
@@ -1590,7 +1590,7 @@ func TestHandler_AgentModelPickerRoutesUseCompactProjection(t *testing.T) {
 	}
 	require.GreaterOrEqual(t, counter.Snapshot().ModelPickerReads, 2)
 	require.Zero(t, counter.Snapshot().ModelFullCatalogReads)
-	updated, err := agentRepo.GetByID(t.Context(), agent.ID)
+	updated, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("reload updated agent: %v", err)
 	}
@@ -1640,7 +1640,7 @@ func TestHandler_AgentModelNormalizationPreservesBlankInheritUnknownAndKnown(t *
 	}
 	for _, tc := range updateCases {
 		agent := &models.Agent{Name: tc.name, Key: strings.ReplaceAll(strings.ToLower(tc.name), " ", "_"), Model: "agent-picker-model-01", Tools: []string{"Read"}, Enabled: true}
-		if err := agentRepo.Create(t.Context(), agent); err != nil {
+		if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 			t.Fatalf("create %s: %v", tc.name, err)
 		}
 		counter.Reset()
@@ -1652,7 +1652,7 @@ func TestHandler_AgentModelNormalizationPreservesBlankInheritUnknownAndKnown(t *
 		}
 		require.GreaterOrEqual(t, counter.Snapshot().ModelPickerReads, 2)
 		require.Zero(t, counter.Snapshot().ModelFullCatalogReads)
-		updated, err := agentRepo.GetByID(t.Context(), agent.ID)
+		updated, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 		if err != nil {
 			t.Fatalf("reload %s: %v", tc.name, err)
 		}
@@ -1733,7 +1733,7 @@ func setupAgentModelPickerProjectionTest(t *testing.T) (*Handler, *echo.Echo, pe
 		ExtraBodyJSON: extraBodyJSON,
 		IsDefault:     true,
 	}
-	if err := llmConfigRepo.Create(t.Context(), defaultCfg); err != nil {
+	if err := llmConfigRepo.Create(targetOwnerContext(t), defaultCfg); err != nil {
 		t.Fatalf("create default model config: %v", err)
 	}
 	for i := 0; i < 50; i++ {
@@ -1755,7 +1755,7 @@ func setupAgentModelPickerProjectionTest(t *testing.T) (*Handler, *echo.Echo, pe
 			CustomAuthStateJSON:  `{"token":"secret"}`,
 			MixtureConfigJSON:    `{"large":"` + largeBody + `"}`,
 		}
-		if err := llmConfigRepo.Create(t.Context(), cfg); err != nil {
+		if err := llmConfigRepo.Create(targetOwnerContext(t), cfg); err != nil {
 			t.Fatalf("create large model config %d: %v", i, err)
 		}
 	}
@@ -1779,7 +1779,7 @@ func agentDialogModelForm(name, model string) url.Values {
 
 func requireUserAgentByName(t *testing.T, repo persistence.AgentStore, name string) models.Agent {
 	t.Helper()
-	agents, err := liveTestAgents(t.Context(), repo)
+	agents, err := liveTestAgents(targetOwnerContext(t), repo)
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -1981,14 +1981,14 @@ func TestHandler_InstallPlugin_ReturnsMCPStartupWarning(t *testing.T) {
 		t.Fatalf("expected warning to mention npx failure, got %q", warning)
 	}
 
-	projects, err := h.projectSvc.List(context.Background())
+	projects, err := h.projectSvc.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("listing projects: %v", err)
 	}
 	if len(projects) == 0 {
 		t.Fatalf("expected at least one project")
 	}
-	alerts, err := h.alertSvc.ListByProject(context.Background(), projects[0].ID, 100)
+	alerts, err := h.alertSvc.ListByProject(targetOwnerContext(t), projects[0].ID, 100)
 	if err != nil {
 		t.Fatalf("listing alerts: %v", err)
 	}
@@ -2055,7 +2055,7 @@ func TestHandler_InstallPlugin_EditAgentAutoEnablesPlugin(t *testing.T) {
 	defer h.broadcaster.Unsubscribe(viewer)
 
 	agent := &models.Agent{Name: "agent-a", Description: "a", SystemPrompt: "a", Model: "inherit", Tools: []string{"Read"}}
-	if err := agentRepo.Create(context.Background(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -2105,7 +2105,7 @@ func TestHandler_InstallPlugin_EditAgentAutoEnablesPlugin(t *testing.T) {
 		t.Fatalf("expected enabled_for_agent=true payload, got %#v", payload)
 	}
 
-	updated, err := agentRepo.GetByID(context.Background(), agent.ID)
+	updated, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("load updated agent: %v", err)
 	}
@@ -2116,7 +2116,7 @@ func TestHandler_InstallPlugin_EditAgentAutoEnablesPlugin(t *testing.T) {
 	require.Equal(t, events.AgentsChanged, (<-viewer).Type)
 
 	// Enabling the same plugin again does not change the agent.
-	require.NoError(t, h.enablePluginForAgent(t.Context(), agent.ID, updated.Plugins[0]))
+	require.NoError(t, h.enablePluginForAgent(targetOwnerContext(t), agent.ID, updated.Plugins[0]))
 	require.Empty(t, viewer)
 }
 
@@ -2130,7 +2130,7 @@ func TestHandler_InstallPlugin_EditAgentEnableFailureReturnsRetryableError(t *te
 	defer h.broadcaster.Unsubscribe(viewer)
 
 	agent := &models.Agent{Name: "agent-a", Description: "a", SystemPrompt: "a", Model: "inherit", Tools: []string{"Read"}}
-	if err := agentRepo.Create(context.Background(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -2176,7 +2176,7 @@ func TestHandler_InstallPlugin_EditAgentEnableFailureReturnsRetryableError(t *te
 		t.Fatalf("expected enable_error to mention missing agent, got %#v", payload)
 	}
 
-	updated, err := agentRepo.GetByID(context.Background(), agent.ID)
+	updated, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("load updated agent: %v", err)
 	}
@@ -2229,14 +2229,14 @@ func TestHandler_UninstallPlugin_SuccessSuppressesReconcileWarningPayload(t *tes
 		t.Fatalf("expected uninstall success payload to omit reconcile warning, got %#v", payload)
 	}
 
-	projects, err := h.projectSvc.List(context.Background())
+	projects, err := h.projectSvc.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("listing projects: %v", err)
 	}
 	if len(projects) == 0 {
 		t.Fatalf("expected at least one project")
 	}
-	alerts, err := h.alertSvc.ListByProject(context.Background(), projects[0].ID, 100)
+	alerts, err := h.alertSvc.ListByProject(targetOwnerContext(t), projects[0].ID, 100)
 	if err != nil {
 		t.Fatalf("listing alerts: %v", err)
 	}
@@ -2341,7 +2341,7 @@ func TestHandler_AgentDialogFormParsing_CreateAndUpdatePersistSharedFields(t *te
 				a.IsDefault = false
 			})
 			project := &models.Project{Name: "Dialog Project", RepoPath: t.TempDir()}
-			if err := h.projectSvc.Create(t.Context(), project); err != nil {
+			if err := h.projectSvc.Create(targetOwnerContext(t), project); err != nil {
 				t.Fatalf("create project: %v", err)
 			}
 
@@ -2363,7 +2363,7 @@ func TestHandler_AgentDialogFormParsing_CreateAndUpdatePersistSharedFields(t *te
 					SelectableAsPrimary: true,
 					Enabled:             true,
 				}
-				if err := agentRepo.Create(t.Context(), existing); err != nil {
+				if err := agentRepo.Create(targetOwnerContext(t), existing); err != nil {
 					t.Fatalf("create existing agent: %v", err)
 				}
 				existingID = existing.ID
@@ -2391,7 +2391,7 @@ func TestHandler_AgentDialogFormParsing_CreateAndUpdatePersistSharedFields(t *te
 				t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 			}
 
-			stored, err := agentRepo.GetByKey(t.Context(), "dialog_agent_"+tc.name)
+			stored, err := agentRepo.GetByKey(targetOwnerContext(t), "dialog_agent_"+tc.name)
 			if err != nil {
 				t.Fatalf("load saved agent: %v", err)
 			}
@@ -2471,7 +2471,7 @@ func TestHandler_UpdateAgent_OmittedOptionalJSONFieldsPreserveExistingValues(t *
 		Enabled:             true,
 		SelectableAsPrimary: true,
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create existing agent: %v", err)
 	}
 
@@ -2489,7 +2489,7 @@ func TestHandler_UpdateAgent_OmittedOptionalJSONFieldsPreserveExistingValues(t *
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("reload agent: %v", err)
 	}
@@ -2530,7 +2530,7 @@ func TestHandler_AgentDialogFormParsing_RejectsInvalidToolConfigForCreateAndUpda
 			var agentID string
 			if tc.method == http.MethodPut {
 				agent := &models.Agent{Name: "Invalid Tool Config", Key: "invalid_tool_config", Model: "inherit", Tools: []string{"Read"}, Enabled: true}
-				if err := agentRepo.Create(t.Context(), agent); err != nil {
+				if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 					t.Fatalf("create agent: %v", err)
 				}
 				agentID = agent.ID
@@ -2581,7 +2581,7 @@ func TestHandler_AgentDialogFormParsing_RejectsInvalidPluginIDsForCreateAndUpdat
 			var agentID string
 			if tc.method == http.MethodPut {
 				agent := &models.Agent{Name: "Invalid Plugin", Key: "invalid_plugin", Model: "inherit", Tools: []string{"Read"}, Enabled: true}
-				if err := agentRepo.Create(t.Context(), agent); err != nil {
+				if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 					t.Fatalf("create agent: %v", err)
 				}
 				agentID = agent.ID
@@ -2649,16 +2649,16 @@ func TestHandler_CreateAgent_RollsBackWhenMaterializationFails(t *testing.T) {
 	form.Set("scope", "global")
 	form.Set("lifecycle_hooks_json", `[{"when":"before_run","skill_key":"load_context","enabled":true}]`)
 
-	hookCountBefore, err := db.Fixtures.CountLifecycleHooks(t.Context())
+	hookCountBefore, err := db.Fixtures.CountLifecycleHooks(targetOwnerContext(t))
 	require.NoError(t, err)
 
 	rec := performAgentDialogRequest(t, e, http.MethodPost, "/agents", form)
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 
-	matches, err := agentRepo.ListByName(t.Context(), "Retryable Browser Agent")
+	matches, err := agentRepo.ListByName(targetOwnerContext(t), "Retryable Browser Agent")
 	require.NoError(t, err)
 	require.Empty(t, matches)
-	hookCount, err := db.Fixtures.CountLifecycleHooks(t.Context())
+	hookCount, err := db.Fixtures.CountLifecycleHooks(targetOwnerContext(t))
 	require.NoError(t, err)
 	require.Equal(t, hookCountBefore, hookCount)
 
@@ -2667,7 +2667,7 @@ func TestHandler_CreateAgent_RollsBackWhenMaterializationFails(t *testing.T) {
 	rec = performAgentDialogRequest(t, e, http.MethodPost, "/agents", form)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	matches, err = agentRepo.ListByName(t.Context(), "Retryable Browser Agent")
+	matches, err = agentRepo.ListByName(targetOwnerContext(t), "Retryable Browser Agent")
 	require.NoError(t, err)
 	require.Len(t, matches, 1)
 	require.Equal(t, "retryable_browser_agent", matches[0].Key)
@@ -2693,7 +2693,7 @@ func TestHandler_CreateAgent_RejectsBlankAndDuplicateSelectableNames(t *testing.
 		t.Fatalf("expected controlled blank-name validation error, got %s", rec.Body.String())
 	}
 
-	agents, err := liveTestAgents(t.Context(), agentRepo)
+	agents, err := liveTestAgents(targetOwnerContext(t), agentRepo)
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -2708,7 +2708,7 @@ func TestHandler_CreateAgent_RejectsBlankAndDuplicateSelectableNames(t *testing.
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected trimmed create status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	stored, err := agentRepo.GetUniqueSelectableByName(t.Context(), "Reviewer")
+	stored, err := agentRepo.GetUniqueSelectableByName(targetOwnerContext(t), "Reviewer")
 	if err != nil {
 		t.Fatalf("resolve created reviewer: %v", err)
 	}
@@ -2724,7 +2724,7 @@ func TestHandler_CreateAgent_RejectsBlankAndDuplicateSelectableNames(t *testing.
 	if !strings.Contains(strings.ToLower(rec.Body.String()), "already exists") {
 		t.Fatalf("expected duplicate-name validation error, got %s", rec.Body.String())
 	}
-	matches, err := selectableTestAgentsByName(t.Context(), agentRepo, "Reviewer")
+	matches, err := selectableTestAgentsByName(targetOwnerContext(t), agentRepo, "Reviewer")
 	if err != nil {
 		t.Fatalf("list reviewer matches: %v", err)
 	}
@@ -2740,10 +2740,10 @@ func TestHandler_UpdateAgent_RejectsBlankAndDuplicateSelectableNamesWithoutMutat
 
 	reviewer := &models.Agent{Name: "Reviewer", Key: "reviewer", Model: "inherit", Enabled: true, SelectableAsPrimary: true}
 	other := &models.Agent{Name: "Other", Key: "other", Model: "inherit", Enabled: true, SelectableAsPrimary: true}
-	if err := agentRepo.Create(t.Context(), reviewer); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), reviewer); err != nil {
 		t.Fatalf("create reviewer: %v", err)
 	}
-	if err := agentRepo.Create(t.Context(), other); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), other); err != nil {
 		t.Fatalf("create other: %v", err)
 	}
 
@@ -2752,7 +2752,7 @@ func TestHandler_UpdateAgent_RejectsBlankAndDuplicateSelectableNamesWithoutMutat
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected blank update status 400, got %d: %s", rec.Code, rec.Body.String())
 	}
-	reloaded, err := agentRepo.GetByID(t.Context(), other.ID)
+	reloaded, err := agentRepo.GetByID(targetOwnerContext(t), other.ID)
 	if err != nil {
 		t.Fatalf("reload after blank update: %v", err)
 	}
@@ -2765,7 +2765,7 @@ func TestHandler_UpdateAgent_RejectsBlankAndDuplicateSelectableNamesWithoutMutat
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected duplicate update status 400, got %d: %s", rec.Code, rec.Body.String())
 	}
-	reloaded, err = agentRepo.GetByID(t.Context(), other.ID)
+	reloaded, err = agentRepo.GetByID(targetOwnerContext(t), other.ID)
 	if err != nil {
 		t.Fatalf("reload after duplicate update: %v", err)
 	}
@@ -2778,7 +2778,7 @@ func TestHandler_UpdateAgent_RejectsBlankAndDuplicateSelectableNamesWithoutMutat
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected trimmed update status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	reloaded, err = agentRepo.GetByID(t.Context(), other.ID)
+	reloaded, err = agentRepo.GetByID(targetOwnerContext(t), other.ID)
 	if err != nil {
 		t.Fatalf("reload after trimmed update: %v", err)
 	}
@@ -2793,7 +2793,7 @@ func TestHandler_AgentNameValidation_AllowsDisabledAndNonPrimaryDuplicates(t *te
 	h.SetAgentRepo(agentRepo)
 
 	primary := &models.Agent{Name: "Reviewer", Key: "reviewer", Model: "inherit", Enabled: true, SelectableAsPrimary: true}
-	if err := agentRepo.Create(t.Context(), primary); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), primary); err != nil {
 		t.Fatalf("create primary reviewer: %v", err)
 	}
 
@@ -2811,7 +2811,7 @@ func TestHandler_AgentNameValidation_AllowsDisabledAndNonPrimaryDuplicates(t *te
 		t.Fatalf("expected non-primary duplicate create status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	matches, err := selectableTestAgentsByName(t.Context(), agentRepo, "Reviewer")
+	matches, err := selectableTestAgentsByName(targetOwnerContext(t), agentRepo, "Reviewer")
 	if err != nil {
 		t.Fatalf("list selectable reviewer matches: %v", err)
 	}
@@ -2825,7 +2825,7 @@ func TestHandler_AgentsPage_AdvancedTabsAreReachableAndSubmitted(t *testing.T) {
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 	protected := &models.Agent{Name: "System: Goal Agent", Key: "test_goal_agent_ui", SystemKind: models.AgentSystemKindGoal, SystemPrompt: "goal", Model: "inherit", GeneratedStatus: models.AgentStatusProtected, CreatedBy: models.AgentCreatedBySystem, Enabled: true}
-	if err := agentRepo.Create(t.Context(), protected); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), protected); err != nil {
 		t.Fatalf("create protected goal agent: %v", err)
 	}
 
@@ -2898,7 +2898,7 @@ func TestHandler_CreateAgent_PersistsLifecycleTabs(t *testing.T) {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	agents, err := liveTestAgents(t.Context(), agentRepo)
+	agents, err := liveTestAgents(targetOwnerContext(t), agentRepo)
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -2924,7 +2924,7 @@ func TestHandler_CreateAgent_PersistsLifecycleTabs(t *testing.T) {
 	if len(created.SourceRefs) != 1 || created.SourceRefs[0] != "https://example.test/runbook" {
 		t.Fatalf("source refs not persisted: %+v", created.SourceRefs)
 	}
-	hooks, err := lifecycleRepo.HooksByAgent(t.Context(), created.ID)
+	hooks, err := lifecycleRepo.HooksByAgent(targetOwnerContext(t), created.ID)
 	if err != nil {
 		t.Fatalf("read hooks: %v", err)
 	}
@@ -2960,7 +2960,7 @@ func TestHandler_CreateAgent_ConvertsFormSkillsToAgentOwnedSkillFiles(t *testing
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	agent, err := agentRepo.GetByKey(t.Context(), "skill_agent")
+	agent, err := agentRepo.GetByKey(targetOwnerContext(t), "skill_agent")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3015,7 +3015,7 @@ func TestHandler_ListAgents_MaterializesLegacyDBAgentsToDisk(t *testing.T) {
 		SelectableAsPrimary: true,
 		Enabled:             true,
 	}
-	if err := agentRepo.Create(t.Context(), legacy); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), legacy); err != nil {
 		t.Fatalf("create legacy agent: %v", err)
 	}
 
@@ -3025,7 +3025,7 @@ func TestHandler_ListAgents_MaterializesLegacyDBAgentsToDisk(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	stored, err := agentRepo.GetByID(t.Context(), legacy.ID)
+	stored, err := agentRepo.GetByID(targetOwnerContext(t), legacy.ID)
 	if err != nil {
 		t.Fatalf("reload legacy agent: %v", err)
 	}
@@ -3071,11 +3071,11 @@ func TestHandler_ListAgents_ProjectScopedAgentMaterializesInOwningProject(t *tes
 	h.SetAgentLibraryMaintenanceService(maintenanceSvc)
 
 	projectA := &models.Project{Name: "Project A", RepoPath: t.TempDir()}
-	if err := h.projectSvc.Create(t.Context(), projectA); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), projectA); err != nil {
 		t.Fatalf("create project A: %v", err)
 	}
 	projectB := &models.Project{Name: "Project B", RepoPath: t.TempDir()}
-	if err := h.projectSvc.Create(t.Context(), projectB); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), projectB); err != nil {
 		t.Fatalf("create project B: %v", err)
 	}
 
@@ -3094,7 +3094,7 @@ func TestHandler_ListAgents_ProjectScopedAgentMaterializesInOwningProject(t *tes
 			Content:     "Check migration downgrade safety.",
 		}},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create project B agent: %v", err)
 	}
 
@@ -3152,11 +3152,11 @@ func TestHandler_ListAgents_IgnoresProjectDeclarationFromWrongRoot(t *testing.T)
 	h.SetAgentLibraryMaintenanceService(maintenanceSvc)
 
 	projectA := &models.Project{Name: "Project A", RepoPath: t.TempDir()}
-	if err := h.projectSvc.Create(t.Context(), projectA); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), projectA); err != nil {
 		t.Fatalf("create project A: %v", err)
 	}
 	projectB := &models.Project{Name: "Project B", RepoPath: t.TempDir()}
-	if err := h.projectSvc.Create(t.Context(), projectB); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), projectB); err != nil {
 		t.Fatalf("create project B: %v", err)
 	}
 
@@ -3191,7 +3191,7 @@ func TestHandler_ListAgents_IgnoresProjectDeclarationFromWrongRoot(t *testing.T)
 		SelectableAsPrimary: true,
 		Enabled:             true,
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create project B agent: %v", err)
 	}
 
@@ -3210,7 +3210,7 @@ func TestHandler_ListAgents_IgnoresProjectDeclarationFromWrongRoot(t *testing.T)
 		t.Fatalf("GET /agents status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("reload project B agent: %v", err)
 	}
@@ -3227,7 +3227,7 @@ func TestHandler_ListAgents_IgnoresProjectDeclarationFromWrongRoot(t *testing.T)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("repeated GET /agents status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	storedAgain, err := agentRepo.GetByID(t.Context(), agent.ID)
+	storedAgain, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("reload project B agent after repeated refresh: %v", err)
 	}
@@ -3244,10 +3244,10 @@ func TestHandler_UpdateAgent_RefreshesMaterializedAgentRootFile(t *testing.T) {
 	h.SetAgentSkillRoot(root)
 
 	agent := &models.Agent{Name: "Claudia", Key: "claudia", SystemPrompt: "old prompt", Model: "inherit", Enabled: true, SelectableAsPrimary: true}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
-	if err := h.materializeAgentToDisk(e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder()), agent, ""); err != nil {
+	if err := h.materializeAgentToDisk(e.NewContext(bootstrapRequest(httptest.NewRequest(http.MethodGet, "/", nil)), httptest.NewRecorder()), agent, ""); err != nil {
 		t.Fatalf("initial materialize: %v", err)
 	}
 
@@ -3301,7 +3301,7 @@ func TestHandler_UpdateAgent_AllowsEligibleSystemAgentModelAndEnabledControls(t 
 		CreatedBy:       models.AgentCreatedBySystem,
 		Enabled:         true,
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create protected agent: %v", err)
 	}
 
@@ -3326,7 +3326,7 @@ func TestHandler_UpdateAgent_AllowsEligibleSystemAgentModelAndEnabledControls(t 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), agent.ID)
 	if err != nil || stored == nil {
 		t.Fatalf("reload protected agent: %v %#v", err, stored)
 	}
@@ -3359,13 +3359,13 @@ func TestHandler_UpdateAgent_AllowsProtectedSystemAgentSaveWithDisabledFieldsOmi
 		CreatedBy:       models.AgentCreatedBySystem,
 		Enabled:         true,
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create protected agent: %v", err)
 	}
 
 	h.SetLifecycleRepo(db.Lifecycle)
 	hook := &models.AgentLifecycleHook{AgentID: agent.ID, When: models.LifecycleWhen("before_run"), SkillKey: "prepare", Enabled: true}
-	if err := db.Lifecycle.CreateHook(t.Context(), hook); err != nil {
+	if err := db.Lifecycle.CreateHook(targetOwnerContext(t), hook); err != nil {
 		t.Fatal(err)
 	}
 	form := url.Values{}
@@ -3397,7 +3397,7 @@ func TestHandler_UpdateAgent_AllowsProtectedSystemAgentSaveWithDisabledFieldsOmi
 	if err != nil || len(hooks) != 1 || hooks[0].Enabled {
 		t.Fatalf("hook toggle not saved: %+v %v", hooks, err)
 	}
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), agent.ID)
 	if err != nil || stored == nil {
 		t.Fatalf("reload protected agent: %v %#v", err, stored)
 	}
@@ -3430,7 +3430,7 @@ func TestHandler_UpdateAgent_RejectsRequiredGoalAgentDisable(t *testing.T) {
 		CreatedBy:       models.AgentCreatedBySystem,
 		Enabled:         true,
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create goal agent: %v", err)
 	}
 	form := url.Values{}
@@ -3454,7 +3454,7 @@ func TestHandler_UpdateAgent_RejectsRequiredGoalAgentDisable(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected status 403, got %d: %s", rec.Code, rec.Body.String())
 	}
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil || stored == nil {
 		t.Fatalf("reload goal agent: %v %#v", err, stored)
 	}
@@ -3477,7 +3477,7 @@ func TestHandler_UpdateAgent_RejectsProtectedAgentEdits(t *testing.T) {
 		GeneratedStatus: models.AgentStatusProtected,
 		Enabled:         true,
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create protected agent: %v", err)
 	}
 
@@ -3499,7 +3499,7 @@ func TestHandler_UpdateAgent_RejectsProtectedAgentEdits(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected status 403, got %d: %s", rec.Code, rec.Body.String())
 	}
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("reload protected agent: %v", err)
 	}
@@ -3516,11 +3516,11 @@ func TestHandler_UpdateAgent_ReconcilesLifecycleHooksFromMainForm(t *testing.T) 
 	h.SetLifecycleRepo(lifecycleRepo)
 
 	agent := &models.Agent{Name: "agent-tabs", SystemPrompt: "x", Model: "inherit", Tools: []string{}}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	oldHook := &models.AgentLifecycleHook{AgentID: agent.ID, When: models.LifecycleAfterComplete, SkillKey: "old", Enabled: true}
-	if err := lifecycleRepo.CreateHook(t.Context(), oldHook); err != nil {
+	if err := lifecycleRepo.CreateHook(targetOwnerContext(t), oldHook); err != nil {
 		t.Fatalf("create old hook: %v", err)
 	}
 
@@ -3570,7 +3570,7 @@ func TestHandler_UpdateAgent_PersistsDisabledAdvancedFields(t *testing.T) {
 		PermissionDefaults:  models.AgentPermissionDefaults{ReadAgents: true, WriteSkills: true},
 		SourceRefs:          []string{"https://before.example.test"},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -3599,7 +3599,7 @@ func TestHandler_UpdateAgent_PersistsDisabledAdvancedFields(t *testing.T) {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("reload agent: %v", err)
 	}
@@ -3636,15 +3636,15 @@ func TestHandler_CreateAgent_ProjectScopedUsesExplicitURLProjectOverStoredSelect
 
 	proj1RepoDir := t.TempDir()
 	proj1 := &models.Project{Name: "Stored Project A", RepoPath: proj1RepoDir}
-	if err := h.projectSvc.Create(t.Context(), proj1); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), proj1); err != nil {
 		t.Fatalf("create project A: %v", err)
 	}
 	proj2RepoDir := t.TempDir()
 	proj2 := &models.Project{Name: "Viewed Project B", RepoPath: proj2RepoDir}
-	if err := h.projectSvc.Create(t.Context(), proj2); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), proj2); err != nil {
 		t.Fatalf("create project B: %v", err)
 	}
-	if err := h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, proj1.ID); err != nil {
+	if err := h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, proj1.ID); err != nil {
 		t.Fatalf("set selected project preference: %v", err)
 	}
 
@@ -3669,7 +3669,7 @@ func TestHandler_CreateAgent_ProjectScopedUsesExplicitURLProjectOverStoredSelect
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	stored, err := agentRepo.GetByKey(t.Context(), "project_b_browser_agent")
+	stored, err := agentRepo.GetByKey(targetOwnerContext(t), "project_b_browser_agent")
 	if err != nil {
 		t.Fatalf("load saved agent: %v", err)
 	}
@@ -3723,13 +3723,13 @@ func TestHandler_UpdateAgent_ProjectScopedWritesCorrectProjectDirectory(t *testi
 	// can be asserted.
 	proj1RepoDir := t.TempDir()
 	proj1 := &models.Project{Name: "Project One", RepoPath: proj1RepoDir}
-	if err := h.projectSvc.Create(t.Context(), proj1); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), proj1); err != nil {
 		t.Fatalf("create proj1: %v", err)
 	}
 
 	proj2RepoDir := t.TempDir()
 	proj2 := &models.Project{Name: "Project Two", RepoPath: proj2RepoDir}
-	if err := h.projectSvc.Create(t.Context(), proj2); err != nil {
+	if err := h.projectSvc.Create(targetOwnerContext(t), proj2); err != nil {
 		t.Fatalf("create proj2: %v", err)
 	}
 
@@ -3744,7 +3744,7 @@ func TestHandler_UpdateAgent_ProjectScopedWritesCorrectProjectDirectory(t *testi
 		SelectableAsPrimary: true,
 		Tools:               []string{},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -3776,7 +3776,7 @@ func TestHandler_UpdateAgent_ProjectScopedWritesCorrectProjectDirectory(t *testi
 	}
 
 	// DB row must now be disabled.
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("reload agent after PUT: %v", err)
 	}
@@ -3816,7 +3816,7 @@ func TestHandler_UpdateAgent_ProjectScopedWritesCorrectProjectDirectory(t *testi
 		t.Fatalf("GET /agents expected 200, got %d: %s", rec2.Code, rec2.Body.String())
 	}
 
-	stored2, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored2, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("reload agent after ListAgents: %v", err)
 	}
@@ -3845,7 +3845,7 @@ func TestHandler_ListAgents_RendersAdvancedStateForEditModal(t *testing.T) {
 		PermissionDefaults:  models.AgentPermissionDefaults{ReadSkills: true},
 		SourceRefs:          []string{"https://source.example.test"},
 	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -3882,7 +3882,7 @@ func TestHandler_DeleteAgentsBulkReportsCleanupFailureAfterDatabaseDelete(t *tes
 	h.SetAgentSkillRoot(root)
 
 	agent := &models.Agent{Name: "Bulk cleanup failure", Key: "bulk_cleanup_failure", Scope: models.AgentScopeGlobal, Model: "inherit", Enabled: true}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	agentDir := filepath.Join(root, "agents", agent.Key)
@@ -3906,7 +3906,7 @@ func TestHandler_DeleteAgentsBulkReportsCleanupFailureAfterDatabaseDelete(t *tes
 	if !strings.Contains(rec.Body.String(), "database agents were deleted; filesystem cleanup incomplete") {
 		t.Fatalf("cleanup response did not identify partial cross-store result: %s", rec.Body.String())
 	}
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("reload agent: %v", err)
 	}
@@ -3979,7 +3979,7 @@ func selectableTestAgentsByName(ctx context.Context, repo persistence.AgentStore
 }
 
 func TestHandler_HookPolicySurvivesAgentLibrarySync(t *testing.T) {
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h, _, _, db := setupTestHandlerWithStores(t)
 	project := createProject(t, h, "Hook policy")
 	root := t.TempDir()
@@ -4016,4 +4016,69 @@ func TestBuildAgentModelOptionsLabels(t *testing.T) {
 	if !reflect.DeepEqual(options, want) {
 		t.Fatalf("got %+v, want %+v", options, want)
 	}
+}
+
+func TestAgentFilesIndependentAcrossOrganizations(t *testing.T) {
+	h, e, _, db := setupTestHandlerWithStores(t)
+	require.NoError(t, db.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	root := t.TempDir()
+	h.SetAgentRepo(db.Agents)
+	h.SetAgentSkillRoot(root)
+	restart := func() {
+		svc := service.NewAgentLibraryMaintenanceService(db.Tasks, db.Schedules, db.Agents)
+		svc.SetAgentsRootPath(root)
+		h.SetAgentLibraryMaintenanceService(svc)
+	}
+	restart()
+	owner := func(org string) context.Context {
+		return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org, Role: "owner"})
+	}
+	list := func(ctx context.Context) {
+		req := httptest.NewRequest(http.MethodGet, "/agents?scope=global", nil).WithContext(ctx)
+		require.NoError(t, h.ListAgents(e.NewContext(req, httptest.NewRecorder())))
+	}
+	first, second := owner(models.DefaultOrgID), owner("second")
+	save := func(ctx context.Context, description string) string {
+		a := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeGlobal, SystemPrompt: "review", Model: "inherit", Enabled: true, SelectableAsPrimary: true}
+		require.NoError(t, db.Agents.Create(ctx, a))
+		form := url.Values{
+			"name": {"Reviewer"}, "key": {"reviewer"}, "description": {description}, "system_prompt": {"review"},
+			"model": {"inherit"}, "scope": {"global"}, "enabled": {"true"}, "tools_json": {"[]"},
+			"plugins_json": {"[]"}, "skills_json": {"[]"}, "mcp_servers_json": {"[]"},
+		}
+		req := httptest.NewRequest(http.MethodPut, "/agents/"+a.ID, strings.NewReader(form.Encode())).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		c := e.NewContext(req, httptest.NewRecorder())
+		c.SetParamNames("id")
+		c.SetParamValues(a.ID)
+		require.NoError(t, h.UpdateAgent(c))
+		list(ctx)
+		return a.ID
+	}
+	check := func(ctx context.Context, id, description string) {
+		list(ctx)
+		a, err := db.Agents.GetByKey(ctx, "reviewer")
+		require.NoError(t, err)
+		require.NotNil(t, a)
+		require.Equal(t, id, a.ID)
+		require.Equal(t, description, a.Description)
+	}
+	id1 := save(first, "Go review")
+	id2 := save(second, "Python review")
+	check(first, id1, "Go review")
+	restart()
+	check(second, id2, "Python review")
+	check(first, id1, "Go review")
+	req := httptest.NewRequest(http.MethodDelete, "/agents/"+id2, nil).WithContext(second)
+	c := e.NewContext(req, httptest.NewRecorder())
+	c.SetParamNames("id")
+	c.SetParamValues(id2)
+	require.NoError(t, h.DeleteAgent(c))
+	restart()
+	list(second)
+	deleted, err := db.Agents.GetByKey(second, "reviewer")
+	require.NoError(t, err)
+	require.Nil(t, deleted)
+	require.FileExists(t, filepath.Join(root, "agents", "reviewer", "SKILLS.md"))
+	check(first, id1, "Go review")
 }
