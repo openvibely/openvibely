@@ -289,8 +289,6 @@ func previewColor(theme themes.Theme, group, key, fallback string) string {
 	var source map[string]string
 	if group == "syntax" {
 		source = theme.Syntax
-	} else if group == "preview" {
-		source = theme.Preview
 	} else {
 		source = theme.Semantic
 	}

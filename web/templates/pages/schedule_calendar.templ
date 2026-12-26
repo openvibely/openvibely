@@ -263,9 +263,7 @@ templ ScheduleCalendarScript() {
    toolbar.querySelector('[data-selection-count]').textContent = any + ' selected';
    ['skip','restore','pause','resume'].forEach(function(action) {
     var applicable = dates.size || hours.size ? (action === 'skip' || action === 'restore') && !state.paused && selectedIntervals().some(function(run) { return dateIntervalEligible(run, action); }) : eligibleCards(action).length > 0;
-    var label = {skip:'Skip',restore:'Unskip',pause:'Pause',resume:'Resume'}[action];
     root.querySelectorAll('[data-calendar-action="' + action + '"]').forEach(function(button) {
-     button.textContent = label;
      button.hidden = !applicable;
      if (button.parentElement.tagName === 'LI') button.parentElement.hidden = !applicable;
      button.disabled = busy || !applicable;

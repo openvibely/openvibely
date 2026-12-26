@@ -580,7 +580,6 @@ templ skillsContent(skills []SkillCard, canManage bool, currentProjectID string,
  document.getElementById('skill_import_dependency_details').hidden=true;
 				var form = document.getElementById('skill_import_form');
 				if (form) form.reset();
-				document.getElementById('skill_import_scope').value = 'project';
 				setSkillImportError('');
 				skill_import_modal.showModal();
 			}

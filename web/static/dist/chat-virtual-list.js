@@ -605,7 +605,7 @@
         } else if (data.activityMode !== compact) {
             let grouped = [], start = 0, checkpoints = [];
             const prior = owner._chatVirtualData;
-            if (compact && data.incremental && prior?.activityMode && prior.groupCheckpoints) {
+            if (data.incremental && prior?.activityMode && prior.groupCheckpoints) {
                 // Keep aggregate counts at source-row boundaries. Appending to one
                 // Compact group need not enumerate all its tools to rebuild its label.
                 while (start < data.sourceModels.length && start < prior.sourceModels.length &&
@@ -623,24 +623,22 @@
                 const model = data.sourceModels[index];
                 let previous = grouped[grouped.length - 1];
                 const work = model.kind === 'using' || model.kind === 'thinking';
-                if (compact && work && previous && (previous.kind === 'using' || previous.kind === 'thinking')) {
+                if (work && previous && (previous.kind === 'using' || previous.kind === 'thinking')) {
                     previous.segments.push(...model.segments);
                     delete previous.height;
                 } else {
-                    previous = compact ? {...model, segments:model.segments.slice(), activitySummary:{count:0, failures:0, running:null}} : model;
+                    previous = {...model, segments:model.segments.slice(), activitySummary:{count:0, failures:0, running:null}};
                     grouped.push(previous);
                 }
-                if (compact) {
-                    if (work) model.segments.forEach(seg => {
-                        if (seg.type !== 'using') return;
-                        const summary = previous.activitySummary;
-                        summary.count++;
-                        if (seg.resultStatus === 'error') summary.failures++;
-                        if (!seg.completed && !summary.running) summary.running = seg;
-                    });
-                    checkpoints.push({group:grouped.length - 1, length:previous.segments.length,
-                        summary:{...previous.activitySummary}, version:model.segments[0]?._version});
-                }
+                if (work) model.segments.forEach(seg => {
+                    if (seg.type !== 'using') return;
+                    const summary = previous.activitySummary;
+                    summary.count++;
+                    if (seg.resultStatus === 'error') summary.failures++;
+                    if (!seg.completed && !summary.running) summary.running = seg;
+                });
+                checkpoints.push({group:grouped.length - 1, length:previous.segments.length,
+                    summary:{...previous.activitySummary}, version:model.segments[0]?._version});
             }
             data.groupCheckpoints = checkpoints;
             data.models = grouped;

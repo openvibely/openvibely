@@ -338,9 +338,6 @@ templ settingsContent(view ChannelsSettingsView) {
 							Webhook
 						</button>
 					</li>
-					if view.HasGitHubChannel && view.HasTelegramChannel && view.HasSlackChannel && view.HasDiscordChannel && view.HasXChannel && view.HasEmailChannel {
-						<li class="hidden"></li>
-					}
 				</ul>
 			</div>
 		</div>
@@ -389,7 +386,6 @@ templ settingsContent(view ChannelsSettingsView) {
 					</div>
 				}
 						if card.Kind == "github" {
-				<!-- GitHub Card -->
 				<div
 					class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
 					data-channel-type="github"
@@ -461,7 +457,6 @@ templ settingsContent(view ChannelsSettingsView) {
 				</div>
 			}
 						if card.Kind == "slack" {
-				<!-- Slack Card -->
 				<div
 					class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
 					data-channel-type="slack"
@@ -536,7 +531,6 @@ templ settingsContent(view ChannelsSettingsView) {
 				</div>
 			}
 						if card.Kind == "telegram" {
-							<!-- Telegram Bot Card -->
 				<div
 					class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
 					data-channel-type="telegram"
@@ -545,13 +539,11 @@ templ settingsContent(view ChannelsSettingsView) {
 					data-card-select-eligible="true"
 					hidden?={ !channelCardMatchesFilters(view, "telegram", view.HasTelegramChannel, view.IsBotRunning, "Telegram Bot "+telegramChannelStatusText(view.IsBotRunning)) }
 					data-channel-token={ view.TelegramToken }
-					data-channel-running={ templ.JSONString(view.IsBotRunning) }
 					data-search-card
 					data-search-text={ "Telegram Bot " + telegramChannelStatusText(view.IsBotRunning) }
 					onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; editChannelFromData(this)"
 				>
 					<div class="card-body relative">
-						<!-- Kebab menu in top right -->
 						<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 							@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for Telegram Bot"}) {
 									<li>
@@ -579,7 +571,6 @@ templ settingsContent(view ChannelsSettingsView) {
 										</li>
 								}
 						</div>
-						<!-- Channel content with padding for kebab menu -->
 						<div class="pr-12">
 							<h3 class="font-bold flex items-center gap-2">
 								<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-icon="telegram-brand">
@@ -713,7 +704,6 @@ templ settingsContent(view ChannelsSettingsView) {
 				}
 						if card.Kind == "webhook" {
 							{{ wh := card.Webhook }}
-							<!-- Webhook Card -->
 					<div
 						class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
 						data-channel-type="webhook"
@@ -889,7 +879,6 @@ templ settingsContent(view ChannelsSettingsView) {
 							</span>
 						</label>
 					</div>
-					<!-- Help Section -->
 					<div class="alert alert-info mb-4">
 						<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" class="stroke-current shrink-0 w-6 h-6">
 							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
@@ -909,7 +898,6 @@ templ settingsContent(view ChannelsSettingsView) {
 							</details>
 						</div>
 					</div>
-					<!-- Authorized Users Section -->
 					if view.CurrentProjectID != "" {
 						<div class="divider"></div>
 						<h4 class="font-semibold text-sm mb-2 flex items-center gap-2">
@@ -923,7 +911,6 @@ templ settingsContent(view ChannelsSettingsView) {
 						</p>
 						@components.TelegramAuthorizedUsersList(view.AuthorizedUsers, view.CurrentProjectID)
 					}
-					<!-- Notification Settings -->
 					<div class="divider"></div>
 					<h4 class="font-semibold text-sm mb-2 flex items-center gap-2">
 						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">

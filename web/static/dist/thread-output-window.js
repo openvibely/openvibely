@@ -18,7 +18,6 @@
                 text: node.getAttribute('data-raw-content') || '',
                 cursor: node.dataset.outputWindow,
                 revision: node.getAttribute('data-raw-revision') || '',
-                byteLength: node.hasAttribute('data-initial-byte-length') ? Number(node.getAttribute('data-initial-byte-length')) : undefined,
                 offset: node.getAttribute('data-initial-byte-length'),
                 context: node.dataset.outputContext || '',
                 contextOffsets: node.dataset.outputContextOffsets

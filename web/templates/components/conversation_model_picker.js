@@ -1044,7 +1044,6 @@
         // same provider count. Only inspect accounts still in this catalog.
         if (p !== listProviders[i]) return false;
         const account = all.find((m) => m.connection === p);
-        if (!account) return false;
         const title = account.account
           ? account.provider + " · " + account.account
           : account.provider;

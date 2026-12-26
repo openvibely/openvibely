@@ -495,7 +495,6 @@
         }
         if (form.matches('[data-provider-create]')) {
           form.elements.provider.dispatchEvent(new Event('change', {bubbles:true}));
-          api.Form(form);
         }
       });
     });

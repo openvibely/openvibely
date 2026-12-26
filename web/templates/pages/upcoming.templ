@@ -42,7 +42,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 			</div>
 		</div>
 
-		<!-- AI Summary -->
 		<div id="pulse-summary" class="mb-6">
 			if upcoming.AISummary != "" {
 				<div class="card bg-base-100 shadow-sm border border-base-300">
@@ -64,7 +63,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 			}
 		</div>
 
-		<!-- Summary Stats -->
 		<div class="stats shadow-sm border border-base-300 w-full mb-6 bg-base-100">
 			<div class="stat">
 				<div class="stat-title">Running</div>
@@ -88,7 +86,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 			</div>
 		</div>
 
-		<!-- Task Summary Dashboard -->
 		if upcoming.TaskSummary != nil {
 			<div class="card bg-base-100 shadow-sm border border-base-300 mb-6">
 				<div class="card-body p-4">
@@ -104,7 +101,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 						</div>
 					</div>
 
-					<!-- Priority Breakdown -->
 					<div class="mb-4">
 						<div class="text-xs font-semibold uppercase tracking-wide opacity-60 mb-2">By Priority</div>
 						<div class="grid grid-cols-4 gap-2">
@@ -127,9 +123,7 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 						</div>
 					</div>
 
-					<!-- Status & Category Grid -->
 					<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-						<!-- By Status -->
 						<div>
 							<div class="text-xs font-semibold uppercase tracking-wide opacity-60 mb-2">By Status</div>
 							<div class="space-y-1">
@@ -182,7 +176,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 							</div>
 						</div>
 
-						<!-- By Category -->
 						<div>
 							<div class="text-xs font-semibold uppercase tracking-wide opacity-60 mb-2">By Category</div>
 							<div class="space-y-1">
@@ -211,7 +204,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 						</div>
 					</div>
 
-					<!-- Schedule Indicators -->
 					if upcoming.TaskSummary.ScheduledToday > 0 || upcoming.TaskSummary.ScheduledThisWeek > 0 || upcoming.TaskSummary.OverdueCount > 0 {
 						<div class="divider my-1"></div>
 						<div class="flex flex-wrap gap-3">
@@ -245,7 +237,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 			</div>
 		}
 
-		<!-- Running Tasks -->
 		if len(upcoming.RunningTasks) > 0 {
 			<div class="mb-6">
 				<h3 class="text-lg font-semibold mb-3 flex items-center gap-2">
@@ -260,7 +251,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 			</div>
 		}
 
-		<!-- Waiting Tasks -->
 		if len(upcoming.WaitingTasks) > 0 {
 			<div class="mb-6">
 				<h3 class="text-lg font-semibold mb-3 flex items-center gap-2">
@@ -277,7 +267,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 			</div>
 		}
 
-		<!-- Dependency-Waiting Tasks -->
 		if len(upcoming.BlockedTasks) > 0 {
 			<div class="mb-6">
 				<h3 class="text-lg font-semibold mb-3 flex items-center gap-2">
@@ -294,7 +283,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 			</div>
 		}
 
-		<!-- Scheduled Tasks -->
 		if len(upcoming.ScheduledTasks) > 0 {
 			<div class="mb-6">
 				<h3 class="text-lg font-semibold mb-3 flex items-center gap-2">
@@ -311,7 +299,6 @@ templ upcomingContent(upcoming *models.Upcoming, currentProjectID string) {
 			</div>
 		}
 
-		<!-- Empty State -->
 		if len(upcoming.RunningTasks) == 0 && len(upcoming.WaitingTasks) == 0 && len(upcoming.BlockedTasks) == 0 && len(upcoming.ScheduledTasks) == 0 {
 			<div class="text-center py-12">
 				<svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 mx-auto opacity-30 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -427,9 +414,6 @@ templ AISummaryResult(summary string, err error) {
 }
 
 func upcomingBlockedTaskCount(upcoming *models.Upcoming) int {
-	if upcoming == nil {
-		return 0
-	}
 	if upcoming.TaskSummary != nil {
 		return upcoming.TaskSummary.BlockedCount
 	}

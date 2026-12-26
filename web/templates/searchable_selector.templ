@@ -166,7 +166,6 @@ templ searchableSelectorScript() {
                 if (floating) available = Math.min(below, 304);
 				if (openAbove) {
 					available = root.mentionAnchor ? Math.min(above, 304) : above; // Search, group labels and about six tasks.
-					top = Math.max(margin, trigger.top - gap - Math.min(height, available));
 				}
 				dialog.style.left = left + 'px';
 				dialog.style.maxHeight = Math.max(0, available) + 'px';

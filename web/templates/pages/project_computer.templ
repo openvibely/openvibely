@@ -151,7 +151,7 @@ templ ProjectComputerContent(projectID string, taskIDs ...string) {
       const label=connectionOverlay.querySelector('[data-computer-connection-text]');if(label.textContent!==text)label.textContent=text;
      }
      const buttons=[...root.querySelectorAll('[data-computer-action]')];
-     let rfb=null, mode='', pending=false, generation=0, closed=false, refreshVersion=0, attemptedStart=false, closing=false, retained=null, frameTimer=null, liveCanvas=null, hiddenTimer=null;
+     let rfb=null, mode='', pending=false, generation=0, closed=false, attemptedStart=false, closing=false, retained=null, frameTimer=null, liveCanvas=null, hiddenTimer=null;
      let statusStream=null, statusLive=false, statusFailed=false, statusTimer=null, connectTimer=null, refreshPromise=null, refreshQueued=false, pendingState=null;
      // A queued status snapshot must not undo a tool destination saved after it arrived.
      let targetSaveVersion=0, pendingTargetSaveVersion=0, savingTarget=false;
@@ -296,7 +296,7 @@ templ ProjectComputerContent(projectID string, taskIDs ...string) {
      }
      function visibilityChanged(){
       if(closed || previewDeleted)return;
-      if(!visible()){++refreshVersion;suspendViewer();}
+      if(!visible()){suspendViewer();}
       else{clearTimeout(hiddenTimer);hiddenTimer=null;refresh();}
      }
      document.addEventListener('visibilitychange',visibilityChanged);
@@ -387,11 +387,9 @@ templ ProjectComputerContent(projectID string, taskIDs ...string) {
  if(!visible()){suspendViewer();return;}
       if(!pendingState){if(rfb&&connected&&currentState){syncViewerInput();return;}subscribeStatus(true);return;}
       screenRetry.cancel();
-      const version=++refreshVersion;
       try{
        const state=pendingState, stateTargetSaveVersion=pendingTargetSaveVersion;pendingState=null;statusFailed=false;
        if(state.viewer_mode!=='control'){return;}
-       if(closed || previewDeleted || pending || closing || !visible() || version!==refreshVersion)return;
        const taskToggle=find('[data-task-computer-toggle]');if(taskToggle){taskToggle.checked=!!state.task_enabled;taskToggle.disabled=!state.project_enabled;}
        preview.hidden=!state.enabled;
 currentState=state;if(state.handoff_kind){pauseTeaching();recording=false;renderDemo();}find('[data-teach-open]').hidden=recording||teachBusy||!!state.handoff_kind;if(state.handoff_kind)teach.hidden=true;
@@ -407,7 +405,7 @@ currentState=state;if(state.handoff_kind){pauseTeaching();recording=false;render
      }
      async function computerAction(event){
       const button=event.target.closest('[data-computer-action]');if(!button || pending || button.disabled)return;
-      pending=true;++refreshVersion;buttons.forEach(b=>b.disabled=true);
+      pending=true;buttons.forEach(b=>b.disabled=true);
       const action=button.dataset.computerAction;
       if(action!=='login-done')disconnect();
       try{

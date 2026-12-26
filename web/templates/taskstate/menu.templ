@@ -31,7 +31,6 @@ templ taskEditMenuItem(taskID string) {
 
 templ Actions(task models.Task, viewingCategory, actionTarget, actionSwap string) {
 	<template data-tab-task={ task.ID } data-tab-project={ task.ProjectID } data-tab-title={ task.Title }></template>
-	<!-- Run option (hide in Active column) -->
 	if viewingCategory != "active" {
 		<li>
 			<button

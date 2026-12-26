@@ -276,7 +276,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 					<details id="usageEventEvidenceCard" class="collapse collapse-arrow bg-base-100 border border-base-300 hidden"><summary class="collapse-title font-semibold">Supporting usage events</summary><div class="collapse-content"><p id="usageEventEvidenceCoverage"></p><table class="table table-sm"><tbody id="usageEventEvidenceTable"></tbody></table></div></details>
 					<div class="grid grid-cols-1 lg:grid-cols-2 gap-6"><div class="card bg-base-100 border border-base-300 min-w-0"><div class="card-body"><div data-analytics-chart-controls>@analyticsChartHeading("Task runs over time", "Task run starts across the selected date range. Includes unfinished runs; excludes chat activity.")<div class="form-control min-w-0 w-full sm:w-auto"><select id="usageRunModelSelect" aria-label="Task run model" class="select select-bordered select-xs w-full max-w-full sm:min-w-48"><option value="combined">All models combined</option></select></div></div><div class="relative h-64"><canvas id="usageRunHoursChart"></canvas></div></div></div> @analyticsChartCard("Task runs by model", "Number of task runs, including unfinished runs. Chat activity excluded.", "usageRunModelsChart", "h-64")</div>
 				</section>
-			<!-- Chart.js and Custom Script -->
 			<div id="analytics-data" data-project-id={ currentProject.ID } data-workspace-project-id={ layout.WorkspaceProjectID(ctx, currentProject.ID) } class="hidden"></div>
 			<style>
 				[data-analytics-chart-controls] { display:flex; flex-direction:column; align-items:stretch; gap:.75rem; min-width:0; }
@@ -298,7 +297,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 				(function() {
 				window._analyticsGeneration = (window._analyticsGeneration || 0) + 1;
 				const analyticsGeneration = window._analyticsGeneration;
-				// Dispose the previous page before installing its replacement.
                 if (window._analyticsAbortController) window._analyticsAbortController.abort();
                 // Fallback for charts created before a lifecycle controller was installed.
 				if (window._analyticsCharts) {
@@ -804,9 +802,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 										document.querySelectorAll('[data-skill-summary-value]').forEach((node,i)=>{node.textContent=values[i];node.className='text-lg tabular-nums';});
 										renderSkillOutcomeCharts(data.skill_outcomes || []);
 									}
-									if (selectedView === 'usage') {
-										// Usage cards are populated only by the usage response, not the dashboard response.
-									}
 									if (selectedView === 'automations') {
 										renderWorkflowPerformance(data.workflows || []);
 										renderWorkflowDetail(data.workflow_detail || null);
@@ -1001,7 +996,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 										const scroll=document.createElement('div');scroll.className='overflow-x-auto';scroll.setAttribute('data-model-chart-scroll','');
 										plot.parentElement.insertBefore(scroll,plot);scroll.appendChild(plot);
 									}
-									plot.style.minWidth=Math.max(320,supported.length*40+64)+'px';
 									charts[key]=createAnalyticsChart(canvas.getContext('2d'),{
 										type:'bar',data:{labels:supported.map(r=>{const label=modelConfigLabel(r);return label.length>24?label.slice(0,21)+'…':label;}),datasets:[{data:supported.map((_,i)=>valueAt(i)),backgroundColor:supported.map(modelChartColor)}]},
 										plugins:[analyticsBarValues('modelValues',textAt,i=>!available[i])],
@@ -1064,7 +1058,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 								const outcomes=new Map(rows.filter(r=>!r.mixed_models).map(r=>[modelSlotKey(r),r]));
 								const models=modelSlots(rows).map(r=>({...r,goal_achievement:outcomes.get(modelSlotKey(r))?.goal_achievement,merge_completion:outcomes.get(modelSlotKey(r))?.merge_completion}));
 								const canvas=renderChartState('modelOutcomes','modelOutcomesChart',models,'No outcome evidence in this period');if(!canvas)return;
-								canvas.parentElement.style.minWidth=Math.max(320,models.length*40+64)+'px';
 								const values=models.map(r=>Number((r[metric]||{}).denominator)>0?Number(r[metric].percent||0):null);
 								const labels=values.map(v=>v===null?'Unavailable':v.toFixed(1)+'%');
 								charts.modelOutcomes=createAnalyticsChart(canvas.getContext('2d'),{
@@ -1365,26 +1358,11 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 										renderUnderusedSkills(data?.underused || []);
 										renderSkillEventEvidence(data?.evidence || [], data?.evidence_total || 0);
 									}
-								function skillLabel(value) {
-									const text = String(value || 'unknown');
-									return text.length > 34 ? text.slice(0, 31) + '…' : text;
-								}
 								function scopedSkillLabel(value, scope) {
 									const suffix = ' [' + (scope || 'unknown') + ']';
 									const text = String(value || 'unknown');
 									const available = Math.max(1, 34 - suffix.length);
 									return (text.length > available ? text.slice(0, Math.max(1, available - 1)) + '…' : text) + suffix;
-								}
-
-								function skillEventTotals(rows) {
-									return (rows || []).reduce(function(acc, row) {
-										acc.selected += row.selected_count || 0;
-										acc.loaded += row.loaded_count || 0;
-										acc.viewed += row.viewed_count || 0;
-										acc.created += row.created_count || 0;
-										acc.edited += row.edited_count || 0;
-										return acc;
-									}, { selected: 0, loaded: 0, viewed: 0, created: 0, edited: 0 });
 								}
 
 
@@ -1570,22 +1548,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 									return keep;
 								}
 
-							const usageSeriesColors = [
-								'rgb(59, 130, 246)',
-								'rgb(34, 197, 94)',
-								'rgb(251, 146, 60)',
-								'rgb(147, 51, 234)',
-								'rgb(239, 68, 68)',
-								'rgb(20, 184, 166)',
-								'rgb(236, 72, 153)',
-								'rgb(132, 204, 22)'
-							];
-
-							function colorForIndex(index, alpha) {
-								const color = usageSeriesColors[index % usageSeriesColors.length];
-								return color.replace('rgb(', 'rgba(').replace(')', ', ' + alpha + ')');
-							}
-
 							function uniquePeriods(rows) {
 								return Array.from(new Set((rows || []).map(row => row.period))).sort();
 							}
@@ -1609,7 +1571,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 						return seconds + 's';
 					}
 
-					// Utility function to get date range
 					function getDateRange() {
 						const range = document.getElementById('dateRange').value;
 						if (range === 'all') {
@@ -1871,7 +1832,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 									renderTaskRunTrend(data);
 									const canvas=renderChartState('usageRunModels','usageRunModelsChart',rows,'No task runs in this period');
 									if(canvas){
-										canvas.parentElement.style.minWidth=Math.max(320,rows.length*40+64)+'px';
 										if(!canvas.parentElement.parentElement.hasAttribute('data-run-scroll')){const scroll=document.createElement('div');scroll.className='overflow-x-auto';scroll.setAttribute('data-run-scroll','');const plot=canvas.parentElement;plot.parentElement.insertBefore(scroll,plot);scroll.appendChild(plot);}
 										charts.usageRunModels=createAnalyticsChart(canvas.getContext('2d'),{type:'bar',data:{labels:rows.map(modelConfigLabel),datasets:[{data:rows.map(r=>r.runs),backgroundColor:rows.map(modelChartColor)}]},plugins:[analyticsBarValues('usageRunValues',i=>compactChartNumber(rows[i].runs))],options:{layout:{padding:{top:24}},plugins:{legend:{display:false},tooltip:{callbacks:{label:item=>rows[item.dataIndex].runs+' task runs'}}},scales:{y:{beginAtZero:true,grace:'15%',ticks:{precision:0,callback:compactChartNumber}},x:{ticks:{autoSkip:false,maxRotation:45,minRotation:0}}}}});
 									}
@@ -1886,7 +1846,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 									async function loadUsageAnalytics(refreshUsage) {
 										try {
 											const params = usageEvidenceParams();
-											params.set('projection','local');
 										latestUsageAnalytics = await fetchJSON('/api/analytics/usage?' + params.toString());
 										if (selectedView === 'usage') renderUsageAnalytics(latestUsageAnalytics);
 										} catch (e) {
@@ -2074,7 +2033,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 						} catch (e) { console.error('loadSuccessFailureRates:', e); showAnalyticsError(e); }
 					}
 
-					// Load Hourly Trends
 					async function loadHourlyTrends() {
 						try {
 						const { dateFrom, dateTo } = getDateRange();
@@ -2108,7 +2066,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 						} catch (e) { console.error('loadHourlyTrends:', e); showAnalyticsError(e); }
 					}
 
-					// Load Avg Execution Time by Task
 					async function loadAvgTimeByTask() {
 						try {
 							const { dateFrom, dateTo } = getDateRange();
@@ -2148,7 +2105,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 						} catch (e) { console.error('loadAvgTimeByTask:', e); showAnalyticsError(e); }
 					}
 
-					// Load Most Frequent Tasks
 					async function loadMostFrequentTasks() {
 						try {
 							const { dateFrom, dateTo } = getDateRange();
@@ -2175,7 +2131,6 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 							`).join('');						} catch (e) { console.error('loadMostFrequentTasks:', e); showAnalyticsError(e); }
 					}
 
-					// Load Failed Task Patterns
 					async function loadFailedTaskPatterns() {
 						try {
 							const { dateFrom, dateTo } = getDateRange();

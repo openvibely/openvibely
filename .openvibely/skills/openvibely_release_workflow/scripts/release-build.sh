@@ -423,7 +423,6 @@ notarize_macos_binary_archive() {
     # queues macOS submissions so first-time notarization delays do not block later uploads.
 }
 
-MACOS_NOTARY_KEYS=()
 MACOS_NOTARY_IDS=()
 MACOS_NOTARY_NAMES=()
 MACOS_NOTARY_APP_DIRS=()
@@ -472,7 +471,6 @@ use_existing_macos_notarization() {
     [[ -z "$app_dir" || -d "$app_dir" ]] || return 1
     [[ -n "$build_commit" && "$build_commit" == "$BUILD_COMMIT" ]] || return 1
 
-    MACOS_NOTARY_KEYS+=("$key")
     MACOS_NOTARY_IDS+=("$submission_id")
     MACOS_NOTARY_NAMES+=("$name")
     MACOS_NOTARY_APP_DIRS+=("$app_dir")
@@ -500,7 +498,6 @@ queue_macos_notarization() {
     submission_id="$(awk '/^[[:space:]]*id:/ { print $2; exit }' <<< "$output")"
     [[ -n "$submission_id" ]] || fail "Could not parse notarization submission id for $name."
 
-    MACOS_NOTARY_KEYS+=("$key")
     MACOS_NOTARY_IDS+=("$submission_id")
     MACOS_NOTARY_NAMES+=("$name")
     MACOS_NOTARY_APP_DIRS+=("$app_dir")
@@ -809,17 +806,10 @@ package_linux_desktop_tar() {
     log "Created: $artifact"
 }
 
-if [[ "${DRY_RUN:-0}" == "1" ]]; then
-    package_windows_desktop_zip amd64
-    package_windows_desktop_zip arm64
-    package_linux_desktop_tar amd64
-    package_linux_desktop_tar arm64
-else
-    package_windows_desktop_zip amd64
-    package_windows_desktop_zip arm64
-    package_linux_desktop_tar amd64
-    package_linux_desktop_tar arm64
-fi
+package_windows_desktop_zip amd64
+package_windows_desktop_zip arm64
+package_linux_desktop_tar amd64
+package_linux_desktop_tar arm64
 
 wait_for_macos_notarizations
 

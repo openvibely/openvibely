@@ -224,7 +224,6 @@ templ activeColumnContent(tasks []models.Task, projectID string, llmModels []mod
 			}
 		</div>
 	</div>
-	<!-- Queued (includes pending + completed/failed tasks awaiting auto-move) -->
 	<div class="kanban-queue flex flex-col">
 		<h4 class="text-sm font-semibold mb-2 flex-shrink-0">Queued</h4>
 		<div
@@ -234,10 +233,8 @@ templ activeColumnContent(tasks []models.Task, projectID string, llmModels []mod
 			data-category="active"
 			data-project-id={ projectID }
 		>
-			if len(filterPendingTasks(tasks)) > 0 {
-				for _, task := range filterPendingTasks(tasks) {
-					@TaskCard(task, projectID, "active", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates))
-				}
+			for _, task := range filterPendingTasks(tasks) {
+				@TaskCard(task, projectID, "active", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates))
 			}
 		</div>
 	</div>

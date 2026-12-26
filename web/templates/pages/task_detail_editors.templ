@@ -181,7 +181,6 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    requests.abort();
    pickerUI?.dispose();
    if (dialog.open) dialog.close();
-   root.removeEventListener('htmx:beforeCleanupElement', cleanup);
    if (root._taskDetailEditors?.dispose === dispose) delete root._taskDetailEditors;
   }
   function cleanup(event) { if (event.detail?.elt === root || event.target === root) dispose(); }

@@ -220,7 +220,6 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   #desktop-project-titlebar [data-project-selector] { position: relative; margin: 0; padding-left: 7px; width: 37px; flex-shrink: 0; display: flex; flex-direction: row; align-items: center; align-self: center; gap: 0; }
   #desktop-project-titlebar [data-project-selector] > div:first-child { display: none; }
   #desktop-project-titlebar [data-project-selector] .label-text { display: none; }
-	  #desktop-project-titlebar #project-selector-trigger { width: 30px; }
  </style>
 	<header id="desktop-project-titlebar" class="bg-base-300" data-platform={ projectBarPlatform(ctx) } data-pinned-projects={ pinnedProjectJSON(ctx, tabProjects(ctx, projects), uiPreferences(ctx).PinnedProjectIDs) } aria-label="Project title bar">
 			<span class="project-bar-brand">OpenVibely</span>

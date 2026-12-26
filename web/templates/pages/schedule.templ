@@ -37,14 +37,10 @@ func buildTaskOccurrenceMap(tasks []persistence.TaskWithSchedule, startOfWeek ti
 	endOfWeek := startOfWeek.AddDate(0, 0, 6)
 	endOfWeek = time.Date(endOfWeek.Year(), endOfWeek.Month(), endOfWeek.Day(), 23, 59, 59, 0, endOfWeek.Location())
 
-	// Build task occurrence map by date and time
 	tasksByDateTime := make(map[string][]TaskOccurrence)
 	for _, task := range tasks {
 		if task.Schedule != nil {
-			// For recurring tasks, generate all occurrences within the week
 			if task.Schedule.RepeatType != models.RepeatOnce {
-				// Sub-daily schedules (seconds, minutes, hours): add one card per hour
-				// to keep the calendar clean instead of flooding with hundreds of entries.
 				switch task.Schedule.RepeatType {
 				case models.RepeatSeconds, models.RepeatMinutes, models.RepeatHours:
 					addSubDailyOccurrences(tasksByDateTime, task, startOfWeek, endOfWeek)
@@ -60,7 +56,6 @@ func buildTaskOccurrenceMap(tasks []persistence.TaskWithSchedule, startOfWeek ti
 					scheduleTime = task.Schedule.RunAt
 				}
 
-				// Only add if within the week
 				if !scheduleTime.Before(startOfWeek) && !scheduleTime.After(endOfWeek) {
 					// Convert to local time for calendar placement - DB stores UTC but calendar uses local dates/hours
 					localTime := scheduleTime.In(startOfWeek.Location())
@@ -149,7 +144,6 @@ func addSubDailyOccurrences(tasksByDateTime map[string][]TaskOccurrence, task pe
 func buildWeekTimeline(weekOffset int, reference ...time.Time) []WeekDay {
 	startOfWeek := getStartOfWeek(weekOffset, reference...)
 
-	// Build the 7 days of the week
 	var weekDays []WeekDay
 	currentDate := startOfWeek
 
@@ -241,7 +235,6 @@ func getStartOfWeek(weekOffset int, reference ...time.Time) time.Time {
 		startOfWeek = startOfWeek.AddDate(0, 0, -1)
 	}
 	startOfWeek = time.Date(startOfWeek.Year(), startOfWeek.Month(), startOfWeek.Day(), 0, 0, 0, 0, startOfWeek.Location())
-	// Apply week offset
 	return startOfWeek.AddDate(0, 0, weekOffset*7)
 }
 
@@ -404,11 +397,9 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				<div class="relative flex flex-1 flex-col min-h-0">
 					for _, slot := range getTimeSlots() {
 						<div class="grid flex-1 schedule-grid-row last:border-b-0" style="grid-template-columns: 60px repeat(7, 1fr); border-bottom: 1px solid var(--ov-schedule-grid-border);">
-							<!-- Time Label -->
 							<div data-calendar-hour={ fmt.Sprint(slot.Hour) } role="button" tabindex="0" aria-pressed="false" aria-label={ "Select " + slot.Label + " across displayed dates" } class="py-1 px-2 text-[10px] font-medium text-right bg-base-200 schedule-time-label" style="border-right: 1px solid var(--ov-schedule-grid-border);">
 								{ slot.Label }
 							</div>
-							<!-- Day Columns -->
 							for _, day := range weekData.WeekDays {
                                 {{ hourInterval := scheduleHourInterval(day.Date, slot.Hour) }}
 								<div
@@ -537,7 +528,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 		@DestructiveConfirmDialog("delete_schedule_confirm_modal", "Close delete schedule confirmation", "Delete Schedule", "Are you sure you want to delete the schedule for ", "delete_schedule_confirm_name", "", "? This action cannot be undone.", templ.ComponentScript{Call: "delete_schedule_confirm_modal.close()"}, templ.ComponentScript{Call: "confirmDeleteSchedule()"}) {
 			The task will remain, but it will no longer run on this schedule.
 		}
-		<!-- New Scheduled Task Dialog -->
 		<dialog id="new_scheduled_task_modal" class="modal">
 			<div class="modal-box">
 				@ModalCloseButton("new_scheduled_task_modal", "Close new scheduled task dialog")
@@ -611,7 +601,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 						</div>
 					</div>
 					@TaskGitForm(&models.Task{ProjectID:projectID(currentProject)})
-<!-- Schedule Configuration -->
 					<div class="divider text-xs opacity-60">Schedule Configuration</div>
 					<div>
       @scheduleFields(models.Schedule{RepeatType:models.RepeatDaily,RepeatInterval:1},"sched",true)
@@ -796,7 +785,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 								}, {signal: signal});
 							})();
 
-				// New Scheduled Task modal logic
 				function openNewScheduledTaskModal() {
 					const modal = document.getElementById('new_scheduled_task_modal');
 					if (!modal) return;
@@ -847,7 +835,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				});
 			}
 
-			// Clear error on typing in scheduled task title
 			document.getElementById('sched-task-title-input')?.addEventListener('input', function() {
 				const titleError = document.getElementById('sched-title-error');
 				if (titleError && !titleError.classList.contains('hidden')) {
@@ -875,7 +862,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 			var draggedScheduleId = null;
 			var draggedScheduleIds = [];
 			var selectedScheduleCards = new Set();
-			var draggedTaskId = null;
 			var draggedHasSchedule = false;
 			// Flag to suppress click events that fire after short drags.
 			// Browsers may fire click after a very short drag (e.g. adjacent slot),
@@ -915,7 +901,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 			window.handleScheduleSelect = handleScheduleSelect;
 
 			function openTaskDialog(taskId) {
-				// Only navigate if not dragging and not just finished dragging
 				if (!draggedScheduleId && !_schedDragActive) {
 					var scheduleRoot = document.getElementById('schedule-content');
 					var projectId = scheduleRoot ? (scheduleRoot.dataset.projectId || '') : '';
@@ -997,7 +982,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					_schedulePointerDrag = null;
 					draggedScheduleId = null;
 					draggedScheduleIds = [];
-					draggedTaskId = null;
 					draggedHasSchedule = false;
 					_dragSourceHour = null;
 					_dragSourceDate = null;
@@ -1011,7 +995,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					if (window.clearScheduleDates) window.clearScheduleDates();
 					var card = state.card;
 					draggedScheduleId = card.dataset.scheduleId;
-					draggedTaskId = card.dataset.taskId;
 					draggedHasSchedule = card.dataset.hasSchedule === 'true';
 					if (selectedScheduleCards.has(card) && selectedScheduleCards.size > 1) {
 						state.dragCards = Array.from(selectedScheduleCards);
@@ -1166,7 +1149,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					return;
 				}
 				if (newDate && newHour) {
-					// Send reschedule request
 					var formData = new FormData();
 					formData.append('calendar_timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
  formData.append('new_date', newDate);
@@ -1191,7 +1173,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 
 				resetSchedulePointerDrag();
 			}
-			// Current time timeline indicator
 			function updateNowIndicator() {
 				const timelineBefore = document.getElementById('timeline-before');
 				const timelineCurrent = document.getElementById('timeline-current');
@@ -1257,7 +1238,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				const currentHour = now.getHours();
 				const currentMinute = now.getMinutes();
 
-				// Find all day columns
 				const dayCells = calendar.querySelectorAll('[data-date]');
 				if (dayCells.length === 0) {
 					timelineBefore.classList.add('hidden');
@@ -1265,7 +1245,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					return;
 				}
 
-				// Build list of unique dates in order
 				const uniqueDates = [];
 				const dateSet = new Set();
 				dayCells.forEach(cell => {
@@ -1276,21 +1255,17 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					}
 				});
 
-				// Find which column is today
 				const todayColumnIndex = uniqueDates.indexOf(todayStr);
 
 				// Calculate vertical position based on current time
 				// Each hour row is the same height, so find the hour's row
 				const hourRows = document.querySelectorAll('[data-hour]');
 				let currentHourRow = null;
-				let nextHourRow = null;
 
 				hourRows.forEach(row => {
 					const hour = parseInt(row.getAttribute('data-hour'));
 					if (hour === currentHour) {
 						currentHourRow = row;
-					} else if (hour === currentHour + 1) {
-						nextHourRow = row;
 					}
 				});
 
@@ -1300,32 +1275,25 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					return;
 				}
 
-				// Calculate precise vertical position within the hour
 				const rowRect = currentHourRow.getBoundingClientRect();
 				const containerRect = currentHourRow.closest('.relative').getBoundingClientRect();
 				const rowTop = rowRect.top - containerRect.top;
 
-				// Position based on minutes within the hour (0-60 minutes)
 				const minuteOffset = (currentMinute / 60) * rowRect.height;
 				const topPosition = rowTop + minuteOffset;
 
-				// Calculate actual column widths based on the grid
-				// Find the time column element to get its actual width
 				const timeColumn = document.querySelector('.schedule-grid-row .schedule-time-label');
 				if (!timeColumn) return;
 
 				const timeColumnRect = timeColumn.getBoundingClientRect();
 				const containerWidth = containerRect.width;
 
-				// Calculate the width of each day column
 				const remainingWidth = containerWidth - timeColumnRect.width;
 				const dayColumnWidth = remainingWidth / 7;
 
-				// Convert to percentages
 				const timeColumnWidthPct = (timeColumnRect.width / containerWidth) * 100;
 				const dayColumnWidthPct = (dayColumnWidth / containerWidth) * 100;
 
-				// Calculate horizontal positions
 				// Start after the time column
 				const firstDayLeft = timeColumnWidthPct;
 
@@ -1372,7 +1340,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				}
 			}
 
-			// Scroll to current time indicator
 			function scrollToNowIndicator(shouldScroll) {
 				const container = document.getElementById('schedule-timeline-container');
 				if (!container) {
@@ -1384,7 +1351,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				const currentHour = now.getHours();
 				const currentMinute = now.getMinutes();
 
-				// Find the current hour row
 				const hourRows = document.querySelectorAll('[data-hour]');
 				let currentHourRow = null;
 
@@ -1402,30 +1368,24 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					return;
 				}
 
-				// Only scroll if shouldScroll is true
 				if (shouldScroll) {
-					// Calculate precise vertical position within the hour
 					const rowRect = currentHourRow.getBoundingClientRect();
 					const containerRect = currentHourRow.closest('.relative').getBoundingClientRect();
 					const rowTop = rowRect.top - containerRect.top;
 
-					// Position based on minutes within the hour (0-60 minutes)
 					const minuteOffset = (currentMinute / 60) * rowRect.height;
 					const topPosition = rowTop + minuteOffset;
 
 					// Center the current time in the viewport
-					// Subtract half the container height to center it
 					const containerHeight = container.clientHeight;
 					const scrollPosition = topPosition - (containerHeight / 2);
 
-					// Instant scroll to position (no animation)
 					container.scrollTo({
 						top: Math.max(0, scrollPosition),
 						behavior: 'instant'
 					});
 				}
 
-				// Make container visible after scrolling
 				container.classList.remove('opacity-0');
 				container.classList.add('opacity-100');
 			}
@@ -1486,7 +1446,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 			if (!window._schedLoadRegistered) {
 				window._schedLoadRegistered = true;
 				document.addEventListener('htmx:load', function(event) {
-					// Check if the loaded content is or contains the schedule timeline
 					var elt = event.detail.elt;
 					if (!elt) return;
 					var isSchedule = (elt.id === 'schedule-content') ||

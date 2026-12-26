@@ -185,12 +185,10 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-computer") } class={ "task-tab-panel flex-1 min-h-0", templ.KV("hidden", defaultTab != "computer") }>
  @ProjectComputerContent(task.ProjectID, task.ID)
  </div>
-		<!-- Tab: Details -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-details") } class={ "task-tab-panel task-details-scroll-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "details") }>
 			<div class="flex flex-col min-w-0 flex-1 min-h-0 overflow-hidden">
 				<div class="flex flex-col gap-2 flex-1 min-h-0">
 
- <!-- View Mode -->
 						<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-view") } class="flex-1 overflow-y-auto min-h-0 pr-1">
 								@TaskDetailMetricsWithGoal(task, taskExecutionMetricsValue(metrics), agents, taskAgentLabelFromDefinitions(task, agentDefs),goal)
 						<div class="task-git-group">
@@ -214,7 +212,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						<template data-worktree-template>
 							@worktreeInfoPanel(&models.Task{ID: task.ID}, true)
 						</template>
-						<!-- Delete Confirmation Modal -->
 						<dialog id={ components.TaskPaneDOMID(ctx, task.ID, "delete-task-modal") } class="modal">
 							<div class="modal-box">
 								@ModalCloseButton("this.closest('dialog')", "Close delete task confirmation")
@@ -254,7 +251,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								})();
 							</script>
 						</div>
-					<!-- Edit Form -->
 					<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-edit") } class="hidden flex-1 overflow-y-auto min-h-0">
 						<form
 							method="post"
@@ -439,7 +435,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								</div>
 							}
 							@TaskGitForm(task)
-<!-- Attachments Section -->
 							<div class="form-control mb-4">
 								<label class="label">
 									<span class="label-text">Attachments</span>
@@ -519,17 +514,13 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				</div>
 			</div>
 		</div>
-		<!-- End Tab: Details -->
         <div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-schedules") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "schedules") }>
             @TaskSchedulePanel(task, schedules)
         </div>
-		<!-- Tab: Workflow -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-chaining") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "chaining") }>
             @SwarmWorkflowSection(task)
             @TaskChainPanel(task, agents)
 		</div>
-		<!-- End Tab: Workflow -->
-		<!-- Tab: Attachments -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-attachments") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "attachments") }>
 			<div class="flex flex-col min-w-0">
 				<div class="flex flex-col gap-2 flex-1">
@@ -537,7 +528,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				</div>
 			</div>
 		</div>
-		<!-- End Tab: Attachments -->
 			<!-- Tab: Lifecycle (runbook §Rollout step 17) -->
 			<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-lifecycle") } class={ "task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "lifecycle") }>
 				<div class="flex flex-col min-w-0 flex-1 min-h-0">
@@ -604,7 +594,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									initialized: false,
 									olderCursor: '',
 									olderHasMore: false,
-									loadedOlder: false,
 									olderLoading: false,
 										olderError: '',
 										newerLoading: false,
@@ -1098,7 +1087,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									state.records = Object.create(null);
 									state.order = [];
 									state.gaps = [];
-									state.loadedOlder = false;
 									state.olderCursor = '';
 									state.olderHasMore = false;
 								} else if (firstLoad || wasEmpty) {
@@ -1106,7 +1094,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									state.order = [];
 								}
 								mergeRows(state, page.items);
-								mergeRows(state, result.gapRows);
 								mergeRows(state, result.rows);
 								Object.keys(result.pageIDs).forEach(function(executionID) { delete state.refreshExecutionIDs[executionID]; });
 								result.executionIDs.forEach(function(executionID) { delete state.refreshExecutionIDs[executionID]; });
@@ -1144,11 +1131,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							var state = getState(taskID, projectID);
 							if (!state.initialized || !state.olderHasMore || hasActiveLifecycleRequest(state)) return Promise.resolve();
 							var cursor = state.olderCursor;
-							if (!cursor) {
-								state.olderHasMore = false;
-								renderState(state, container, true);
-								return Promise.resolve();
-							}
 							var version = state.requestVersion;
 							var requestID = ++state.requestSerial;
 							state.olderRequestID = requestID;
@@ -1158,7 +1140,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							return fetchPage(taskID, projectID, 'older', cursor).then(function(page) {
 								if (!requestIsCurrent(state, container, version, requestID, 'older')) return;
 								mergeRows(state, page.items);
-								state.loadedOlder = true;
 								state.olderCursor = page.nextCursor || '';
 								state.olderHasMore = page.hasMore && page.items.length > 0;
 								state.olderLoading = false;
@@ -1414,7 +1395,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							var target = event && event.detail && event.detail.target;
 							if (!target) return;
 							if (event.detail.shouldSwap !== false && (target === root || target.contains(root))) {
-								rememberAllScroll();
 								cleanup();
 							}
 						}
@@ -1443,10 +1423,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							root.removeEventListener('task-pane-connected', handleLiveConnected);
 							document.body && document.body.removeEventListener('htmx:beforeSwap', handleBeforeSwap);
 							ownedStates.forEach(function(state) {
-								if (state.liveTimer) {
-									clearTimeout(state.liveTimer);
-									state.liveTimer = null;
-								}
 								if (state.newerLiveTimer) {
 									clearTimeout(state.newerLiveTimer);
 									state.newerLiveTimer = null;
@@ -1507,9 +1483,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				})();
 				</script>
 			</div>
-			<!-- End Tab: Lifecycle -->
 			}
-		<!-- Tab: Changes -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-changes") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "changes") }>
 			<div
 				id={ components.TaskPaneDOMID(ctx, task.ID, "changes-content") }
@@ -1537,8 +1511,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				}
 			</div>
 		</div>
-		<!-- End Tab: Changes -->
-		<!-- Tab: Thread -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-chat") } class={ "task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab == "changes") }>
 			<div
 				id={ components.TaskPaneDOMID(ctx, task.ID, "thread-content") }
@@ -1560,7 +1532,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                 }
 			</div>
 		</div>
-		<!-- End Tab: Thread -->
 		</div>
 
 		<script>
@@ -1736,10 +1707,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 
 				if (data.type === 'diff_snapshot') {
 					taskPageRoot._taskPageAdapter.updateDiff();
-					return;
-				}
-				if (data.type === 'file_modified') {
-					console.log('File modified:', data.file_path, 'via', data.tool_name);
 				}
 			}
 
@@ -1750,12 +1717,10 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				if (_fileChangesListening && _fileChangesTaskId === taskId) return;
 				_fileChangesTaskId = taskId;
 				_fileChangesListening = true;
-				console.log('File changes live listener active for task:', taskId);
 			}
 
 			function _stopFileChangesSSE() {
 				_fileChangesListening = false;
-				console.log('File changes live listener paused');
 			}
 
 				function _computeDiffFingerprint(container) {
@@ -1919,7 +1884,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                 }
 			}
 
-				// Start SSE if changes tab is active on page load and task is running/queued
 				(function() {
 					setTimeout(function() {
 						if (pageElement('thread-content')) {

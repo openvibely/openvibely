@@ -225,7 +225,6 @@ func TestConcurrentFlow(t *testing.T) {
 	// Keep this growing-history comparison out of compaction. Both revisions
 	// receive exactly the same explicit budget; compaction has a separate harness.
 	if profile != "compaction" {
-		require.NotEqual(t, "compaction", profile)
 		agent.ContextWindow, agent.ProviderContextWindow, agent.CompactionThreshold = 2000000, 2000000, 1500000
 	}
 	require.NoError(t, stores.LLMConfigs.Create(ctx, &agent))
@@ -426,9 +425,6 @@ func TestConcurrentFlow(t *testing.T) {
 			}
 		}
 		appFlowJSON(t, filepath.Join(dir, fmt.Sprintf("samples-%d.json", turn)), samples)
-		if after.HeapAlloc > peak {
-			peak = after.HeapAlloc
-		}
 		var count int
 		require.NoError(t, conns.Reader.QueryRow("SELECT count(*) FROM executions WHERE status='completed'").Scan(&count))
 		require.Equal(t, (turn+1)*workers, count)
@@ -462,7 +458,6 @@ func TestConcurrentFlow(t *testing.T) {
 			}
 		}
 	}
-	appFlowJSON(t, filepath.Join(dir, "turns.json"), rows)
 	markPhase("final-gc")
 	runtime.GC()
 	runtime.GC()
