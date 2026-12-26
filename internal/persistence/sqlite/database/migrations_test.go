@@ -25,6 +25,9 @@ func openMigrationTestDB(tb testing.TB, dbPath string) *sql.DB {
 	db.SetMaxOpenConns(1)
 	for _, pragma := range []string{
 		"PRAGMA journal_mode=WAL",
+		// These disposable fixtures test schema changes and rollback, not
+		// power loss. Sync at WAL checkpoints instead of after each migration.
+		"PRAGMA synchronous=NORMAL",
 		"PRAGMA foreign_keys=ON",
 		"PRAGMA busy_timeout=5000",
 	} {
