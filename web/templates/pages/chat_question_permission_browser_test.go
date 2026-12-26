@@ -50,6 +50,8 @@ func TestBrowserFunctional_ChatQuestionKeyboardAdvance(t *testing.T) {
 			}
 			option('Tests').click();
 			if (card.dataset.currentQuestionIndex !== '0') return 'missing pointer feedback';
+			option('Tests').click();
+			if (card.dataset.currentQuestionIndex !== '0') return 'double click skipped feedback';
 			press(option('Docs'), 'Enter');
 			if (card.dataset.currentQuestionIndex !== '1' || document.activeElement !== option('All')) return 'missing focus';
 			press(document.activeElement, 'Enter', true);
@@ -58,6 +60,11 @@ func TestBrowserFunctional_ChatQuestionKeyboardAdvance(t *testing.T) {
 			press(option('Focused'), ' ');
 			if (submit.disabled || card.dataset.submitted || window.chatInputRequestAnswers(card).map(a => a.label).join() !== 'Docs,Focused') return 'wrong answers';
 			card.querySelector('[data-chat-input-nav="previous"]').click();
+			option('Docs').click();
+			if (card.dataset.currentQuestionIndex !== '1' || option('Focused').getAttribute('aria-pressed') !== 'true' || card.dataset.submitted) return 'review did not return to saved answer';
+			card.querySelector('[data-chat-input-nav="previous"]').click();
+			option('Tests').click();
+			if (card.dataset.currentQuestionIndex !== '0') return 'changed answer skipped feedback';
 			press(card.querySelector('[data-chat-input-custom-option]'), 'Enter');
 			await new Promise(resolve => setTimeout(resolve, 350));
 			if (!document.activeElement.matches('[data-chat-input-custom-answer]') || card.dataset.currentQuestionIndex !== '0') return 'custom answer skipped';

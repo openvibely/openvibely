@@ -23,6 +23,7 @@
     if (!card) return;
     // An earlier pointer selection must not advance after keyboard navigation.
     clearTimeout(card._chatInputAdvanceTimer);
+    card._chatInputAdvanceTimer = null;
     var groups = Array.prototype.slice.call(card.querySelectorAll('[data-chat-input-question-index]'));
     if (!groups.length) return;
     var nextIndex = Math.max(0, Math.min(Number(index) || 0, groups.length - 1));
@@ -130,6 +131,9 @@
     var fieldset = button.closest('[data-chat-input-question-id]');
     if (!card || !fieldset || card.getAttribute('data-completed') === 'true' || card.getAttribute('data-submitted') === 'true') return;
     var isCustom = button.hasAttribute('data-chat-input-custom-option');
+    // When reviewing an earlier answer its highlight is already visible.
+    // Keep the original feedback delay for a new selection or double-click.
+    var reconfirm = !card._chatInputAdvanceTimer && button.getAttribute('aria-pressed') === 'true';
     markChatInputSelection(fieldset, button);
                             if (fieldset.dataset.chatInputQuestionKind === 'projects') {
                                 showChatInputQuestion(card, Number(card.dataset.currentQuestionIndex || 0));
@@ -142,8 +146,9 @@
     var next = card.querySelector('[data-chat-input-question-index="' + (currentIndex + 1) + '"]');
     // Keep pointer feedback visible. For keyboard answers, move focus
     // immediately so the next Tab lands in the new question.
-    if (fromKeyboard && next && !isCustom) {
+    if ((fromKeyboard || reconfirm) && next && !isCustom) {
       showChatInputQuestion(card, currentIndex + 1);
+      if (!fromKeyboard) return;
       var option = next.querySelector('[data-chat-input-option][aria-pressed="true"]') || next.querySelector('[data-chat-input-option]');
       if (option) option.focus();
       return;
