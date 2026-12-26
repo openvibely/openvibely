@@ -83,7 +83,7 @@ func scanTaskThreadExecutionRow(scanner interface {
 }
 
 func (r *ExecutionRepo) ListByTask(ctx context.Context, taskID string) ([]models.Execution, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+
 		`SELECT `+modelHistoryQuery(ctx, executionSelectColumnsLight, false)+` FROM executions WHERE task_id = ? ORDER BY started_at DESC`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("listing executions: %w", err)
@@ -97,7 +97,7 @@ func (r *ExecutionRepo) GetTaskExecutionMetrics(ctx context.Context, taskID stri
 	var metrics models.TaskExecutionMetrics
 	var latestStarted sql.NullTime
 	var latestDuration sql.NullInt64
-	err := r.db.QueryRowContext(ctx, taskExecutionMetricsSQL, taskID, taskID).Scan(&latestStarted, &latestDuration)
+	err := r.db.QueryRowContext(ctx, executionReadScope(ctx)+taskExecutionMetricsSQL, taskID, taskID).Scan(&latestStarted, &latestDuration)
 	if err != nil {
 		return metrics, fmt.Errorf("getting task execution metrics: %w", err)
 	}
@@ -122,7 +122,7 @@ func (r *ExecutionRepo) ListByTaskIDs(ctx context.Context, taskIDs []string) (ma
 		placeholders[i] = "?"
 		args[i] = id
 	}
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+
 		`SELECT `+executionSelectColumnsLight+` FROM executions WHERE task_id IN (`+strings.Join(placeholders, ",")+`) ORDER BY started_at DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("batch listing executions: %w", err)
@@ -141,7 +141,7 @@ func (r *ExecutionRepo) ListByTaskIDs(ctx context.Context, taskIDs []string) (ma
 }
 
 func (r *ExecutionRepo) ListByProject(ctx context.Context, projectID string, limit int) ([]models.Execution, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+
 		`SELECT `+executionSelectColumnsAliasLight+`
 		 FROM executions e
 		 JOIN tasks t ON t.id = e.task_id
@@ -183,7 +183,7 @@ func (r *ExecutionRepo) GetByID(ctx context.Context, id string) (*models.Executi
 // the newest execution included in the task cancellation snapshot.
 func (r *ExecutionRepo) IsTaskExecutionAtHistoryCutoff(ctx context.Context, taskID, execID string, cutoff int64) (bool, error) {
 	var matches bool
-	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (
+	err := r.db.QueryRowContext(ctx, executionReadScope(ctx)+`SELECT EXISTS (
 		SELECT 1 FROM executions
 		WHERE task_id = ? AND id = ? AND history_order = ?
 	)`, taskID, execID, cutoff).Scan(&matches)
@@ -198,7 +198,7 @@ func (r *ExecutionRepo) IsTaskExecutionAtHistoryCutoff(ctx context.Context, task
 // reasoning, diff, timestamps, and other execution-detail payloads.
 func (r *ExecutionRepo) GetAPIChatStatusByID(ctx context.Context, id string) (*models.Execution, error) {
 	var e models.Execution
-	err := r.db.QueryRowContext(ctx, apiChatExecutionStatusSQL, id).Scan(
+	err := r.db.QueryRowContext(ctx, executionReadScope(ctx)+apiChatExecutionStatusSQL, id).Scan(
 		&e.ID, &e.Status, &e.Output, &e.ErrorMessage, &e.TokensUsed, &e.DurationMs)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -225,7 +225,7 @@ func (r *ExecutionRepo) GetByIDForProject(ctx context.Context, id, projectID str
 }
 
 func (r *ExecutionRepo) GetLatestCompletedByTask(ctx context.Context, taskID string) (*models.Execution, error) {
-	e, err := scanExecutionRow(r.db.QueryRowContext(ctx,
+	e, err := scanExecutionRow(r.db.QueryRowContext(ctx, executionReadScope(ctx)+
 		`SELECT `+executionSelectColumns+` FROM executions WHERE task_id = ? AND status = ? ORDER BY completed_at DESC, started_at DESC, rowid DESC LIMIT 1`,
 		taskID, models.ExecCompleted))
 	if err == sql.ErrNoRows {
@@ -246,7 +246,7 @@ func (r *ExecutionRepo) Create(ctx context.Context, e *models.Execution) error {
 	_, identified := models.PrincipalFromContext(ctx)
 	_, slack := models.SlackIngressIdentityFromContext(ctx)
 	_, discord := models.DiscordIngressIdentityFromContext(ctx)
-	if e.IsFollowup || identified || slack || discord || persistence.ChatAdmissionProject(ctx) != "" {
+	if e.IsFollowup || !persistence.ServerMaintenance(ctx) || slack || discord || persistence.ChatAdmissionProject(ctx) != "" {
 		return withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 			if err := createIdentifiedExecution(ctx, exec, e); err != nil {
 				return err
@@ -375,6 +375,12 @@ func createExecutionWithExecutor(ctx context.Context, exec sqlExecutor, e *model
 			return &persistence.ChatBusyError{}
 		}
 	}
+	if err := requireTaskEdit(ctx, exec, e.TaskID, false); err != nil {
+		return err
+	}
+	if err := requireOwnedModel(ctx, exec, &e.AgentConfigID); err != nil {
+		return err
+	}
 	if err := resolveExecutionAuthor(ctx, exec, e); err != nil {
 		return err
 	}
@@ -399,7 +405,10 @@ func createExecutionWithExecutor(ctx context.Context, exec sqlExecutor, e *model
 // CancelQueuedOrdinaryByTaskReturningIDs reports only executions changed by this write.
 func (r *ExecutionRepo) CancelQueuedOrdinaryByTaskReturningIDs(ctx context.Context, taskID, message string) ([]string, error) {
 	var ids []string
-	err := withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {
+	err := withImmediateTx(ctx, r.db, func(conn sqlExecutor) error {
+		if err := requireTaskEdit(ctx, conn, taskID, false); err != nil {
+			return err
+		}
 		rows, err := conn.QueryContext(ctx, `UPDATE executions SET status = 'cancelled', error_message = ?, completed_at = datetime('now')
    WHERE task_id = ? AND status = 'queued' AND is_followup = 0 AND dispatch_id IS NULL RETURNING id`, message, taskID)
 		if err != nil {
@@ -444,6 +453,8 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 			if _, err := authorizeExecutionActor(ctx, tx, taskID, userID); err != nil {
 				return err
 			}
+		} else if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+			return err
 		}
 		// Validate the queued continuation's goal identity, not its status.
 		// Pausing only gates the end-of-task Goal Agent hook.
@@ -602,12 +613,37 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 }
 
 func (r *ExecutionRepo) SetAgentConfigIfEmpty(ctx context.Context, id, agentConfigID string) error {
-	_, err := execBoundSQLite(ctx, r.db, `UPDATE executions SET agent_config_id = NULLIF(?, '')
-		WHERE id = ? AND (agent_config_id IS NULL OR agent_config_id = '')`, agentConfigID, id)
-	if err != nil {
-		return fmt.Errorf("updating execution agent config: %w", err)
-	}
-	return nil
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
+		}
+		// Even server maintenance must use a model owned by the execution's organization.
+		if agentConfigID != "" {
+			var owned bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+				LEFT JOIN project_organizations p ON p.project_id=t.project_id
+				JOIN agent_configs a ON a.org_id=CASE WHEN t.project_id='__all_projects__' THEN t.chat_org_id ELSE p.org_id END
+				WHERE e.id=? AND a.id=?)`, id, agentConfigID).Scan(&owned)
+			if err != nil {
+				return err
+			}
+			if !owned {
+				return persistence.ErrProjectDenied
+			}
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE executions SET agent_config_id = NULLIF(?, '')
+			WHERE id = ? AND (agent_config_id IS NULL OR agent_config_id = '')`, agentConfigID, id)
+		if err != nil {
+			return fmt.Errorf("updating execution agent config: %w", err)
+		}
+		return nil
+	})
+}
+
+func executionAccessPredicate(ctx context.Context, edit bool) string {
+	return `EXISTS (SELECT 1 FROM tasks t WHERE t.id=executions.task_id AND ` +
+		scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", edit) + `)`
 }
 
 func (r *ExecutionRepo) ReplaceReasoningReplay(ctx context.Context, id, reasoningContent string, messages []models.ExecutionReplayMessage) error {
@@ -617,9 +653,15 @@ func (r *ExecutionRepo) ReplaceReasoningReplay(ctx context.Context, id, reasonin
 	}
 	defer cleanup()
 
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE executions SET reasoning_content = ? WHERE id = ?`, reasoningContent, id); err != nil {
+	result, err := tx.ExecContext(ctx,
+		`UPDATE executions SET reasoning_content = ? WHERE id = ? AND `+executionAccessPredicate(ctx, true), reasoningContent, id)
+	if err != nil {
 		return fmt.Errorf("updating execution reasoning content: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return persistence.ErrProjectDenied
 	}
 	if err := replaceExecutionReplayMessages(ctx, tx, id, messages); err != nil {
 		return err
@@ -638,7 +680,7 @@ func (r *ExecutionRepo) ReasoningContentByIDs(ctx context.Context, ids []string)
 	}
 
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, COALESCE(reasoning_content, '') FROM executions WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+		`SELECT id, COALESCE(reasoning_content, '') FROM executions WHERE id IN (`+strings.Join(placeholders, ",")+`) AND `+executionAccessPredicate(ctx, false), args...)
 	if err != nil {
 		return nil, fmt.Errorf("loading execution reasoning content: %w", err)
 	}
@@ -678,9 +720,20 @@ func uniqueExecutionIDArgs(ids []string) ([]string, []interface{}) {
 	return placeholders, args
 }
 
+func requireExecutionEdit(ctx context.Context, tx sqlExecutor, id string) error {
+	var taskID string
+	if err := tx.QueryRowContext(ctx, `SELECT task_id FROM executions WHERE id=?`, id).Scan(&taskID); err != nil {
+		return err
+	}
+	return requireTaskEdit(ctx, tx, taskID, false)
+}
+
 func (r *ExecutionRepo) Complete(ctx context.Context, id string, status models.ExecutionStatus, output, errMsg string, tokensUsed int, durationMs int64) error {
 	// An empty result preserves the already-persisted structured display items.
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE executions SET status = ?, error_message = ?,
 			 tokens_used = ?, duration_ms = ?, completed_at = datetime('now')
@@ -765,7 +818,10 @@ func (r *ExecutionRepo) TaskExecutionHistoryCutoff(ctx context.Context, taskID s
 
 func (r *ExecutionRepo) CancelActiveByTaskThroughHistoryOrderReturningIDs(ctx context.Context, taskID string, cutoff int64) ([]string, error) {
 	var ids []string
-	err := withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {
+	err := withImmediateTx(ctx, r.db, func(conn sqlExecutor) error {
+		if err := requireTaskEdit(ctx, conn, taskID, false); err != nil {
+			return err
+		}
 		rows, err := conn.QueryContext(ctx,
 			`UPDATE executions
 				 SET status = ?, error_message = 'cancelled', completed_at = datetime('now')
@@ -807,7 +863,7 @@ func (r *ExecutionRepo) SuccessCompletionReadiness(ctx context.Context, id strin
 		SELECT 1 FROM thread_inputs
 		WHERE run_execution_id = executions.id AND turn_id = executions.id
 		  AND input_mode = 'steering' AND input_status = 'pending'
-	) WHERE id = ? AND status = 'running' RETURNING steering_closed`, id).Scan(&closed)
+	) WHERE id = ? AND status = 'running' AND `+executionAccessPredicate(ctx, true)+` RETURNING steering_closed`, id).Scan(&closed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return persistence.CompleteSuccessAlreadyTerminal, nil
 	}
@@ -824,6 +880,12 @@ func (r *ExecutionRepo) completeSuccessIfNoPendingSteering(ctx context.Context, 
 	// Preserve streamed items when no complete provider output was supplied.
 	var changed int64
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
 		result, err := tx.ExecContext(ctx,
 			`UPDATE executions SET status = ?, error_message = '',
 			 tokens_used = ?, duration_ms = ?, completed_at = datetime('now')
@@ -996,7 +1058,7 @@ func (r *ExecutionRepo) RecoverStaleRunningTaskExecutions(ctx context.Context) (
 	staleTaskPredicate := `
 			t.category != 'chat'
 			AND (t.status NOT IN ('queued', 'running')
-			     OR t.category NOT IN ('active', 'scheduled', 'page_chat'))`
+			     OR t.category NOT IN ('active', 'scheduled', 'page_chat')) AND ` + scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)
 	if _, err := execBoundSQLite(ctx, r.db, `
 		UPDATE thread_inputs
 		SET input_mode = 'queued', turn_id = NULL, expected_turn_id = NULL, updated_at = datetime('now')
@@ -1066,6 +1128,7 @@ func (r *ExecutionRepo) findActiveTaskExecution(ctx context.Context, taskID, exc
 			 FROM executions e
 			 JOIN tasks t ON t.id = e.task_id
 			 WHERE e.task_id = ? AND e.id != ? AND e.status = 'running'
+			   AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`
 			   AND `+categoryPredicate+` AND t.status IN ('queued', 'running')
 			 ORDER BY e.started_at DESC, e.rowid DESC LIMIT 1`, taskID, excludeExecID))
 	if err == sql.ErrNoRows {
@@ -1101,6 +1164,7 @@ func (r *ExecutionRepo) hasActiveTaskExecution(ctx context.Context, taskID, excl
 			 FROM executions e
 			 JOIN tasks t ON t.id = e.task_id
 			 WHERE e.task_id = ? AND e.id != ? AND e.status = 'running'
+			   AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`
 			   AND `+categoryPredicate+` AND t.status IN ('queued', 'running')`, taskID, excludeExecID).Scan(&count)
 	if err != nil {
 		return false, fmt.Errorf("checking active task execution: %w", err)
@@ -1132,6 +1196,15 @@ func (r *ExecutionRepo) SaveInTurnCompactionCheckpoint(ctx context.Context, chec
 		return fmt.Errorf("in-turn compaction requires its source execution and strategy")
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var matches bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+            SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+            WHERE e.id=? AND `+checkpointSourceTask(ctx, checkpoint)+`)`, checkpoint.SourceExecutionID).Scan(&matches); err != nil {
+			return err
+		}
+		if !matches {
+			return persistence.ErrProjectDenied
+		}
 		if err := upsertChatCompactionCheckpoint(ctx, tx, checkpoint); err != nil {
 			return err
 		}
@@ -1180,7 +1253,7 @@ func (r *ExecutionRepo) ListEmailChatHistory(ctx context.Context, projectID, ses
 	if limit <= 0 {
 		return []models.Execution{}, nil
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+modelHistoryQuery(ctx, executionSelectColumnsAliasLight, true)+`
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+`SELECT `+modelHistoryQuery(ctx, executionSelectColumnsAliasLight, true)+`
 		 FROM executions e
 		 JOIN tasks t ON t.id = e.task_id
 		 JOIN email_task_context etc ON etc.task_id = t.id
@@ -1235,7 +1308,7 @@ func chatHistoryPageSQL(projectID, beforeExecID string, limit int) (string, []in
 // selecting any execution payload columns.
 func (r *ExecutionRepo) CountByTask(ctx context.Context, taskID string) (int, error) {
 	var total int
-	if err := r.db.QueryRowContext(ctx, taskExecutionCountSQL, taskID).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, executionReadScope(ctx)+taskExecutionCountSQL, taskID).Scan(&total); err != nil {
 		return 0, fmt.Errorf("counting task executions: %w", err)
 	}
 	return total, nil
@@ -1251,7 +1324,7 @@ func (r *ExecutionRepo) ListByTaskChronologicalPage(ctx context.Context, taskID 
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := r.db.QueryContext(ctx, taskExecutionChronologicalPageSQL, taskID, limit, offset)
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+taskExecutionChronologicalPageSQL, taskID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("listing executions chronological page: %w", err)
 	}
@@ -1277,7 +1350,7 @@ func scanTaskThreadExecutions(rows *sql.Rows, capacity int) ([]models.Execution,
 
 // ListByTaskChronological returns all executions for a task ordered chronologically (oldest first).
 func (r *ExecutionRepo) ListByTaskChronological(ctx context.Context, taskID string) ([]models.Execution, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+
 		`SELECT `+modelHistoryQuery(ctx, executionSelectColumnsLight, false)+` FROM executions WHERE task_id = ? ORDER BY started_at ASC, rowid ASC`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("listing executions chronological: %w", err)
@@ -1288,7 +1361,7 @@ func (r *ExecutionRepo) ListByTaskChronological(ctx context.Context, taskID stri
 }
 
 func (r *ExecutionRepo) GetLatestFailedFollowupByTask(ctx context.Context, taskID string) (*models.Execution, error) {
-	e, err := scanExecutionRow(r.db.QueryRowContext(ctx,
+	e, err := scanExecutionRow(r.db.QueryRowContext(ctx, executionReadScope(ctx)+
 		`SELECT `+executionSelectColumns+`
 		 FROM executions
 		 WHERE task_id = ?
@@ -1331,7 +1404,7 @@ func (r *ExecutionRepo) ListByTaskChronologicalBetween(ctx context.Context, task
 	order := strings.LastIndex(query, " ORDER BY")
 	query = query[:order] + boundary + query[order:]
 	args = append(args[:len(args)-1], fromExecID, taskID, limit)
-	rows, err := r.db.QueryContext(ctx, modelHistoryQuery(ctx, query, false), args...)
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+modelHistoryQuery(ctx, query, false), args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing checkpoint execution range: %w", err)
 	}
@@ -1345,7 +1418,7 @@ func (r *ExecutionRepo) listTaskExecutionPage(ctx context.Context, taskID, befor
 	}
 	query, args := taskExecutionPageSQL(taskID, beforeExecID, limit)
 
-	rows, err := r.db.QueryContext(ctx, modelHistoryQuery(ctx, query, false), args...)
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+modelHistoryQuery(ctx, query, false), args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing executions chronological page: %w", err)
 	}
@@ -1401,6 +1474,13 @@ func (r *ExecutionRepo) UpdateDiffOutput(ctx context.Context, id string, diffOut
 		return nil
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			// A late snapshot can arrive after the task was deleted.
+			if err == sql.ErrNoRows {
+				return nil
+			}
+			return err
+		}
 		return saveLatestDiffOutput(ctx, tx, id, diffOutput)
 	})
 }
@@ -1410,6 +1490,9 @@ func (r *ExecutionRepo) UpdateDiffOutput(ctx context.Context, id string, diffOut
 // A later execution may save new changes normally.
 func (r *ExecutionRepo) InvalidateDiffOutput(ctx context.Context, id string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, `UPDATE executions SET diff_output_invalidated = 1
 			WHERE id = ? AND NOT EXISTS (
 				SELECT 1 FROM executions newer WHERE newer.task_id = executions.task_id
@@ -1462,6 +1545,9 @@ func saveLatestDiffOutput(ctx context.Context, tx sqlExecutor, id, diffOutput st
 func (r *ExecutionRepo) UpsertSwarmParentResult(ctx context.Context, parentTaskID, mergerExecutionID, output, diffOutput string, durationMs int64) error {
 	prompt := "Swarm merger final result from execution " + mergerExecutionID
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, parentTaskID, false); err != nil {
+			return err
+		}
 		var id string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM executions WHERE task_id=? AND prompt_sent=? AND status=? ORDER BY rowid DESC LIMIT 1`, parentTaskID, prompt, models.ExecCompleted).Scan(&id)
 		if err == sql.ErrNoRows {
@@ -1490,7 +1576,7 @@ func (r *ExecutionRepo) UpsertSwarmParentResult(ctx context.Context, parentTaskI
 // This avoids loading all execution rows just to find the preserved diff.
 func (r *ExecutionRepo) GetLatestNonEmptyDiffOutput(ctx context.Context, taskID string) (string, error) {
 	var diffOutput string
-	err := r.db.QueryRowContext(ctx,
+	err := r.db.QueryRowContext(ctx, executionReadScope(ctx)+
 		`SELECT diff_output FROM executions WHERE task_id = ? AND diff_output != '' ORDER BY started_at DESC, rowid DESC LIMIT 1`,
 		taskID).Scan(&diffOutput)
 	if err == sql.ErrNoRows {

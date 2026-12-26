@@ -46,37 +46,38 @@ func TestProjectComputerLiveViewer(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome not installed")
 	}
+	owner := targetOwnerContext(t)
 	db := teststores.New(t)
 	repo := db.Projects
 	project := &models.Project{Name: "Live desktop fixture"}
-	if err := repo.Create(t.Context(), project); err != nil {
+	if err := repo.Create(owner, project); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Computers().Configure(t.Context(), project.ID, "local"); err != nil {
+	if err := repo.Computers().Configure(owner, project.ID, "local"); err != nil {
 		t.Fatal(err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Viewer task", Category: models.CategoryActive, Status: models.StatusPending, Priority: 1}
-	if err := db.Tasks.Create(t.Context(), task); err != nil {
+	if err := db.Tasks.Create(owner, task); err != nil {
 		t.Fatal(err)
 	}
 	fixture := liveComputerFixture{service.ComputerConnection{Endpoint: endpoint, Token: os.Getenv("OPENVIBELY_TEST_COMPUTER_TOKEN")}}
 	h := &Handler{taskRepo: db.Tasks, broadcaster: events.NewBroadcaster(), projectRepo: repo, projectSvc: service.NewProjectService(repo), computerSvc: service.NewProjectComputerService(repo, fixture)}
 	h.computerSvc.SetAttachmentDirectory(t.TempDir())
 	h.computerSvc.SetBroadcaster(h.broadcaster)
-	scoped, err := h.computerSvc.ForTask(t.Context(), project.ID, task.ID)
+	scoped, err := h.computerSvc.ForTask(owner, project.ID, task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := scoped.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := scoped.SetEnabled(owner, project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := scoped.SetTaskEnabled(t.Context(), project.ID, true); err != nil {
+	if err := scoped.SetTaskEnabled(owner, project.ID, true); err != nil {
 		t.Fatal(err)
 	}
 
 	e := echo.New()
 	h.SetDesktopMode(true)
-	e.Use(h.AuthMiddleware())
+	e.Use(bootstrapBrowserRequest, h.AuthMiddleware())
 	e.GET("/events/ws", h.LiveWebSocket)
 	e.GET("/computer-stream", h.ProjectComputerNativeStream)
 	backend := httptest.NewServer(e)
@@ -128,6 +129,7 @@ func TestProjectComputerLiveViewer(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/fixture-login" {
+			r = bootstrapRequest(r)
 			rt := h.computerSvc.RuntimeTools(r.Context(), project.ID, task.ID)
 			_, _, _, err := rt.Executor(r.Context(), "request_computer_help", json.RawMessage(`{"reason":"Verify the disposable test desktop"}`))
 			if err != nil {

@@ -316,9 +316,9 @@ func New(
 			schedulerSvc.SetSwarmPlannerStarter(swarmSvc)
 		}
 		if workerSvc != nil {
-			workerSvc.SetOnTaskComplete(func(task models.Task, executionErr error) {
+			workerSvc.SetOnTaskComplete(func(ctx context.Context, task models.Task, executionErr error) {
 				if models.IsSwarmChildRole(task.SwarmRole) && swarmSvc != nil {
-					if err := swarmSvc.OnChildCompleted(context.Background(), task.ID); err != nil {
+					if err := swarmSvc.OnChildCompleted(ctx, task.ID); err != nil {
 						applog.Infof("[swarm] completion callback failed task=%s role=%s: %v", task.ID, task.SwarmRole, err)
 					}
 				}

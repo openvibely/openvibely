@@ -21,12 +21,12 @@ func syncFixture(t *testing.T) (*WorktreeService, *models.Project, string) {
 	db := teststores.New(t)
 	remote := createTestGitRepo(t)
 	p := &models.Project{Name: "CI", RepoPath: cloneTestGitRepo(t, remote)}
-	require.NoError(t, db.Projects.Create(t.Context(), p))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), p))
 	return NewWorktreeService(db.Tasks, db.Projects, db.Settings), p, remote
 }
 
 func TestRepositorySyncTimestampAfterRepositoryChange(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	ws, p, _ := syncFixture(t)
 	p.RepoURL = "https://github.com/example/a"
 	require.NoError(t, ws.projectRepo.UpdateSettings(ctx, p))
@@ -57,7 +57,7 @@ func (s *failingSyncTimestampStore) Set(_ context.Context, key, value string) er
 }
 
 func TestRepositorySyncTimestampFailureAllowsTaskStartup(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	ws, p, remote := syncFixture(t)
 	settings := &failingSyncTimestampStore{SettingsStore: ws.settingsRepo}
 	ws.settingsRepo = settings
@@ -74,7 +74,7 @@ func TestRepositorySyncTimestampFailureAllowsTaskStartup(t *testing.T) {
 }
 
 func TestRepositorySyncTaskStartup(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	ws, p, remote := syncFixture(t)
 	dir := p.RepoPath
 	runGitTest(t, dir, "remote", "add", "upstream", remote)
@@ -116,7 +116,7 @@ func TestRepositorySyncTaskStartup(t *testing.T) {
 }
 
 func TestRepositorySyncMirrorAndFastForward(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	ws, p, remote := syncFixture(t)
 	dir := p.RepoPath
 	o, err := ws.RepositorySyncOptions(ctx, p)
@@ -142,7 +142,7 @@ func TestRepositorySyncMirrorAndFastForward(t *testing.T) {
 }
 
 func TestRepositorySyncGuardrails(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	ws, p, remote := syncFixture(t)
 	dir := p.RepoPath
 	o, err := ws.RepositorySyncOptions(ctx, p)
@@ -177,7 +177,7 @@ func TestRepositorySyncGuardrails(t *testing.T) {
 }
 
 func TestRepositorySyncConcurrentTasks(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	ws, p, remote := syncFixture(t)
 	p.RepositorySync = models.RepositorySync{Mode: "ff", Trigger: "before_task", Remote: "origin", Branch: "main"}
 	require.NoError(t, ws.projectRepo.UpdateSettings(ctx, p))
@@ -201,7 +201,7 @@ func TestRepositorySyncConcurrentTasks(t *testing.T) {
 }
 
 func TestRepositorySyncIdentity(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	ws, p, remote := syncFixture(t)
 	writeAndCommitTestFile(t, remote, "change", "remote", "change")
 	o, err := ws.RepositorySyncOptions(ctx, p)
@@ -226,7 +226,7 @@ func TestRepositorySyncIdentity(t *testing.T) {
 }
 
 func TestRepositorySyncAndReplacementSerialize(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(testOrgContext(t), 10*time.Second)
 	defer cancel()
 	ws, p, remote := syncFixture(t)
 	root := t.TempDir()

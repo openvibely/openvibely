@@ -15,6 +15,7 @@ import (
 	"github.com/openvibely/openvibely/internal/agentskills"
 	"github.com/openvibely/openvibely/internal/builtinskills"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/skilldeps"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
@@ -65,7 +66,8 @@ DOCUMENT_INSTRUCTIONS
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			asked, progressed := false, false
-			ctx := withLifecycleTurnContext(context.Background(), lifecycleTurnContext{Catalog: catalog, TaskThreadTurn: tc.followup})
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+			ctx = withLifecycleTurnContext(ctx, lifecycleTurnContext{Catalog: catalog, TaskThreadTurn: tc.followup})
 			ctx = skilldeps.WithApproval(ctx, "project", func(context.Context, skilldeps.InstallationRequest) error {
 				asked = true
 				return skilldeps.ErrApprovalRequired // Never approve or download fixture dependencies.
@@ -97,7 +99,7 @@ DOCUMENT_INSTRUCTIONS
 }
 
 func TestSkillCuratorOmitsBundledLibrarySkills(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	root := t.TempDir()
@@ -229,23 +231,24 @@ func TestSkillCuratorCatalogRefreshCanRetry(t *testing.T) {
 			require.NoError(t, os.Mkdir(index, 0700))
 			svc := NewLLMService(nil, nil, nil, nil, nil, nil)
 			svc.SetGlobalSkillRoot(root)
-			tools := svc.agentDeclaredSkillRuntimeTools(t.Context(), task, agent, "")
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+			tools := svc.agentDeclaredSkillRuntimeTools(ctx, task, agent, "")
 			require.NotNil(t, tools)
 			input, err := json.Marshal(map[string]string{"handle": handle})
 			require.NoError(t, err)
-			out, handled, failed, err := tools.Executor(t.Context(), "skill_view", input)
+			out, handled, failed, err := tools.Executor(ctx, "skill_view", input)
 			require.NoError(t, err)
 			require.True(t, handled && failed)
 			require.Contains(t, out, "catalog refresh failed")
 			if scope == "agent" {
-				out, _, failed, err = tools.Executor(t.Context(), "skills_list", nil)
+				out, _, failed, err = tools.Executor(ctx, "skills_list", nil)
 				require.NoError(t, err)
 				require.False(t, failed, out)
 				require.Contains(t, out, "standalone:demo")
 			}
 			require.NoError(t, os.Remove(index))
 			require.NoError(t, os.Rename(index+".saved", index))
-			out, handled, failed, err = tools.Executor(t.Context(), "skill_view", input)
+			out, handled, failed, err = tools.Executor(ctx, "skill_view", input)
 			require.NoError(t, err)
 			require.True(t, handled && !failed, out)
 			require.Contains(t, out, want)

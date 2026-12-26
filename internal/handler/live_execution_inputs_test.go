@@ -26,7 +26,7 @@ func TestExecutionInputSnapshotBatches(t *testing.T) {
 			h := tc.handler
 			reads := &questionReadCounter{ChatInputRequestStore: h.chatInputRequestRepo}
 			h.chatInputRequestRepo = reads
-			agent, err := tc.llmConfigRepo.GetDefault(t.Context())
+			agent, err := tc.llmConfigRepo.GetDefault(targetOwnerContext(t))
 			require.NoError(t, err)
 			var commands []liveCommand
 			for i := range n {
@@ -79,7 +79,7 @@ func TestExecutionInputSnapshotLiveAndReconnect(t *testing.T) {
 	require.Equal(t, "", client.next(t, "live", "input_snapshot").Data)
 	q, err := h.chatInputRequests.create("default", ex.ID, []chatInputRequestQuestion{{ID: "q", Question: "Choose <script>"}})
 	require.NoError(t, err)
-	require.NoError(t, h.persistChatInputRequest(t.Context(), q))
+	require.NoError(t, h.persistChatInputRequest(targetOwnerContext(t), q))
 	frame := client.next(t, "live", "input_snapshot")
 	require.Contains(t, frame.Data, q.ID)
 	require.NotContains(t, frame.Data, "<script>")
@@ -87,12 +87,12 @@ func TestExecutionInputSnapshotLiveAndReconnect(t *testing.T) {
 	frame = client.next(t, "live", "message")
 	require.Equal(t, 5, frame.Start)
 	require.Equal(t, 6, frame.Offset)
-	require.NoError(t, h.persistChatInputRequestResolution(t.Context(), q.ID, "default", nil))
+	require.NoError(t, h.persistChatInputRequestResolution(targetOwnerContext(t), q.ID, "default", nil))
 	require.Equal(t, "", client.next(t, "live", "input_snapshot").Data)
 	client.conn.CloseNow()
 	approval, err := h.chatInputRequests.create("default", ex.ID, q.Questions, &persistence.ChatInstallationRequest{Manifest: []byte(`{"platform":"test","dependencies":[{"name":"sample"}]}`)})
 	require.NoError(t, err)
-	require.NoError(t, h.persistChatInputRequest(t.Context(), approval))
+	require.NoError(t, h.persistChatInputRequest(targetOwnerContext(t), approval))
 	client = dialLive(t, server.URL)
 	client.send(t, cmd)
 	frame = client.next(t, "live", "input_snapshot")
@@ -129,15 +129,16 @@ func TestExecutionInputSnapshotInChrome(t *testing.T) {
 			fmt.Fprintf(w, `<!doctype html><main id="page"></main><script>const project=%q,id=%q;</script>`, project.ID, run.ID)
 			fmt.Fprint(w, executionInputFixture)
 		case "/ask":
+			ctx := models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 			for _, item := range []*chatInputRequest{q, approval} {
-				if err := h.persistChatInputRequest(r.Context(), item); err != nil {
+				if err := h.persistChatInputRequest(ctx, item); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
 				}
 			}
 		case "/resolve":
 			for _, item := range []*chatInputRequest{q, approval} {
-				if err := h.persistChatInputRequestResolution(r.Context(), item.ID, project.ID, nil); err != nil {
+				if err := h.persistChatInputRequestResolution(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), item.ID, project.ID, nil); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
 				}
@@ -207,7 +208,7 @@ func TestExecutionInputSnapshotRemote(t *testing.T) {
 	run := createExec(t, owner, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning })
 	q, err := owner.chatInputRequests.create(project.ID, run.ID, []chatInputRequestQuestion{{ID: "choice", Question: "Remote choice"}})
 	require.NoError(t, err)
-	require.NoError(t, owner.persistChatInputRequest(t.Context(), q))
+	require.NoError(t, owner.persistChatInputRequest(targetOwnerContext(t), q))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Owner"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -222,7 +223,7 @@ func TestExecutionInputSnapshotRemote(t *testing.T) {
 	for _, s := range []string{cmd.ProjectID, cmd.ExecID, remoteid.ID(sid, q.ID), "Remote choice"} {
 		require.Contains(t, frame.Data, s)
 	}
-	require.NoError(t, owner.persistChatInputRequestResolution(t.Context(), q.ID, project.ID, nil))
+	require.NoError(t, owner.persistChatInputRequestResolution(targetOwnerContext(t), q.ID, project.ID, nil))
 	require.Equal(t, "", client.next(t, cmd.ID, "input_snapshot").Data)
 }
 
@@ -264,7 +265,7 @@ func TestExecutionInputSnapshotDuringRead(t *testing.T) {
 	require.Equal(t, "hello", client.next(t, cmd.ID, "message").Data)
 	q, err := h.chatInputRequests.create("default", ex.ID, []chatInputRequestQuestion{{ID: "choice", Question: "Late question"}})
 	require.NoError(t, err)
-	require.NoError(t, h.persistChatInputRequest(t.Context(), q))
+	require.NoError(t, h.persistChatInputRequest(targetOwnerContext(t), q))
 	require.Contains(t, client.next(t, cmd.ID, "input_snapshot").Data, q.ID)
 }
 

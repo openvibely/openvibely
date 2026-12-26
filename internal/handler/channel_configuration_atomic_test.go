@@ -25,7 +25,7 @@ func TestDiscordAndEmailConfigurationAtomicAdmission(t *testing.T) {
 		for _, scenario := range []string{"failure", "revoked", "concurrent", "success"} {
 			t.Run(provider+"/"+scenario, func(t *testing.T) {
 				h, e, _, stores := setupTestHandlerWithStores(t)
-				ctx := t.Context()
+				ctx := targetOwnerContext(t)
 				org := service.NewOrganizationService(stores.Organizations, "secret")
 				invite, err := org.Invite(ctx, models.BootstrapUserID, "admin")
 				require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestGitHubConfigurationAtomicAdmission(t *testing.T) {
 		for _, scenario := range []string{"failure", "revoked", "concurrent", "success"} {
 			t.Run(mode+"/"+scenario, func(t *testing.T) {
 				h, e, _, stores := setupTestHandlerWithStores(t)
-				ctx := t.Context()
+				ctx := targetOwnerContext(t)
 				org := service.NewOrganizationService(stores.Organizations, "secret")
 				invite, err := org.Invite(ctx, models.BootstrapUserID, "admin")
 				require.NoError(t, err)

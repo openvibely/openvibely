@@ -15,7 +15,7 @@ import (
 func TestAutomaticMergeBroadcast(t *testing.T) {
 	for _, scenario := range []string{"completion", "goal", "conflict"} {
 		t.Run(scenario, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			tc := NewStoreTestContext(t)
 			h := tc.handler
 			h.broadcaster = events.NewBroadcaster()
