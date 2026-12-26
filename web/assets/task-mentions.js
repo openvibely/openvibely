@@ -370,6 +370,9 @@
         return input.dataset.mentionPeople === 'true' || !!input.form?.querySelector('[data-mention-trigger][data-mention-people]');
     }
 
+    // Reuse only the last unfiltered list still mounted for this editor.
+    // The selector always refreshes on open. Never extend the preview on reuse.
+    const recentTasks = new WeakMap();
     function openPicker(input, toolbarSelection) {
         const root = document.getElementById('task-mention-picker');
         const picker = window.openVibelySearchableSelector;
@@ -393,7 +396,12 @@
         root.querySelector('label').textContent = search.placeholder;
         dialog.setAttribute('aria-label', people ? 'Mention a person or link a task' : 'Select Task');
         search.value = '';
-        results.replaceChildren();
+        const recent = recentTasks.get(input);
+        recentTasks.delete(input);
+        const reuse = !people && scope === project && target === project &&
+            recent?.project === project && recent.expires > performance.now() && results.contains(recent.list);
+        if (!reuse) results.replaceChildren();
+        else results.scrollTop = 0;
         const events = new AbortController();
         const observer = new ResizeObserver(() => {
             if (!input.isConnected) picker.close(root, false);
@@ -427,12 +435,23 @@
         }
         // A result from the previous query must never win a quick Enter.
         let pendingKey = false;
+        let previewing = reuse;
+        let navigatedPreview = false;
         let pasted = false;
         search.addEventListener('input', event => {
+            recentTasks.delete(input);
             pasted = event.inputType === 'insertFromPaste';
             pendingKey = false;
+            navigatedPreview = false;
             results.inert = true;
             window.htmx.trigger(search, 'htmx:abort');
+            // Keep the preview clickable, while rapid Enter/Tab and pasted titles
+            // still follow the existing server confirmation rules.
+            previewing = !people && scope === project && root.mentionScopeCurrent() &&
+                picker.previewMention?.(root);
+            if (previewing && !pasted && !event.isComposing && !/[^ -~]|[%_]/.test(search.value)) {
+                results.inert = false;
+            }
             clearTimeout(searchTimer);
             searchTimer = setTimeout(() => {
                 searchTimer = null;
@@ -444,10 +463,15 @@
             if (people) event.detail.parameters.people = '1';
         }, {signal:events.signal});
         root.addEventListener('htmx:afterSwap', () => {
+            previewing = false;
             results.inert = false;
             if (!dialog.open) return;
             const rows = Array.from(results.querySelectorAll('[data-searchable-selector-option]'));
             const query = search.value.trim().toLowerCase();
+            if (!people && scope === project && target === project && !search.value && root.mentionScopeCurrent()) {
+                const list = results.querySelector('[data-complete-task-list]');
+                if (list) recentTasks.set(input, {project, list, expires: performance.now()+10000});
+            }
             const exact = query && (rows.find(row => row.dataset.mentionUsername?.toLowerCase() === query.replace(/^@/, '')) ||
                 rows.find(row => row.querySelector('.truncate')?.textContent.trim().toLowerCase() === query));
             if (pendingKey) (exact || rows[0])?.click();
@@ -478,7 +502,14 @@
         }, {signal:events.signal});
         search.addEventListener('keydown', event => {
             if (event.isComposing) return;
-            if ((event.key === 'Enter' || event.key === 'Tab') && (results.inert || !results.childElementCount)) {
+            // Let the shared selector confirm an explicitly chosen preview row.
+            // Bare Enter still asks the server to resolve ambiguous queries.
+            if (previewing && !results.inert && !event.defaultPrevented &&
+                !event.altKey && !event.metaKey && !event.ctrlKey && event.keyCode !== 229) {
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') navigatedPreview = true;
+                if (navigatedPreview && (event.key === 'Enter' || event.key === 'Tab')) return;
+            }
+            if ((event.key === 'Enter' || event.key === 'Tab') && (previewing || results.inert || !results.childElementCount)) {
                 event.preventDefault();
                 // A single matching row in the complete task menu can be picked
                 // directly during the debounce. Never guess across people,

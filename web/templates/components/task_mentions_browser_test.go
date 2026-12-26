@@ -61,8 +61,14 @@ window.SpeechRecognition = class {
  check(searchTop()===openingTop,'mention search jumped when results loaded: '+openingTop+' to '+searchTop());
  check(!dialog.querySelector('[data-mention-username]') && $('#task-mention-search').placeholder==='Search Tasks','project Chat exposed people');
  key($('#task-mention-search'),'Escape');await wait(()=>!dialog.open);
+ const previousList=mentionList.querySelector('[data-complete-task-list]');
+ input.form.querySelector('[data-mention-trigger]').click();
+ check(dialog.open && previousList && mentionList.contains(previousList) && !mentionList.inert,'same editor lost its recent tasks');
+ await wait(()=>!mentionList.contains(previousList) && dialog.querySelector('[data-selector-active]'));
+ key($('#task-mention-search'),'Escape');await wait(()=>!dialog.open);
  const trigger=thread.form.querySelector('[data-mention-trigger]');
  set(thread,'Review this');thread.setSelectionRange(7,11);trigger.focus();trigger.click();
+ check(!mentionList.childElementCount,'reused tasks in a different editor');
  await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
  check(thread.value==='Review this','opening toolbar picker changed draft');
  set($('#task-mention-search'),'alice');key($('#task-mention-search'),'Escape');
@@ -111,6 +117,25 @@ window.SpeechRecognition = class {
    const search=$('#task-mention-search');set(search,'Tab');key(search,i?'Tab':'Enter');
    check(!dialog.open && document.activeElement===input,'unique task did not complete immediately');
    await wait(()=>!dialog.open);check(input.value==='[Tab expansion](ov://task/t2) ','stale search result '+input.value);
+ }
+ // Browse multiple matching rows immediately, including after broadening the query.
+ set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ set($('#task-mention-search'),'Task 19');
+ check(!mentionList.inert && mentionList.querySelectorAll('[data-searchable-selector-option]').length===1,'did not narrow list');
+ set($('#task-mention-search'),'Task 1');
+ const options=mentionList.querySelectorAll('[data-searchable-selector-option]');
+ check(!mentionList.inert && options.length===10 && options[1].dataset.searchableSelectorId==='t11','did not restore multiple matches');
+ options[1].click();
+ check(!dialog.open && input.value==='[Task 11](ov://task/t11) ','clicked wrong preview row');
+ // Explicit navigation must commit the highlighted preview before a refresh
+ // can substitute its own first result.
+ for(const confirm of ['Enter','Tab']) {
+  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+  const search=$('#task-mention-search');
+  set(search,'Task 1');key(search,'ArrowDown');
+  check(mentionList.querySelector('[data-selector-active]')?.dataset.searchableSelectorId==='t11','second result not selected');
+  key(search,confirm);
+  check(!dialog.open && document.activeElement===input && input.value==='[Task 11](ov://task/t11) ','lost highlighted task on '+confirm);
  }
  // Let the server decide if more than one task matches a rapid confirmation.
  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
