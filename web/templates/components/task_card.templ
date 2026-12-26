@@ -329,6 +329,7 @@ templ TaskCard(task models.Task, projectID string, viewingCategory string, llmMo
 		data-task-goal-met={ fmt.Sprintf("%t", task.GoalMet) }
 		data-task-title={ task.Title }
 		data-task-tag={ TagLabel(task.Tag) }
+		data-task-owner-project={ task.ProjectID }
 		data-task-priority={ fmt.Sprintf("%d", task.Priority) }
 		data-task-merge={ string(task.MergeStatus) }
 		data-task-branch={ task.WorktreeBranch }

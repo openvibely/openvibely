@@ -43,6 +43,7 @@ templ liveTaskTemplates() {
 templ liveMachineIcons() {
 	<template id="live-machine-icons">
 		<span>@MachineIcon("server")</span>
+		<span data-server="local" data-server-name="Local">@MachineIcon(taskMachine(ctx, "").Kind)</span>
 		for _, server := range RemoteServers(ctx) {
 			{{ m := taskMachine(ctx, "r-"+server.ID+"-project") }}
 			<span data-server={ server.ID } data-server-name={ server.Name }>@ServerIcon(m.Icon, m.Kind)</span>
