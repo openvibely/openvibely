@@ -153,9 +153,7 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 				input.Discord = status
 			}
 		}
-		if xService := h.getXService(); xService != nil {
-			input.X = xService.Status()
-		}
+		input.X = h.xProjectStatus(ctx, projectID)
 		if h.emailService != nil {
 			input.Email = h.emailService.GetConnectionStatus(ctx)
 			input.EmailStatusProvided = true
@@ -295,4 +293,12 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 		})
 	}
 	return resp
+}
+
+func (h *Handler) xProjectStatus(ctx context.Context, projectID string) service.XConnectionStatus {
+	return h.xAccounts.ProjectStatus(h.projectRuntimePrincipalContext(ctx), projectID)
+}
+
+func (h *Handler) xConfiguredAccounts(ctx context.Context, project string) ([]service.XStatus, error) {
+	return h.xAccounts.ConfiguredAccounts(h.projectRuntimePrincipalContext(ctx), project)
 }

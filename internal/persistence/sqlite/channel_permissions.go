@@ -30,19 +30,37 @@ func readRules(ctx context.Context, q sqlExecutor, project, provider string) (ch
 	return d, rev, err
 }
 
+func validXSender(ctx context.Context, q sqlExecutor, o channel.Origin, sender, principal string) bool {
+	var valid bool
+	if err := q.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=?) OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND verified_by<>'' AND application_user_id=?)`, o.ConnectionID, o.Project, sender, principal).Scan(&valid); err != nil || !valid {
+		return false
+	}
+	return true
+}
+
 // RecordMember is internal to trusted adapters. Never pass browser data here.
 // A changed binding must first be explicitly revoked by the identity service.
 func (s *ChannelStore) RecordMember(ctx context.Context, o channel.Origin, key string, m channel.Member, revoke bool) error {
 	if !channel.Fields(o.Provider)[key].List || m.ID == "" || (key == "inbound.sender") != (m.RunAs != "") {
 		return channel.ErrInvalidPolicy
 	}
-	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
 		live, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
 		if err != nil || o.Assignment == 0 || !live.Matches(o) {
 			return channel.ErrUnavailable
 		}
 		if revoke {
-			return channelChange(q.ExecContext(ctx, `DELETE FROM channel_verified_members WHERE project_id=? AND connection_id=? AND field=? AND native_id=? AND run_as=?`, o.Project, o.ConnectionID, key, m.ID, m.RunAs))
+			if err := channelChange(q.ExecContext(ctx, `DELETE FROM channel_verified_members WHERE project_id=? AND connection_id=? AND field=? AND native_id=? AND run_as=?`, o.Project, o.ConnectionID, key, m.ID, m.RunAs)); err != nil {
+				return err
+			}
+			if o.Provider == "x" {
+				return files.recheckX(ctx, q, o.Project, o.ConnectionID, 0, 0)
+			}
+			return nil
+		}
+		// A sender lookup can finish after the project binding was revoked or replaced.
+		if o.Provider == "x" && key == "inbound.sender" && !validXSender(ctx, q, o, m.ID, m.RunAs) {
+			return channel.ErrUnavailable
 		}
 		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET revision=excluded.revision,grant_revision=excluded.grant_revision WHERE run_as=excluded.run_as`, o.Project, o.ConnectionID, key, m.ID, m.RunAs, o.Revision, o.Assignment))
 	})
@@ -191,7 +209,7 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 func (s *ChannelStore) Permissions(ctx context.Context, project string, changes []channel.Changes, save bool) ([]channel.Snapshot, error) {
 	p, _ := models.PrincipalFromContext(ctx)
 	var out []channel.Snapshot
-	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+	err := s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
 		out = nil
 		if !canChannelAct(ctx, q, project, p.UserID, true) {
 			return persistence.ErrProjectDenied
@@ -282,6 +300,11 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				}
 				if _, err := q.ExecContext(ctx, `INSERT INTO channel_permission_audit(project_id,provider,revision,actor,changes) VALUES(?,?,?,?,?)`, project, provider, rev+1, p.UserID, string(delta)); err != nil {
 					return err
+				}
+				if provider == "x" {
+					if err := files.recheckX(ctx, q, project, "", 0, rev+1); err != nil {
+						return err
+					}
 				}
 			}
 			out = append(out, snap)

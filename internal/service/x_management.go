@@ -1,0 +1,358 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+type XStatus struct {
+	AppRevision                                           string
+	Connection                                            channel.Connection
+	Assignment                                            channel.Assignment
+	Health                                                channel.Health
+	Options                                               XOptions
+	AppCap, Cap, Estimate, AppUsed, Used, LastGap, Paused int64
+	Problem                                               string
+	Streaming, Polling, PollHealthy                       bool
+	StreamRetryAt                                         int64
+	RateLimits                                            map[string]int64
+}
+
+func (s XStatus) RequiresReconnect() bool { return s.Problem == "reauthorize" }
+
+func (a XStatus) Connected() bool {
+	return !a.RequiresReconnect() && a.Connection.Enabled && a.Health.State == "ready" && (!a.Options.Intake || a.Streaming || a.PollHealthy)
+}
+
+// Keep disconnected records in the management API for reauthorization only.
+func (x *XAccounts) ConfiguredAccounts(ctx context.Context, project string) ([]XStatus, error) {
+	if x == nil {
+		return nil, nil
+	}
+	accounts, err := x.List(ctx, project)
+	return slices.DeleteFunc(accounts, func(a XStatus) bool { return a.Problem == "disconnected" }), err
+}
+
+// ProjectStatus summarizes the project's managed X accounts for Settings and chat.
+func (x *XAccounts) ProjectStatus(ctx context.Context, project string) XConnectionStatus {
+	accounts, err := x.ConfiguredAccounts(ctx, project)
+	if err != nil || len(accounts) == 0 {
+		return XConnectionStatus{}
+	}
+	status := XConnectionStatus{Configured: true}
+	if len(accounts) == 1 {
+		status.Username = accounts[0].Connection.DisplayName
+	}
+	var problems []string
+	for _, a := range accounts {
+		status.SendResponses = status.SendResponses || a.Connection.Enabled && a.Options.Responses
+		status.Connected = status.Connected || a.Connected()
+		if a.RequiresReconnect() {
+			problems = append(problems, "@"+a.Connection.DisplayName+" — Reconnect required")
+		} else if a.Problem != "" {
+			problems = append(problems, "@"+a.Connection.DisplayName+" — "+a.Problem)
+		}
+	}
+	status.Running = status.Connected
+	status.LastError = strings.Join(problems, " · ")
+	return status
+}
+
+func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error) {
+	org, err := x.db.XAdmin(ctx, project, "")
+	if err != nil {
+		return nil, err
+	}
+	all, err := x.db.Desired(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []XStatus{}
+	for _, c := range all {
+		if c.Provider != "x" || c.Legacy || c.OwnerID != org || c.CredentialRef != "x_grants" {
+			continue
+		}
+		a, err := x.db.Assignment(ctx, project, c.ID)
+		if err != nil || !a.Active {
+			continue
+		}
+		g, err := x.db.XLoad(ctx, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		v := XStatus{AppRevision: xAppRevision(g), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Problem: g.Problem}
+		v.RateLimits, err = x.db.XLimits(ctx, c.Scope, c.Account)
+		if err != nil {
+			return nil, err
+		}
+		if json.Unmarshal([]byte(g.C.Config), &v.Options) != nil {
+			return nil, channel.ErrUnavailable
+		}
+		var fallbackReason string
+		x.mu.Lock()
+		if s := x.streams[c.Scope]; s != nil && s.connected && s.members[c.Account] != nil && s.members[c.Account].c.ID == c.ID && s.members[c.Account].c.Revision == g.C.Revision && g.C.Enabled {
+			v.Streaming = true
+		}
+		if f, ok := x.fallbacks[c.ID]; ok && f.runtime.c.Revision == c.Revision && c.Enabled && !v.Streaming {
+			v.Polling = true
+			v.PollHealthy = f.healthy && !xBudgetExhausted(g) && g.Problem != "reauthorize"
+			// No bearer is a supported polling configuration.
+			if !v.PollHealthy || !f.retry.IsZero() || f.runtime.bearerID != xDigest("") {
+				fallbackReason = f.reason
+			}
+			if !f.retry.IsZero() {
+				v.StreamRetryAt = f.retry.Unix()
+			}
+		}
+		x.mu.Unlock()
+		if v.Problem == "" || v.Problem == errXBudget.Error() {
+			v.Problem = ""
+			if xBudgetExhausted(g) {
+				v.Problem = errXBudget.Error()
+				v.Paused, _ = x.db.XResumeAt(ctx, g)
+			}
+		}
+		if v.Polling && v.Problem == "" {
+			v.Problem = fallbackReason
+		}
+		if v.Options.Intake && v.Connection.Enabled && !v.Streaming && !v.Polling && v.Problem == "" {
+			v.Problem = "X Activity HTTP stream unavailable"
+			if on, e := x.db.XListening(ctx, c.ID); e == nil && !on {
+				v.Problem = "Mention intake disabled by policy"
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func xAppRevision(g persistence.XGrant) string {
+	return xDigest(strconv.FormatInt(g.AppCap, 10) + ":" + string(g.App))
+}
+
+type XManage struct {
+	AppCap                               int64
+	AppRevision                          string
+	Secret, AppBearer                    *string
+	Attempt, Outcome                     string
+	Connection, Operation, Handle, Field string
+	Revision                             int64
+	Default                              bool
+}
+
+func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any, error) {
+	id := in.Connection
+	if id == "" {
+		return nil, channel.ErrUnavailable
+	}
+	if _, err := x.db.XAdmin(ctx, project, id); err != nil {
+		return nil, err
+	}
+	g, err := x.db.XLoad(ctx, id)
+	if err != nil || g.C.Revision != in.Revision {
+		return nil, channel.ErrConflict
+	}
+	switch in.Operation {
+	case "set_app_cap":
+		if in.AppRevision != xAppRevision(g) {
+			return nil, channel.ErrConflict
+		}
+		if in.Secret != nil || in.AppBearer != nil {
+			return nil, channel.ErrInvalidPolicy
+		}
+		if err := x.db.XSetAppCap(ctx, project, g, in.AppCap); err != nil {
+			return nil, err
+		}
+		g.AppCap = in.AppCap
+		return map[string]any{"AppRevision": xAppRevision(g), "AppCap": g.AppCap}, nil
+	case "rotate_app":
+		return x.rotateApp(ctx, project, g, in)
+	case "uncertain":
+		return x.db.XUnconfirmedWrites(ctx, project, g.C)
+	case "reconcile":
+		if in.Attempt == "" || (in.Outcome != "not_sent" && !xNumeric.MatchString(in.Outcome)) {
+			return nil, channel.ErrUnavailable
+		}
+		return nil, x.db.XReconcile(ctx, project, g.C, in.Attempt, in.Outcome)
+	case "default":
+		if in.Default && len(g.Token) == 0 {
+			return nil, channel.ErrUnavailable
+		}
+		a, err := x.db.Assignment(ctx, project, id)
+		if err != nil || !a.Active {
+			return nil, channel.ErrUnavailable
+		}
+		return nil, x.db.Assign(ctx, project, id, true, in.Default, a.Revision)
+	case "reconnect":
+		return nil, x.router.manager.Reconnect(id)
+	case "enable", "disable", "disconnect":
+		// XSwitch clears the grant on disconnect. Refresh beforehand, then
+		// reload under the lock so cleanup and revocation use the latest tokens.
+		// Enabled refresh takes the lock itself. Disabled cleanup requires it held.
+		if in.Operation == "disconnect" && g.C.Enabled && g.Subscription != "" {
+			_, _, _ = x.token(ctx, g.C)
+		}
+		defer x.lock(id)()
+		if in.Operation == "disconnect" && !g.C.Enabled && g.Subscription != "" {
+			_, _ = x.refreshCredential(ctx, g.C, "", time.Minute, true)
+		}
+		g, err = x.db.XLoad(ctx, id)
+		if err != nil || g.C.Revision != in.Revision {
+			return nil, channel.ErrConflict
+		}
+		if err = x.db.XSwitch(ctx, project, id, in.Revision, in.Operation); err != nil {
+			return nil, err
+		}
+		if in.Operation == "enable" && g.C.Enabled {
+			return nil, nil // XSwitch validated the revision and kept the current listener.
+		}
+		x.cleanupRetries.Delete(id)
+		x.router.manager.Stop(id)
+		err = x.router.ReloadConnections(ctx)
+		if in.Operation == "enable" && x.alerts != nil {
+			save := context.WithoutCancel(ctx)
+			// Disabled cleanup reports invalid grants through the subscription warning only.
+			if g.Problem == "reauthorize" {
+				x.reconnectAlert(save, g.C, true)
+			}
+			_ = x.alerts.xAccountAlert(save, project, g.C, xStreamBudget, false)
+		}
+		if in.Operation != "enable" {
+			if x.alerts != nil {
+				_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamAuth, false)
+			}
+			if in.Operation == "disable" {
+				cleaned := true
+				if g.Subscription != "" {
+					g.C.Revision++
+					g.C.Enabled = false
+					_, cleaned = x.removeDisabledSubscription(ctx, project, g, xRemovalRetry{revision: g.C.Revision})
+					if !cleaned {
+						select {
+						case x.cleanupWake <- struct{}{}:
+						default:
+						}
+					}
+				}
+				return map[string]bool{"disabled": true, "unsubscribed": cleaned}, err
+			}
+			x.reconnectAlert(context.WithoutCancel(ctx), g.C, false)
+			var t xToken
+			if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
+				return nil, channel.ErrTerminal
+			}
+			// A failed refresh must not prevent local removal or best-effort revocation.
+			cleaned := g.Subscription == "" || (t.Until > time.Now().Unix() && x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil)
+			if cleaned && x.alerts != nil {
+				_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
+			}
+			revoked := x.oauth(ctx, g, "revoke", map[string][]string{"token": {t.Refresh}, "token_type_hint": {"refresh_token"}}, nil) == nil
+			return map[string]bool{"disconnected": true, "revoked": revoked, "unsubscribed": cleaned}, err
+		}
+		return nil, err
+	case "test", "verify":
+		g, t, err := x.token(ctx, g.C)
+		if err != nil {
+			return nil, err
+		}
+		if in.Operation == "test" {
+			me, err := x.me(ctx, g, t)
+			if err != nil || me.ID != g.C.Account {
+				return nil, channel.ErrTerminal
+			}
+			return me, nil
+		}
+		o, err := x.db.Resolve(ctx, project, "x", id)
+		if err != nil || o.Revision != in.Revision {
+			return nil, channel.ErrConflict
+		}
+		var found struct{ Data XUser }
+		var m channel.Member
+		switch in.Field {
+		case "inbound.account", "outbound.account":
+			m.ID = o.Account
+			if in.Field == "outbound.account" {
+				m.ID = "me"
+			}
+		case "inbound.sender", "outbound.user", "outbound.public":
+			handle := strings.TrimPrefix(in.Handle, "@")
+			if !xHandle.MatchString(handle) {
+				return nil, channel.ErrInvalidPolicy
+			}
+			if err = x.request(ctx, g, t, "GET", "/users/by/username/"+handle, nil, &found, nil); err != nil || !strings.EqualFold(found.Data.Username, handle) || !xNumeric.MatchString(found.Data.ID) {
+				return nil, channel.ErrUnavailable
+			}
+			m.ID = found.Data.ID
+			if in.Field == "inbound.sender" {
+				m.RunAs, err = x.base.authRepo.ResolveApplicationUser(ctx, project, m.ID)
+				if err != nil {
+					return found.Data, nil
+				}
+			}
+		default:
+			return nil, channel.ErrInvalidPolicy
+		}
+		return m, x.db.RecordMember(ctx, o, in.Field, m, false)
+	}
+	return nil, channel.ErrUnavailable
+}
+
+// Rotation is explicit. Connecting a new account must never silently change
+// the credentials used by other projects and accounts.
+func (x *XAccounts) rotateApp(ctx context.Context, project string, g persistence.XGrant, in XManage) (any, error) {
+	if in.AppRevision != xAppRevision(g) {
+		return nil, channel.ErrConflict
+	}
+	var app xApp
+	if err := x.unseal(appLabel(g.C), g.App, &app); err != nil {
+		return nil, err
+	}
+	next := app
+	for _, field := range []*string{in.Secret, in.AppBearer} {
+		if field == nil {
+			continue
+		}
+		if *field == "" || len(*field) > 4096 || strings.IndexFunc(*field, func(r rune) bool { return r <= 32 || r >= 127 }) >= 0 {
+			return nil, channel.ErrInvalidPolicy
+		}
+	}
+	if in.Secret != nil {
+		next.Secret = *in.Secret
+	}
+	if in.AppBearer != nil {
+		next.Bearer = *in.AppBearer
+	}
+	if next == app {
+		return nil, channel.ErrInvalidPolicy
+	}
+	next.Initial = false
+	sealed := x.seal(appLabel(g.C), next)
+	if err := x.db.XRotateApp(ctx, project, g, sealed); err != nil {
+		return nil, err
+	}
+	if app.Bearer != next.Bearer {
+		x.resetBearer(g.C, xDigest(app.Bearer))
+	}
+	if app.Secret != next.Secret {
+		// Healthy runtimes reload the secret on each token exchange. Wake any
+		// that exhausted their startup retries with an invalid client secret.
+		all, _ := x.db.Desired(ctx)
+		for _, c := range all {
+			if c.Provider == "x" && c.Enabled && !c.Legacy && c.Scope == g.C.Scope && c.OwnerID == g.C.OwnerID {
+				switch x.router.manager.Status(c.ID, time.Hour).State {
+				case "disconnected", "backoff":
+					_ = x.router.manager.Reconnect(c.ID)
+				}
+			}
+		}
+	}
+	g.App = sealed
+	return map[string]string{"AppRevision": xAppRevision(g)}, nil
+}

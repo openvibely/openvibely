@@ -264,12 +264,13 @@ func (m *Manager) loop(s *slot, f Factory) {
 			return
 		}
 		m.mu.Lock()
-		if errors.Is(err, ErrTerminal) || s.health.Retries >= 7 {
+		// Idle grant recovery can outlast the normal startup retry window.
+		if errors.Is(err, ErrTerminal) || (s.health.Retries >= 7 && !errors.Is(err, ErrRefreshPending)) {
 			s.health.State = "disconnected"
 			m.mu.Unlock()
 			return
 		}
-		base := m.backoff << s.health.Retries
+		base := m.backoff << min(s.health.Retries, 7)
 		delay = base + time.Duration(randv2.Int64N(int64(base)))
 		var retry RetryAfter
 		if errors.As(err, &retry) {

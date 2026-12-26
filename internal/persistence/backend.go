@@ -76,8 +76,6 @@ type Stores struct {
 	Webhooks             WebhookStore
 	Workers              WorkerStore
 	XAuth                XAuthStore
-	XInboundReceipts     XInboundReceiptStore
 	XTaskContexts        XTaskContextStore
-	XUserProjects        XUserProjectStore
 	PagePlugins          PagePluginStore
 }

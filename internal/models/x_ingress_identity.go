@@ -4,7 +4,7 @@ import "context"
 
 // XIngressIdentity binds a provider-supplied immutable sender ID to an
 // administrator-attested application identity. It is internal admission metadata.
-type XIngressIdentity struct{ InstallerUserID, ExternalUserID, ProjectID, UserID string }
+type XIngressIdentity struct{ ExternalUserID, ProjectID, UserID string }
 type xIngressIdentityKey struct{}
 
 func WithXIngressIdentity(ctx context.Context, identity XIngressIdentity) context.Context {

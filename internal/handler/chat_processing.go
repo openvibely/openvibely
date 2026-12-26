@@ -2230,15 +2230,16 @@ func (h *Handler) xRuntimeToolsForThreadInput(taskID string, input models.Thread
 	if input.Source != models.TaskOriginX {
 		return nil
 	}
-	svc := h.getXService()
-	if svc == nil {
-		// Queued rows outlive channel connection state. Reconstruct only the
-		// identity/runtime adapter from durable dependencies so project switching
-		// remains authorized and persisted even while outbound X is disconnected.
-		svc = service.NewXService(service.XCredentials{}, h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
-		svc.SetRepositories(h.xAuthRepo, h.xUserProjectRepo, h.xTaskContextRepo, h.xInboundReceiptRepo, h.threadInputRepo)
-		svc.SetRuntime(h.agentRepo, h.chatBroadcaster, h.executionStreamHub, h.StartChannelChatRun, h.StartChannelTaskRun, h.PromoteQueuedChatInput, h.PromoteQueuedTaskThreadInput, h.channelMessageRouter)
+	if h.xAccounts != nil {
+		if tools, managed := h.xAccounts.InputTools(context.Background(), taskID, input); managed {
+			return tools
+		}
 	}
+	// Historical queued inputs retain their project and author context.
+	svc := service.NewXService(h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
+	svc.SetCredentialAuthorization(h.workerSvc)
+	svc.SetRepositories(h.xAuthRepo, h.xTaskContextRepo, h.threadInputRepo)
+	svc.SetRuntime(h.agentRepo, h.chatBroadcaster, h.executionStreamHub, h.StartChannelChatRun, h.StartChannelTaskRun, h.PromoteQueuedChatInput, h.PromoteQueuedTaskThreadInput, h.channelMessageRouter)
 	return svc.RuntimeTools(taskID, input.ProjectID, input.XAccountID, input.XUserID, input.XConversationID, input.XReplyToTweetID, input.XUsername)
 }
 
@@ -2999,9 +3000,6 @@ func (h *Handler) sendChannelResponse(ctx context.Context, task *models.Task, re
 		return
 	}
 	if reply.Source == models.TaskOriginX && reply.XReplyToTweetID != "" {
-		if xService := h.getXService(); xService != nil {
-			xService.SendReplyForAccount(ctx, reply.XAccountID, reply.XReplyToTweetID, output, errMsg)
-		}
 		return
 	}
 	switch task.CreatedVia {
@@ -3034,14 +3032,6 @@ func (h *Handler) sendChannelResponse(ctx context.Context, task *models.Task, re
 			h.emailService.SendChatResponse(ctx, *task, output, errMsg)
 		} else {
 			h.emailService.SendTaskCompletionNotification(ctx, *task, output, errMsg)
-		}
-	case models.TaskOriginX:
-		if xService := h.getXService(); xService != nil {
-			if task.Category == models.CategoryChat {
-				xService.SendChatResponse(ctx, *task, output, errMsg)
-			} else {
-				xService.SendTaskCompletionNotification(ctx, *task, output, errMsg)
-			}
 		}
 	case models.TaskOriginDiscord:
 		if task.Category == models.CategoryChat {

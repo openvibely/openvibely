@@ -54,9 +54,10 @@ func TestChannelLeaseAndQueuedOrigin(t *testing.T) {
 	accepted, err := s.Accept(ctx, e, func(tx persistence.Tx) (string, error) { return "", failed })
 	require.ErrorIs(t, err, failed)
 	require.False(t, accepted)
-	cursor, _, err := s.Checkpoint(ctx, c.ID)
+	cursor, page, err := s.Checkpoint(ctx, c.ID)
 	require.NoError(t, err)
 	require.Empty(t, cursor)
+	require.Empty(t, page)
 	input := makeInput()
 	accepted, err = s.Accept(ctx, e, func(tx persistence.Tx) (string, error) {
 		if err := inputs.CreateQueuedInTx(ctx, tx, input); err != nil {
@@ -103,10 +104,16 @@ func TestChannelLeaseAndQueuedOrigin(t *testing.T) {
 	e.Lease = "first"
 	_, err = s.Accept(ctx, e, unexpected)
 	require.ErrorIs(t, err, channel.ErrConflict)
-	cursor, page, err := s.Checkpoint(ctx, c.ID)
+	require.NoError(t, s.XAdvanceCheckpoint(ctx, c, "second", "99"))
+	cursor, page, err = s.Checkpoint(ctx, c.ID)
 	require.NoError(t, err)
 	require.Equal(t, "123", cursor)
 	require.Equal(t, "page2", page)
+	require.NoError(t, s.XAdvanceCheckpoint(ctx, c, "second", "124"))
+	cursor, page, err = s.Checkpoint(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, "124", cursor)
+	require.Empty(t, page)
 	a := channel.Action{Origin: e.Origin, Operation: "reply", Kind: "account", Target: "thread"}
 	require.NoError(t, s.Queue(ctx, "uncertain", a, time.Now()))
 	_, claim, err := s.Claim(ctx, "uncertain")
@@ -200,6 +207,34 @@ func TestChannelDeliveryClaimOwnership(t *testing.T) {
 	require.NoError(t, err)
 	o.Principal = models.BootstrapUserID
 	a := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me"}
+	t.Run("deleted indefinite approval closes queued delivery", func(t *testing.T) {
+		require.NoError(t, s.Queue(ctx, "deleted", a, time.Now()))
+		_, err := db.Exec(`UPDATE channel_deliveries SET review_id='deleted-review', due=9223372036854775807 WHERE id='deleted'`)
+		require.NoError(t, err)
+		due, err := s.Due(ctx)
+		require.NoError(t, err)
+		require.Contains(t, due, "deleted")
+		_, _, err = s.Claim(ctx, "deleted")
+		require.ErrorIs(t, err, channel.ErrUnavailable)
+		var state string
+		require.NoError(t, db.QueryRow(`SELECT state FROM channel_deliveries WHERE id='deleted'`).Scan(&state))
+		require.Equal(t, "blocked", state)
+	})
+	t.Run("expired scheduled approval after restart", func(t *testing.T) {
+		require.NoError(t, s.Queue(ctx, "waiting", a, time.Now()))
+		_, err := db.Exec(`INSERT INTO alerts(id,project_id,title,decision_state) VALUES('old-review',?,'Review X post','pending')`, p.ID)
+		require.NoError(t, err)
+		_, err = db.Exec(`INSERT INTO channel_reviews(alert_id,payload,revision,expires) VALUES('old-review','{}',1,unixepoch()-1)`)
+		require.NoError(t, err)
+		_, err = db.Exec(`UPDATE channel_deliveries SET review_id='old-review' WHERE id='waiting'`)
+		require.NoError(t, err)
+		_, _, err = NewChannelStore(db).Claim(ctx, "waiting")
+		require.ErrorIs(t, err, channel.ErrUnavailable)
+		var state, decision string
+		require.NoError(t, db.QueryRow(`SELECT d.state,a.decision_state FROM channel_deliveries d JOIN alerts a ON a.id=d.review_id WHERE d.id='waiting'`).Scan(&state, &decision))
+		require.Equal(t, "blocked", state)
+		require.Equal(t, "dismissed", decision)
+	})
 	claim := func(id string) string {
 		t.Helper()
 		require.NoError(t, s.Queue(ctx, id, a, time.Now()))
@@ -210,8 +245,25 @@ func TestChannelDeliveryClaimOwnership(t *testing.T) {
 		require.InDelta(t, 60, remaining, 1)
 		return token
 	}
+	audit := NewChannelTargetRepo(db)
+	record := func(id string) {
+		t.Helper()
+		require.NoError(t, audit.RecordSend(ctx, models.ChannelMessageSend{ID: id, ConnectionID: c.ID, ProjectID: p.ID, Platform: "x", TargetKind: "account", TargetID: "me"}))
+	}
 	old := claim("replaced")
 	expired := claim("expired")
+	record("expired")
+	token := claim("exhausted")
+	for attempt := 1; attempt <= 5; attempt++ {
+		if attempt > 1 {
+			_, token, err = s.Claim(ctx, "exhausted")
+			require.NoError(t, err)
+		}
+		require.NoError(t, s.Finish(ctx, "exhausted", token, channel.Result{SafeToRetry: true}, time.Now()))
+		if attempt == 1 {
+			record("exhausted")
+		}
+	}
 	require.ErrorIs(t, s.RenewDelivery(ctx, "expired", old), channel.ErrConflict)
 	_, err = db.Exec(`UPDATE channel_deliveries SET claim='new' WHERE id='replaced'`)
 	require.NoError(t, err)
@@ -241,6 +293,15 @@ func TestChannelDeliveryClaimOwnership(t *testing.T) {
 	_, err = db.Exec(`UPDATE channel_deliveries SET expires=unixepoch()+60 WHERE id='expired'`)
 	require.NoError(t, err)
 	require.ErrorIs(t, s.RenewDelivery(ctx, "expired", expired), channel.ErrConflict)
+	sends, err := audit.ListSendsByProject(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, sends, 2)
+	for _, send := range sends {
+		require.Equal(t, map[string]string{"expired": "unknown", "exhausted": "blocked"}[send.ID], send.DeliveryState)
+		require.False(t, send.Success)
+		require.NotEmpty(t, send.Error)
+		require.NotContains(t, send.Error, "Queued")
+	}
 	for id, want := range map[string]string{"expired": "unknown", "replaced": "sent"} {
 		var state string
 		require.NoError(t, db.QueryRow(`SELECT state FROM channel_deliveries WHERE id=?`, id).Scan(&state))

@@ -61,9 +61,7 @@ func Wrap(s persistence.Stores, r *Router) persistence.Stores {
 	s.Webhooks = &WebhookStore{local: s.Webhooks, r: r}
 	s.Workers = &WorkerStore{local: s.Workers, r: r}
 	s.XAuth = &XAuthStore{local: s.XAuth, r: r}
-	s.XInboundReceipts = &XInboundReceiptStore{local: s.XInboundReceipts, r: r}
 	s.XTaskContexts = &XTaskContextStore{local: s.XTaskContexts, r: r}
-	s.XUserProjects = &XUserProjectStore{local: s.XUserProjects, r: r}
 	s.PagePlugins = &PagePluginStore{local: s.PagePlugins, r: r}
 	return s
 }
@@ -615,7 +613,6 @@ var paramNames = map[string]map[string][]string{
 		"CompareAndSetMany":    {"expected", "values", "guards"},
 		"Get":                  {"key"},
 		"GetMany":              {"keys"},
-		"MatchesInTx":          {"tx", "expected"},
 		"RemoveChannelsBulk":   {"projectID", "values", "webhookIDs", "removeDiscordAuthorization"},
 		"RemoveDiscordChannel": {"projectID", "values"},
 		"Set":                  {"key", "value"},
@@ -897,24 +894,13 @@ var paramNames = map[string]map[string][]string{
 		"CountByProject":         {"projectID"},
 		"Create":                 {"u"},
 		"Delete":                 {"projectID", "id"},
-		"FirstAuthorizedProject": {"userID"},
-		"IsAuthorized":           {"projectID", "userID"},
 		"ListByProject":          {"projectID"},
 		"ResolveApplicationUser": {"projectID", "externalID"},
-	},
-	"XInboundReceipts": {
-		"Claim":               {"tweetID", "projectID", "now", "lease"},
-		"CompleteWithHandoff": {"tweetID", "token", "taskID", "persist"},
-		"Release":             {"tweetID", "token"},
 	},
 	"XTaskContexts": {
 		"GetByTaskID": {"taskID"},
 		"Upsert":      {"v"},
 		"UpsertInTx":  {"tx", "v"},
-	},
-	"XUserProjects": {
-		"GetUserProject": {"userID"},
-		"SetUserProject": {"userID", "projectID"},
 	},
 	"PagePlugins": {
 		"ConversationPage":         {"taskID"},
@@ -4659,14 +4645,6 @@ func (s *SettingsStore) GetMany(ctx context.Context, a1 []string) (r0 map[string
 	return s.local.GetMany(ctx, a1)
 }
 
-func (s *SettingsStore) MatchesInTx(ctx context.Context, a1 persistence.Tx, a2 map[string]string) (r0 bool, r1 error) {
-	if s.r.Refuse(ctx, "Settings", "MatchesInTx", []any{nil, a2}) {
-		r1 = ErrUnsupported
-		return
-	}
-	return s.local.MatchesInTx(ctx, a1, a2)
-}
-
 func (s *SettingsStore) RemoveChannelsBulk(ctx context.Context, a1 string, a2 map[string]string, a3 []string, a4 bool) (r0 error) {
 	if s.r.Remote(ctx, "Settings", "RemoveChannelsBulk", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.RemoveChannelsBulk(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
 		return
@@ -6546,20 +6524,6 @@ func (s *XAuthStore) Delete(ctx context.Context, a1 string, a2 string) (r0 error
 	return s.local.Delete(ctx, a1, a2)
 }
 
-func (s *XAuthStore) FirstAuthorizedProject(ctx context.Context, a1 string) (r0 string, r1 error) {
-	if s.r.Remote(ctx, "XAuth", "FirstAuthorizedProject", []any{a1}, func() []any { r0, r1 = s.local.FirstAuthorizedProject(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.FirstAuthorizedProject(ctx, a1)
-}
-
-func (s *XAuthStore) IsAuthorized(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
-	if s.r.Remote(ctx, "XAuth", "IsAuthorized", []any{a1, a2}, func() []any { r0, r1 = s.local.IsAuthorized(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.IsAuthorized(ctx, a1, a2)
-}
-
 func (s *XAuthStore) ListByProject(ctx context.Context, a1 string) (r0 []models.XAuthorizedUser, r1 error) {
 	if s.r.Remote(ctx, "XAuth", "ListByProject", []any{a1}, func() []any { r0, r1 = s.local.ListByProject(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -6572,35 +6536,6 @@ func (s *XAuthStore) ResolveApplicationUser(ctx context.Context, a1 string, a2 s
 		return
 	}
 	return s.local.ResolveApplicationUser(ctx, a1, a2)
-}
-
-type XInboundReceiptStore struct {
-	local persistence.XInboundReceiptStore
-	r     *Router
-}
-
-func (s *XInboundReceiptStore) Local() persistence.XInboundReceiptStore { return s.local }
-
-func (s *XInboundReceiptStore) Claim(ctx context.Context, a1 string, a2 string, a3 time.Time, a4 time.Duration) (r0 persistence.XReceiptClaim, r1 error) {
-	if s.r.Remote(ctx, "XInboundReceipts", "Claim", []any{a1, a2, a3, a4}, func() []any { r0, r1 = s.local.Claim(ctx, a1, a2, a3, a4); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.Claim(ctx, a1, a2, a3, a4)
-}
-
-func (s *XInboundReceiptStore) CompleteWithHandoff(ctx context.Context, a1 string, a2 string, a3 *string, a4 func(persistence.Tx) error) (r0 bool, r1 error) {
-	if s.r.Refuse(ctx, "XInboundReceipts", "CompleteWithHandoff", []any{a1, a2, a3, nil}) {
-		r1 = ErrUnsupported
-		return
-	}
-	return s.local.CompleteWithHandoff(ctx, a1, a2, a3, a4)
-}
-
-func (s *XInboundReceiptStore) Release(ctx context.Context, a1 string, a2 string) (r0 error) {
-	if s.r.Remote(ctx, "XInboundReceipts", "Release", []any{a1, a2}, func() []any { r0 = s.local.Release(ctx, a1, a2); return []any{r0} }, &r0) {
-		return
-	}
-	return s.local.Release(ctx, a1, a2)
 }
 
 type XTaskContextStore struct {
@@ -6630,27 +6565,6 @@ func (s *XTaskContextStore) UpsertInTx(ctx context.Context, a1 persistence.Tx, a
 		return
 	}
 	return s.local.UpsertInTx(ctx, a1, a2)
-}
-
-type XUserProjectStore struct {
-	local persistence.XUserProjectStore
-	r     *Router
-}
-
-func (s *XUserProjectStore) Local() persistence.XUserProjectStore { return s.local }
-
-func (s *XUserProjectStore) GetUserProject(ctx context.Context, a1 string) (r0 string, r1 error) {
-	if s.r.Remote(ctx, "XUserProjects", "GetUserProject", []any{a1}, func() []any { r0, r1 = s.local.GetUserProject(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.GetUserProject(ctx, a1)
-}
-
-func (s *XUserProjectStore) SetUserProject(ctx context.Context, a1 string, a2 string) (r0 error) {
-	if s.r.Remote(ctx, "XUserProjects", "SetUserProject", []any{a1, a2}, func() []any { r0 = s.local.SetUserProject(ctx, a1, a2); return []any{r0} }, &r0) {
-		return
-	}
-	return s.local.SetUserProject(ctx, a1, a2)
 }
 
 type PagePluginStore struct {

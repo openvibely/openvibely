@@ -845,6 +845,7 @@ func (s *DiscordService) discordActionHandlersForTask(projectID, callerTaskID st
 		FilterHistory: filterDiscordChatHistory,
 	}))
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
+		XAccounts:          xAccountsFromRouter(s.channelMessageRouter),
 		OnAgentSaved:       s.taskSvc.notifyAgentSaved,
 		GitHubConnection:   s.githubProjectSvc,
 		ProjectID:          projectID,

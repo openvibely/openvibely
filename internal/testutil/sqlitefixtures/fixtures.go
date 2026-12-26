@@ -112,9 +112,6 @@ func (f *fixtures) ChannelDeliveryState(ctx context.Context, id string) (string,
 func (f *fixtures) SeedMigratedChannelConnection(ctx context.Context, provider, scope, account string) error {
 	_, err := f.db.ExecContext(ctx, `INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,legacy)
 		VALUES(?,?,'organization','default',?,?,?,?,0,1)`, "legacy:"+provider, provider, scope, account, provider, "settings:"+provider)
-	if err == nil && provider == "x" {
-		_, err = f.db.ExecContext(ctx, `INSERT INTO channel_runtime(connection_id,checkpoint,pagination) VALUES('legacy:x','old','old-page')`)
-	}
 	return err
 }
 
@@ -480,6 +477,10 @@ func (f *fixtures) SeedTelegramAuthorizedUsers(ctx context.Context, users []mode
 
 func (f *fixtures) SetProjectDefault(ctx context.Context, id string, value bool) error {
 	_, err := f.db.ExecContext(ctx, `UPDATE projects SET is_default=? WHERE id=?`, value, id)
+	return err
+}
+func (f *fixtures) ExpireXCosts(ctx context.Context, connection string) error {
+	_, err := f.db.ExecContext(ctx, `UPDATE x_cost SET at=unixepoch()-86401 WHERE connection=?`, connection)
 	return err
 }
 func (f *fixtures) FailXTaskOriginWrites(ctx context.Context) error {

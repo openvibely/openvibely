@@ -623,3 +623,31 @@ func TestChannelTargetRepo_WriteScope(t *testing.T) {
 	require.Equal(t, "original", rows[0].TargetID)
 	require.True(t, rows[0].Home)
 }
+
+func TestChannelTargetRepo_XAccountSwapRollback(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	project := &models.Project{Name: "X targets"}
+	require.NoError(t, NewProjectRepo(db).Create(ctx, project))
+	for _, id := range []string{"a", "b"} {
+		_, err := db.Exec(`INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled)
+			VALUES(?,'x','organization','default','app',?,?,'x_grants',1)`, id, id, id)
+		require.NoError(t, err)
+		_, err = db.Exec(`INSERT INTO channel_assignments(project_id,connection_id,provider) VALUES(?,?,'x')`, project.ID, id)
+		require.NoError(t, err)
+	}
+	repo := NewChannelTargetRepo(db)
+	targets := []models.ChannelTarget{
+		{ID: "one", ConnectionID: "a", Platform: "x", Name: "news", TargetID: "me", Home: true},
+		{ID: "two", ConnectionID: "b", Platform: "x", Name: "support", TargetID: "me"},
+	}
+	require.NoError(t, repo.ReplaceProjectTargets(ctx, project.ID, targets))
+	before, err := repo.ListByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	targets[0].ConnectionID = "b"
+	require.ErrorContains(t, repo.ReplaceProjectTargets(ctx, project.ID, targets), "UNIQUE")
+	after, err := repo.ListByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}

@@ -653,8 +653,9 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 	// Singleton adapters stop admitting work for a converted project. An
 	// unavailable managed sender or a revoked assignment is never a fallback.
 	if opts.Router != nil && opts.Router.connections != nil {
-		o, err := opts.Router.connections.Resolve(ctx, opts.ProjectID, platform, "")
-		if err != nil || o.Assignment != 0 {
+		id := opts.FirstTurn.ReplyContext.ConnectionID
+		o, err := opts.Router.connections.Resolve(ctx, opts.ProjectID, platform, id)
+		if err != nil || id == "" && o.Assignment != 0 || id != "" && (platform != "x" || o.Assignment == 0 || o.Account != opts.FirstTurn.ReplyContext.XAccountID || opts.FirstTurn.CreateDurableFirstTurn == nil || opts.CreateQueuedInput == nil) {
 			return false
 		}
 	}

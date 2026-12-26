@@ -235,6 +235,9 @@ func (r *AlertRepo) GetByIdempotencyKey(ctx context.Context, projectID, key stri
 
 func (r *AlertRepo) GetByIDForProject(ctx context.Context, projectID, id string) (*models.Alert, error) {
 	a, err := scanAlert(r.db.QueryRowContext(ctx, personalAlertQuery(ctx, `SELECT `+alertSelectColumns+` FROM alerts WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND id = ?`), projectID, id))
+	if err == nil && a.Type == "channel_review" && a.DecisionState == models.AlertDecisionPending {
+		err = r.loadAlertFile(ctx, a)
+	}
 	return alertResult(a, err)
 }
 

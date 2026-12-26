@@ -43,14 +43,19 @@ func TestChannelsWebhookDesktopURL(t *testing.T) {
 	}
 }
 
-func TestChannelsPageRendersConfiguredXWithoutOAuthSecrets(t *testing.T) {
+func TestChannelsPageIgnoresRetiredXCredentials(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
+	for _, route := range e.Routes() {
+		if route.Path == "/channels/x/configure" || route.Path == "/channels/x/test" {
+			t.Fatalf("retired X endpoint registered: %s", route.Path)
+		}
+	}
 	ctx := targetOwnerContext(t)
 	secrets := map[string]string{
-		service.XSettingConsumerKey:       "browser-x-consumer-key",
-		service.XSettingConsumerSecret:    "browser-x-consumer-secret",
-		service.XSettingAccessToken:       "browser-x-access-token",
-		service.XSettingAccessTokenSecret: "browser-x-access-token-secret",
+		"x_consumer_key":        "browser-x-consumer-key",
+		"x_consumer_secret":     "browser-x-consumer-secret",
+		"x_access_token":        "browser-x-access-token",
+		"x_access_token_secret": "browser-x-access-token-secret",
 	}
 	for key, value := range secrets {
 		if err := h.settingsRepo.Set(ctx, key, value); err != nil {
@@ -67,16 +72,14 @@ func TestChannelsPageRendersConfiguredXWithoutOAuthSecrets(t *testing.T) {
 	body := rec.Body.String()
 	for _, expected := range []string{
 		`data-channel-type="x"`,
-		`id="x_config_modal"`,
 		`hx-post="/channels/x/configure?project_id=`,
 		`name="x_consumer_key"`,
 		`name="x_consumer_secret"`,
 		`name="x_access_token"`,
 		`name="x_access_token_secret"`,
-		`type="password"`,
 	} {
-		if !strings.Contains(body, expected) {
-			t.Fatalf("expected configured X page to contain %q", expected)
+		if strings.Contains(body, expected) {
+			t.Fatalf("unexpected legacy X control %q", expected)
 		}
 	}
 	for _, secret := range secrets {

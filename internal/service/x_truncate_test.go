@@ -107,14 +107,11 @@ func TestTruncateXPostReference(t *testing.T) {
 		})
 	}
 }
+func truncateXPost(v string) string { return xPostPrefix(strings.TrimSpace(v), "…") }
 func TestXReplyLongURLsFormatting(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 	text := longXReply(4096)
 	want := referenceTruncateXPost(text)
-	svc.SendReply(ctx, "tweet", text, "")
-	require.Equal(t, []string{"tweet|" + want}, api.posted)
+	require.Equal(t, want, truncateXPost(text))
 	require.LessOrEqual(t, xWeightedPostLength(want), 280)
 }
 
@@ -203,5 +200,27 @@ func TestTruncateXPostCandidateURLAtEmojiBoundary(t *testing.T) {
 			require.Equal(t, want, got)
 			require.LessOrEqual(t, xWeightedPostLength(got), xMaxWeightedPostLength)
 		})
+	}
+}
+
+func TestXSplitReply(t *testing.T) {
+	link := "https://example.com/" + strings.Repeat("x", 320)
+	emoji := "👩‍💻"
+	for _, tc := range []struct {
+		text string
+		want []string
+	}{
+		{" short reply ", []string{"short reply"}},
+		{strings.Repeat("a", 270) + " Saturday morning", []string{strings.Repeat("a", 270) + " Saturday", "morning"}},
+		{strings.Repeat("界", 141), []string{strings.Repeat("界", 140), "界"}},
+		{strings.Repeat("a", 279) + emoji, []string{strings.Repeat("a", 279), emoji}},
+		{strings.Repeat("a", 256) + " " + link + " more", []string{strings.Repeat("a", 256) + " " + link, "more"}},
+		{strings.Repeat("a", 561), []string{strings.Repeat("a", 280), strings.Repeat("a", 280), "a"}},
+	} {
+		parts := splitXReply(tc.text)
+		require.Equal(t, tc.want, parts)
+		for _, part := range parts {
+			require.True(t, xValidPost(part))
+		}
 	}
 }

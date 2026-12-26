@@ -278,6 +278,7 @@ func TestCalendarAdmissionSurvivesLostWorkerAndStartsExactlyOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, claimed)
 	require.True(t, claim.Task.StartsNewContext)
+	require.True(t, claim.Task.ScheduledRun)
 	_, claimed, err = tasks.ClaimReservedTaskForDispatch(ctx, task.ID, admission.ExecutionID)
 	require.NoError(t, err)
 	require.False(t, claimed)

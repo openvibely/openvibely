@@ -5,6 +5,7 @@ package channel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -12,6 +13,7 @@ import (
 var ErrUnavailable = errors.New("channel connection unavailable or ambiguous")
 var ErrConflict = errors.New("channel revision or ownership changed")
 var ErrConfigChanged = errors.New("channel configuration changed before dispatch")
+var ErrRefreshPending = errors.New("temporary OAuth refresh failure")
 var ErrTerminal = errors.New("channel credentials revoked or configuration invalid")
 
 type Connection struct {
@@ -36,6 +38,11 @@ type Origin struct {
 	Revision, Assignment                                int64
 }
 type Action struct {
+	// DeliveryReview is populated only by the queue, never by an action payload.
+	DeliveryReview string `json:"-"`
+	// ReviewedMedia is an in-memory snapshot only. Media carries its immutable digest.
+	ReviewedMedia                                  []byte `json:"-"`
+	OperationID                                    string `json:",omitempty"`
 	DiscordConversation                            string `json:",omitempty"` // Original channel ID when resolved to a DM recipient.
 	Origin                                         Origin
 	Operation, Kind, Target, Thread, Subject, Body string
@@ -50,14 +57,59 @@ func (a Action) discordThreadReply() bool {
 		o.AdmissionTarget != "" && o.AdmissionTarget != o.Conversation
 }
 
+const MediaUploadFailureMessage = "Media upload failed. Post was not sent."
+
+type PostOutcome string
+
+const (
+	PostPublished PostOutcome = "Published"
+	PostRejected  PostOutcome = "Rejected by X"
+	PostUnknown   PostOutcome = "Delivery unknown"
+	PostSkipped   PostOutcome = "Not attempted"
+)
+
 type Result struct {
-	OK, SafeToRetry bool
-	PendingReview   bool
-	Blocked         bool   // Confirmed rejection before a provider write.
-	Data            []byte // Typed JSON response from a managed request.
-	MessageID       string
-	RetryAfter      time.Duration // Provider delay for confirmed retryable failures.
+	Thread            []PostOutcome `json:",omitempty"`
+	OK, SafeToRetry   bool
+	PendingReview     bool
+	MediaUploadFailed bool   `json:",omitempty"`
+	PendingFollow     bool   `json:",omitempty"`
+	Blocked           bool   // Confirmed rejection before a provider write.
+	Data              []byte // Typed JSON response from a managed request.
+	MessageID         string
+	RetryAfter        time.Duration // Provider delay for confirmed retryable failures.
 }
+
+// ThreadReport keeps confirmed progress visible even when a later response is lost.
+func (r Result) ThreadReport() (state, message string) {
+	published := 0
+	uncertain := false
+	var lines strings.Builder
+	for i, outcome := range r.Thread {
+		switch outcome {
+		case PostPublished:
+			published++
+		case PostUnknown:
+			uncertain = true
+		}
+		fmt.Fprintf(&lines, "\nTweet %d — %s", i+1, outcome)
+	}
+	state = "blocked"
+	switch {
+	case uncertain:
+		state = "unknown"
+	case published == len(r.Thread):
+		state = "sent"
+	case published > 0:
+		state = "partial"
+	}
+	summary := fmt.Sprintf("X thread — %d of %d tweets published", published, len(r.Thread))
+	if uncertain {
+		summary = fmt.Sprintf("X thread — %d of %d tweets confirmed", published, len(r.Thread))
+	}
+	return state, summary + lines.String()
+}
+
 type Policy func(context.Context, Action) error
 
 type Capability struct {
@@ -76,7 +128,14 @@ func Capabilities(provider string) []Capability {
 	case "email":
 		kinds = []string{"email"}
 	case "x":
-		kinds = []string{"account"}
+		out := []Capability{{"ingest", "inbound", []string{"account"}}, {"send", "outbound", []string{"account", "user"}}, {"reply", "responses", []string{"account"}}, {"ack", "system", []string{"account"}}}
+		for _, op := range []string{"timeline", "search", "bookmarks", "thread", "media"} {
+			out = append(out, Capability{op, op, []string{"account"}})
+		}
+		for _, op := range []string{"bookmark", "unbookmark", "repost", "quote", "follow", "unfollow"} {
+			out = append(out, Capability{op, op, []string{"public"}})
+		}
+		return out
 	case "webhook":
 		return []Capability{{"ingest", "endpoint", []string{"endpoint"}}}
 	case "github":

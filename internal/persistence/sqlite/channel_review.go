@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/pkg/attachment"
 )
 
 func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (int64, error) {
@@ -25,14 +27,24 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 		return 0, channel.ErrUnavailable
 	}
 	var eligible bool
-	if err := q.QueryRowContext(ctx, `SELECT owner_kind!='user' OR owner_id=? FROM channel_connections WHERE id=?`, o.Principal, o.ConnectionID).Scan(&eligible); err != nil || !eligible {
+	var ref, config string
+	if err := q.QueryRowContext(ctx, `SELECT owner_kind!='user' OR owner_id=?,credential_ref,config FROM channel_connections WHERE id=?`, o.Principal, o.ConnectionID).Scan(&eligible, &ref, &config); err != nil || !eligible {
 		return 0, channel.ErrUnavailable
+	}
+	if o.Provider == "x" && ref == "x_grants" {
+		var opts channel.XOptions
+		if json.Unmarshal([]byte(config), &opts) != nil || !opts.Allows(a) {
+			return 0, channel.ErrUnavailable
+		}
 	}
 	verify := func(key string, m channel.Member) bool {
 		live, err := verifiedMember(ctx, q, o.Project, o.ConnectionID, key, m)
 		return err == nil && live == m
 	}
 	if o.Sender != "" && o.Provider != "webhook" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}) {
+		return 0, channel.ErrUnavailable
+	}
+	if o.Provider == "x" && o.Sender != "" && !validXSender(ctx, q, o, o.Sender, o.Principal) {
 		return 0, channel.ErrUnavailable
 	}
 	d, rev, err := readRules(ctx, q, o.Project, o.Provider)
@@ -62,6 +74,28 @@ func currentPublication(ctx context.Context, q sqlExecutor, a channel.Action, cl
 	}
 	return matches && a.Operation == "send" && a.Origin.ConnectionID == t.ConnectionID && a.Thread == t.ThreadID &&
 		a.Subject == p.Subject && a.Body == saved.Body && len(a.Media) == 0
+}
+
+// Check the original snapshot at both approval consumption and final X dispatch.
+// Only the connection revision can differ in the submitted action, and only
+// if that exact revision passed revalidation while the action was awaiting approval or delivery.
+func matchesChannelReview(ctx context.Context, q sqlExecutor, id, outcome string, action persistence.ReviewedAction, rev int64) bool {
+	var reviewer, raw, body string
+	var renewed sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT reviewer,payload,body,x_connection_revision FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id
+ WHERE alert_id=? AND project_id=? AND outcome=? AND decision_state='approved' AND expires>unixepoch() AND coalesce(x_policy_revision,revision)=?`, id, action.Origin.Project, outcome, rev).Scan(&reviewer, &raw, &body, &renewed)
+	if err != nil || !canChannelAct(ctx, q, action.Origin.Project, reviewer, true) {
+		return false
+	}
+	if renewed.Valid {
+		var original persistence.ReviewedAction
+		if action.Origin.Provider != "x" || action.Origin.Revision != renewed.Int64 || json.Unmarshal([]byte(raw), &original) != nil {
+			return false
+		}
+		action.Origin.Revision = original.Origin.Revision
+	}
+	data, err := json.Marshal(action)
+	return err == nil && string(data) == raw && reviewBody(action.Action) == body
 }
 
 func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
@@ -98,16 +132,25 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 			}
 			return nil
 		}
-		raw, err := json.Marshal(persistence.ReviewedAction{Action: a, Issue: issue})
-		if err != nil {
-			return err
+		var media attachment.Prepared
+		reviewID := persistence.ChannelReview(ctx)
+		if a.ReviewedMedia != nil && (reviewID == "" || len(a.Media) != 1 || attachment.ReviewDigest(a.ReviewedMedia) != a.Media[0]) {
+			return channel.ErrUnavailable
 		}
-		if id := persistence.ChannelReview(ctx); id != "" {
-			if decision != channel.ErrReview {
+		if decision == channel.ErrReview && o.Provider == "x" && a.Operation == "media" && reviewID == "" {
+			if len(a.Media) != 1 {
 				return channel.ErrUnavailable
 			}
-			var reviewer string
-			if err := q.QueryRowContext(ctx, `SELECT reviewer FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id WHERE alert_id=? AND project_id=? AND outcome='approved' AND decision_state='approved' AND expires>unixepoch() AND payload=? AND revision=? AND body=?`, id, o.Project, string(raw), rev, reviewBody(a)).Scan(&reviewer); err != nil || !canChannelAct(ctx, q, o.Project, reviewer, true) {
+			var err error
+			media, err = attachment.DecodeReviewMedia(a.Media[0])
+			if err != nil {
+				return err
+			}
+			// The file is owned by this alert. Bind its digest into the immutable review.
+			a.Media = []string{attachment.ReviewDigest(media.Data)}
+		}
+		if id := reviewID; id != "" {
+			if decision != channel.ErrReview || !matchesChannelReview(ctx, q, id, "approved", persistence.ReviewedAction{Action: a, Issue: issue}, rev) {
 				return channel.ErrUnavailable
 			}
 			// A crash after this transaction has an uncertain outcome. Never reclaim.
@@ -123,15 +166,46 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 			}
 			return nil
 		}
-		id := persistence.NewID()
-		body := reviewBody(a)
-		if _, err := q.ExecContext(ctx, `INSERT INTO alerts(id,project_id,type,title,message,body,source,decision_state) VALUES(?,?,'channel_review',?,?,?,'channel','pending')`, id, o.Project, "Review "+o.Provider+" "+a.Operation, "Approve this exact action within 24 hours to dispatch once.", body); err != nil {
+		raw, err := json.Marshal(persistence.ReviewedAction{Action: a, Issue: issue})
+		if err != nil {
 			return err
 		}
-		_, err = q.ExecContext(ctx, `INSERT INTO channel_reviews(alert_id,payload,revision,expires) VALUES(?,?,?,unixepoch()+86400)`, id, string(raw), rev)
+		id := persistence.NewID()
+		body := reviewBody(a)
+		message := "Approve this exact action within 24 hours to dispatch once."
+		var deadline any
+		if o.Provider == "x" {
+			// The immutable deadline also parks scheduled sends until a decision.
+			deadline = int64(math.MaxInt64)
+			message = "Approve this exact action to dispatch once."
+		}
+		if _, err := q.ExecContext(ctx, `INSERT INTO alerts(id,project_id,type,title,message,body,source,decision_state) VALUES(?,?,'channel_review',?,?,?,'channel','pending')`, id, o.Project, "Review "+o.Provider+" "+a.Operation, message, body); err != nil {
+			return err
+		}
+		_, err = q.ExecContext(ctx, `INSERT INTO channel_reviews(alert_id,payload,revision,expires) VALUES(?,?,?,coalesce(?,unixepoch()+86400))`, id, string(raw), rev, deadline)
+		if err != nil {
+			return err
+		}
+		if delivery, token := persistence.DeliveryClaim(ctx); delivery != "" && o.Provider == "x" && a.Operation == "send" && a.Kind == "account" && a.Target == "me" {
+			// Park the job atomically with its Alert. Waiting for a decision isn't a send attempt.
+			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET review_id=?,state='queued',
+				due=(SELECT expires FROM channel_reviews WHERE alert_id=?),attempts=attempts-1,claim='',expires=0
+				WHERE id=? AND state='sending' AND claim=? AND review_id=''`, id, id, delivery, token)); err != nil {
+				return err
+			}
+			if err := syncDeliveryAudit(ctx, q, delivery); err != nil {
+				return err
+			}
+		}
 		pendingID = id
-		return err
+		if media.Data != nil {
+			return s.saveAlertFile(ctx, q, id, media)
+		}
+		return nil
 	})
+	if err != nil && pendingID != "" {
+		s.releaseAlertFile(ctx, pendingID)
+	}
 	if err == nil && pendingID != "" {
 		if s.broadcaster != nil {
 			s.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: a.Origin.Project, AlertID: pendingID})
@@ -149,8 +223,9 @@ func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (r
 	err = withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		var raw, owner, outcome, body string
 		var rev int64
+		var renewed sql.NullInt64
 		var valid bool
-		err := q.QueryRowContext(ctx, `SELECT payload,revision,project_id,outcome,expires>unixepoch(),body FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id WHERE alert_id=?`, id).Scan(&raw, &rev, &owner, &outcome, &valid, &body)
+		err := q.QueryRowContext(ctx, `SELECT payload,coalesce(x_policy_revision,revision),x_connection_revision,project_id,outcome,expires>unixepoch(),body FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id WHERE alert_id=?`, id).Scan(&raw, &rev, &renewed, &owner, &outcome, &valid, &body)
 		if err == sql.ErrNoRows {
 			return nil
 		}
@@ -168,9 +243,15 @@ func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (r
 		switch state {
 		case "approved":
 			display := reviewBody(a)
-			current, decision := checkChannelAction(ctx, q, a)
+			if renewed.Valid && review.Origin.Provider == "x" {
+				review.Origin.Revision = renewed.Int64
+			}
+			current, decision := checkChannelAction(ctx, q, review.Action)
 			if !valid || body != display || current != rev || decision != channel.ErrReview {
 				return channel.ErrConflict
+			}
+			if err := s.restoreAlertFile(ctx, q, id, &review.Action); err != nil {
+				return err
 			}
 		case "rejected", "dismissed":
 		default:
@@ -179,8 +260,22 @@ func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (r
 		if err := channelChange(q.ExecContext(ctx, `UPDATE alerts SET decision_state=?,decided_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND decision_state='pending'`, state, id)); err != nil {
 			return err
 		}
-		return channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=?,reviewer=? WHERE alert_id=? AND outcome='pending'`, state, p.UserID, id))
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=?,reviewer=? WHERE alert_id=? AND outcome='pending'`, state, p.UserID, id)); err != nil {
+			return err
+		}
+		err = q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state=CASE WHEN ?='approved' THEN 'queued' ELSE 'blocked' END,due=unixepoch()
+			WHERE review_id=? AND state='queued' RETURNING id`, state, id).Scan(&review.DeliveryID)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return syncDeliveryAudit(ctx, q, review.DeliveryID)
 	})
+	if err == nil && handled && state != "approved" && len(review.Media) > 0 {
+		s.releaseAlertFile(ctx, id)
+	}
 	return
 }
 func (s *ChannelStore) FinishReview(ctx context.Context, id string, result channel.Result) error {
@@ -190,12 +285,24 @@ func (s *ChannelStore) FinishReview(ctx context.Context, id string, result chann
 	} else if result.MessageID == "" && (result.Blocked || result.SafeToRetry) {
 		state = "blocked"
 	}
-	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+	message := "Channel delivery outcome: " + state
+	if len(result.Thread) > 0 {
+		state, message = result.ThreadReport()
+	} else if result.MediaUploadFailed {
+		message = channel.MediaUploadFailureMessage
+	} else if result.OK && result.PendingFollow {
+		message = "Follow request sent, awaiting approval."
+	}
+	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=? WHERE alert_id=? AND outcome IN ('approved','unknown')`, state, id)); err != nil {
 			return err
 		}
-		return channelChange(q.ExecContext(ctx, `UPDATE alerts SET message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, "Channel delivery outcome: "+state, id))
+		return channelChange(q.ExecContext(ctx, `UPDATE alerts SET message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, message, id))
 	})
+	if err == nil && state != "unknown" {
+		s.releaseAlertFile(ctx, id)
+	}
+	return err
 }
 
 // Render untrusted message text literally inside the Alerts Markdown viewer.

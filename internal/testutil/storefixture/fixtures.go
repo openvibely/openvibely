@@ -220,6 +220,7 @@ type Fixtures interface {
 	SetProjectDeletionFailure(context.Context, string, bool) error
 	SeedAutomationIssueTaskOrigin(context.Context, AutomationIssueTaskOrigin) error
 	SetProjectDefault(context.Context, string, bool) error
+	ExpireXCosts(context.Context, string) error
 	FailXTaskOriginWrites(context.Context) error
 	FailXTaskContextWrites(context.Context) error
 	SeedTelegramAuthorizedUsers(context.Context, []models.TelegramAuthorizedUser) error

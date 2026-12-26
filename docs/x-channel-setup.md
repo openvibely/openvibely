@@ -1,48 +1,161 @@
-# X (formerly Twitter) Channel Setup
+# Connect X with your developer app
 
-This guide covers the supported X integration from `/channels`.
+You supply and fund an [X developer app](https://developer.x.com/). Check [current pricing](https://docs.x.com/x-api/getting-started/pricing), endpoint access and spending controls there before connecting. Each X identity grants access separately. You can reuse one app for several identities in the same organization. Use a dedicated app for OpenVibely so other subscribers do not generate unexpected stream charges.
 
-## Supported Scope
+## Configure the server
 
-OpenVibely uses X API v2 with OAuth 1.0a user-context credentials to:
+1. Enable OAuth 2.0 user authentication in the developer console. Register the exact callback URL, including the port. Set `OV_X_REDIRECT_URI` on the OpenVibely server to that URL. Use `https://your-host/channels/x/oauth/callback` for web access or a fixed loopback address such as `http://127.0.0.1:9111/channels/x/oauth/callback` on desktop. Use the same origin and browser throughout. Preserve the original Host header at a reverse proxy and exclude callback query strings and request bodies from logs.
+2. Set `OV_X_GRANT_KEY` to a persistent base64-encoded 32-byte random key, for example from `openssl rand -base64 32`. Store it separately from database backups. Losing or replacing the key makes the encrypted app credentials and grants unreadable. Restart the server with both variables available.
+3. As an organization administrator with project access, use the authenticated server endpoints below. After sign-in, manage authorized senders in Channels. These OAuth 2.0 endpoints require the local SQLite service. Keep credentials out of chat, tasks and URLs.
 
-- Verify the authenticated X account with `GET /2/users/me`.
-- Poll mentions of that account with `GET /2/users/:id/mentions`.
-- Post assistant replies and explicit outbound posts with `POST /2/tweets`.
+## Token renewal
 
-X API products and access tiers change independently of OpenVibely. Your developer app and account must have access to the endpoints above and read/write user authentication. OpenVibely does not create credentials, perform an authorization grant on your behalf, or bypass provider access restrictions.
+OpenVibely checks enabled accounts at startup and every 15 minutes, including accounts used only for posting. It refreshes grants within an hour of expiry. Temporary failures keep the saved credentials and trigger retries with backoff. A rate limit pauses only the affected endpoint until the limit resets. User limits apply to one account, while app limits apply to all accounts sharing the developer app. If X returns `invalid_grant`, reconnect that account. A rejected read can retry once with a replacement token. OpenVibely never automatically repeats a write during OAuth recovery.
 
-## Configure X
+## Authorize an account
 
-1. Create or select an X developer app in the X Developer Portal.
-2. Enable OAuth 1.0a user authentication with read and write permissions.
-3. Generate a consumer key, consumer secret, access token, and access token secret for the account OpenVibely will use.
-4. Open `/channels`, choose `X (formerly Twitter)`, and enter all four values.
-5. Choose a polling interval from 15 to 300 seconds and save.
-6. Use `Test connection` to verify the authenticated account.
+Send JSON to `POST /channels/x/oauth/start?project_id=PROJECT` from the logged-in browser. This example requests mention intake and posting. The amounts illustrate the units only. Choose your own estimates and set consent only after the account holder agrees.
 
-Credential fields are write-only. Leaving a field blank preserves its saved value; saved secrets are never displayed by the settings page. Removing the integration deletes all four credentials and stops mention polling.
+```json
+{
+  "Client": "YOUR_CLIENT_ID",
+  "Secret": "CONFIDENTIAL_CLIENT_SECRET",
+  "AppBearer": "APP_ONLY_BEARER_TOKEN",
+  "AppCap": 1000000,
+  "Cap": 500000,
+  "Estimate": 10000,
+  "Intake": true,
+  "AutomationConsent": true,
+  "Scopes": ["tweet.write"]
+}
+```
 
-## Readiness and Failures
+Omit `Secret` for a public client. Include the app bearer on first registration if the app will stream. Later connections can omit saved secrets. The first registration sets the app cap and initial credentials. Use the rotation operation below to change saved credentials. Follow `url` in the same browser within ten minutes. The [PKCE flow](https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code) checks the session principal, browser cookie, host and single-use state. Restart authorization if the server restarted. The callback verifies the numeric identity with X and returns `connection_id`.
 
-The channel is ready only after all credentials are present and X verifies the authenticated user. A configured card can still show disconnected when credentials are invalid, the app lacks endpoint access, the account's API tier does not support mention reads, or X is unavailable. In those states OpenVibely keeps polling stopped or reports the provider failure rather than accepting unauthenticated traffic.
+Repeat for each account. For new consent on an existing connection include `Connection` and its current `Revision` plus the complete desired options. A different numeric X identity requires a new connection. Base scopes are `tweet.read`, `users.read` and `offline.access`. Add only the optional scopes needed below. New connections still need project permissions.
 
-Mention reads retry bounded rate-limit and temporary server responses. Tweet creation is not automatically retried after ambiguous transport or server failures because doing so could create duplicate posts. Polling and retry waits stop promptly during shutdown or reconfiguration.
+## Change the shared spending limit
 
-## Authorize Inbound Users
+`AppCap` in OAuth setup sets the initial app limit. To update an existing app, use an organization administrator account with project owner or maintainer access. Read `Connection.ID`, `Connection.Revision` and `AppRevision` from `GET /channels/x/accounts?project_id=PROJECT`. Check the client ID in `Connection.Scope`, then send this example to `POST /channels/x/accounts?project_id=PROJECT` to set a $2 limit.
 
-Inbound mentions are denied by default. Add each allowed author's numeric X user ID under `Authorized mention authors for this project`. The allowlist is project-scoped; a user can switch only to another project where the same numeric X user ID is authorized.
+```json
+{
+  "Operation": "set_app_cap",
+  "Connection": "CONNECTION_ID",
+  "Revision": 1,
+  "AppRevision": "CURRENT_APP_REVISION",
+  "AppCap": 2000000
+}
+```
 
-Usernames are optional labels and are not used as security identities. Use the immutable numeric user ID from X.
+The limit applies across all accounts and projects sharing the app. Use an integer in micro-US dollars that covers at least one estimated charge on each connected account, up to 1,000,000,000,000. Existing spending still counts toward the rolling 24-hour limit. Lowering the cap can pause intake. Credentials, individual limits and streaming configuration stay unchanged. The response includes the updated `AppCap` and `AppRevision`. Reload the account list after a 409 conflict. Delete any previous low-budget warning manually when ready.
 
-OpenVibely durably records mention receipt IDs before handing work to the shared channel ingress path. Completed or in-flight receipts are not processed again, and the mention cursor advances only after the fetched batch has been durably handled.
+## Rotate developer app credentials
 
-## Replies and Outbound Posts
+An organization administrator with owner or maintainer access to the project can replace a client secret, an app bearer token, or both. **This changes every account using that developer app, including accounts in other projects.** Account grants, permissions, spending limits and usage stay intact.
 
-`Post assistant responses as replies` controls replies for X-created chat and task turns. X responses are limited to 280 weighted characters. OpenVibely follows X's entity accounting: recognized URLs count as 23 characters, emoji sequences count as one entity, and characters outside X's one-unit ranges count as two. Longer assistant output is truncated without splitting recognized entities.
+1. Read `GET /channels/x/accounts?project_id=PROJECT`. Choose an account and verify `Connection.Scope` matches the intended client ID. Copy `Connection.ID`, `Connection.Revision` and `AppRevision`.
+2. Send the following JSON to `POST /channels/x/accounts?project_id=PROJECT`. Include only the credentials you are changing. Omitted fields keep their saved values. Empty strings are rejected.
 
-For explicit `send_message` actions, create an outbound target with platform `X`, target ID `me`, and a project-local name such as `announcements`. X outbound targets intentionally support only the authenticated account (`x:me`); arbitrary usernames, user IDs, direct messages, and thread IDs are unsupported.
+```json
+{
+  "Operation": "rotate_app",
+  "Connection": "CONNECTION_ID",
+  "Revision": 1,
+  "AppRevision": "CURRENT_APP_REVISION",
+  "Secret": "NEW_CLIENT_SECRET",
+  "AppBearer": "NEW_APP_BEARER_TOKEN"
+}
+```
 
-## Project and Task Behavior
+The response returns the new `AppRevision`. A 409 means the configuration changed. Reload the account list before trying again. Restart any OAuth sign-in that was in progress during rotation.
 
-Authorized mentions use the same channel ingress, runtime-action, task, queued-input, and cancellation lifecycle as other OpenVibely channels. The selected project is persisted per numeric X user, but it is revalidated against that project's allowlist for every new mention. Disabling or removing X stops polling; previously created OpenVibely tasks remain available in their projects.
+Saving checks the format locally. X checks the secret on the next OAuth exchange. Adding or replacing the bearer reconnects the shared stream for accounts with mention intake enabled. Check `Streaming`, `Polling` and `Problem` afterward. Normal stream, subscription and fallback requests may incur charges. A different client ID requires a new connection.
+
+## Enable mentions
+
+1. Assign one receiving project. In Channels, bind the allowed sender's numeric X ID to an active application user with project access under **Authorized mention authors for this project**. When login is enabled, the application user ID is required. With login disabled, a blank ID selects the default local user. At startup, OpenVibely also binds previously unbound senders in the default organization to that user when login is disabled and the user is an active administrator.
+2. Verify the handle for each receiving connection using `POST /channels/x/accounts?project_id=PROJECT` with `{"Operation":"verify","Connection":"ID","Revision":1,"Field":"inbound.sender","Handle":"@jimbob"}`. Check that the returned numeric ID matches and the Run as user is present. If only the X profile is returned, complete the binding and verify again.
+3. Use channel permissions to enable `inbound.account` for the receiver and set `inbound.sender` to a list containing the verified ID. An inherited list requires verification on each applicable account. Recheck bindings after configuration changes. Authorizing a sender does not grant public posting rights.
+
+OpenVibely checks sender access every 15 seconds. When no verified sender can run commands on an account, it stops polling and removes the mention subscription. This also applies in **Allow all** mode. Intake resumes automatically when a verified sender has access again. Outbound permissions stay unchanged.
+
+Removing an authorized sender clears their inbound verification on every X account in that project. To change the **Run as** user, remove the sender, add them with the new user, then verify them again on each receiving account and update the sender list. If a previous reassignment is stuck, repeat these steps.
+
+**Mention intake prefers the [X Activity HTTP stream](https://docs.x.com/x-api/activity/introduction).** OpenVibely validates or creates a `post.mention.create` subscription with the user's grant and shares one stream per app. It checks each stream event's subscription tag and receiving ID.
+
+If `AppBearer` is omitted or streaming fails, OpenVibely uses the account's OAuth token to [read mentions](https://docs.x.com/x-api/users/get-mentions) immediately and then every 60 seconds. These reads can incur charges. With a bearer configured, transient failures retry streaming with exponential backoff up to one minute. Stream access denials retry after 15 minutes. If X rejects a stream or subscription request as invalid (HTTP 400), automatic stream retries stop. Check the configuration and reconnect the account. Mention polling continues if X accepts those reads. When streaming reconnects after fallback or bearer token rotation, each affected account makes one final mention check from its saved checkpoint. Accounts with a saved subscription also check for missed mentions after a restart or OAuth reauthorization, including the first account to open the stream. Regular polling stops. If the catch-up check fails temporarily, streaming continues while OpenVibely retries from the same checkpoint with exponential backoff until recovery succeeds, a permanent error occurs, or intake stops. Retries respect rate limits and can incur charges. Shared rate limits and spending caps still apply to all operations. Stream failures alone do not disable posting or scheduled sends.
+
+If X denies stream or subscription access (HTTP 401 or 403), a warning toast opens the project’s Alerts page when clicked. Each affected account gets one warning until streaming recovers. Omitting the app bearer intentionally uses polling without this warning.
+
+Reauthorizing with `Intake` set to `false` or disabling inbound permissions stops polling and removes the saved mention subscription for that account. Posting and other accounts on the same stream remain available. If removal fails, OpenVibely warns you that charges may continue and retries temporary failures with backoff.
+
+Both paths check the author, Run as binding and current permissions. Self-posts, reposts and duplicate posts on that connection do not run commands. Delayed commands can run after an outage regardless of age. New connections start at the initial OAuth connection time. Reauthorization preserves that starting point. Older installations and migrated accounts use their saved checkpoint or, if none exists, the time of their first poll.
+
+OpenVibely saves streamed mentions in an encrypted SQLite inbox for each receiving account before processing them. Queued mentions do not expire. On restart OpenVibely resumes pending mentions in arrival order and rechecks sender access and project permissions. The receipt, checkpoint, chat work and inbox removal commit together. Reauthorizing the same account with intake enabled preserves pending mentions. Disabling the account or intake, disconnecting the account, or revoking its project assignment discards them. Events lost before SQLite commits can still leave gaps.
+
+Polling saves each page to the encrypted SQLite inbox together with its next-page token, then processes fetched mentions oldest first. When budget becomes available again, OpenVibely processes saved mentions before spending it on new requests. If the budget runs out mid-batch, polling resumes without counting already handled mentions again, including rejected senders. Each new API request still counts toward the budget. If a later page fails, OpenVibely processes the pages already received and saves where to resume across restarts. If X rejects the saved page token, polling retries once from the original checkpoint. High volume, outages, protected posts and implicit replies can leave gaps. No personal session is used.
+
+Inspect `Streaming`, `Polling`, `Problem`, `StreamRetryAt`, `Paused`, `RateLimits` and `LastGap` in `GET /channels/x/accounts?project_id=PROJECT`. `Polling` indicates fallback mode. `PollHealthy` indicates that the latest poll succeeded. Settings shows Connected with the active mode after streaming connects or a poll succeeds. Check `Problem` for failed reads and `Paused` for the next spending window change. `RateLimits` maps each throttled HTTP method and endpoint to its Unix reset time. An app-level limit applies to that endpoint across accounts sharing the app. A user limit applies only to that account. A stream limit allows polling and outbound posts. Limits survive restart and expire automatically. When X supplies no scope, OpenVibely treats bearer streaming as app-wide and authenticated user requests as account-specific. For HTTP 429 without a reset time, the default wait is 15 minutes. Temporary failures such as HTTP 503 also respect `Retry-After`, even when the requested wait exceeds one minute. This delay never authorizes replaying an unconfirmed post. `StreamRetryAt` and `LastGap` are Unix timestamps for the next stream attempt and the last possible interruption. A missing app bearer leaves the account in polling mode with no stream retry scheduled.
+
+## Actions and approvals
+
+In **Settings → Outbound Message Targets**, select X and choose the posting account. A single available account is preselected. Give the target a name such as `announcements`, add it and save the settings. Send to `x:#announcements` to use that account. If an older target shows **Select X account**, edit it, choose the account, update the target and save. Disabling or disconnecting that account blocks the alias until you restore it or explicitly change the destination.
+
+Use `send_message` with a saved connection-bound alias or `x:me` for an original post. Select a unique account or set a project default. Pin scheduled work to a saved account-specific target. Scheduled `send_message` posts to a managed X account use the delivery queue. A posting rate limit delays retry until the reset time, with up to five attempts including the first. If approval is required, the post stays queued until you approve it in Alerts. Waiting for approval does not count as a send attempt. A confirmed rate limit can retry under the same approval while it remains valid. A result with `queued: true` and a `delivery_id` means the post is awaiting approval or retry. Do not submit it again. The send audit uses that delivery ID and updates the same entry as the queue retries, succeeds or stops. Unconfirmed posts are never retried automatically. A failed bound send cannot switch identities. Use `x:reply:POST_ID` from the original X conversation and `x:user:USER_ID` for a direct message. Explicit reads never feed inbound work.
+
+| Operation | Additional scopes and restrictions |
+| --- | --- |
+| Original, thread, quote, repost | `tweet.write`. Threads accept 2–25 parts. Reposts require review. Public text containing @ signs is blocked. |
+| Reply | `tweet.write`, `Intake`, `Responses`, `WrittenApproval`, the author's numeric ID in `ReplyOptIn`, a verified parent and human review. |
+| Media post | `media` and `tweet.write`. One base64 JPEG, PNG or MP4, up to 16 MiB before encoding, subject to X limits. |
+| Home timeline, recent search | Base scopes. One page per explicit request. |
+| Bookmarks | `bookmark.read` to list and `bookmark.write` to add or remove. |
+| Text DM (up to 10,000 characters) | `dm.read`, `dm.write`, the recipient ID in `DMOptIn` and human review. |
+| Follow and unfollow | `follows.write` and human review for each target. |
+
+Enable the relevant `actions.*` and `outbound.*` permissions. Verify restricted public or DM targets with the `verify` operation and `outbound.public` or `outbound.user`. Use `x_read`, `x_search`, `x_relationship` and `x_post_action` for supported tool actions. Administrators can also use `POST /channels/x/action?project_id=PROJECT`, for example `{"connection_id":"ID","operation":"bookmark","post_id":"123","user_id":"456"}`. Post interactions verify the actual author. Threads take `parts`, media posts take `media` and `text`, and search takes `text`.
+
+Review the exact account, target and content in Alerts. New X approval requests have no time limit. Older requests keep the deadline shown when they were created.
+
+Renewing OAuth access for the same account preserves pending approvals, media and scheduled posts if the action still requires approval and remains permitted. An approved scheduled post keeps its approval while waiting for a rate-limit retry if the same checks pass after renewal or a permission edit. Disabling or disconnecting the account, removing access or changing the action to no longer require approval closes affected requests as stale. Their Alerts remain in history, attached files are released and linked deliveries are blocked.
+
+OpenVibely checks permissions and the exact action again before sending. Expired, rejected or stale approvals cannot authorize a send. Follow [X's automation rules](https://help.x.com/en/rules-and-policies/x-automation). AI reply bots require prior written authorization from X. The consent fields are administrator attestations. Keep evidence of opt-in, honor opt-outs promptly by disabling access and updating consent, and avoid duplicate or substantially similar posts across accounts. X limits automated replies and mentions to one per user interaction. Reviewers must check this before approving. OpenVibely does not enforce a 24-hour text restriction or count previous replies to the same post. A separate correction to the original post requires its own review. Long replies split at X’s weighted length limit. The first part replies to the original post and each additional part replies to the preceding part. Automated likes, bulk engagement, encrypted XChat and inbound DM automation are unavailable.
+
+### Review a media post
+
+When media posting requires approval, open **Alerts → Inspect notification**. Project owners and maintainers can check the X account, exact post text and file size. Select the thumbnail to open the image or play the video. The upload supplies no filename, so the preview uses `media.jpg`, `media.png` or `media.mp4`.
+
+OpenVibely stores the file under `uploads/alerts/{alert_id}/` and binds its SHA-256 digest to the review. A missing or changed file blocks approval. Delivery, a confirmed failure, rejection or dismissal releases the file and thumbnail. Pending requests retain their files until a decision or deletion. If delivery is uncertain, cleanup removes the file 24 hours after approval or at an earlier legacy deadline. Cleanup runs at startup and every 15 minutes for expired or deleted reviews. Cleanup never retries a post.
+
+## Costs and recovery
+
+Amounts are micro-US dollars over a rolling 24 hours. `Estimate` is an operator-supplied allowance per API request or received mention. Allow for multiple results, uploads, lookups, reconnects and partial failures. `Cap` applies to one account and `AppCap` to the whole app. Concurrent reservations share the limits. `Used`, `AppUsed` and `Paused` show estimates and the next window change. X can bill stream deliveries before local processing. Estimates cannot guarantee the invoice. Set provider-side limits too.
+
+After subscription lookup, OpenVibely compares both configured caps with the estimated cost of streaming setup and one mention. A fresh setup needs at least four times `Estimate` for lookup, creation, opening the stream and one mention. An existing subscription and an existing shared stream each save one charge. When reconnecting requires a check for missed mentions, the minimum includes one additional request. The estimate counts every subscription lookup page and includes the stream opening charge only for the account that opens it. Additional catch-up pages cost extra. If either cap is too low, a warning toast links to the project’s Alerts page. The Alert stays until you delete it. Deleting it suppresses further warnings for that connection in the project, including after restarts and budget resets. The warning does not change intake or spending limits.
+
+When there is no room for another estimated charge, OpenVibely stops polling and asks X to remove that account’s mention subscription. Other accounts on the same stream continue while they have budget. An exhausted app budget pauses all its receivers. If X’s response is lost during subscription creation, OpenVibely checks the account’s subscriptions for its connection tag before removal. If removal returns 404, OpenVibely checks the subscription list and clears the warning only after confirming the account’s subscription is gone. Cleanup lookups and removal can run at the cap and remain subject to X rate limits. If X does not confirm removal, a toast and an Alert warn that charges may continue. OpenVibely retries temporary failures with backoff, including after a restart. It checks the rolling balance every 15 seconds and resumes intake automatically when budget and permissions allow. If a catch-up poll was interrupted, OpenVibely resumes it from the saved checkpoint, even after a restart. Mentions during the pause can still be missed.
+
+## Retrying and checking writes
+
+Each direct write is a new request. Reusing `operation_id` can publish twice. Scheduled deliveries and approvals still use their own queue and review controls. A confirmed rejection releases the failed step.
+
+If X does not confirm a public post or reply, OpenVibely records the outcome as unknown, keeps the estimated cost and does not automatically resend it. You can submit a new post or reply with the same text without resolving the earlier attempt. Check X first if you intend to repeat the same post, since it may already be live. Matching DMs, reposts, bookmark changes and follow changes still require resolution.
+
+After you approve a thread or a long reply, OpenVibely saves each tweet’s progress on the same Alert. If dispatch is interrupted, reopen the Alert to see which tweets were published, rejected by X, or never attempted. A tweet reserved for sending without a saved result shows **Delivery unknown**. Check X before retrying it. Posting stops at the first failure. Partial threads do not automatically roll back or resume.
+
+Organization administrators can use `POST /channels/x/accounts?project_id=PROJECT` to reconcile new writes. Active writes have a ten-minute deadline. After 15 minutes, use `{"Operation":"uncertain","Connection":"ID","Revision":1}` with the current revision to list up to 100 unresolved attempts for that project and connection. Match the operation, Unix timestamp and fingerprint to the request. If unsure, leave the attempt unresolved.
+
+After verifying the outcome on X, send `{"Operation":"reconcile","Connection":"ID","Revision":1,"Attempt":"ATTEMPT_FROM_LIST","Outcome":"not_sent"}` only for a confirmed unsent write. For a confirmed success, replace `not_sent` with the numeric X result ID. Reconciliation updates the local record without contacting X or resending the request. Older unresolved records without project information cannot be resolved through this endpoint.
+
+Use `POST /channels/x/accounts?project_id=PROJECT` with `Connection`, `Revision` and `Operation` set to `test`, `default` (include `Default`), `disable`, `enable`, `reconnect` or `disconnect`. Testing identity can incur charges. Disable stops local use immediately. If X cannot remove the mention subscription, a toast and an Alert warn that charges may continue. Temporary cleanup failures retry after approximately 1, 2, 4, 8, 16 and 32 seconds, then every minute, respecting longer server delays. These retries resume after restart and stop when you enable the account. A permanent rejection pauses cleanup and leaves the warning visible. Correct the app credentials or reconnect the account to try again. OpenVibely can refresh the disabled grant for this cleanup only. If X rejects the refresh grant as invalid, reauthorize the account or remove the subscription directly in X.
+
+If X rejects an enabled account’s refresh token as invalid, Settings shows **Reconnect required**. Each assigned project gets a warning toast and an Alert, including for posting-only accounts. Repeat OAuth sign-in with the existing `Connection` and current `Revision` to clear the warning. The `reconnect` operation alone only restarts the connection.
+
+If a subscription remains, disconnect refreshes expired access before attempting removal and revokes the latest refresh token. Local credentials are removed even if X cannot confirm cleanup. Check `revoked` and `unsubscribed`, remove any remaining Activity subscriptions in X and revoke access directly in X if needed. Shared app credentials remain for other accounts.
+
+## Legacy migration
+
+X requires OAuth 2.0 for both sending and receiving. Legacy OAuth 1.0a credentials are no longer used. For a single-project default-organization installation, include `Migrate: true` in a fresh OAuth 2.0 authorization for the **same numeric account**. The server preserves historical tasks and cursor data, imports identifiable completed receipts and rebinds compatible `me` aliases. Shared or mismatched installations require explicit account and target setup. Check aliases, schedules, pending work and sender permissions after migration. The old tokens are never converted. Retire them in X once verified.
+
+See [personal accounts without developer credentials](x-personal-account-feasibility.md) for the separate access question.

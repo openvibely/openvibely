@@ -273,39 +273,10 @@ func (r *SettingsRepo) CompareAndSetMany(ctx context.Context, expected, values, 
 				return err
 			}
 		}
-		if account := values["x_account_id"]; account != "" && account != expected["x_account_id"] && values["x_access_token"] != "" && expected["x_access_token"] != "" {
-			res, err := tx.ExecContext(ctx, `UPDATE channel_connections SET account=?, revision=revision+1
-				WHERE id='legacy:x' AND legacy=1 AND provider='x' AND account<>'' AND account=?`, account, expected["x_account_id"])
-			if err != nil {
-				return err
-			}
-			if n, err := res.RowsAffected(); err != nil {
-				return err
-			} else if n == 1 {
-				// Never reuse the previous account's polling position.
-				if _, err := tx.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?, pagination=? WHERE connection_id='legacy:x'`, values["x_mentions_since_id"], values["x_mentions_pagination_state"]); err != nil {
-					return err
-				}
-			}
-		}
 		updated = true
 		return nil
 	})
 	return updated && err == nil, err
-}
-
-// MatchesInTx checks an expected settings snapshot using the caller's store
-// transaction. It lets durable channel handoffs assert configuration authority
-// in the same commit that creates work.
-func (r *SettingsRepo) MatchesInTx(ctx context.Context, tx persistence.Tx, expected map[string]string) (bool, error) {
-	if !hasOrganizationScope(ctx) {
-		return false, persistence.ErrOrgDenied
-	}
-	exec, err := executorFromTx(tx)
-	if err != nil {
-		return false, err
-	}
-	return matchesSettingsWithExecutor(ctx, exec, expected)
 }
 
 func matchesSettingsWithExecutor(ctx context.Context, exec sqlExecutor, expected map[string]string) (bool, error) {

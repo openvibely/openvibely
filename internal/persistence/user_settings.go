@@ -115,9 +115,3 @@ func (s *UserSettings) CompareAndSetMany(ctx context.Context, expected, values, 
 	}
 	return s.SettingsStore.CompareAndSetMany(ctx, expected, values, guards)
 }
-func (s *UserSettings) MatchesInTx(ctx context.Context, tx Tx, expected map[string]string) (bool, error) {
-	if personal, _ := settingsScope(expected); personal {
-		return false, errors.New("personal preferences cannot guard shared channel transactions")
-	}
-	return s.SettingsStore.MatchesInTx(ctx, tx, expected)
-}

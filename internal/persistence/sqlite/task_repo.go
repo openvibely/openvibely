@@ -2411,6 +2411,7 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 		return nil, false, err
 	}
 	if calendar {
+		task.ScheduledRun = true
 		if _, err := conn.ExecContext(ctx, `UPDATE tasks SET status = 'running', display_order = `+activeBoardTailOrderExpression+`, updated_at = datetime('now') WHERE id = ?`, id); err != nil {
 			return nil, false, err
 		}

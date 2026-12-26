@@ -3,12 +3,13 @@ package handler
 import (
 	"context"
 	"errors"
-	"github.com/openvibely/openvibely/internal/remoteid"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/openvibely/openvibely/internal/remoteid"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
@@ -94,14 +95,6 @@ func channelBulkProviderResets(provider string) (map[string]string, bool) {
 		} {
 			add(key, "")
 		}
-	case "x":
-		for _, key := range []string{
-			service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken,
-			service.XSettingAccessTokenSecret, service.XSettingPollIntervalSeconds, service.XSettingSendResponses,
-			service.XSettingSinceID, service.XSettingAccountID, service.XSettingConfigurationID, service.XSettingRunAsUserID,
-		} {
-			add(key, "")
-		}
 	default:
 		return nil, false
 	}
@@ -157,7 +150,12 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	providers := make(map[string]bool)
 	settingResets := make(map[string]string)
 	webhookIDs := make([]string, 0, len(ids))
+	var xSelections []string
 	for _, id := range ids {
+		if strings.HasPrefix(id, "channel:x:") {
+			xSelections = append(xSelections, id)
+			continue
+		}
 		if strings.HasPrefix(id, "channel:") {
 			provider := strings.TrimPrefix(id, "channel:")
 			resets, ok := channelBulkProviderResets(provider)
@@ -173,11 +171,18 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 		webhookIDs = append(webhookIDs, id)
 	}
 
+	xOps, err := h.selectedXAccounts(ctx, projectID, xSelections)
+	if err != nil {
+		return err
+	}
+	if len(providers) == 0 && len(webhookIDs) == 0 {
+		return h.disconnectXAccounts(ctx, projectID, xOps)
+	}
 	if len(providers) == 0 {
 		if err := h.runCardBulk(ctx, "webhooks", "delete", projectID, webhookIDs); err != nil {
 			return err
 		}
-		return nil
+		return h.disconnectXAccounts(ctx, projectID, xOps)
 	}
 	var localWebhooks, remoteWebhooks []string
 	for _, id := range webhookIDs {
@@ -194,10 +199,6 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	}
 	webhookIDs = localWebhooks
 
-	if providers["x"] {
-		h.xConfigMu.Lock()
-		defer h.xConfigMu.Unlock()
-	}
 	if err := h.settingsRepo.RemoveChannelsBulk(ctx, projectID, settingResets, webhookIDs, providers["discord"]); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "all selected channels must be removable from the current project").SetInternal(err)
 	}
@@ -219,15 +220,6 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	if providers["email"] && h.emailService != nil {
 		h.emailService.Stop()
 	}
-	if providers["x"] {
-		old := h.swapXService(nil)
-		if h.channelMessageRouter != nil {
-			h.channelMessageRouter.SetXService(nil)
-		}
-		if old != nil {
-			old.Stop()
-		}
-	}
 
 	if len(remoteWebhooks) > 0 {
 		if err := h.runCardBulk(ctx, "webhooks", "delete", projectID, remoteWebhooks); err != nil {
@@ -235,7 +227,7 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 		}
 	}
 
-	return nil
+	return h.disconnectXAccounts(ctx, projectID, xOps)
 }
 
 // handleChannels renders the channels (integrations) page
@@ -283,12 +275,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 			service.SlackSettingSendResponses,
 			service.DiscordSettingBotToken,
 			service.DiscordSettingSendResponses,
-			service.XSettingConsumerKey,
-			service.XSettingConsumerSecret,
-			service.XSettingAccessToken,
-			service.XSettingAccessTokenSecret,
-			service.XSettingPollIntervalSeconds,
-			service.XSettingSendResponses,
+
 			service.EmailSettingProvider, service.EmailSettingAddress,
 			service.EmailSettingPassword,
 			service.EmailSettingIMAPHost,
@@ -375,21 +362,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	discordStatus := service.DiscordConnectionStatus{SendResponses: true}
 	discordBotToken := ""
 	discordSendResponses := true
-	xStatus := service.XConnectionStatus{}
-	xPollIntervalSeconds := strings.TrimSpace(setting(service.XSettingPollIntervalSeconds))
-	if xPollIntervalSeconds == "" {
-		xPollIntervalSeconds = "30"
-	}
-	xSendResponses := !strings.EqualFold(strings.TrimSpace(setting(service.XSettingSendResponses)), "false")
-	xHasConsumerKey := strings.TrimSpace(setting(service.XSettingConsumerKey)) != ""
-	xHasConsumerSecret := strings.TrimSpace(setting(service.XSettingConsumerSecret)) != ""
-	xHasAccessToken := strings.TrimSpace(setting(service.XSettingAccessToken)) != ""
-	xHasAccessTokenSecret := strings.TrimSpace(setting(service.XSettingAccessTokenSecret)) != ""
-	if xService := h.getXService(); xService != nil {
-		xStatus = xService.Status()
-	} else {
-		xStatus.Configured = xHasConsumerKey && xHasConsumerSecret && xHasAccessToken && xHasAccessTokenSecret
-	}
+	xCards := h.xAccountCards(ctx, resolvedProjectID)
 	emailStatus := service.EmailConnectionStatus{Provider: service.EmailProviderCustom, IMAPPort: 993, SMTPPort: 587}
 	emailPasswordValue := ""
 	emailHasPassword := false
@@ -496,7 +469,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		slackHasClientID || slackHasClientSecret || slackHasAppToken || slackHasBotToken || slackHasOAuthBotToken
 	hasEmailChannel := emailStatus.Configured || emailStatus.Running || strings.TrimSpace(emailStatus.Address) != "" || strings.TrimSpace(emailStatus.IMAPHost) != "" || strings.TrimSpace(emailStatus.SMTPHost) != "" || emailHasPassword
 	hasDiscordChannel := discordStatus.Configured || discordStatus.Connected || strings.TrimSpace(discordBotToken) != ""
-	hasXChannel := xStatus.Configured || xStatus.Connected || xHasConsumerKey || xHasConsumerSecret || xHasAccessToken || xHasAccessTokenSecret
+	hasXChannel := len(xCards) > 0
 
 	var channelTargets []models.ChannelTarget
 	sendMessageExplicitTargets := false
@@ -544,19 +517,14 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		webhookBase = h.remoteServerURL(ctx, resolvedProjectID)
 	}
 	channelView := pages.ChannelsSettingsView{
-		TelegramToken:                token,
-		IsBotRunning:                 isBotRunning,
-		AuthorizedUsers:              authorizedUsers,
-		SlackAuthorizedUsers:         slackAuthorizedUsers,
-		DiscordAuthorizedUsers:       discordAuthorizedUsers,
-		XAuthorizedUsers:             xAuthorizedUsers,
-		XStatus:                      xStatus,
-		XHasConsumerKey:              xHasConsumerKey,
-		XHasConsumerSecret:           xHasConsumerSecret,
-		XHasAccessToken:              xHasAccessToken,
-		XHasAccessTokenSecret:        xHasAccessTokenSecret,
-		XPollIntervalSeconds:         xPollIntervalSeconds,
-		XSendResponses:               xSendResponses,
+		TelegramToken:          token,
+		IsBotRunning:           isBotRunning,
+		AuthorizedUsers:        authorizedUsers,
+		SlackAuthorizedUsers:   slackAuthorizedUsers,
+		DiscordAuthorizedUsers: discordAuthorizedUsers,
+		XAuthorizedUsers:       xAuthorizedUsers,
+		XAccounts:              xCards,
+
 		CurrentProjectID:             resolvedProjectID,
 		WebhookBaseURL:               webhookBase,
 		SendResponses:                sendResponses,
@@ -1450,4 +1418,27 @@ func (h *Handler) configuredAppBaseURL() string {
 func templateEscape(s string) string {
 	replacer := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;")
 	return replacer.Replace(s)
+}
+
+func (h *Handler) xAccountCards(ctx context.Context, projectID string) []pages.XAccountCard {
+	var xCards []pages.XAccountCard
+	if h.xAccounts != nil {
+		accounts, _ := h.xConfiguredAccounts(ctx, projectID)
+		for _, a := range accounts {
+			var targetID string
+			if a.Connection.Enabled && !a.RequiresReconnect() {
+				targetID = a.Connection.ID
+			}
+			xCards = append(xCards, pages.XAccountCard{
+				TargetConnectionID: targetID,
+				Selection:          pages.XAccountSelection(a.Connection.ID, a.Connection.Revision),
+				RequiresReconnect:  a.RequiresReconnect(),
+				Status: service.XConnectionStatus{
+					Configured: true, Connected: a.Connected(), Username: a.Connection.DisplayName,
+					Streaming: a.Streaming, Polling: a.PollHealthy, LastError: a.Problem,
+				},
+			})
+		}
+	}
+	return xCards
 }

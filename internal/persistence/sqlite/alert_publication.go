@@ -193,10 +193,15 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 	if err := requireProjectOrg(ctx, c, t.ProjectID, models.DefaultOrgID); err != nil {
 		return err
 	}
+	// Keep historical drafts reviewable without reading retired X secrets.
+	if t.Platform == "x" {
+		p.Account = "X OAuth 2.0 connection required"
+		return nil
+	}
 	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings
         WHERE substr(key,1,length(?)+1)=? || '_' AND (key GLOB '*token*' OR key GLOB '*secret*' OR key GLOB '*account*'
         OR key GLOB '*address' OR key GLOB '*smtp*' OR key GLOB '*provider'
-        OR key GLOB '*bot_user_id' OR key GLOB '*team_id' OR key GLOB '*client_id' OR key GLOB '*api_key' OR key GLOB '*consumer_key') ORDER BY key`, t.Platform, t.Platform)
+        OR key GLOB '*bot_user_id' OR key GLOB '*team_id' OR key GLOB '*client_id' OR key GLOB '*api_key') ORDER BY key`, t.Platform, t.Platform)
 	if err != nil {
 		return err
 	}

@@ -100,9 +100,6 @@ func TestSettingsRequireOrganization(t *testing.T) {
 			require.ErrorIs(t, err, persistence.ErrOrgDenied)
 			require.ErrorIs(t, repo.RemoveChannelsBulk(ctx, "default", map[string]string{token: ""}, nil, false), persistence.ErrOrgDenied)
 			require.ErrorIs(t, repo.RemoveDiscordChannel(ctx, "default", nil), persistence.ErrOrgDenied)
-			matches, err := repo.MatchesInTx(ctx, nil, map[string]string{token: "first"})
-			require.False(t, matches)
-			require.ErrorIs(t, err, persistence.ErrOrgDenied)
 		})
 	}
 	v, err := repo.GetMany(first, []string{token, "worktree_cleanup"})

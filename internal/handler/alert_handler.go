@@ -153,7 +153,7 @@ func parseAlertProcessingState(value string) models.AlertProcessingState {
 // bounded summaries and never embed body/metadata, so this endpoint is the only
 // place the full detail is loaded, on demand, for one opened notification.
 func (h *Handler) GetAlertDetail(c echo.Context) error {
-	ctx := c.Request().Context()
+	ctx := h.projectRuntimePrincipalContext(c.Request().Context())
 	currentProjectID, _ := h.getCurrentProjectID(c)
 	alert, err := h.alertSvc.GetByID(ctx, currentProjectID, c.Param("id"))
 	if err != nil {
@@ -166,6 +166,22 @@ func (h *Handler) GetAlertDetail(c echo.Context) error {
 	options := h.alertSvc.PublicationReviewOptions(ctx, alert)
 	state := alertCardListState(currentProjectID, alertListFilter(c, h.parseCardPageRequest(c)))
 	return render(c, http.StatusOK, pages.AlertDetailWithState(*alert, state, options))
+}
+
+func (h *Handler) DownloadAlertAttachment(c echo.Context) error {
+	project, err := h.getCurrentProjectID(c)
+	if err != nil || project == "" || models.IsAggregateProject(project) {
+		return echo.NewHTTPError(http.StatusNotFound, "attachment not found")
+	}
+	args := fileReadArgs{Kind: fileKindAlertAttachment, ID: c.Param("id"), ProjectID: project}
+	file, err := h.storedFile(c.Request().Context(), args)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusNotFound, "attachment not found")
+	}
+	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
+	c.Response().Header().Set("Content-Security-Policy", "sandbox")
+	c.Response().Header().Set("Cache-Control", "private, no-store")
+	return h.serveStoredFile(c, args, file)
 }
 
 // alertSummaryFromAlert projects a full alert onto the bounded summary shape the

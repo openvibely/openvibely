@@ -15,6 +15,7 @@ import (
 )
 
 type ChannelStore struct {
+	uploads     string
 	db          *sql.DB
 	broadcaster *events.Broadcaster
 }
@@ -103,7 +104,7 @@ func (s *ChannelStore) Assignment(ctx context.Context, project, id string) (chan
 
 // Tombstones prevent falling back to a singleton after the last revocation.
 func (s *ChannelStore) Assign(ctx context.Context, project, id string, active, def bool, expected int64) error {
-	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
 		var ownerKind, ownerID string
 		if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID); err != nil {
 			return err
@@ -115,11 +116,17 @@ func (s *ChannelStore) Assign(ctx context.Context, project, id string, active, d
 			return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, project, active, def, id))
 		}
 		// Fence stale edits on every save, but only invalidate work when access changes.
-		return channelChange(q.ExecContext(ctx, `UPDATE channel_assignments
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_assignments
 			SET active=?1, is_default=?2, revision=revision+1,
 			    grant_revision=CASE WHEN active<>?1 THEN revision+1 ELSE grant_revision END
 			WHERE project_id=?3 AND connection_id=?4 AND revision=?5
-			AND connection_id IN (SELECT id FROM channel_connections WHERE legacy=0)`, active, def, project, id, expected))
+			AND connection_id IN (SELECT id FROM channel_connections WHERE legacy=0)`, active, def, project, id, expected)); err != nil {
+			return err
+		}
+		if !active {
+			return files.recheckX(ctx, q, project, id, 0, 0)
+		}
+		return nil
 	})
 }
 
@@ -302,7 +309,11 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return err
 		}
-		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?,pagination=? WHERE connection_id=? AND lease=? AND expires>unixepoch()`, e.Checkpoint, e.Pagination, o.ConnectionID, e.Lease)); err != nil {
+		if o.Provider == "x" && e.Kind == "mention" {
+			if err := channelChange(q.ExecContext(ctx, xAdvanceCheckpoint, e.Checkpoint, o.ConnectionID, e.Lease, o.Revision, e.Pagination)); err != nil {
+				return err
+			}
+		} else if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?,pagination=? WHERE connection_id=? AND lease=? AND expires>unixepoch()`, e.Checkpoint, e.Pagination, o.ConnectionID, e.Lease)); err != nil {
 			return err
 		}
 		if o.Conversation != "" {
@@ -350,7 +361,8 @@ func (s *ChannelStore) Queue(ctx context.Context, id string, a channel.Action, d
 
 // Due also returns expired claims so Claim can quarantine them without resending.
 func (s *ChannelStore) Due(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM channel_deliveries WHERE (state IN ('queued','retry') AND due<=unixepoch()) OR (state='sending' AND expires<=unixepoch()) ORDER BY due,id LIMIT 64`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM channel_deliveries WHERE (state IN ('queued','retry') AND (due<=unixepoch() OR
+ (review_id<>'' AND NOT EXISTS(SELECT 1 FROM channel_reviews WHERE alert_id=review_id)))) OR (state='sending' AND expires<=unixepoch()) ORDER BY due,id LIMIT 64`)
 	if err != nil {
 		return nil, err
 	}
@@ -371,16 +383,27 @@ const deliveryLeaseSeconds = 60
 func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, string, error) {
 	var a channel.Action
 	var data []byte
+	var review string
 	claim := rand.Text()
 	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
-		if _, err := q.ExecContext(ctx, `UPDATE channel_deliveries SET state='unknown' WHERE id=? AND state='sending' AND expires<=unixepoch()`, id); err != nil {
+		// A pending decision becomes due at expiry solely to close the job.
+		res, err := q.ExecContext(ctx, `UPDATE channel_deliveries SET state=CASE WHEN state='sending' THEN 'unknown' ELSE 'blocked' END
+		 WHERE id=? AND ((state='sending' AND expires<=unixepoch()) OR
+		 (review_id<>'' AND state IN ('queued','retry') AND NOT EXISTS
+		 (SELECT 1 FROM channel_reviews WHERE alert_id=review_id AND (due>unixepoch() OR (outcome='approved' AND expires>unixepoch())))))`, id)
+		if err != nil {
 			return err
 		}
-		err := q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state='sending',attempts=attempts+1,claim=?,expires=unixepoch()+? WHERE id=? AND state IN ('queued','retry') AND due<=unixepoch() RETURNING action`, claim, deliveryLeaseSeconds, id).Scan(&data)
-		if err == sql.ErrNoRows {
-			return nil
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n > 0 {
+			return finishDeliveryAudit(ctx, q, id)
 		}
-		return err
+		err = q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state='sending',attempts=attempts+1,claim=?,expires=unixepoch()+? WHERE id=? AND state IN ('queued','retry') AND due<=unixepoch() RETURNING action,review_id`, claim, deliveryLeaseSeconds, id).Scan(&data, &review)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		return syncDeliveryAudit(ctx, q, id)
 	})
 	if err != nil {
 		return a, "", err
@@ -389,6 +412,7 @@ func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, st
 		return a, "", channel.ErrUnavailable
 	}
 	err = json.Unmarshal(data, &a)
+	a.DeliveryReview = review
 	return a, claim, err
 }
 
@@ -438,7 +462,37 @@ func (s *ChannelStore) Finish(ctx context.Context, id, claim string, result chan
 			state = "blocked"
 		}
 	}
-	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE channel_deliveries SET state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, state, state, due.Unix(), id, claim))
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, state, state, due.Unix(), id, claim)); err != nil {
+			return err
+		}
+		return finishDeliveryAudit(ctx, q, id)
+	})
+}
+
+// Only a confirmed unsent retry may reuse an approval. Preserve its original
+// expiry, reviewer and payload so Authorize rechecks them on every attempt.
+func finishDeliveryAudit(ctx context.Context, q sqlExecutor, id string) error {
+	if err := syncDeliveryAudit(ctx, q, id); err != nil {
+		return err
+	}
+	var review, state string
+	if err := q.QueryRowContext(ctx, `SELECT review_id,state FROM channel_deliveries WHERE id=?`, id).Scan(&review, &state); err != nil || review == "" {
+		return err
+	}
+	message := "Channel delivery outcome: " + state
+	if state == "retry" {
+		state, message = "approved", "Queued for automatic retry"
+	}
+	if _, err := q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=? WHERE alert_id=? AND outcome IN ('approved','unknown','pending')`, state, review); err != nil {
+		return err
+	}
+	_, err := q.ExecContext(ctx, `UPDATE alerts SET
+		message=CASE WHEN decision_state='pending' THEN 'Approval expired. Post was not sent.' ELSE ? END,
+		decided_at=CASE WHEN decision_state='pending' THEN CURRENT_TIMESTAMP ELSE decided_at END,
+		decision_state=CASE WHEN decision_state='pending' THEN 'dismissed' ELSE decision_state END,
+		updated_at=CURRENT_TIMESTAMP WHERE id=?`, message, review)
+	return err
 }
 
 // Check the database role, including disabled users, inside the mutation transaction.

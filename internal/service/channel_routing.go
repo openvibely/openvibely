@@ -107,11 +107,14 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		o.Principal = models.BootstrapUserID
 	}
 	a := channel.Action{Origin: o, Operation: "send", Kind: t.TargetKind, Target: t.TargetID, Thread: t.ThreadID, Body: req.Message, Subject: strings.TrimSpace(req.Subject)}
+	if t.Platform == "x" {
+		a.OperationID = req.OperationID
+	}
 	if a.Subject == "" && persistence.ChannelPublication(ctx) == nil {
 		a.Subject = t.DefaultSubject
 	}
 	if o.Assignment != 0 {
-		if t.Platform == "x" && r.xAccount != "" {
+		if t.Platform == "x" && r.xAccount != "" && (o.Account != r.xAccount || o.Sender == "") {
 			return fail
 		}
 		// An unbound directory entry must never become a grant on a newly added account.
@@ -121,10 +124,31 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		if err := models.ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID); err != nil {
 			return fail
 		}
-		if problem := outboundContentError(t.Platform, req.Message); problem != "" {
+		if problem := outboundContentError(t.Platform, t.TargetKind, req.Message); problem != "" {
 			return beforeSendError(problem)
 		}
-		result := r.sendBound(ctx, a, nil)
+		var result channel.Result
+		if r.scheduledRun && t.Platform == "x" && a.Kind == "account" && a.Target == "me" && persistence.ChannelPublication(ctx) == nil && persistence.IssueDispatch(ctx) == nil {
+			// Claim the initial attempt too. Only a confirmed unsent post may retry.
+			deliveryID := persistence.NewID()
+			if err := r.connections.Queue(ctx, deliveryID, a, time.Now()); err != nil {
+				return fail
+			}
+			defer func() { res.DeliveryID = deliveryID }()
+			var err error
+			result, err = r.runDelivery(ctx, deliveryID)
+			if err != nil {
+				return SendMessageResult{Error: "Scheduled delivery recorded. Check delivery status before resending."}
+			}
+			if result.PendingReview {
+				return SendMessageResult{Queued: true, Error: channel.ErrReview.Error()}
+			}
+			if !deliveryRetryDue(time.Now(), result).IsZero() {
+				return SendMessageResult{Queued: true}
+			}
+		} else {
+			result = r.sendBound(ctx, a, nil)
+		}
 		if result.PendingReview {
 			return SendMessageResult{Error: channel.ErrReview.Error()}
 		}
@@ -144,13 +168,6 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		if err != nil || !current.Matches(o) {
 			return fail
 		}
-	}
-	req.expectedAccount = o.Account
-	if t.Platform == "x" && r.xAccount != "" {
-		if o.Account != "" && o.Account != r.xAccount {
-			return fail
-		}
-		req.expectedAccount = r.xAccount
 	}
 	return r.dispatch(context.WithValue(ctx, legacyDispatchKey{}, o), req, t)
 }
@@ -260,18 +277,26 @@ func (r *ChannelMessageRouter) Receive(ctx context.Context, e channel.Event, ver
 
 // The delivery claim is independent of the connection runtime lease.
 func (r *ChannelMessageRouter) DeliverJob(ctx context.Context, id string) error {
-	ticker := time.NewTicker(20 * time.Second)
-	defer ticker.Stop()
-	return r.deliverJob(ctx, id, ticker.C)
+	_, err := r.runDelivery(ctx, id)
+	return err
 }
 
-func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks <-chan time.Time) error {
+func (r *ChannelMessageRouter) runDelivery(ctx context.Context, id string) (channel.Result, error) {
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	return r.deliverJobResult(ctx, id, ticker.C)
+}
+
+func (r *ChannelMessageRouter) deliverJobResult(ctx context.Context, id string, ticks <-chan time.Time) (channel.Result, error) {
 	if r.connections == nil || r.manager == nil || r.policy == nil {
-		return channel.ErrUnavailable
+		return channel.Result{}, channel.ErrUnavailable
 	}
 	a, claim, err := r.connections.Claim(ctx, id)
 	if err != nil {
-		return err
+		return channel.Result{}, err
+	}
+	if a.DeliveryReview != "" {
+		ctx = persistence.WithChannelReview(ctx, a.DeliveryReview)
 	}
 	work, cancel := context.WithCancelCause(persistence.WithDeliveryClaim(ctx, id, claim))
 	done := make(chan struct{})
@@ -306,9 +331,13 @@ func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks 
 	})
 	if err := context.Cause(work); err != nil {
 		// Do not commit after ownership loss. Recovery quarantines abandoned sends.
-		return err
+		return result, err
 	}
-	return r.connections.Finish(work, id, claim, result, deliveryRetryDue(time.Now(), result))
+	if result.PendingReview && a.Origin.Provider == "x" && a.Operation == "send" && a.Kind == "account" && a.Target == "me" {
+		// Authorize already released this claim when it created the Alert.
+		return result, nil
+	}
+	return result, r.connections.Finish(work, id, claim, result, deliveryRetryDue(time.Now(), result))
 }
 
 // Classify failures only before dispatch. A provider's empty result is uncertain.
@@ -381,6 +410,9 @@ func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Tas
 		if problem != "" {
 			body = problem
 		}
+		if o.Provider == "x" && problem != "" {
+			return true
+		}
 		a := channel.Action{Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
 		if r.execution != "" {
 			id := "reply:" + r.execution
@@ -440,6 +472,14 @@ func (r *ChannelMessageRouter) ReviewChannelAction(ctx context.Context, project,
 	review, handled, err := r.connections.Review(ctx, project, id, state)
 	if err != nil || !handled || state != "approved" {
 		return handled, err
+	}
+	if review.DeliveryID != "" {
+		// Approval already made the job due. A background worker may claim it first.
+		err := r.DeliverJob(ctx, review.DeliveryID)
+		if errors.Is(err, channel.ErrUnavailable) {
+			err = nil
+		}
+		return true, err
 	}
 	ctx = persistence.WithChannelReview(ctx, id)
 	var result channel.Result

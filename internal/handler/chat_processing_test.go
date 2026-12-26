@@ -3078,13 +3078,13 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 		w.Header().Set("Content-Type", "text/event-stream")
 		if requestNumber == 1 {
 			_, _ = w.Write([]byte(
-				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"switch_project\",\"arguments\":\"{\\\"project\\\":\\\"Queued X Runtime Target\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"create_task\",\"arguments\":\"{\\\"title\\\":\\\"X followup\\\",\\\"prompt\\\":\\\"check status\\\",\\\"category\\\":\\\"backlog\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
 					"data: [DONE]\n\n",
 			))
 			return
 		}
 		_, _ = w.Write([]byte(
-			"data: {\"choices\":[{\"delta\":{\"content\":\"switched\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"content\":\"created\"}}]}\n\n" +
 				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
 				"data: [DONE]\n\n",
 		))
@@ -3101,17 +3101,14 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 		config.PresetSlug = "vllm"
 	})
 	project := createProject(t, h, "Queued X Runtime Project")
-	targetProject := createProject(t, h, "Queued X Runtime Target")
 	task := createTask(t, h, project.ID, "Queued X Runtime Task", func(tk *models.Task) {
 		tk.Category = models.CategoryCompleted
 		tk.Status = models.StatusCompleted
 		tk.AgentID = &agent.ID
 	})
 	auth := db.XAuth
-	selections := db.XUserProjects
-	h.SetXRepositories(auth, selections, db.XTaskContexts, db.XInboundReceipts)
+	h.SetXRepositories(auth, db.XTaskContexts)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: targetProject.ID, XUserID: "123"}))
 	input := &models.ThreadInput{
 		Scope:           models.ThreadInputScopeTask,
 		ProjectID:       project.ID,
@@ -3119,7 +3116,7 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 		AgentConfigID:   agent.ID,
 		InputMode:       models.ThreadInputModeQueued,
 		InputStatus:     models.ThreadInputPending,
-		Content:         "switch if needed",
+		Content:         "create a followup",
 		Source:          models.TaskOriginX,
 		XAccountID:      "bot-account",
 		XConversationID: "conversation",
@@ -3131,11 +3128,13 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 
 	require.NoError(t, h.startQueuedTaskThreadInput(ctx, *input))
 	require.Eventually(t, func() bool {
-		selected, err := selections.GetUserProject(ctx, "123")
-		return err == nil && selected == targetProject.ID
+		tasks, err := h.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryBacklog))
+		if err != nil || len(tasks) != 1 || tasks[0].Title != "X followup" {
+			return false
+		}
+		meta, err := db.XTaskContexts.GetByTaskID(ctx, tasks[0].ID)
+		return err == nil && meta != nil && meta.ProjectID == project.ID && meta.AccountID == input.XAccountID && meta.ReplyToTweetID == input.XReplyToTweetID
 	}, 2*time.Second, 25*time.Millisecond)
-	// The project switch is visible before the model receives the tool result.
-	// Wait for that second request without holding the mutex across a fatal assertion.
 	require.Eventually(t, func() bool {
 		providerMu.Lock()
 		defer providerMu.Unlock()
@@ -3161,13 +3160,13 @@ func TestStartImmediateXTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T)
 		w.Header().Set("Content-Type", "text/event-stream")
 		if requestNumber == 1 {
 			_, _ = w.Write([]byte(
-				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"switch_project\",\"arguments\":\"{\\\"project\\\":\\\"Immediate X Runtime Target\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"create_task\",\"arguments\":\"{\\\"title\\\":\\\"X followup\\\",\\\"prompt\\\":\\\"check status\\\",\\\"category\\\":\\\"backlog\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
 					"data: [DONE]\n\n",
 			))
 			return
 		}
 		_, _ = w.Write([]byte(
-			"data: {\"choices\":[{\"delta\":{\"content\":\"switched\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"content\":\"created\"}}]}\n\n" +
 				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
 				"data: [DONE]\n\n",
 		))
@@ -3184,7 +3183,6 @@ func TestStartImmediateXTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T)
 		config.PresetSlug = "vllm"
 	})
 	project := createProject(t, h, "Immediate X Runtime Project")
-	targetProject := createProject(t, h, "Immediate X Runtime Target")
 	task := createTask(t, h, project.ID, "Immediate X Runtime Task", func(tk *models.Task) {
 		tk.Category = models.CategoryActive
 		tk.Status = models.StatusQueued
@@ -3192,26 +3190,26 @@ func TestStartImmediateXTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T)
 	})
 	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecQueued
-		ex.PromptSent = "switch if needed"
+		ex.PromptSent = "create a followup"
 		ex.IsFollowup = true
 	})
 	auth := db.XAuth
-	selections := db.XUserProjects
-	h.SetXRepositories(auth, selections, db.XTaskContexts, db.XInboundReceipts)
+	h.SetXRepositories(auth, db.XTaskContexts)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: targetProject.ID, XUserID: "123"}))
 	input := models.ThreadInput{Source: models.TaskOriginX, ProjectID: project.ID, XAccountID: "bot-account", XUserID: "123", XConversationID: "conversation", XReplyToTweetID: "tweet", XUsername: "alice"}
 
 	h.StartChannelTaskRun(ctx, service.ChannelTaskRunRequest{
-		ExecID: exec.ID, TaskID: task.ID, ProjectID: project.ID, Message: "switch if needed", Agent: *agent,
+		ExecID: exec.ID, TaskID: task.ID, ProjectID: project.ID, Message: "create a followup", Agent: *agent,
 		Surface: chatcontrol.SurfaceX, ReplyContext: channelReplyFromThreadInput(input), RuntimeTools: h.xRuntimeToolsForThreadInput(task.ID, input),
 	})
 	require.Eventually(t, func() bool {
-		selected, err := selections.GetUserProject(ctx, "123")
-		return err == nil && selected == targetProject.ID
+		tasks, err := h.taskRepo.ListByProject(ctx, project.ID, string(models.CategoryBacklog))
+		if err != nil || len(tasks) != 1 || tasks[0].Title != "X followup" {
+			return false
+		}
+		meta, err := db.XTaskContexts.GetByTaskID(ctx, tasks[0].ID)
+		return err == nil && meta != nil && meta.ProjectID == project.ID && meta.AccountID == input.XAccountID && meta.ReplyToTweetID == input.XReplyToTweetID
 	}, 2*time.Second, 25*time.Millisecond)
-	// The project switch is visible before the model receives the tool result.
-	// Wait for that second request without holding the mutex across a fatal assertion.
 	require.Eventually(t, func() bool {
 		providerMu.Lock()
 		defer providerMu.Unlock()

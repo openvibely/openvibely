@@ -1899,10 +1899,10 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 		TelegramSettingRichMessagesV2: "false",
 		DiscordSettingBotToken:        "DISCORD-BOT-TOKEN-MUST-NOT-LEAK",
 		DiscordSettingSendResponses:   "false",
-		XSettingConsumerKey:           "X-CONSUMER-KEY-MUST-NOT-LEAK",
-		XSettingConsumerSecret:        "X-CONSUMER-SECRET-MUST-NOT-LEAK",
-		XSettingAccessToken:           "X-ACCESS-TOKEN-MUST-NOT-LEAK",
-		XSettingAccessTokenSecret:     "X-ACCESS-TOKEN-SECRET-MUST-NOT-LEAK",
+		"x_consumer_key":              "X-CONSUMER-KEY-MUST-NOT-LEAK",
+		"x_consumer_secret":           "X-CONSUMER-SECRET-MUST-NOT-LEAK",
+		"x_access_token":              "X-ACCESS-TOKEN-MUST-NOT-LEAK",
+		"x_access_token_secret":       "X-ACCESS-TOKEN-SECRET-MUST-NOT-LEAK",
 		EmailSettingProvider:          EmailProviderCustom,
 		EmailSettingAddress:           "bot@example.com",
 		EmailSettingPassword:          "EMAIL-PASSWORD-MUST-NOT-LEAK",
@@ -2025,8 +2025,8 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 				require.NotContains(t, out, secret)
 			}
 			require.NoError(t, json.Unmarshal([]byte(out), &result))
-			require.Equal(t, 6, result.ConfiguredChannelCount)
-			require.Equal(t, []string{"slack", "telegram", "discord", "x", "email", "webhooks"}, result.ConfiguredChannels)
+			require.Equal(t, 5, result.ConfiguredChannelCount)
+			require.Equal(t, []string{"slack", "telegram", "discord", "email", "webhooks"}, result.ConfiguredChannels)
 			require.False(t, result.NoneConfigured)
 			require.True(t, result.Slack.Configured)
 			require.Equal(t, tc.wantSlackConnected, result.Slack.Connected)
@@ -2056,8 +2056,8 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 				require.Empty(t, result.Discord.LastError)
 			}
 			require.False(t, result.Discord.SendResponses)
-			require.True(t, result.X.Configured)
-			require.Equal(t, "configured_not_connected", result.X.Status)
+			require.False(t, result.X.Configured, "legacy credentials cannot enable X")
+			require.Equal(t, "not_configured", result.X.Status)
 			require.True(t, result.Email.Configured)
 			require.True(t, result.Email.Running)
 			require.Equal(t, "running", result.Email.Status)
@@ -4193,4 +4193,41 @@ func TestConcurrentProjectChatAdmission(t *testing.T) {
 	tasks, err := env.Tasks.ListByProject(ctx, project.ID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
+}
+
+func TestChannelServiceListChannelsManagedX(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, auth, project, other := setupXServiceTestWithStores(t, env)
+	ctx, x, _, grant, _ := setupXGrant(t, env, base, project.ID, time.Hour)
+	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "77", ApplicationUserID: models.BootstrapUserID}))
+	require.NoError(t, x.router.ReloadConnections(ctx))
+	require.Eventually(t, func() bool { return x.router.manager.Status(grant.C.ID, time.Hour).State == "ready" }, 3*time.Second, 10*time.Millisecond)
+	slack := NewSlackService(env.Settings, env.Projects, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	discord := NewDiscordService(env.Settings, env.Projects, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	telegram := &TelegramService{settingsRepo: env.Settings, projectRepo: env.Projects}
+	slack.SetChannelMessageRouter(x.router)
+	discord.SetChannelMessageRouter(x.router)
+	telegram.SetChannelMessageRouter(x.router)
+	check := func(projectID string, configured, connected bool, count int) {
+		t.Helper()
+		for name, handlers := range map[string]map[string]chatcontrol.RuntimeActionHandler{
+			"slack":    slack.slackActionHandlers(projectID, slackActionContext{}, nil),
+			"discord":  discord.discordActionHandlers(projectID, discordActionContext{}, nil),
+			"telegram": telegram.telegramActionHandlers(projectID, 1001, 2002, nil),
+		} {
+			out, err := handlers["list_channels"](ctx, json.RawMessage(`{}`))
+			require.NoError(t, err, name)
+			var result channelStatusActionResponse
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			require.Equal(t, configured, result.X.Configured, name)
+			require.Equal(t, connected, result.X.Connected, name)
+			require.Equal(t, count, result.X.AuthorizedUserCount, name)
+			require.NotContains(t, out, "refresh-11")
+		}
+	}
+	check(project.ID, true, true, 1)
+	check(other.ID, false, false, 0)
+	_, err := x.Manage(ctx, project.ID, XManage{Operation: "disable", Connection: grant.C.ID, Revision: grant.C.Revision})
+	require.NoError(t, err)
+	check(project.ID, true, false, 1)
 }

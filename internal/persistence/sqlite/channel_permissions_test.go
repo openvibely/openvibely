@@ -232,6 +232,18 @@ func TestChannelReviewRevocationAndReplay(t *testing.T) {
 	require.Error(t, s.Authorize(review, approved))
 	require.NoError(t, s.FinishReview(ctx, id, channel.Result{}))
 	require.Error(t, s.Authorize(review, approved))
+	for second, expected := range map[channel.PostOutcome]string{channel.PostRejected: "partial", channel.PostUnknown: "unknown"} {
+		threadID := request()
+		_, _, err := s.Review(ctx, project, threadID, "approved")
+		require.NoError(t, err)
+		result := channel.Result{MessageID: "901", Thread: []channel.PostOutcome{channel.PostPublished, second, channel.PostSkipped}}
+		require.NoError(t, s.FinishReview(ctx, threadID, result))
+		var outcome string
+		require.NoError(t, db.QueryRow(`SELECT outcome FROM channel_reviews WHERE alert_id=?`, threadID).Scan(&outcome))
+		require.Equal(t, expected, outcome)
+		_, _, err = s.Review(ctx, project, threadID, "approved")
+		require.Error(t, err)
+	}
 	id = request()
 	_, _, err = s.Review(ctx, project, id, "approved")
 	require.NoError(t, err)
