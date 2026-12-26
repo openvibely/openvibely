@@ -139,6 +139,7 @@ func xAppRevision(g persistence.XGrant) string {
 }
 
 type XManage struct {
+	Client                               string
 	Project                              string
 	AssignmentRevision                   int64
 	Active                               bool
@@ -152,6 +153,19 @@ type XManage struct {
 }
 
 func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any, error) {
+	// App credentials and limits are shared across projects. Only expose the
+	// limit for the supplied client, without listing other projects' accounts.
+	if in.Operation == "lookup_app" {
+		org, err := x.db.XAdmin(ctx, project, "")
+		if err != nil {
+			return nil, err
+		}
+		if in.Client == "" || len(in.Client) > 256 {
+			return nil, channel.ErrInvalidPolicy
+		}
+		_, limit, err := x.db.XApp(ctx, org, in.Client)
+		return map[string]int64{"AppCap": limit}, err
+	}
 	id := in.Connection
 	if id == "" {
 		return nil, channel.ErrUnavailable

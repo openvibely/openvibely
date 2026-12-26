@@ -236,6 +236,13 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	require.Len(t, accounts, 2)
 	if failure == "settings" {
 		other := createProject(t, h, "Assigned project")
+		// No accounts are assigned here yet. Only the organization app limit is shared.
+		lookup := `{"Operation":"lookup_app","Client":"app"}`
+		path := "accounts?project_id=" + other.ID
+		require.JSONEq(t, `{"AppCap":1000}`, call(path, lookup, nil, 200).Body.String())
+		require.JSONEq(t, `{"AppCap":0}`, call(path, `{"Operation":"lookup_app","Client":"new"}`, nil, 200).Body.String())
+		call("accounts?project_id=missing", lookup, nil, 403)
+		call("oauth/start?project_id="+other.ID, `{"Client":"app","AppCap":1000,"Cap":100,"Estimate":1}`, nil, 200)
 		req := httptest.NewRequest("GET", "/channels"+query, nil).WithContext(ctx)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()

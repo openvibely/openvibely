@@ -39,6 +39,25 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    x.openAccount('one','connected');await wait();
    assert(!form.AppCap.readOnly && !saveLimit.hidden, 'Reconnect did not restore shared limit editing');
    x.close();await wait();
+   window.fetch = async (_, options) => {
+     if (!options) return Response.json([]);
+     const body = JSON.parse(options.body);
+     assert(body.Operation === 'lookup_app', 'Unexpected app operation');
+     return Response.json({AppCap:body.Client === 'shared' ? 5000 : 0});
+   };
+   x.openAccount();await wait();
+   const connect = x.querySelector('[data-x-form] [type=submit]');
+   const enterClient = async client => {
+     form.Client.value = client;form.Client.dispatchEvent(new Event('input'));
+     assert(connect.disabled, 'Can submit before app lookup');
+     for(let i=0;i<30 && connect.disabled;i++) await wait();
+     assert(!connect.disabled, 'App lookup failed');
+   };
+   await enterClient('shared');
+   assert(form.AppCap.value === '5000' && form.AppCap.readOnly && x.querySelector('[data-x-secrets]').hidden, 'Missing cross-project app settings');
+   await enterClient('new');
+   assert(!form.AppCap.value && !form.AppCap.readOnly && !x.querySelector('[data-x-secrets]').hidden, 'New app fields unavailable');
+   x.close();await wait();
    window.fetch = originalFetch;
    const prompt = () => field('delete_channel_confirm_modal').querySelector('p').textContent.trim();
    openDeleteChannelConfirm('@company', '/channels/x/remove?project_id=project-1&selection=account', 'POST');

@@ -55,12 +55,35 @@
       }
     }
   }
+  const connect = form.querySelector('[type=submit]');
+  let appTimer, appRequest = 0;
+  function showApp(limit) {
+    $('[data-x-secrets]').hidden = !!limit;
+    if (limit) f.Secret.value = f.AppBearer.value = '';
+    f.AppCap.readOnly = !!limit && op('set_app_cap').hidden;
+    f.AppCap.value = limit || '';
+    connect.disabled = false;
+  }
   function app() {
-    const existing = accounts.find((a) => a.Connection.Scope === f.Client.value.trim());
-    $('[data-x-secrets]').hidden = !!existing;
-    if (existing) f.Secret.value = f.AppBearer.value = '';
-    f.AppCap.readOnly = !!existing && op('set_app_cap').hidden;
-    f.AppCap.value = existing?.AppCap || '';
+    clearTimeout(appTimer);
+    const request = ++appRequest;
+    const client = f.Client.value.trim();
+    const existing = accounts.find((a) => a.Connection.Scope === client);
+    if (!client || existing) return showApp(existing?.AppCap);
+    // The project account list cannot identify apps used only in other projects.
+    connect.disabled = true;
+    f.AppCap.value = '';
+    f.AppCap.readOnly = true;
+    $('[data-x-secrets]').hidden = true;
+    notify('');
+    appTimer = setTimeout(async () => {
+      try {
+        const result = await api('accounts', { Operation: 'lookup_app', Client: client });
+        if (request === appRequest) showApp(result.AppCap);
+      } catch (e) {
+        if (request === appRequest) notify(e.message, true);
+      }
+    }, 250);
   }
   f.Client.oninput = app;
   function configure(a) {
@@ -83,7 +106,7 @@
     for (const box of form.querySelectorAll('input[type=checkbox]'))
       box.checked = box.name === 'Scopes' ? !!a?.Options.Scopes?.includes(box.value) : !!a?.Options[box.name];
     f.Default.parentElement.hidden = !!a;
-    form.querySelector('[type=submit]').textContent = a ? 'Reconnect X' : 'Connect X';
+    connect.textContent = a ? 'Reconnect X' : 'Connect X';
     op('toggle').textContent = a?.Connection.Enabled ? 'Disable' : 'Enable';
     op('default').textContent = a?.Assignment.Default ? 'Unset default' : 'Make default';
     $('[data-x-usage]').textContent = a ? `Account ${a.Used} · App ${a.AppUsed}` : '';
@@ -138,12 +161,15 @@
   };
   modal.addEventListener('close', () => {
     generation++;
+    clearTimeout(appTimer);
+    appRequest++;
     form.reset();
     f.Secret.value = f.AppBearer.value = '';
     project.disabled = project.options.length === 1 && !!project.value;
   });
   form.onsubmit = (e) => {
     e.preventDefault();
+    if (connect.disabled) return;
     const payload = {
       ...identity(),
       Client: f.Client.value.trim(),
